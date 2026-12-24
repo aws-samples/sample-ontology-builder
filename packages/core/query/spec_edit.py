@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 
 from core.query.held import HeldDefinition, split_tag
 from core.query.plan.held import canonical, collapsed, referenced, tagged
-from core.query.spec import Condition, Measure, QuerySpec, required
+from core.query.spec import Condition, ConditionTree, Measure, QuerySpec, required
 
 PARTS = ("period", "subject", "grain", "measures", "definition", "order", "limit")
 
@@ -141,9 +141,9 @@ def _top(spec: QuerySpec) -> int | None:
     return None if spec.top is None else spec.top.n
 
 
-def _conditions(spec: QuerySpec) -> dict[Hashable, Condition]:
+def _conditions(filters: Sequence[Condition | ConditionTree]) -> dict[Hashable, Condition]:
     # A condition the code placed (a defined concept's) is the code's to place again.
-    return {canonical(c): c for c in required(spec.filters) if c.defined is None}
+    return {canonical(c): c for c in required(filters) if c.defined is None}
 
 
 def _ranked(spec: QuerySpec, index: int) -> Hashable:
@@ -155,11 +155,13 @@ def unkept(
     spec: QuerySpec,
     changed: Sequence[SpecChange],
     held: Mapping[str, HeldDefinition] | None = None,
+    said: Sequence[Condition | ConditionTree] = (),
 ) -> list[str]:
     """What of `previous` the edit `spec` no longer holds and `changed` does not list
     (module doc), each said: the definition by its word (`held`), a condition, a period, a
     dimension, a measure, the order, the top. Both are read with their held definitions
-    collapsed to the references the writer reads and writes."""
+    collapsed to the references the writer reads and writes. `said`: the conditions the edit
+    says of the whole question that the code read as a definition's own (restated_rows)."""
     listed = {c.part for c in changed}
     before, after = collapsed(previous), collapsed(spec)
     terms = {i: d.term for i, d in (held or {}).items()}
@@ -170,10 +172,10 @@ def unkept(
     if "period" not in listed and _period(before) not in ((None, None), _period(after)):
         lost.append(f"period {_said_period(before)}")
     if "subject" not in listed:
-        now_conditions = _conditions(after)
+        now_conditions = _conditions([*after.filters, *said])
         lost += [
             f"condition {c.column} {c.op} {c.value}"
-            for key, c in _conditions(before).items()
+            for key, c in _conditions(before.filters).items()
             if key not in now_conditions
         ]
     if "grain" not in listed:

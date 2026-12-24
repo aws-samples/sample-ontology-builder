@@ -11,7 +11,8 @@ wrote by hand in their place.
 - `placed`: a calculation over many rows (kind measures) written where a measure stands, its
   own number in that place and the figures it is computed of after the spec's measures, so
   no measure the spec names by its place moves (`_with_calculations`), each of them counted
-  on the rows the reference says beside its id (`_ROWS`); a field beside it that computes
+  on the rows the reference says beside its id (`_ROWS`, what of them is the definition's
+  own left out before: query/restated_rows.py); a field beside it that computes
   another number than the definition's is sent back (`altered`), never left out; then
   each `{"definition": id}` expanded into the definition as it is now, tagged
   `id@digest`; a node tagged before taken out and placed again first (`collapsed`), so a
@@ -348,52 +349,32 @@ def _computes(m: Measure) -> dict[str, Any]:
     return m.model_dump(exclude={"label", "decimals", "held", "narrowed", "stated"})
 
 
-# A condition on one value alone, and the same of a list.
-_LISTED = {"=": "in", "!=": "not in"}
+def _rows_said(m: Measure) -> dict[str, Any]:
+    """What the reference `m` says of the rows its definition is counted on (_ROWS), by field:
+    none for one naming the id alone."""
+    return {name: value for name in _ROWS if (value := getattr(m, name))}
 
 
-def _kept(c: Condition | ConditionTree) -> Hashable:
-    """The rows a condition keeps, one value for each writing of it: of one value alone or
-    listed, of several in any order."""
-    if isinstance(c, Condition) and c.op in _LISTED:
-        values = c.value if isinstance(c.value, list) else [c.value]
-        c = c.model_copy(update={"op": _LISTED[c.op], "value": values})
-    return canonical(c)
-
-
-def _asked(conditions: Iterable[Condition | ConditionTree]) -> Iterator[Condition | ConditionTree]:
-    """The conditions every row kept meets, those of an all_of one by one."""
-    for c in conditions:
-        if isinstance(c, ConditionTree) and c.all_of:
-            yield from _asked(c.all_of)
-        else:
-            yield c
-
-
-def _rows_said(m: Measure, d: HeldDefinition) -> dict[str, Any]:
-    """What the reference `m` says of the rows `d` is counted on (_ROWS), by field: none for
-    one naming the id alone. A condition a figure of `d` has is the definition's, written
-    again: it says no other rows ("the rework rate", with its numerator's own condition beside
-    it, is no rate among the reworked alone)."""
-    said = {name: getattr(m, name) for name in _ROWS}
-    own = {_kept(c) for figure in d.measures for c in _asked(figure.filters)}
-    if any(_kept(c) in own for c in _asked(m.filters)):
-        said["filters"] = [c for c in _asked(m.filters) if _kept(c) not in own]
-    return {name: value for name, value in said.items() if value}
-
-
-def _other_number(m: Measure, d: HeldDefinition) -> tuple[str, ...]:
+def other_number(m: Measure, d: HeldDefinition) -> tuple[str, ...]:
     """The fields beside a reference to `d` that compute another number than its own: any but
     what says its rows and how it is shown (a field a measure gains later too), and but what
-    `d` says already, written again (its number's own field, a table it counts)."""
-    number, tables = d.measures[-1], {d.table, *(figure.table for figure in d.measures)}
+    `d` says already, written again: its number's own field, one every figure it counts has
+    (each a count), a table it counts."""
+    number, counted = d.measures[-1], [figure for figure in d.measures if figure.derive is None]
+    tables = {d.table, *(figure.table for figure in counted)}
+
+    def its_own(name: str) -> bool:
+        value = getattr(m, name)
+        return (
+            value == getattr(number, name)
+            or all(value == getattr(figure, name) for figure in counted)
+            or (name == "table" and value in tables)
+        )
+
     return tuple(
         name
         for name in m.model_dump(exclude_defaults=True)
-        if name not in _OWN
-        and name not in _ROWS
-        and getattr(m, name) != getattr(number, name)
-        and not (name == "table" and m.table in tables)
+        if name not in _OWN and name not in _ROWS and not its_own(name)
     )
 
 
@@ -435,12 +416,12 @@ def _with_calculations(
         if d.kind != "measures":
             found.misplaced.append(m.definition)
             continue
-        if fields := _other_number(m, d):
+        if fields := other_number(m, d):
             found.altered.append(Altered(d.id, f"{at}[{i}]", fields))
             continue
         found.used.append(d.id)
-        said = _rows_said(m, d)
-        written = m.model_copy(update=said).model_dump(exclude_defaults=True, include=set(said))
+        said = _rows_said(m)
+        written = m.model_dump(exclude_defaults=True, include=set(said))
         places: list[int] = []
         for k, figure in enumerate(d.measures):
             if (derive := figure.derive) is not None:
@@ -562,10 +543,17 @@ def _row_source(m: Measure, held: Mapping[str, HeldDefinition]) -> Measure:
     return m.model_copy(update={"table": d.table})
 
 
-def placed(spec: QuerySpec, held: Mapping[str, HeldDefinition]) -> Placed:
-    """`spec` with its held definitions placed (module doc). Raises HeldRefused for a tag
-    whose definition is gone while the conversation holds others, a cycle, or a spec past
-    its sizes; Unsupported for days a definition counts and others said beside it."""
+def placed(
+    spec: QuerySpec,
+    held: Mapping[str, HeldDefinition],
+    beside: Callable[[QuerySpec], QuerySpec] | None = None,
+) -> Placed:
+    """`spec` with its held definitions placed (module doc). `beside` reads what is said of the
+    rows beside each reference to a calculation over many rows, once every node to be placed
+    is its reference (query/restated_rows.py); none: each figure is counted on them as written.
+    Raises HeldRefused for a tag whose definition is gone while the conversation holds
+    others, a cycle, or a spec past its sizes; Unsupported for days a definition counts and
+    others said beside it."""
     changed: list[str] = []
     gone: list[str] = []
     found = _Expanding([], [], [], [])
@@ -600,6 +588,8 @@ def placed(spec: QuerySpec, held: Mapping[str, HeldDefinition]) -> Placed:
     spec = cast(QuerySpec, _rewritten(spec, taken_out))
     if gone:
         raise HeldRefused("held.gone", definition=gone[0])
+    if beside is not None:
+        spec = beside(spec)
     # An outer aggregation can only read the inner result, never a source table.
     rows = spec.over or spec
 

@@ -429,6 +429,12 @@ export default {
     changed: "The definition of '{{term}}' changed, so it was calculated again by the new one.",
     applied_over:
       "The first reading used '{{term}}' unlike its definition, so it was calculated by the definition given.",
+    restated:
+      "'{{said}}' was read as part of the definition of '{{term}}', so the rows it counts were not narrowed further.",
+    narrowed:
+      "Every figure of the definition of '{{measure}}' was counted on these rows only: {{conditions}}.",
+    same_rows:
+      "'{{measure}}' is 1 (100%): every row that meets the condition is counted in the numerator too.",
   },
   sent_back: {
     untold_value:

@@ -817,6 +817,11 @@ SAID_NOTES = frozenset(
         "held.applied",
         "held.changed",
         "held.applied_over",
+        # What is said of the rows beside a document's calculation, in the question's terms
+        # and the knowledge's labels (query/restated_rows.py).
+        "held.restated",
+        "held.narrowed",
+        "held.same_rows",
         "told.misbound",
         # What a path's first writing did and was sent back for, in its own values.
         "sent_back.untold_value",

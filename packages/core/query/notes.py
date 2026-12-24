@@ -594,6 +594,13 @@ KO = {
     "held.applied_over": (
         "처음 해석이 '{term}'을(를) 정한 정의와 다르게 써서, 정한 정의로 바꿔 계산했습니다."
     ),
+    # What is said of the rows beside a document's calculation (query/restated_rows.py): its
+    # own condition said again, and the rows every figure of it was counted on.
+    "held.restated": (
+        "'{said}'은(는) '{term}'의 정의에 든 말로 읽어, 세는 행을 더 좁히지 않았습니다."
+    ),
+    "held.narrowed": "'{measure}'은(는) 정의의 모든 수를 {conditions}인 행만으로 셌습니다.",
+    "held.same_rows": ("'{measure}'은(는) 조건에 맞는 행이 모두 분자로도 세어져 1(100%)입니다."),
     "told.misbound": (
         "'{term}'의 정의는 {number}을(를) {told}에 쓰는데, 이 답은 {written}에 썼습니다."
     ),

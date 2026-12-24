@@ -1,0 +1,1232 @@
+"""What a question says beside a document's calculation it refers to by id (core/query/
+restated_rows.py): the condition the calculation has already is said once, any other narrows
+every figure of it alike, and one that can be read as either, or that leaves the calculation
+one number whatever the data hold, is sent back, then not answered.
+
+Each case is read as an answer reads it: the references placed (read_held), the terms counted
+as defined (with_definitions), compiled and run on DuckDB. `told` gives the person's side: the
+figures, or the code of what they are told in place of them.
+"""
+
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+
+import pytest
+from test_query_semantics import (
+    TODAY,
+    _plain,
+    _ran,
+    column,
+    compiled,
+    join,
+    loaded,
+    on_duck,
+    snapshot,
+    table,
+)
+
+from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.edit import SESSION_SOURCES
+from core.knowledge.model import (
+    DefinitionCondition,
+    DefinitionRelated,
+    DefinitionStructure,
+    JoinKnowledge,
+    MetricKnowledge,
+    TermKnowledge,
+    TextForm,
+)
+from core.query.answer import answer
+from core.query.defined_concepts import with_definitions
+from core.query.document_held import document_id
+from core.query.engines import Authored, SpecRequest
+from core.query.held import HeldDefinition
+from core.query.plan import PlanRefusal, answer_rows
+from core.query.plan.errors import Unsupported
+from core.query.previous_answer import PreviousAnswer, following
+from core.query.spec import QuerySpec
+from core.query.spec_attempt import read_held
+from core.query.spec_edit import SpecEdit
+
+UNSETTLED, CONSTANT = "held.rows_unsettled", "held.rows_constant"
+AT = datetime(2026, 7, 1, tzinfo=UTC)
+
+MACHINES = table(
+    "plant.machines",
+    [
+        column("machine_id", "string", "identifier"),
+        column("line", "string", "code", values=["L1", "L2"]),
+        column("site", "string", "code", values=["A", "B"]),
+    ],
+    role="dimension",
+    key_columns=["machine_id"],
+    key_verified=True,
+)
+REPAIR_COLUMNS = [
+    column("repair_id", "string", "identifier"),
+    column("machine_id", "string", "identifier"),
+    column("rework", "string", "code", values=["Y", "N"]),
+    column("kind", "string", "code", values=["tyre", "oil"]),
+    column("status", "string", "code", values=["done", "open"]),
+    column("hours", "double", "measure"),
+    column("day", "date", "time"),
+]
+REPAIRS = table("plant.repairs", REPAIR_COLUMNS, key_columns=["repair_id"], key_verified=True)
+POWER = table(
+    "plant.power",
+    [
+        column("reading_id", "string", "identifier"),
+        column("machine_id", "string", "identifier"),
+        column("kwh", "double", "measure"),
+        column("day", "date", "time"),
+    ],
+    key_columns=["reading_id"],
+    key_verified=True,
+)
+JOINS = [
+    join("plant.repairs", "plant.machines", ("machine_id", "machine_id")),
+    join("plant.power", "plant.machines", ("machine_id", "machine_id")),
+]
+
+
+def repair(i, machine, rework, kind, status, hours):
+    return (f"r{i}", machine, rework, kind, status, hours, date(2026, 7, i))
+
+
+# 8 repairs, 2 of them reworks (r1, r4), 6 done; m1 and m2 of line L1 (5 repairs, both
+# reworks), m3 of L2. 32 hours in all, 3 of rework.
+ROWS = {
+    "plant.machines": [("m1", "L1", "A"), ("m2", "L1", "B"), ("m3", "L2", "A")],
+    "plant.repairs": [
+        repair(1, "m1", "Y", "tyre", "done", 2.0),
+        repair(2, "m1", "N", "tyre", "done", 4.0),
+        repair(3, "m2", "N", "oil", "open", 6.0),
+        repair(4, "m2", "Y", "oil", "done", 1.0),
+        repair(5, "m3", "N", "tyre", "done", 3.0),
+        repair(6, "m3", "N", "oil", "done", 5.0),
+        repair(7, "m3", "N", "tyre", "open", 9.0),
+        repair(8, "m1", "N", "oil", "done", 2.0),
+    ],
+    "plant.power": [
+        ("p1", "m1", 60.0, date(2026, 7, 1)),
+        ("p2", "m1", 20.0, date(2026, 7, 2)),
+        ("p3", "m2", 50.0, date(2026, 7, 3)),
+        ("p4", "m3", 5.0, date(2026, 7, 4)),
+    ],
+}
+
+
+def cond(name, op, value, table_="plant.repairs", **more):
+    return {"table": table_, "column": name, "op": op, "value": value, **more}
+
+
+def on_machine(name, op, value, **more):
+    return cond(name, op, value, "plant.machines", **more)
+
+
+def count(label, *filters, **more):
+    return {
+        "aggregation": "count",
+        "table": "plant.repairs",
+        "label": label,
+        "filters": list(filters),
+        **more,
+    }
+
+
+def hours(label, *filters):
+    return {
+        "aggregation": "sum",
+        "table": "plant.repairs",
+        "column": "hours",
+        "label": label,
+        "filters": list(filters),
+    }
+
+
+def powered(op, kwh):
+    """Of the machines with a reading of so many kWh."""
+    return {"table": "plant.power", "filters": [cond("kwh", op, kwh, "plant.power")]}
+
+
+def definition(name, word, *figures, op="ratio", table_="plant.repairs"):
+    """A document's calculation: `op` of its two figures, or its one figure alone."""
+    own = [{"derive": {"op": op, "of": 0, "other": 1}, "label": word}] if len(figures) > 1 else []
+    return HeldDefinition(
+        id=f"doc:{name:0>8}",
+        term=word,
+        kind="measures",
+        table=table_,
+        measures=[*figures, *own],
+        words=word,
+        whole=True,
+    )
+
+
+REWORK, DONE = cond("rework", "=", "Y"), cond("status", "=", "done")
+TYRE, OIL = cond("kind", "=", "tyre"), cond("kind", "=", "oil")
+L1 = on_machine("line", "=", "L1")
+LONG_ENOUGH = cond("hours", ">=", "5")
+
+RATE = definition("a", "재작업률", count("rework", REWORK), count("repairs"))  # 2/8
+LONG = definition("c", "장시간비율", count("long", LONG_ENOUGH), count("repairs"))  # 3/8
+L1_SHARE = definition("b", "일라인비중", count("l1", L1), count("repairs"))  # 5/8
+TYRE_RATE = definition("f", "타이어재작업률", count("r", REWORK, TYRE), count("t", TYRE))  # 1/4
+DONE_RATE = definition("12", "완료재작업률", count("r", REWORK, DONE), count("d", DONE))  # 2/6
+PER_DONE = definition("21", "완료 건당 시간", hours("hours"), count("done", DONE))  # 32/6
+PER_REWORK = definition("22", "재작업 1건당 수리 건수", count("n"), count("r", REWORK))  # 4
+KWH = definition(  # 135/8
+    "d",
+    "건당전력",
+    {"aggregation": "sum", "table": "plant.power", "column": "kwh", "label": "kwh"},
+    count("repairs"),
+)
+
+
+def of_document(held):
+    return TermKnowledge(
+        term=held.term,
+        meaning=held.words,
+        source="document:guide",
+        added_by="u",
+        added_at=AT,
+        held=held.model_dump(mode="json"),
+    )
+
+
+def concept(name, *conditions, on="plant.repairs", **more):
+    return TermKnowledge(
+        term=name,
+        meaning=name,
+        source="u",
+        added_by="u",
+        added_at=AT,
+        structure=DefinitionStructure(
+            table=on, conditions=[DefinitionCondition(**c) for c in conditions]
+        ),
+        **more,
+    )
+
+
+REWORKED = concept("재작업", REWORK)
+CONCEPTS = [
+    REWORKED,
+    concept("완료", DONE),
+    concept("타이어", TYRE),
+    concept("완료재작업", REWORK, DONE),
+    concept("일라인", L1, on="plant.machines"),
+]
+VIEW = snapshot([MACHINES, REPAIRS, POWER], JOINS)
+
+
+def world(*held, terms=CONCEPTS, view=VIEW):
+    return view.model_copy(update={"terms": [*map(of_document, held), *terms]})
+
+
+def with_columns(held, *columns, rows=None):
+    """`held` where the repairs' columns are known so, and their table read whole (`rows`)."""
+    by_name = {c.name: c for c in columns}
+    known = [by_name.get(c.name, c) for c in REPAIR_COLUMNS]
+    repairs = REPAIRS.model_copy(update={"columns": known, "rows": rows})
+    return world(held, view=snapshot([MACHINES, repairs, POWER], JOINS))
+
+
+def ref(held, label="x", **said):
+    return {"definition": held.id, "label": label, **said}
+
+
+def spec(*measures, **more):
+    return QuerySpec.model_validate({"answerable": True, "measures": list(measures), **more})
+
+
+def told(view, asked, question, data=ROWS):
+    """The answer's rows, or the code of what the person is told in place of one: a reading
+    sent back is written so again, and refused by the same code."""
+    read = read_held(view, asked, question, may_send_back=True)
+    if read.correction is not None:
+        code = read.correction.partition("]")[0].removeprefix("[")
+        again = read_held(view, asked, question, may_send_back=False)
+        assert again.refused is not None and again.refused[0] == code
+        return code
+    assert read.refused is None and read.unplanned is None
+    defined = with_definitions(view, read.spec, question, TODAY)
+    if defined.refused is not None:
+        return defined.refused.code
+    try:
+        plan = compiled(view, defined.spec)
+    except (PlanRefusal, Unsupported) as refused:
+        return refused.code
+    got, _ = answer_rows(plan, [list(r) for r in _ran(loaded(view, data), plan.sql)])
+    return [tuple(_plain(v) for v in row) for row in got]
+
+
+def figure(view, asked, question, data=ROWS):
+    """The first figure of a one-row answer, or the code told in place of it."""
+    found = told(view, asked, question, data)
+    return found if isinstance(found, str) else pytest.approx(found[0][0], abs=5e-4)
+
+
+def noted(view, asked, question):
+    """The notes of a reading, each its code and what it says."""
+    read = read_held(view, asked, question, may_send_back=True)
+    assert read.correction is None
+    return [(n.code, dict(n.params)) for n in read.notes]
+
+
+ALONE = "재작업률은?"  # the term's word said as a part of the definition's name alone
+OF_THEM = "재작업 건의 재작업률은?"  # said beside it too
+
+# One condition written each way a spec may write it, and what it keeps of rework (Y, N).
+SAME_AS_REWORK = [
+    [REWORK],
+    [cond("rework", "in", ["Y"])],
+    [{"any_of": [REWORK, REWORK]}],
+    [{"all_of": [REWORK, cond("rework", "in", ["Y", "N"])]}],
+    [{"none_of": [{"none_of": [REWORK]}]}],
+    [cond("rework", "=", "Y", via=[])],
+    [cond("rework", "between", ["Y", "Y"])],
+    [cond("rework", "like", "Y")],
+    [REWORK, cond("rework", "!=", "N")],
+]
+
+
+@pytest.mark.parametrize("question", [ALONE, OF_THEM])
+@pytest.mark.parametrize("filters", SAME_AS_REWORK)
+def test_the_numerators_condition_said_again_leaves_the_rate_as_it_is(filters, question):
+    view = world(RATE)
+    assert figure(view, spec(ref(RATE)), question) == 0.25
+    assert figure(view, spec(ref(RATE, filters=filters)), question) == 0.25
+    assert figure(view, spec(ref(RATE), filters=filters), question) == 0.25
+
+
+@pytest.mark.parametrize("question", [ALONE, OF_THEM])
+@pytest.mark.parametrize("name", ["재작업", "재작업률"])
+def test_the_numerators_term_said_again_leaves_the_rate_as_it_is(name, question):
+    view = world(RATE)
+    assert figure(view, spec(ref(RATE, used_terms=[name])), question) == 0.25
+    assert figure(view, spec(ref(RATE), used_terms=[name]), question) == 0.25
+
+
+@pytest.mark.parametrize(
+    ("said", "code"),
+    [
+        # Rows of no value, and of a value not listed, are of these and not of the numerator.
+        ({"filters": [cond("rework", "!=", "N")]}, UNSETTLED),
+        ({"filters": [cond("rework", "not in", ["N"])]}, UNSETTLED),
+        ({"filters": [{"none_of": [cond("rework", "=", "N")]}]}, UNSETTLED),
+        ({"filters": [cond("rework", ">", "N")]}, UNSETTLED),
+        # No rework is left to count: 0 whatever the data hold.
+        ({"filters": [cond("rework", "=", "y")]}, CONSTANT),
+        ({"filters": [cond("rework", "=", "N")]}, CONSTANT),
+        ({"filters": [cond("rework", "is null", "")]}, CONSTANT),
+        ({"excluded_terms": ["재작업"]}, CONSTANT),
+        # Reworks alone are left on both sides: 1 whatever the data hold.
+        ({"used_terms": ["완료재작업"]}, CONSTANT),
+    ],
+)
+def test_a_reading_the_values_cannot_tell_or_of_one_number_is_sent_back(said, code):
+    view = world(RATE)
+    assert told(view, spec(ref(RATE, **said)), OF_THEM) == code
+    assert told(view, spec(ref(RATE), **said), OF_THEM) == code
+
+
+def test_rows_of_no_value_and_values_not_listed_are_why():
+    """The same condition gives 2 of 4 here, and 2 of 2 on the rows above: neither is the
+    rate (2 of 10), and the knowledge says neither that such rows are nor that none is."""
+    view, other = world(RATE), spec(ref(RATE, filters=[cond("rework", "!=", "N")]))
+    more = [repair(9, "m1", None, "oil", "done", 1.0), repair(10, "m1", "P", "oil", "done", 1.0)]
+    data = {**ROWS, "plant.repairs": [*ROWS["plant.repairs"], *more]}
+    assert figure(view, spec(ref(RATE)), ALONE, data) == 0.2
+    assert told(view, other, ALONE, data) == UNSETTLED
+
+
+@pytest.mark.parametrize(
+    ("said", "value"),
+    [
+        ({"filters": [L1]}, 0.4),
+        ({"used_terms": ["일라인"]}, 0.4),
+        ({"filters": [on_machine("line", "!=", "L1")]}, 0.0),
+        ({"excluded_terms": ["일라인"]}, 0.0),
+        ({"filters": [TYRE]}, 0.25),
+        ({"filters": [DONE]}, 1 / 3),
+        ({"filters": [LONG_ENOUGH]}, 0.0),
+        ({"filters": [cond("rework", "in", ["Y", "N"])]}, 0.25),
+        ({"filters": [{"any_of": [REWORK, TYRE]}]}, 0.4),
+        ({"rows_in": [powered(">", "10")]}, 0.4),
+    ],
+)
+def test_any_other_condition_narrows_both_figures(said, value):
+    assert figure(world(RATE), spec(ref(RATE, **said)), ALONE) == value
+
+
+def test_two_references_each_on_its_own_rows():
+    two = spec(
+        ref(RATE, "all"),
+        ref(RATE, "a", filters=[L1]),
+        ref(RATE, "b", used_terms=["재작업"], filters=[on_machine("line", "=", "L2")]),
+    )
+    [row] = told(world(RATE), two, OF_THEM)
+    assert row[:3] == (0.25, 0.4, 0.0)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"used_terms": ["재작업"], "filters": [L1]},
+        {"used_terms": ["재작업", "일라인"]},
+        {"filters": [REWORK, L1]},
+        {"filters": [{"all_of": [L1, REWORK]}]},
+    ],
+)
+def test_said_again_with_another_condition_the_other_alone_narrows(said):
+    view = world(RATE)
+    assert figure(view, spec(ref(RATE, **said)), OF_THEM) == 0.4
+    by_line = [{"table": "plant.machines", "column": "line", "label": "line"}]
+    assert [r[:2] for r in told(view, spec(ref(RATE), dimensions=by_line, **said), OF_THEM)] == [
+        ("L1", 0.4)
+    ]
+
+
+DONE_SHARE = definition("28", "완료비율", count("d", DONE), count("n"))  # 6/8, 6/9 with r9
+STATUS = column("status", "string", "code", values=["done", "open", "wait"])
+WAITING = {
+    **ROWS,
+    "plant.repairs": [*ROWS["plant.repairs"], repair(9, "m1", "N", "oil", "wait", 1)],
+}
+IN_HAND = cond("status", "in", ["done", "open"])
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        ({}, 6 / 9),
+        ({"filters": [DONE]}, 6 / 9),
+        # Of those done or open, the done: what is no condition of the definition holds.
+        ({"filters": [IN_HAND]}, 6 / 8),
+        ({"filters": [DONE, IN_HAND]}, 6 / 8),
+        ({"used_terms": ["완료"], "filters": [IN_HAND]}, 6 / 8),
+        ({"filters": [DONE, cond("status", "!=", "open")]}, 6 / 7),
+        # Said twice, each its own way.
+        ({"filters": [DONE, cond("status", "like", "done")]}, 6 / 9),
+        ({"used_terms": ["완료"], "filters": [DONE]}, 6 / 9),
+        # The definition's together, neither of them alone: which narrows is not said.
+        ({"filters": [IN_HAND, cond("status", "in", ["done", "wait"])]}, UNSETTLED),
+    ],
+)
+def test_the_part_said_again_is_left_out_and_the_rest_narrows(said, answer):
+    view = with_columns(DONE_SHARE, STATUS)
+    assert figure(view, spec(ref(DONE_SHARE, **said)), "?", WAITING) == answer
+
+
+def test_by_line_a_rate_of_no_rework_is_zero_not_empty():
+    by_line = [{"table": "plant.machines", "column": "line", "label": "line"}]
+    asked = spec(ref(RATE, used_terms=["재작업"]), dimensions=by_line)
+    assert sorted(r[:2] for r in told(world(RATE), asked, OF_THEM)) == [("L1", 0.4), ("L2", 0.0)]
+
+
+# A condition of numbers: the same rows whatever numbers the column may hold, or not known.
+
+
+def hours_of(type_):
+    return with_columns(LONG, column("hours", type_, "measure"))
+
+
+@pytest.mark.parametrize("type_", ["double", "int", "decimal(10,2)"])
+@pytest.mark.parametrize(
+    "filters",
+    [
+        [LONG_ENOUGH],
+        [cond("hours", ">=", "5.0")],
+        [{"all_of": [LONG_ENOUGH, cond("hours", ">=", "5")]}],
+        [{"none_of": [cond("hours", "<", "5"), cond("hours", "is null", "")]}],
+    ],
+)
+def test_the_same_number_said_again_leaves_the_share_as_it_is(filters, type_):
+    assert figure(hours_of(type_), spec(ref(LONG, filters=filters)), "장시간비율은?") == 0.375
+
+
+@pytest.mark.parametrize(
+    ("type_", "filters", "answer"),
+    [
+        # Between 4 and 5 a whole number holds none, a double may.
+        ("int", [cond("hours", ">", "4")], 0.375),
+        ("double", [cond("hours", ">", "4")], UNSETTLED),
+        ("decimal(10,2)", [cond("hours", ">", "4")], UNSETTLED),
+        ("decimal(10,2)", [cond("hours", ">", "4.99")], 0.375),
+        ("double", [cond("hours", ">", "4.99")], UNSETTLED),
+        # 5 itself, called by both: which of them it is of is the one thing they differ by.
+        ("double", [cond("hours", ">", "5")], UNSETTLED),
+        ("int", [cond("hours", ">", "5")], UNSETTLED),
+        ("double", [cond("hours", ">=", "5시간")], UNSETTLED),
+        # Repairs of 4 hours are among these and are not long: a narrowing.
+        ("double", [cond("hours", ">", "3")], 0.75),
+        ("int", [cond("hours", ">", "3")], 0.75),
+        ("double", [cond("hours", "<", "9")], 2 / 7),
+        # Said again with another bound: of those up to 8 hours, and of 3 and more.
+        ("double", [LONG_ENOUGH, cond("hours", "<=", "100")], 0.375),
+        ("double", [LONG_ENOUGH, cond("hours", "<=", "8")], 2 / 7),
+        ("double", [{"all_of": [cond("hours", ">", "3"), LONG_ENOUGH]}], 0.75),
+        # Long ones alone, on both sides.
+        ("double", [cond("hours", "between", ["5", "999"])], CONSTANT),
+        ("double", [cond("hours", ">", "6")], CONSTANT),
+        ("double", [cond("hours", "<", "5")], CONSTANT),
+    ],
+)
+def test_another_number_narrows_or_is_sent_back(type_, filters, answer):
+    found = figure(hours_of(type_), spec(ref(LONG, filters=filters)), "장시간비율은?")
+    assert found == answer
+
+
+# A condition on a joined table, by its relationship.
+
+
+@pytest.mark.parametrize("via", [[], [JOINS[0].id]])
+def test_the_one_relationship_named_or_not_is_the_same_condition(via):
+    again = spec(ref(L1_SHARE, filters=[on_machine("line", "=", "L1", via=via)]))
+    assert figure(world(L1_SHARE), again, "일라인비중은?") == 0.625
+    assert figure(world(L1_SHARE), spec(ref(L1_SHARE, used_terms=["일라인"])), "?") == 0.625
+    other = spec(ref(L1_SHARE, filters=[on_machine("line", "!=", "L2")]))
+    assert told(world(L1_SHARE), other, "?") == UNSETTLED
+
+
+def relationship(name, child_column):
+    return JoinKnowledge(
+        id=name,
+        child_table="plant.repairs",
+        parent_table="plant.machines",
+        pairs=[(child_column, "machine_id")],
+        cardinality="N:1",
+        inner_safe=True,
+    )
+
+
+def test_of_two_relationships_the_condition_is_the_same_only_by_the_same_one():
+    """r1 to r8 are repaired on m1 to m3 now, and were all on m3 (of L2) before."""
+    repairs = REPAIRS.model_copy(
+        update={"columns": [*REPAIR_COLUMNS, column("old_machine_id", "string", "identifier")]}
+    )
+    ways = [relationship("now", "machine_id"), relationship("old", "old_machine_id")]
+    share = definition(
+        "16", "일라인비중", count("l1", on_machine("line", "=", "L1", via=["now"])), count("n")
+    )
+    view = world(share, RATE, view=snapshot([MACHINES, repairs, POWER], ways))
+    data = {**ROWS, "plant.repairs": [(*r, "m3") for r in ROWS["plant.repairs"]]}
+
+    def said(*via):
+        return spec(ref(share, filters=[on_machine("line", "=", "L1", via=list(via))]))
+
+    asked = "일라인비중은?"
+    assert figure(view, spec(ref(share)), asked, data) == 0.625
+    assert figure(view, said("now"), asked, data) == 0.625
+    assert told(view, said(), asked, data) == UNSETTLED  # which of the two is not said
+    # Of the repairs whose machine was of L1 then (none here): a number of its own.
+    assert told(view, said("old"), asked, data) == [(None, 0, 0)]
+    # Beside a rate of neither, the relationship is asked for as for any other condition.
+    assert told(view, spec(ref(RATE, filters=[L1])), ALONE, data) == "path.ambiguous"
+
+
+# Definitions of other shapes.
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        ({}, 0.25),
+        ({"filters": [TYRE]}, 0.25),
+        ({"used_terms": ["타이어"]}, 0.25),
+        ({"filters": [cond("kind", "!=", "oil")]}, 0.25),
+        ({"filters": [REWORK]}, 0.25),
+        ({"filters": [{"all_of": [REWORK, TYRE]}]}, 0.25),
+        ({"used_terms": ["재작업", "타이어"]}, 0.25),
+        ({"filters": [DONE]}, 1 / 3),
+        ({"filters": [REWORK, DONE]}, 1 / 3),
+        ({"filters": [OIL]}, CONSTANT),
+    ],
+)
+def test_a_condition_both_figures_have_and_the_numerators_own(said, answer):
+    assert figure(world(TYRE_RATE), spec(ref(TYRE_RATE, **said)), "?") == answer
+
+
+@pytest.mark.parametrize("name", ["완료재작업", "완료", "재작업"])
+def test_a_term_of_both_conditions_of_the_numerator_is_said_once(name):
+    again = spec(ref(DONE_RATE, used_terms=[name]))
+    assert figure(world(DONE_RATE), again, "완료재작업률은?") == 1 / 3
+    assert figure(world(DONE_RATE), again, "그 비율은?") == 1 / 3
+
+
+def test_the_definitions_own_term_and_rows_said_again():
+    own = definition("14", "재작업률", count("r", used_terms=["재작업"]), count("n"))
+    assert figure(world(own), spec(ref(own)), "?") == 0.25
+    assert figure(world(own), spec(ref(own, used_terms=["재작업"])), "?") == 0.25
+    assert figure(world(own), spec(ref(own, filters=[REWORK])), "?") == 0.25
+    assert figure(world(own), spec(ref(own, filters=[L1])), "?") == 0.4
+    share = definition("15", "고전력비율", count("p", rows_in=[powered(">=", "50")]), count("n"))
+    assert figure(world(share), spec(ref(share)), "?") == 0.625
+    assert figure(world(share), spec(ref(share, rows_in=[powered(">=", "50")])), "?") == 0.625
+    assert told(world(share), spec(ref(share, rows_in=[powered(">=", "10")])), "?") == UNSETTLED
+
+
+REWORKED_ONCE = {"table": "plant.repairs", "filters": [REWORK], "subject": "plant.machines"}
+ON_L1 = {"table": "plant.machines", "filters": [L1], "subject": "plant.machines"}
+REWORKED_MACHINE = concept("재작업 장비", on="plant.machines")
+REWORKED_MACHINE.structure.related_rows = [
+    DefinitionRelated(table="plant.repairs", conditions=[DefinitionCondition(**REWORK)])
+]
+
+
+@pytest.mark.parametrize(
+    ("held", "said", "answer"),
+    [
+        # Of the machines reworked once the repairs not reworked are counted too: 2 of 5.
+        (RATE, {"rows_in": [REWORKED_ONCE]}, 0.4),
+        (RATE, {"used_terms": ["재작업 장비"]}, 0.4),
+        (KWH, {"used_terms": ["재작업 장비"]}, 26.0),
+        (RATE, {"rows_in": [ON_L1]}, 0.4),
+        # The machine a repair is of is the repair's own: its line is what the share is of.
+        (L1_SHARE, {"rows_in": [ON_L1]}, UNSETTLED),
+    ],
+)
+def test_rows_required_are_the_rows_own_only_where_it_points_to_them(held, said, answer):
+    view = world(held, terms=[*CONCEPTS, REWORKED_MACHINE])
+    assert figure(view, spec(ref(held, **said)), "그 값은?") == answer
+
+
+REWORK_HOURS = definition("18", "건당재작업시간", hours("h", REWORK), count("n"))  # 3/8
+BOTH = definition("19", "완료재작업비율", count("r", REWORK, DONE), count("n"))  # 2/8
+NET = definition("20", "순시간", hours("t", TYRE), hours("o", OIL), op="difference")  # 18 - 14
+NOT_REWORKED = definition("29", "정상 건수", count("n"), count("r", REWORK), op="difference")  # 6
+OF_TYRES = definition("17", "타이어기준재작업률", count("r", REWORK), count("t", TYRE))  # 2/4
+
+
+@pytest.mark.parametrize(
+    ("held", "said", "answer"),
+    [
+        (REWORK_HOURS, {}, 0.375),
+        (REWORK_HOURS, {"filters": [L1]}, 0.6),
+        # 3 hours over 2 reworks is a number of its own: which of the two was meant?
+        (REWORK_HOURS, {"filters": [REWORK]}, UNSETTLED),
+        (REWORK_HOURS, {"used_terms": ["재작업"]}, UNSETTLED),
+        (BOTH, {}, 0.25),
+        (BOTH, {"filters": [REWORK, DONE]}, 0.25),
+        (BOTH, {"used_terms": ["완료재작업"]}, 0.25),
+        # One of its two conditions: the done of the reworked is a number of its own.
+        (BOTH, {"filters": [REWORK]}, UNSETTLED),
+        (BOTH, {"filters": [DONE]}, UNSETTLED),
+        (BOTH, {"filters": [REWORK, cond("status", "in", ["done", "open"])]}, UNSETTLED),
+        (NET, {}, 4.0),
+        (NET, {"filters": [L1]}, -3.0),
+        (NET, {"filters": [TYRE]}, UNSETTLED),
+        # No hours of oil left: the hours of tyres alone, or the definition?
+        (NET, {"filters": [cond("kind", "in", ["tyre", "x"])]}, UNSETTLED),
+        (NOT_REWORKED, {}, 6.0),
+        (NOT_REWORKED, {"filters": [L1]}, 3.0),
+        (NOT_REWORKED, {"filters": [REWORK]}, UNSETTLED),
+        (OF_TYRES, {}, 0.5),
+        (OF_TYRES, {"filters": [TYRE]}, UNSETTLED),
+        (OF_TYRES, {"filters": [REWORK]}, UNSETTLED),
+        (OF_TYRES, {"filters": [DONE]}, 2 / 3),
+        (PER_REWORK, {}, 4.0),
+        (PER_REWORK, {"filters": [REWORK]}, 4.0),
+        (PER_REWORK, {"filters": [L1]}, 2.5),
+        (PER_DONE, {"filters": [DONE]}, UNSETTLED),
+        (PER_DONE, {"filters": [L1]}, 15 / 4),
+    ],
+)
+def test_a_condition_of_one_figure_that_is_no_share_is_sent_back(held, said, answer):
+    assert figure(world(held), spec(ref(held, **said)), "그 값은?") == answer
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        ({}, 16.875),
+        ({"filters": [L1]}, 26.0),
+        ({"filters": [on_machine("line", "=", "L2")]}, 5 / 3),
+        ({"used_terms": ["일라인"]}, 26.0),
+        ({"excluded_terms": ["일라인"]}, 5 / 3),
+        ({"filters": [DONE]}, "path.none"),
+        ({"rows_in": [{"table": "plant.repairs", "filters": [cond("status", "=", "open")]}]}, 11.0),
+    ],
+)
+def test_figures_of_two_tables_are_narrowed_each_by_its_own_relationship(said, answer):
+    assert figure(world(KWH), spec(ref(KWH, **said)), "건당전력은?") == answer
+
+
+def test_a_calculation_of_one_figure_is_narrowed_and_its_own_condition_changes_nothing():
+    alone = definition("23", "재작업 건수", count("재작업 건수", REWORK))
+    view = world(alone)
+    assert told(view, spec(ref(alone)), "?") == [(2,)]
+    assert told(view, spec(ref(alone, filters=[REWORK])), "?") == [(2,)]
+    assert told(view, spec(ref(alone, filters=[TYRE])), "?") == [(1,)]
+    assert told(view, spec(ref(alone, filters=[cond("rework", "=", "N")])), "?") == CONSTANT
+
+
+def test_the_key_counted_is_the_rows_counted():
+    keyed = definition("24", "재작업률", {**count("r", REWORK), "column": "repair_id"}, count("n"))
+    assert figure(world(keyed), spec(ref(keyed, filters=[REWORK])), "?") == 0.25
+    # Machines reworked of the machines repaired: one kind of count too (2 of 3).
+    machines = {"aggregation": "count_distinct", "column": "machine_id"}
+    share = definition("25", "재작업 장비율", count("r", REWORK) | machines, count("n") | machines)
+    assert figure(world(share), spec(ref(share, filters=[REWORK])), "?") == 2 / 3
+    # Hours recorded over repairs is no share of one kind of count.
+    other = definition("26", "비율", {**count("r", REWORK), "column": "hours"}, count("n"))
+    assert told(world(other), spec(ref(other, filters=[REWORK])), "?") == UNSETTLED
+
+
+# Where the question says the term: as a part of the definition's name, or beside it.
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("완료 건당 시간은?", 32 / 6),
+        ("라인별이 아니라 전체의 완료건당시간은?", 32 / 6),
+        ("완료된 수리 중 완료 건당 시간은?", UNSETTLED),
+        ("완료 건당 시간은, 완료 수리만 보면?", UNSETTLED),
+        ("그럼 그 값은?", UNSETTLED),  # the definition is not named: its rule is by the values
+    ],
+)
+def test_a_term_said_only_in_the_definitions_name_is_a_part_of_it(question, answer):
+    view = world(PER_DONE)
+    assert figure(view, spec(ref(PER_DONE, used_terms=["완료"])), question) == answer
+
+
+def test_a_condition_written_as_a_filter_has_no_word_to_find():
+    asked = spec(ref(PER_DONE, filters=[DONE]))
+    assert told(world(PER_DONE), asked, "완료 건당 시간은?") == UNSETTLED
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("What are the hours per completed repair?", 32 / 6),
+        ("What are the hours per completed repair, completed ones only?", UNSETTLED),
+        ("Of the repairs completed, what are the hours-per-completed repair?", UNSETTLED),
+        # In no name of the term's: whether the question says it is not known.
+        ("完了1件あたりの時間は?", UNSETTLED),
+    ],
+)
+def test_the_name_and_the_term_in_another_language(question, answer):
+    """A definition and a term are found by the names they go by, in any language."""
+
+    def named(label):
+        return TextForm(label=label, origin="generated", basis="b")
+
+    view = world(
+        PER_DONE,
+        terms=[concept("완료", DONE, i18n={"en": named("completed")})],
+    )
+    said = DocumentDefinition(
+        word=PER_DONE.term,
+        meaning="",
+        document_id="guide",
+        i18n={
+            "en": named("hours per completed repair"),
+            "ja": named("完了1件あたりの時間"),
+        },
+    )
+    held = PER_DONE.model_copy(update={"id": document_id("guide", PER_DONE.term)})
+    view = view.model_copy(update={"terms": [of_document(held), *view.terms[1:]]})
+    view._document_definitions = [said]
+    assert figure(view, spec(ref(held, used_terms=["완료"])), question) == answer
+
+
+def test_a_short_name_inside_another_word_is_not_the_term_said():
+    """ "CR" is no word of "increase": the term is said in the definition's name alone."""
+    per = definition("27", "time per CR", hours("h"), count("d", DONE))
+    view = world(per, terms=[concept("CR", DONE)])
+    asked = spec(ref(per, used_terms=["CR"]))
+    assert figure(view, asked, "What is the time per CR after the increase?") == 32 / 6
+    assert told(view, asked, "Of CRs, what is the time per CR?") == UNSETTLED
+
+
+# What the whole question says, where a figure beside the definition's is counted too.
+
+
+@pytest.mark.parametrize("by_line", [False, True])
+def test_a_condition_of_the_whole_question_stays_with_the_figures_beside(by_line):
+    """The repairs of rework and the rework rate, on the reworked: 2 and 2 of 8. The rate of
+    the reworked alone is 1 whatever the data hold."""
+    lines = [{"table": "plant.machines", "column": "line", "label": "line"}] if by_line else []
+    asked = spec(count("수리 건수"), ref(RATE), dimensions=lines, filters=[REWORK])
+    found = sorted(told(world(RATE), asked, "재작업 건의 수리 건수와 재작업률은?"))
+    if by_line:
+        assert [r[:3] for r in found] == [("L1", 2, 0.4), ("L2", 0, 0.0)]
+    else:
+        assert [r[:2] for r in found] == [(2, 0.25)]
+
+
+@pytest.mark.parametrize(
+    ("label", "question", "repairs"),
+    [
+        ("수리 건수", "수리 건수와 재작업률은?", 8),
+        ("재작업 건수", "재작업률과 그 건수는?", 2),
+        ("건수", "재작업 건수와 재작업률은?", 2),
+        ("건수", "재작업한 수리의 건수와 재작업률은?", 2),
+    ],
+)
+def test_a_term_of_the_whole_question_goes_where_it_is_said(label, question, repairs):
+    asked = spec(count(label), ref(RATE), used_terms=["재작업"])
+    [row] = told(world(RATE), asked, question)
+    assert row[:2] == (repairs, 0.25)
+
+
+@pytest.mark.parametrize(
+    ("said", "answer"),
+    [
+        ({"filters": [cond("rework", "!=", "N")]}, UNSETTLED),
+        ({"filters": [DONE]}, (6, 1 / 3)),
+        ({"filters": [REWORK, L1]}, (2, 0.4)),
+        ({"filters": [{"all_of": [REWORK, TYRE]}]}, (1, 0.25)),
+        ({"filters": [cond("rework", "in", ["Y", "N"])]}, (8, 0.25)),
+        ({"excluded_terms": ["재작업"]}, CONSTANT),
+        ({"used_terms": ["재작업"], "filters": [L1]}, (2, 0.4)),
+    ],
+)
+def test_the_rest_of_what_the_whole_question_says_narrows_every_figure(said, answer):
+    found = told(world(RATE), spec(count("n"), ref(RATE), **said), "재작업한 건수와 재작업률은?")
+    if isinstance(answer, str):
+        assert found == answer
+    else:
+        assert found[0][:2] == pytest.approx(answer, abs=5e-4)
+
+
+def test_of_the_whole_questions_conditions_the_definitions_alone_goes_to_the_others():
+    view = with_columns(DONE_SHARE, STATUS)
+    asked = spec(count("n"), ref(DONE_SHARE), filters=[DONE, IN_HAND])
+    assert told(view, asked, "?", WAITING)[0][:2] == (6, 0.75)
+
+
+def test_what_the_whole_question_says_of_another_shape_is_as_written():
+    """A number of its own, of the rows the question says: not one for every data."""
+    view = world(BOTH, REWORK_HOURS, PER_DONE)
+    assert figure(view, spec(ref(BOTH), filters=[REWORK]), "재작업 건의 그 값은?") == 1.0
+    assert figure(view, spec(ref(REWORK_HOURS), filters=[REWORK]), "?") == 1.5
+    assert figure(view, spec(ref(PER_DONE), filters=[DONE]), "?") == 17 / 6
+    # The hours of tyres less none; and one number for every data: a figure less itself, and
+    # two of no row.
+    tyres = [cond("kind", "in", ["tyre", "x"])]
+    assert figure(world(NET), spec(ref(NET), filters=tyres), "?") == 18.0
+    none = spec(ref(NET), filters=[cond("kind", "in", ["gas", "x"])])
+    assert told(world(NET), none, "?") == CONSTANT
+    assert told(world(NOT_REWORKED), spec(ref(NOT_REWORKED), filters=[REWORK]), "?") == CONSTANT
+
+
+def test_two_definitions_and_a_condition_one_of_them_has():
+    """Of the reworked: the rework rate as defined, the share of long ones among them."""
+    asked = spec(ref(RATE), ref(LONG), ref(LONG, "of oil", filters=[OIL]), filters=[REWORK])
+    [row] = told(world(RATE, LONG), asked, "재작업 건의 재작업률과 장시간비율은?")
+    assert row[:3] == (0.25, 0.0, 0.0)
+    done = spec(ref(RATE), ref(DONE_RATE), used_terms=["재작업"])
+    [row] = told(world(RATE, DONE_RATE), done, "재작업한 것의 재작업률과 완료재작업률은?")
+    assert row[:2] == pytest.approx((0.25, 1 / 3), abs=5e-4)
+
+
+def per_repair():
+    """The hours per repair as a metric: one divided by another."""
+    counted = {"table": "plant.repairs", "time_column": "day"}
+    n = MetricKnowledge(
+        id="plant.repairs.n",
+        name="n",
+        label="n",
+        aggregation="count",
+        target_column="repair_id",
+        **counted,
+    )
+    per = MetricKnowledge(
+        id="plant.repairs.per",
+        name="per",
+        label="건당 시간",
+        aggregation="sum",
+        target_column="hours",
+        divide_by=n.id,
+        **counted,
+    )
+    return snapshot([MACHINES, REPAIRS, POWER], JOINS, metrics=[n, per])
+
+
+def test_a_condition_is_not_moved_to_a_figure_that_would_be_another_by_it():
+    """The hours per repair of the reworked are 3 over 2; a condition of the metric's own
+    leaves the repairs it is divided by all 8."""
+    view, per = (
+        world(RATE, view=per_repair()),
+        {"metric": "plant.repairs.per", "label": "건당 시간"},
+    )
+    assert told(view, spec(per, ref(RATE), filters=[REWORK]), OF_THEM) == CONSTANT
+    assert told(view, spec(per, ref(RATE), filters=[L1]), OF_THEM)[0][:2] == (3.0, 0.4)
+    divided = hours("시간") | {"divide_by": "plant.repairs.n"}
+    assert told(view, spec(divided, ref(RATE), filters=[REWORK]), OF_THEM) == CONSTANT
+    # Said in the definition's name alone it is the definition's, but where a label says it.
+    named = "건당 시간과 재작업률은?"
+    assert told(view, spec(per, ref(RATE), used_terms=["재작업"]), named)[0][:2] == (4.0, 0.25)
+    labelled = spec(per | {"label": "재작업 건당 시간"}, ref(RATE), used_terms=["재작업"])
+    assert told(view, labelled, named) == CONSTANT
+
+
+@pytest.mark.parametrize(
+    ("derive", "answer"),
+    [
+        ({"op": "share", "of": 0}, [("L1", 2, 0.4, 1.0), ("L2", 0, 0.0, 0.0)]),
+        ({"op": "difference", "of": 0, "other": 0}, [("L1", 2, 0.4, 0), ("L2", 0, 0.0, 0)]),
+        ({"op": "rank", "of": 0, "lowest": True}, CONSTANT),
+        ({"op": "percent_rank", "of": 0, "lowest": True}, CONSTANT),
+    ],
+)
+def test_nor_where_a_figure_is_derived_across_the_groups(derive, answer):
+    """By line, the repairs reworked and how each ranks: a line of none would be one more."""
+    lines = [{"table": "plant.machines", "column": "line", "label": "line"}]
+    asked = spec(
+        count("n"), ref(RATE), {"derive": derive, "label": "d"}, dimensions=lines, filters=[REWORK]
+    )
+    found = told(world(RATE), asked, OF_THEM)
+    assert (found if isinstance(found, str) else [r[:4] for r in sorted(found)]) == answer
+
+
+def test_inside_a_query_of_groups():
+    """The machines' rework rates averaged: 1/3, 1/2 and 0. A condition of the whole question
+    says which machines there are too: left out, one of no rework would be averaged in."""
+
+    def asked(beside=None, **more):
+        machine = {"table": "plant.repairs", "column": "machine_id", "label": "machine"}
+        inner = {"measures": [ref(RATE, **(beside or {}))], "dimensions": [machine]}
+        inner |= {"filters": more.pop("filters", [])}
+        average = {"aggregation": "avg", "table": "over", "column": "m0", "label": "average"}
+        return QuerySpec.model_validate(
+            {"answerable": True, "measures": [average], "over": inner, **more}
+        )
+
+    view = world(RATE)
+    average = pytest.approx((1 / 3 + 1 / 2) / 3, abs=5e-4)
+    assert told(view, asked(), OF_THEM)[0][0] == average
+    for beside in ({"used_terms": ["재작업"]}, {"filters": [REWORK]}):
+        assert told(view, asked(beside), OF_THEM)[0][0] == average
+    # Said in the definition's name alone.
+    assert told(view, asked(used_terms=["재작업"]), ALONE)[0][0] == average
+    for more in ({"used_terms": ["재작업"]}, {"filters": [REWORK]}, {"excluded_terms": ["재작업"]}):
+        assert told(view, asked(**more), OF_THEM) == CONSTANT
+
+
+# What the knowledge says of a column's values.
+
+
+def with_rework(rows=None, **more):
+    return with_columns(RATE, column("rework", "string", "code", **more), rows=rows)
+
+
+@pytest.mark.parametrize(
+    ("knowledge", "filters", "answer"),
+    [
+        # Not listed, not read: = Y is = Y, and nothing else is known to be.
+        ({}, [REWORK], 0.25),
+        ({}, [cond("rework", "in", ["Y", "P"])], UNSETTLED),
+        ({}, [cond("rework", "in", ["Y", "N"])], UNSETTLED),
+        # Read, too many to list: another value is there.
+        ({"rows": 90000}, [cond("rework", "in", ["Y", "P"])], 1.0),
+        ({"rows": 90000}, [cond("rework", "in", ["Y", "N"])], 0.25),
+        # Listed: P is none of its values, though one may come.
+        ({"values": ["Y", "N"]}, [cond("rework", "in", ["Y", "P"])], UNSETTLED),
+        ({"values": ["Y", "N"], "rows": 100}, [cond("rework", "in", ["Y", "P"])], UNSETTLED),
+        ({"values": ["Y", "N", "P"]}, [cond("rework", "in", ["Y", "P"])], 1.0),
+        # The one value there is, whole: rows of none still may be.
+        ({"values": ["Y", "N"], "rows": 100}, [cond("rework", "!=", "N")], UNSETTLED),
+    ],
+)
+def test_what_is_known_of_the_values_tells_the_two_apart(knowledge, filters, answer):
+    assert figure(with_rework(**knowledge), spec(ref(RATE, filters=filters)), OF_THEM) == answer
+
+
+def test_values_not_known_of_a_column_that_does_not_bear_on_it_change_nothing():
+    """The reworked and those of tyres, of the done: no figure's own, whatever a status is."""
+    view = with_columns(RATE, column("status", "string", "code"))
+    either = {"any_of": [REWORK, TYRE]}
+    assert figure(view, spec(ref(RATE, filters=[either, DONE])), "?") == 0.5
+    assert figure(view, spec(ref(RATE, filters=[either]), filters=[DONE]), "?") == 0.5
+
+
+def test_a_word_looked_for_in_a_text():
+    note = column("note", "string", "other")
+    repairs = REPAIRS.model_copy(update={"columns": [*REPAIR_COLUMNS, note], "rows": 90000})
+    view = snapshot([MACHINES, repairs, POWER], JOINS)
+    notes = ["again", "Again, leak", "leak", None, "once", "leak", "leak", "leaked"]
+    data = {
+        **ROWS,
+        "plant.repairs": [(*r, n) for r, n in zip(ROWS["plant.repairs"], notes, strict=True)],
+    }
+    share = definition("28", "재발률", count("r", cond("note", "like", "%again%")), count("n"))
+
+    def beside(*filters):
+        return figure(world(share, view=view), spec(ref(share, filters=list(filters))), "?", data)
+
+    assert beside() == beside(cond("note", "like", "%again%")) == 0.25
+    assert beside(cond("note", "like", "%AGAIN%")) == 0.25
+    assert beside(cond("note", "like", "%leak%")) == 0.25  # 1 of the 4 leaks
+    assert beside(cond("note", "=", "again")) == CONSTANT
+    assert beside(cond("note", "not like", "%again%")) == CONSTANT
+    assert beside(cond("note", "is not null", "")) == 2 / 7
+    assert beside(cond("note", "like", "again%")) == UNSETTLED
+
+
+def test_days_and_answers_of_yes_or_no():
+    columns = [*REPAIR_COLUMNS, column("late", "boolean", "attribute")]
+    repairs = REPAIRS.model_copy(update={"columns": columns})
+    view = snapshot([MACHINES, repairs, POWER], JOINS)
+    data = {**ROWS, "plant.repairs": [(*r, r[2] == "Y") for r in ROWS["plant.repairs"]]}
+    late = definition("29", "지연율", count("l", cond("late", "=", "true")), count("n"))
+    first = definition("30", "전반비율", count("f", cond("day", "<=", "2026-07-04")), count("n"))
+
+    def beside(held, *filters):
+        return figure(world(held, view=view), spec(ref(held, filters=list(filters))), "?", data)
+
+    assert beside(late) == beside(late, cond("late", "=", "TRUE")) == 0.25
+    assert beside(late, cond("late", "!=", "false")) == UNSETTLED
+    assert beside(late, cond("late", "=", "false")) == CONSTANT
+    assert beside(first) == beside(first, cond("day", "<", "2026-07-05")) == 0.5
+    assert beside(first, cond("day", "between", ["2026-07-03", "2026-07-06"])) == 0.5
+    assert beside(first, cond("day", "<=", "2026-07-03")) == CONSTANT
+
+
+# What the writer, and then the person, is told.
+
+
+def test_what_is_read_is_said():
+    view = world(RATE)
+    assert noted(view, spec(ref(RATE)), ALONE) == []
+    [(code, said)] = noted(view, spec(ref(RATE, filters=[REWORK])), OF_THEM)
+    assert code == "held.restated" and said["term"] == "재작업률" and "rework" in said["said"]
+    [(code, said)] = noted(view, spec(ref(RATE, used_terms=["재작업"], filters=[L1])), ALONE)
+    assert (code, said) == ("held.restated", {"term": "재작업률", "said": "재작업"})
+    # The definition's own name is no condition: nothing is left out by it.
+    assert noted(view, spec(ref(RATE, used_terms=["재작업률"])), ALONE) == []
+    assert noted(view, spec(ref(RATE, filters=[L1])), ALONE) == []
+
+
+def test_the_writer_is_told_both_readings_and_the_person_what_to_settle():
+    view, asked = world(PER_DONE), spec(ref(PER_DONE, filters=[DONE]))
+    sent = read_held(view, asked, "완료 수리의 완료 건당 시간은?", may_send_back=True)
+    assert sent.spec == asked  # the writer's own, to be written again
+    assert PER_DONE.id in sent.correction and "status = done" in sent.correction
+    assert "measures[0]" in sent.correction and "measures" in sent.correction
+    again = read_held(view, asked, "완료 수리의 완료 건당 시간은?", may_send_back=False)
+    assert again.refused == (UNSETTLED, {"term": "완료 건당 시간", "conditions": "status = done"})
+
+
+def test_an_id_held_nowhere_is_told_first_and_a_field_of_another_number_with_it():
+    view = world(RATE)
+    unknown = spec(ref(RATE, excluded_terms=["재작업"]), {"definition": "doc:0", "label": "y"})
+    sent = read_held(view, unknown, ALONE, may_send_back=True).correction
+    assert "[held.unknown]" in sent
+    refused = read_held(view, unknown, ALONE, may_send_back=False).refused
+    assert refused is not None and refused[0] == "held.unknown"
+    altered = spec(ref(RATE, excluded_terms=["재작업"]), ref(RATE, "y", aggregation="sum"))
+    sent = read_held(view, altered, ALONE, may_send_back=True).correction
+    assert f"[{CONSTANT}]" in sent and "[held.altered]" in sent
+
+
+# A stored spec, read again.
+
+
+def placed_spec(view, asked, question):
+    read = read_held(view, asked, question, may_send_back=True)
+    assert read.correction is None and read.refused is None
+    return read.spec
+
+
+def test_a_stored_spec_is_as_it_was_answered():
+    view = world(RATE)
+    for asked in (
+        spec(ref(RATE)),
+        spec(ref(RATE, filters=[L1])),
+        spec(ref(RATE, used_terms=["재작업"], filters=[L1])),
+        spec(count("n"), ref(RATE), filters=[REWORK]),
+    ):
+        stored = placed_spec(view, asked, OF_THEM)
+        again = read_held(view, stored, OF_THEM, may_send_back=False, replayed=True)
+        assert again.spec == stored and again.refused is None
+        assert not [n for n in again.notes if n.code == "held.restated"]
+        assert told(view, stored, OF_THEM) == told(view, asked, OF_THEM)
+
+
+def test_a_stored_spec_is_read_by_the_definition_as_it_is_now():
+    """The rate was of done repairs; it is of reworks now."""
+    done = definition("a", "재작업률", count("rework", DONE), count("repairs"))
+    beside = [REWORK, L1]
+    stored = placed_spec(world(done), spec(ref(done, filters=beside)), OF_THEM)
+    assert figure(world(done), stored, OF_THEM) == 1.0  # both reworks of L1 are done
+    now = read_held(world(RATE), stored, OF_THEM, may_send_back=False, replayed=True)
+    assert [n.code for n in now.notes] == ["held.changed", "held.restated"]
+    assert figure(world(RATE), stored, OF_THEM) == 0.4
+    # What is left beside it is kept with it, to be read by the next change.
+    assert figure(world(done), now.spec, OF_THEM) == 0.8
+    other = placed_spec(world(done), spec(ref(done, filters=[cond("rework", "!=", "N")])), OF_THEM)
+    refused = read_held(world(RATE), other, OF_THEM, may_send_back=False, replayed=True).refused
+    assert refused is not None and refused[0] == UNSETTLED
+
+
+# The whole answer.
+
+
+@dataclass
+class Writes:
+    """An engine writing the specs given in turn (the last again), each request kept: each an
+    edit of the answer before it where one is given (`edit`)."""
+
+    specs: list[QuerySpec]
+    edit: SpecEdit | None = None
+    name: str = "scripted"
+    asked: list[SpecRequest] = field(default_factory=list)
+
+    def author(self, request: SpecRequest) -> Authored:
+        self.asked.append(request)
+        given = self.specs[min(len(self.asked), len(self.specs)) - 1]
+        return Authored(given, {}, edit=self.edit)
+
+
+class NoModel:
+    def converse(self, **request):
+        raise AssertionError("a scripted answer asks no model")
+
+
+def answered(view, question, *specs, before=None):
+    engine = Writes(list(specs), SpecEdit(edits_previous=True) if before else None)
+    shown = PreviousAnswer(question="?", engine="queryspec", sql="SELECT 1", spec=before)
+    with following(shown if before else None):
+        found = answer(
+            question,
+            view,
+            client=NoModel(),
+            model_id="m",
+            engine=engine,
+            run_sql=on_duck(view, ROWS),
+            today=TODAY,
+            later=(),
+            check=False,
+        )
+    return found, len(engine.asked)
+
+
+def codes(found):
+    return [n.code for n in found.notes]
+
+
+def test_a_term_said_again_is_answered_on_the_first_reading():
+    view = world(RATE)
+    for beside in (
+        {"used_terms": ["재작업"]},
+        {"filters": [REWORK]},
+    ):
+        found, readings = answered(view, ALONE, spec(ref(RATE, "재작업률", **beside)))
+        assert (found.status, found.rows, readings) == ("answered", [["0.25", "2", "8"]], 1)
+        # Said once: neither as a condition its rows were held to, nor as one left out.
+        assert codes(found) == ["held.restated"]
+    listed = spec(
+        ref(RATE, "재작업률", used_terms=["재작업"]),
+        restricting=[{"words": "재작업", "by": ["재작업"]}],
+    )
+    found, readings = answered(view, ALONE, listed)
+    assert (found.rows, readings) == ([["0.25", "2", "8"]], 1)
+
+
+def test_written_so_again_it_is_not_answered_and_says_what_to_settle():
+    view, asked = world(PER_DONE), spec(ref(PER_DONE, "시간", filters=[DONE]))
+    question = "완료된 수리의 완료 건당 시간은?"
+    found, readings = answered(view, question, asked)
+    assert (found.status, found.refusal.code, readings) == ("not_answerable", UNSETTLED, 2)
+    assert "완료 건당 시간" in found.message and "status = done" in found.message
+    # Told the two readings, the writer writes the one meant.
+    per_done = {"derive": {"op": "ratio", "of": 0, "other": 1}, "label": "시간"}
+    meant = spec(hours("hours", DONE), count("done", DONE), per_done)
+    found, readings = answered(view, question, asked, meant)
+    assert (found.status, readings) == ("answered", 2)
+    assert float(found.rows[0][2]) == pytest.approx(17 / 6, abs=1e-3)
+    found, readings = answered(view, question, asked, spec(ref(PER_DONE, "시간")))
+    assert float(found.rows[0][0]) == pytest.approx(32 / 6, abs=1e-3)
+
+
+def test_one_number_for_every_data_is_not_answered():
+    asked = spec(ref(RATE, "비율", excluded_terms=["재작업"]))
+    found, readings = answered(world(RATE), "재작업을 뺀 재작업률은?", asked)
+    assert (found.status, found.refusal.code, readings) == ("not_answerable", CONSTANT, 2)
+    assert "재작업률" in found.message
+
+
+def test_a_follow_up_keeping_a_condition_read_as_the_definitions_keeps_it():
+    """The repairs of rework counted, then: and the rework rate. The condition the edit keeps
+    stays with the count, and is no part of the answer before it left out."""
+    before = spec(count("수리 건수"), filters=[REWORK])
+    asked = spec(count("수리 건수"), ref(RATE, "재작업률"), filters=[REWORK])
+    found, readings = answered(world(RATE), "재작업률도 보여줘", asked, before=before)
+    assert (found.rows, readings) == ([["2", "0.25", "8"]], 1)
+    dropped = spec(count("수리 건수"), ref(RATE, "재작업률"))
+    found, readings = answered(world(RATE), "재작업률도 보여줘", dropped, asked, before=before)
+    assert (found.rows, readings) == ([["2", "0.25", "8"]], 2)
+    assert "sent_back.unkept" in codes(found)
+
+
+HOURS = {"column": {"table": "plant.repairs", "column": "hours"}}
+OF_NOTHING_ELSE = HeldDefinition(
+    id="d1",
+    term="급한 건",
+    kind="condition",
+    table="plant.repairs",
+    condition=OIL,
+    words="?",
+    whole=True,
+)
+
+
+@pytest.mark.parametrize(
+    ("said", "words"),
+    [
+        ({"filters": [L1]}, "line = L1"),
+        ({"filters": [L1, cond("hours", ">=", "2")]}, "line = L1, hours ≥ 2"),
+        ({"filters": [cond("kind", "not in", ["tyre"])]}, "종류 not in tyre"),
+        ({"filters": [cond("hours", "is not null", "")]}, "hours is not null"),
+        ({"filters": [{"any_of": [L1, TYRE]}]}, "line = L1 / 종류 = tyre"),
+        ({"filters": [{"none_of": [L1, TYRE]}]}, "≠ (line = L1 / 종류 = tyre)"),
+        ({"used_terms": ["일라인"]}, "일라인"),
+        ({"excluded_terms": ["일라인"], "used_terms": ["타이어"]}, "타이어, ≠ 일라인"),
+        ({"rows_in": [powered(">", "10")]}, "power (kwh > 10)"),
+        ({"rows_in": [powered(">", "10") | {"present": False}]}, "≠ power (kwh > 10)"),
+        ({"filters": [{"definition": "d1"}]}, "급한 건"),
+        (
+            {"filters": [{"compared": {"expression": HOURS, "op": ">", "value": 1.5}}]},
+            "(hours) > 1.5",
+        ),
+        (
+            {
+                "filters": [
+                    {
+                        "columns": {
+                            "column": {"table": "plant.repairs", "column": "repair_id"},
+                            "op": "!=",
+                            "other": {"table": "plant.repairs", "column": "machine_id"},
+                        }
+                    }
+                ]
+            },
+            "repair_id ≠ machine_id",
+        ),
+    ],
+)
+def test_what_the_rows_were_narrowed_to_is_said(said, words):
+    view = with_columns(
+        RATE, column("kind", "string", "code", values=["tyre", "oil"], label="종류")
+    )
+    urgent = of_document(OF_NOTHING_ELSE).model_copy(update={"source": SESSION_SOURCES[0]})
+    view = view.model_copy(update={"terms": [*view.terms, urgent]})
+    found, readings = answered(view, "그 수리의 재작업률은?", spec(ref(RATE, "재작업률", **said)))
+    assert (found.status, readings) == ("answered", 1)
+    [told] = [n for n in found.notes if n.code == "held.narrowed"]
+    assert told.params == {"measure": "재작업률", "conditions": words}
+
+
+def test_a_share_of_the_same_rows_on_both_sides_is_said():
+    """The reworked are all of L1 and done: another condition may leave them alone."""
+    view = world(RATE)
+    of_r1 = cond("repair_id", "in", ["r1", "r4"])
+    found, _ = answered(view, "r1, r4의 재작업률은?", spec(ref(RATE, "재작업률", filters=[of_r1])))
+    assert found.rows == [["1.0", "2", "2"]] and "held.same_rows" in codes(found)
+    found, _ = answered(view, "L1의 재작업률은?", spec(ref(RATE, "재작업률", filters=[L1])))
+    assert "held.same_rows" not in codes(found)
+    found, _ = answered(view, ALONE, spec(ref(RATE, "재작업률")))
+    assert codes(found) == []

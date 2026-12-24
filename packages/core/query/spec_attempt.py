@@ -40,6 +40,7 @@ from core.query.plan.errors import Unsupported
 from core.query.plan.held import (
     HandWritten,
     HeldRefused,
+    Placed,
     applied_over,
     hand_written,
     one_pairing,
@@ -52,7 +53,7 @@ from core.query.relative_days import as_written, resolved
 from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
 from core.query.service_choice import person_words
 from core.query.settle import SenseReading, by_sense, settle
-from core.query.spec import Clarification, QuerySpec
+from core.query.spec import Clarification, Condition, ConditionTree, QuerySpec
 from core.query.stated_scopes import read_as
 from core.query.stated_sum import stated_sum
 from core.query.via_repair import ViaRepair
@@ -201,6 +202,11 @@ class HeldReading:
     refused: tuple[str, dict[str, Any]] | None = None
     unplanned: Unsupported | None = None
     misbound: tuple[Misbound, ...] = ()
+    # The terms said beside a definition and left out as its own (query/restated_rows.py), by
+    # the names the spec wrote: used, as a term of the spec's is. And the whole question's
+    # conditions so left out, the spec's as a follow-up's edit is compared (spec_edit).
+    restated: tuple[str, ...] = ()
+    conditions: tuple[Condition | ConditionTree, ...] = ()
 
 
 def read_held(
@@ -216,7 +222,10 @@ def read_held(
     definition, one written otherwise sent back once (`may_send_back`), then applied over
     when it is one definition in one place, else refused. A replayed spec is not compared
     by hand (it is no new writing): placed as it was stored. With nothing held and nothing
-    referred to, `spec` as it is."""
+    referred to, `spec` as it is. What is said of the rows of a document's calculation is read
+    before it is placed (query/restated_rows.py): what cannot be is sent back once too."""
+    from core.query.restated_rows import RowsRead, rows_read
+
     held = held_in(snapshot)
     if not held and not tagged(spec) and not unplaced(spec):
         return HeldReading(spec)
@@ -238,26 +247,39 @@ def read_held(
             from core.query.document_pairs import paired_request
 
             spec, held = paired_request(snapshot, spec, held)
-        found = placed(spec, held)
+        beside = RowsRead(spec)
+
+        def rows(written: QuerySpec) -> QuerySpec:
+            nonlocal beside
+            beside = rows_read(snapshot, written, held, question)
+            return beside.spec
+
+        found = placed(spec, held, rows)
     except HeldRefused as refused:
         return HeldReading(spec, refused=(refused.code, refused.params))
     except Unsupported as error:
         return HeldReading(spec, unplanned=error)
-    if found.unknown or found.misplaced or found.altered:
+    if found.unknown or found.misplaced or found.altered or beside.unsettled:
         if not may_send_back:
             if first := (*found.unknown, *found.misplaced):
                 return HeldReading(spec, refused=("held.unknown", {"definition": first[0]}))
+            if beside.unsettled:
+                return HeldReading(spec, refused=beside.refused())
             # A document's number computed another way than it says: no figure of a spec, which
             # refers to it or does not. A later path writes its own query, told its words.
             other = found.altered[0]
             field = f"{other.at}.{other.fields[0]}"
             return HeldReading(spec, unplanned=Unsupported("plan.unplanned", field=field))
-        repairs.append(found.repair(held))
+        repairs += [told for told in (found.repair(held), beside.repair()) if told]
+        if beside.unsettled:
+            found = Placed(spec)  # as it was written, to be written again
     return HeldReading(
         found.spec,
-        (*notes, *found.notes),
+        (*notes, *found.notes, *beside.notes),
         "\n".join(repairs) or None,
         misbound=tuple(misbound(found.spec, held.values())),
+        restated=beside.restated,
+        conditions=beside.conditions,
     )
 
 
@@ -296,11 +318,14 @@ def read_meaning(
     today: date,
     question: str,
     answered: Sequence[Mapping[str, str]] = (),
+    restated: Sequence[str] = (),
 ) -> MeaningReading:
+    """The spec's words read by the knowledge. `restated`: the terms it listed that a
+    document's calculation it refers to has already (HeldReading.restated)."""
     from core.query.defined_concepts import with_definitions
 
     # The concepts people defined, counted as defined: its days resolved, before the reading.
-    defined = with_definitions(snapshot, period.spec, question, today, answered)
+    defined = with_definitions(snapshot, period.spec, question, today, answered, restated)
     if defined.refused is not None or defined.asking is not None:
         return MeaningReading(
             SenseReading(defined.spec),

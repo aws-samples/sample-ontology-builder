@@ -4914,15 +4914,143 @@ def held_example(c: Chooser, kind: str | None = None) -> tuple[Example, dict[str
 # What the calculation is: one figure, a rate of some of its rows, one of two columns, a
 # difference, one of two tables' rows.
 CALCULATIONS = ("one", "rate", "per", "difference", "apart")
-# What its reference says beside the id: nothing, conditions of its rows, rows elsewhere, a
-# window, another period, one of its own conditions again, a field of another number.
-CALCULATION_ROWS = ("none", "filters", "rows_in", "window", "period_shift", "again", "altered")
+# What is said beside its id: nothing, conditions of its rows, rows elsewhere, a window,
+# another period, a field of another number; or conditions drawn by its own (each again, by
+# another writing, another of its column, any), beside the id or of the whole question.
+CALCULATION_ROWS = (
+    "none",
+    "filters",
+    "rows_in",
+    "window",
+    "period_shift",
+    "altered",
+    "again",
+    "asked",
+)
+# The values the conditions call: a column's own and one it does not hold, and numbers written
+# to one place or more.
+_CALLED = {
+    "platform": ["aos", "ios", "web"],
+    "status": ["PAID", "REFUND", "HELD"],
+    "tier": ["gold", "silver", "tin"],
+    "country": ["KR", "JP", "US"],
+    "test_yn": ["N", "Y"],
+    "amt": ["1", "2", "2.5", "4.99", "5", "9"],
+    "qty": ["0", "1", "2", "3"],
+    "price": ["-2.5", "0", "0.1", "0.11", "1.25"],
+}
 
 
-def _calculation(c: Chooser, w: World, kind: str) -> list[Measure]:
-    """The measures a document's calculation is held as, its number last."""
-    some = {"filters": [_cond(c, PAY, "platform", "code")]} if c.chance(0.4) else {}
-    amount = Measure(table=PAY, aggregation="sum", column="amt", label="금액", **some)
+def _known_values(c: Chooser, w: World) -> None:
+    """How much the knowledge says of the values the conditions call: a column's listed, or
+    not; of a table the profile read whole, read in part, or did not."""
+    listed = {name: _CALLED[name][:2] for name in ("status", "country", "test_yn")}
+    tables = []
+    for t in w.snapshot.tables:
+        if t.id in (PAY, PLAYERS):
+            columns = [
+                col.model_copy(update={"values": listed[col.name]})
+                if col.name in listed and c.chance(0.5)
+                else col
+                for col in t.columns
+            ]
+            t = t.model_copy(update={"columns": columns, "rows": c.pick([None, 100, 90_000])})
+        tables.append(t)
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+
+
+def _of_column(c: Chooser, table: str, column: str) -> Condition:
+    """A condition on a column of the row's, any of the values called."""
+    own, called = {"table": table, "column": column}, _CALLED[column]
+    if column in ("amt", "qty", "price"):
+        op = c.pick(["=", "!=", ">", ">=", "<", "<=", "between", "is null", "is not null"])
+        if op == "between":
+            low = c.int(0, len(called) - 1)
+            high = c.int(low, len(called) - 1)
+            return Condition(**own, op=op, value=[called[low], called[high]])
+        return Condition(**own, op=op, value="" if "null" in op else c.pick(called))
+    op = c.pick(["=", "=", "in", "!=", "not in", "like", "not like", "is null", "is not null"])
+    if op in ("in", "not in"):
+        return Condition(**own, op=op, value=c.subset(called, 1, 2))
+    if "null" in op:
+        return Condition(**own, op=op, value="")
+    value = c.pick(called)
+    return Condition(**own, op=op, value=value[0] + "%" if "like" in op else value)
+
+
+def _of_a_row(c: Chooser, *, players: bool = False) -> Condition | ConditionTree:
+    """A condition on a purchase, of its own or its player's (`players`: theirs alone), or two
+    in a tree."""
+    columns = [(PLAYERS, "country"), (PLAYERS, "test_yn")]
+    if not players:
+        columns += [(PAY, name) for name in ("platform", "status", "tier", "amt", "qty", "price")]
+    one = _of_column(c, *c.pick(columns))
+    if players or c.chance(0.8):
+        return one  # figures of two tables: no tree is planned for them
+    group = c.pick(["any_of", "none_of"])
+    return ConditionTree(**{group: [one, _of_column(c, *c.pick(columns))]})
+
+
+def _written_again(c: Chooser, x: Condition | ConditionTree) -> Condition | ConditionTree:
+    """`x` by another writing, of the same rows whatever a row holds."""
+    if isinstance(x, ConditionTree) or c.chance(0.2):
+        twice = ConditionTree(none_of=[ConditionTree(none_of=[x])])
+        return c.pick([x, twice, ConditionTree(any_of=[x, x]), ConditionTree(all_of=[x])])
+    values = x.value if isinstance(x.value, list) else [x.value]
+    if x.op in ("=", "in", "!=", "not in"):
+        positive = x.op in ("=", "in")
+        if c.chance(0.3) and not positive:
+            same = x.model_copy(update={"op": "in", "value": values})
+            return ConditionTree(none_of=[same])
+        if len(values) == 1 and c.chance(0.4):
+            return x.model_copy(update={"op": "=" if positive else "!=", "value": values[0]})
+        op = "in" if positive else "not in"
+        return x.model_copy(update={"op": op, "value": values[::-1]})
+    if x.op == "between":
+        bounds = zip((">=", "<="), values, strict=True)
+        return ConditionTree(
+            all_of=[x.model_copy(update={"op": op, "value": value}) for op, value in bounds]
+        )
+    if x.column in ("amt", "price") and "null" not in x.op:
+        return x.model_copy(update={"value": f"{Decimal(values[0]):.2f}"})
+    return x
+
+
+def _by_its_own(
+    c: Chooser, own: Sequence[Condition | ConditionTree], *, players: bool
+) -> list[Condition | ConditionTree]:
+    """One to three conditions said beside a calculation counted on `own`: one of these again,
+    another of its column, or any."""
+    found: list[Condition | ConditionTree] = []
+    for _ in range(c.pick([1, 1, 1, 2, 2, 3])):
+        x = c.pick(own) if own else None
+        if x is not None and c.chance(0.5):
+            found.append(_written_again(c, x))
+        elif isinstance(x, Condition) and c.chance(0.6):
+            found.append(_of_column(c, x.table, x.column))
+        else:
+            found.append(_of_a_row(c, players=players))
+    if len(found) > 1 and c.chance(0.2):
+        return [ConditionTree(all_of=found)]
+    return found
+
+
+def _elsewhere(c: Chooser) -> RowsIn:
+    """That the purchase's player has, or has no, rows of another table."""
+    graded = Condition(table=DAILY, column="grade", op="=", value="VIP")
+    at = c.pick([{"table": LOGINS}, {"table": DAILY}, {"table": DAILY, "filters": [graded]}])
+    return RowsIn(**at, present=c.chance(0.7), within="ever")
+
+
+def _calculation(c: Chooser, kind: str) -> list[Measure]:
+    """The measures a document's calculation is held as, its number last: each figure on rows
+    of its own, or of both, or on every row."""
+
+    def on(p: float, *also: Condition | ConditionTree) -> dict[str, Any]:
+        own = [_of_a_row(c, players=kind == "apart")] if c.chance(p) else []
+        return {"filters": [*own, *also]}
+
+    amount = Measure(table=PAY, aggregation="sum", column="amt", label="금액")
     rows = Measure(table=PAY, aggregation="count", label="건수")
     if kind == "one":
         aggregation, column = c.pick(
@@ -4935,62 +5063,61 @@ def _calculation(c: Chooser, w: World, kind: str) -> list[Measure]:
                 ("count_distinct", "player_id"),
             ]
         )
-        return [amount.model_copy(update={"aggregation": aggregation, "column": column})]
+        figure = {"aggregation": aggregation, "column": column} | on(0.4)
+        return [amount.model_copy(update=figure)]
     if kind == "rate":
-        t, column, of = c.pick(_conditions_for(w, PAY))
-        parts = [rows.model_copy(update={"filters": [_cond(c, t, column, of)]}), rows]
+        both = on(0.3)["filters"]
+        some = on(1, *both) if c.chance(0.9) else {"rows_in": [_elsewhere(c)], "filters": both}
+        if c.chance(0.25):
+            some["filters"] = [_of_a_row(c), *some["filters"]]
+        parts = [rows.model_copy(update=some), rows.model_copy(update={"filters": both})]
+        if c.chance(0.15):
+            parts.reverse()  # the repairs for each rework
     elif kind == "per":
         payers = Measure(table=PAY, aggregation="count_distinct", column="player_id", label="인원")
-        parts = [amount, payers]
+        parts = [amount.model_copy(update=on(0.5)), payers.model_copy(update=on(0.3))]
     elif kind == "difference":
-        parts = [amount, amount.model_copy(update={"column": "qty", "filters": []})]
+        other = amount.model_copy(update={"column": c.pick(["amt", "qty"])} | on(0.3))
+        parts = [amount.model_copy(update=on(1)), other]
     else:
-        parts = [amount, Measure(table=LOGINS, aggregation="count", label="접속")]
+        logins = Measure(table=LOGINS, aggregation="count", label="접속")
+        parts = [amount.model_copy(update=on(0.4)), logins]
     op = "difference" if kind == "difference" else "ratio"
     return [*parts, Measure(label="값", derive=Derived(op=op, of=0, other=1))]
-
-
-def _written_again(c: Chooser, w: World, x: Condition) -> Condition | ConditionTree:
-    """A condition of the same rows as `x` by another writing of its values, maybe beside one of
-    other rows under an all_of."""
-    values = x.value if isinstance(x.value, list) else [x.value]
-    listed = {"=": "in", "!=": "not in"}
-    if x.op in ("in", "not in") and len(values) == 1:
-        x = x.model_copy(update={"op": "=" if x.op == "in" else "!=", "value": values[0]})
-    elif x.op in ("=", "!=", "in", "not in") and c.chance(0.7):
-        x = x.model_copy(update={"op": listed.get(x.op, x.op), "value": values[::-1]})
-    if c.chance(0.4):
-        return ConditionTree(all_of=[x, _cond(c, *c.pick(_conditions_for(w, PAY)))])
-    return x
 
 
 def calculation_example(
     c: Chooser, kind: str | None = None, said: str | None = None
 ) -> tuple[Example, dict[str, Any]]:
-    """A question asking a document's calculation, on the rows its reference says, maybe
-    beside the same one of every row or a figure it is made of, or each group's counted again;
-    and the definitions held."""
+    """A question asking a document's calculation, on the rows said beside its id or of the whole
+    question, maybe beside the same one of every row, another document's, a figure it is made
+    of or any, or each group's counted again; and the definitions held."""
     from core.query.held import HeldDefinition
 
     w = expression_world(c)
     kind, said = kind or c.pick(CALCULATIONS), said or c.pick(CALCULATION_ROWS)
     feats = set(w.features) | {f"calculation.{kind}", f"calculation.rows.{said}"}
-    figures = _calculation(c, w, kind)
-    d = HeldDefinition(
-        id="doc:0a1b2c3d",
-        term="값",
-        kind="measures",
-        table=PAY,
-        measures=figures,
-        words="값",
-        whole=True,
-    )
+
+    def hold(name: str, term: str, measures: list[Measure]) -> HeldDefinition:
+        return HeldDefinition(
+            id=f"doc:{name}",
+            term=term,
+            kind="measures",
+            table=PAY,
+            measures=measures,
+            words=term,
+            whole=True,
+        )
+
+    figures = _calculation(c, kind)
+    d = hold("0a1b2c3d", "값", figures)
+    held = {d.id: d}
+    own = [x for m in figures for x in m.filters]
+    asked: list[Condition | ConditionTree] = []
     rows: dict[str, Any] = {}
     if said == "filters":
-        of = _conditions_for(w, PAY)
-        if kind == "apart" and c.chance(0.8):
-            of = of[-2:]  # the player's own: what both tables' rows reach
-        rows = {"filters": [_cond(c, *c.pick(of)) for _ in range(c.int(1, 2))]}
+        players = kind == "apart" and c.chance(0.8)  # what both tables' rows reach
+        rows = {"filters": [_of_a_row(c, players=players) for _ in range(c.int(1, 2))]}
     elif said == "rows_in":
         rows = {"rows_in": [_rows_in(c, w, PAY, feats)]}
     elif said == "window":
@@ -4999,26 +5126,44 @@ def calculation_example(
         rows = {"window": Window(column=on, anchor=signup, start_days=0, end_days=c.pick([7, 30]))}
     elif said == "period_shift":
         rows = {"period_shift": c.pick(["previous", "year_ago"])}
-    elif said == "again":
-        own = [x for m in figures for x in m.filters]
-        rows = {"filters": [_written_again(c, w, c.pick(own))]} if own else {}
+    elif said in ("again", "asked"):
+        _known_values(c, w)
+        beside = _by_its_own(c, own, players=kind == "apart")
+        if said == "asked":
+            asked, beside = beside, []
+            if c.chance(0.2):
+                beside = _by_its_own(c, own, players=kind == "apart")
+        rows = {"filters": beside} if beside else {}
+        own_rows = [x for m in figures for x in m.rows_in]
+        if own_rows and c.chance(0.6):
+            rows["rows_in"] = [c.pick([*own_rows, _elsewhere(c)])]
     elif said == "altered":
         rows = c.pick([{"overall": Overall()}, {"aggregation": "median"}, {"table": LOGINS}])
         if kind == "apart":
             rows = {"overall": Overall()}  # its other table is one of its own
     reference = Measure(definition=d.id, label="그 값", **rows)
     measures = [reference]
-    if rows and said != "again" and c.chance(0.3):
+    if rows and c.chance(0.3):
         measures.append(Measure(definition=d.id, label="전체 값"))
         feats.add("calculation.beside_all")
+    if said == "asked" and c.chance(0.3):
+        other = hold("4e5f6a7b", "다른 값", _calculation(c, kind))
+        held[other.id] = other
+        measures.append(Measure(definition=other.id, label="다른 값"))
+        feats.add("calculation.beside_another")
     if kind != "one" and c.chance(0.4):
         # A figure it is made of, of the same rows or of every row: that one, not a second.
-        beside = c.pick([m for m in figures if m.derive is None])
+        beside_it = c.pick([m for m in figures if m.derive is None])
         if said == "filters" and c.chance(0.6):
-            beside = beside.model_copy(update={"filters": [*beside.filters, *rows["filters"]]})
-        measures.insert(c.int(0, 1), beside.model_copy(update={"label": "따로"}))
+            more = [*beside_it.filters, *rows["filters"]]
+            beside_it = beside_it.model_copy(update={"filters": more})
+        measures.insert(c.int(0, 1), beside_it.model_copy(update={"label": "따로"}))
         feats.add("calculation.beside_a_figure")
-    spec: dict[str, Any] = {"measures": measures}
+    elif said == "asked" and c.chance(0.6):
+        largest = Measure(table=PAY, aggregation="max", column="price", label="따로")
+        measures.insert(c.int(0, 1), largest)
+        feats.add("calculation.beside_a_figure")
+    spec: dict[str, Any] = {"measures": measures, "filters": asked}
     if said == "period_shift" or c.chance(0.3):
         start, end = c.pick(PERIODS[:5])
         spec["period"] = Period(start=start, end=end)
@@ -5030,8 +5175,9 @@ def calculation_example(
         spec["dimensions"] = [Dimension(table=at, column=column, label="기준")]
     if said != "period_shift" and c.chance(0.3):
         spec["sort"] = Sort(measure=c.int(0, len(measures) - 1), lowest=c.chance(0.5))
-    if c.chance(0.2):
-        # Each group's, counted again: the inner query's measures say it.
+    written = [*own, *asked, *(x for m in measures for x in m.filters)]
+    if c.chance(0.25) and all(isinstance(x, Condition) for x in written):
+        # Each group's, counted again: the inner query's measures say it, and no tree.
         spec.pop("sort", None)
         subject = Dimension(
             table=PLAYERS if kind == "apart" else PAY, column="player_id", label="대상"
@@ -5045,4 +5191,4 @@ def calculation_example(
         )
         spec = {"over": inner, "measures": [again]}
         feats.add("calculation.over")
-    return Example(w, QuerySpec(answerable=True, **spec), feats), {d.id: d}
+    return Example(w, QuerySpec(answerable=True, **spec), feats), held

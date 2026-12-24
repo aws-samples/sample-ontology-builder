@@ -421,6 +421,9 @@ export default {
     changed: "'{{term}}'의 정의가 바뀌어, 바뀐 정의로 다시 계산했습니다.",
     applied_over:
       "처음 해석이 '{{term}}'을(를) 정한 정의와 다르게 써서, 정한 정의로 바꿔 계산했습니다.",
+    restated: "'{{said}}'은(는) '{{term}}'의 정의에 든 말로 읽어, 세는 행을 더 좁히지 않았습니다.",
+    narrowed: "'{{measure}}'은(는) 정의의 모든 수를 {{conditions}}인 행만으로 셌습니다.",
+    same_rows: "'{{measure}}'은(는) 조건에 맞는 행이 모두 분자로도 세어져 1(100%)입니다.",
   },
   sent_back: {
     untold_value:

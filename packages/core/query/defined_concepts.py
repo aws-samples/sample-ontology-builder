@@ -742,19 +742,39 @@ def _asked_of_undecidable(
     return Refused("defined.undecidable", {"term": whole.term.term, "parts": ", ".join(parts)})
 
 
+def _beside_names(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str
+) -> list[TermKnowledge]:
+    """The defined concepts the question's words hold (_said_in), but for those said in the
+    names of the documents' calculations `spec` refers to alone ("재작업" of "재작업률")."""
+    from core.query.held import held_in
+    from core.query.plan.held import referenced
+    from core.query.restated_rows import NamesSaid
+
+    said = _said_in(snapshot, question)
+    held = held_in(snapshot) if said else {}
+    counted = [d for i in referenced(spec) if (d := held.get(i)) and d.kind == "measures"]
+    if not counted:
+        return said
+    names = NamesSaid(snapshot, counted, question)
+    return [t for t in said if not names.alone_says(t, counted)]
+
+
 def with_definitions(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
     question: str,
     today: date,
     answered: Sequence[Mapping[str, str]] = (),
+    restated: Sequence[str] = (),
 ) -> Defined:
     """`spec` held to the definitions of the defined concepts it uses (module doc), the notes
     saying each, the refusal of one the data cannot decide, or the distance one left unstated
     asked. Whatever it placed before is placed again from `snapshot` (a distance the person
     answered for it kept). `answered`: the person's answers in the conversation ({term,
-    meaning}), a distance asked among them. A spec using none, or not answerable, is as it
-    was."""
+    meaning}), a distance asked among them. `restated`: the names the spec listed beside a
+    document's calculation whose own they are, left out of it (query/restated_rows.py): as
+    listed. A spec using none, or not answerable, is as it was."""
     if not spec.answerable:
         return Defined(spec, [], _asked_of_undecidable(snapshot, spec, today))
     if spec.funnel is not None:
@@ -790,11 +810,14 @@ def with_definitions(
     found = uses(snapshot, held)
     # Named by the question's words and listed nowhere: counted as the spec says, the
     # definition not held to it, and said so (review M02), never silent. One a listed concept
-    # is made of, or whose name a listed one holds, is that one's.
+    # is made of, or whose name a listed one holds, is that one's; one said as a part of the
+    # name of a document's calculation alone is the document's.
     listed = {u.term.term for u in found} | {n for u in found for n in _made_of(snapshot, u.term)}
+    names = by_word(snapshot)
+    listed |= {t.term for n in restated if (t := _listed(snapshot, names, n)) is not None}
     unlisted = [
         note("defined.unlisted", term=t.term)
-        for t in _said_in(snapshot, question)
+        for t in _beside_names(snapshot, held, question)
         if t.term not in listed and not any(_squeezed(t.term) in _squeezed(n) for n in listed)
     ]
     if not found:

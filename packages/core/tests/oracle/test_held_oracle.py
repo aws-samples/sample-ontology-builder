@@ -5,7 +5,8 @@ data: tagging changes no rows, a definition's commuted operands none either, its
 swapped or its comparison flipped other rows on data of distinct values, and a placed
 spec collapsed refers to what was written. A document's calculation over many rows is counted
 on the rows its reference says, each figure of it: alone in a question, what it is of a
-question asking those conditions of everything.
+question asking those conditions of everything; what of them is left out as the calculation's
+own is so on the data, and moves no other figure.
 
     KNORIA_ORACLE=1 KNORIA_ORACLE_EXAMPLES=10000 mise exec -- uv run pytest \\
         packages/core/tests/oracle/test_held_oracle.py -m oracle -s
@@ -17,6 +18,7 @@ from collections import Counter
 import pytest
 
 from core.query.plan.held import collapsed, placed, referenced
+from core.query.restated_rows import CONSTANT, UNSETTLED, rows_read
 from core.query.spec import (
     ColumnRef,
     Condition,
@@ -25,8 +27,9 @@ from core.query.spec import (
     Expression,
     Measure,
     QuerySpec,
+    RowsIn,
 )
-from oracle.engine import Refused, Unplanned, compare, differ, execute
+from oracle.engine import Refused, Unplanned, as_placed, compare, differ, execute, same
 from oracle.generator import (
     CALCULATION_ROWS,
     CALCULATIONS,
@@ -38,7 +41,8 @@ from oracle.generator import (
     held_definition,
     held_example,
 )
-from oracle.interpreter import Answer, _same_rows, interpret
+from oracle.interpreter import Answer, interpret
+from oracle.said_rows import asks_all
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
@@ -189,24 +193,33 @@ def test_a_flipped_comparison_keeps_other_rows(one, flipped):
 
 
 @pytest.mark.parametrize("said", CALCULATION_ROWS)
-def test_a_calculation_answers_on_the_rows_said_beside_it_as_the_interpreter_writes_it(said):
+def test_a_calculation_answers_on_the_rows_said_of_it_as_the_interpreter_reads_them(said):
+    """What is said beside a calculation or of the whole question is the calculation's own said
+    again, a narrowing, or sent back: as the interpreter reads it on every row there may be
+    (oracle/said_rows.py), and then the same numbers."""
     kinds: Counter = Counter()
     features: Counter = Counter()
+    readings: Counter = Counter()
     wrong = []
     n = max(100, N // 10)
     for i in range(n):
         ex, held = calculation_example(RandomChooser(SEED * 1_000_003 + i), None, said)
-        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, held)
+        snapshot = ex.world.snapshot
+        out = differ(snapshot, ex.spec, ex.world.rows, held)
         kinds[out.kind] += 1
         features.update(ex.features if out.kind == "match" else ())
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unsupported"):
             wrong.append((i, out.kind, out.detail[:200]))
-        if said != "altered":
-            put = placed(ex.spec, held).spec
-            again = said != "again" and _own_conditions_said(ex.spec, held)
-            assert said == "again" or again or collapsed(put) == ex.spec, i
-            assert placed(put, held).spec == put, i
-    print(said, dict(kinds))
+        if said == "altered":
+            continue
+        read = rows_read(snapshot, ex.spec, held, "")
+        readings.update({u.code for u in read.unsettled} or {"own" if read.notes else "narrowed"})
+        if not read.unsettled:
+            # Stored placed, it is what was read, and is so again.
+            put = as_placed(snapshot, ex.spec, held)
+            assert collapsed(put) == read.spec, i
+            assert as_placed(snapshot, put, held) == put, i
+    print(said, dict(kinds), dict(readings))
     assert not wrong, wrong[:5]
     if said == "altered":
         # A number the definition does not say: neither answers it, nor the definition's own.
@@ -217,45 +230,112 @@ def test_a_calculation_answers_on_the_rows_said_beside_it_as_the_interpreter_wri
         # No player's window reaches a login's rows: the two tables' figures take none.
         assert bool(features[f"calculation.{kind}"]) == ((said, kind) != ("window", "apart")), kind
     assert features["calculation.beside_a_figure"] and features["calculation.over"]
-    assert said in ("none", "again") or features["calculation.beside_all"]
+    assert said in ("none", "asked") or features["calculation.beside_all"]
+    if said in ("again", "asked"):
+        assert features["calculation.beside_another"] or said == "again"
+        for reading in ("own", "narrowed", UNSETTLED, CONSTANT):
+            assert readings[reading] >= n // 50, dict(readings)
 
 
-def _own_conditions_said(spec: QuerySpec, held) -> bool:
-    """Whether a reference says a condition its definition has already, by any writing of its
-    values: written back without."""
+def _examples(n: int, *said: str, kind: str | None = None):
+    """Examples of a calculation, each with what is read of the rows said of it: those read."""
+    for i in range(n):
+        c = RandomChooser(SEED * 1_000_003 + i)
+        ex, held = calculation_example(c, kind, said[i % len(said)])
+        read = rows_read(ex.world.snapshot, ex.spec, held, "")
+        if not read.unsettled:
+            yield i, ex, held, read
 
-    def kept(measures) -> list:
-        found = [c for m in measures for c in m.filters]
-        return [_same_rows(c.model_dump(mode="json", exclude_defaults=True)) for c in found]
 
-    own = kept(m for d in held.values() for m in d.measures)
-    asked = (spec.over or spec).measures
-    return any(c in own for c in kept(m for m in asked if m.definition))
+def _numbers(ex, spec: QuerySpec, held) -> list[tuple] | None:
+    """The compiled answer, or None where it is refused or not planned."""
+    try:
+        return execute(ex.world.snapshot, as_placed(ex.world.snapshot, spec, held), ex.world.rows)[
+            0
+        ]
+    except Refused, Unplanned:
+        return None
 
 
 def test_a_calculation_of_some_rows_is_the_one_of_a_question_asking_only_those():
     """No row left out of its denominator, nor of a second table's figure: whatever the data."""
-    ran = 0
-    for i in range(max(200, N // 5)):
-        ex, held = calculation_example(RandomChooser(SEED * 1_000_003 + i), None, "filters")
+    ran, n = 0, max(300, N // 4)
+    for i, ex, held, _ in _examples(n, "filters", "again"):
         asked = ex.spec.over or ex.spec
-        reference = next(m for m in asked.measures if m.definition and m.filters)
-        if _own_conditions_said(ex.spec, held):
+        reference = next(m for m in asked.measures if m.definition)
+        if not reference.filters:
             continue
-        beside = QuerySpec(answerable=True, measures=[reference], period=asked.period)
+        beside = QuerySpec(
+            answerable=True,
+            measures=[reference.model_copy(update={"rows_in": []})],
+            period=asked.period,
+        )
         whole = beside.model_copy(
             update={
-                "measures": [reference.model_copy(update={"filters": []})],
+                "measures": [reference.model_copy(update={"filters": [], "rows_in": []})],
                 "filters": reference.filters,
             }
         )
-        try:
-            one, other = (
-                execute(ex.world.snapshot, placed(s, held).spec, ex.world.rows)[0]
-                for s in (beside, whole)
-            )
-        except Refused, Unplanned:
+        one, other = (_numbers(ex, spec, held) for spec in (beside, whole))
+        if one is None or other is None:
             continue
         ran += 1
         assert [r[0] for r in one] == pytest.approx([r[0] for r in other]), i
-    assert ran >= max(200, N // 5) // 2
+    assert ran >= n // 3
+
+
+def _rows_of(ex, figure: Measure, said: list) -> int:
+    """How many rows `figure` counts of those `said` keeps, on the data."""
+    counted = Measure(
+        table=PAY,
+        aggregation="count",
+        label="n",
+        filters=[*figure.filters, *(x for x in said if not isinstance(x, RowsIn))],
+        rows_in=[*figure.rows_in, *(x for x in said if isinstance(x, RowsIn))],
+    )
+    asks = QuerySpec(answerable=True, measures=[counted])
+    return interpret(ex.world.snapshot, asks, ex.world.rows).rows[0].values[0]
+
+
+def test_what_is_left_out_is_the_calculations_own_on_the_rows_there_are():
+    """Held to all that is said, both figures of a share count the rows its narrower does on
+    what of it is not left out: on data of no value and of values listed nowhere too."""
+    ran, n = 0, max(600, N // 2)
+    for i, ex, held, read in _examples(n, "again", "asked", kind="rate"):
+        asked, left = ex.spec.over or ex.spec, read.spec.over or read.spec
+        for m, after in zip(asked.measures, left.measures, strict=True):
+            if m.definition is None:
+                continue
+            said, rest = (
+                [*asks_all([*x.filters, *x.rows_in, *y.filters])]
+                for x, y in ((m, asked), (after, left))
+            )
+            if len(said) == len(rest):
+                continue  # moved beside it, or as it was
+            ran += 1
+            both = [_rows_of(ex, figure, said) for figure in held[m.definition].measures[:2]]
+            narrower = [_rows_of(ex, figure, rest) for figure in held[m.definition].measures[:2]]
+            assert both in ([rows, rows] for rows in narrower), i
+    assert ran >= n // 20
+
+
+def test_a_figure_beside_a_calculation_is_as_it_is_in_a_question_of_its_own():
+    """A condition of the whole question that is the calculation's own is the figure's beside
+    it: the same number, by the same groups, one of no row of it with none."""
+    ran, n = 0, max(600, N // 2)
+    for i, ex, held, read in _examples(n, "asked"):
+        at = next((k for k, m in enumerate(ex.spec.measures) if m.definition is None), None)
+        if ex.spec.over or at is None or not read.notes:
+            continue
+        got = _numbers(ex, ex.spec, held)
+        if got is None:
+            continue
+        ran += 1
+        alone = ex.spec.model_copy(update={"measures": [ex.spec.measures[at]], "sort": None})
+        expected = interpret(ex.world.snapshot, alone, ex.world.rows)
+        k = expected.keys
+        found = {r[:k]: r[k + at] for r in got}
+        for r in expected.rows:
+            assert same(r.values[k], found.pop(r.values[:k])), i
+        assert not any(found.values()), i
+    assert ran >= n // 50

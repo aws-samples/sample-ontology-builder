@@ -131,6 +131,7 @@ from core.query.relative_days import (
     told_lengths,
 )
 from core.query.requested_service import requested_service
+from core.query.restated_rows import answer_notes
 from core.query.restricting_words import Unkept
 from core.query.result_types import same_copy_column_types
 from core.query.result_window import (
@@ -1117,14 +1118,20 @@ def _row_scope_before_fresh(
     return _asked_back(scratch, snapshot, scope)
 
 
-def _edit_unkept(snapshot: KnowledgeSnapshot, authored: Authored, spec: QuerySpec) -> list[str]:
+def _edit_unkept(
+    snapshot: KnowledgeSnapshot,
+    authored: Authored,
+    spec: QuerySpec,
+    said: Sequence[Condition | ConditionTree] = (),
+) -> list[str]:
     """What of the spec shown before the question `spec`, written as its edit, no longer
     holds and its record does not list as changed (spec_edit.unkept); none for a question
     with no spec before it, one not said to edit it, or a spec given again, nor for a
     question back or a refusal: it edits nothing, it asks or says why it cannot. Read as an
     edit dropping every part, a question back was sent back to keep them and never asked
     (BIRD-Interact, 2026-12-06/07: 16 follow-ups over five full runs, 15 of them questions
-    back, ended "records.source_required", one task's in every run)."""
+    back, ended "records.source_required", one task's in every run). `said`: the conditions
+    it says of the whole question, read as a definition's own (HeldReading.conditions)."""
     from core.query.held import held_in
     from core.query.previous_answer import previous_answer
 
@@ -1140,7 +1147,7 @@ def _edit_unkept(snapshot: KnowledgeSnapshot, authored: Authored, spec: QuerySpe
         return []
     if not edit.edits_previous:
         return []
-    return spec_edit.unkept(previous.spec, spec, edit.changed, held_in(snapshot))
+    return spec_edit.unkept(previous.spec, spec, edit.changed, held_in(snapshot), said)
 
 
 def _redefined_notes(
@@ -1511,7 +1518,16 @@ def _spec_path(
             # the question narrowing its rows kept by nothing given (untold_values,
             # restricting_words): in the same turn, once.
             untold, unread = (
-                _spec_unsaid(state.snapshot, question, spec, today, history, answered, chosen)
+                _spec_unsaid(
+                    state.snapshot,
+                    question,
+                    spec,
+                    today,
+                    history,
+                    answered,
+                    chosen,
+                    restated=held.restated,
+                )
                 if checked
                 else ([], [])
             )
@@ -1522,7 +1538,9 @@ def _spec_path(
             )
             # A follow-up's edit of the spec shown before it that no longer holds a part of
             # it and does not list it as changed (spec_edit).
-            edit_lost = _edit_unkept(state.snapshot, authored, spec) if checked else []
+            edit_lost = (
+                _edit_unkept(state.snapshot, authored, spec, held.conditions) if checked else []
+            )
             if (
                 edit_lost
                 or lost
@@ -1721,7 +1739,9 @@ def _spec_path(
             state = state.mend(attempt, spec, str(error), "relative_days")
             continue
         result._periods = stated_periods(list(period.notes))
-        meaning = read_meaning(state.snapshot, period, today, question, answered or ())
+        meaning = read_meaning(
+            state.snapshot, period, today, question, answered or (), held.restated
+        )
         if meaning.asking is not None:
             # A distance a defined concept left unstated: asked, never filled by a default.
             result.spec = meaning.reading.spec
@@ -4299,6 +4319,9 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
         if given.sql
         else []
     )
+    # Its calculation, counted on the rows the question says beside it.
+    if given.engine == "queryspec":
+        documented += answer_notes(snapshot, given.spec, given.columns, given.rows)
     # A near-unique parent its SQL joined, on any path: its repeated keys, said.
     repeated = parent_repeat_notes(snapshot, given.read)
     added = [
@@ -5197,12 +5220,14 @@ def _spec_unsaid(
     history: list[dict[str, str]] | None,
     answered: list[dict[str, str]] | None,
     chosen: Sequence[str],
+    restated: Sequence[str] = (),
 ) -> tuple[list[str], list[Unkept]]:
     """Of an answerable spec as its writer wrote it: the conditions on a text value nothing
     it was given says (untold_values: the question as the writer read it, the person's
     answers, the conversation's turns, the answer before it, the terms, the metrics'
     definitions), and the question's restricting words it does not keep by what was given
-    (restricting_words: carried by a term or a metric only where the spec uses it)."""
+    (restricting_words: carried by a term or a metric only where the spec uses it, a term
+    among `restated` where the definition it refers to does)."""
     from core.query import restricting_words, untold_values
     from core.query.intent import question_payload
     from core.query.previous_answer import payload as previous_payload
@@ -5225,6 +5250,7 @@ def _spec_unsaid(
         *spec.excluded_terms,
         *(t for m in measures for t in (*m.used_terms, *m.excluded_terms)),
         *(m.metric for m in measures if m.metric),
+        *restated,
     ]
     return untold_values.untold_in(given, conditions), restricting_words.unkept(
         snapshot,

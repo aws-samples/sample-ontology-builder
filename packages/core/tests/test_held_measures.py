@@ -24,6 +24,7 @@ from core.query.plan.held import (
     tagged,
     unplaced,
 )
+from core.query.restated_rows import rows_read
 from core.query.spec import Condition, Measure, Overall, QuerySpec, Window
 from core.query.spec_attempt import read_held
 
@@ -482,20 +483,28 @@ TWO_LINES = ON_L1 | {"op": "not in", "value": ["L1", "L2"]}
         (TWO_LINES, TWO_LINES | {"value": ["L2", "L1"]}),
         (TWO_LINES, TWO_LINES | {"op": "!="}),
         (LONG, {"all_of": [{"all_of": [LONG]}]}),
-        ({"all_of": [ON_L1, LONG]}, LONG),
     ],
 )
 def test_a_condition_the_definition_has_already_says_no_other_rows(own, again):
+    """Read before the definition is placed (query/restated_rows.py), which places what is
+    left as it is written: a condition both figures are then counted on."""
     kept = Measure.model_validate(REWORK | {"filters": [own]})
     d = SHARE.model_copy(update={"measures": [kept, *SHARE.measures[1:]]})
     held = {d.id: d}
+
+    def read(*filters: dict) -> QuerySpec:
+        spec = of_all(told(d, "x", filters=list(filters)))
+        return placed(spec, held, lambda written: rows_read(SHOT, written, held, "?").spec).spec
+
     plain = placed(of_all(told(d, "x")), held).spec
     # Asked of the runs it divides by too, the rate would be 1 of any rows.
-    assert placed(of_all(told(d, "x", filters=[again])), held).spec == plain
+    assert read(again) == plain
+    unread = of_all(told(d, "x", filters=[again]))
+    assert placed(unread, held).spec.measures[-1].filters == unread.measures[0].filters
     # What is said beside it is asked of every figure, and is all the reference said.
     short = {"table": "plant.runs", "column": "hours", "op": "<", "value": "40"}
     for filters in ([again, short], [{"all_of": [short, again]}]):
-        number, *counted = placed(of_all(told(d, "x", filters=filters)), held).spec.measures
+        number, *counted = read(*filters).measures
         assert number.narrowed.said == {"filters": [short]}
         assert [m.filters for m in counted] == [
             [*kept.filters, Condition.model_validate(short)],

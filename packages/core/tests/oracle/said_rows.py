@@ -1,0 +1,477 @@
+"""(decided) What is said beside a document's calculation of its rows, by the definitions
+(docs/engineering/query-compiler.md, the calculation's own conditions): the condition that
+makes the calculation a share, said again, is left out; any other is every figure's; one that
+asks for either of two numbers, or leaves the calculation one whatever the data hold, is
+refused.
+
+Read on the rows there may be, each written out: every value a column may hold with every
+other's, each condition held to each by the interpreter's own reading of it (`holds`), a set
+of rows a whole number with a bit for each. The product (core/query/restated_rows.py) compares
+conditions by their bounds, and writes no row out: nothing is shared but the rule."""
+
+import itertools
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from typing import Any
+
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query.held import HeldDefinition
+from core.query.spec import Condition, ConditionTree, InnerQuery, Measure, QuerySpec, RowsIn
+from core.query.value_probe import SAMPLE_ROWS
+
+type Said = Condition | ConditionTree | RowsIn
+# A column as the counted row reaches it (its table, its name, the relationships), or what no
+# value of one tells: the rows of another table required (the table, no name, what is asked).
+type At = tuple[str, str, Any]
+
+_BOUNDS = {">": (0,), ">=": (0,), "<": (0,), "<=": (0,), "between": (0, 1)}
+
+
+# Past so many conditions on what a calculation's figures are told apart by, the product tells
+# nothing of them: not covered.
+_MOST = 4
+
+
+def asks_all(items: Iterable[Said]) -> Iterator[Said]:
+    """Each condition every row kept meets, those of an all_of one by one."""
+    for x in items:
+        if isinstance(x, ConditionTree) and x.all_of:
+            yield from asks_all(x.all_of)
+        else:
+            yield x
+
+
+def _bounds_apart(items: Iterable[Said]) -> Iterator[Said]:
+    """These, each bound of a range a condition of its own."""
+    for x in asks_all(items):
+        if isinstance(x, Condition) and x.op == "between":
+            low, high = x.value
+            yield x.model_copy(update={"op": ">=", "value": low})
+            yield x.model_copy(update={"op": "<=", "value": high})
+        else:
+            yield x
+
+
+def _leaves(x: Said) -> Iterator[Condition | RowsIn]:
+    if isinstance(x, ConditionTree):
+        for y in x.items:
+            yield from _leaves(y)
+    else:
+        yield x
+
+
+def _written(c: Condition) -> list[str]:
+    return c.value if isinstance(c.value, list) else [c.value]
+
+
+def _numeric(column: ColumnKnowledge) -> bool:
+    return column.type.startswith(("double", "bigint", "int", "decimal"))
+
+
+def _numbers(column: ColumnKnowledge, called: list[Decimal]) -> Iterator[tuple[Decimal, bool]]:
+    """A row of every number the conditions may tell apart: a grid of the last place any of
+    them is written to, past them both ways, each there; between two of those only where the
+    column's numbers may be: not known."""
+    written = Decimal(1).scaleb(min(v.as_tuple().exponent for v in called))
+    own = {"bigint": Decimal(1), "decimal(10,2)": Decimal("0.01")}.get(column.type)
+    unit = max(written, own or written)
+    low = (min(called) / unit).to_integral_value(ROUND_FLOOR) - 1
+    high = (max(called) / unit).to_integral_value(ROUND_CEILING) + 1
+    steps = int(high - low) + 1
+    yield from ((unit * (low + i), True) for i in range(steps))
+    if own is None or own < unit:
+        yield from ((unit * (low + i) + (own or unit / 2), False) for i in range(steps))
+        yield from ((unit * (low + i) - (own or unit / 2), False) for i in range(steps))
+
+
+def _values(table: TableKnowledge, column: ColumnKnowledge, said: list[Condition]) -> dict:
+    """The values a row may have of the column, each with whether the knowledge says a row of
+    it is there: one listed is; none, never; of a column of more than are listed, any."""
+    listed = list(column.values)
+    whole = bool(listed) and table.rows is not None and table.rows <= SAMPLE_ROWS
+    many = not listed and (table.rows is not None or column.role == "measure")
+    found: dict[Any, bool] = {None: False}
+    if _numeric(column):
+        called = [Decimal(v) for c in said if "null" not in c.op for v in _written(c)]
+        for value, there in _numbers(column, called or [Decimal(0)]):
+            found[value] = found.get(value, False) or (many and there)
+        return found
+    texts = [v for c in said if "like" not in c.op and "null" not in c.op for v in _written(c)]
+    starts = [v.replace("%", "") for c in said if "like" in c.op for v in _written(c)]
+    found |= dict.fromkeys([*texts, *starts], many)
+    if not whole:
+        found |= {f"{x}~": False for x in starts} | {"~": many}
+    return found | dict.fromkeys(listed, True)
+
+
+@dataclass(frozen=True)
+class Kept:
+    """The rows a condition keeps, of those there may be, the columns it reads, and the
+    numbers it compares one with."""
+
+    rows: int
+    reads: frozenset[At]
+    bounds: frozenset[tuple[At, Decimal]]
+
+
+class Rows:
+    """The rows of `start` there may be, by what the conditions `own` (a calculation's) and
+    `said` (beside it) read of them."""
+
+    def __init__(self, snapshot: KnowledgeSnapshot, start: str, own: list[Said], said: list[Said]):
+        self.snapshot, self.start = snapshot, start
+        leaves = [x for c in (*own, *said) for x in _leaves(c)]
+        self.values: dict[At, dict[Any, bool]] = {}
+        for at in dict.fromkeys(map(self.at, leaves)):
+            if not at[1]:
+                self.values[at] = {True: False, False: False}
+                continue
+            table = snapshot.table(at[0])
+            column = next(c for c in table.columns if c.name == at[1])
+            of = [x for x in leaves if self.at(x) == at]
+            self.values[at] = _values(table, column, of)
+        self.count = 1
+        self._place: dict[At, int] = {}
+        for at, values in self.values.items():
+            self._place[at] = self.count
+            self.count *= len(values)
+        self.every = (1 << self.count) - 1
+
+    def _bounds(self, c: Said) -> frozenset[tuple[At, Decimal]]:
+        return frozenset(
+            (self.at(x), Decimal(_written(x)[i]))
+            for x in _leaves(c)
+            if isinstance(x, Condition) and _numeric(self._column(x))
+            for i in _BOUNDS.get(x.op, ())
+        )
+
+    def _column(self, c: Condition) -> ColumnKnowledge:
+        return next(x for x in self.snapshot.table(c.table).columns if x.name == c.column)
+
+    def at(self, x: Condition | RowsIn) -> At:
+        if isinstance(x, RowsIn):
+            return x.table, "", x.model_copy(update={"present": True}).model_dump_json()
+        if x.table == self.start or x.via:
+            return x.table, x.column, tuple(x.via)
+        ways = [
+            j.id
+            for j in self.snapshot.joins
+            if (j.child_table, j.parent_table) == (self.start, x.table)
+        ]
+        if len(ways) != 1:
+            return x.table, "", x.model_dump_json()  # reached by no way, or by one not said
+        return x.table, x.column, (ways[0],)
+
+    def _of(self, at: At, values: Iterable[Any]) -> int:
+        """The rows whose value there is one of these."""
+        size, place = len(self.values[at]), self._place[at]
+        block = sum(
+            ((1 << place) - 1) << (i * place)
+            for i, value in enumerate(self.values[at])
+            if value in values
+        )
+        return block * (self.every // ((1 << (place * size)) - 1))
+
+    def kept(self, x: Said) -> Kept:
+        return Kept(self._kept(x), frozenset(map(self.at, _leaves(x))), self._bounds(x))
+
+    def _kept(self, x: Said) -> int:
+        from oracle.interpreter import holds
+
+        if isinstance(x, ConditionTree):
+            parts = [self._kept(y) for y in x.items]
+            if x.all_of:
+                return _and(parts, self.every)
+            some = 0
+            for rows in parts:
+                some |= rows
+            return some if x.any_of else self.every & ~some
+        at = self.at(x)
+        if isinstance(x, RowsIn) or not at[1]:
+            return self._of(at, [getattr(x, "present", True)])
+        column = self._column(x)
+        number = column.type.startswith("double")
+        kept = [
+            v
+            for v in self.values[at]
+            if holds(x.op, column, float(v) if number and v is not None else v, x.value)
+        ]
+        return self._of(at, kept)
+
+    def nowhere(self, rows: int, own: Iterable[Kept], said: Iterable[Kept]) -> bool | None:
+        """Whether none of `rows`, told by a calculation's conditions and what is said beside
+        it, can be: False where one the knowledge says is there is of them, None where only
+        ones it does not say. Nor is a number both compare one with told of either."""
+        if not rows:
+            return True
+        own, said = list(own), list(said)
+        shared = {x for c in own for x in c.bounds} & {x for c in said for x in c.bounds}
+        there = self.every
+        for at in {at for x in (*own, *said) for at in x.reads}:
+            known = [v for v, is_there in self.values[at].items() if is_there]
+            there &= self._of(at, [v for v in known if (at, v) not in shared])
+        return False if rows & there else None
+
+
+def _and(parts: Iterable[int], every: int) -> int:
+    for rows in parts:
+        every &= rows
+    return every
+
+
+def _meets(a: At, b: At) -> bool:
+    return a[:2] == b[:2] and (not a[1] or a[2] == b[2])
+
+
+def _read_with(some: Iterable[Kept], others: Iterable[Kept]) -> bool:
+    return any(_meets(a, b) for x in some for y in others for a in x.reads for b in y.reads)
+
+
+def _about(on: Sequence[Kept], others: Iterable[Kept]) -> list[Kept]:
+    """Those of `others` that say anything of the rows `on` tells apart: of a column of
+    theirs, or of one read with it."""
+    found: list[Kept] = []
+    left = list(others)
+    while near := [x for x in left if _read_with([x], [*on, *found])]:
+        found += near
+        left = [x for x in left if x not in near]
+    return found
+
+
+@dataclass
+class _Figure:
+    rows: Rows
+    counts: str
+    own: list[Kept]
+    said: list[Kept]
+    apart: list[Kept]
+
+    def left(self, kept: Iterable[Kept]) -> int:
+        return _and([x.rows for x in kept], self.rows.every)
+
+
+def _parts(of: Sequence[Any]) -> Iterator[tuple[Any, ...]]:
+    return itertools.chain.from_iterable(
+        itertools.combinations(of, n) for n in range(1, len(of) + 1)
+    )
+
+
+class Calculation:
+    """A document's calculation and what is said beside it, by place in `said`."""
+
+    def __init__(self, snapshot: KnowledgeSnapshot, d: HeldDefinition, said: list[Said]) -> None:
+        self.said = range(len(said))
+        counted = [m for m in d.measures if m.derive is None]
+        own = [list(_bounds_apart([*m.filters, *m.rows_in])) for m in counted]
+        written = [x for conditions in own for x in conditions]
+        rows = {m.table: Rows(snapshot, m.table, written, said) for m in counted}
+        self.figures = []
+        for m, conditions in zip(counted, own, strict=True):
+            of = rows[m.table]
+            counts = m.model_dump(exclude={"label", "filters", "rows_in"})
+            kept = list(map(of.kept, conditions))
+            self.figures.append(_Figure(of, str(counts), kept, list(map(of.kept, said)), []))
+        for f, conditions in zip(self.figures, own, strict=True):
+            f.apart = [
+                x
+                for x, asked in zip(f.own, conditions, strict=True)
+                if not all(
+                    x in g.own if f.rows is g.rows else asked in others
+                    for g, others in zip(self.figures, own, strict=True)
+                )
+            ]
+        self.op = d.measures[-1].derive.op if d.measures[-1].derive else ""
+
+    @property
+    def share(self) -> bool:
+        return self.op == "ratio" and self._alike
+
+    @property
+    def _alike(self) -> bool:
+        return len(self.figures) == 2 and self.figures[0].counts == self.figures[1].counts
+
+    def no_row(self) -> bool:
+        """Whether no row there may be is all that is said: a question of nothing."""
+        return any(
+            f.rows.nowhere(f.left([f.said[i], *_about([f.said[i]], f.said)]), (), f.said)
+            for f in self.figures
+            for i in self.said
+        )
+
+    def of_the_figures(self, i: int) -> bool:
+        """Whether what is said reads what the figures are told apart by."""
+        return any(_read_with([f.said[i]], f.apart) for f in self.figures)
+
+    # The number left.
+
+    def _none(self, f: _Figure, said: Sequence[int]) -> tuple[bool | None, list[int]]:
+        near = _about(f.own, [f.said[i] for i in said])
+        by = [i for i in said if f.said[i] in near]
+        if not f.left(f.own) & ~f.left(near):
+            return False, []  # it takes none of its rows
+        found = f.rows.nowhere(f.left([*f.own, *near]), f.own, near)
+        return found, [] if found is False else by
+
+    def _same(self, said: Sequence[int]) -> tuple[bool | None, list[int]]:
+        if not self._alike:
+            return False, []
+        f, g = self.figures
+        apart = f.left(f.own) ^ g.left(g.own)
+        near = _about([*f.own, *g.own], [f.said[i] for i in said])
+        by = [i for i in said if f.said[i] in near]
+        if not apart & ~f.left(near):
+            return False, []  # nor of those the two are told apart by
+        found = f.rows.nowhere(apart & f.left(near), [*f.own, *g.own], near)
+        return found, [] if found is False else by
+
+    def one_number(self, said: Sequence[int]) -> tuple[bool | None, list[int]]:
+        """Whether the number is one whatever the data hold, on the rows said, and by which."""
+        none = [self._none(f, said) for f in self.figures]
+        same = self._same(said)
+        if self.op == "difference":
+            each = [holds for holds, _ in none]
+            both = False if False in each else None if None in each else True
+            by = [i for _, of in none for i in of] if both is not False else []
+            return _either([(both, by), same])
+        return _either([*none, same])
+
+    def one_left(self, said: Sequence[int]) -> list[int]:
+        """What is said that leaves, or may leave, one of the figures no row."""
+        return _either([self._none(f, said) for f in self.figures])[1]
+
+    # What is said again.
+
+    def one_figures(self, said: Sequence[int], beside: Sequence[int]) -> bool:
+        """Whether some of `said` is, or may be, what one figure alone is counted on."""
+        for f, some in itertools.product(self.figures, _parts(said)):
+            asked = [f.said[i] for i in some]
+            others = [f.said[i] for i in (*beside, *(i for i in said if i not in some))]
+            near = _about(asked, others)
+            if f.rows.nowhere(f.left(near) & ~f.left(asked), (), [*asked, *near]):
+                continue  # it says nothing more than the rest does
+            both = [*others, *(x for x in f.own if x not in f.apart)]
+            for own in _parts(f.apart):
+                near = _about([*asked, *own], both)
+                differ = (f.left(asked) ^ f.left(own)) & f.left(near)
+                its = [*own, *(x for x in near if x in f.own)]
+                more = [*asked, *(x for x in near if x not in f.own)]
+                if f.rows.nowhere(differ, its, more) is not False:
+                    return True
+        return False
+
+    def said_again(self, some: Sequence[int], beside: Sequence[int]) -> bool:
+        """Whether `some` makes of the one set of a share's rows exactly the other."""
+        f, g = self.figures
+        asked = [f.said[i] for i in some]
+        near = _about([*f.own, *g.own, *asked], [f.said[i] for i in beside])
+        own, given = [*f.own, *g.own], f.left(near)
+        return any(
+            f.rows.nowhere(
+                (f.left([*wide.own, *asked]) ^ f.left(narrow.own)) & given, own, [*asked, *near]
+            )
+            for narrow, wide in ((f, g), (g, f))
+        )
+
+
+def _either(found: list[tuple[bool | None, list[int]]]) -> tuple[bool | None, list[int]]:
+    for holds in (True, None):
+        if by := [i for one, of in found if one is holds for i in of]:
+            return holds, by
+    return False, []
+
+
+def _said_again(
+    snapshot: KnowledgeSnapshot, d: HeldDefinition, beside: list[Said], wide: list[Said]
+) -> list[int]:
+    """The places, in `beside` and then `wide`, of what is the calculation's own said again:
+    or Undefined where what is said is neither that nor a narrowing."""
+    from oracle.interpreter import Undefined, uncovered
+
+    if not beside and not wide:
+        return []
+    it = Calculation(snapshot, d, [*beside, *wide])
+    if it.no_row():
+        return []
+    apart = [i for i in it.said if it.of_the_figures(i)]
+    rest = [i for i in it.said if i not in apart]
+    if len(apart) > _MOST:
+        raise uncovered("held.rows", "conditions past those told")
+
+    def why(said: list[int], own: list[int]) -> str:
+        """Why the calculation of the rows `said` is not told: "" where it is one number of
+        theirs. `own`: what no figure of it may be counted on already."""
+        if own and it.one_figures(own, [*rest, *(i for i in said if i not in own)]):
+            return "held.rows_unsettled"
+        one, by = it.one_number([*said, *rest])
+        if one:
+            return "held.rows_constant"
+        if one is None and set(by) & set(said):
+            return "held.rows_unsettled"
+        return "held.rows_unsettled" if set(it.one_left([*said, *rest])) & set(own) else ""
+
+    told = why([], []) or why(apart, [i for i in apart if i < len(beside)])
+    if not told:
+        return []
+    if it.share:
+        for n in range(1, len(apart) + 1):
+            found = [
+                some
+                for some in itertools.combinations(apart, n)
+                if it.said_again(some, [i for i in it.said if i not in some])
+                and not why(left := [i for i in apart if i not in some], left)
+            ]
+            if len(found) == 1:
+                return list(found[0])
+            if found:
+                break
+    raise Undefined(told, d.term)
+
+
+def said_read[Q: (QuerySpec, InnerQuery)](
+    snapshot: KnowledgeSnapshot, query: Q, held: dict[str, HeldDefinition]
+) -> Q:
+    """`query` with what it says of the rows of each calculation it refers to read: what is
+    the calculation's own left out, of the whole question's kept by its other figures."""
+    from oracle.interpreter import Undefined
+
+    asked = {
+        i: held[m.definition]
+        for i, m in enumerate(query.measures)
+        if m.definition in held and held[m.definition].kind == "measures"
+    }
+    wide = list(asks_all([*query.filters, *getattr(query, "rows_in", [])]))
+    beside = {i: list(asks_all([*m.filters, *m.rows_in])) for i, m in enumerate(query.measures)}
+    own: dict[int, list[int]] = {}
+    changed = set()
+    for i, d in asked.items():
+        again = _said_again(snapshot, d, beside[i], wide)
+        own[i] = [x - len(beside[i]) for x in again if x >= len(beside[i])]
+        if own[i] and isinstance(query, InnerQuery):
+            raise Undefined("held.rows_constant", "of the groups there are too")
+        if any(x < len(beside[i]) for x in again):
+            beside[i] = [x for k, x in enumerate(beside[i]) if k not in again]
+            changed.add(i)
+    moved = sorted({x for places in own.values() for x in places})
+    for i, m in enumerate(query.measures):
+        if m.derive is None and (more := [wide[x] for x in moved if x not in own.get(i, [])]):
+            beside[i] += more
+            changed.add(i)
+    measures = [_saying(m, beside[i]) if i in changed else m for i, m in enumerate(query.measures)]
+    if moved:
+        query = _saying(query, [x for k, x in enumerate(wide) if k not in moved])
+    return query.model_copy(update={"measures": measures})
+
+
+def twice_asked(measures: Iterable[Measure]) -> bool:
+    """Whether two of these are one figure, but for their labels and an all_of written out."""
+    seen = [m.model_copy(update={"label": "", "filters": [*asks_all(m.filters)]}) for m in measures]
+    return any(m in seen[:i] for i, m in enumerate(seen))
+
+
+def _saying[S: (QuerySpec, InnerQuery, Measure)](of: S, said: list[Said]) -> S:
+    rows = [x for x in said if isinstance(x, RowsIn)]
+    update: dict[str, Any] = {"filters": [x for x in said if not isinstance(x, RowsIn)]}
+    if rows or getattr(of, "rows_in", None):
+        update["rows_in"] = rows
+    return of.model_copy(update=update)

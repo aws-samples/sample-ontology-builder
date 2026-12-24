@@ -414,6 +414,10 @@ export default {
     changed: "'{{term}}' の定義が変わったため、新しい定義で計算し直しました。",
     applied_over:
       "最初の解釈が '{{term}}' を決めた定義と違う形で使ったため、決めた定義に直して計算しました。",
+    restated:
+      "'{{said}}' は '{{term}}' の定義に含まれる言葉として読み、数える行をさらに絞り込みませんでした。",
+    narrowed: "'{{measure}}' は、定義のすべての数を {{conditions}} の行だけで数えました。",
+    same_rows: "'{{measure}}' は、条件に合う行がすべて分子にも数えられるため 1(100%)です。",
   },
   sent_back: {
     untold_value:

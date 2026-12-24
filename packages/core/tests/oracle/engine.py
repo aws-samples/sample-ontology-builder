@@ -22,6 +22,7 @@ from core.query.held import HeldDefinition
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan import answer_rows as plan_rows
 from core.query.plan.held import placed
+from core.query.restated_rows import rows_read
 from core.query.settle import by_sense
 from core.query.spec import QuerySpec
 from oracle.interpreter import Answer, Loose, Undefined, bin_rank, interpret, within_place
@@ -146,6 +147,22 @@ def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
     return got, sql, said_codes
 
 
+def as_placed(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, held: Mapping[str, HeldDefinition]
+) -> QuerySpec:
+    """The spec as the answer path compiles it: what its references to calculations say of
+    their rows read (restated_rows), then every definition placed. One the reading sends
+    back is a refusal (Refused)."""
+
+    def beside(written: QuerySpec) -> QuerySpec:
+        found = rows_read(snapshot, written, held, "")
+        if found.unsettled:
+            raise Refused(f"{found.unsettled[0].code}: {found.unsettled[0].said}")
+        return found.spec
+
+    return placed(spec, held, beside).spec
+
+
 def differ(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -154,14 +171,14 @@ def differ(
 ) -> Outcome:
     """§5.2 item 2: a coded refusal, or interpreter == DuckDB. `held`: the definitions the
     spec refers to by id, the interpreter's own substitution of them against the compiled
-    spec they are placed in (plan/held.placed)."""
+    spec they are placed in (as_placed)."""
     try:
         expected: Answer | None = interpret(snapshot, spec, rows, held=held)
         undefined = None
     except Undefined as error:
         expected, undefined = None, error
     try:
-        compiled = placed(spec, held).spec if held else spec
+        compiled = as_placed(snapshot, spec, held) if held else spec
         actual, sql, notes = execute(snapshot, compiled, rows)
         refusal = None
     except Unplanned as error:

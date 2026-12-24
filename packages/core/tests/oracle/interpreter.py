@@ -3389,29 +3389,15 @@ def order_dim(dims: list[DimRead]) -> int | None:
 # ======================================================================================
 
 
-def _same_rows(c: Any) -> Any:
-    """(decided) A condition as JSON, one writing for every one of the same rows: its value
-    listed, a list's in one order."""
-    op = {"=": "in", "!=": "not in"}.get(c.get("op"), c.get("op"))
-    if op not in ("in", "not in"):
-        return c
-    value = c.get("value") or []
-    return {**c, "op": op, "value": sorted({value} if isinstance(value, str) else set(value))}
-
-
-def _asks_all(conditions: list[Any]) -> list[Any]:
-    """(decided) `conditions` with an all_of's written one by one."""
-    return [x for c in conditions for x in (_asks_all(c["all_of"]) if "all_of" in c else [c])]
-
-
 def _calculated(measures: list[dict[str, Any]], held: Mapping[str, Any]) -> list[dict[str, Any]]:
     """(decided) `measures` as JSON, each reference to a calculation over many rows written as
     its measures: the definition's number where the reference stands, shown as it says, and
     the figures it is made of after every measure, one that is there already once. The rows
     the reference says beside the id (conditions, rows elsewhere, a window, another period)
     are every one of those figures', beside the definition's own: a rate of tyre repairs
-    divides tyre repairs by tyre repairs. A condition the definition has already says nothing
-    more. Anything else beside the id asks a number the definition does not say: Undefined."""
+    divides tyre repairs by tyre repairs (what of them is the definition's own, said again,
+    left out before: said_rows). Anything else beside the id asks a number the definition does
+    not say: Undefined."""
 
     def counts(m: dict[str, Any]) -> dict[str, Any]:
         return {k: v for k, v in m.items() if k not in ("label", "decimals", "stated") and v}
@@ -3428,10 +3414,6 @@ def _calculated(measures: list[dict[str, Any]], held: Mapping[str, Any]) -> list
         shown = {k: m[k] for k in ("label", "decimals", "when_missing") if k in m}
         if other := m.keys() - rows.keys() - shown.keys() - {"definition", "stated"}:
             raise Undefined("held.altered", ", ".join(sorted(other)))
-        own = [_same_rows(c) for f in figures for c in _asks_all(f.get("filters", []))]
-        if "filters" in rows:
-            asked = _asks_all(rows["filters"])
-            rows["filters"] = [c for c in asked if _same_rows(c) not in own]
         places: list[int] = []
         for f in figures:
             if made := f.get("derive"):
@@ -3459,13 +3441,15 @@ def _calculated(measures: list[dict[str, Any]], held: Mapping[str, Any]) -> list
     return out
 
 
-def substituted(spec: QuerySpec, held: Mapping[str, Any]) -> QuerySpec:
+def substituted(snapshot: KnowledgeSnapshot, spec: QuerySpec, held: Mapping[str, Any]) -> QuerySpec:
     """`spec` with each held definition it refers to (`{"definition": id}`) written in its
     place: a figure's expression where a number stands, a condition where a condition
     stands, one referring to another read through, a calculation over many rows where a
-    measure stands (_calculated). `held`: id -> a held definition (its `kind`, `figure`,
-    `condition`, `measures`). An id held nowhere, a cycle, or a kind written where the other
-    stands: Undefined (the spec asks what no definition says)."""
+    measure stands (_calculated), on the rows said beside it (said_rows). `held`: id -> a held
+    definition (its `kind`, `figure`, `condition`, `measures`). An id held nowhere, a cycle,
+    or a kind written where the other stands: Undefined (the spec asks what no definition
+    says)."""
+    from oracle.said_rows import said_read, twice_asked
 
     def written(value: Any, seen: frozenset[str]) -> Any:
         if isinstance(value, dict):
@@ -3481,14 +3465,22 @@ def substituted(spec: QuerySpec, held: Mapping[str, Any]) -> QuerySpec:
             return [written(v, seen) for v in value]
         return value
 
+    layer = said_read(snapshot, spec.over or spec, held)
+    spec = spec.model_copy(update={"over": layer}) if spec.over else layer
     dumped = spec.model_dump(mode="json", exclude_defaults=True)
+    calculated = False
     for level in (dumped, dumped.get("over") or {}):
         if any("definition" in m for m in level.get("measures", [])):
             level["measures"] = _calculated(level["measures"], held)
+            calculated = True
     try:
-        return QuerySpec.model_validate(written(dumped, frozenset()))
+        spec = QuerySpec.model_validate(written(dumped, frozenset()))
     except ValueError as error:
         raise Undefined("held.unknown", str(error)[:200]) from error
+    if calculated and twice_asked((spec.over or spec).measures):
+        # A calculation narrowed by its own condition is the same number: refused or shown.
+        raise uncovered("measures.twice", "one figure by two references")
+    return spec
 
 
 def interpret(
@@ -3504,7 +3496,7 @@ def interpret(
     `shown`: as the answer shows it (D22's keys in two columns), not as rows read on.
     `held`: the definitions its references name, substituted first (`substituted`)."""
     if held:
-        spec = substituted(spec, held)
+        spec = substituted(snapshot, spec, held)
     snapshot, rows = _with_json_fields(snapshot, rows)
     if any(
         dimension.membership is not None
