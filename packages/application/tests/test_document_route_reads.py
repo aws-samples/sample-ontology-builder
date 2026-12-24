@@ -3,14 +3,21 @@ relation and the concept it reads; one with no relation or several is not kept."
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from application.knowledge.document_definitions import _of_reads
 from core.knowledge.definition_structure import ReadThrough, StructuredDefinition
 from core.knowledge.document_definitions import DocumentDefinition
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.route_rules import routed
+from core.query.spec import Condition
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
-from test_query_semantics import join
-from test_route_rules import TO_STAFF, knowledge
+from test_query_semantics import _ran, column, join, table
+from test_route_rules import TO_STAFF, by_store, knowledge
+from test_same_rows import filled, measured
 
 RULE = DocumentDefinition(
     word="", meaning="대여와 결제의 지점은 처리한 직원의 소속 매장으로 본다.", kind="definition",
@@ -93,3 +100,122 @@ def test_a_relation_the_rows_words_also_rank_is_no_rival_of_the_one_the_rule_nam
     kept = _of_reads(named, RULE, structure(table="dw.store"))
     [read] = kept.structure["reads"]
     assert read["via"] == [TO_STAFF.id, "dw.staff->dw.store"]
+
+
+# ---- relations that reach one row so far (plan/same_rows.py) ------------------------------
+
+SAID = {"dw.staff": "대여를 처리한 직원, 직원의 소속 매장", "dw.inventory": "대여 재고"}
+KEYS = {
+    "dw.rental": "rental_id", "dw.inventory": "inventory_id", "dw.staff": "staff_id",
+    "dw.store": "store_id",
+}  # fmt: skip
+
+
+def ready(known):
+    """The tables as an analysis leaves them: each key checked, each table described."""
+    return known.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "description": SAID.get(t.id, t.description),
+                        "key_columns": [KEYS[t.id]],
+                    }
+                )
+                for t in known.tables
+            ],
+            "joins": [
+                j.model_copy(update={"parent_unique": True, "coverage": 1.0}) for j in known.joins
+            ],
+        }
+    )
+
+
+def one_so_far():
+    """Each store's copies are rented out by its own staff: the store of the copy and of the
+    staff is one, of 400 rentals. Then the staff of store 1 rents out 50 copies of store 2."""
+    known = ready(knowledge(rule=False))
+    rows = {
+        "dw.rental": [(i, i % 80, i % 40) for i in range(400)],
+        "dw.inventory": [(i, i % 40) for i in range(80)],
+        "dw.staff": [(i, i % 40) for i in range(40)],
+        "dw.store": [(i,) for i in range(40)],
+    }
+    told = measured(known, rows)
+    assert len(told.same_rows) == 1
+    later = {**rows, "dw.rental": [*rows["dw.rental"], *((1000 + i, 2, 1) for i in range(50))]}
+    return known, told, rows, later
+
+
+def with_rule(known, kept):
+    known = known.model_copy()
+    known._document_definitions = [
+        SimpleNamespace(
+            usable=kept.usable, structure=kept.structure, document_name="운영 지표 정의서",
+            document_id="doc",
+        )
+    ]  # fmt: skip
+    return known
+
+
+def rentals_of_store_1(known, rows, **condition):
+    asked = Condition(
+        **{"table": "dw.store", "column": "store_id", "op": "=", "value": "1"} | condition
+    )
+    spec, notes = routed(known, by_store(filters=[asked]))
+    planned = compile_plan(known, spec)
+    [(n,)] = _ran(filled(known, rows), planned.sql)
+    return n, [m.code for m in (*notes, *planned.notes)]
+
+
+def test_a_rule_is_kept_with_the_relation_it_names_though_another_reaches_the_same_row_so_far():
+    known, told, rows, later = one_so_far()
+    for knowledge_ in (known, told):
+        kept = _of_reads(knowledge_, RULE, structure(table="dw.store"))
+        [read] = kept.structure["reads"]
+        assert read["via"] == [TO_STAFF.id, "dw.staff->dw.store"]
+    # What the document says is counted after the rows part, before the next analysis and after
+    # it: 60 by the staff's store, 10 by the copy's. Of a condition on the copy's store, and of
+    # one on the store itself that names no relation.
+    parted = measured(known, later)
+    assert parted.same_rows == []
+    for asked in ({"table": "dw.inventory"}, {}):
+        assert rentals_of_store_1(with_rule(told, kept), rows, **asked) == (10, ["document.route"])
+        for now in (told, parted):
+            assert rentals_of_store_1(with_rule(now, kept), later, **asked) == (
+                60,
+                ["document.route"],
+            )
+
+
+def test_a_rule_whose_words_name_neither_of_two_roles_is_not_kept_though_they_are_one_so_far():
+    """The clerk who handled a rental and the one who approved it: both are the staff table,
+    and nothing of the rule's words says which column is which."""
+    clerks = [column(n, "bigint", "identifier") for n in ("rental_id", "handler_id", "approver_id")]
+    known = knowledge(
+        rule=False,
+        joins=[
+            join("dw.rental", "dw.staff", (name, "staff_id")).model_copy(update={"id": name})
+            for name in ("handler_id", "approver_id")
+        ]
+        + [join("dw.staff", "dw.store", ("store_id", "store_id"))],
+    )
+    known.tables = [table("dw.rental", clerks) if t.id == "dw.rental" else t for t in known.tables]
+    known = ready(known)
+    rows = {
+        "dw.rental": [(i, i % 40, i % 40) for i in range(400)],
+        "dw.staff": [(i, i % 40) for i in range(40)],
+        "dw.store": [(i,) for i in range(40)],
+    }
+    told = measured(known, rows)
+    assert [sorted(f.paths) for f in told.same_rows] == [[["approver_id"], ["handler_id"]]]
+    for who in ("처리한", "승인한"):
+        rule = RULE.model_copy(
+            update={"meaning": f"대여의 지점은 {who} 직원의 소속 매장으로 본다."}
+        )
+        for knowledge_ in (known, told):
+            assert _of_reads(knowledge_, rule, structure()) == rule
+    # So it is asked which is meant once the rows part.
+    rows["dw.rental"] += [(1000 + i, 1, 2) for i in range(50)]
+    with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
+        rentals_of_store_1(measured(known, rows), rows)

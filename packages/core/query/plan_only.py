@@ -34,9 +34,10 @@ class PlanOnly:
     # "Model.field" of the spec fields it is made of.
     fields: tuple[str, ...]
     found: Callable[[QuerySpec], bool]
-    # Whether what it found would be read otherwise by a later path, over the knowledge;
-    # None: always (the construct is read so whatever the knowledge holds).
-    apart: Callable[[QuerySpec, KnowledgeSnapshot], bool] | None = None
+    # Whether what it found would be read otherwise by a later path, over the knowledge,
+    # and whether a person picked the spec (plan_only); None: always (the construct is read
+    # so whatever the knowledge holds).
+    apart: Callable[[QuerySpec, KnowledgeSnapshot, bool], bool] | None = None
 
 
 CONSTRUCTS: dict[str, PlanOnly] = {}
@@ -49,14 +50,18 @@ def register(construct: PlanOnly) -> PlanOnly:
     return construct
 
 
-def plan_only(spec: QuerySpec, snapshot: KnowledgeSnapshot | None = None) -> str | None:
+def plan_only(
+    spec: QuerySpec, snapshot: KnowledgeSnapshot | None = None, *, picked: bool = False
+) -> str | None:
     """The key of the first plan-only construct the spec carries, or None. Over
-    `snapshot`, only one a later path would read otherwise (PlanOnly.apart)."""
+    `snapshot`, only one a later path would read otherwise (PlanOnly.apart). `picked`: the
+    spec is a person's answer to which relationship is meant (join_selection), read again."""
     return next(
         (
             c.key
             for c in CONSTRUCTS.values()
-            if c.found(spec) and (snapshot is None or c.apart is None or c.apart(spec, snapshot))
+            if c.found(spec)
+            and (snapshot is None or c.apart is None or c.apart(spec, snapshot, picked))
         ),
         None,
     )
@@ -73,14 +78,36 @@ def _models(value: object) -> Iterator[BaseModel]:
             yield from _models(item)
 
 
-def _references(value: object) -> Iterator[Condition | Dimension | ColumnRef]:
-    """Every executable reference of `value`: a dimension, a condition, a column read."""
-    return (m for m in _models(value) if isinstance(m, Condition | Dimension | ColumnRef))
+Reference = Condition | Dimension | ColumnRef
 
 
-def _selected_vias(value: object) -> Iterator[list[str]]:
-    """Every relationship path an executable reference of `value` names."""
-    return (reference.via for reference in _references(value) if reference.via)
+def _selected(value: object, defined: bool = False) -> Iterator[tuple[Reference, bool]]:
+    """Every executable reference of `value` that names a relationship path (a dimension, a
+    condition, a column read), and whether a definition held in the conversation names it:
+    the code expanded it (its `held`), as a person gave or took it, or as a document says."""
+    if isinstance(value, BaseModel):
+        defined = defined or isinstance(getattr(value, "held", None), str)
+        if isinstance(value, Condition | Dimension | ColumnRef) and value.via:
+            yield value, defined
+        for name in type(value).model_fields:
+            yield from _selected(getattr(value, name), defined)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from _selected(item, defined)
+
+
+def _choices(spec: QuerySpec, snapshot: KnowledgeSnapshot, picked: bool) -> Iterator[Reference]:
+    """The references of `spec` whose relationship path is a choice (_chosen). Its owner's
+    where the spec is one a person picked, where a definition held in the conversation names
+    it, or where it is the one a document's rule reads the column by (route_rules)."""
+    from core.query.route_rules import routes
+
+    joins = {j.id: j for j in snapshot.joins}
+    ruled = {(r.table, r.column, r.via) for r in routes(snapshot)}
+    for ref, defined in _selected(spec):
+        owned = picked or defined or (ref.table, ref.column, tuple(ref.via)) in ruled
+        if _chosen(ref.via, joins, snapshot, owned):
+            yield ref
 
 
 def relationship(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
@@ -97,10 +124,7 @@ def relationship(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
     from core.knowledge.identifiers import canonical_tables
 
     read = canonical_tables(spec, snapshot.table_aliases)
-    joins = {j.id: j for j in snapshot.joins}
-    paths = sorted(
-        {(r.table, *r.via) for r in _references(read) if r.via and _chosen(r.via, joins, snapshot)}
-    )
+    paths = sorted({(r.table, *r.via) for r in _choices(read, snapshot, picked=False)})
     memberships = sorted({m.model_dump_json() for m in _models(read) if isinstance(m, Membership)})
     measures = [*read.measures, *(read.over.measures if read.over is not None else [])]
     counted = {
@@ -163,23 +187,27 @@ def _distinct(measure: Measure) -> str:
 
 def selected_join_paths(spec: QuerySpec) -> bool:
     """Whether an executable reference names a relationship path explicitly."""
-    return next(_selected_vias(spec), None) is not None
+    return next(_selected(spec), None) is not None
 
 
-def chooses_a_role(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> bool:
-    """Whether a relationship path the spec names is a choice (_chosen)."""
-    joins = {j.id: j for j in snapshot.joins}
-    return any(_chosen(via, joins, snapshot) for via in _selected_vias(spec))
+def chooses_a_role(spec: QuerySpec, snapshot: KnowledgeSnapshot, picked: bool = False) -> bool:
+    """Whether a relationship path the spec names is a choice (_chosen). `picked`: the spec
+    is a person's answer to which relationship is meant (plan_only)."""
+    return next(_choices(spec, snapshot, picked), None) is not None
 
 
-def _chosen(via: list[str], joins: dict[str, JoinKnowledge], snapshot: KnowledgeSnapshot) -> bool:
+def _chosen(
+    via: list[str], joins: dict[str, JoinKnowledge], snapshot: KnowledgeSnapshot, owned: bool
+) -> bool:
     """Whether a relationship path named is a choice: its ends are related by another
     shortest path too, or it is not the shortest. A path that is the one shortest
     relationship between its ends is the join every path takes unasked (resolve_tables.
     join_path without `via`): no later path reads it otherwise (BIRD-Interact s2b: a
     follow-up naming its only join was held from every later path, none answering it).
-    So is one of several that reach one row from every row (plan/same_rows.py): another
-    path reads the same rows by whichever it takes.
+    So is one of several that reach one row from every row (plan/same_rows.py), where the
+    writer named it: another path reads the same rows by whichever it takes. Not where it is
+    `owned`, a person's word or a document's: they said which, and what they said holds the
+    day the rows part.
     A path naming a join the knowledge does not hold is a choice (never read otherwise)."""
     from core.query.plan.resolve_tables import relationships
 
@@ -187,6 +215,8 @@ def _chosen(via: list[str], joins: dict[str, JoinKnowledge], snapshot: Knowledge
     if len(chain) != len(via):
         return True
     shortest = relationships(snapshot, chain[0].child_table, chain[-1].parent_table)
+    if owned:
+        shortest = [(one,) for group in shortest for one in group]
     return len(shortest) != 1 or tuple(chain) not in shortest[0]
 
 

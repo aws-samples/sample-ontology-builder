@@ -1513,7 +1513,8 @@ def _spec_path(
 
         state = replace(
             state,
-            roles_locked=chooses_a_role(spec, state.snapshot) or membership_present(spec),
+            roles_locked=chooses_a_role(spec, state.snapshot, picked=authored.replayed)
+            or membership_present(spec),
         )
         if membership_refused(spec):
             return stop_membership(spec)
@@ -3922,7 +3923,8 @@ def _held(
         # the words it read them from (BIRD-Interact s2, 2026-12-06: 46 refusals over eight
         # runs ended so, 13 of their 22 turns answered right by the model's SQL in another).
         read = _routes_unchosen(read)
-    if read is not None and (construct := plan_only(read, over)):
+    picked = not _routes_its_own(first)
+    if read is not None and (construct := plan_only(read, over, picked=picked)):
         held = fell.model_copy(update={"kind": "plan_refused", "held_by": construct})
         if first.status == "answered":
             return first, held

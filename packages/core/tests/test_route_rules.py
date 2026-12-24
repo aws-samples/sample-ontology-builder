@@ -6,8 +6,10 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from core.knowledge.model import Concept, ConceptBinding, MetricKnowledge
-from core.query.plan import compile_plan
+from core.query.plan import PlanRefusal, compile_plan
 from core.query.route_rules import routed
 from core.query.spec import Condition, Dimension, Measure, QuerySpec
 
@@ -150,6 +152,61 @@ def test_two_documents_saying_the_same_rule_are_one_rule():
     spec, notes = routed(known, by_store())
     assert (spec.filters[0].table, spec.filters[0].column) == ("dw.staff", "store_id")
     assert [n.params["document"] for n in notes] == ["운영 지표 정의서, 지점 운영 안내"]
+
+
+TO_STORE = [TO_STAFF.id, "dw.staff->dw.store"]
+BY_COPY = ["dw.rental->dw.inventory", "dw.inventory->dw.store"]
+
+
+def of_the_store(*via) -> Condition:
+    return Condition(table="dw.store", column="store_id", op="=", value="2", via=list(via))
+
+
+def ruled_by_the_store(**more):
+    """The rule reads the store table's own column, which both relations lead to."""
+    known = knowledge(**more)
+    [said] = known._document_definitions
+    [read] = said.structure["reads"]
+    read |= {"table": "dw.store", "via": TO_STORE}
+    return known
+
+
+def test_the_rules_own_column_named_by_no_relation_is_read_through_the_rules():
+    known = ruled_by_the_store()
+    with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
+        compile_plan(known, by_store(filters=[of_the_store()]))
+    spec, notes = routed(known, by_store(filters=[of_the_store()]))
+    assert spec.filters[0].via == TO_STORE
+    assert [n.code for n in notes] == ["document.route"]
+    sql = compile_plan(known, spec).sql
+    assert '"staff"' in sql and '"inventory"' not in sql
+    dimension = Dimension(table="dw.store", column="store_id", label="지점")
+    spec, notes = routed(known, by_store(filters=[], dimensions=[dimension]))
+    assert (spec.dimensions[0].via, [n.code for n in notes]) == (TO_STORE, ["document.route"])
+    # Another relation named to it is the question's own.
+    own = by_store(filters=[of_the_store(*BY_COPY)])
+    assert routed(known, own) == (own, [])
+
+
+def test_the_rules_own_column_only_the_rules_relation_leads_to_is_left_as_written():
+    """Nothing else could be meant: the plan reads it so, and no document need say it."""
+    known = ruled_by_the_store()
+    known.joins = [j for j in known.joins if j.id not in BY_COPY]
+    asked = by_store(filters=[of_the_store()])
+    assert routed(known, asked) == (asked, [])
+
+
+def test_the_rules_relation_is_not_given_to_figures_of_other_rows_beside_them():
+    """Each figure's rows read the column their own way: the rentals' relation is no path of
+    the inventory's."""
+    known = ruled_by_the_store()
+    held = Measure(table="dw.inventory", aggregation="count", label="재고")
+    asked = by_store(
+        measures=[*by_store().measures, held],
+        filters=[],
+        dimensions=[Dimension(table="dw.store", column="store_id", label="지점")],
+    )
+    assert routed(known, asked) == (asked, [])
 
 
 def test_a_spec_written_as_the_rule_reads_it_still_says_the_documents_rule():

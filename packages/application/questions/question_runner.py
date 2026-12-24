@@ -2073,7 +2073,8 @@ class QuestionRunner(TermLearning, NewestData):
         # A new authoring episode would forget this relationship, even if the first
         # episode refused its repair. Keep that relationship boundary across retries.
         relationship_failed = found.spec is not None and (
-            chooses_a_role(found.spec, snapshot) or membership_present(found.spec)
+            chooses_a_role(found.spec, snapshot, picked=replay_selected)
+            or membership_present(found.spec)
         )
         choice_failure = (
             found.status == "needs_clarification"

@@ -8,11 +8,13 @@ from test_join_choices import world
 from test_query_semantics import on_duck
 
 from core.analysis.athena import QueryFailed, ScanStopped
+from core.knowledge.model import SameRows
 from core.query.answer import ASKED_UNSHOWN, Answer, _held, answer
 from core.query.asked_outputs import AskedOutput
 from core.query.engines import ModelSpecEngine, ReplayEngine
 from core.query.path import Path, PathAnswer
 from core.query.plan import Unsupported
+from core.query.plan.same_rows import reads
 from core.query.review import Review
 from core.query.spec import (
     ColumnRef,
@@ -191,6 +193,26 @@ def test_failed_selected_relationships_neither_rewrite_nor_fall_back(mode, stage
         assert not found.columns and found.read is None and found.total_rows is None
     if stage == "cap":
         assert found.fallthrough[0].kind == "cost.cap"
+
+
+def test_a_role_a_person_picked_stays_theirs_where_the_rows_so_far_reach_one(monkeypatch):
+    """The analysis read both relationships to take every flight to one airport, so a plan may
+    follow either. The person picked one of them all the same: a later path is not told which,
+    and their pick holds the day the two part."""
+    known, spec, rows = selected()
+    fact = SameRows(
+        table="d.flights", other_table="d.airports", paths=[[j.id] for j in known.joins],
+        read=[reads([j]) for j in known.joins], rows=60, met=60,
+    )  # fmt: skip
+    known = known.model_copy(update={"same_rows": [fact]})
+
+    def unsupported(*_args, **_kwargs):
+        raise Unsupported("plan.unplanned", field="via")
+
+    monkeypatch.setattr(answer_module.plan_compiler, "compile_plan", unsupported)
+    found = run("replay", known, spec, on_duck(known, rows))
+    assert found.status == "not_answerable" and not found.rows
+    assert found.fallthrough[0].held_by == "join.via"
 
 
 def test_a_role_the_model_wrote_unasked_on_a_spec_the_plan_never_read_goes_on(monkeypatch):

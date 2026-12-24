@@ -886,11 +886,12 @@ def _of_reads(
     table, and the concept that column is of (route_rules applies them). Of several
     relations, the one the rule names: the table it passes through ranked by the rule's
     words well ahead of the others' (처리한 직원: the staff table, not the inventory's;
-    _named_path). A read with no such
+    _named_path). Those that reach one row today are several still (plan/same_rows.py): the
+    rule is kept past the day their rows part. A read with no such
     relation, or several still, or a column of no concept, is left out; a rule of no read
     left is unkept."""
     from core.query.linking import index_for
-    from core.query.plan.resolve_tables import candidate_paths
+    from core.query.plan.resolve_tables import relationships
 
     bound = {
         (b.table, b.columns[0]): c.name
@@ -903,7 +904,11 @@ def _of_reads(
     reads = []
     for read in structure.reads:
         concept = bound.get((read.table, read.column))
-        paths = candidate_paths(snapshot, read.rows, read.table)
+        paths = tuple(
+            tuple(j.id for j in chain)
+            for group in relationships(snapshot, read.rows, read.table)
+            for chain in group
+        )
         if len(paths) > 1:
             paths = _named_path(paths, joins, named, read.rows, read.table)
         if concept is None or len(paths) != 1:
