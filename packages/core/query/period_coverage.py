@@ -30,6 +30,11 @@ figure of the period be, so the days of that one are held against those it was f
 year left of them and all else as it was, are the first's. Other days, or those of another date,
 are a mistake mended or one made: neither is answered here.
 
+A rate a document defines says its own dates, and one of its figures alone may be of them ("the
+first half's cancellation rate": those that ended in it, in all). It is asked about the periods
+its name does not say, for its dates can be read as those ("the first half's cancellation rate of
+those begun in January", or this year): said of the reference to it, they hold for all it counts.
+
 The days are read however a table keeps them: a date, a year or a month written as one value
 (202603, 2026/03), a year and its months each a number in a column of its own, a year among other
 letters (FY2025, 2026Q3). And however a period is said: "2023, 2024 and 2025" is one time from the
@@ -47,13 +52,14 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from itertools import permutations
 from typing import Any
 
 from pydantic import BaseModel
 
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.query.counted_days import asked_day, counted, counted_by, day_written
-from core.query.held import tag_of
+from core.query.held import held_of, split_tag, tag_of
 from core.query.notes import Note, note
 from core.query.plan.periods import said_in
 from core.query.spec import (
@@ -112,14 +118,15 @@ class Unheld:
 @dataclass(frozen=True)
 class OneSided:
     """A figure made of two others, one alone of which is of periods the question states: their
-    words, the name of the figure no date keeps, and whether that is the second of the two. And
-    the place of the one that is of them."""
+    words, the name of the figure no date keeps, and whether that is the second of the two. The
+    place of the one that is of them, and whether a definition says what the figure is."""
 
     label: str
     periods: tuple[str, ...]
     without: str
     second: bool
     of: int
+    defined: bool = False
 
     def asked_in(self, told: Iterable[OneSided]) -> bool:
         """Whether it was asked about so: each period, in as many words or not, left out on the
@@ -267,7 +274,8 @@ def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
     March's sign-ups", the month left out below, and "March's grade G sign-ups in all members" are
     written as the same two figures; so are the share of March in this year's, the year left out,
     and in all there are. Which was asked is the writer's to say again (rate_repair), told once.
-    None of a definition's: its two figures are of the rows its document says."""
+    Of a definition's, the periods its name does not say; of one made of more than two (a formula),
+    one that is of them and one that is not."""
     asked = periods_said(question, spec)
     if not asked or not _each_its_own(spec):
         return []
@@ -276,17 +284,36 @@ def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
     measures = (spec.over or spec).measures
     found: list[OneSided] = []
     for m in measures:
-        if whole.bounded or tag_of(m) or m.derive is None or m.derive.other is None:
+        if whole.bounded or m.derive is None:
             continue
-        ends = m.derive.of, m.derive.other
-        for of, beside in (ends, ends[::-1]):
+        reads, called, tag = m.derive.reads(), _called(snapshot, m), tag_of(m)
+        for of, beside in permutations(reads, 2):
             if of not in kept or beside not in kept or kept[beside].bounded:
                 continue
-            lost = [q for q in asked if kept[of].hold(q, numbers) and not kept[beside].hold(q)]
+            lost = [
+                q
+                for q in asked
+                if kept[of].hold(q, numbers)
+                and not kept[beside].hold(q)
+                and not any(_names(name, q) for name in called)
+            ]
             if lost:
-                second = beside == m.derive.other
-                found.append(OneSided(m.label, tuple(lost), measures[beside].label, second, of))
+                second, without = reads.index(beside) > reads.index(of), measures[beside].label
+                found.append(OneSided(m.label, tuple(lost), without, second, of, tag is not None))
+                if len(reads) > 2:
+                    break
     return found
+
+
+def _called(snapshot: KnowledgeSnapshot, figure: Measure) -> list[str]:
+    """What the definition a figure is of is called: nothing where it is of none."""
+    of = split_tag(tag_of(figure) or "")[0]
+    return [
+        name
+        for term in snapshot.terms
+        if (held := held_of(term)) is not None and held.id == of
+        for name in (term.term, *term.synonyms)
+    ]
 
 
 def read_again(
@@ -508,13 +535,37 @@ def repair(found: Unheld) -> str:
     )
 
 
-def rate_repair(rates: Iterable[OneSided]) -> str:
-    """What the model is told of the figures made of a period's rows and of every date's: by what
-    the other of the two counts, the three questions they may be and what to write for each. Which
-    of them it is stays the writer's to read, and the shapes are told, no words of a business."""
+def rate_repair(rates: Sequence[OneSided]) -> str:
+    """What the model is told of the figures made of a period's rows and of every date's. Which
+    question each is stays the writer's to read, and the shapes are told, no words of a business."""
+    made, defined = ([r for r in rates if r.defined is so] for so in (False, True))
+    return "\n".join(
+        [*([_made_repair(made)] if made else []), *([_defined_repair(defined)] if defined else [])]
+    )
+
+
+def _quoted(words: Iterable[str]) -> str:
+    return ", ".join(f"'{q}'" for q in words)
+
+
+def _defined_repair(rates: Sequence[OneSided]) -> str:
+    """Of those a definition says: the reference to it is what says of which rows it is counted."""
+    each = ", ".join(f"'{r.label}'({_quoted(r.periods)})" for r in rates)
+    return (
+        "다음 측정은 정의를 id로 가리킨 계산인데, 질문이 말한 기간 가운데 그 정의의 이름에 없는 "
+        f"것이 참조에 적혀 있지 않습니다: {each}. 이 일로 고칠 곳은 그 참조뿐입니다. 질문이 그 "
+        "기간의 것만 두고 그 계산을 묻는 것이면(그 기간에 시작한 것의 비율, 그 기간의 것 중의 "
+        "비율) id는 그대로 두고 그 참조의 filters에 그 기간을 날짜 컬럼의 시작과 끝으로 적으세요: "
+        "그 정의의 모든 수에 함께 걸립니다. 질문이 정의의 기간을 다시 말한 것이면(정의가 이미 그 "
+        "기간의 것을 셈) 고칠 것이 없으니 이 스펙을 그대로 다시 쓰세요."
+    )
+
+
+def _made_repair(rates: Sequence[OneSided]) -> str:
+    """Of those the spec makes itself: by what the other of the two counts, the three questions they
+    may be and what to write for each."""
     each = ", ".join(
-        f"'{r.label}'({', '.join(f"'{q}'" for q in r.periods)} 기간이 없는 수: '{r.without}')"
-        for r in rates
+        f"'{r.label}'({_quoted(r.periods)} 기간이 없는 수: '{r.without}')" for r in rates
     )
     return (
         "다음 측정은 두 수로 만드는데, 질문이 말한 기간이 한 수에만 있고 다른 수는 모든 날짜의 "

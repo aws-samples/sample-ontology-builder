@@ -936,36 +936,121 @@ def test_a_rate_is_asked_about_where_one_figure_alone_is_of_the_period():
     assert not apart(of_march, every, RATE, listed=[])
 
 
-def test_a_rate_a_document_defines_is_not_asked_about():
-    """The share of the first quarter's in all, as a document has it: its figures are of the rows it
-    says, the ones its rows are narrowed to as well."""
-    first = _on("signup_on", "between", ["2026-01-01", "2026-03-31"])
+FIRST_QUARTER = _on("signup_on", "between", ["2026-01-01", "2026-03-31"])
+THIS_YEAR = _on("signup_on", "between", ["2026-01-01", "2026-12-31"])
+SHARE_OF_FIRST = {"definition": "doc:d1d1d1d1", "label": "1분기 가입 비중"}
+DEFINED_ASKED = "다음 측정은 정의를 id로 가리킨 계산인데"
+
+
+def _defined(*measures: dict, synonyms: Sequence[str] = ()) -> KnowledgeSnapshot:
+    """What is known with a document's definition of the share of the first quarter's in all: its
+    figures in order, the share the last of them."""
     share = HeldDefinition(
-        id="doc:d1d1d1d1",
-        term="1분기 가입 비중",
+        id=SHARE_OF_FIRST["definition"],
+        term=SHARE_OF_FIRST["label"],
         kind="measures",
         table=MEMBERS,
-        measures=[_count("1분기", first), _count("회원"), RATE | {"label": "1분기 가입 비중"}],
+        measures=[*measures[:-1], measures[-1] | {"label": SHARE_OF_FIRST["label"]}],
         words="전체 회원 가운데 1분기 가입자의 비중",
         whole=True,
     )
     term = TermKnowledge(
         term=share.term,
         meaning=share.words,
+        synonyms=list(synonyms),
         source="document:guide",
         added_by="ed",
         added_at=datetime(2026, 12, 1, tzinfo=UTC),
         held=share.model_dump(mode="json"),
     )
-    known = _known(terms=[term])
-    named = {"definition": share.id, "label": share.term}
+    return _known(terms=[term])
+
+
+def test_a_rate_a_document_defines_is_not_asked_of_the_period_its_name_says():
+    """The share of the first quarter's in all, as a document has it: its figures are of the rows it
+    says, the ones its rows are narrowed to as well."""
+    known = _defined(_count("1분기", FIRST_QUARTER), _count("회원"), RATE)
     for more, rows in (({}, [["0.4", "2", "5"]]), ({"filters": [G]}, [["0.333333", "1", "3"]])):
-        spec = _spec(["1분기"], named | more)
+        spec = _spec(["1분기"], SHARE_OF_FIRST | more)
         found, given = _asked("G등급의 1분기 가입 비중은?", spec, known=known)
         assert (found.rows, len(given)) == (rows, 1), more
     # Written by hand, the same is asked about.
-    by_hand = _spec(["1분기"], _count("1분기", first), _count("회원"), RATE)
+    by_hand = _spec(["1분기"], _count("1분기", FIRST_QUARTER), _count("회원"), RATE)
     assert len(_asked("1분기 가입 비중은?", by_hand)[1]) == 2
+
+
+def _sum_over(*tops: int, below: int) -> dict:
+    """What a formula makes: the sum of some figures over another."""
+    node: dict[str, Any] = {"measure": tops[0]}
+    for top in tops[1:]:
+        node = {"op": "+", "left": node, "right": {"measure": top}}
+    formula = {"op": "/", "left": node, "right": {"measure": below}}
+    return {"derive": {"op": "formula", "of": tops[0], "formula": formula}}
+
+
+@pytest.mark.parametrize(
+    "figures",
+    [
+        [_count("1분기", FIRST_QUARTER), _count("회원"), RATE],
+        # A formula of three counts, two of them the quarter's.
+        [
+            _count("1분기 G등급", FIRST_QUARTER, G),
+            _count("1분기 S등급", FIRST_QUARTER, _on("grade", "=", "S")),
+            _count("회원"),
+            _sum_over(0, 1, below=2),
+        ],
+    ],
+)
+def test_a_rate_a_document_defines_is_asked_once_of_a_period_its_name_does_not_say(figures):
+    """The days of its first quarter begin the year, and January: none of what is asked of the rows
+    it is counted on, which the reference to it says."""
+    known = _defined(*figures)
+    question = "올해 가입자의 1분기 가입 비중은?"
+    first = _spec(["올해", "1분기"], SHARE_OF_FIRST)
+    mended = _spec(["올해", "1분기"], SHARE_OF_FIRST | {"filters": [THIS_YEAR]})
+    found, given = _asked(question, first, mended, known=known)
+    assert len(given) == 2 and found.rows[0][0] == "0.5"
+    each = "참조에 적혀 있지 않습니다: '1분기 가입 비중'('올해'). "
+    assert given[1].count(DEFINED_ASKED) == 1 and each in given[1] and ASKED_ABOUT not in given[1]
+    # Said to be right as it is: answered so, and not said to have been read again for a part of
+    # the question left out.
+    found, given = _asked(question, first, known=known)
+    assert len(given) == 2 and found.rows[0][0] == "0.4"
+    assert "answer.retried_sent_back" not in {n.code for n in found.notes}
+    # The first day of the quarter is January's, the last one March's; of every row's date, or by
+    # another name of it that says the period, nothing is asked.
+    for quote, calls in (("1월", 2), ("3월", 2), ("1분기", 1)):
+        spec = _spec([quote], SHARE_OF_FIRST)
+        assert len(_asked(f"{quote}에 가입한 회원의 가입 비중은?", spec, known=known)[1]) == calls
+    of_every_row = _spec(["올해", "1분기"], SHARE_OF_FIRST, filters=[THIS_YEAR])
+    assert len(_asked(question, of_every_row, known=known)[1]) == 1
+    known = _defined(*figures, synonyms=["올해 첫 분기 비중"])
+    assert len(_asked(question, first, known=known)[1]) == 1
+
+
+def test_what_is_told_of_a_definition_s_figure_is_told_apart_from_one_made_of_two():
+    of_all = OneSided("비율", ("3월",), "전체", True, 0)
+    defined = OneSided("해지율", ("올해", "1월"), "구독", True, 0, defined=True)
+    told = rate_repair([defined, of_all]).split("\n")
+    assert len(told) == 2 and told[0].startswith(ASKED_ABOUT) and "해지율" not in told[0]
+    assert told[1].startswith(DEFINED_ASKED) and ": '해지율'('올해', '1월'). " in told[1]
+    assert "filters" in told[1] and "비율'('3월'" not in told[1]
+    assert rate_repair([defined]) == told[1] and rate_repair([of_all]) == told[0]
+
+
+def test_a_formula_is_asked_about_as_a_figure_made_of_two_is():
+    """Made of three, one alone of March: asked once, though two are of every date."""
+    figures = _count("3월", MARCH), _count("G등급", G), _count("전체")
+    index = {"label": "지수"} | _sum_over(0, 1, below=2)
+
+    def apart(*of: dict, made: dict = index) -> list[tuple]:
+        found = one_sided(SNAPSHOT, "3월 가입자 지수는?", _spec(["3월"], *of, made))
+        return [(one.label, one.periods, one.without, one.of, one.defined) for one in found]
+
+    assert apart(*figures) == [("지수", ("3월",), "G등급", 0, False)]
+    assert apart(figures[1], figures[2], figures[0]) == [("지수", ("3월",), "G등급", 2, False)]
+    assert not apart(*(_count(str(n), MARCH) for n in range(3)))
+    assert not apart(_count("4월", APRIL), *(_count(str(n), MARCH) for n in range(2)))
 
 
 def test_a_period_and_a_figure_made_of_two_are_each_told_of_once():
