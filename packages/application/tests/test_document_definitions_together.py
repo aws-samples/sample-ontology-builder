@@ -622,6 +622,26 @@ def test_a_code_is_a_definitions_only_where_its_words_call_it_so():
 
 
 @pytest.mark.parametrize(
+    ("word", "meaning", "code", "usable"),
+    [
+        ("비회원 고객", "가입하지 않은 비회원이다.", "N", True),
+        ("비회원 고객", "가입하지 않은 비회원이다.", "P", False),
+        ("회원", "가입한 고객이다.", "P", True),
+        ("회원", "가입한 고객이다.", "N", False),
+        ("우수 고객", "자주 오는 회원이다.", "P", True),
+        ("우수 고객", "자주 오는 회원이다.", "N", False),
+    ],
+)
+def test_a_code_is_called_by_its_own_name_and_not_by_one_that_holds_it(word, meaning, code, usable):
+    """Of a member and a non-member ("회원", "비회원") the one name is written inside the
+    other: a word saying the longer is not of the shorter's code."""
+    member = labels("state", N="비회원", P="회원", C="휴면")
+    readings = {"Guest state": member, word: by_the_names(counted(of("state", code)), [])}
+    found, _ = registered(readings, NAMES, said("definition", word, meaning), known=CODED)
+    assert found[word].usable is usable
+
+
+@pytest.mark.parametrize(
     "code", ["A", "3", "IN", "GD"], ids=["a_letter", "a_number", "a_word", "letters"]
 )
 def test_a_code_written_as_a_word_of_the_definition_is_not_called_so(code):

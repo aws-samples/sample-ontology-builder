@@ -56,6 +56,7 @@ from core.knowledge.definition_structure import (
     measured,
     measurement,
     rivals,
+    said_among,
     says,
     structure_key,
     tables_for,
@@ -820,9 +821,13 @@ def _by_code_names(
         read_to = [(codes[t, c], values) for t, c, values in said if (t, c) in codes]
         if not all(set(values) <= held.keys() for held, values in read_to):
             return False
-        names = {name for held, values in read_to for v in values for name in held[v]}
-        text = f"{d.word}\n{d.meaning}"
-        return any(says(text, name) or says(name, d.word) for name in names)
+        own = {name for held, values in read_to for v in values for name in held[v]}
+        every = {name for held, _ in read_to for names in held.values() for name in names}
+        # A code called the very word is that one, before any whose name holds it.
+        by_it = {n for n in every if word(n) == word(d.word)} or {
+            n for n in every if says(n, d.word)
+        }
+        return not own.isdisjoint(by_it | said_among(f"{d.word}\n{d.meaning}", every))
 
     def again(d: DocumentDefinition, first: DocumentDefinition) -> DocumentDefinition:
         if not lacks(first):

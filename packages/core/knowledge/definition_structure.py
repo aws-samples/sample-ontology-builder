@@ -25,7 +25,7 @@ structure alone:
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -787,23 +787,31 @@ def _names_a_value(
     word: str, read: StructuredDefinition, snapshot: KnowledgeSnapshot | None = None
 ) -> bool:
     """Whether the word names a value that a condition of the structure is ("Sky: Clear":
-    sky = Clear), as the column holds it or as `snapshot` calls it (sky = C, C being Clear)."""
-    values = [
-        (c.table, c.column, [c.value] if isinstance(c.value, str) else c.value)
-        for c in read.conditions
-        if c.op in ("=", "in")
-    ]
-    labels = {
-        (t.id, c.name): c.value_labels
+    sky = Clear), as the column holds it or as `snapshot` calls it (sky = C, C being Clear);
+    another of the column's by its longer name ("비회원") is not that one ("회원")."""
+    called = {
+        (t.id, c.name): _values_called(c)
         for t in (snapshot.tables if snapshot else ())
         for c in t.columns
     }
-    names = []
-    for table, column, of in values:
-        if len(of) == 1:
-            label = labels.get((table, column), {}).get(of[0])
-            names += [of[0], *((label.meaning, label.display) if label else ())]
-    return any(says(word, name) for name in names)
+    for c in read.conditions:
+        of = [c.value] if isinstance(c.value, str) else c.value
+        if c.op not in ("=", "in") or len(of) != 1:
+            continue
+        names = called.get((c.table, c.column), {})
+        own = {of[0], *names.get(of[0], [])}
+        if own & said_among(word, own.union(*names.values())):
+            return True
+    return False
+
+
+def _values_called(column: ColumnKnowledge) -> dict[str, list[str]]:
+    """Each value a column is known to hold, with what the catalog calls it."""
+    named = {
+        v: [v, *(n for n in (label.meaning, label.display) if n)]
+        for v, label in column.value_labels.items()
+    }
+    return {v: [v] for v in column.values} | named
 
 
 # What a bracket adds to a name in the catalog: a unit, a note ("Yearly spend (KRW)").
@@ -825,10 +833,25 @@ def catalog_names(item: TableKnowledge | ColumnKnowledge | Concept | MetricKnowl
 def says(text: str, name: str) -> bool:
     """Whether `text` says `name`: not as a part of another Latin word ("No" of "Nominal"),
     but as a plural of it."""
-    said = re.escape(name.strip().casefold())
-    return bool(said) and bool(
-        re.search(rf"(?<![0-9a-z]){said}(?:e?s)?(?![0-9a-z])", text.casefold())
-    )
+    return bool(name.strip()) and _saying(name).search(text.casefold()) is not None
+
+
+def _saying(name: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![0-9a-z]){re.escape(name.strip().casefold())}(?:e?s)?(?![0-9a-z])")
+
+
+def said_among(text: str, names: Iterable[str]) -> set[str]:
+    """Those of the `names` of one column's values that `text` says, none where a longer one
+    of them is what is written: "비회원" says no "회원", each being a name of its own."""
+    written: dict[str, set[str]] = {}
+    for name in names:
+        written.setdefault(name.strip().casefold(), set()).add(name)
+    found, rest = set[str](), text.casefold()
+    for name in sorted(written, key=lambda n: (-len(n), n)):
+        if says(rest, name):
+            found |= written[name]
+            rest = _saying(name).sub(" | ", rest)
+    return found
 
 
 def _counts(snapshot: KnowledgeSnapshot, read: StructuredDefinition, column: str) -> bool:

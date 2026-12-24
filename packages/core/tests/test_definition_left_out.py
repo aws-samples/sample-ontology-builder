@@ -167,6 +167,42 @@ def test_a_figure_told_for_each_of_some_things_is_whole_where_a_column_tells_the
     assert not whole("Room score", mean | {"left_out": [left("for each hotel", "each_of")]}).mapped
 
 
+def of_kinds(values, labels=None, name="kind"):
+    """The rooms, with one more column of these values."""
+    [rooms, guests] = KNOWN.tables
+    named = {v: ValueLabel(meaning=meaning) for v, meaning in (labels or {}).items()}
+    kind = column(name, "string", "code", values=values).model_copy(update={"value_labels": named})
+    rooms = rooms.model_copy(update={"columns": [*rooms.columns, kind]})
+    return KNOWN.model_copy(update={"tables": [rooms, guests]})
+
+
+@pytest.mark.parametrize(
+    ("word", "value", "stands"),
+    [
+        ("회원", "회원", True),
+        ("우수회원", "회원", True),
+        ("비회원", "비회원", True),
+        ("비회원", "회원", False),
+        ("비회원 예약", "회원", False),
+    ],
+)
+def test_a_word_names_a_value_by_its_own_name_and_not_inside_anothers(word, value, stands):
+    usual = {"left_out": [left("대개 한 해에 두 번 넘게 묵는다", "usual")]}
+    wrote = RecordedDefinition.model_validate(COUNTED | {"conditions": [of("kind", value)]} | usual)
+    assert settled(of_kinds(["회원", "비회원"]), word, wrote).mapped is stands
+    coded = of_kinds(["M", "N"], {"M": "회원", "N": "비회원"})
+    wrote.conditions[0].value = "M" if value == "회원" else "N"
+    assert settled(coded, word, wrote).mapped is stands
+
+
+def test_a_value_written_twice_in_other_capitals_is_named_by_either():
+    usual = {"left_out": [left("they come twice a year", "usual")]}
+    known = of_kinds(["Gold", "GOLD", "Blue"])
+    for value in ("Gold", "GOLD"):
+        wrote = COUNTED | {"conditions": [of("kind", value)]} | usual
+        assert settled(known, "gold guests", RecordedDefinition.model_validate(wrote)).mapped
+
+
 def test_an_amount_has_no_name_but_where_each_of_its_column_has_one():
     def rated(*values):
         codes = [
