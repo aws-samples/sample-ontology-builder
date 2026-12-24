@@ -11,6 +11,8 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
+from pydantic import BaseModel
+
 from ops import Commands
 
 
@@ -24,8 +26,13 @@ def add(commands: Commands) -> None:
     applying.add_argument("project_id")
     applying.add_argument(
         "edits",
-        help='JSON: {"changes": [...]} or {"edit": {...}}. What is written from a document says '
-        'so in its "source" (document:<id>): without one its words are taken for the operator\'s',
+        help='JSON: {"changes": [...]} or {"edit": {...}}',
+    )
+    applying.add_argument(
+        "--source",
+        default="",
+        help="the document the file's words are from (document:<id>, collection:<id>:<import>): "
+        "only who may read it is shown them. Without it they are taken for the operator's own",
     )
     applying.add_argument("--title", required=True, help="the change set's title: why")
     applying.add_argument("--by", default="ops")
@@ -168,12 +175,23 @@ def apply_edits(args: argparse.Namespace) -> None:
     from knoria_api.knowledge_changes import apply_sets
 
     given = json.loads(Path(args.edits).read_text(encoding="utf-8"))
-    edits = TypeAdapter(list[Change]).validate_python(
-        stamped_edits(given, args.title, args.by, datetime.now(UTC))
-    )
+    stamped = stamped_edits(given, args.title, args.by, datetime.now(UTC))
+    edits = TypeAdapter(list[Change]).validate_python(stamped)
+    unread = [k for k in given if k not in ("changes", "edit")] + [
+        f"{edit.kind}.{key}"
+        for one, edit in zip(stamped, edits, strict=True)
+        for key in unread_keys(one, edit)
+    ]
+    if unread:
+        sys.exit(
+            f"no edit reads these: {', '.join(unread)}. "
+            "The document the words are from is named with --source"
+        )
     settings = deployed_settings()
     review = evidence_review(settings)
     knowledge, artifacts, changes = review.knowledge, review.artifacts, review.changes
+    if args.source and not _is_document(review, args.project_id, args.source):
+        sys.exit(f"--source {args.source}: no such document in {args.project_id}")
     active = knowledge.active(args.project_id)
     if active is None:
         sys.exit(f"{args.project_id} has no active knowledge version")
@@ -195,7 +213,7 @@ def apply_edits(args: argparse.Namespace) -> None:
         title=args.title,
         author=args.by,
         base_version=snapshot.version,
-        origin="ops",
+        origin=args.source or "ops",
     )
     changes.put(change)
     [applied] = apply_sets(
@@ -209,6 +227,39 @@ def apply_edits(args: argparse.Namespace) -> None:
     )
     changes.put(applied)
     print(f"v{snapshot.version} -> v{applied.applied_version} ({applied.id})")
+
+
+def _is_document(review: Any, project_id: str, source: str) -> bool:
+    """Whether the project has the document, or the import of a collection, a source names."""
+    kind, _, named = source.partition(":")
+    if kind == "document":
+        return review.documents.get(project_id, named) is not None
+    collection, _, edition = named.partition(":")
+    held = review.collections.get_import(project_id, edition) if kind == "collection" else None
+    return held is not None and held.collection_id == collection
+
+
+def unread_keys(given: Any, made: Any, at: str = "") -> list[str]:
+    """The keys a file writes for an edit that has no such field: read as nothing, without a
+    word of it (a "source" on a change of what is already there)."""
+    if isinstance(given, dict) and isinstance(made, BaseModel):
+        held = type(made).model_fields
+        return [
+            key
+            for name, value in given.items()
+            for key in (
+                unread_keys(value, getattr(made, name), f"{at}{name}.")
+                if name in held
+                else [f"{at}{name}"]
+            )
+        ]
+    if isinstance(given, list) and isinstance(made, list | tuple):
+        return [
+            key
+            for one, item in zip(given, made, strict=False)
+            for key in unread_keys(one, item, at)
+        ]
+    return []
 
 
 def apply_pending(args: argparse.Namespace) -> None:

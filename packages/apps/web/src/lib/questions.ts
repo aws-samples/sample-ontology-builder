@@ -479,8 +479,9 @@ export const questionsApi = {
   fix: (projectId: string, questionId: string, body: { kind: FixKind; note: string }) =>
     request<FixDraft>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/fix`, {
       method: 'POST',
-      // The screen's language: what the filler says, when the note does not tell one.
-      body: JSON.stringify({ ...body, language: screenLanguage() }),
+      // The screen's language: what the filler says, when the note does not tell one. What it
+      // read of the documents is sent back with what is saved (AnswerFix readWith).
+      body: JSON.stringify({ ...body, language: screenLanguage(), returns_read: true }),
     }),
   /** The confirmed answers' examples, and those no reference case is kept for. */
   verified: (projectId: string) =>

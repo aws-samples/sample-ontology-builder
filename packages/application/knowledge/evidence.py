@@ -108,12 +108,12 @@ def says_whose(artifacts: ArtifactStore, project: str, version: int) -> bool:
     return ledger is not None and ledger.words is not None
 
 
-def counted(ledger: EvidenceLedger | None) -> tuple[int, int]:
-    """How many texts of a version are in some document's words, and how many of these are of
+def counted(ledger: EvidenceLedger | None, snapshot: KnowledgeSnapshot) -> tuple[int, int]:
+    """How many texts a version says are in some document's words, and how many of these are of
     documents that nothing names: whoever is kept to part of the data reads none of those,
     whatever they were granted."""
-    unnamed = {*wording.UNKNOWN[0], DOCUMENT_LINKS}
-    words = (ledger.words if ledger is not None else None) or {}
+    unnamed = {*wording.UNKNOWN[0], DOCUMENT_LINKS, f"document:{DOCUMENT_LINKS}"}
+    words = wording.spoken((ledger.words if ledger is not None else None) or {}, snapshot)
     texts = [ways for item in words.values() for ways in item.values() if ways]
     return len(texts), sum(not any(unnamed.isdisjoint(way) for way in ways) for ways in texts)
 

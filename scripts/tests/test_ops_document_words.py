@@ -13,6 +13,7 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -184,6 +185,30 @@ def test_what_a_model_wrote_before_what_it_had_read_was_kept_is_counted(
     assert said == [f"p v5: does not say, {told}", "1 of 2 project(s) (dry run)"]
 
 
+def test_a_text_that_the_knowledge_says_no_more_is_not_counted(deployed, monkeypatch, capsys):
+    """One a chat wrote and a person has since written anew: its version still says whose the
+    old text was, and nobody is kept from anything by it."""
+    _changed(deployed, "Late vendor", "one that a chat said is often late", "chat:c1")
+    known = load_snapshot(deployed.artifacts, deployed.knowledge.active("p"))
+    ledger = evidence.EvidenceLedger(
+        project_id="p",
+        version=known.version,
+        words={
+            "term:board vendor": {mark(SAID): [["document:d1"]]},
+            "term:late vendor": {
+                mark("one that a chat said is often late"): [["document:"]],
+                mark("one that a chat had said before"): [["document:"]],
+            },
+            "term:our vendor": {mark("what several name"): [["document:document-links"]]},
+        },
+    )
+    assert evidence.counted(ledger, known) == (2, 1)
+    several = {mark("those we would rather buy from"): [["document:document-links"]]}
+    linked = ledger.model_copy(update={"words": {**ledger.words, "term:our vendor": several}})
+    assert evidence.counted(linked, known) == (3, 2)
+    assert evidence.counted(None, known) == (0, 0)
+
+
 @pytest.mark.parametrize("apply", [[], ["--apply"]])
 def test_one_project_that_cannot_be_read_is_named_and_the_rest_are_done(
     deployed, monkeypatch, capsys, apply
@@ -222,6 +247,16 @@ def _term(source: str) -> TermAdd:
         term="Blue shelf", meaning=HEARD, source=source, added_by="alice", added_at=NOW
     )
     return TermAdd(term=said)
+
+
+def _document(store) -> None:
+    document = Document(
+        id="d1", project_id="p", name="board.md", media_type="text/markdown",
+        uploaded_by="alice", uploaded_at=NOW, status="analyzed", analysis_version=1,
+    )  # fmt: skip
+    store.documents.put(document)
+    store.files.write(original_key(document), HEARD.encode(), "text/markdown")
+    store.files.put_json(analysis_key("p", "d1", 1), "{}")
 
 
 def _waiting(origin: str, change, **said):
@@ -263,13 +298,7 @@ def _waiting(origin: str, change, **said):
 def test_a_document_s_words_an_operator_applies_are_kept_as_the_api_keeps_them(
     deployed, monkeypatch, capsys, change, whose
 ):
-    document = Document(
-        id="d1", project_id="p", name="board.md", media_type="text/markdown",
-        uploaded_by="alice", uploaded_at=NOW, status="analyzed", analysis_version=1,
-    )  # fmt: skip
-    deployed.documents.put(document)
-    deployed.files.write(original_key(document), HEARD.encode(), "text/markdown")
-    deployed.files.put_json(analysis_key("p", "d1", 1), "{}")
+    _document(deployed)
     deployed.changes.put(change)
     said = _run(monkeypatch, capsys, "p", change.id, command="apply-pending")
     assert said == [f"{change.id}: v3 -> v4"]
@@ -282,15 +311,98 @@ def test_a_document_s_words_an_operator_applies_are_kept_as_the_api_keeps_them(
     assert "Our vendor" in _shown(deployed)
 
 
-@pytest.mark.parametrize(
-    ("source", "shown"), [({}, True), ({"source": "document:d1"}, False)], ids=["own", "document's"]
-)
-def test_a_file_of_edits_is_an_operators_own_words_unless_it_says_whose(
-    deployed, monkeypatch, capsys, tmp_path, source, shown
-):
+METRIC = {"kind": "metric.update", "metric": "shop.vendor.vendors"}
+KEPT = {"column": "vendor_id", "op": "=", "value": "v1"}
+EDITS = {
+    "term.add": {"kind": "term.add", "term": {"term": "Blue shelf", "meaning": HEARD}},
+    "term.update": {"kind": "term.update", "term": "Our vendor", "meaning": HEARD},
+    "table.update": {"kind": "table.update", "table": "shop.vendor", "description": HEARD},
+    "column.update": {
+        "kind": "column.update",
+        "table": "shop.vendor",
+        "column": "vendor_id",
+        "description": HEARD,
+    },
+    "concept.add": {
+        "kind": "concept.add",
+        "name": "party",
+        "label": "Blue shelf",
+        "description": HEARD,
+    },
+}
+
+
+def _page(store) -> str:
+    active = store.knowledge.active("p")
+    known = load_snapshot(store.artifacts, active)
+    assert HEARD in known.model_dump_json()
+    return view_of(store.artifacts, known, VERA).model_dump_json()
+
+
+def _edits(tmp_path, given) -> str:
     file = tmp_path / "edits.json"
-    said = {"term": "Blue shelf", "meaning": HEARD, **source}
-    file.write_text(json.dumps({"changes": [{"kind": "term.add", "term": said}]}))
-    _run(monkeypatch, capsys, "p", str(file), "--title", "t", command="apply-edits")
+    file.write_text(json.dumps(given))
+    return str(file)
+
+
+@pytest.mark.parametrize("source", [[], ["--source", "document:d1"]], ids=["own", "document's"])
+@pytest.mark.parametrize("kind", list(EDITS))
+def test_a_file_of_edits_is_an_operators_own_words_unless_its_document_is_named(
+    deployed, monkeypatch, capsys, tmp_path, kind, source
+):
+    _document(deployed)
+    file = _edits(tmp_path, {"changes": [EDITS[kind]]})
+    _run(monkeypatch, capsys, "p", file, "--title", "t", *source, command="apply-edits")
     assert deployed.knowledge.active("p").version == 4
-    assert ("Blue shelf" in _shown(deployed)) is shown
+    page = _page(deployed)
+    assert (HEARD in page) is (not source)
+    assert "document:d1" not in page
+
+
+@pytest.mark.parametrize(
+    ("given", "unread"),
+    [
+        ({"changes": [{**EDITS["term.update"], "source": "document:d1"}]}, "term.update.source"),
+        (
+            {"changes": [EDITS["term.add"], {**EDITS["table.update"], "why": "x"}]},
+            "table.update.why",
+        ),
+        ({"edit": {**METRIC, "filters": [{**KEPT, "of": "d1"}]}}, "metric.update.filters.of"),
+        ({"changes": [EDITS["term.add"]], "source": "document:d1"}, "source"),
+    ],
+    ids=["on a change of what is there", "of the second", "within", "of the file"],
+)
+@pytest.mark.parametrize("check", [[], ["--check"]])
+def test_what_no_edit_reads_is_refused_and_nothing_is_published(
+    deployed, monkeypatch, capsys, tmp_path, given, unread, check
+):
+    """Dropped without a word, an operator who names the document there takes it for kept."""
+    with pytest.raises(SystemExit) as ended:
+        file = _edits(tmp_path, given)
+        _run(monkeypatch, capsys, "p", file, "--title", "t", *check, command="apply-edits")
+    assert str(ended.value.code).startswith(f"no edit reads these: {unread}. ")
+    assert "--source" in str(ended.value.code)
+    assert deployed.knowledge.active("p").version == 3
+
+
+@pytest.mark.parametrize(
+    "source", ["document:gone", "d1", "page:d1", "collection:c1:i2", "collection:c2:i1"]
+)
+def test_a_document_there_is_not_is_refused(deployed, monkeypatch, capsys, tmp_path, source):
+    _document(deployed)
+    held = SimpleNamespace(collection_id="c1")
+    imports = {("p", "i1"): held}
+    collections = SimpleNamespace(get_import=lambda project, id: imports.get((project, id)))
+    of = "document_collections.DynamoCollectionRepository"
+    monkeypatch.setattr(f"adapters.persistence.{of}", lambda _name: collections)
+    file = _edits(tmp_path, {"changes": [EDITS["term.add"]]})
+    with pytest.raises(SystemExit) as ended:
+        _run(
+            monkeypatch, capsys, "p", file, "--title", "t", "--source", source,
+            command="apply-edits",
+        )  # fmt: skip
+    assert ended.value.code == f"--source {source}: no such document in p"
+    assert deployed.knowledge.active("p").version == 3
+    known = ("p", str(file), "--title", "t", "--check", "--source", "collection:c1:i1")
+    [said] = _run(monkeypatch, capsys, *known, command="apply-edits")
+    assert said == "1 edit(s) apply to v3; nothing published"

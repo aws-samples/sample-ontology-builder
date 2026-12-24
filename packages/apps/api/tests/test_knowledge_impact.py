@@ -477,13 +477,17 @@ def test_a_fix_is_filled_from_the_answer_and_its_question_is_read_first(
     model.spec = {"metric": "m1", "aggregation": "count_distinct", "said": "고유 건수로 셉니다"}
     root = f"/projects/{project_id}"
     refused = client.post(
-        f"{root}/questions/{asked.id}/fix", json={"kind": "metric"}, headers=as_user("alice")
+        f"{root}/questions/{asked.id}/fix",
+        json={"kind": "metric", "returns_read": True},
+        headers=as_user("alice"),
     ).json()
     assert refused["changes"] == [] and "count" in refused["refused"]
     model.spec = {"target": "m1", "words": ["결제 횟수"], "said": "결제 횟수도 같은 뜻입니다"}
     root = f"/projects/{project_id}"
     drafted = client.post(
-        f"{root}/questions/{asked.id}/fix", json={"kind": "synonym"}, headers=as_user("alice")
+        f"{root}/questions/{asked.id}/fix",
+        json={"kind": "synonym", "returns_read": True},
+        headers=as_user("alice"),
     )
     assert drafted.status_code == 200, drafted.text
     body = drafted.json()

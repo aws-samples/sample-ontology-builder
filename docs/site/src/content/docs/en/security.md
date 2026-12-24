@@ -199,7 +199,7 @@ Of what a person writes, Knoria compares the letters and never the meaning. A se
 
 A page or file that is imported again with new text is a new document. A grant of its collection covers both editions. A grant of one document covers that document alone.
 
-A version published before Knoria recorded this is read again from the changes it keeps, when an editor's changes are published next, when an earlier version is restored, when an owner saves a member's limits, or when an operator runs `knoria_ops.py document-words --apply` with the upgrade. Until then, and for what those changes do not tell, everything that a change wrote stays closed to members kept to part of the data. What the knowledge chat and the replies to questions wrote before the upgrade stays closed after it, because nothing kept what the model had read. A fix made from an answer before the upgrade counts as the editor's own.
+A version published before Knoria recorded this is read again from the changes it keeps, when an editor's changes are published next, when an earlier version is restored, when an owner saves a member's limits, or when an operator runs `knoria_ops.py document-words --apply` with the upgrade. Until then, and for what those changes do not tell, everything that a change wrote stays closed to members kept to part of the data. What the knowledge chat and the replies to questions wrote before the upgrade stays closed after it in a project that has or had a document, because nothing kept what the model had read. A fix made from an answer before the upgrade counts as the editor's own.
 
 ### What a Model Writes
 
@@ -209,14 +209,14 @@ A model can say what it read in other words or in another language, and letters 
 |---|---|
 | A change that the knowledge chat proposes | Every document whose words the knowledge is in, and each document that the chat looked up. In a chat opened from an answer, also each document that the person may read |
 | A question back in the model's own words, and what is kept from it: the choice a person picks, what the model takes a reply in words to mean, an assumption | Every document whose words the knowledge is in, and each document of the project that the person who asked may read |
-| The draft of a fix to an answer, also after an editor changes it before sending it | The same |
+| The draft of a fix to an answer, also after an editor changes it before sending it. A page that was opened before the upgrade is given an empty form | The same |
 
-An editor's approval does not change this. It closes more than the documents' words: nothing tells a sentence that has to do with a document from one that has not, so both are closed. A member who was granted one of several documents does not see them either. No member kept to part of the data sees what a model wrote in these cases:
+An editor's approval does not change this. It closes more than the documents' words: nothing tells a sentence that has to do with a document from one that has not, so both are closed. A member who was granted one of several documents does not see them either. What a model wrote for someone who may read all of the data, such as an editor, is shown to no member kept to part of it in these cases:
 
 - The model may have read more than 64 documents. Of a collection, each page that gave the knowledge a text counts.
-- The knowledge holds a text whose documents nothing names, such as one that a model wrote before the upgrade. This is also the case in a project that never had a document.
+- The knowledge holds a text whose documents nothing names, such as one that a model wrote before the upgrade. In a project that never had a document, only a text that was waiting for review at the upgrade is one.
 
-To show the meaning of a term, or a description, to everyone who may read its tables, an editor writes it on the item in words of their own. A calculation does not open this way. **Once an editor changes what a metric computes in a chat or in a fix to an answer, the metric is closed to every member who may not read all of the documents above, whatever the change is about, and the preview does not say so.** To keep the metric for them, enter the calculation on a new metric by hand, or restore the earlier version and make the change by hand.
+To show the meaning of a term, or the description of a table, a column or a metric, to everyone who may read its tables, an editor writes it on the item in words of their own. The description of a concept has no field to edit: delete the concept and add it again. A calculation, and the rows that a term refers to, do not open this way. **Once an editor changes what a metric computes in a chat or in a fix to an answer, the metric is closed to every member who may not read all of the documents above, whatever the change is about, and the preview does not say so.** To keep the metric for them, enter the calculation on a new metric by hand, or restore the earlier version and make the change by hand.
 
 ### What This Does Not Do
 

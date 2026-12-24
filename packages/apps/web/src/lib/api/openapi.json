@@ -9252,7 +9252,7 @@
      "questions"
     ],
     "summary": "Fix",
-    "description": "The form of `kind` filled from the answer to `question_id`, on the active\nknowledge: changes for the person's draft, or none for them to fill.",
+    "description": "The form of `kind` filled from the answer to `question_id`, on the active\nknowledge: changes for the person's draft, or none for them to fill (all that a screen\nwhich does not send back what it was filled from is given: `returns_read`).",
     "operationId": "fix_projects__project_id__questions__question_id__fix_post",
     "parameters": [
      {
@@ -25785,6 +25785,11 @@
        }
       ],
       "title": "Language"
+     },
+     "returns_read": {
+      "type": "boolean",
+      "title": "Returns Read",
+      "default": false
      }
     },
     "type": "object",

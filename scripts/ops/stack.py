@@ -1201,7 +1201,7 @@ def document_words(args: argparse.Namespace) -> None:
             failed.append(project)
             print(f"{project}: {type(error).__name__}: {error}")
             continue
-        texts, unnamed = counted(ledger)
+        texts, unnamed = counted(ledger, snapshot)
         print(
             f"{project} v{active.version}:",
             "said now," if args.apply else "does not say,",

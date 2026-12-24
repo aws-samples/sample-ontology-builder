@@ -2757,7 +2757,8 @@ export interface paths {
         /**
          * Fix
          * @description The form of `kind` filled from the answer to `question_id`, on the active
-         *     knowledge: changes for the person's draft, or none for them to fill.
+         *     knowledge: changes for the person's draft, or none for them to fill (all that a screen
+         *     which does not send back what it was filled from is given: `returns_read`).
          */
         post: operations["fix_projects__project_id__questions__question_id__fix_post"];
         delete?: never;
@@ -9270,6 +9271,11 @@ export interface components {
             note: string;
             /** Language */
             language?: ("ko" | "en" | "ja") | null;
+            /**
+             * Returns Read
+             * @default false
+             */
+            returns_read: boolean;
         };
         /**
          * FloorSample

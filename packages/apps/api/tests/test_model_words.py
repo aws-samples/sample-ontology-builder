@@ -228,7 +228,7 @@ def test_a_term_drafted_from_an_answer_is_read_by_who_reads_what_its_model_had(
     monkeypatch.setattr(runner, "model_client", lambda: _Fixing(world.model, WRITTEN["ko"]))
     drafted = world.client.post(
         f"{world.root}/questions/{asked['id']}/fix",
-        json={"kind": "term", "note": "they are those listed"},
+        json={"kind": "term", "note": "they are those listed", "returns_read": True},
         headers=alice,
     )
     assert drafted.status_code == 200, drafted.text
@@ -247,6 +247,26 @@ def test_a_term_drafted_from_an_answer_is_read_by_who_reads_what_its_model_had(
     assert _readers(world, "board vendors") == (everyone[:2] if sent_back else everyone)
 
 
+def test_a_page_that_does_not_send_back_what_was_read_is_given_the_form_to_fill(world, monkeypatch):
+    """One opened before a release that keeps it: Claude's words would be saved for its
+    editor's own, and shown to who was granted none of the documents they may be in."""
+    asked, _ = world.ask("alice", ASKED)
+    runner = world.app.state.question_runner
+
+    def asks_none():
+        raise AssertionError("no model is asked")
+
+    monkeypatch.setattr(runner, "model_client", asks_none)
+    given = world.client.post(
+        f"{world.root}/questions/{asked['id']}/fix",
+        json={"kind": "term", "note": "they are those listed"},
+        headers=world.as_user("alice"),
+    )
+    assert given.status_code == 200, given.text
+    empty = {"kind": "term", "changes": [], "said": "", "refused": "", "suggested": None}
+    assert given.json() == {**empty, "read_with": []}
+
+
 def test_a_draft_of_nothing_still_says_what_its_model_had_read(world, monkeypatch):
     """What it said may be given as the evidence of a link (AnswerFix.tsx)."""
     asked, _ = world.ask("alice", ASKED)
@@ -255,7 +275,7 @@ def test_a_draft_of_nothing_still_says_what_its_model_had_read(world, monkeypatc
     monkeypatch.setattr(world.app.state.question_runner, "model_client", lambda: empty)
     drafted = world.client.post(
         f"{world.root}/questions/{asked['id']}/fix",
-        json={"kind": "term", "note": ""},
+        json={"kind": "term", "note": "", "returns_read": True},
         headers=world.as_user("alice"),
     )
     assert drafted.status_code == 200, drafted.text

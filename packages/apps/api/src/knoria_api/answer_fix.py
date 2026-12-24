@@ -29,6 +29,10 @@ class FixInput(BaseModel):
     note: str = Field(default="", max_length=1000)
     # The screen's language: what the filler says when the note tells none.
     language: Language | None = None
+    # That what the form is filled from (FixDraft.read_with) is sent back with what is saved of
+    # it (ChangeInput.read_with). A page opened before a release that keeps this does not say
+    # so, and Claude's words would be saved for the person's own.
+    returns_read: bool = False
 
 
 @router.post("/{question_id}/fix")
@@ -43,7 +47,8 @@ def fix(
     artifacts: Artifacts,
 ) -> FixDraft:
     """The form of `kind` filled from the answer to `question_id`, on the active
-    knowledge: changes for the person's draft, or none for them to fill."""
+    knowledge: changes for the person's draft, or none for them to fill (all that a screen
+    which does not send back what it was filled from is given: `returns_read`)."""
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     questions: QuestionRepository = request.app.state.questions
     question = questions.get(project_id, question_id)
@@ -52,6 +57,8 @@ def fix(
     version = knowledge.active(project_id)
     if version is None:
         raise HTTPException(409, "아직 적용된 지식이 없습니다.")
+    if not body.returns_read:
+        return FixDraft(kind=body.kind)
     runner: QuestionRunner = request.app.state.question_runner
     # The answer is of its conversation, and Claude is given the knowledge's words beside it.
     read = runner.conversation_read(
