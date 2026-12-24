@@ -45,7 +45,6 @@ its own it gives ("the hours per repair, of the reworked") is as it is written.
 """
 
 import itertools
-import math
 import operator
 import re
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
@@ -83,13 +82,14 @@ from core.query.spec import (
 from core.query.value_probe import listed_whole
 from core.query.words import contained_term, is_word_of
 
-# The most kinds of rows compared (each column's kinds of values, one with another), and the
-# most conditions of one figure, or said on what the figures are told apart by, tried in every
-# part: past them, not known.
-_MOST_KINDS = 20_000
+# The most kinds of rows looked at for one spec (each column's kinds of values, one with
+# another), and the most conditions of one figure, or said on what the figures are told apart
+# by, tried in every part: past them, not known.
+_MOST_KINDS = 100_000
 _MOST_CONDITIONS = 4
-# The most words of patterns looked for in one text column tried together in one text.
-_MOST_WORDS = 4
+# The words patterns look for in one text column: up to so many of them tried in one text,
+# where they are no more than so many.
+_MOST_WORDS, _FEW_WORDS = 4, 8
 
 # What a spec says of its rows, by the field it is written in.
 _Field = Literal["filters", "used_terms", "excluded_terms", "rows_in"]
@@ -347,10 +347,9 @@ class _Values:
         yield from ((text, True) for text in called)
         patterns = [t.values[0] for t in tests if t.op == "like"]
         # Words looked for in a text: each alone, among others, and with one another.
-        words = [w for p in patterns if (w := contained_term(p)) is not None]
+        words = [w for w in map(contained_term, dict.fromkeys(patterns)) if w is not None]
         yield from ((f"x {word} x", True) for word in words)
-        for n in range(1, min(len(words), _MOST_WORDS) + 1):
-            yield from ((" ".join(some), True) for some in itertools.combinations(words, n))
+        yield from ((" ".join(some), True) for some in _together(words))
         letters = {text.lower() for text in (*self.listed, *called)}
         for pattern in patterns:
             plain = _written(pattern)
@@ -387,6 +386,17 @@ class _Values:
         for v in called:
             yield from ((n, True) for n in (v - place, v, v + place))
             yield from ((n, False) for n in (v - finer, v + finer))
+
+
+def _together(words: Sequence[str]) -> Iterator[tuple[str, ...]]:
+    """Some of these words, as one text may hold them: any few of them; of many, any two, and
+    all of them but one, or but none."""
+    few = len(words) <= _FEW_WORDS
+    for n in range(1, min(len(words), _MOST_WORDS if few else 2) + 1):
+        yield from itertools.combinations(words, n)
+    if len(words) > 2:
+        yield from itertools.combinations(words, len(words) - 1)
+        yield tuple(words)
 
 
 def _written(pattern: str) -> str:
@@ -473,6 +483,7 @@ class _Reader:
         self._names = note_names(snapshot)
         self._values: dict[tuple[str, str], _Values] = {}
         self._rows: dict[tuple[_Said, str], Rows | None] = {}
+        self._to_look_at = _MOST_KINDS
 
     # As tests of a row of a table.
 
@@ -488,6 +499,11 @@ class _Reader:
         if said.field != "used_terms":
             return None
         return _listed(self.snapshot, self._terms, said.item)
+
+    def of_rows(self, said: _Said) -> bool:
+        """Whether `said` is of rows at all: not a name of no concept people defined, as the
+        definition's own is (the spec's word for what it computes)."""
+        return not _is_term(said) or _listed(self.snapshot, self._terms, said.item) is not None
 
     def every(self, said: Iterable[_Said], start: str) -> list[Rows]:
         return [rows for x in said if (rows := self.rows(x, start)) is not None]
@@ -599,10 +615,11 @@ class _Reader:
             of.setdefault(next(iter(test.reads)) if test.op else test, []).append(test)
         doubted = _bounds(own) & _bounds(said)
         kinds = [self._kinds(tests, doubted) for tests in of.values()]
-        if math.prod(map(len, kinds)) > _MOST_KINDS:
-            return None
         doubt = False
         for row in itertools.product(*kinds):
+            if not self._to_look_at:
+                return None
+            self._to_look_at -= 1
             if holds({test: met for one, _ in row for test, met in one}):
                 continue
             if all(known for _, known in row):
@@ -848,6 +865,8 @@ def _left(
         own, start = [x for f in parts for x in f.own], parts[0].start
         near = _bearing(own, reader.every(said, start))
         by = [x for x in said if reader.rows(x, start) in near]
+        if not by:
+            return False, []
         given = reader.every(by, start)
         if reader.always(lambda kind: holds(kind) or _keep_all(given, kind), own, given):
             return False, []  # every row that keeps it from being so is left
@@ -868,6 +887,8 @@ def _left(
 def _beside(reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[_Said]) -> _Read:
     """What is said beside a reference (`beside`) and of the whole question (`wide`), read
     against the definition (module doc, 2 and 3)."""
+    if not beside and not wide:
+        return _Read()
     figures = reader.figures(d)
     for start in dict.fromkeys(f.start for f in figures):
         rows = reader.every([*wide, *beside], start)
@@ -1153,13 +1174,19 @@ def answer_notes(
     if not any(tag_of(m) for layer in layers for m in layer.measures):
         return []
     reader = _Reader(snapshot, held_in(snapshot))
-    notes = []
-    for m in (m for layer in layers for m in layer.measures):
+
+    def narrowed(m: Measure) -> list[_Said]:
         if m.narrowed is None:
-            continue
+            return []
         said = _said_by(Measure.model_validate({**m.narrowed.said, "label": m.label}))
-        if said:
-            notes.append(note("held.narrowed", measure=m.label, conditions=reader.words(said)))
+        return [x for x in said if reader.of_rows(x)]
+
+    notes = [
+        note("held.narrowed", measure=m.label, conditions=reader.words(said))
+        for layer in layers
+        for m in layer.measures
+        if (said := narrowed(m))
+    ]
     first = len(columns) - len(spec.measures)
     for m in spec.measures if first == len(spec.dimensions) else ():
         number = m.derive
@@ -1169,7 +1196,7 @@ def answer_notes(
         counted = [(row[first + number.of], row[first + number.other]) for row in rows]
         if (
             (over.table, reader.counts(over)) == (under.table, reader.counts(under))
-            and (m.narrowed is not None or _said_by(spec))
+            and any(map(reader.of_rows, [*narrowed(m), *_said_by(spec)]))
             and counted
             and all(a == b and float(a or 0) for a, b in counted)
         ):

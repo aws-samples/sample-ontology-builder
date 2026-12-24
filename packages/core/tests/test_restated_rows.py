@@ -975,15 +975,17 @@ def test_values_not_known_of_a_column_that_does_not_bear_on_it_change_nothing():
     assert figure(view, spec(ref(RATE, filters=[either]), filters=[DONE]), "?") == 0.5
 
 
-def test_a_word_looked_for_in_a_text():
+def noting(text):
+    """The repairs with a note each, and the rows where `text` of the place of each is it."""
     note = column("note", "string", "other")
     repairs = REPAIRS.model_copy(update={"columns": [*REPAIR_COLUMNS, note], "rows": 90000})
-    view = snapshot([MACHINES, repairs, POWER], JOINS)
+    rows = [(*r, text(i)) for i, r in enumerate(ROWS["plant.repairs"])]
+    return snapshot([MACHINES, repairs, POWER], JOINS), {**ROWS, "plant.repairs": rows}
+
+
+def test_a_word_looked_for_in_a_text():
     notes = ["again", "Again, leak", "leak", None, "once", "leak", "leak", "leaked"]
-    data = {
-        **ROWS,
-        "plant.repairs": [(*r, n) for r, n in zip(ROWS["plant.repairs"], notes, strict=True)],
-    }
+    view, data = noting(notes.__getitem__)
     share = definition("28", "재발률", count("r", cond("note", "like", "%again%")), count("n"))
 
     def beside(*filters):
@@ -996,6 +998,42 @@ def test_a_word_looked_for_in_a_text():
     assert beside(cond("note", "not like", "%again%")) == CONSTANT
     assert beside(cond("note", "is not null", "")) == 2 / 7
     assert beside(cond("note", "like", "again%")) == UNSETTLED
+
+
+def test_many_words_looked_for_in_one_text():
+    """More words than are tried a few together: also those that say several of them."""
+    many = [0, 1, 2, 3, 6, 8, 9, 10]  # the words of each repair's note, of these ten
+    view, data = noting(lambda i: " ".join(f"w{k}" for k in range(many[i])) or "none")
+    words = [cond("note", "like", f"%w{k}%") for k in range(10)]
+
+    def every(*ones):
+        return {"any_of": [{"all_of": list(one)} for one in ones]}
+
+    def beside(own, *filters):
+        share = definition("35", "언급률", count("r", own), count("n"))
+        return figure(world(share, view=view), spec(ref(share, filters=list(filters))), "?", data)
+
+    any_of = {"any_of": words}
+    assert beside(any_of) == beside(any_of, {"any_of": words[::-1]}) == 7 / 8
+    assert beside(any_of, {"any_of": [*words[1:], cond("note", "like", "%none%")]}) == 6 / 7
+    assert beside(any_of, {"any_of": words[1:]}) == CONSTANT
+    assert beside(any_of, every(words[:3], words[3:6])) == CONSTANT
+    # Of the notes of nine of them, those of all ten.
+    assert beside(every(words)) == beside(every(words), every(words[::-1])) == 1 / 8
+    assert beside(every(words), every(words[:9])) == 1 / 2
+
+
+@pytest.mark.parametrize(("columns", "told"), [(8, "held.restated"), (17, UNSETTLED)])
+def test_kinds_of_rows_past_those_looked_at_are_not_known(columns, told):
+    """Two kinds of values of each of so many columns: said again, and not known to be."""
+    more = [column(f"c{i}", "string", "code") for i in range(columns)]
+    repairs = REPAIRS.model_copy(update={"columns": [*REPAIR_COLUMNS, *more]})
+    any_a = {"any_of": [cond(c.name, "=", "a") for c in more]}
+    share = definition("36", "비율", count("r", any_a), count("n"))
+    view = world(share, view=snapshot([MACHINES, repairs, POWER], JOINS))
+    read = read_held(view, spec(ref(share, filters=[any_a])), "?", may_send_back=True)
+    sent = (read.correction or "").partition("]")[0].removeprefix("[")
+    assert (sent or read.notes[0].code) == told
 
 
 def test_days_and_answers_of_yes_or_no():
@@ -1118,7 +1156,7 @@ class NoModel:
         raise AssertionError("a scripted answer asks no model")
 
 
-def answered(view, question, *specs, before=None):
+def answered(view, question, *specs, before=None, data=ROWS):
     engine = Writes(list(specs), SpecEdit(edits_previous=True) if before else None)
     shown = PreviousAnswer(question="?", engine="queryspec", sql="SELECT 1", spec=before)
     with following(shown if before else None):
@@ -1128,7 +1166,7 @@ def answered(view, question, *specs, before=None):
             client=NoModel(),
             model_id="m",
             engine=engine,
-            run_sql=on_duck(view, ROWS),
+            run_sql=on_duck(view, data),
             today=TODAY,
             later=(),
             check=False,
@@ -1250,6 +1288,18 @@ def test_what_the_rows_were_narrowed_to_is_said(said, words):
     assert (found.status, readings) == ("answered", 1)
     [told] = [n for n in found.notes if n.code == "held.narrowed"]
     assert told.params == {"measure": "재작업률", "conditions": words}
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_the_definitions_own_name_says_nothing_of_the_rows(whole):
+    """Of reworks alone, the rate is 1 of 1 and no condition made it so."""
+    said = {"used_terms": ["재작업률"]}
+    asked = spec(ref(RATE, "재작업률"), **said) if whole else spec(ref(RATE, "재작업률", **said))
+    found, _ = answered(world(RATE), ALONE, asked)
+    assert (found.rows, codes(found)) == ([["0.25", "2", "8"]], [])
+    reworks = [r for r in ROWS["plant.repairs"] if r[2] == "Y"]
+    found, _ = answered(world(RATE), ALONE, asked, data={**ROWS, "plant.repairs": reworks})
+    assert (found.rows, codes(found)) == ([["1.0", "2", "2"]], [])
 
 
 def test_a_share_of_the_same_rows_on_both_sides_is_said():
