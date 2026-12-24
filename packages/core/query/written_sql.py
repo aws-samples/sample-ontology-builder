@@ -1,0 +1,1202 @@
+"""A calculation written as SQL, read into the structures a QuerySpec computes with. None of it
+is run: what is read here is bound and compiled as any spec is.
+
+A model that reads a document's definition (core.query.document_calculation) knows SQL as it
+knows the document's own formulas, and miscounts the brackets of the same thing nested as a
+spec's JSON objects: of 486 recorded readings of a public benchmark's definitions 16 held no
+object where a figure was due, each written the same way again when told (2026-12-24). A limit,
+a sign taken off or the largest of several, which SQL says in a word, it had to spell out as a
+case besides. So it writes one SQL expression a field, and code reads it (`Reader`):
+
+- `number`: a number of one row, an Expression;
+- `rows`: which rows, a Condition or a tree of them;
+- `figures`: aggregates and what is made of them, Measures, the last one the number asked for.
+
+What it writes is said, never guessed. An expression that is no SQL, or names what the catalog
+does not hold, is told back (`NotRead`). One of an operation no spec computes, a logarithm, a
+rank among groups, is well written and not computed (`NotComputed`): what is lacking is the
+compiler's, and writing it again changes nothing.
+
+Where SQL and a spec part, a spec's own sense is kept: `<>` and NOT IN keep the rows of no value
+as a complement does (definition table cond.complement), a quotient is never a whole number cut
+short, and dividing by nothing gives no number, so `x / NULLIF(y, 0)` is x / y.
+"""
+
+import math
+import re
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+from difflib import get_close_matches
+from typing import Literal
+
+import sqlglot
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
+
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
+from core.query.plan.expression import EXPRESSION_AGGREGATIONS, exact
+from core.query.plan.held import case_mapping
+from core.query.spec import (
+    Between,
+    Case,
+    CaseBranch,
+    ColumnRef,
+    ColumnsCompared,
+    CompareOp,
+    Condition,
+    ConditionTree,
+    DatePoint,
+    Derived,
+    Expression,
+    Mapped,
+    Measure,
+    NumbersCompared,
+)
+
+type Rows = Condition | ConditionTree
+
+
+class NotRead(Exception):
+    """What is no SQL expression over this catalog, in the words its writer is told."""
+
+
+class NotComputed(Exception):
+    """An operation no spec computes, as SQL writes it: the writing is right."""
+
+    def __init__(self, operation: str):
+        super().__init__(operation)
+        self.operation = operation
+
+
+class Through(BaseModel):
+    """A table read through a relation the words choose, by a name of its own in the SQL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(description="a name you give it, written in the SQL in place of its table's")
+    table: str = Field(description="the table it is, by its name or its id")
+    via: list[str] = Field(
+        min_length=1, max_length=32, description="the ids of the joins it is reached by, in order"
+    )
+
+
+# What answers a column's own name, where text holds it.
+_YES = frozenset({"y", "yes", "t", "true"})
+_NO = frozenset({"n", "no", "f", "false"})
+# The longest expression read: past it nothing a document says of one figure is.
+_MOST_WRITTEN = 12_000
+# The most times a number is multiplied by itself in the place of a whole power.
+_MOST_POWER = 4
+
+# A column or a table as SQL writes it, of two parts at least: "orders.amount",
+# plant."Unit".readings.heat, checks.payload.items[0].noise, visits.*.
+_PART = r'(?:"(?:[^"]|"")+"|`[^`]+`|[^\W\d]\w*)'
+_PATH = re.compile(
+    rf"(?P<text>'(?:[^']|'')*')"
+    rf"|(?P<path>{_PART}(?:\s*\.\s*(?:{_PART}|\*)|\s*\[\s*\d+\s*\])+)"
+    rf"|(?P<one>{_PART})"
+)
+_PIECE = re.compile(rf"{_PART}|\*|\[\s*\d+\s*\]")
+_COMPARISONS: dict[type[exp.Expr], CompareOp] = {
+    exp.EQ: "=",
+    exp.NEQ: "!=",
+    exp.GT: ">",
+    exp.GTE: ">=",
+    exp.LT: "<",
+    exp.LTE: "<=",
+}
+_FLIPPED: dict[CompareOp, CompareOp] = {
+    "=": "=",
+    "!=": "!=",
+    ">": "<",
+    ">=": "<=",
+    "<": ">",
+    "<=": ">=",
+}
+_OPPOSITE: dict[CompareOp, CompareOp] = {
+    "=": "!=",
+    "!=": "=",
+    ">": "<=",
+    ">=": "<",
+    "<": ">=",
+    "<=": ">",
+}
+_SIGNS: dict[type[exp.Expr], Literal["+", "-", "*", "/"]] = {
+    exp.Add: "+",
+    exp.Sub: "-",
+    exp.Mul: "*",
+    exp.Div: "/",
+}
+_NAMED_SHARES: dict[Decimal, Literal["median", "p90", "p95", "p99"]] = {
+    Decimal("0.5"): "median",
+    Decimal("0.9"): "p90",
+    Decimal("0.95"): "p95",
+    Decimal("0.99"): "p99",
+}
+_AGGREGATES: dict[type[exp.Expr], Literal["sum", "avg", "min", "max", "median"]] = {
+    exp.Sum: "sum",
+    exp.Avg: "avg",
+    exp.Min: "min",
+    exp.Max: "max",
+    exp.Median: "median",
+}
+_UNITS: dict[str, Literal["day", "hour", "minute"]] = {
+    "DAY": "day",
+    "HOUR": "hour",
+    "MINUTE": "minute",
+}
+_MADE: dict[str, Literal["ratio", "sum", "difference"]] = {
+    "/": "ratio",
+    "+": "sum",
+    "-": "difference",
+}
+
+
+def yes_or_no(column: ColumnKnowledge) -> bool:
+    """A column answering its own name: a boolean, or one of text holding nothing else that
+    no document names the values of (named, they are codes: Y for "went")."""
+    held = {v.casefold() for v in column.values}
+    return column.type == "boolean" or (
+        bool(held) and held <= (_YES | _NO) and len(held) <= 2 and not column.value_labels
+    )
+
+
+@dataclass
+class Reader:
+    """Reads what is written over one catalog (`view`: its JSON fields as columns). `through`:
+    the tables the writer names a relation of. What it wrote is kept as it is read:
+    `numbers`, every number of it; `free`, those a structure needs that SQL does not write
+    (the 0 a sign is taken off by, the 1 and 0 of whether something holds)."""
+
+    view: KnowledgeSnapshot
+    through: Sequence[Through] = ()
+    numbers: set[Decimal] = field(default_factory=set)
+    free: set[Decimal] = field(default_factory=set)
+    _paths: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self._columns = {t.id: {c.name.casefold(): c for c in t.columns} for t in self.view.tables}
+        self._tables: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+        for t in self.view.tables:
+            for name in {t.id, t.name, f"{t.database}.{t.name}"}:
+                self._tables.setdefault(name.casefold(), []).append((t.id, ()))
+        for alias, of in self.view.table_aliases.items():
+            if of in self._columns:
+                self._tables.setdefault(alias.casefold(), []).append((of, ()))
+        for one in self.through:
+            table = self._table(one.table)
+            self._tables[one.name.casefold()] = [(table, tuple(one.via))]
+
+    def _table(self, name: str) -> str:
+        found = {t for t, _ in self._tables.get(name.casefold(), [])}
+        if len(found) != 1:
+            raise NotRead(f"no one table of the catalog is {name}")
+        return next(iter(found))
+
+    # ---- what is written -------------------------------------------------------------
+
+    def number(self, sql: str) -> Expression:
+        """A number of one row."""
+        return self._whole(lambda: self._number(self._parsed(sql)))
+
+    def rows(self, sql: str) -> Rows:
+        """The rows a condition holds on."""
+        return self._whole(lambda: self._rows(self._parsed(sql)))
+
+    def figures(self, written: Sequence[tuple[str, str]]) -> list[Measure]:
+        """The measures `written` (each a label and its SQL) says, the last one's number last:
+        an aggregate, or what is made of those before it by their labels or of aggregates in
+        place. One nothing of the last is made of is left out."""
+        return self._whole(lambda: _Figures(self).read(written))
+
+    def _whole[T](self, read: Callable[[], T]) -> T:
+        try:
+            return read()
+        except ValidationError as error:
+            kinds = {e["type"] for e in error.errors()}
+            if kinds & {"expression_size", "too_long"}:
+                raise NotComputed("a formula of so many operations") from error
+            raise NotRead(f"it is of no form a figure has ({error.errors()[0]['msg']})") from error
+        except RecursionError as error:
+            raise NotComputed("a formula of so many operations") from error
+
+    def _parsed(self, sql: str) -> exp.Expr:
+        """`sql` as a tree, each column of two names or more in it a place of `_paths`: names
+        the parser takes for its own words ("orders.order") are the catalog's."""
+
+        def placed(m: re.Match[str]) -> str:
+            if m["path"] is None:
+                return m[0]
+            self._paths.append(_joined(m["path"]))
+            return f'"{_PLACE}{len(self._paths) - 1}"'
+
+        if len(sql) > _MOST_WRITTEN:
+            raise NotComputed("a formula of so many operations")
+        try:
+            tree = sqlglot.parse_one(_PATH.sub(placed, sql.strip().rstrip(";")), read="trino")
+        except SqlglotError as error:
+            said = str(error).splitlines()[0] if str(error) else "not SQL"
+            raise NotRead(f"it is not one SQL expression ({self._named(said)[:160]})") from error
+        if isinstance(tree, exp.Alias):
+            tree = tree.this
+        if isinstance(tree, exp.Query | exp.DDL | exp.DML):
+            raise NotRead("write the expression alone, with no SELECT around it")
+        return tree
+
+    def _named(self, text: str) -> str:
+        """Words of the parser's with the columns as they were written."""
+        return re.sub(
+            rf'"?{_PLACE}(\d+)"?',
+            lambda m: self._paths[int(m[1])] if int(m[1]) < len(self._paths) else m[0],
+            text,
+        )
+
+    def _written(self, e: exp.Expr) -> str:
+        return self._named(e.sql(dialect="trino"))[:200]
+
+    # ---- names -----------------------------------------------------------------------
+
+    def _path(self, e: exp.Expr) -> str | None:
+        """The path a column, or a field of one (`payload ->> 'noise'`), is written by."""
+        e = _open(e)
+        if isinstance(e, exp.Column):
+            name = str(e.name)
+            if name.startswith(_PLACE):
+                return self._paths[int(name.removeprefix(_PLACE))]
+            return ".".join(str(p.name) for p in e.parts)
+        if isinstance(e, exp.JSONExtract | exp.JSONExtractScalar):
+            base, inside = self._path(e.this), e.expression
+            if base is None or not isinstance(inside, exp.JSONPath):
+                return None
+            for step in inside.expressions:
+                if isinstance(step, exp.JSONPathKey) and isinstance(step.this, str):
+                    base += f".{step.this}"
+                elif isinstance(step, exp.JSONPathSubscript) and isinstance(step.this, int):
+                    base += f"[{step.this}]"
+                elif not isinstance(step, exp.JSONPathRoot):
+                    return None
+            return base
+        return None
+
+    def _column(self, e: exp.Expr) -> ColumnRef | None:
+        """The column `e` is; None where it is another expression. A name the catalog holds
+        no column of is told back with those near it."""
+        path = self._path(e)
+        if path is None:
+            return None
+        found = self._found(path)
+        if len(found) == 1:
+            return found[0]
+        if found:
+            named = ", ".join(f"{self._name(r.table)}.{r.column}" for r in found[:6])
+            raise NotRead(f"{path} is a column of several tables: write which ({named})")
+        near = self._near(path)
+        raise NotRead(f"the catalog has no column {path}" + (f": is it {near}?" if near else ""))
+
+    def _found(self, path: str) -> list[ColumnRef]:
+        folded = path.casefold()
+        dots = [i for i, c in enumerate(folded) if c == "."]
+        for at in reversed(dots):
+            found = [
+                ColumnRef(table=t, column=c.name, via=list(via))
+                for t, via in self._tables.get(folded[:at], [])
+                if (c := self._columns[t].get(folded[at + 1 :])) is not None
+            ]
+            if found:
+                return found
+        return [
+            ColumnRef(table=t, column=c.name)
+            for t, columns in self._columns.items()
+            if (c := columns.get(folded)) is not None
+        ]
+
+    def _near(self, path: str) -> str:
+        """The columns a name the catalog does not hold is near: of its own table where it
+        names one, else of any."""
+        folded = path.casefold()
+        at = next((i for i in range(len(folded)) if folded[:i] in self._tables), None)
+        tables = [t for t, _ in self._tables[folded[:at]]] if at is not None else self._columns
+        last = folded.rpartition(".")[2]
+        names = {
+            f"{self._name(t)}.{c.name}": c.name.casefold()
+            for t in tables
+            for c in self._columns[t].values()
+        }
+        same = [full for full, c in names.items() if last in (c, c.rpartition(".")[2])]
+        rest = folded[at + 1 :] if at is not None else last
+        close = get_close_matches(rest, list(names.values()), n=4, cutoff=0.6)
+        same += [full for full, c in names.items() if c in close]
+        return " or ".join(list(dict.fromkeys(same))[:5])
+
+    def _name(self, table: str) -> str:
+        return next((t.name for t in self.view.tables if t.id == table), table)
+
+    def known(self, of: ColumnRef | Mapped) -> ColumnKnowledge:
+        return self._columns[of.table][of.column.casefold()]
+
+    # ---- a number of one row ---------------------------------------------------------
+
+    def _number(self, e: exp.Expr) -> Expression:
+        e = _open(e)
+        if (written := self._literal(e)) is not None:
+            return Expression(number=written)
+        if (column := self._column(e)) is not None:
+            return self._whether(column) or Expression(column=column)
+        if isinstance(e, exp.Neg):
+            self.free.add(Decimal(0))
+            return _op("-", Expression(number=0), self._number(e.this))
+        if isinstance(e, exp.Cast):  # TRY_CAST too
+            return self._cast(e)
+        if (sign := _SIGNS.get(type(e))) is not None:
+            return self._arithmetic(sign, e)
+        if isinstance(e, exp.Sqrt):
+            return Expression(sqrt=self._number(e.this))
+        if isinstance(e, exp.Pow):
+            return self._power(e)
+        if isinstance(e, exp.Abs):
+            return self._unsigned(self._number(e.this))
+        if isinstance(e, exp.Least | exp.Greatest):
+            of = [self._number(x) for x in (e.this, *e.expressions)]
+            return self._outermost(of, "<=" if isinstance(e, exp.Least) else ">=")
+        if isinstance(e, exp.Case | exp.If):
+            return self._chosen(e)
+        if isinstance(e, exp.Coalesce):
+            return self._first_held([self._number(x) for x in (e.this, *e.expressions)])
+        if isinstance(e, exp.Nullif):
+            return self._but(e)
+        if isinstance(e, exp.Boolean) or self._is_condition(e):
+            return self._holding(e)
+        raise self._not_a_number(e)
+
+    def _not_a_number(self, e: exp.Expr) -> Exception:
+        if isinstance(e, exp.Literal):
+            return NotRead(f"{self._written(e)} is text where a number is computed")
+        if isinstance(e, exp.Null):
+            return NotRead("NULL stands only as what a CASE gives, or beside IS")
+        if isinstance(e, exp.Round | exp.Floor | exp.Ceil | exp.Trunc) or _whole_number(e):
+            if isinstance(e, exp.Round):
+                return NotRead(
+                    "how a number is rounded is how it is shown: write it unrounded, and the "
+                    "rule that rounds it is asked"
+                )
+        elif isinstance(e, exp.BitwiseXor):
+            return NotRead("write a power as POWER(x, n)")
+        elif isinstance(e, exp.AggFunc) and not isinstance(e, exp.Rank | exp.DenseRank):
+            return NotRead(
+                f"{self._written(e)} is of many rows, and this is a number of one: its kind is "
+                "measures"
+            )
+        return NotComputed(self._written(e))
+
+    def _literal(self, e: exp.Expr) -> float | None:
+        """A number written: its digits, less than none, or a whole power of one (10^6)."""
+        sign = 1.0
+        while isinstance(e, exp.Neg | exp.Paren):
+            sign = -sign if isinstance(e, exp.Neg) else sign
+            e = e.this
+        if isinstance(e, exp.Pow):
+            base, power = self._literal(e.this), self._literal(e.expression)
+            if base is None or power is None or not power.is_integer() or abs(power) > 30:
+                return None
+            raised = float(Decimal(repr(base)) ** int(power))
+            self.numbers.add(exact(sign * raised))
+            return sign * raised
+        if isinstance(e, exp.Cast) and _numeric(e.to):
+            inside = self._literal(e.this)
+            return None if inside is None else sign * inside
+        if isinstance(e, exp.Pi):
+            self.free.add(exact(math.pi))
+            return sign * math.pi
+        if not isinstance(e, exp.Literal) or e.is_string:
+            return None
+        try:
+            value = sign * float(e.this)
+        except ValueError:
+            return None
+        if not math.isfinite(value):
+            raise NotRead(f"{e.this} is past every number a figure holds")
+        self.numbers.add(exact(value))
+        return value
+
+    def _whether(self, column: ColumnRef) -> Expression | None:
+        """A yes or no column where a number is computed, as SQL's own cast reads it: 1 where
+        it is so, 0 where it is not, none where it is not said."""
+        known = self.known(column)
+        if not yes_or_no(known):
+            return None
+        self.free |= {Decimal(0), Decimal(1)}
+        return self._case(
+            [(self._is(column, so), Expression(number=n)) for so, n in ((True, 1), (False, 0))]
+        )
+
+    def _is(self, column: ColumnRef, so: bool) -> Condition:
+        """The rows a yes or no column says so of (or says not so)."""
+        known = self.known(column)
+        value = "true" if so else "false"
+        if known.type != "boolean":
+            of = _YES if so else _NO
+            value = next((v for v in known.values if v.casefold() in of), value)
+        return _condition(column, "=", value)
+
+    def _case(
+        self, branches: Sequence[tuple[Rows, Expression]], otherwise: Expression | None = None
+    ) -> Expression:
+        """A number chosen by conditions; several values of one column each given its own are
+        that column's values read as numbers (spec.Mapped), but the two of a yes or no one."""
+        case = Case(
+            branches=[CaseBranch(when=when, then=then) for when, then in branches],
+            otherwise=otherwise,
+        )
+        given = {b.then.number for b in case.branches}
+        mapped = case_mapping(case) if len(given) > 1 else None
+        if mapped is None or yes_or_no(self.known(mapped)):
+            return Expression(case=case)
+        return Expression(mapped=mapped)
+
+    def _cast(self, e: exp.Cast) -> Expression:
+        if not _numeric(e.to):
+            raise NotComputed(self._written(e))
+        inside = self._number(e.this)
+        if _whole_number(e) and not self._is_whole(inside):
+            raise NotComputed(self._written(e))
+        return inside
+
+    def _is_whole(self, x: Expression) -> bool:
+        """Whether a number is a whole one already: a column of them, or one chosen among some."""
+        if x.column is not None:
+            return self.known(x.column).type.startswith(("bigint", "int", "smallint", "tinyint"))
+        if x.mapped is not None:
+            given = [*(n.number for n in x.mapped.numbers), x.mapped.otherwise or 0]
+            return all(n.is_integer() for n in map(float, given))
+        if x.case is None:
+            return x.number is not None and x.number.is_integer()
+        chosen = [b.then for b in x.case.branches]
+        return all(
+            map(self._is_whole, [*chosen, *([x.case.otherwise] if x.case.otherwise else [])])
+        )
+
+    def _arithmetic(self, sign: Literal["+", "-", "*", "/"], e: exp.Expr) -> Expression:
+        below = e.expression
+        divisor = _open(below)
+        if sign == "/" and isinstance(divisor, exp.Nullif) and self._is_nothing(divisor):
+            below = divisor.this
+        left, right = self._number(e.this), self._number(below)
+        # What SQL needs a 1.0 beside to divide as numbers, a spec divides so.
+        if sign == "*" and left.number == 1:
+            return right
+        if sign in "*/" and right.number == 1:
+            return left
+        return _op(sign, left, right)
+
+    def _is_nothing(self, e: exp.Nullif) -> bool:
+        """Whether a NULLIF takes the 0 out alone: dividing by it gives no number anyway."""
+        return self._literal(_open(e.expression)) == 0
+
+    def _power(self, e: exp.Pow) -> Expression:
+        of, power = self._number(e.this), self._literal(_open(e.expression))
+        if power == 0.5:
+            return Expression(sqrt=of)
+        if power == -1:
+            self.free.add(Decimal(1))
+            return _op("/", Expression(number=1), of)
+        if power is None or not power.is_integer() or not 1 <= power <= _MOST_POWER:
+            raise NotComputed(self._written(e))
+        raised = of
+        for _ in range(int(power) - 1):
+            raised = _op("*", raised, of)
+        return raised
+
+    def _unsigned(self, x: Expression) -> Expression:
+        self.free.add(Decimal(0))
+        below = _op("-", Expression(number=0), x)
+        return self._case([(compared(x, "<", Expression(number=0)), below)], x)
+
+    def _outermost(self, of: list[Expression], op: CompareOp) -> Expression:
+        """The least (`<=`) or the greatest of several numbers of a row, none where one of
+        them is missing. A number written among them is a limit: past it, the limit."""
+        numbers = [x.number for x in of if x.number is not None]
+        columns = [x for x in of if x.number is None]
+        if len(columns) == 1 and numbers:
+            limit = Expression(number=(min if op == "<=" else max)(numbers))
+            past: CompareOp = ">" if op == "<=" else "<"
+            return self._case([(compared(columns[0], past, limit), limit)], columns[0])
+        return self._case(
+            [
+                (_all([compared(x, op, o) for j, o in enumerate(of) if j != i]), x)
+                for i, x in enumerate(of)
+            ]
+        )
+
+    def _chosen(self, e: exp.Case | exp.If) -> Expression:
+        branches: list[tuple[Rows, Expression]] = []
+        nothing: list[Rows] = []  # the rows given no number before a branch
+
+        def but(when: Rows | None) -> Rows | None:
+            if not nothing:
+                return when
+            left = ConditionTree(none_of=nothing)
+            return left if when is None else _all([when, left])
+
+        for when, then in self._branches(e):
+            if _nothing(then):
+                nothing.append(when)
+            else:
+                branches.append((_some(but(when)), self._number(then)))
+        last = e.args.get("default") if isinstance(e, exp.Case) else e.args.get("false")
+        otherwise = None if last is None or _nothing(last) else self._number(last)
+        if otherwise is not None and nothing:
+            branches.append((_some(but(None)), otherwise))
+            otherwise = None
+        if not branches:
+            raise NotRead(f"{self._written(e)} gives no row a number")
+        marks = {branches[0][1].number, None if otherwise is None else otherwise.number}
+        if len(branches) == 1 and marks == {0, 1}:
+            self.free |= {Decimal(0), Decimal(1)}
+        return self._case(branches, otherwise)
+
+    def _branches(self, e: exp.Case | exp.If) -> Iterator[tuple[Rows, exp.Expr]]:
+        if isinstance(e, exp.If):
+            yield self._rows(e.this), e.args["true"]
+            return
+        for one in e.args["ifs"]:
+            if e.this is None:
+                yield self._rows(one.this), one.args["true"]
+            else:
+                same = exp.EQ(this=e.this.copy(), expression=one.this.copy())
+                yield self._rows(same), one.args["true"]
+
+    def _first_held(self, of: list[Expression]) -> Expression:
+        """The first of several numbers a row holds."""
+        *earlier, last = of
+        branches = [(self._held(x), x) for x in earlier]
+        kept = [(when, x) for when, x in branches if when is not None]
+        # One that every row holds is where the choice ends.
+        whole = next((x for when, x in branches if when is None), last)
+        kept = kept[: next((i for i, (w, _) in enumerate(branches) if w is None), len(kept))]
+        return self._case(kept, whole) if kept else whole
+
+    def _held(self, x: Expression) -> Rows | None:
+        """The rows a number is one on; None: every row."""
+        parts = _all_or_none(list(self._needs(x)))
+        return parts
+
+    def _needs(self, x: Expression) -> Iterator[Rows]:
+        if x.column is not None:
+            yield _condition(x.column, "is not null", "")
+        elif x.op is not None and x.left is not None and x.right is not None:
+            yield from self._needs(x.left)
+            yield from self._needs(x.right)
+            if x.op == "/" and x.right.number is None:
+                yield compared(x.right, "!=", Expression(number=0))
+        elif x.sqrt is not None:
+            yield from self._needs(x.sqrt)
+            yield compared(x.sqrt, ">=", Expression(number=0))
+        elif x.case is not None and x.case.otherwise is None:
+            for b in x.case.branches:
+                if b.then.number is None:
+                    raise NotComputed("COALESCE of a choice by conditions")
+            whens = [b.when for b in x.case.branches]
+            yield whens[0] if len(whens) == 1 else ConditionTree(any_of=whens)
+        elif x.case is not None or (x.mapped is not None and x.mapped.otherwise is None):
+            raise NotComputed("COALESCE of a choice by conditions")
+
+    def _but(self, e: exp.Nullif) -> Expression:
+        x, never = self._number(e.this), self._number(e.expression)
+        return self._case([(compared(x, "!=", never), x)])
+
+    def _holding(self, e: exp.Expr) -> Expression:
+        """Whether something holds, where a number is computed: 1, else 0."""
+        self.free |= {Decimal(0), Decimal(1)}
+        if isinstance(e, exp.Boolean):
+            return Expression(number=1 if e.this else 0)
+        return self._case([(self._rows(e), Expression(number=1))], Expression(number=0))
+
+    # ---- which rows ------------------------------------------------------------------
+
+    def _is_condition(self, e: exp.Expr) -> bool:
+        return type(e) in _COMPARISONS or isinstance(
+            e,
+            exp.And
+            | exp.Or
+            | exp.Not
+            | exp.In
+            | exp.Between
+            | exp.Is
+            | exp.Like
+            | exp.ILike
+            | exp.NullSafeEQ
+            | exp.NullSafeNEQ,
+        )
+
+    def _rows(self, e: exp.Expr) -> Rows:
+        e = _open(e)
+        if isinstance(e, exp.And):
+            return _all([self._rows(x) for x in e.flatten()])
+        if isinstance(e, exp.Or):
+            return _any([self._rows(x) for x in e.flatten()])
+        if isinstance(e, exp.Not):
+            return self._not(_open(e.this))
+        if (op := _COMPARISONS.get(type(e))) is not None:
+            return self._compared(e.this, op, e.expression)
+        if isinstance(e, exp.In):
+            return self._among(e, "in")
+        if isinstance(e, exp.Between):
+            return self._between(e)
+        if isinstance(e, exp.Is):
+            return self._is_what(e, so=True)
+        if isinstance(e, exp.Like | exp.ILike):
+            return self._like(e, "like")
+        if isinstance(e, exp.NullSafeEQ | exp.NullSafeNEQ):
+            if _open(e.expression).is_string or isinstance(_open(e.expression), exp.Literal):
+                op = "=" if isinstance(e, exp.NullSafeEQ) else "!="
+                return self._compared(e.this, op, e.expression)
+            raise NotComputed(self._written(e))
+        if (column := self._column(e)) is not None:
+            if not yes_or_no(self.known(column)):
+                raise NotRead(f"{self._written(e)} is no condition: say what it is compared with")
+            return self._is(column, True)
+        if isinstance(e, exp.Boolean | exp.Literal | exp.Null):
+            raise NotRead(f"{self._written(e)} is no condition on a row")
+        raise NotComputed(self._written(e))
+
+    def _not(self, e: exp.Expr) -> Rows:
+        if isinstance(e, exp.Not):
+            return self._rows(e.this)
+        if (op := _COMPARISONS.get(type(e))) is not None:
+            return self._compared(e.this, _OPPOSITE[op], e.expression)
+        if isinstance(e, exp.In):
+            return self._among(e, "not in")
+        if isinstance(e, exp.Is):
+            return self._is_what(e, so=False)
+        if isinstance(e, exp.Like | exp.ILike):
+            return self._like(e, "not like")
+        if isinstance(e, exp.Or):
+            return ConditionTree(none_of=[self._rows(x) for x in e.flatten()])
+        column = None if self._is_condition(e) else self._column(e)
+        if column is not None and yes_or_no(self.known(column)):
+            return self._is(column, False)
+        return ConditionTree(none_of=[self._rows(e)])
+
+    def _compared(self, left: exp.Expr, op: CompareOp, right: exp.Expr) -> Rows:
+        left, right = _open(left), _open(right)
+        if _a_value(left) and not _a_value(right):
+            left, op, right = right, _FLIPPED[op], left
+        if isinstance(right, exp.Null) or isinstance(left, exp.Null):
+            raise NotRead("whether a value is missing is IS NULL or IS NOT NULL")
+        folded = isinstance(left, exp.Lower | exp.Upper | exp.Trim)
+        column = self._column(_open(left.this) if folded else _uncast(left))
+        if _a_value(right) and column is not None:
+            values = self._values(column, [right], folded=folded)
+            if len(values) == 1:
+                return _condition(column, op, values[0])
+            if op not in ("=", "!="):
+                raise NotRead(f"{self._written(left)} is compared with a value it does not hold")
+            return _condition(column, "in" if op == "=" else "not in", values)
+        other = self._column(_uncast(right))
+        if column is not None and other is not None:
+            return ConditionTree(columns=ColumnsCompared(column=column, op=op, other=other))
+        if _length_of_time(left) or _length_of_time(right):
+            raise NotComputed("rows kept by how long a time is")
+        return compared(self._number(left), op, self._number(right))
+
+    def _values(
+        self, column: ColumnRef, of: Sequence[exp.Expr], *, folded: bool = False
+    ) -> list[str]:
+        """The values written beside a column, as it holds them."""
+        known, found = self.known(column), []
+        for e in of:
+            e = _uncast(_open(e))
+            if isinstance(e, exp.Boolean) or (
+                yes_or_no(known) and isinstance(e, exp.Literal) and e.this in ("0", "1")
+            ):
+                so = bool(e.this) if isinstance(e, exp.Boolean) else e.this == "1"
+                found.append(str(self._is(column, so).value))
+            elif isinstance(e, exp.Literal) and e.is_string:
+                same = [v for v in known.values if v.casefold() == str(e.this).casefold()]
+                found += same if folded and same else [str(e.this)]
+            elif (number := self._literal(e)) is not None:
+                found.append(f"{exact(number):f}")
+            else:
+                raise NotComputed(self._written(e))
+        return list(dict.fromkeys(found))
+
+    def _among(self, e: exp.In, op: Literal["in", "not in"]) -> Rows:
+        of = _open(e.this)
+        folded = isinstance(of, exp.Lower | exp.Upper | exp.Trim)
+        column = self._column(_open(of.this) if folded else _uncast(of))
+        if not e.expressions or e.args.get("query") is not None:
+            raise NotComputed(self._written(e))
+        if column is None:
+            number = self._number(of)
+            each = [compared(number, "=", self._number(x)) for x in e.expressions]
+            return _any(each) if op == "in" else ConditionTree(none_of=each)
+        values = self._values(column, e.expressions, folded=folded)
+        if len(values) == 1:
+            return _condition(column, "=" if op == "in" else "!=", values[0])
+        return _condition(column, op, values)
+
+    def _between(self, e: exp.Between) -> Rows:
+        low, high = e.args["low"], e.args["high"]
+        column = self._column(_uncast(_open(e.this)))
+        if column is not None and _a_value(_open(low)) and _a_value(_open(high)):
+            return _condition(
+                column, "between", [self._values(column, [x])[0] for x in (low, high)]
+            )
+        return _all([self._compared(e.this, ">=", low), self._compared(e.this, "<=", high)])
+
+    def _is_what(self, e: exp.Is, *, so: bool) -> Rows:
+        what = _open(e.expression)
+        column = self._column(_uncast(_open(e.this)))
+        if isinstance(what, exp.Null):
+            if column is not None:
+                return _condition(column, "is null" if so else "is not null", "")
+            held = self._held(self._number(e.this))
+            if held is None:
+                raise NotRead(f"{self._written(e.this)} is never missing")
+            return ConditionTree(none_of=[held]) if so else held
+        if isinstance(what, exp.Boolean) and column is not None and yes_or_no(self.known(column)):
+            one = self._is(column, bool(what.this))
+            return one if so else one.model_copy(update={"op": "!="})
+        raise NotComputed(self._written(e))
+
+    def _like(self, e: exp.Expr, op: Literal["like", "not like"]) -> Rows:
+        of, pattern = _open(e.this), _open(e.expression)
+        if isinstance(of, exp.Lower | exp.Upper):
+            of = _open(of.this)
+        column = self._column(_uncast(of))
+        if column is None or not (isinstance(pattern, exp.Literal) and pattern.is_string):
+            raise NotComputed(self._written(e))
+        return _condition(column, op, str(pattern.this))
+
+
+# ---- aggregates ----------------------------------------------------------------------
+
+
+@dataclass
+class _Figures:
+    """The measures of one definition as they are read, each once."""
+
+    reader: Reader
+    out: list[Measure] = field(default_factory=list)
+    places: dict[str, int] = field(default_factory=dict)
+
+    def read(self, written: Sequence[tuple[str, str]]) -> list[Measure]:
+        last = -1
+        for label, sql in written:
+            last = self._place(self.reader._parsed(sql), label)
+            self.places.setdefault(label.strip().casefold(), last)
+        if last < 0:
+            raise NotRead("no measure is written")
+        return self._made_of(last)
+
+    def _made_of(self, last: int) -> list[Measure]:
+        """The measure at `last` and those it is made of, it the last."""
+        needed, at = {last}, [last]
+        for i in at:
+            derive = self.out[i].derive
+            for j in (derive.of, derive.other) if derive is not None else ():
+                if j is not None and j not in needed:
+                    needed.add(j)
+                    at.append(j)
+        order = [*sorted(needed - {last}), last]
+        places = {old: new for new, old in enumerate(order)}
+        found = []
+        for i in order:
+            m = self.out[i]
+            if (d := m.derive) is not None:
+                other = None if d.other is None else places[d.other]
+                moved = d.model_copy(update={"of": places[d.of], "other": other})
+                m = m.model_copy(update={"derive": moved})
+            found.append(m)
+        return found
+
+    def _place(self, e: exp.Expr, label: str | None = None) -> int:
+        """Where the measure `e` is stands, put there where it was not yet."""
+        e = _open(e)
+        while isinstance(e, exp.Cast) and _numeric(e.to) and not _whole_number(e):
+            e = _open(e.this)
+        if isinstance(e, exp.Coalesce) and [self._constant(x) for x in e.expressions] == [0]:
+            # What a group of no rows shows is the question's to say, not the calculation's.
+            return self._place(e.this, label)
+        if (named := self._named(e)) is not None:
+            return named
+        if _aggregate(e):
+            return self._put(self._aggregate(e), label or self.reader._written(e))
+        sign = _SIGNS.get(type(e))
+        if sign is not None and sign in _MADE:
+            below = _open(e.expression)
+            if (
+                sign == "/"
+                and isinstance(below, exp.Nullif)
+                and not self._constant(below.expression)
+            ):
+                below = below.this
+            of, other = self._place(e.this), self._place(below)
+            if self.out[of].derive is None and self.out[other].derive is None:
+                made = Derived(op=_MADE[sign], of=of, other=other)
+                return self._put(Measure(label="", derive=made), label or self.reader._written(e))
+            raise NotComputed(self.reader._written(e))
+        if isinstance(e, exp.Round):
+            raise self.reader._not_a_number(e)
+        if isinstance(e, exp.Column) and not self.reader._found(self.reader._path(e) or ""):
+            raise NotRead(f"no measure before it has the label {self.reader._written(e)}")
+        if isinstance(e, exp.Column) or self.reader._path(e) is not None:
+            raise NotRead(
+                f"{self.reader._written(e)} is a value of one row: a measure is an aggregate, or "
+                "made of measures before it, each by its label in double quotes"
+            )
+        raise NotComputed(self.reader._written(e))
+
+    def _constant(self, e: exp.Expr) -> float | None:
+        return self.reader._literal(_open(e))
+
+    def _named(self, e: exp.Expr) -> int | None:
+        if not isinstance(e, exp.Column) or e.args.get("table") is not None:
+            return None
+        return self.places.get(str(e.name).strip().casefold())
+
+    def _put(self, m: Measure, label: str) -> int:
+        """`m` under its own name; one that computes the same stands once."""
+        same = m.model_copy(update={"label": ""})
+        for i, x in enumerate(self.out):
+            if x.model_copy(update={"label": ""}) == same:
+                return i
+        self.out.append(m.model_copy(update={"label": label.strip()[:200]}))
+        return len(self.out) - 1
+
+    def _aggregate(self, e: exp.Expr) -> Measure:
+        read = self.reader
+        kept: list[Rows] = []
+        if isinstance(e, exp.Filter):
+            kept.append(read._rows(e.expression.this))
+            e = _open(e.this)
+        if isinstance(e, exp.WithinGroup):
+            [ordered] = e.expression.expressions
+            return self._share(_open(e.this).this, ordered.this, kept, e)
+        if isinstance(e, exp.ApproxQuantile | exp.PercentileCont | exp.PercentileDisc):
+            return self._share(e.args.get("quantile") or e.expression, e.this, kept, e)
+        if isinstance(e, exp.CountIf):
+            return self._rows_counted([*kept, read._rows(e.this)], None, e)
+        if isinstance(e, exp.ArgMax | exp.ArgMin):
+            return self._picked(e, kept)
+        inside = _open(e.this) if e.this is not None else exp.Star()
+        distinct = isinstance(inside, exp.Distinct)
+        if distinct:
+            if len(inside.expressions) != 1:
+                raise NotComputed(read._written(e))
+            inside = _open(inside.expressions[0])
+        # "CASE WHEN ... THEN x END": x of the rows it holds on.
+        inside, when = self._of_some(inside)
+        kept += [read._rows(w) for w in when]
+        if isinstance(e, exp.Count):
+            if distinct:
+                column = read._column(_uncast(inside))
+                if column is None:
+                    raise NotComputed(read._written(e))
+                return self._over(
+                    column.table, kept, aggregation="count_distinct", column=column.column
+                )
+            return self._counted(inside, kept, e)
+        aggregation = _AGGREGATES[type(e)]
+        if distinct:
+            raise NotComputed(read._written(e))
+        if (lasting := self._lasting(inside)) is not None:
+            return self._over(lasting.start.table, kept, aggregation=aggregation, between=lasting)
+        number = read._number(inside)
+        if aggregation == "sum" and (mark := _mark(number)) is not None:
+            return self._rows_counted([*kept, mark], None, e)
+        if number.column is not None:
+            return self._over(
+                number.column.table,
+                kept,
+                aggregation=aggregation,
+                column=number.column.column,
+                via=number.column.via,
+                expression=number,
+            )
+        if aggregation not in EXPRESSION_AGGREGATIONS:
+            raise NotComputed(read._written(e))
+        if not number.columns():
+            if aggregation == "sum" and number.number == 1:
+                return self._rows_counted(kept, None, e)
+            raise NotComputed(read._written(e))
+        return self._over(self._home(number), kept, aggregation=aggregation, expression=number)
+
+    def _of_some(self, e: exp.Expr) -> tuple[exp.Expr, list[exp.Expr]]:
+        """What a CASE of one branch and no ELSE gives, and the rows it gives it on."""
+        when: list[exp.Expr] = []
+        while isinstance(e, exp.Case | exp.If):
+            last = e.args.get("default") if isinstance(e, exp.Case) else e.args.get("false")
+            branches = e.args["ifs"] if isinstance(e, exp.Case) else [e]
+            if (last is not None and not _nothing(last)) or len(branches) != 1:
+                break
+            if isinstance(e, exp.Case) and e.this is not None:
+                break
+            when.append(branches[0].this)
+            e = _open(branches[0].args["true"])
+        return e, when
+
+    def _counted(self, inside: exp.Expr, kept: list[Rows], e: exp.Expr) -> Measure:
+        """COUNT of rows, or of the rows holding a value."""
+        read = self.reader
+        if isinstance(inside, exp.Star) or self._constant(inside) is not None:
+            return self._rows_counted(kept, None, e)
+        path = read._path(inside)
+        if path is not None and path.endswith(".*"):
+            return self._rows_counted(kept, read._table(path[:-2]), e)
+        column = read._column(_uncast(inside))
+        if column is None:
+            raise NotComputed(read._written(e))
+        return self._over(column.table, kept, aggregation="count", column=column.column)
+
+    def _rows_counted(self, kept: list[Rows], table: str | None, e: exp.Expr) -> Measure:
+        table = table or self._only_table(kept)
+        if table is None:
+            raise NotRead(f"{self.reader._written(e)} says no table: write COUNT(table.*)")
+        return self._over(table, kept, aggregation="count")
+
+    def _only_table(self, kept: Iterable[Rows]) -> str | None:
+        """The table whose rows are counted where only its conditions say it: the one every
+        other they read is reached from, or the one table read so far."""
+        columns = [c for rows in kept for c in _columns(rows)]
+        if columns:
+            return self._root(columns)
+        tables = {m.table for m in self.out if m.table}
+        return next(iter(tables)) if len(tables) == 1 else None
+
+    def _home(self, number: Expression) -> str:
+        """The table whose rows a number is computed on."""
+        return self._root(number.columns())
+
+    def _root(self, columns: Sequence[tuple[str, str]]) -> str:
+        """Of the tables of several columns, the one from whose row each other's is reached;
+        of more such, the one most of the columns are of, then the first written."""
+        from core.query.plan.resolve_tables import candidate_paths
+
+        tables = list(dict.fromkeys(t for t, _ in columns))
+        view = self.reader.view
+        whole = [t for t in tables if all(o == t or candidate_paths(view, t, o) for o in tables)]
+        if not whole:
+            names = ", ".join(self.reader._name(t) for t in tables)
+            raise NotRead(
+                f"one aggregate reads {names}, and from a row of none of them one row of each "
+                "other is reached: aggregate each on its own table, and make the figure of those"
+            )
+        counts = {t: len({c for of, c in columns if of == t}) for t in whole}
+        return max(whole, key=lambda t: counts[t])  # the first of those alike
+
+    def _over(
+        self,
+        table: str,
+        kept: list[Rows],
+        *,
+        via: Sequence[str] = (),
+        expression: Expression | None = None,
+        **said: object,
+    ) -> Measure:
+        if via:  # a column of a table a relation is named for is read from the row it is of
+            said.pop("column")
+        elif "column" in said:
+            expression = None
+        filters: list[Rows] = []
+        for rows in kept:
+            one = isinstance(rows, ConditionTree) and rows.all_of
+            filters += rows.all_of if one and isinstance(rows, ConditionTree) else [rows]
+        return Measure.model_validate(
+            {"label": "", "table": table, "filters": filters, "expression": expression, **said}
+        )
+
+    def _share(self, at: exp.Expr, of: exp.Expr, kept: list[Rows], e: exp.Expr) -> Measure:
+        """The value a share of the rows lie below: the median, or a percentile kept."""
+        share = self._constant(at)
+        name = _NAMED_SHARES.get(exact(share)) if share is not None else None
+        if share is not None:  # the 0.9 of the words' "90th", said by which one it is
+            self.reader.free.add(exact(share))
+            self.reader.numbers.add(exact(share) * 100)
+        column = self.reader._column(_uncast(_open(of)))
+        if name is None or column is None:
+            raise NotComputed(self.reader._written(e))
+        return self._over(column.table, kept, aggregation=name, column=column.column)
+
+    def _picked(self, e: exp.ArgMax | exp.ArgMin, kept: list[Rows]) -> Measure:
+        """MAX_BY(x, y): the x of the row of the last y."""
+        column = self.reader._column(_uncast(_open(e.this)))
+        by = self.reader._column(_uncast(_open(e.expression)))
+        if column is None or by is None or column.table != by.table or e.args.get("count"):
+            raise NotComputed(self.reader._written(e))
+        return self._over(
+            column.table,
+            kept,
+            aggregation="last" if isinstance(e, exp.ArgMax) else "first",
+            column=column.column,
+            by=by.column,
+        )
+
+    def _lasting(self, e: exp.Expr) -> Between | None:
+        """The time from one date of a row to another."""
+        e = _uncast(e) if isinstance(e, exp.Cast) and _numeric(e.to) else e
+        if isinstance(e, exp.DateDiff):
+            unit = _UNITS.get(str(e.args["unit"].name).upper()) if e.args.get("unit") else "day"
+            if unit is None:
+                raise NotComputed(self.reader._written(e))
+            start, end = e.expression, e.this
+        elif isinstance(e, exp.Sub):
+            start, end, unit = e.expression, e.this, "day"
+        else:
+            return None
+        ends = [self.reader._column(_uncast(_open(x))) for x in (start, end)]
+        if any(c is None for c in ends):
+            if isinstance(e, exp.DateDiff):
+                raise NotComputed(self.reader._written(e))
+            return None
+        dates = [c for c in ends if c is not None]
+        timed = [self.reader.known(c).role == "time" or _dated(self.reader.known(c)) for c in dates]
+        if isinstance(e, exp.Sub) and not all(timed):
+            return None
+        if len({c.table for c in dates}) != 1 or any(c.via for c in dates):
+            raise NotComputed(self.reader._written(e))
+        points = [DatePoint(table=c.table, column=c.column) for c in dates]
+        return Between(start=points[0], end=points[1], unit=unit)
+
+
+# ---- pieces --------------------------------------------------------------------------
+
+# What a column of two names or more is in the tree, with its place among those written.
+_PLACE = "\u00a7"
+
+
+def _joined(path: str) -> str:
+    """A path as the catalog names a column: its parts by dots, an index in brackets."""
+    found = ""
+    for part in _PIECE.findall(path):
+        if part.startswith("["):
+            found += "[" + part.strip("[] \t\n") + "]"
+            continue
+        name = part[1:-1].replace('""', '"') if part[0] in '"`' else part
+        found += f".{name}" if found else name
+    return found
+
+
+def _open(e: exp.Expr) -> exp.Expr:
+    while isinstance(e, exp.Paren):
+        e = e.this
+    return e
+
+
+def _uncast(e: exp.Expr) -> exp.Expr:
+    """What a value is cast from: the compiler reads a column as its kind is compared."""
+    e = _open(e)
+    while isinstance(e, exp.Cast):
+        e = _open(e.this)
+    return e
+
+
+def _numeric(to: exp.DataType) -> bool:
+    return to.this in exp.DataType.NUMERIC_TYPES
+
+
+def _whole_number(e: exp.Expr) -> bool:
+    return isinstance(e, exp.Cast) and e.to.this in exp.DataType.INTEGER_TYPES
+
+
+def _nothing(e: exp.Expr) -> bool:
+    return isinstance(_uncast(e), exp.Null)
+
+
+def _a_value(e: exp.Expr) -> bool:
+    """A value written out: a text, a number, a day, whether a thing is so."""
+    e = _uncast(e)
+    while isinstance(e, exp.Neg):
+        e = _open(e.this)
+    return isinstance(e, exp.Literal | exp.Boolean)
+
+
+def _length_of_time(e: exp.Expr) -> bool:
+    return any(isinstance(x, exp.DateDiff | exp.TimestampDiff | exp.Interval) for x in e.walk())
+
+
+def _aggregate(e: exp.Expr) -> bool:
+    if isinstance(e, exp.Filter | exp.WithinGroup):
+        return _aggregate(_open(e.this)) if isinstance(e, exp.Filter) else True
+    return type(e) in _AGGREGATES or isinstance(
+        e,
+        exp.Count
+        | exp.CountIf
+        | exp.ApproxQuantile
+        | exp.PercentileCont
+        | exp.PercentileDisc
+        | exp.ArgMax
+        | exp.ArgMin,
+    )
+
+
+def _dated(column: ColumnKnowledge) -> bool:
+    return column.type.startswith(("date", "timestamp"))
+
+
+def _op(op: Literal["+", "-", "*", "/"], left: Expression, right: Expression) -> Expression:
+    return Expression(op=op, left=left, right=right)
+
+
+def _condition(column: ColumnRef, op: str, value: str | list[str]) -> Condition:
+    return Condition.model_validate(
+        {
+            "table": column.table,
+            "column": column.column,
+            "via": column.via,
+            "op": op,
+            "value": value,
+        }
+    )
+
+
+def compared(x: Expression, op: CompareOp, other: Expression) -> Rows:
+    """Two numbers of a row compared, a column with a number as a filter on it is."""
+    if other.number is not None:
+        if x.column is not None:
+            return _condition(x.column, op, f"{exact(other.number):f}")
+        return ConditionTree(compared=NumbersCompared(expression=x, op=op, value=other.number))
+    if x.number is not None:
+        return compared(other, _FLIPPED[op], x)
+    if x.column is not None and other.column is not None:
+        return ConditionTree(columns=ColumnsCompared(column=x.column, op=op, other=other.column))
+    return ConditionTree(compared=NumbersCompared(expression=x, op=op, other=other))
+
+
+def _mark(x: Expression) -> Rows | None:
+    """The rows a number is 1 on, where it is 0 on every other: summed, they are counted."""
+    if x.case is None or len(x.case.branches) != 1 or x.case.otherwise is None:
+        return None
+    [only] = x.case.branches
+    return only.when if (only.then.number, x.case.otherwise.number) == (1, 0) else None
+
+
+def _all(rows: Sequence[Rows]) -> Rows:
+    flat = [
+        x for r in rows for x in (r.all_of if isinstance(r, ConditionTree) and r.all_of else [r])
+    ]
+    return flat[0] if len(flat) == 1 else ConditionTree(all_of=flat)
+
+
+def _any(rows: Sequence[Rows]) -> Rows:
+    flat = [
+        x for r in rows for x in (r.any_of if isinstance(r, ConditionTree) and r.any_of else [r])
+    ]
+    return flat[0] if len(flat) == 1 else ConditionTree(any_of=flat)
+
+
+def _all_or_none(rows: Sequence[Rows]) -> Rows | None:
+    return _all(rows) if rows else None
+
+
+def _columns(rows: Rows) -> list[tuple[str, str]]:
+    from core.query.spec import condition_columns
+
+    return condition_columns(rows)
+
+
+def _some[T](x: T | None) -> T:
+    assert x is not None
+    return x

@@ -1,0 +1,471 @@
+"""A calculation written as SQL, read into a spec's structures (core.query.written_sql): it
+computes what the same SQL gives where the engine runs it, and what it cannot be read from is
+told apart, what is no SQL over the catalog from what no spec computes. Synthetic tables."""
+
+import pytest
+from figure_sql import Written
+from pydantic import TypeAdapter
+from test_query_semantics import _plain, _ran, column, join, loaded, run, snapshot, table
+
+from core.query.spec import ColumnRef, Condition, ConditionTree, Dimension, Measure, QuerySpec
+from core.query.written_sql import NotComputed, NotRead, Reader, Through
+
+CHECKS = table(
+    "plant.checks",
+    [
+        column("check_id", "string", "identifier"),
+        column("machine_id", "string", "identifier"),
+        column("heat", "double", "measure"),
+        column("noise", "double", "measure"),
+        column("turns", "bigint", "measure"),
+        column("state", "string", "code", values=["ok", "Worn", "broken"]),
+        column("passed", "boolean", "attribute"),
+        column("stopped", "string", "attribute", values=["Yes", "No"]),
+        column("made_at", "timestamp", "time"),
+        column("left_at", "timestamp", "time"),
+    ],
+    key_columns=["check_id"],
+)
+MACHINES = table(
+    "plant.machines",
+    [
+        column("machine_id", "string", "identifier"),
+        column("line", "string", "code", values=["L1", "L2"]),
+        column("rated", "double", "measure"),
+    ],
+    role="dimension",
+    key_columns=["machine_id"],
+)
+MOVES = table(
+    "yard.moves",
+    [
+        column("move_id", "string", "identifier"),
+        column("from_machine", "string", "identifier"),
+        column("to_machine", "string", "identifier"),
+        column("metres", "double", "measure"),
+        column("load.kilos", "double", "measure"),
+        column("load.parts[0].kilos", "double", "measure"),
+    ],
+)
+OF = join("plant.checks", "plant.machines", ("machine_id", "machine_id"))
+FROM = join("yard.moves", "plant.machines", ("from_machine", "machine_id"))
+TO = join("yard.moves", "plant.machines", ("to_machine", "machine_id"))
+TO = TO.model_copy(update={"id": "to"})
+PLANT = snapshot([CHECKS, MACHINES, MOVES], [OF, FROM, TO])
+ROWS = {
+    "plant.checks": [
+        ("c1", "m1", 30.0, 20.0, 3, "ok", True, "No", "2026-05-01 10:00", "2026-05-01 11:30"),
+        ("c2", "m1", -80.0, 60.0, 0, "Worn", False, "Yes", "2026-05-02 08:00", "2026-05-04 08:00"),
+        ("c3", "m2", 0.0, None, 7, "broken", None, None, "2026-05-31 23:00", None),
+        ("c4", "m2", None, 5.5, None, None, True, "Yes", None, "2026-06-02 00:10"),
+        ("c5", None, 12.5, 12.5, 12, "ok", False, "No", "2026-06-01 00:00", "2026-06-01 00:20"),
+    ],
+    "plant.machines": [("m1", "L1", 40.0), ("m2", "L2", 0.0), ("m3", "L2", 90.0)],
+    "yard.moves": [("v1", "m1", "m2", 4.0, 2.0, 1.0), ("v2", "m3", "m1", 6.0, None, 3.0)],
+}
+FROM_ALL = "FROM plant.checks LEFT JOIN plant.machines ON checks.machine_id = machines.machine_id"
+
+
+def each(measure: dict) -> dict:
+    """A measure of each check, by its id."""
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="plant.checks", label="n", **measure)],
+        dimensions=[Dimension(table="plant.checks", column="check_id", label="check")],
+    )
+    return dict(run(PLANT, spec, ROWS))
+
+
+def raw(sql: str) -> list[tuple]:
+    return [tuple(_plain(v) for v in r) for r in _ran(loaded(PLANT, ROWS), sql)]
+
+
+# ---- a number of one row -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "checks.heat",
+        "checks.heat + 0.5 * checks.noise",
+        "(checks.heat - checks.noise) / (checks.noise + 1)",
+        "-checks.heat",
+        "- (checks.heat - 3) * -2",
+        "1.0 * checks.heat / (machines.rated + 1)",
+        "checks.heat / NULLIF(machines.rated, 0)",
+        "CAST(checks.turns AS DOUBLE) / 4",
+        "TRY_CAST(checks.heat AS DECIMAL(18, 6)) * 2",
+        "ABS(checks.heat - checks.noise)",
+        "SQRT(ABS(checks.heat))",
+        "POWER(checks.heat, 2) + POW(checks.noise, 3)",
+        "POWER(checks.noise, 0.5)",
+        "checks.heat / POWER(10, 3)",
+        "LEAST(checks.heat, 20)",
+        "GREATEST(checks.heat / 100, 0.1)",
+        "LEAST(GREATEST(checks.heat, 0), 25)",
+        "GREATEST(checks.heat, checks.noise, checks.turns)",
+        "LEAST(checks.heat, checks.noise)",
+        "CASE checks.state WHEN 'ok' THEN 1 WHEN 'Worn' THEN 2.5 END",
+        "CASE WHEN checks.state = 'ok' THEN 1 WHEN checks.state = 'Worn' THEN 2.5 ELSE 0 END",
+        "CASE WHEN checks.heat > 20 THEN 20 WHEN checks.heat < 0 THEN NULL ELSE checks.heat END",
+        "CASE WHEN checks.heat IS NULL THEN NULL WHEN checks.heat > 1 THEN 1 END",
+        "IF(checks.noise > 10, checks.noise, checks.heat)",
+        "IF(checks.noise > 10, 5)",
+        "COALESCE(checks.heat, 0) + COALESCE(checks.noise, 0)",
+        "COALESCE(checks.heat / NULLIF(checks.turns, 0), checks.noise, 7)",
+        "NULLIF(checks.turns, 0)",
+        "CASE WHEN checks.passed THEN 1 ELSE 0 END",
+        "CASE WHEN checks.heat > 10 AND NOT checks.passed THEN 1 ELSE 0 END * 0.5",
+        "CAST(checks.passed AS INTEGER) + checks.heat",
+        "CASE WHEN checks.heat BETWEEN 0 AND 12.5 THEN checks.heat * 2 ELSE checks.heat END",
+    ],
+)
+def test_a_number_of_a_row_is_what_the_sql_gives(sql):
+    figure = Reader(PLANT).number(sql)
+    expected = dict(raw(f"SELECT checks.check_id, CAST({sql} AS DOUBLE) {FROM_ALL}"))
+    assert each({"aggregation": "avg", "expression": figure}) == pytest.approx(expected)
+
+
+def test_whether_a_thing_is_so_is_1_or_0_where_a_number_is_computed():
+    """As the words compute with it, by the column's own name, a comparison too."""
+    numbers = {
+        "checks.passed * 10": {"c1": 10, "c2": 0, "c3": None, "c4": 10, "c5": 0},
+        "checks.stopped + 1": {"c1": 1, "c2": 2, "c3": None, "c4": 2, "c5": 1},
+        "(checks.heat > 20) * 2 + (checks.turns = 12)": {
+            "c1": 2,
+            "c2": 0,
+            "c3": 0,
+            "c4": 0,
+            "c5": 1,
+        },
+    }
+    for sql, expected in numbers.items():
+        figure = Reader(PLANT).number(sql)
+        assert each({"aggregation": "avg", "expression": figure}) == pytest.approx(expected), sql
+
+
+def test_the_values_of_one_column_each_given_a_number_are_its_values_read_as_numbers():
+    figure = Reader(PLANT).number("CASE checks.state WHEN 'ok' THEN 1 WHEN 'Worn' THEN 2 END")
+    assert figure.mapped is not None
+    assert [(n.value, n.number) for n in figure.mapped.numbers] == [("ok", 1), ("Worn", 2)]
+    # One value alone is a condition: which rows are counted.
+    assert Reader(PLANT).number("CASE WHEN checks.state = 'ok' THEN 1 ELSE 0 END").case
+
+
+def test_the_numbers_written_are_kept_apart_from_those_a_structure_needs():
+    read = Reader(PLANT)
+    read.number("LEAST(ABS(checks.heat) * 0.5, 90)")
+    assert ({float(n) for n in read.numbers}, {float(n) for n in read.free}) == ({0.5, 90}, {0})
+    read = Reader(PLANT)
+    read.number("CAST(checks.passed AS INTEGER) + 3 / POWER(10, 6)")
+    assert {float(n) for n in read.numbers} >= {3, 1_000_000}
+    assert {float(n) for n in read.free} == {0, 1}
+
+
+def test_a_quotient_is_never_cut_to_a_whole_number():
+    figure = Reader(PLANT).number("checks.turns / 4")
+    assert each({"aggregation": "avg", "expression": figure})["c1"] == 0.75
+
+
+# ---- which rows ----------------------------------------------------------------------
+
+
+def kept(sql: str) -> set[str]:
+    where = Reader(PLANT).rows(sql)
+    counted = each({"aggregation": "count", "filters": [where]})
+    return {check for check, n in counted.items() if n}
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "checks.heat > 10",
+        "10 < checks.heat",
+        "checks.heat = 12.5 AND checks.turns >= 12",
+        "checks.state = 'ok'",
+        "LOWER(checks.state) = 'worn'",
+        "checks.state IN ('ok', 'broken')",
+        "checks.turns IN (3, 7)",
+        "checks.heat BETWEEN 0 AND 12.5",
+        "checks.heat IS NULL OR checks.noise IS NULL",
+        "checks.passed AND checks.heat IS NOT NULL",
+        "NOT checks.passed",
+        "checks.passed IS NOT TRUE",
+        "checks.passed = FALSE",
+        "NOT (checks.heat > 10)",
+        "NOT (checks.heat IS NULL)",
+        "checks.heat > checks.noise",
+        "checks.heat - checks.noise >= 10",
+        "ABS(checks.heat) > 2 * checks.noise",
+        "checks.state LIKE 'W%'",
+        "checks.made_at >= TIMESTAMP '2026-05-02 08:00:00'",
+        "checks.made_at < DATE '2026-06-01'",
+        "checks.made_at BETWEEN DATE '2026-05-02' AND DATE '2026-05-30'",
+        "checks.left_at > checks.made_at",
+        "machines.line = 'L2' AND checks.heat = 0",
+        "checks.heat > 10 OR (checks.noise < 10 AND checks.turns IS NULL)",
+        "(checks.heat + checks.noise) IS NULL",
+        "checks.heat / checks.turns IN (10, 5)",
+    ],
+)
+def test_the_rows_of_a_condition_are_those_the_sql_keeps(sql):
+    assert kept(sql) == {r[0] for r in raw(f"SELECT checks.check_id {FROM_ALL} WHERE {sql}")}
+
+
+def test_what_is_not_so_keeps_the_rows_nothing_is_said_of():
+    """As a complement does wherever a spec leaves rows out: SQL drops them in silence."""
+    assert kept("checks.state <> 'ok'") == {"c2", "c3", "c4"}
+    assert kept("checks.state NOT IN ('ok', 'Worn')") == {"c3", "c4"}
+    assert kept("NOT (checks.passed AND checks.heat > 10)") == {"c2", "c3", "c4", "c5"}
+
+
+def test_a_value_is_the_one_its_column_holds():
+    folded = Reader(PLANT).rows("UPPER(checks.state) IN ('OK', 'WORN')")
+    assert isinstance(folded, Condition) and folded.value == ["ok", "Worn"]
+    said = Reader(PLANT).rows("checks.stopped = TRUE")
+    assert isinstance(said, Condition) and said.value == "Yes"
+
+
+# ---- aggregates ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "as_run"),
+    [
+        ("SUM(checks.heat)", None),
+        ("AVG(checks.heat * 2 - checks.noise)", None),
+        ("AVG(checks.heat) FILTER (WHERE checks.state = 'ok')", None),
+        ("AVG(CASE WHEN checks.state = 'ok' THEN checks.heat END)", None),
+        ("SUM(CASE WHEN checks.heat > 10 THEN checks.heat ELSE 1 END)", None),
+        ("SUM(CASE WHEN checks.passed THEN 1 ELSE 0 END)", None),
+        ("AVG(CASE WHEN checks.heat > 10 THEN 1 ELSE 0 END)", None),
+        ("COUNT(CASE WHEN checks.heat > 10 THEN 1 END)", None),
+        ("COUNT(CASE WHEN checks.heat > 10 THEN checks.noise END)", None),
+        ("COUNT_IF(checks.heat > 10 AND checks.passed)", None),
+        ("COUNT(checks.noise)", None),
+        ("COUNT(DISTINCT checks.machine_id)", None),
+        ("COUNT(DISTINCT CASE WHEN checks.passed THEN checks.machine_id END)", None),
+        ("COUNT(checks.*)", "COUNT(*)"),
+        ("COUNT(*) FILTER (WHERE checks.passed)", None),
+        (
+            "COUNT(checks.*) FILTER (WHERE machines.line = 'L2')",
+            "COUNT(*) FILTER (WHERE machines.line = 'L2')",
+        ),
+        ("SUM(checks.heat / NULLIF(machines.rated, 0))", None),
+        ("MAX(GREATEST(checks.heat, checks.noise))", None),
+        ("MIN(ABS(checks.heat - 3))", None),
+        ("MAX_BY(checks.heat, checks.left_at)", None),
+        ("AVG(DATE_DIFF('minute', checks.made_at, checks.left_at))", None),
+        (
+            "CAST(SUM(checks.turns) AS DOUBLE) / COUNT(checks.*)",
+            "SUM(checks.turns) * 1.0 / COUNT(*)",
+        ),
+        ("SUM(checks.heat) / NULLIF(SUM(checks.noise), 0)", None),
+        ("MAX(checks.heat) - MIN(checks.heat)", None),
+        ("SUM(checks.heat) + SUM(checks.noise)", None),
+        ("COALESCE(SUM(checks.heat), 0)", None),
+    ],
+)
+def test_an_aggregate_is_what_the_sql_gives(sql, as_run):
+    measures = Reader(PLANT).figures([("n", sql)])
+    [row] = run(PLANT, QuerySpec(answerable=True, measures=measures), ROWS)
+    [(expected,)] = raw(f"SELECT CAST({as_run or sql} AS DOUBLE) {FROM_ALL}")
+    assert row[-1] == pytest.approx(expected)
+
+
+def test_a_measure_is_made_of_those_before_it_by_their_names():
+    written = [
+        ("Heat of all", "SUM(checks.heat)"),
+        ("Moves made", "COUNT(moves.*)"),
+        ("Checks (n)", "COUNT(checks.*)"),
+        ("Machines", "COUNT(machines.*)"),
+        ("Mean", '"Checks (n)" / "machines"'),
+    ]
+    measures = Reader(PLANT).figures(written)
+    # What nothing of the last is made of is left out, and it stays the last.
+    assert [m.label for m in measures] == ["Checks (n)", "Machines", "Mean"]
+    assert run(PLANT, QuerySpec(answerable=True, measures=measures), ROWS)[0][-1] == pytest.approx(
+        5 / 3
+    )
+    # One written again in place is the one it is.
+    again = Reader(PLANT).figures(
+        [("Heat", "SUM(checks.heat)"), ("n", 'SUM(checks.heat) / "Heat"')]
+    )
+    assert (len(again), again[1].derive.of, again[1].derive.other) == (2, 0, 0)
+
+
+def test_the_rows_an_aggregate_is_of_are_those_each_other_table_is_reached_from():
+    [load] = Reader(PLANT).figures([("n", "SUM(machines.rated * checks.turns)")])
+    assert load.table == "plant.checks"
+    [far] = Reader(PLANT).figures([("n", "SUM(checks.noise) FILTER (WHERE machines.line = 'L1')")])
+    assert (far.table, far.column) == ("plant.checks", "noise")
+    with pytest.raises(NotRead, match="from a row of none of them"):
+        Reader(PLANT).figures([("n", "SUM(checks.heat * moves.metres)")])
+    with pytest.raises(NotRead, match="COUNT\\(table"):
+        Reader(PLANT).figures([("n", "COUNT(*)")])
+
+
+@pytest.mark.parametrize(
+    ("sql", "aggregation"),
+    [
+        ("MEDIAN(checks.heat)", "median"),
+        ("APPROX_PERCENTILE(checks.heat, 0.9)", "p90"),
+        ("PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY checks.heat)", "p95"),
+        ("MIN_BY(checks.heat, checks.made_at)", "first"),
+    ],
+)
+def test_an_aggregate_a_spec_names_otherwise(sql, aggregation):
+    [measure] = Reader(PLANT).figures([("n", sql)])
+    assert (measure.aggregation, measure.column) == (aggregation, "heat")
+
+
+# ---- names ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "named"),
+    [
+        ("checks.heat", ("plant.checks", "heat")),
+        ("plant.checks.heat", ("plant.checks", "heat")),
+        ('"plant.checks"."heat"', ("plant.checks", "heat")),
+        ("Checks.HEAT", ("plant.checks", "heat")),
+        ("`checks`.`heat`", ("plant.checks", "heat")),
+        ("heat", ("plant.checks", "heat")),
+        ("moves.load.kilos", ("yard.moves", "load.kilos")),
+        ("moves.load.parts[0].kilos", ("yard.moves", "load.parts[0].kilos")),
+        ('moves."load.parts[0].kilos"', ("yard.moves", "load.parts[0].kilos")),
+        ("CAST(moves.load ->> 'kilos' AS DOUBLE)", ("yard.moves", "load.kilos")),
+        (
+            "CAST(JSON_EXTRACT_SCALAR(moves.load, '$.kilos') AS DOUBLE)",
+            ("yard.moves", "load.kilos"),
+        ),
+        ("JSON_EXTRACT(moves.load, '$.parts[0].kilos')", ("yard.moves", "load.parts[0].kilos")),
+    ],
+)
+def test_a_column_is_found_however_sql_writes_its_name(sql, named):
+    column = Reader(PLANT).number(sql).column
+    assert column is not None and (column.table, column.column) == named
+
+
+def test_a_name_that_is_no_one_column_is_told_with_those_near_it():
+    with pytest.raises(NotRead, match=r"checks\.heatt: is it checks\.heat"):
+        Reader(PLANT).number("checks.heatt * 2")
+    with pytest.raises(NotRead, match=r"moves\.kilos: is it moves\.load\.kilos"):
+        Reader(PLANT).number("moves.kilos")
+    with pytest.raises(NotRead, match="several tables: write which"):
+        Reader(PLANT).rows("machine_id = 'm1'")
+    # Two tables of one name are told apart by their databases, and only so.
+    other = MACHINES.model_copy(update={"id": "yard.machines", "database": "yard"})
+    two = snapshot([CHECKS, MACHINES, other])
+    assert Reader(two).number("yard.machines.rated").column.table == "yard.machines"
+    with pytest.raises(NotRead, match="several tables"):
+        Reader(two).number("machines.rated")
+
+
+def test_a_table_the_words_choose_a_relation_to_is_named_for_it():
+    start = Through(name="origin", table="machines", via=[FROM.id])
+    end = Through(name="target", table="plant.machines", via=["to"])
+    figure = Reader(PLANT, [start, end]).number("target.rated - origin.rated")
+    assert [x.column for x in (figure.left, figure.right)] == [
+        ColumnRef(table="plant.machines", column="rated", via=[by]) for by in ("to", FROM.id)
+    ]
+
+
+# ---- what is told, and what is not computed ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "sql", "told"),
+    [
+        ("number", "", "not one SQL expression"),
+        ("number", "checks.heat +", "not one SQL expression"),
+        ("number", "SELECT AVG(checks.heat) FROM checks", "no SELECT"),
+        ("number", "'much'", "is text"),
+        ("number", "NULL", "NULL stands only"),
+        ("number", "ROUND(checks.heat, 2)", "unrounded"),
+        ("number", "checks.heat ^ 2", "POWER"),
+        ("number", "SUM(checks.heat)", "of many rows"),
+        ("number", "CASE WHEN checks.heat > 1 THEN NULL END", "no row a number"),
+        ("rows", "checks.heat", "no condition"),
+        ("rows", "TRUE", "no condition"),
+        ("rows", "checks.heat = NULL", "IS NULL"),
+        ("figures", "checks.heat", "a value of one row"),
+        ("figures", '"Not one before" / 2', "no measure before it has the label"),
+    ],
+)
+def test_what_is_no_calculation_is_told(kind, sql, told):
+    with pytest.raises(NotRead, match=told):
+        read(kind, sql)
+
+
+def read(kind: str, sql: str):
+    reader = Reader(PLANT)
+    return reader.figures([("n", sql)]) if kind == "figures" else getattr(reader, kind)(sql)
+
+
+@pytest.mark.parametrize(
+    ("kind", "sql"),
+    [
+        ("number", "LN(checks.heat)"),
+        ("number", "LOG(10, checks.heat + 1)"),
+        ("number", "EXP(checks.heat)"),
+        ("number", "POWER(checks.heat, 0.3)"),
+        ("number", "POWER(checks.heat, checks.noise)"),
+        ("number", "FLOOR(checks.heat)"),
+        ("number", "CAST(checks.heat AS INTEGER)"),
+        ("number", "checks.turns % 2"),
+        ("number", "DATE_DIFF('day', checks.made_at, checks.left_at)"),
+        ("number", "RANK() OVER (ORDER BY checks.heat)"),
+        ("number", " + ".join(["checks.heat * checks.noise"] * 40)),
+        ("rows", "DATE_DIFF('day', checks.made_at, checks.left_at) <= 30"),
+        ("rows", "checks.left_at - checks.made_at > INTERVAL '1' DAY"),
+        ("rows", "checks.heat > (SELECT AVG(heat) FROM checks)"),
+        ("rows", "REGEXP_LIKE(checks.state, 'o.*')"),
+        ("figures", "STDDEV(checks.heat)"),
+        ("figures", "SUM(DISTINCT checks.heat)"),
+        ("figures", "COUNT(DISTINCT CONCAT(checks.state, checks.machine_id))"),
+        ("figures", "SUM(checks.heat) OVER (PARTITION BY checks.machine_id)"),
+        ("figures", "APPROX_PERCENTILE(checks.heat, 0.33)"),
+    ],
+)
+def test_an_operation_no_spec_computes_is_said_as_it_is_written(kind, sql):
+    with pytest.raises(NotComputed) as lacking:
+        read(kind, sql)
+    assert lacking.value.operation
+
+
+# ---- there and back ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "wrote",
+    [
+        {"table": "plant.checks", "column": "heat", "op": "between", "value": ["0", "12.5"]},
+        {
+            "none_of": [
+                {"table": "plant.checks", "column": "state", "op": "=", "value": "ok"},
+                {"table": "plant.checks", "column": "heat", "op": "is null", "value": ""},
+            ]
+        },
+        {
+            "any_of": [
+                {"table": "plant.checks", "column": "state", "op": "in", "value": ["ok", "Worn"]},
+                {
+                    "compared": {
+                        "expression": {"column": {"table": "plant.checks", "column": "heat"}},
+                        "op": ">",
+                        "other": {
+                            "op": "*",
+                            "left": {"number": 2},
+                            "right": {"column": {"table": "plant.checks", "column": "noise"}},
+                        },
+                    }
+                },
+            ]
+        },
+    ],
+)
+def test_the_sql_of_a_structure_is_read_as_the_structure(wrote):
+    rows = TypeAdapter(Condition | ConditionTree).validate_python(wrote)
+    names = {t.id: t.name for t in PLANT.tables}
+    assert Reader(PLANT).rows(Written(names).rows(rows)) == rows

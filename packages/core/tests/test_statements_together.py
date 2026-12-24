@@ -6,6 +6,7 @@ fakes."""
 import json
 
 import pytest
+from figure_sql import as_written
 from test_calculation_reading import Writes, col, op
 from test_calculation_rules import HOTEL, STAYS, definition, measures, over, quoted, uses, where
 from test_query_semantics import snapshot
@@ -41,8 +42,8 @@ GUESTS = where(">=", "2", "guests")
 RIGHT = average(GUESTS, stated=uses("computed", "computed"))
 
 
-def held_to(d: DocumentDefinition, wrote: dict, *named: DocumentDefinition):
-    return dc.held_to_words(HOTEL, d, named, wrote, (), UNDER)
+def held_to(d: DocumentDefinition, wrote: dict, *rules: Rule):
+    return dc.held_to_words(HOTEL, d, (), as_written(wrote), rules, UNDER)
 
 
 def codes(found: ReadCalculation | list) -> list[str]:
@@ -282,7 +283,7 @@ def test_a_written_formula_is_held_to_the_rows_no_other_words_tell_apart():
     assert codes(held_to(both, figure(wrong, off, **on))) == ["formula"]
     # A rule carried out is such words too; with none, the formula is the figure of every row.
     ruled = figure(due, off, rules=uses("computed"))
-    found = dc.held_to_words(HOTEL, d, (), ruled, [Rule("A stay called off owes 0.")])
+    found = held_to(d, ruled, Rule("A stay called off owes 0."))
     assert isinstance(found, ReadCalculation) and found.held is not None, found
     assert "formula" in codes(held_to(d, figure(due, off)))
 

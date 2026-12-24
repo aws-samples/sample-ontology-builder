@@ -20,8 +20,10 @@ its statements (core.knowledge.document_definitions.together): of 58 statements 
 in the same six, 27 were given to no model because their document says the word again.
 
 The model writes, and code decides (`read`). It is given the document's words, the other
-definitions they name, the rules and the catalog, never a question. What it wrote is kept only
-where:
+definitions they name, the rules and the catalog, never a question, and writes the calculation
+as SQL expressions, which code reads into a spec's structures (core.query.written_sql): what is
+no SQL over the catalog is told back, and an operation no spec computes is what the definition
+lacks, whatever the model thinks of it. What it wrote is kept only where:
 
 - every rule given is answered, by its number: carried out by the calculation, the question's
   to say (its period, its groups, how it is shown), or of no effect on the number; one that has
@@ -57,7 +59,7 @@ to nothing held, or to another figure (`read_otherwise`).
 import hashlib
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -67,7 +69,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from core.analysis.interpret import Aggregation
 from core.bedrock import EXPLORING_ANSWER_TOKENS
 from core.documents.definition_rules import Rule
 from core.knowledge.days import day_of
@@ -83,7 +84,7 @@ from core.knowledge.document_definitions import (
 )
 from core.knowledge.identifiers import canonical_tables, physical_ids
 from core.knowledge.json_columns import with_field_columns
-from core.knowledge.model import MODEL, ColumnKnowledge, KnowledgeSnapshot
+from core.knowledge.model import MODEL, KnowledgeSnapshot
 from core.knowledge.written_formula import Node, arithmetic_of, checked, numbers_of
 from core.knowledge.written_scales import swapped
 from core.prompts import text
@@ -95,17 +96,16 @@ from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, own_numbers, said_numbers, written_numbers
 from core.query.same_figures import conditions_alike, figures_alike, measures_alike
 from core.query.spec import (
-    Between,
     Case,
     Condition,
     ConditionTree,
-    Derived,
     Expression,
     Mapped,
     Measure,
     QuerySpec,
 )
 from core.query.tooluse import decoded
+from core.query.written_sql import NotComputed, NotRead, Reader, Through, yes_or_no
 from core.untrusted import BLOCK
 
 # ======================================================================================
@@ -310,76 +310,37 @@ class CodeSaid(BaseModel):
     words: str = Field(description="the words that mean it, copied exactly")
 
 
-class Made(BaseModel):
-    """A figure made from two of the measures before it."""
+class Written(BaseModel):
+    """One aggregate the words name, or a figure made of those before it."""
 
     model_config = ConfigDict(extra="forbid")
 
-    op: Literal["ratio", "sum", "difference"] = Field(
-        description="ratio: of / other. sum: of + other. difference: of - other"
+    label: str = Field(description="the name the words give that number")
+    sql: str = Field(
+        description="one aggregate over one table, SUM(table.column) FILTER (WHERE ...); or a "
+        'figure made of those before it, each by its label in double quotes: "Repairs" / "Machines"'
     )
-    of: int = Field(ge=0, description="the place of the first in `measures`, from 0")
-    other: int = Field(ge=0, description="the place of the second")
 
 
-class Aggregate(BaseModel):
-    """One aggregate the words name, or a figure made from two of them."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    label: str
-    aggregation: Aggregation | Literal["first", "last"] | None = Field(
-        default=None, description="none for a figure made from two others (`derive`)"
-    )
-    table: str | None = Field(default=None, description="the id of the table whose rows it is over")
-    column: str | None = Field(default=None, description="none for the number of rows")
-    expression: Expression | None = Field(
-        default=None, description="in place of `column`: a number computed on each row first"
-    )
-    between: Between | None = Field(
-        default=None,
-        description="in place of `column`: the time from one date of each row to another",
-    )
-    by: str | None = Field(
-        default=None, description="of first and last: the column of that table they are ordered by"
-    )
-    filters: list[Condition | ConditionTree] = Field(
-        default=[], description="the rows it is over, where not all of the table's"
-    )
-    denominator_scope: Literal["all_rows"] | None = Field(
-        default=None,
-        description="of avg: the words divide by every row, one of no value in it too",
-    )
-    derive: Made | None = None
-
-    def measure(self) -> Measure:
-        return Measure(
-            label=self.label,
-            aggregation=self.aggregation,
-            table=self.table,
-            column=self.column,
-            expression=self.expression,
-            between=self.between,
-            by=self.by,
-            filters=self.filters,
-            denominator_scope=self.denominator_scope,
-            derive=None if self.derive is None else Derived(**self.derive.model_dump()),
-        )
-
-
-class Reading(BaseModel):
-    """One reading of a definition (`record_calculation`)."""
+class Record(BaseModel):
+    """One reading of a definition as the model writes it (`record_calculation`)."""
 
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["figure", "condition", "measures", "none"]
-    table: str | None = Field(
-        default=None, description="of a figure or a condition: the id of the table it is of"
+    figure: str | None = Field(
+        default=None, description="of a figure: the number of one row, one SQL expression"
     )
-    figure: Expression | None = None
-    condition: Condition | ConditionTree | None = None
-    measures: list[Aggregate] = Field(
+    condition: str | None = Field(
+        default=None, description="of a condition: the rows it means, one SQL condition"
+    )
+    measures: list[Written] = Field(
         default=[], description="of measures: its aggregates, the definition's number last"
+    )
+    through: list[Through] = Field(
+        default=[],
+        description="only where the words say which of several relations a table is read through: "
+        "the table by a name of its own, written in the SQL",
     )
     repeat_weight: Literal["unchanged", "increases", "unspecified"] | None = Field(
         default=None,
@@ -399,9 +360,46 @@ class Reading(BaseModel):
     left_out: list[LeftOut] = []
     missing: list[CalculationLack] = []
 
+
+@dataclass(frozen=True)
+class Reading:
+    """A record as code reads its SQL (core.query.written_sql): what it computes, in a spec's
+    structures; every number it wrote; and those the structures need that no SQL writes."""
+
+    record: Record
+    figure: Expression | None = None
+    condition: Condition | ConditionTree | None = None
+    measures: tuple[Measure, ...] = ()
+    numbers: frozenset[Decimal] = frozenset()
+    free: frozenset[Decimal] = frozenset()
+
     def parts(self) -> list[BaseModel]:
         """What it computes, to be walked."""
         return [x for x in (self.figure, self.condition, *self.measures) if x is not None]
+
+
+def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
+    """`record` with its SQL read; None where the field of its kind is not written. Raises
+    what the SQL is not (NotRead) or what no spec computes (NotComputed)."""
+    reader = Reader(view, record.through)
+    figure = condition = None
+    measures: list[Measure] = []
+    if record.kind == "figure" and record.figure:
+        figure = reader.number(record.figure)
+    elif record.kind == "condition" and record.condition:
+        condition = reader.rows(record.condition)
+    elif record.kind == "measures" and record.measures:
+        measures = reader.figures([(m.label, m.sql) for m in record.measures])
+    else:
+        return None
+    return Reading(
+        record,
+        figure,
+        condition,
+        tuple(measures),
+        frozenset(reader.numbers),
+        frozenset(reader.free),
+    )
 
 
 @dataclass(frozen=True)
@@ -418,7 +416,7 @@ _ZERO, _ONE = Decimal(0), Decimal(1)
 
 
 def tool_spec() -> dict[str, Any]:
-    schema = Reading.model_json_schema()
+    schema = Record.model_json_schema()
     schema.pop("title", None)
     return {
         "toolSpec": {
@@ -691,33 +689,41 @@ def held_to_words(
     """What the model wrote of `d` as a calculation held (or what it says is missing), or
     every fault of it. `view`: the knowledge with its JSON fields as columns."""
     try:
-        # What is read is held to the words below: a bracket too many hides nothing of it.
-        reading = Reading.model_validate(decoded(wrote, overclosed=True), context=MODEL)
+        record = Record.model_validate(decoded(wrote, overclosed=True), context=MODEL)
     except ValidationError as error:
         said = "; ".join(
             f"{'.'.join(map(str, e['loc'])) or 'record'}: "
-            + ("written as text: write the object itself" if _as_text(e) else e["msg"][:160])
+            + ("written as text: write the list itself" if _as_text(e) else e["msg"][:160])
             for e in error.errors()[:6]
         )
         return [Fault("form", f"it is not of the tool's form ({said})")]
-    # A table by its physical name is that table, where one table alone has the name.
-    reading = canonical_tables(reading, {**physical_ids(view), **view.table_aliases})
+    # A table by its name is that table, where one table alone has the name.
+    record = canonical_tables(record, _table_ids(view))
     written_with = {o.word: says(o) for o in named}
     if (said_in_all := says(d)) != says(d.parts[0]):
         written_with[document_id(d.document_id, d.word)] = said_in_all
     told = sentences(d) if len(d.parts) > 1 else []
     told = told if len(told) > 1 else []
-    if apart := _apart(d, told, reading, headings or {}):
+    if apart := _apart(d, told, record, headings or {}):
         return ReadCalculation(why="statements_apart", lacks=apart, written_with=written_with)
-    if reading.kind == "none" or reading.missing:
-        return ReadCalculation(why="open", lacks=reading.missing, written_with=written_with)
-    answered = _uses(len(told), reading.stated)
-    use = _uses(len(rules), reading.rules)
+    if record.kind == "none" or record.missing:
+        return ReadCalculation(why="open", lacks=record.missing, written_with=written_with)
+    answered = _uses(len(told), record.stated)
+    use = _uses(len(rules), record.rules)
     if unwritten := [
         *_unwritten([own_words(p) for p in told], answered),
         *_unwritten([r.says for r in rules], use),
     ]:
         return ReadCalculation(why="open", lacks=unwritten, written_with=written_with)
+    try:
+        reading = structured(view, record)
+    except NotComputed as lacking:
+        said = [CalculationLack(name=lacking.operation, why="operation")]
+        return ReadCalculation(why="open", lacks=said, written_with=written_with)
+    except NotRead as unread:
+        return [Fault("sql", f"the SQL is not read: {unread}")]
+    if reading is None:
+        return [Fault("form", f"kind is {record.kind}, but its field is not written")]
     # The words it is written by: a rule it does not carry out says nothing of it.
     carried = [r for n, r in enumerate(rules, 1) if use[n] == "computed"]
     done = [r.words() for r in carried]
@@ -726,10 +732,7 @@ def held_to_words(
         (t.id, c.name, v) for t in view.tables for c in t.columns for v in c.value_labels
     }
     meant = _meant(reading, named_codes, whole)
-    held = _held(d, named, reading)
-    if held is None:
-        return [Fault("form", f"kind is {reading.kind}, but its fields are not written")]
-    held = _on_its_rows(view, held)
+    held = _held(view, d, named, reading)
     chosen = _relations(view, held)
     if chosen:
         return ReadCalculation(why="open", lacks=chosen, written_with=written_with)
@@ -758,13 +761,13 @@ def held_to_words(
         return faults
     result = ReadCalculation(
         held=held.model_dump(mode="json"),
-        left_out=[x.quote for x in reading.left_out],
+        left_out=[x.quote for x in record.left_out],
         written_with=written_with,
     )
-    if reading.pair is not None:
+    if record.pair is not None:
         from core.query.document_pairs import bind_pair
 
-        pair = bind_pair(view, d.model_copy(update={"calculation": result}), named, reading.pair)
+        pair = bind_pair(view, d.model_copy(update={"calculation": result}), named, record.pair)
         if pair is None:
             return ReadCalculation(why="pair_unverified", written_with=written_with)
         result.pair = pair
@@ -772,78 +775,71 @@ def held_to_words(
 
 
 def _as_text(error: Any) -> bool:
-    """A field of an object written as its JSON text."""
+    """A field of a list or an object written as its JSON text."""
     given = error.get("input")
     return isinstance(given, str) and given.strip()[:1] in {"{", "["}
 
 
+def _table_ids(view: KnowledgeSnapshot) -> dict[str, str]:
+    """Each table by the names it is written by, of a name one table alone has."""
+    names = Counter(t.name for t in view.tables)
+    alone = {t.name: t.id for t in view.tables if names[t.name] == 1}
+    return {**alone, **physical_ids(view), **view.table_aliases}
+
+
 def _held(
-    d: DocumentDefinition, named: Sequence[DocumentDefinition], reading: Reading
-) -> HeldDefinition | None:
-    measures = [m.measure() for m in reading.measures] if reading.kind == "measures" else []
-    if reading.kind == "measures":
-        table = next((m.table for m in reversed(measures) if m.table), None)
+    view: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    named: Sequence[DocumentDefinition],
+    reading: Reading,
+) -> HeldDefinition:
+    words = "; ".join([own_words(d), *(o.formula for o in named if o.formula)])
+    if reading.measures:
+        table = next(m.table for m in reversed(reading.measures) if m.table)
     else:
-        table = reading.table
-    if table is None:
-        return None
-    try:
-        return HeldDefinition(
-            id=document_id(d.document_id, d.word),
-            term=d.word,
-            kind=reading.kind,  # type: ignore[arg-type]
-            table=table,
-            figure=reading.figure if reading.kind == "figure" else None,
-            condition=reading.condition if reading.kind == "condition" else None,
-            measures=measures,
-            words="; ".join([own_words(d), *(o.formula for o in named if o.formula)]),
-            whole=True,
-        )
-    except ValidationError:
-        return None
+        table = _whose_rows(view, reading, words)
+    return HeldDefinition(
+        id=document_id(d.document_id, d.word),
+        term=d.word,
+        kind=reading.record.kind,  # type: ignore[arg-type]
+        table=table,
+        figure=reading.figure,
+        condition=reading.condition,
+        measures=list(reading.measures),
+        words=words,
+        whole=True,
+    )
 
 
-def _on_its_rows(view: KnowledgeSnapshot, held: HeldDefinition) -> HeldDefinition:
-    """A figure or a condition on the table whose rows it is of, by one rule whoever wrote
-    it: of the tables whose columns it reads, one from whose row each other's is reached. Of
-    several (the parts of one record, a row each) the one most of its columns are of, then
-    the one its words name first. The model's own choice among them is no part of what the
-    words say: two readings of one calculation differed by it alone (2026-12-23: 4 of 114)."""
-    from core.query.plan.resolve_tables import candidate_paths
-
-    part = held.figure if held.figure is not None else held.condition
-    if held.measures or part is None:
-        return held
-    columns: dict[str, set[str]] = {}
+def _read_columns(part: BaseModel) -> Iterator[tuple[str, str]]:
+    """Each column a part of a calculation reads, as its table and its name, in order."""
     for _, m in _walk(part):
         table, column = getattr(m, "table", None), getattr(m, "column", None)
         if isinstance(table, str) and isinstance(column, str):
+            yield table, column
+
+
+def _whose_rows(view: KnowledgeSnapshot, reading: Reading, words: str) -> str:
+    """The table whose rows a figure or a condition is of, by one rule whoever wrote it: of
+    the tables whose columns it reads, one from whose row each other's is reached. Of several
+    (the parts of one record, a row each) the one most of its columns are of, then the one
+    its words name first. The model's own choice among them is no part of what the words say:
+    two readings of one calculation differed by it alone (2026-12-23: 4 of 114)."""
+    from core.query.plan.resolve_tables import candidate_paths
+
+    columns: dict[str, set[str]] = {}
+    for part in reading.parts():
+        for table, column in _read_columns(part):
             columns.setdefault(table, set()).add(column.rpartition(".")[2].casefold())
-    if not columns or not set(columns) <= {t.id for t in view.tables}:
-        return held
     whole = [t for t in columns if all(o == t or candidate_paths(view, t, o) for o in columns)]
     if not whole:
-        return held
-    words = held.words.replace("\\", "").casefold()
+        return next(iter(columns), "")
+    said = words.replace("\\", "").casefold()
 
     def said_at(table: str) -> int:
-        return min((at for c in columns[table] if (at := words.find(c)) >= 0), default=len(words))
+        return min((at for c in columns[table] if (at := said.find(c)) >= 0), default=len(said))
 
-    of = min(whole, key=lambda t: (-len(columns[t]), said_at(t), t))
-    if of == held.table:
-        return held
-    # The relations written were the other table's: from this one they are found again.
-    wrote = _routeless(held.model_dump(mode="json", exclude_none=True))
-    return HeldDefinition.model_validate(wrote | {"table": of})
-
-
-def _routeless(wrote: Any) -> Any:
-    """A structure written, each column's own relations (`via`) left to be found."""
-    if isinstance(wrote, dict):
-        return {k: _routeless(v) for k, v in wrote.items() if k != "via"}
-    if isinstance(wrote, list):
-        return [_routeless(v) for v in wrote]
-    return wrote
+    return min(whole, key=lambda t: (-len(columns[t]), said_at(t), t))
 
 
 def _rooted(held: HeldDefinition) -> Iterator[tuple[str, BaseModel]]:
@@ -932,13 +928,13 @@ def _unanswered(what: str, where: str, use: dict[int, str]) -> list[Fault]:
 def _apart(
     d: DocumentDefinition,
     told: Sequence[DocumentDefinition],
-    reading: Reading,
+    record: Record,
     headings: Mapping[str, str],
 ) -> list[CalculationLack]:
     """The statements of the word a reading found against each other, as its owner is asked
     of them: the question, and both as the document writes them. Neither is taken."""
     asked: dict[tuple[int, int], str] = {}
-    for a in reading.stated:
+    for a in record.stated:
         pair = (min(a.n, a.of or 0), max(a.n, a.of or 0))
         if a.use == "against" and pair[0] >= 1 and pair[0] < pair[1] <= len(told):
             asked[pair] = asked.get(pair) or " ".join(a.asks.split())
@@ -975,7 +971,7 @@ def _undated(where: str, given: Sequence[str], reading: Reading) -> list[Fault]:
     """The rules (or statements) that say a day, where no condition is on it (_counted_by)
     and it is not said to be of no effect: what holds from a day on, carried out for every
     row or for none, counts one side of it by the other's rule."""
-    aside = _days("\n".join(x.quote for x in reading.left_out)) | _counted_by(reading)
+    aside = _days("\n".join(x.quote for x in reading.record.left_out)) | _counted_by(reading)
     left = [n for n, words in enumerate(given, 1) if (days := _days(words)) and not days & aside]
     if not left:
         return []
@@ -1006,13 +1002,7 @@ def _uncounted(
     word `defined` says is the word ("Repair cost" names no code called repair)."""
     from core.query.definition_choice import definitions_said
 
-    read_ = {
-        (table, column)
-        for p in reading.parts()
-        for _, m in _walk(p)
-        if isinstance(table := getattr(m, "table", None), str)
-        and isinstance(column := getattr(m, "column", None), str)
-    }
+    read_ = {column for p in reading.parts() for column in _read_columns(p)}
     places: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for t in view.tables:
         for c in t.columns:
@@ -1021,7 +1011,7 @@ def _uncounted(
     unread = [name for name, of in places.items() if name and not of & read_]
     # As written: a guest some call a walk-in is any guest, not the code named so.
     said = definitions_said(view, unread, as_written=True)
-    aside = [*(o.word for o in defined), *(x.quote for x in reading.left_out)]
+    aside = [*(o.word for o in defined), *(x.quote for x in reading.record.left_out)]
 
     def named(words: str) -> list[str]:
         for of in sorted(aside, key=len, reverse=True):
@@ -1190,10 +1180,10 @@ def _numbers(
     every = _powers("\n".join([own, *theirs, *done]))
     said = said_numbers(every) | {-Decimal(n) for n in _BELOW.findall(every)}
     said |= {Decimal(n) / 100 for n in _SHARE.findall(every)}
-    written = {n for p in reading.parts() for n in literals(p)}
+    written = {n for p in reading.parts() for n in literals(p)} | reading.numbers
     needed = {n for p in reading.parts() for _, m in _walk(p) for n in _uncoded(m, meant)}
     faults = []
-    if invented := sorted(needed - said - _structural(reading)):
+    if invented := sorted(needed - said - _structural(reading) - reading.free):
         told = f"numbers the words do not write: {_listed(invented)}"
         if any(_is_number(v) and Decimal(v) in invented for _, _, v in named_codes):
             told += f". {_QUOTE_IT}"
@@ -1207,7 +1197,7 @@ def _numbers(
         for side in (x for f in formulas_written(d.parts) for x in arithmetic_of(f)):
             asked = asked.replace(side, " ")
     names = {f for o in (d, *named) for f in word_forms(o.word)}
-    for clause in reading.left_out:
+    for clause in reading.record.left_out:
         its_name = clause.quote in names
         said_in = (own, *theirs, *(r.words() for r in rules))
         if not its_name and not any(clause.quote in t for t in said_in):
@@ -1328,12 +1318,12 @@ def _names(
             for field in ("column", "by"):
                 if isinstance(c := getattr(m, field, None), str):
                     read_ |= {c.casefold(), *(part.casefold() for part in c.split("."))}
-    if reading.pair is not None:
-        tables.add(reading.pair.table)
-        read_.update((reading.pair.group_key.casefold(), reading.pair.subject_reference.casefold()))
+    if (pair := reading.record.pair) is not None:
+        tables.add(pair.table)
+        read_.update((pair.group_key.casefold(), pair.subject_reference.casefold()))
     sides = _written(d, named, read_)
     words = "\n".join(sides) if sides else " ".join(column for _, column in d.named)
-    for clause in reading.left_out:
+    for clause in reading.record.left_out:
         words = words.replace(clause.quote, " ")
     said = {t.casefold() for t in _NAME.findall(words.replace("\\_", "_"))}
     keys = _keys(view)
@@ -1439,7 +1429,7 @@ def _meant(reading: Reading, named_codes: Set[Code], whole: str) -> set[Code]:
     words = _flat(whole)
     return {
         code
-        for c in reading.codes
+        for c in reading.record.codes
         if (code := (c.table, c.column, c.value)) in named_codes
         and (said := _flat(c.words))
         and said in words
@@ -1462,7 +1452,7 @@ def _values(
     """The values it reads as numbers or keeps rows by that no words (`whole`) write, nor
     mean (`meant`). A yes or no column's are said by its name ("WristFlag ? 1 : 0")."""
     words, days = _flat(whole), _days(whole)
-    flags = {(t.id, c.name) for t in view.tables for c in t.columns if _yes_or_no(c)}
+    flags = {(t.id, c.name) for t in view.tables for c in t.columns if yes_or_no(c)}
     unsaid = []
     for p in reading.parts():
         for _, m in _walk(p):
@@ -1497,19 +1487,6 @@ def _values(
             f"values the words do not say: {', '.join(dict.fromkeys(unsaid))}. {_QUOTE_IT}",
         )
     ]
-
-
-# What SQL reads as true or false where a column holds it as text.
-_YES_NO = frozenset({"y", "n", "yes", "no", "t", "f", "true", "false"})
-
-
-def _yes_or_no(column: ColumnKnowledge) -> bool:
-    """A column answering its own name: a boolean, or one of text holding nothing else that
-    no document names the values of (named, they are codes: Y for "went")."""
-    held = {v.casefold() for v in column.values}
-    return column.type == "boolean" or (
-        bool(held) and held <= _YES_NO and len(held) <= 2 and not column.value_labels
-    )
 
 
 # A day in figures ("2026-04-01", "2026. 4. 1", a year, a month and a day each with its own

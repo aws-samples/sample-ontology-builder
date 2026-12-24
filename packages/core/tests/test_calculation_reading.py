@@ -6,6 +6,7 @@ as a question for its owner. Synthetic tables and definitions; the models are fa
 import json
 
 import pytest
+from figure_sql import as_written
 from test_query_semantics import column, join, run, snapshot, table
 
 from core.knowledge.document_definitions import (
@@ -92,14 +93,19 @@ def left_out(quote: str, why: str = "how_a_result_is_read") -> dict:
     return {"quote": quote, "why": why}
 
 
+def read_as(d: DocumentDefinition, wrote: dict, *named: DocumentDefinition, view=PLANT):
+    """What code makes of a reading, written as the model writes it: SQL."""
+    return dc.held_to_words(view, d, named, as_written(wrote))
+
+
 def held(d: DocumentDefinition, wrote: dict, *named: DocumentDefinition) -> HeldDefinition:
-    found = dc.held_to_words(PLANT, d, named, wrote)
+    found = read_as(d, wrote, *named)
     assert isinstance(found, ReadCalculation) and found.held, found
     return HeldDefinition.model_validate(found.held)
 
 
 def faults(d: DocumentDefinition, wrote: dict, *named: DocumentDefinition) -> list[str]:
-    found = dc.held_to_words(PLANT, d, named, wrote)
+    found = read_as(d, wrote, *named)
     assert isinstance(found, list), found
     return [f.code for f in found]
 
@@ -111,9 +117,7 @@ READ_STRAIN = capped(op("+", col("heat"), op("*", num(0.5), col("noise"))), 90)
 
 
 def test_what_the_words_compute_is_held_with_what_it_leaves_out_said():
-    found = dc.held_to_words(
-        PLANT, STRAIN, [], figure(READ_STRAIN, left_out=[left_out("Above 40 is worn.")])
-    )
+    found = read_as(STRAIN, figure(READ_STRAIN, left_out=[left_out("Above 40 is worn.")]))
     assert isinstance(found, ReadCalculation)
     assert found.left_out == ["Above 40 is worn."] and not (found.why or found.lacks)
     kept = HeldDefinition.model_validate(found.held)
@@ -134,7 +138,7 @@ def test_what_the_words_compute_is_held_with_what_it_leaves_out_said():
 def test_a_number_no_words_write_and_one_the_words_write_left_unsaid_are_faults():
     both = figure(capped(op("+", col("heat"), op("*", num(0.6), col("noise"))), 90))
     assert faults(STRAIN, both) == ["number_invented", "number_unused"]
-    [invented, unused] = dc.held_to_words(PLANT, STRAIN, [], both)
+    [invented, unused] = read_as(STRAIN, both)
     assert "0.6" in invented.said and "0.5" in unused.said
     assert "Above 40 is worn." in unused.said
     # A clause that is not the document's says nothing of what was left out.
@@ -221,7 +225,7 @@ def test_the_formula_code_reads_and_what_the_model_wrote_compute_one_number():
 def test_every_name_of_the_written_formula_is_read_a_key_aside():
     per = definition("Heat share", formula="Heat share = heat / rated")
     assert faults(per, figure(col("heat"))) == ["name_unread"]
-    assert "rated" in dc.held_to_words(PLANT, per, [], figure(col("heat")))[0].said
+    assert "rated" in read_as(per, figure(col("heat")))[0].said
     assert held(per, figure(op("/", col("heat"), col("rated", "plant.machines")))).whole
     # The key is the group the words compute it for: the question's to say.
     most = definition("Top heat", formula="Top heat = max(heat for each machine_id)")
@@ -272,49 +276,52 @@ def test_a_value_read_as_a_number_is_one_the_words_write():
 def test_of_several_relations_which_is_meant_is_its_owners_to_say():
     far = definition("Strain of a move", "The metres of a move over the machine's rated load.")
     wrote = figure(op("/", col("metres", "plant.moves"), col("rated", "plant.machines")))
-    found = dc.held_to_words(PLANT, far, [], wrote | {"table": "plant.moves"})
+    found = read_as(far, wrote | {"table": "plant.moves"})
     assert isinstance(found, ReadCalculation)
     assert (found.held, found.why) == (None, "open")
     assert [(x.name, x.why) for x in found.lacks] == [("moves → machines", "which_join")]
 
 
 def test_a_figure_is_of_the_rows_each_of_its_columns_is_reached_from():
-    # Written as the machines', it is the checks': a machine has many checks, a check one.
-    share = definition("Heat share", formula="Heat share = heat / rated")
-    of = op("/", col("heat"), col("rated", "plant.machines"))
-    of["right"]["column"]["via"] = [ONE.id]
-    kept = held(share, figure(of, "plant.machines"))
+    # The machine's column written first, it is the checks': a machine has many, a check one.
+    share = definition("Room left", formula="Room left = rated / heat")
+    kept = held(share, figure(op("/", col("rated", "plant.machines"), col("heat"))))
     assert kept.table == "plant.checks"
-    assert kept.figure.right.column.via in (None, [])  # found again from its own table
 
 
 def test_what_the_catalog_does_not_compute_is_told_in_the_compilers_words():
     cold = definition("Cold", "Cold is the cold of a check.")
-    [fault] = dc.held_to_words(PLANT, cold, [], figure(col("cold")))
-    assert fault.code == "column.unknown" and "cold" in fault.said
+    [fault] = read_as(cold, figure(col("cold")))
+    assert fault.code == "sql" and "no column plant.checks.cold" in fault.said
     graded = definition("Grade points", "Grade points: Low = 1, Top = 3.")
     numbers = [{"value": "Low", "number": 1}, {"value": "Top", "number": 3}]
     of = {"table": "plant.machines", "column": "grade", "numbers": numbers}
-    [fault] = dc.held_to_words(PLANT, graded, [], figure({"mapped": of}, "plant.machines"))
+    [fault] = read_as(graded, figure({"mapped": of}, "plant.machines"))
     assert "Top" in fault.said  # no value the column holds
 
 
 def test_a_table_by_its_physical_name_is_the_one_table_of_that_name():
     known = snapshot([CHECKS.model_copy(update={"id": "table_9f3a"})])
     heat = definition("Warmth", "Warmth is the heat of a check.")
-    found = dc.held_to_words(known, heat, [], figure(col("heat")))
+    found = read_as(heat, figure(col("heat")), view=known)
     assert isinstance(found, ReadCalculation) and found.held["table"] == "table_9f3a"
 
 
-def test_an_object_written_as_text_with_a_bracket_too_many_is_read_as_it_is():
-    text = json.dumps(READ_STRAIN) + "}"
-    assert decoded({"figure": text}) == {"figure": text}
-    assert decoded({"figure": text}, overclosed=True) == {"figure": READ_STRAIN}
-    assert decoded({"figure": text + " and"}, overclosed=True) == {"figure": text + " and"}
-    wrote = figure(READ_STRAIN, left_out=[left_out("Above 40 is worn.")]) | {"figure": text}
-    assert held(STRAIN, wrote).figure is not None
-    # Written as text that is no such object, it is told so.
-    broken = dc.held_to_words(PLANT, STRAIN, [], figure(READ_STRAIN) | {"figure": '{"op": '})
+def test_a_list_written_as_text_with_a_bracket_too_many_is_read_as_it_is():
+    made = [{"label": "Checks made", "sql": "COUNT(checks.*)"}]
+    text = json.dumps(made) + "]"
+    assert decoded({"measures": text}) == {"measures": text}
+    assert decoded({"measures": text}, overclosed=True) == {"measures": made}
+    assert decoded({"measures": text + " and"}, overclosed=True) == {"measures": text + " and"}
+    of = definition("Checks made", "The number of checks.")
+
+    def as_text(measures: str) -> ReadCalculation | list:
+        return dc.held_to_words(PLANT, of, [], {"kind": "measures", "measures": measures})
+
+    found = as_text(text)
+    assert isinstance(found, ReadCalculation) and found.held is not None
+    # Written as text that is no such list, it is told so.
+    broken = as_text('[{"label": ')
     assert [f.code for f in broken] == ["form"] and "written as text" in broken[0].said
 
 
@@ -322,7 +329,7 @@ class Writes:
     """A model that writes one record after another, and keeps what it was asked."""
 
     def __init__(self, *records: dict):
-        self.records = list(records)
+        self.records = [as_written(r) for r in records]
         self.asked: list[list[dict]] = []
 
     def converse(self, **request):
@@ -403,7 +410,7 @@ def test_the_definitions_a_word_names_are_given_with_it_and_held_to_what_they_sa
 @pytest.mark.parametrize("why", [None, "open"])
 def test_how_a_definition_is_computed_is_no_part_of_what_it_says(why):
     """An answer confirmed before it was read is not one of a changed definition."""
-    kept = ReadCalculation(why=why) if why else dc.held_to_words(PLANT, STRAIN, [], GOOD)
+    kept = ReadCalculation(why=why) if why else read_as(STRAIN, GOOD)
     assert isinstance(kept, ReadCalculation)
     d = STRAIN.model_copy(update={"calculation": kept})
     assert definition_digest(d) == definition_digest(STRAIN)

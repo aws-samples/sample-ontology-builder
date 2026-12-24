@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from figure_sql import as_written
 from test_calculation_reading import Writes, col, num, op
 from test_query_semantics import column, run, snapshot, table
 
@@ -95,8 +96,8 @@ def quoted(value: str, words: str) -> dict:
     return CODES | {"value": value, "words": words}
 
 
-def read_as(d: DocumentDefinition, wrote: dict, *rules: Rule, named: tuple = ()):
-    return dc.held_to_words(HOTEL, d, named, wrote, rules)
+def read_as(d: DocumentDefinition, wrote: dict, *rules: Rule, named: tuple = (), view=HOTEL):
+    return dc.held_to_words(view, d, named, as_written(wrote), rules)
 
 
 def held(d: DocumentDefinition, wrote: dict, *rules: Rule) -> HeldDefinition:
@@ -299,7 +300,7 @@ def test_a_rule_said_to_be_carried_out_is_where_the_codes_it_names_are_looked_at
     known = HOTEL.model_copy(update={"concepts": [guest]})
     assert definitions_said(known, ["walk-in"])("A guest pays the price.")
     every = [Rule("A guest pays the price.")]
-    found = dc.held_to_words(known, takings, (), measures(total, **said), every)
+    found = read_as(takings, measures(total, **said), *every, view=known)
     assert isinstance(found, ReadCalculation) and found.held, found
 
 
@@ -378,7 +379,7 @@ def test_a_code_that_is_a_number_is_said_by_the_words_that_mean_it():
 
     assert held(d, measures(guests("2"), codes=codes)).measures[0].filters
     # Not the words that mean it said, it is a number the document does not write.
-    [untold] = dc.held_to_words(HOTEL, d, [], measures(guests("2")), [])
+    [untold] = read_as(d, measures(guests("2")))
     assert untold.code == "number_invented" and "`codes`" in untold.said
     # A code no document names is a guess whatever is quoted for it, and the number of a code
     # is no weight.
@@ -407,7 +408,7 @@ def test_a_yes_or_no_of_text_is_said_by_its_column_s_name(values, labels, said):
     rooms = table("hotel.stays", [*STAYS.columns, staff], key_columns=["stay_id"])
     keep = where("!=", values[0] if values else "Y", "staff_yn")
     wrote = measures(over("sum", "Takings", keep, column="price"), rules=uses("computed"))
-    found = dc.held_to_words(snapshot([rooms]), TAKINGS, (), wrote, [Rule("Staff pay nothing.")])
+    found = read_as(TAKINGS, wrote, Rule("Staff pay nothing."), view=snapshot([rooms]))
     assert ([f.code for f in found] if isinstance(found, list) else []) == said
 
 
@@ -560,9 +561,7 @@ def test_a_rule_unanswered_is_told_once_then_not_held():
 
 def test_a_calculation_read_with_the_rules_of_documents_stands_while_they_are_those():
     note = definition("Rebate", "A rebate is what a guest is given back.", of="note", version=3)
-    kept = dc.held_to_words(
-        HOTEL, TAKINGS, [note], measures(over("sum", "Takings", column="price"))
-    )
+    kept = read_as(TAKINGS, measures(over("sum", "Takings", column="price")), named=(note,))
     assert isinstance(kept, ReadCalculation)
 
     def read_with(rules_of: dict[str, int]) -> DocumentDefinition:

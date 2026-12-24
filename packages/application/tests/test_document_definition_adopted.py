@@ -361,14 +361,7 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first, missi
     def converse(**request):
         requests.append(request)
 
-        def ref(name):
-            return {"column": {"table": "dw.moves", "column": name}}
-
-        result = {
-            "kind": "figure",
-            "table": "dw.moves",
-            "figure": {"op": "/", "left": ref("distance"), "right": ref("elapsed")},
-        }
+        result = {"kind": "figure", "figure": "moves.distance / moves.elapsed"}
         if missing:
             lack = {"name": "base", "why": "which_rows", "asks": "Which trips count?"}
             result = {"kind": "none", "missing": [lack, lack]}

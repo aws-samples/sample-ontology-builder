@@ -1859,7 +1859,7 @@ def paths(model: str) -> list[Path]:
             "document_calculation.read",
             read_calculation,
             tool_input(
-                lambda i: document_calculation.Reading.model_validate(decoded(i, overclosed=True)),
+                lambda i: document_calculation.Record.model_validate(decoded(i, overclosed=True)),
                 name=document_calculation.TOOL,
             ),
         ),
