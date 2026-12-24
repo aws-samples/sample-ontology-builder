@@ -101,9 +101,19 @@ The diagnostic supplies the affected field and current catalog references. The w
 An analysis follows every row of a table along each of the shortest paths to another table (`knowledge/same_rows.py`). Paths that take every row to the same row, or to none, are kept as one relationship, and the compiler does not ask which of them is meant (`plan/same_rows.py`). Paths that part at one row, meet a key that repeats, or were not read stay apart and are refused as `path.ambiguous`.
 
 - A reference that names no path is read by any path of its relationship. Two references are of one relationship when they share a path. A condition without a `via` is therefore about the items of a `fill` whose breakdown names one of those paths. Two references that each name a different path stay two roles.
-- One path is followed for all of them, and which one changes no figure: paths through the parent's own key come first, then the one whose columns are named most like the parent, then the first join ID. A document's rule about a column supplies its own path to a reference that names none (`document.route`).
+- One path is followed for all of them. Which one changes no figure of the rows compared. Rows added later may be taken to different rows, so the path a document's rule gives comes first, also where it is a stretch of a longer path. Then come paths through the parent's own key, then the one whose columns are named most like the parent, then the first join ID. Where documents differ, none of their paths comes first.
 - An answer that followed one says so (`join.same_rows`), with the number of rows compared and the day of the analysis. Rows added since were not compared. The number is left out for a member kept to part of the data.
 - A path that a person, a conversation or a document settled stays locked as before. One the writer chose by itself among them is no choice of a role.
+
+### Paths a document's rule gives
+
+A document can say which relationship an attribute of some rows is read through: “A rental's store is the store of the staff member who handled it.” The rule is kept with those rows, the column, the one path to it and the column's concept (`query/route_rules.py`). It is what a document says and nobody approved, so it is used only as follows, before the spec is compiled.
+
+- A breakdown or a condition on another column of the concept is read through the rule's column and path, and the answer names the document (`document.route`).
+- A reference to the rule's own column that names no path takes the rule's path only where the paths there are read as one relationship. Anywhere else the person is asked (`path.ambiguous`). A reference that names another path keeps it.
+- A question that reads the concept of those rows by two things, such as the store of the staff and the store of the rented copy, keeps both as written. What tells the two apart is the column that holds the value: a store reached through the staff is the staff's own `store_id`.
+- A rule the document gives for some of its rows (with a condition, a comparison or related rows it requires), or with a part that no column says, is applied to no question. If it reads those rows otherwise than a rule of all of them, the two conflict.
+- Rules that conflict are not applied, and the answer names the documents (`document.route_conflict`).
 
 ## Current membership counts
 
