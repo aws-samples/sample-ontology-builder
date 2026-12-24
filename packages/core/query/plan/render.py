@@ -1148,9 +1148,7 @@ def _derived_notes(said: Said, n: Derive, spec: BoundSpec) -> None:
     for f in n.figures:
         if f.formula is not None:
             formula = figures_text(f.formula, figures)
-            said.add(
-                n, note("measure.formula", measure=figures.get(f.name, f.name), formula=formula)
-            )
+            said.add(n, note("measure.formula", measure=figures[f.name], formula=formula))
         if not f.places:
             continue
         among = (

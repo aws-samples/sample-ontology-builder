@@ -599,6 +599,18 @@ def test_a_question_over_an_inner_query_shows_every_one_of_the_inner_breakdown()
     assert [r[0] for r in answer(twice)] == ["s1"]
 
 
+def test_what_leaves_a_registered_one_out_is_a_rule_of_a_question_over_an_inner_query_too():
+    """The bench is no shop: whoever reads the shops, for the inner rows or for every one of
+    them, keeps their rule, and a plan reading them without it is a bug (invariant I5)."""
+    every = Dimension(table="over", column="d0", label="shop", fill=True)
+    bound = resolve(KNOWN, over({"dimensions": EACH_KIND}, [every]), today=T)
+    assert bound.roster is not None and bound.roster.rules
+    assert bound.rules_of("x.shops") == bound.roster.rules
+    unfilled = Dimension(table="over", column="d0", label="shop")
+    bound = resolve(KNOWN, over({"dimensions": EACH_KIND}, [unfilled]), today=T)
+    assert bound.roster is None and bound.rules_of("x.shops") == ()
+
+
 @pytest.mark.parametrize(
     "asked",
     [

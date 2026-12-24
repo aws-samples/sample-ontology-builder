@@ -280,15 +280,11 @@ def _without(node, gone):
 
 def inner_refused() -> list[tuple[QuerySpec, object]]:
     """(spec, knowledge) each refused as the plan's (test_plan_check's every code)."""
+    # A change from no other figure named is one along time, as a running total is.
+    along = ({"op": "running_total", "of": 0}, {"op": "change_rate", "of": 0})
     return [
-        (
-            over(
-                PAID,
-                {"label": "so far", "derive": {"op": "running_total", "of": 0}},
-                outer=[outer("max", "m1")],
-            ),
-            KNOWN,
-        )
+        (over(PAID, {"label": "along", "derive": d}, outer=[outer("max", "m1")]), KNOWN)
+        for d in along
     ]
 
 
@@ -298,7 +294,21 @@ def test_each_inner_refusal_is_said_by_its_code():
         with pytest.raises(PlanRefusal) as refused:
             compile_plan(known, s, today_is=T)
         codes.append(refused.value.code)
-    assert codes == ["over.inner_along"]
+    assert codes == ["over.inner_along", "over.inner_along"]
+
+
+def test_a_change_from_one_outer_figure_to_another_is_planned_and_one_along_time_is_not():
+    paid, stayed = outer("sum", "m0", "paid"), outer("sum", "m1", "stayed")
+    change = {"label": "change", "derive": {"op": "change_rate", "of": 0, "other": 1}}
+    _, rows = answered(over(PAID, MINUTES, outer=[paid, stayed, change]))
+    assert rows == [(790, 190, pytest.approx((790 - 190) / 190))]
+    along = {"label": "change", "derive": {"op": "change_rate", "of": 0}}
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(KNOWN, over(PAID, outer=[paid, along]), today_is=T)
+    assert (refused.value.code, refused.value.params) == (
+        "plan.unplanned",
+        {"field": "measures[1]"},
+    )
 
 
 def test_the_inner_cut_is_said_by_the_figure_it_ranks_its_count_and_its_subjects():

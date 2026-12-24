@@ -1774,7 +1774,7 @@ def _window(
     return BoundWindow(source, own, anchor, w.start_days, w.end_days)
 
 
-def _derived(spec: QuerySpec, kinds: dict[int, str] | None = None) -> tuple[BoundDerived, ...]:
+def _derived(spec: QuerySpec, kinds: Mapping[int, str]) -> tuple[BoundDerived, ...]:
     """Each derived figure, of base measures (a place, definition table derive.rank: of any
     figure but a place, `kinds` each base figure's, figure_kind): its fields checked (a
     derived figure's own conditions are refused in _unplanned)."""
@@ -1785,14 +1785,14 @@ def _derived(spec: QuerySpec, kinds: dict[int, str] | None = None) -> tuple[Boun
         if d is None:
             continue
         if d.op in RANK_OPS:
-            found.append(_placed(spec, i, base, kinds or {}))
+            found.append(_placed(spec, i, base, kinds))
             continue
         for ref in d.reads():
             if ref not in base:
                 raise ResolveError("derive.of", measure=m.label, ref=ref)
-            if d.formula is not None and (kind := (kinds or {}).get(ref, "number")) != "number":
+            if d.formula is not None and kinds[ref] != "number":
                 of = spec.measures[ref].label
-                raise ResolveError("derive.formula_kind", measure=m.label, of=of, kind=kind)
+                raise ResolveError("derive.formula_kind", measure=m.label, of=of, kind=kinds[ref])
         if d.op in ("difference", "sum", "ratio") and d.other is None:
             raise ResolveError("derive.two", measure=m.label, op=d.op)
         if d.op == "moving_average" and not (d.periods and d.periods >= 1):
@@ -1855,7 +1855,7 @@ def _decimals_of_numbers(
 _PLACED_KINDS = ("number", "date", "timestamp")
 
 
-def _placed(spec: QuerySpec, i: int, base: set[int], kinds: dict[int, str]) -> BoundDerived:
+def _placed(spec: QuerySpec, i: int, base: set[int], kinds: Mapping[int, str]) -> BoundDerived:
     """Definition table derive.rank: a row's place among the rows (all of them, or those alike
     in one dimension) by one of its figures, base or made of others (not a place again: a
     place of places is the places' own order), in the direction written: never one assumed
@@ -1870,7 +1870,7 @@ def _placed(spec: QuerySpec, i: int, base: set[int], kinds: dict[int, str]) -> B
         raise ResolveError("derive.rank_of_rank", measure=m.label, of=by.label)
     # A figure made of others is a number, but the bucket before, which is its own's kind.
     own = by.derive.of if by.derive is not None and by.derive.op == "previous" else d.of
-    kind = kinds.get(own, "number") if own in base else "number"
+    kind = kinds[own] if own in base else "number"
     if not kind.startswith(_PLACED_KINDS):
         raise ResolveError("derive.rank_kind", measure=m.label, of=by.label, kind=kind)
     if d.lowest is None:
