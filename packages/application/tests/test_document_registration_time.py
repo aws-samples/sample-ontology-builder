@@ -31,7 +31,7 @@ from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from core.documents.model import Document
-from core.knowledge.definition_structure import StructuredDefinition, structured
+from core.knowledge.definition_structure import StructuredDefinition, read_definition
 
 KEY_ACCOUNT = ("definition", "Key account", "A key account is a vendor whose active_flag is Y.")
 PREFERRED = ("definition", "Preferred", "A preferred vendor is one whose active_flag is Y.")
@@ -55,13 +55,13 @@ class Publishing:
         # What happens while the next definition is read.
         self.meanwhile: list[Callable[[], Any]] = []
 
-        def structured(_client, _model, _snapshot, _tables, word, _meaning, **_: Any):
+        def read(_client, _model, _snapshot, _tables, word, _meaning):
             self.asked.append(word)
             if self.meanwhile:
                 self.meanwhile.pop()()
             return StructuredDefinition.model_validate(WHOLE)
 
-        monkeypatch.setattr("core.knowledge.definition_structure.structured", structured)
+        monkeypatch.setattr("core.knowledge.definition_structure.read_definition", read)
         artifacts, self.versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
         self.registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
         self.pipeline = DocumentPipeline(
@@ -166,7 +166,7 @@ def test_a_document_analysed_again_while_the_model_is_busy_keeps_what_it_held(
         return {"output": {"message": {"content": [use]}}, "usage": usage, "stopReason": "tool_use"}
 
     work = Publishing(monkeypatch, mode)
-    monkeypatch.setattr("core.knowledge.definition_structure.structured", structured)
+    monkeypatch.setattr("core.knowledge.definition_structure.read_definition", read_definition)
     work.pipeline.model_client = lambda: SimpleNamespace(converse=converse)
     work.tables()
     answers.append(WHOLE)

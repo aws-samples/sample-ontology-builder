@@ -42,6 +42,7 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -64,8 +65,9 @@ from core.query.evaluate import read_only_tables
 # renamed, a card's reasons, the case it is registered under), it is the same definition.
 _SAID_BY = frozenset({"citations", "quotes", "i18n", "document_name", "reasons", "case_id"})
 # What was made of its words, never what they say: how they are computed on the catalog
-# (core.query.document_calculation), read again whenever either changes.
-_MADE_OF = frozenset({"calculation"})
+# (core.query.document_calculation), read again whenever either changes, and what a reading
+# of them left out (definition_structure.LeftOut), each reader's own words of it.
+_MADE_OF: dict[str, Any] = {"calculation": True, "partial": True, "structure": {"left_out"}}
 # The one entry of a reading past what code reads in full, its value why (module doc). No
 # key of a definition is it: each has its "#" (definition_key).
 UNVERIFIABLE = "unverifiable"
@@ -87,7 +89,7 @@ def definition_digest(d: DocumentDefinition) -> str:
     """The digest of what a definition says (its every field but where and how it is said,
     _SAID_BY, and what was made of it, _MADE_OF), whatever order its fields were written
     in."""
-    said = d.model_dump(mode="json", exclude=set(_SAID_BY | _MADE_OF))
+    said = d.model_dump(mode="json", exclude=dict.fromkeys(_SAID_BY, True) | _MADE_OF)
     # A change of grouping semantics can alter the answer even when the
     # summary and the scalar formula are identical. Older unpaired digests stay stable.
     if d.calculation and d.calculation.pair:

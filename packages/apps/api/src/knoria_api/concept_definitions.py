@@ -70,7 +70,7 @@ def draft_definition(
         catalog: KnowledgeSnapshot, tables: Sequence[str], word: str, meaning: str
     ) -> StructuredDefinition | None:
         client: Any = runner.model_client()
-        return structured(client, runner.model_id, catalog, tables, word, meaning, named=True)
+        return structured(client, runner.model_id, catalog, tables, word, meaning)
 
     try:
         return draft(snapshot, body.text, structure, body.name, search=search)

@@ -1,0 +1,308 @@
+"""What a reading of a document's definition leaves out, and whether it is still the whole
+definition (knowledge/definition_structure.py: settled, read_definition). Asked for one yes or
+no, the model said no of a definition whose every condition it had written, for the reason
+beside them, and the structure was dropped (2026-12-24). Synthetic tables and documents."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import column, join, snapshot, table
+
+from core.analysis.json_text import JsonField
+from core.knowledge import definition_structure
+from core.knowledge.definition_structure import (
+    RecordedDefinition,
+    catalog_text,
+    described,
+    read_definition,
+    settled,
+    structure_key,
+    structured,
+    tool_spec,
+)
+
+ROOMS, GUESTS = "stay.rooms", "stay.guests"
+KNOWN = snapshot(
+    [
+        table(
+            ROOMS,
+            [
+                column("room_id", "string", "identifier"),
+                column("view", "string", "code", values=["Sea", "City", "No"]),
+                column("floor", "string", "code", values=["Low", "Mid", "High"]),
+                column("score", "double", "measure", description="Guests' score out of ten"),
+                column("stays_a_year", "bigint", "measure"),
+                column("stars", "double", "measure", values=["0.0", "1.0", "2.0", "3.0"]),
+                column("extras", "string", "dimension").model_copy(
+                    update={
+                        "json_fields": [
+                            JsonField(
+                                path=["bed", "size"], kind="text", seen=2, values=["King", "Twin"]
+                            ),
+                            JsonField(path=["bed", "count"], kind="number", seen=2),
+                        ]
+                    }
+                ),
+            ],
+            grain_columns=["room_id"],
+        ).model_copy(update={"key_columns": ["room_id"]}),
+        table(
+            GUESTS,
+            [
+                column("room_id", "string", "identifier"),
+                column("rank", "string", "code", values=["Gold", "Blue"]),
+            ],
+        ),
+    ],
+    joins=[join(GUESTS, ROOMS, ("room_id", "room_id"))],
+)
+
+
+def of(col, value, op="="):
+    return {"table": ROOMS, "column": col, "op": op, "value": value}
+
+
+def left(words, what, column=""):
+    return {"words": words, "what": what, "of": column}
+
+
+COUNTED = {"table": ROOMS, "aggregation": "count", "column": None}
+SEA = {**COUNTED, "conditions": [of("view", "Sea")]}
+LISTED = {
+    "code_labels": [
+        {"table": ROOMS, "column": "view", "value": "Sea", "label": "facing the sea"},
+        {"table": ROOMS, "column": "view", "value": "City", "label": "facing the street"},
+    ]
+}
+
+
+def whole(word, wrote):
+    return settled(KNOWN, word, RecordedDefinition.model_validate(wrote))
+
+
+@pytest.mark.parametrize(
+    ("what", "stands"),
+    [("remark", True), ("condition", False), ("other_class", False), ("computation", False)],
+)
+def test_a_definition_is_whole_where_no_part_left_out_tells_its_rows_apart(what, stands):
+    read = whole("Sea view room", {**SEA, "left_out": [left("the ones guests ask for", what)]})
+    assert read.mapped is stands
+    # Whichever it is, it is kept as said, and what keeps the rest from being used is named.
+    assert [(p.words, p.what) for p in read.left_out] == [("the ones guests ask for", what)]
+    assert read.unmapped == ([] if stands else ["the ones guests ask for"])
+
+
+def test_what_the_rows_of_a_value_are_usually_like_is_no_condition_of_the_word_that_names_it():
+    usual = {"left_out": [left("usually above the tenth floor", "usual")]}
+    assert whole("View: Sea", SEA | usual).mapped
+    # The word names no value written: what "usually" says is all there is to tell them by.
+    assert not whole("Quiet room", SEA | usual).mapped
+    # A value inside another word is not that value.
+    assert not whole("North wing", {**COUNTED, "conditions": [of("view", "No")]} | usual).mapped
+    # Beside a list of codes, each is told by its code.
+    assert whole("Room views", LISTED | usual).mapped
+
+
+def test_a_value_the_column_does_not_hold_keeps_the_others_names():
+    absent = {"left_out": [left("Garden: facing the garden", "absent_value")]}
+    read = whole("Room views", LISTED | absent)
+    assert read.mapped and [c.value for c in read.code_labels] == ["Sea", "City"]
+    # As a condition, a row of that value is one the definition asks for.
+    assert not whole("Sea or garden room", SEA | absent).mapped
+
+
+def test_a_period_is_counted_in_a_number_the_structure_reads_and_in_no_other():
+    busy = {**COUNTED, "conditions": [of("stays_a_year", "20", ">")]}
+    year = "in the past year"
+    counted = {"left_out": [left(year, "counted_period", "stays_a_year")]}
+    assert whole("Busy room", busy | counted).mapped
+    named_whole = {"left_out": [left(year, "counted_period", f"{ROOMS}.stays_a_year")]}
+    assert whole("Busy room", busy | named_whole).mapped
+    summed = {"table": ROOMS, "aggregation": "sum", "column": "stays_a_year"}
+    assert whole("Stays", summed | counted).mapped
+    # Of a number it does not read, or a column that counts nothing, it is a condition left.
+    score = {"left_out": [left(year, "counted_period", "score")]}
+    assert not whole("Busy room", busy | score).mapped
+    view = {"left_out": [left(year, "counted_period", "view")]}
+    assert not whole("Sea view room", SEA | view).mapped
+
+
+def test_a_figure_told_for_each_of_some_things_is_whole_where_a_column_tells_them_apart():
+    mean = {"table": ROOMS, "aggregation": "avg", "column": "score"}
+    for column_named, stands in [("room_id", True), (f"{ROOMS}.view", True), ("score", False)]:
+        each = {"left_out": [left("for each room", "each_of", column_named)]}
+        assert whole("Room score", mean | each).mapped is stands, column_named
+    assert not whole("Room score", mean | {"left_out": [left("for each hotel", "each_of")]}).mapped
+
+
+def test_an_amount_has_no_name_but_where_each_of_its_column_has_one():
+    def rated(*values):
+        codes = [
+            {"table": ROOMS, "column": "stars", "value": v, "label": f"{v} of them"} for v in values
+        ]
+        return {"table": ROOMS, "column": "stars", "code_labels": codes}
+
+    read = whole("Stars", rated("0.0", "3.0"))
+    # "Many, as 3" is said of the amounts about 3 too: kept beside the column, no code's name.
+    assert read.mapped and not read.code_labels
+    assert [(p.words, p.what) for p in read.left_out] == [
+        ("0.0: 0.0 of them", "remark"),
+        ("3.0: 3.0 of them", "remark"),
+    ]
+    # A scale, each of its steps named, is a list of codes.
+    assert len(whole("Stars", rated("0", "1", "2", "3")).code_labels) == 4
+    assert len(whole("Room views", LISTED).code_labels) == 2
+
+
+def test_conditions_one_of_which_is_enough_are_not_read_as_every_one_of_them():
+    both = [of("view", "Sea"), of("floor", "High")]
+    read = whole("Premium room", {**COUNTED, "conditions": both, "joined": "any"})
+    assert not read.mapped and read.joined == "any" and read.unmapped
+    assert whole("Premium room", {**COUNTED, "conditions": both}).mapped
+    assert whole("Sea view room", SEA | {"joined": "any"}).mapped
+
+
+def test_a_reading_that_says_nothing_is_not_whole():
+    assert not whole("Room", {}).mapped
+
+
+class Reader:
+    """A model recording `answers`, one a call, the last again."""
+
+    def __init__(self, *answers):
+        self.answers, self.sent = list(answers), []
+
+    def converse(self, **request):
+        self.sent.append(request)
+        wrote = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        use = {"toolUse": {"toolUseId": "1", "name": "record_definition", "input": wrote}}
+        return {"output": {"message": {"content": [use]}}, "stopReason": "tool_use"}
+
+
+REMARK = {"left_out": [left("the ones guests ask for", "remark")]}
+
+
+def read(reader, word="Sea view room", known=KNOWN, tables=(ROOMS,)):
+    return read_definition(reader, "m", known, list(tables), word, "as the document says it")
+
+
+def test_a_part_left_out_as_no_condition_is_judged_by_two_readers():
+    alike = Reader(SEA | REMARK)
+    found = read(alike)
+    assert found.mapped and len(alike.sent) == 2 and alike.sent[0] == alike.sent[1]
+    assert structure_key(found) == structure_key(whole("Sea view room", SEA))
+    # A second reader finding a condition in it, or other rows, or nothing: not read whole.
+    loose = {"left_out": [left("the ones guests ask for", "condition")]}
+    for second in (SEA | loose, {**COUNTED, "conditions": [of("floor", "High")]}, {}):
+        doubted = read(Reader(SEA | REMARK, second))
+        assert not doubted.mapped and doubted.unmapped and doubted.left_out
+    # One whole with nothing left out, or not whole, is asked once.
+    for once in (SEA, SEA | loose):
+        reader = Reader(once)
+        assert read(reader).mapped is (once is SEA) and len(reader.sent) == 1
+
+
+def test_two_readings_of_the_same_rows_are_one_in_whatever_words():
+    keyed = {**SEA, "aggregation": "count_distinct", "column": "room_id"}
+    other = {"left_out": [left("guests ask for it", "remark")]}
+    assert read(Reader(SEA | REMARK, keyed | other)).mapped
+    # Another table's column written as a condition, or as a row that must be there.
+    gold = {"table": GUESTS, "column": "rank", "op": "=", "value": "Gold"}
+    joined = {**COUNTED, "conditions": [gold]}
+    related = {**COUNTED, "related_rows": [{"table": GUESTS, "conditions": [gold]}]}
+    assert read(Reader(joined | REMARK, related | other), "Gold room").mapped
+    # None there, or one of the last days, is another condition.
+    for more in ({"absent": True}, {"within_days": 30, "time_column": "room_id"}):
+        apart = {**COUNTED, "related_rows": [{"table": GUESTS, "conditions": [gold], **more}]}
+        assert not read(Reader(joined | REMARK, apart | other), "Gold room").mapped
+    # A list of codes with a value the column does not hold is read once.
+    absent = Reader(LISTED | {"left_out": [left("Garden", "absent_value")]})
+    assert read(absent, "Room views").mapped and len(absent.sent) == 1
+
+
+def test_every_definition_is_read_on_one_catalog_kept_in_the_prompt_cache():
+    reader = Reader(SEA)
+    read(reader, tables=[ROOMS])
+    read(reader, "Another word", tables=[GUESTS])
+    first, second = (r["system"] for r in reader.sent)
+    assert first == second and first[-1] == {"cachePoint": {"type": "default"}}
+    shown = json.loads(first[-2]["text"])
+    assert [t["table"] for t in shown["tables"]] == [ROOMS, GUESTS]
+    columns = {c["name"]: c for c in shown["tables"][0]["columns"]}
+    # What the catalog says of a column, and a JSON column's fields as columns of their own.
+    assert columns["score"]["description"] == "Guests' score out of ten"
+    assert columns["extras.bed.size"]["values"] == ["King", "Twin"]
+
+
+def test_a_catalog_past_the_limit_is_shown_as_the_definitions_own_tables_and_not_cached(
+    monkeypatch,
+):
+    monkeypatch.setattr(definition_structure, "WHOLE_CATALOG", 10)
+    reader = Reader(SEA)
+    assert read(reader).mapped
+    system = reader.sent[0]["system"]
+    assert not any("cachePoint" in block for block in system)
+    assert [t["table"] for t in json.loads(system[-1]["text"])["tables"]] == [ROOMS]
+    # Held to what it was shown: a table it was not is none it may read.
+    assert not read(Reader(SEA), tables=[GUESTS]).mapped
+    # Its words near no table of it, it is not read; in a catalog shown whole it is.
+    reader = Reader(SEA)
+    assert read(reader, tables=[]) is None and reader.sent == []
+    monkeypatch.undo()
+    assert read(reader, tables=[]).mapped
+
+
+def test_a_table_is_shown_by_its_name_and_kept_by_its_id():
+    renamed = KNOWN.model_copy(deep=True)
+    renamed.tables[0].id, renamed.tables[1].id = "table_1", "table_2"
+    renamed.joins[0].child_table, renamed.joins[0].parent_table = "table_2", "table_1"
+    reader = Reader(SEA | {"related_rows": [{"table": GUESTS, "conditions": []}]})
+    found = read(reader, known=renamed)
+    shown = json.loads(reader.sent[0]["system"][-2]["text"])
+    assert [t["table"] for t in shown["tables"]] == [ROOMS, GUESTS]
+    assert (shown["joins"][0]["child"], shown["joins"][0]["parent"]) == (GUESTS, ROOMS)
+    assert found.mapped and found.table == found.conditions[0].table == "table_1"
+    assert found.related_rows[0].table == "table_2"
+    # Two of one name are told apart by their ids alone.
+    renamed.tables[1].name = "rooms"
+    reader = Reader(
+        {**SEA, "table": "table_1", "conditions": [of("view", "Sea") | {"table": "table_1"}]}
+    )
+    assert read(reader, known=renamed).mapped
+    shown = json.loads(reader.sent[0]["system"][-2]["text"])
+    assert [t["table"] for t in shown["tables"]] == ["table_1", "table_2"]
+
+
+def test_a_definition_is_read_onto_a_field_of_a_json_column():
+    king = {**COUNTED, "conditions": [of("extras.bed.size", "King")]}
+    assert read(Reader(king)).mapped
+    unknown = read(Reader({**COUNTED, "conditions": [of("extras.bed.colour", "Red")]}))
+    assert not unknown.mapped and "extras.bed.colour" in unknown.unmapped[0]
+
+
+def test_a_persons_sentence_is_read_as_it_was():
+    schema = json.dumps(tool_spec(named=True))
+    assert "left_out" not in schema and "joined" not in schema and "unmapped" in schema
+    assert "description" not in json.loads(catalog_text(KNOWN, [ROOMS]))["tables"][0]["columns"][3]
+    said = SEA | {"mapped": True, "name": "Sea view room", "unmapped": []}
+    reader = Reader(said)
+    found = structured(reader, "m", KNOWN, [ROOMS], "Sea view room", "A room facing the sea")
+    assert found.mapped and found.name == "Sea view room" and len(reader.sent) == 1
+    assert reader.sent[0]["system"][-1] == {"cachePoint": {"type": "default"}}
+    assert "left_out" not in found.model_dump() and "joined" not in found.model_dump()
+    # The model's own yes or no there: what it says it could not map is not whole.
+    unsaid = said | {"mapped": False, "unmapped": ["quiet"]}
+    assert not structured(Reader(unsaid), "m", KNOWN, [ROOMS], "Quiet room", "quiet").mapped
+
+
+def test_what_a_reading_left_out_is_said_to_who_writes_by_it():
+    year = left("in the past year", "counted_period", "stays_a_year")
+    busy = {**COUNTED, "conditions": [of("stays_a_year", "20", ">")]}
+    said = described(KNOWN, whole("Busy room", busy | {"left_out": [year]}))
+    assert "stays_a_year > 20" in said and "in the past year" in said
+    # The reason beside a definition is no words of a condition: said with its meaning alone.
+    assert "guests ask" not in described(KNOWN, whole("Sea view room", SEA | REMARK))

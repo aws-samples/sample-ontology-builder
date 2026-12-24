@@ -224,7 +224,9 @@ def definition_choice(
         # One option per definition: two read as one structure are one.
         distinct: dict[str, DocumentDefinition] = {}
         for d in confirmed:
-            key = json.dumps(d.structure, sort_keys=True) if d.structure else _norm(d.meaning)
+            # What a reading left out as no condition is no part of what it counts.
+            counted = {k: v for k, v in (d.structure or {}).items() if k != "left_out"}
+            key = json.dumps(counted, sort_keys=True) if counted else _norm(d.meaning)
             distinct.setdefault(key, d)
         meanings = list(distinct.values())[:_DOCUMENTS_SHOWN]
         # One option per answer: metrics of one structure are one.

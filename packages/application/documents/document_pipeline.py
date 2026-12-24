@@ -1839,7 +1839,7 @@ class DocumentPipeline:
         tables' source. `rules_ahead`: its calculations wait for its rules (_rules_ahead)."""
         from application.documents.calculation_readings import READING_S, REGISTER_RESERVE_S
         from application.knowledge.document_definitions import Comparer, OutOfTime
-        from core.knowledge.definition_structure import structured
+        from core.knowledge.definition_structure import read_definition
         from core.query.context import ModelBusy
 
         def structure(snapshot: KnowledgeSnapshot, tables: list[str], word: str, meaning: str):
@@ -1847,9 +1847,8 @@ class DocumentPipeline:
             if remaining_s() < REGISTER_RESERVE_S + READING_S:
                 raise OutOfTime(document.id)
             client = self._counted(document)
-            asked = (client, self.model_id, snapshot, tables, word, meaning)
             try:
-                return structured(*asked, cached=False)
+                return read_definition(client, self.model_id, snapshot, tables, word, meaning)
             except ModelBusy as error:
                 # Not answered in the time it had, whatever was asked: asked again later, it
                 # may be. One it cannot read however often it is asked is kept by its words.

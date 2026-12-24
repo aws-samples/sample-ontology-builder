@@ -24,7 +24,8 @@ structure alone:
 """
 
 import json
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -32,6 +33,8 @@ from pydantic.json_schema import SkipJsonSchema
 
 from core.analysis.interpret import Aggregation, Filter, FilterOp
 from core.bedrock import SHORT_ANSWER_TOKENS
+from core.knowledge.identifiers import physical_ids
+from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import MODEL, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from core.literals import exact_literal
 from core.prompts import text
@@ -112,6 +115,35 @@ class ReadThrough(BaseModel):
     )
 
 
+# What a part of a definition is that its structure does not say (LeftOut).
+LeftKind = Literal[
+    "condition",
+    "other_class",
+    "computation",
+    "absent_value",
+    "counted_period",
+    "each_of",
+    "usual",
+    "remark",
+]
+
+
+class LeftOut(BaseModel):
+    """A part of a document's definition its structure does not say, and what it is: a
+    condition no column says keeps the definition from being read whole; the reason the rows
+    matter does not (settled)."""
+
+    words: str = Field(description="the part, copied exactly from the definition")
+    what: LeftKind
+    of: str = Field(
+        default="",
+        description=(
+            "of counted_period, the column whose number it is; of each_of, the column telling "
+            "them apart"
+        ),
+    )
+
+
 class StructuredDefinition(BaseModel):
     mapped: bool = Field(description="true only when every part maps onto the catalog")
     unmapped: list[str] = Field(default=[], description="the parts with no column to say them")
@@ -119,6 +151,11 @@ class StructuredDefinition(BaseModel):
     aggregation: Aggregation | None = None
     column: str | None = Field(default=None, description="null: rows counted")
     conditions: list[DefinedCondition] = []
+    # Whether its rows meet every condition, or one of them is enough: a structure is read
+    # as every one of them, so one of the other kind is not whole (settled).
+    joined: SkipJsonSchema[Literal["all", "any"]] = Field(
+        default="all", exclude_if=lambda v: v == "all"
+    )
     # Conditions of a column against another of the same row (a share of it).
     comparisons: list[ColumnComparison] = []
     related_rows: list[RelatedRows] = []
@@ -139,6 +176,26 @@ class StructuredDefinition(BaseModel):
             "rows is read: for each table whose rows it names, the column it is read from"
         ),
     )
+    # The parts of the definition it does not say, each with what it is: of a whole one, those
+    # that tell none of its rows apart, for who reads it to know (described). Additive.
+    left_out: SkipJsonSchema[list[LeftOut]] = Field(default=[], exclude_if=lambda v: not v)
+
+
+class RecordedDefinition(StructuredDefinition):
+    """A document's definition as the model records it: what the structure says, and each
+    part it does not with what that part is. Whether it is whole is no answer of the
+    model's: asked for one yes or no, it said no of a definition whose every condition it had
+    written, for the reason beside them, and yes or no of one text by turns (2026-12-24:
+    29 of 30 readings right, 16 of them kept)."""
+
+    mapped: SkipJsonSchema[bool] = False
+    unmapped: SkipJsonSchema[list[str]] = []
+    joined: Literal["all", "any"] = Field(
+        default="all", description="any: one of the conditions is enough ('A or B')"
+    )
+    left_out: list[LeftOut] = Field(
+        default=[], description="each part of the definition the other fields do not say"
+    )
 
 
 class Comparison(BaseModel):
@@ -152,12 +209,13 @@ class Comparison(BaseModel):
     measured: tuple[float, float] | None = None
 
 
-def _columns(table: TableKnowledge) -> list[dict[str, Any]]:
+def _columns(table: TableKnowledge, described: bool = False) -> list[dict[str, Any]]:
     return [
         {
             "name": c.name,
             "type": c.type,
             **({"label": c.label} if c.label else {}),
+            **({"description": c.description} if described and c.description else {}),
             **({"role": c.role} if c.role else {}),
             **({"values": c.values[:MOST_VALUES]} if c.values else {}),
         }
@@ -236,25 +294,67 @@ def described(snapshot: KnowledgeSnapshot, definition: StructuredDefinition) -> 
         for r in definition.related_rows
     ]
     figure = f"{definition.aggregation}({definition.column or '*'})"
-    return f"{table}의 행 중 " + (" 그리고 ".join(parts) or "모든 행") + f"; 수치는 {figure}"
+    # What the definition says beside, that a reader could take for one more condition.
+    beside = [f"“{p.words}”" for p in definition.left_out if p.what not in ("remark", "each_of")]
+    return (
+        f"{table}의 행 중 "
+        + (" 그리고 ".join(parts) or "모든 행")
+        + f"; 수치는 {figure}"
+        + (f"; 조건으로 쓰지 않은 말: {', '.join(beside)}" if beside else "")
+    )
 
 
-def catalog_text(snapshot: KnowledgeSnapshot, tables: Sequence[str]) -> str:
+def catalog_text(
+    snapshot: KnowledgeSnapshot, tables: Sequence[str], called: Mapping[str, str] | None = None
+) -> str:
+    """The tables as a definition is read onto them. `called`: what each is shown as, by id
+    (_called), its columns then with what the catalog says they hold (a number of the past
+    year, a total); without it, their ids."""
     by_id = {t.id: t for t in snapshot.tables}
+    name = called or {}
     shown = [
         {
-            "table": i,
+            "table": name.get(i, i),
             **({"label": by_id[i].label} if by_id[i].label else {}),
-            "columns": _columns(by_id[i]),
+            "columns": _columns(by_id[i], called is not None),
         }
         for i in tables
     ]
     joins = [
-        {"child": f"{j.child_table}", "parent": j.parent_table, "pairs": j.pairs}
+        {
+            "child": name.get(j.child_table, j.child_table),
+            "parent": name.get(j.parent_table, j.parent_table),
+            "pairs": j.pairs,
+        }
         for j in snapshot.joins
         if j.child_table in tables and j.parent_table in tables
     ]
     return json.dumps({"tables": shown, "joins": joins}, ensure_ascii=False)
+
+
+def _called(snapshot: KnowledgeSnapshot) -> dict[str, str]:
+    """What a document's reading is shown each table as, by id: its name in the source
+    (database.table), which a document's own formulas write it by; the id of one that shares
+    its name with another."""
+    ids = physical_ids(snapshot)
+    return {
+        t.id: name if ids.get((name := f"{t.database}.{t.name}").lower()) == t.id else t.id
+        for t in snapshot.tables
+    }
+
+
+def _by_id(wrote: Any, ids: Mapping[str, str]) -> Any:
+    """What a reading recorded, each table it names (`ids`: name -> id, _called) by its id."""
+    if isinstance(wrote, list):
+        return [_by_id(each, ids) for each in wrote]
+    if not isinstance(wrote, dict):
+        return wrote
+    return {
+        k: ids.get(v.lower(), v)
+        if k in ("table", "rows") and isinstance(v, str)
+        else _by_id(v, ids)
+        for k, v in wrote.items()
+    }
 
 
 # The units a relation's value is said in, as codes the engine converts between (a model's
@@ -364,7 +464,7 @@ class NamedDefinition(StructuredDefinition):
 def tool_spec(named: bool = False) -> dict[str, Any]:
     """The record of a document's definition; `named`, of a person's sentence defining a
     concept, with its name (concept_definitions): a document's record is as it was."""
-    schema = (NamedDefinition if named else StructuredDefinition).model_json_schema()
+    schema = (NamedDefinition if named else RecordedDefinition).model_json_schema()
     schema.pop("title", None)
     return {
         "toolSpec": {
@@ -380,23 +480,18 @@ def tool_spec(named: bool = False) -> dict[str, Any]:
     }
 
 
-def structured(
+def _recorded(
     client: Any,
     model_id: str,
-    snapshot: KnowledgeSnapshot,
-    tables: Sequence[str],
+    shown: str,
     word: str,
     meaning: str,
     *,
     named: bool = False,
     cached: bool = True,
-) -> StructuredDefinition | None:
-    """The document's definition read onto the catalog of `tables` (one model call), held
-    to it (within); None when the model records none. `cached`: the catalog kept in the
-    prompt cache for the next reading of the same tables (a person drafting a definition
-    again). A document's definitions are each read on their own metrics' tables: on a
-    large install 124 of 125 such writes (51k tokens each, at 1.25x the input price) were
-    never read (2026-11-30), so a document's are not cached."""
+) -> Any | None:
+    """What the model records of one definition on the catalog `shown` (one call); None when
+    it records nothing."""
     response = converse_within(
         client,
         "definitions",
@@ -404,7 +499,7 @@ def structured(
         system=[
             {"text": system(named)},
             BLOCK,
-            {"text": catalog_text(snapshot, tables)},
+            {"text": shown},
             *([{"cachePoint": {"type": "default"}}] if cached else []),
         ],
         messages=[
@@ -423,15 +518,241 @@ def structured(
     )
     blocks = response["output"]["message"]["content"]
     call = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
-    if call is None:
+    return None if call is None else call["input"]
+
+
+def structured(
+    client: Any,
+    model_id: str,
+    snapshot: KnowledgeSnapshot,
+    tables: Sequence[str],
+    word: str,
+    meaning: str,
+) -> NamedDefinition | None:
+    """A person's sentence defining a concept read onto the catalog of `tables` (one model
+    call), held to it (within); None when the model records none. The catalog is kept in the
+    prompt cache for the next reading of the same tables (the person drafting it again)."""
+    wrote = _recorded(client, model_id, catalog_text(snapshot, tables), word, meaning, named=True)
+    if wrote is None:
         return None
-    read = NamedDefinition if named else StructuredDefinition
-    return within(snapshot, tables, read.model_validate(call["input"], context=MODEL))
+    return within(snapshot, tables, NamedDefinition.model_validate(wrote, context=MODEL))
 
 
-def within(
-    snapshot: KnowledgeSnapshot, tables: Sequence[str], found: StructuredDefinition
+# The catalog a project's definitions are all read on, whole, where it is at most this many
+# characters (some 40,000 tokens): written to the prompt cache once, each reading after it
+# costs a twentieth of its input, and less than a slice of a few tables sent fresh from the
+# fourth on. A larger one is sent as each definition's own tables, not cached: on a large
+# install 124 of 125 such slices written to the cache were never read (2026-11-30).
+WHOLE_CATALOG = 120_000
+
+
+def read_definition(
+    client: Any,
+    model_id: str,
+    snapshot: KnowledgeSnapshot,
+    tables: Sequence[str],
+    word: str,
+    meaning: str,
+) -> StructuredDefinition | None:
+    """A document's definition read onto the catalog, a JSON column's fields as columns of
+    their table (knowledge/json_columns.py), and held to it (settled, within); None when the
+    model records none. The whole catalog where it is no larger than WHOLE_CATALOG, the same
+    text for every definition, so that all but the first read it from the prompt cache; else
+    `tables`, those its words come nearest to (none: it is not read. In a small catalog it is
+    read all the same: a document's language may be another than the catalog's).
+
+    One that leaves a part out as one that tells none of its rows apart is read again, by a
+    reader who does not see the first: it stands where both hold its rows to the same
+    conditions (same_rows) and neither calls what is left out one."""
+    view = with_field_columns(snapshot)
+    every, called = [t.id for t in view.tables], _called(view)
+    ids = {name.lower(): i for i, name in called.items()}
+    shown = catalog_text(view, every, called)
+    whole = len(shown) <= WHOLE_CATALOG
+    if not whole:
+        if not tables:
+            return None
+        shown = catalog_text(view, tables, called)
+
+    def once() -> StructuredDefinition | None:
+        wrote = _recorded(client, model_id, shown, word, meaning, cached=whole)
+        if wrote is None:
+            return None
+        read = RecordedDefinition.model_validate(_by_id(wrote, ids), context=MODEL)
+        return within(view, every if whole else tables, settled(view, word, read))
+
+    first = once()
+    if first is None or not first.mapped or not first.left_out or codes_alone(first):
+        return first
+    second = once()
+    if second is not None and second.mapped and same_rows(view, first, second):
+        return first
+    lacking = second.unmapped if second is not None else []
+    return first.model_copy(
+        update={"mapped": False, "unmapped": lacking or [p.words for p in first.left_out]}
+    )
+
+
+def settled(
+    snapshot: KnowledgeSnapshot, word: str, read: RecordedDefinition
 ) -> StructuredDefinition:
+    """What the model recorded of the definition of `word`, as a structure: whole where no
+    part it leaves out tells the rows apart, the parts kept beside it either way with what
+    each is. What the model calls a part is held to what it wrote (_tells_apart)."""
+    read = _amounts_unnamed(snapshot, read)
+    apart = [p.words for p in read.left_out if _tells_apart(snapshot, word, read, p)]
+    several = len(read.conditions) + len(read.comparisons) + len(read.related_rows) > 1
+    if read.joined == "any" and several:
+        apart.append("하나만 맞아도 되는 조건들")
+    says = read.table is not None or bool(read.code_labels) or bool(read.reads)
+    return StructuredDefinition.model_validate(
+        read.model_dump() | {"mapped": says and not apart, "unmapped": apart}
+    )
+
+
+def _amounts_unnamed(snapshot: KnowledgeSnapshot, read: RecordedDefinition) -> RecordedDefinition:
+    """`read` with what it calls an amount no code's name, but said beside it: "often, as 5
+    visits" is said of the amounts about 5 too. A measured number's are names where each its
+    column holds has one (a rating of 1 to 5)."""
+    named: dict[tuple[str, str], set[str]] = {}
+    for c in read.code_labels:
+        named.setdefault((c.table, c.column), set()).add(_one(c.value))
+    amounts = {
+        (t.id, c.name)
+        for t in snapshot.tables
+        for c in t.columns
+        if (t.id, c.name) in named
+        and c.role == "measure"
+        and not (c.values and {_one(v) for v in c.values} <= named[(t.id, c.name)])
+    }
+    if not amounts:
+        return read
+    beside = [c for c in read.code_labels if (c.table, c.column) in amounts]
+    return read.model_copy(
+        update={
+            "code_labels": [c for c in read.code_labels if c not in beside],
+            "left_out": [
+                *read.left_out,
+                *(LeftOut(words=f"{c.value}: {c.label}", what="remark") for c in beside),
+            ],
+        }
+    )
+
+
+def codes_alone(d: StructuredDefinition) -> bool:
+    """Whether it labels a column's codes and counts nothing."""
+    return bool(d.code_labels) and not (d.table and d.aggregation)
+
+
+def _tells_apart(
+    snapshot: KnowledgeSnapshot, word: str, read: RecordedDefinition, part: LeftOut
+) -> bool:
+    """Whether rows that meet all that is written may still not be what the definition
+    means, for the part left out. A condition, another class or a computation: always. The
+    rest only where what is written bears out what the model says the part is."""
+    codes = codes_alone(read)
+    if part.what == "remark":
+        return False
+    if part.what == "absent_value":
+        # Of a list of codes, the others mean what they mean; of a condition, a row of the
+        # value the column does not hold is one the definition asks for.
+        return not codes
+    if part.what == "usual":
+        # What the rows of a value are usually like, where the value is the condition: said
+        # of any others, it is what the definition has for a condition.
+        return not codes and not _names_a_value(f"{word} {read.assigns}", read)
+    if part.what == "counted_period":
+        return not _counts(snapshot, read, part.of)
+    if part.what == "each_of":
+        return not _tells_things_apart(snapshot, part.of)
+    return True
+
+
+def _names_a_value(word: str, read: StructuredDefinition) -> bool:
+    """Whether the word names a value that a condition of the structure is ("Sky: Clear":
+    sky = Clear)."""
+    values = [
+        [c.value] if isinstance(c.value, str) else c.value
+        for c in read.conditions
+        if c.op in ("=", "in")
+    ]
+    # A value inside another Latin word is not said ("No" of "Nominal").
+    return any(
+        re.search(
+            rf"(?<![0-9a-z]){re.escape(of[0].strip().casefold())}(?![0-9a-z])", word.casefold()
+        )
+        for of in values
+        if len(of) == 1 and of[0].strip()
+    )
+
+
+def _counts(snapshot: KnowledgeSnapshot, read: StructuredDefinition, column: str) -> bool:
+    """Whether `column` is a number the structure reads: what a period is of is counted in
+    it already."""
+    from core.knowledge.sql import is_number
+
+    reads = {(c.table, c.column) for c in read.conditions}
+    if read.table and read.column:
+        reads.add((read.table, read.column))
+    types = {(t.id, c.name): c.type for t in snapshot.tables for c in t.columns}
+    said = f".{column.strip()}"
+    return any(said.endswith(f".{c}") and is_number(types.get((t, c), "")) for t, c in reads)
+
+
+def _tells_things_apart(snapshot: KnowledgeSnapshot, column: str) -> bool:
+    """Whether `column` is one a figure is given for each value of: a thing's key, a name, a
+    class, a time; never a measured number."""
+    said = f".{column.strip()}"
+    return any(
+        said.endswith(f".{c.name}") and c.role != "measure"
+        for t in snapshot.tables
+        for c in t.columns
+    )
+
+
+def same_rows(
+    snapshot: KnowledgeSnapshot, a: StructuredDefinition, b: StructuredDefinition
+) -> bool:
+    """Whether two readings of one definition hold its rows to the same conditions: one of
+    another table's column written as a condition or as a row that must be there, and whose
+    rows the class is of where several tables share its key, are each reader's own way of
+    saying it, as the words of a label are. With no condition, whether they compute the same
+    figure."""
+
+    def read(d: StructuredDefinition) -> tuple[Any, ...]:
+        beside = [r for r in d.related_rows if r.conditions and not (r.absent or r.within_days)]
+        each = [*d.conditions, *(c for r in beside for c in r.conditions)]
+        required = [
+            (r.table, r.within_days, r.time_column, r.absent, _keys(r.conditions))
+            for r in d.related_rows
+            if r not in beside
+        ]
+        compared = [(c.table, c.column, c.op, _one(repr(c.factor)), c.other) for c in d.comparisons]
+        return (
+            _keys(each),
+            sorted(map(str, required)),
+            sorted(map(str, compared)),
+            sorted((c.table, c.column, _one(c.value)) for c in d.code_labels),
+            sorted((r.rows, r.table, r.column) for r in d.reads),
+            bool(d.assigns.strip()),
+        )
+
+    def figure(d: StructuredDefinition) -> tuple[str | None, str | None, str | None]:
+        if d.table and d.aggregation and _counts_rows(snapshot, d.table, d.aggregation, d.column):
+            return d.table, "count", None
+        return d.table, d.aggregation, d.column
+
+    ours, theirs = read(a), read(b)
+    return ours == theirs and (any(ours[:5]) or figure(a) == figure(b))
+
+
+def _keys(conditions: Sequence[DefinedCondition]) -> list[str]:
+    return sorted({str(_condition(c.table, c.column, c.op, c.value)) for c in conditions})
+
+
+def within[Read: StructuredDefinition](
+    snapshot: KnowledgeSnapshot, tables: Sequence[str], found: Read
+) -> Read:
     """`found` held to the catalog it was read against: a table or column it does not
     have makes the definition one not mapped (never matched by a guess)."""
     columns = {t.id: {c.name for c in t.columns} for t in snapshot.tables if t.id in tables}
@@ -494,7 +815,14 @@ def structure_key(definition: StructuredDefinition) -> str:
     conditions, comparisons, related rows and code labels unordered; the rest as read."""
     body = definition.model_dump(
         mode="json",
-        exclude={"conditions", "comparisons", "related_rows", "code_labels", "unmapped"},
+        exclude={
+            "conditions",
+            "comparisons",
+            "related_rows",
+            "code_labels",
+            "unmapped",
+            "left_out",
+        },
     )
     body["conditions"] = sorted(map(str, _conditions_of(definition)))
     body["comparisons"] = sorted(

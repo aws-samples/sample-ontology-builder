@@ -97,6 +97,14 @@ MOST_RULES = 40
 # The definitions of one document compared at once (each its own model call).
 COMPARED_AT_ONCE = 4
 _UNDECIDED = {"open", "prepared", "deferred"}
+# What of a definition is no part of what was observed of it (register).
+_NOT_OBSERVED: dict[str, Any] = {
+    "i18n": True,
+    "formula": True,
+    "calculation": True,
+    "partial": True,
+    "structure": {"left_out"},
+}
 
 
 def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[DocumentDefinition]:
@@ -461,6 +469,36 @@ def compared(
                 "reasons": {m.id: "비교 보류: 정의를 구조로 읽지 못함" for m in named},
             }
         )
+    return _against(
+        snapshot,
+        definition.model_copy(update={"terms": terms}),
+        _as_defined(snapshot, definition, structure),
+        named,
+        comparer,
+    )
+
+
+def _as_defined(
+    snapshot: KnowledgeSnapshot, definition: DocumentDefinition, read: StructuredDefinition
+) -> StructuredDefinition:
+    """`read` as far as it is the definition's: not the whole of it where it counts every row
+    of its table for a class the definition says more of, whatever its reading calls the rest."""
+    if read.mapped and definition.kind == "definition" and _every_row(snapshot, read):
+        return read.model_copy(
+            update={"mapped": False, "unmapped": [p.words for p in read.left_out]}
+        )
+    return read
+
+
+def _against(
+    snapshot: KnowledgeSnapshot,
+    definition: DocumentDefinition,
+    structure: StructuredDefinition,
+    named: Sequence[MetricKnowledge],
+    comparer: Comparer | None,
+) -> DocumentDefinition:
+    """A definition of a word that metrics are `named` by, as what it was read to: each
+    compared with it."""
     outcomes = {}
     # Beside the metrics the word names, those of the same table, function and
     # conditions whose names read as the same word (its head): never just another
@@ -480,7 +518,6 @@ def compared(
         outcomes[m.id] = found
     return definition.model_copy(
         update={
-            "terms": terms,
             "metrics": [i for i, c in outcomes.items() if c.outcome == "different"],
             "equivalent": [i for i, c in outcomes.items() if c.outcome == "equivalent"],
             "pending": [i for i, c in outcomes.items() if c.outcome == "pending"],
@@ -498,9 +535,11 @@ def _of_no_metric(
 ) -> DocumentDefinition:
     """A definition of a word no metric names (a classification: "a line is a quality
     issue when …"): read onto the tables the linker ranks for it; read whole, a question
-    saying the word may use it (usable), as the document's, not approved."""
+    saying the word may use it (usable), as the document's, not approved. Read in part,
+    what was read of it is kept beside its words (partial), with what it leaves out."""
+    definition = definition.model_copy(update={"terms": terms})
     if comparer is None or terms or definition.kind not in {"definition", "metric"}:
-        return definition.model_copy(update={"terms": terms})
+        return definition
     tables = list(
         dict.fromkeys(
             [
@@ -509,21 +548,35 @@ def _of_no_metric(
             ]
         )
     )[:MOST_TABLES]
-    if not tables:
-        return definition.model_copy(update={"terms": terms})
     try:
         structure = comparer.structure(snapshot, tables, definition.word, definition.meaning)
     except OutOfTime:
         raise
     except Exception:
         log.exception("document.definition_unread", extra={"word": definition.word})
-        structure = None
-    if (
-        structure is None
-        or not structure.mapped
-        or (structure.table is None and not structure.code_labels)
-    ):
-        return definition.model_copy(update={"terms": terms})
+        return definition
+    if structure is None:
+        return definition
+    return _read_as(snapshot, definition, _as_defined(snapshot, definition, structure))
+
+
+def _read_as(
+    snapshot: KnowledgeSnapshot, definition: DocumentDefinition, structure: StructuredDefinition
+) -> DocumentDefinition:
+    """A definition of a word no metric names, as what it was read to: used by a question
+    saying the word where that is the whole of it, else its words, with what was read of it
+    beside them (partial)."""
+    if not structure.mapped or (structure.table is None and not structure.code_labels):
+        return definition.model_copy(
+            update={
+                "usable": False,
+                "structure": None,
+                "partial": _in_part(structure),
+                "metrics": [],
+                "equivalent": [],
+                "reasons": {},
+            }
+        )
     outcomes = {m.id: compare(structure, m, snapshot) for m in _same_figure(snapshot, structure)}
     # The same figure under another name (결제 총액 read as 총 결제 금액 is) is said so.
     # One a condition apart is another figure by default (미반납 건수 of 대여 건수, 주요 장르
@@ -536,14 +589,43 @@ def _of_no_metric(
     shown = {*equivalent, *different}
     return definition.model_copy(
         update={
-            "terms": terms,
             "usable": True,
             "structure": structure.model_dump(mode="json"),
+            "partial": None,
             "metrics": different,
             "equivalent": equivalent,
             "reasons": {i: c.reason for i, c in outcomes.items() if i in shown},
         }
     )
+
+
+def _every_row(snapshot: KnowledgeSnapshot, structure: StructuredDefinition) -> bool:
+    """Whether the structure counts every row of its table though the definition says more
+    than that: a class of rows with no condition of it written, whatever its reading calls
+    the rest. One that says which column holds the word counts nothing."""
+    from core.knowledge.definition_structure import _counts_rows
+
+    narrowed = (
+        structure.conditions
+        or structure.comparisons
+        or structure.related_rows
+        or structure.code_labels
+        or structure.reads
+    )
+    if not structure.table or not structure.left_out or narrowed:
+        return False
+    figure = structure.aggregation
+    if figure is None:
+        return structure.column is None
+    return _counts_rows(snapshot, structure.table, figure, structure.column)
+
+
+def _in_part(structure: StructuredDefinition) -> dict[str, Any] | None:
+    """A structure not read whole, as it is kept beside the definition's words (partial):
+    none where it says nothing and nothing of what it leaves out."""
+    read = structure.model_dump(mode="json")
+    said = ("table", "code_labels", "conditions", "comparisons", "related_rows", "reads")
+    return read if any(read.get(k) for k in (*said, "unmapped", "left_out")) else None
 
 
 def _same_figure(
@@ -1027,6 +1109,10 @@ def register(
         found = [by_members(current, d, found) for d in found]
         # One saying it is the rest of another (기타 장르), read as that one turned.
         found = [by_complement(current, d, found) for d in found]
+        # What was read of one in part stands beside its words alone.
+        found = [
+            d.model_copy(update={"partial": None}) if d.structure or d.members else d for d in found
+        ]
         # One read by none of them, naming the catalog's columns: the document's words.
         found = [formulas(current, d) for d in found]
         # The instances it names (by no definition of their own): their values labelled.
@@ -1072,12 +1158,9 @@ def register(
             # Its words in other languages are no part of what was observed: kept apart
             # (candidate_texts), so preparing them makes no candidate and moves no case.
             # Nor its formula as written: kept with what it is held as (_keep_pending), so an
-            # analysis before it observed the same definition.
-            original={
-                "statement": definition.model_dump(
-                    mode="json", exclude={"i18n", "formula", "calculation"}
-                )
-            },
+            # analysis before it observed the same definition. Nor what a reading of it leaves
+            # out, in the reader's own words: read again, it is the same definition.
+            original={"statement": definition.model_dump(mode="json", exclude=_NOT_OBSERVED)},
             original_family=source_family(document.sha256),
         )
         ids.append(candidate.id)
@@ -1366,7 +1449,8 @@ def adopted_term(
             and term.source == f"document:{held.document_id}"
             and not term.refers
         ):
-            return term.model_copy(update={"document_definition": held.model_dump(mode="json")})
+            kept = held.model_dump(mode="json", exclude={"partial"})
+            return term.model_copy(update={"document_definition": kept})
         return term
     read = document_term(snapshot, held, added_by=term.added_by, at=term.added_at, said="채택")
     kept = held.model_dump(

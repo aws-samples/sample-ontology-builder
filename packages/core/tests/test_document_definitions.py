@@ -525,25 +525,6 @@ def test_a_question_back_about_a_term_offers_the_document_definition_it_is_about
     assert [o.label for o in both.clarification.options] == [offered.label, "기준"]
 
 
-def test_a_documents_definition_is_read_without_a_cache_write_a_persons_with_one():
-    from core.knowledge.definition_structure import structured
-
-    sent = []
-
-    class Client:
-        def converse(self, **request):
-            sent.append(request)
-            return {"output": {"message": {"content": [{"text": "none"}]}}}
-
-    known = snapshot([VENDOR, HEADER], [])
-    structured(
-        Client(), "m", known, ["shop.vendor"], "활성 공급업체", "활성인 공급업체", cached=False
-    )
-    structured(Client(), "m", known, ["shop.vendor"], "활성 공급업체", "활성인 공급업체")
-    points = [sum("cachePoint" in block for block in r["system"]) for r in sent]
-    assert points == [0, 1]
-
-
 def test_a_count_of_the_rows_and_a_distinct_count_of_the_one_column_key_are_one_definition():
     """2026-12-01: "대여 건수는 대여 기록의 수" was held different from count_distinct(rental_id),
     rental_id the rental table's key, and every question saying 대여 건수 was asked back."""

@@ -381,7 +381,7 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first, missi
 
     from types import SimpleNamespace
 
-    monkeypatch.setattr("core.knowledge.definition_structure.structured", lambda *a, **kw: None)
+    monkeypatch.setattr("core.knowledge.definition_structure.read_definition", lambda *a: None)
     artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
     registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
     source = snapshot(

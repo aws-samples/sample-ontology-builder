@@ -195,6 +195,13 @@ class DocumentDefinition(BaseModel):
     reasons: dict[str, str] = {}
     # The definition as a structure of the catalog (definition_structure), when read.
     structure: dict[str, Any] | None = None
+    # What a reading made of it that is not the whole of it (a condition of it no column
+    # says, one of several that is enough): the structure as read, with what it leaves out
+    # and what each is (definition_structure.LeftOut). No figure is counted by it, and no
+    # question is read with it: why the definition is its words alone, for its owner and
+    # for the reading of its calculation. No part of what was observed. Additive: absent,
+    # not read or read whole.
+    partial: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: not v)
     # Read by no structure, of no metric or term of the data, naming the catalog's columns
     # (a formula: "CCS = (1 - FalsePosProb) x DecodeConf"): (table, column) of each it
     # names. A question saying its word is given the document's words (formulas). Additive:
@@ -765,7 +772,9 @@ def for_questions(
     one never decided."""
     decided = {(d.document_id, _norm(d.word)): d._decided for d in held if d._decided}
     read = newest_readings([d for d in held if d._decided is None])
-    found = [*still_held(snapshot, read), *adopted(snapshot)]
+    # What a reading left out is its owner's to see: it names columns a reader may not have.
+    kept = [d.model_copy(update={"partial": None}) for d in still_held(snapshot, read)]
+    found = [*kept, *adopted(snapshot)]
     if snapshot is None or not decided:
         return found
     from core.query.calculation_review import weighed
