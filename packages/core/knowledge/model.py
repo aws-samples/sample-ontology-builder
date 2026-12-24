@@ -139,6 +139,9 @@ class ColumnKnowledge(Persisted):
     # Measured JSON fields whose descriptions come from this question's pinned source
     # revision, catalog or published edit. Never persisted or shared between questions.
     _field_descriptions: dict[str, tuple[str, str]] = PrivateAttr(default_factory=dict)
+    # What each value of a JSON field means, as the documents say it, by field name
+    # (document_definitions.with_document_labels). Never persisted or shared either.
+    _field_labels: dict[str, dict[str, ValueLabel]] = PrivateAttr(default_factory=dict)
     name: str
     type: str
     label: str = ""

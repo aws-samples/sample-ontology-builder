@@ -46,7 +46,7 @@ validates it and, the knowledge's, keeps it as it was (knowledge.model.Persisted
 
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
@@ -430,16 +430,21 @@ def field_sql(column_name: str, field: JsonField, alias: str | None = None) -> s
 
 
 def fields_shown(
-    column_name: str, fields: Sequence[JsonField], alias: str = "t"
+    column_name: str,
+    fields: Sequence[JsonField],
+    alias: str = "t",
+    told: Mapping[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """The fields of a JSON column as a catalog shows them to a model writing SQL: each
     one's name (path_name: a position from 0), kind (a number written as text is a number:
-    its SQL reads one), a few values and the SQL reading it (over `alias`)."""
+    its SQL reads one), a few values, what is told of it (`told`, by name: what its values
+    mean) and the SQL reading it (over `alias`)."""
     return [
         {
             "field": f.name,
             "type": "number" if f.reads_number else f.kind,
             **({"values": f.values[:8]} if f.values else {}),
+            **(told or {}).get(f.name, {}),
             "sql": field_sql(column_name, f, alias),
         }
         for f in fields

@@ -17,7 +17,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr
 
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
+from core.knowledge.model import (
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+    TermKnowledge,
+    TextForm,
+    ValueLabel,
+)
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm, label_language
 from core.knowledge.wording import as_read
@@ -789,18 +796,24 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
     route (its rows, its column and every join of its relation), and the metrics it lists.
     One reading anything else is not theirs to read with: its conditions would count by a
     column they cannot read, its labels name values of one (2026-12-02, A4)."""
+    from core.knowledge.json_columns import field_names
+
+    tables = {t.id: t for t in snapshot.tables}
     columns = {t.id: {c.name for c in t.columns} for t in snapshot.tables}
     joins = {j.id for j in snapshot.joins}
     metrics = {m.id for m in snapshot.metrics}
 
     def seen(table: Any, *names: Any) -> bool:
-        return table in columns and all(n in columns[table] for n in names if n)
+        """Its columns, a field of a JSON column among them: one of a column they may not
+        read is no field of the view."""
+        if table not in columns:
+            return False
+        others = {n for n in names if n} - columns[table]
+        return not others or others <= field_names(tables[table])
 
     if definition.calculation and (pair := definition.calculation.pair):
         # The original subject average does not itself reference the link table.
         # The document also names these keys, even for a request without grouping.
-        from core.knowledge.json_columns import field_names
-
         raw = definition.calculation.held or {}
         measures = raw.get("measures")
         if (
@@ -969,6 +982,47 @@ def _with_aliases(label: str, aliases: list[str]) -> str:
     return f"{label} ({', '.join(aliases)})" if aliases else label
 
 
+def _shown(names: _CodeNames) -> str:
+    return " / ".join(name for _, name in names)
+
+
+def _documents(found: dict[str, _CodeNames]) -> str:
+    """The documents that name a column's codes, as they are said."""
+    return ", ".join(dict.fromkeys(by for names in found.values() for by, _ in names))
+
+
+def _labels(
+    found: dict[str, _CodeNames],
+    called: dict[tuple[str, str, str], list[str]],
+    place: tuple[str, str],
+) -> dict[str, ValueLabel]:
+    """The labels of a column the catalog has none of, by the documents' names of its codes."""
+    labels = {}
+    for value, names in found.items():
+        each = _shown(names)
+        if len(names) > 1:
+            each = " / ".join(f"{name} ({by})" for by, name in names)
+        meaning = _with_aliases(each, called[(*place, value)])
+        labels[value] = ValueLabel(meaning=meaning, display=_shown(names))
+    return labels
+
+
+def _fields_of(
+    table: TableKnowledge, places: Iterable[tuple[str, str]]
+) -> dict[str, dict[str, str]]:
+    """The fields of `table`'s JSON columns among `places`, by the column holding them: each
+    field's name, and the name it goes by as a column (json_columns.field_name)."""
+    from core.knowledge.json_columns import field_columns
+
+    fields = field_columns(table) if any(c.json_fields for c in table.columns) else {}
+    found: dict[str, dict[str, str]] = defaultdict(dict)
+    for table_id, name in places:
+        if table_id == table.id and name in fields:
+            source, field = fields[name]
+            found[source.name][field.name] = name
+    return found
+
+
 def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> KnowledgeSnapshot:
     """The snapshot with the code labels the documents' definitions give (a structure's
     code_labels), what an answer shows beside each code, said as the document's
@@ -979,10 +1033,12 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
     document names is shown by the document's name with the catalog's beside it
     ("완료 (Complete)"; _labels_beside_catalog). A code two documents name apart is shown by
     both names, each said with its document to who writes the answer, and labels several
-    documents gave are said as all of theirs: neither is chosen here (2026-12-24)."""
+    documents gave are said as all of theirs: neither is chosen here (2026-12-24). Those of a
+    JSON column's field are kept on the column for the field (_field_labels): its own column
+    where the knowledge is read by its fields (json_columns.field_column), and its entry in
+    the column's `json_fields` where SQL is written over them."""
     from core.knowledge.definition_structure import StructuredDefinition
     from core.knowledge.forms import question_language
-    from core.knowledge.model import ValueLabel
 
     # (A runner's knowledge may be none: a question it cannot answer.)
     held: list[DocumentDefinition] = getattr(snapshot, "_document_definitions", None) or []
@@ -1003,28 +1059,34 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
     if not given:
         return snapshot
     _labels_of_the_concept(snapshot, given, called)
+    apart = {
+        place: {v: _told_apart(names) for v, names in found.items()}
+        for place, found in given.items()
+    }
     asked = question_language(question, snapshot.base_language) if question.strip() else None
     tables, said, beside = [], {}, set()
     for t in snapshot.tables:
         columns, changed = [], False
+        fields = _fields_of(t, apart)
         for col in t.columns:
-            found = given.get((t.id, col.name))
+            if of_fields := fields.get(col.name):
+                col = col.model_copy()
+                col._field_labels = dict(col._field_labels)
+                for field, name in of_fields.items():
+                    place = (t.id, name)
+                    col._field_labels[field] = _labels(apart[place], called, place)
+                    said[f"{t.id}.{name}"] = _documents(apart[place])
+                changed = True
+            place = (t.id, col.name)
             key = f"{t.id}.{col.name}"
-            if found is None:
+            if place not in apart:
                 columns.append(col)
                 continue
-            apart = {v: _told_apart(names) for v, names in found.items()}
-            named = {v: " / ".join(n for _, n in names) for v, names in apart.items()}
-            document = ", ".join(dict.fromkeys(d for names in apart.values() for d, _ in names))
+            named = {v: _shown(names) for v, names in apart[place].items()}
+            document = _documents(apart[place])
             own = col.value_labels
             if not own:
-                labels = {}
-                for v, names in apart.items():
-                    each = named[v]
-                    if len(names) > 1:
-                        each = " / ".join(f"{name} ({by})" for by, name in names)
-                    meaning = _with_aliases(each, called[(t.id, col.name, v)])
-                    labels[v] = ValueLabel(meaning=meaning, display=named[v])
+                labels = _labels(apart[place], called, place)
                 col = col.model_copy(update={"value_labels": labels})
                 said[key], changed = document, True
             elif (

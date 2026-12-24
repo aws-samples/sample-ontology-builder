@@ -34,9 +34,14 @@ from core.bedrock import (
 from core.knowledge.days import earliest_day, newest_day
 from core.knowledge.definitions import catalog_marks
 from core.knowledge.identifiers import physical_ids
-from core.knowledge.json_columns import field_names
+from core.knowledge.json_columns import field_name, field_names
 from core.knowledge.labels import table_labels
-from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    TableKnowledge,
+    TermKnowledge,
+)
 from core.knowledge.row_identity import row_identity_of
 from core.knowledge.semantics import (
     catalog_counts,
@@ -127,7 +132,7 @@ from core.query.previous_answer import (
 )
 from core.query.previous_answer import payload as previous_payload
 from core.query.previous_answer import sent_notes as previous_notes
-from core.query.prompt_knowledge import description_shown
+from core.query.prompt_knowledge import description_shown, labels_from
 from core.query.proposals import (
     ASK_UNASKED,
     UNASKED_SAID,
@@ -308,6 +313,21 @@ def _partition(table: TableKnowledge) -> dict[str, Any] | None:
     return {"key": key, **held}
 
 
+def _fields_told(
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, column: ColumnKnowledge
+) -> dict[str, dict[str, Any]]:
+    """What the documents say the values of a JSON column's fields mean, by field, as a
+    column's value_labels are shown, with whose they are."""
+    return {
+        field.name: {
+            "value_labels": labels_shown(dict(labels)),
+            **labels_from(snapshot, table.id, field_name(column, field)),
+        }
+        for field in column.json_fields
+        if (labels := column._field_labels.get(field.name))
+    }
+
+
 def catalog(
     snapshot: KnowledgeSnapshot,
     *,
@@ -386,7 +406,11 @@ def catalog(
                         ),
                         **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
                         **(
-                            {"json_fields": fields_shown(c.name, c.json_fields)}
+                            {
+                                "json_fields": fields_shown(
+                                    c.name, c.json_fields, told=_fields_told(snapshot, table, c)
+                                )
+                            }
                             if c.json_fields
                             else {}
                         ),

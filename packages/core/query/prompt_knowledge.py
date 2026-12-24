@@ -3,7 +3,7 @@
 from collections import defaultdict, deque
 from collections.abc import Iterable
 
-from core.knowledge.json_columns import FieldColumn
+from core.knowledge.json_columns import FieldColumn, field_columns
 from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
@@ -30,11 +30,7 @@ def description_shown(
     description was written before the document was read, and may say no one knows them.
     The reader sees only their columns (firewall.visible)."""
     coded = column.role == "code" or bool(column.value_labels) or bool(column.code_domain)
-    told = snapshot._document_labels.get(f"{table.id}.{column.name}")
-    if told and snapshot._scoped:
-        # A person kept from part of the data may not open the document: that one says so.
-        told = "a document"
-    by = {"value_labels_from": told} if told and column.value_labels else {}
+    by = labels_from(snapshot, table.id, column.name) if column.value_labels else {}
     if column.description and (
         table.source_id in snapshot.source_context or coded or isinstance(column, FieldColumn)
     ):
@@ -46,6 +42,16 @@ def description_shown(
             }
         return {"description": column.description[:SHOWN_DESCRIPTION], **by}
     return by
+
+
+def labels_from(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, str]:
+    """The document a column's value labels are of, as an answer prompt says it; nothing
+    where no document gave them."""
+    told = snapshot._document_labels.get(f"{table_id}.{column}")
+    if told and snapshot._scoped:
+        # A person kept from part of the data may not open the document: that one says so.
+        told = "a document"
+    return {"value_labels_from": told} if told else {}
 
 
 def read_for_question(term: TermKnowledge) -> bool:
@@ -141,6 +147,19 @@ def joined_columns(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
         for unique in table.unique_sets:
             found[table.id].update(unique)
     return found
+
+
+def _read_from(table: TableKnowledge, wanted: set[str], snapshot: KnowledgeSnapshot) -> set[str]:
+    """The JSON columns of `table` that a field `wanted`, or one whose codes a document
+    explains, is read from, where the field is no column of the table itself."""
+    if not any(c.json_fields for c in table.columns):
+        return set()
+    own = {c.name for c in table.columns}
+    return {
+        source.name
+        for name, (source, _) in field_columns(table).items()
+        if name not in own and (name in wanted or f"{table.id}.{name}" in snapshot._document_labels)
+    }
 
 
 def detail(
@@ -290,6 +309,7 @@ def detail(
         important.update(
             c.name for c in table.columns if f"{table.id}.{c.name}" in snapshot._document_labels
         )
+        important |= _read_from(table, important, snapshot)
         ranked_columns = Bm25(
             {
                 c.name: tokens(" ".join([c.name, c.label, *c.synonyms, c.description[:300]]))

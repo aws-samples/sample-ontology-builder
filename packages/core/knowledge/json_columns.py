@@ -52,7 +52,8 @@ def field_column(source: ColumnKnowledge, field: JsonField) -> ColumnKnowledge:
     text) a measure, a text or a boolean ('true' or 'false') a dimension; its values
     listed when its profile measured them all (JsonField.values_complete), as a column's
     are. A field not profiled lists a text's or a boolean's when the objects read whole
-    showed fewer than json_text keeps of one."""
+    showed fewer than json_text keeps of one. What its values mean, where a document says
+    it, are its labels, as a column's are."""
     type_, role = _NUMBER if field.reads_number else _KINDS[field.kind]
     listed = (
         field.values_complete
@@ -72,6 +73,7 @@ def field_column(source: ColumnKnowledge, field: JsonField) -> ColumnKnowledge:
         + (f" ({origin})" if origin else ""),
         role=role,
         values=list(field.values) if listed else [],
+        value_labels=dict(source._field_labels.get(field.name, {})),
     )
     if origin.startswith("document:"):
         column._document_citation = origin
