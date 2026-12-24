@@ -177,6 +177,39 @@ def of_kinds(values, labels=None, name="kind"):
 
 
 @pytest.mark.parametrize(
+    ("words", "column_named", "values", "labels", "stands"),
+    [
+        ("for rooms facing the Sea", "view", None, None, False),
+        ("for rooms facing the Sea or the City", f"{ROOMS}.view", None, None, False),
+        ("for each Low, Mid and High floor", "floor", None, None, True),
+        ("for each view a room has", "view", None, None, True),
+        # Called as the catalog calls it.
+        ("for each room let to a guest", "kind", ["L", "S"], {"L": "let", "S": "sold"}, False),
+        ("for each room, let or sold", "kind", ["L", "S"], {"L": "let", "S": "sold"}, True),
+        # A value of one letter, or of digits, is said by many a word.
+        ("for a room of each of the 2 halls", "kind", ["A", "B"], None, True),
+        ("for each of the 20 rooms", "kind", ["10", "20"], None, True),
+        ("회원 예약만 두고 센다", "kind", ["회원", "비회원"], None, False),
+        ("비회원 예약만 두고 센다", "kind", ["회원", "비회원"], None, False),
+        ("회원과 비회원 각각에 대해", "kind", ["회원", "비회원"], None, True),
+        ("会員の予約だけについて", "kind", ["会員", "非会員"], None, False),
+        ("会員と非会員それぞれについて", "kind", ["会員", "非会員"], None, True),
+    ],
+)
+def test_what_is_told_for_some_of_a_columns_values_asks_for_those_rows(
+    words, column_named, values, labels, stands
+):
+    """ "For rooms facing the Sea" was taken as a figure told for each view, and the Sea was
+    left out of the figure without a word (2026-12-24)."""
+    known = of_kinds(values, labels) if values else KNOWN
+    mean = {"table": ROOMS, "aggregation": "avg", "column": "score"}
+    wrote = mean | {"left_out": [left(words, "each_of", column_named)]}
+    read = settled(known, "Room score", RecordedDefinition.model_validate(wrote))
+    assert read.mapped is stands
+    assert read.unmapped == ([] if stands else [words])
+
+
+@pytest.mark.parametrize(
     ("word", "value", "stands"),
     [
         ("회원", "회원", True),

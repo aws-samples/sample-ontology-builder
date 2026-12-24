@@ -779,7 +779,7 @@ def _tells_apart(
     if part.what == "counted_period":
         return not _counts(snapshot, read, part.of)
     if part.what == "each_of":
-        return not _tells_things_apart(snapshot, part.of)
+        return not _tells_things_apart(snapshot, part.of) or _asks_for_some(snapshot, part)
     return True
 
 
@@ -870,12 +870,27 @@ def _counts(snapshot: KnowledgeSnapshot, read: StructuredDefinition, column: str
 def _tells_things_apart(snapshot: KnowledgeSnapshot, column: str) -> bool:
     """Whether `column` is one a figure is given for each value of: a thing's key, a name, a
     class, a time; never a measured number."""
+    return any(c.role != "measure" for c in _columns_said(snapshot, column))
+
+
+def _columns_said(snapshot: KnowledgeSnapshot, column: str) -> list[ColumnKnowledge]:
+    """The columns a part left out names as its own, with their table or without."""
     said = f".{column.strip()}"
-    return any(
-        said.endswith(f".{c.name}") and c.role != "measure"
-        for t in snapshot.tables
-        for c in t.columns
-    )
+    named = [(t, c) for t in snapshot.tables for c in t.columns if said.endswith(f".{c.name}")]
+    return [c for t, c in named if said.endswith(f".{t.id}.{c.name}")] or [c for _, c in named]
+
+
+def _asks_for_some(snapshot: KnowledgeSnapshot, part: LeftOut) -> bool:
+    """Whether a part told for each value of a column names some of those it holds and not
+    every one ("for rooms facing the Sea"): it asks for those rows, which is a condition. A
+    value of one letter, or of digits alone, may be any word of it and tells nothing."""
+    for column in _columns_said(snapshot, part.of):
+        called = _values_called(column)
+        names = {n for of in called.values() for n in of if len(n) > 1 and not n.isdigit()}
+        said = said_among(part.words, names)
+        if 0 < sum(not said.isdisjoint(of) for of in called.values()) < len(called):
+            return True
+    return False
 
 
 def same_rows(
