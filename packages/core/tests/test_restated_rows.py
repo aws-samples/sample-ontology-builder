@@ -41,6 +41,7 @@ from core.query.defined_concepts import with_definitions
 from core.query.document_held import document_id
 from core.query.engines import Authored, SpecRequest
 from core.query.held import HeldDefinition
+from core.query.path import Path, PathAnswer
 from core.query.plan import PlanRefusal, answer_rows
 from core.query.plan.errors import Unsupported
 from core.query.previous_answer import PreviousAnswer, following
@@ -1156,7 +1157,7 @@ class NoModel:
         raise AssertionError("a scripted answer asks no model")
 
 
-def answered(view, question, *specs, before=None, data=ROWS):
+def answered(view, question, *specs, before=None, data=ROWS, later=()):
     engine = Writes(list(specs), SpecEdit(edits_previous=True) if before else None)
     shown = PreviousAnswer(question="?", engine="queryspec", sql="SELECT 1", spec=before)
     with following(shown if before else None):
@@ -1168,7 +1169,7 @@ def answered(view, question, *specs, before=None, data=ROWS):
             engine=engine,
             run_sql=on_duck(view, data),
             today=TODAY,
-            later=(),
+            later=later,
             check=False,
         )
     return found, len(engine.asked)
@@ -1180,11 +1181,12 @@ def codes(found):
 
 def test_a_term_said_again_is_answered_on_the_first_reading():
     view = world(RATE)
-    for beside in (
-        {"used_terms": ["재작업"]},
-        {"filters": [REWORK]},
+    for question, beside in (
+        (ALONE, {"used_terms": ["재작업"]}),
+        (OF_THEM, {"used_terms": ["재작업"]}),
+        (ALONE, {"filters": [REWORK]}),
     ):
-        found, readings = answered(view, ALONE, spec(ref(RATE, "재작업률", **beside)))
+        found, readings = answered(view, question, spec(ref(RATE, "재작업률", **beside)))
         assert (found.status, found.rows, readings) == ("answered", [["0.25", "2", "8"]], 1)
         # Said once: neither as a condition its rows were held to, nor as one left out.
         assert codes(found) == ["held.restated"]
@@ -1288,6 +1290,16 @@ def test_what_the_rows_were_narrowed_to_is_said(said, words):
     assert (found.status, readings) == ("answered", 1)
     [told] = [n for n in found.notes if n.code == "held.narrowed"]
     assert told.params == {"measure": "재작업률", "conditions": words}
+
+
+def test_what_another_path_counted_is_not_said_to_be_the_definitions_rows():
+    """No figure says its own unknown: another path writes its query, beside the spec."""
+    own = PathAnswer(status="answered", sql="SELECT 7 AS x", columns=["x"], rows=[["7"]])
+    direct = Path("direct", lambda *_: own)
+    asked = spec(ref(RATE, "재작업률", filters=[L1], when_missing="unknown"))
+    found, _ = answered(world(RATE, terms=[]), "L1의 재작업률은?", asked, later=[direct])
+    assert (found.engine, found.rows) == ("direct", [["7"]])
+    assert found.spec.measures[0].narrowed and codes(found) == []
 
 
 @pytest.mark.parametrize("whole", [False, True])

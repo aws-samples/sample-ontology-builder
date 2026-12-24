@@ -80,12 +80,13 @@ TOH = HeldDefinition(
     words="TOH = max(hours)",
     whole=True,
 )
+EER_RATIO = {"op": "ratio", "of": 0, "other": 1}
 EER = HeldDefinition(
     id="doc:bbbbbbbb",
     term="Energy Efficiency Ratio (EER)",
     kind="measures",
     table="plant.power",
-    measures=[ENERGY, MOST_HOURS, {"derive": {"op": "ratio", "of": 0, "other": 1}, "label": "EER"}],
+    measures=[ENERGY, MOST_HOURS, {"derive": EER_RATIO, "label": "EER"}],
     words="EER = sum(kwh) / TOH",
     whole=True,
 )
@@ -673,10 +674,19 @@ def test_what_the_definition_says_already_may_be_written_again():
     ):
         found = placed(of_all(told(TOH, "x", **again)), HELD)
         assert found.spec == plain and not found.altered
-    # A table one of its figures counts; its number's own fields where it is made of others.
-    for counted in ("plant.power", "plant.runs"):
-        assert not placed(of_all(told(EER, "x", table=counted)), HELD).altered
+    # A table one of its figures counts; its number's own field, none of theirs.
+    for again in ({"table": "plant.power"}, {"table": "plant.runs"}, {"derive": EER_RATIO}):
+        found = placed(of_all(told(EER, "x", **again)), HELD)
+        assert found.spec == placed(of_all(told(EER, "x")), HELD).spec and not found.altered
     assert placed(of_all(told(EER, "x", aggregation="sum")), HELD).altered
+    # A field every figure it counts has, though its number is made of them.
+    runs = {"aggregation": "count", "table": "plant.runs", "label": "runs"}
+    share = EER.model_copy(
+        update={"measures": [Measure.model_validate(m) for m in (runs, runs)] + EER.measures[2:]}
+    )
+    for name, altered in (("count", ()), ("sum", ("aggregation",))):
+        found = placed(of_all(told(share, "x", aggregation=name)), {share.id: share})
+        assert tuple(f for a in found.altered for f in a.fields) == altered
 
 
 def test_ids_and_fields_are_told_together_and_each_once():
