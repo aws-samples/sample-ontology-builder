@@ -610,6 +610,9 @@ def settled(
     part it leaves out tells the rows apart, the parts kept beside it either way with what
     each is. What the model calls a part is held to what it wrote (_tells_apart)."""
     read = _amounts_unnamed(snapshot, read)
+    if word.strip():
+        # The class a rule of no word puts its rows in. A definition's is the word itself.
+        read = read.model_copy(update={"assigns": ""})
     apart = [p.words for p in read.left_out if _tells_apart(snapshot, word, read, p)]
     several = len(read.conditions) + len(read.comparisons) + len(read.related_rows) > 1
     if read.joined == "any" and several:
@@ -756,8 +759,9 @@ def same_rows(
     """Whether two readings of one definition hold its rows to the same conditions: one of
     another table's column written as a condition or as a row that must be there, and whose
     rows the class is of where several tables share its key, are each reader's own way of
-    saying it, as the words of a label are. With no condition, whether they compute the same
-    figure."""
+    saying it, as the words of a label are. So is a word that is one value of a column,
+    written as its rows or as the value's name. With no condition, whether they compute the
+    same figure."""
 
     def read(d: StructuredDefinition) -> tuple[Any, ...]:
         beside = [r for r in d.related_rows if r.conditions and not (r.absent or r.within_days)]
@@ -768,11 +772,24 @@ def same_rows(
             if r not in beside
         ]
         compared = [(c.table, c.column, c.op, _one(repr(c.factor)), c.other) for c in d.comparisons]
+        named = {(c.table, c.column, _one(c.value)) for c in d.code_labels}
+        if len(named) == 1 and not (each or required or compared):
+            [label] = d.code_labels[:1]
+            each = [
+                DefinedCondition(table=label.table, column=label.column, op="=", value=label.value)
+            ]
+        # The name of a value one of its conditions holds says no other row.
+        held = {
+            (c.table, c.column, _one(v))
+            for c in each
+            if c.op in ("=", "in")
+            for v in ([c.value] if isinstance(c.value, str) else c.value)
+        }
         return (
             _keys(each),
             sorted(map(str, required)),
             sorted(map(str, compared)),
-            sorted((c.table, c.column, _one(c.value)) for c in d.code_labels),
+            sorted(named - held),
             sorted((r.rows, r.table, r.column) for r in d.reads),
             bool(d.assigns.strip()),
         )

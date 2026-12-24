@@ -754,9 +754,15 @@ def _of_codes(
 ) -> DocumentDefinition:
     """A rule that assigns no class but says what a column's codes mean ("rooms of view 7 face
     the sea"): those codes' names, as a list of codes' are, under the rule's own `name` or the
-    codes'. One that only names the codes themselves (to weigh each) says no meaning."""
+    codes'. One that only names the codes themselves (to weigh each) says no meaning, nor
+    does what a reading calls a condition ("suites must be cleaned twice a day")."""
     columns = {(t.id, c.name): c for t in with_field_columns(snapshot).tables for c in t.columns}
-    said = [c for c in structure.code_labels if word(c.label) != word(c.value)]
+    said = [
+        c
+        for c in structure.code_labels
+        if word(c.label) != word(c.value)
+        and not any(word(part) and word(part) in word(c.label) for part in structure.unmapped)
+    ]
     codes: dict[tuple[str, str], list[str]] = {}
     for c in said:
         codes.setdefault((c.table, c.column), []).append(c.value)

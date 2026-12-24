@@ -348,6 +348,11 @@ def test_a_rule_saying_what_codes_mean_names_them():
     weights = "View 7 counts 2 points, view 8 one."
     weighed = labels("extras.view", **{"7": "7", "8": "8"})
     assert registered({weights: weighed}, said("rule", "", weights))[0] == {}
+    # What the rooms of a view must be is no meaning of the view, where a reader says so.
+    must = "Rooms of view 7 must be cleaned twice a day."
+    asked_of = labels("extras.view", **{"7": "must be cleaned twice a day"})
+    doubted = asked_of | {"mapped": False, "unmapped": ["cleaned twice a day"]}
+    assert registered({must: doubted}, said("rule", "", must))[0] == {}
 
 
 def test_a_class_held_against_a_metric_of_its_name_is_pending_where_it_is_not_whole():

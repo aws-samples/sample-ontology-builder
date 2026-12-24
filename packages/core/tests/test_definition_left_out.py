@@ -225,6 +225,23 @@ def test_two_readings_of_the_same_rows_are_one_in_whatever_words():
     # A list of codes with a value the column does not hold is read once.
     absent = Reader(LISTED | {"left_out": [left("Garden", "absent_value")]})
     assert read(absent, "Room views").mapped and len(absent.sent) == 1
+    # The name of the value a condition holds says no other row; that of another value does.
+    sea, city = ({"code_labels": [label]} for label in LISTED["code_labels"])
+    assert read(Reader(SEA | REMARK, SEA | sea)).mapped
+    assert not read(Reader(SEA | REMARK, SEA | city)).mapped
+    # A word that is one value: its rows by one reader, its name by the other.
+    assert read(Reader(SEA | REMARK, sea)).mapped
+    assert not read(Reader(SEA | REMARK, city)).mapped
+    assert not read(Reader(SEA | REMARK, LISTED)).mapped
+
+
+def test_the_class_a_rule_assigns_is_none_of_a_definitions_whose_word_it_is():
+    named = {"assigns": "Sea view room"}
+    found = read(Reader(SEA | REMARK | named, SEA | REMARK))
+    assert found.mapped and found.assigns == ""
+    # A rule of no word is one of a class only where both readers say it puts its rows in one.
+    assert read(Reader(SEA | REMARK | named), word="").assigns == "Sea view room"
+    assert not read(Reader(SEA | REMARK | named, SEA | REMARK), word="").mapped
 
 
 def test_every_definition_is_read_on_one_catalog_kept_in_the_prompt_cache():
