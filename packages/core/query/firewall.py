@@ -22,7 +22,7 @@ from core.analysis.athena import QueryFailed
 from core.knowledge.concept_roles import roles_as_seen
 from core.knowledge.concepts import relations_as_seen
 from core.knowledge.days import clock_column
-from core.knowledge.document_definitions import documents_in
+from core.knowledge.document_definitions import columns_kept, documents_in
 from core.knowledge.identifiers import binding_key
 from core.knowledge.json_columns import field_name, own_columns
 from core.knowledge.model import (
@@ -1061,6 +1061,7 @@ def visible(
     seen._source_context = None
     seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})
     seen._row_view = held
+    seen._columns_kept = columns_kept(snapshot, seen)
     # One person's view: nothing measured on it is shared (value_probe's kept answers).
     seen._scoped = True
     return seen

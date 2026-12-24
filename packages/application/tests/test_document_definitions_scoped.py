@@ -20,7 +20,12 @@ from application.projects.source_store import InMemorySourceRepository
 from application.questions.conversation_state import with_documents
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import InMemoryQuestionRepository
-from core.knowledge.document_definitions import DocumentDefinition, within_view
+from core.analysis.json_text import JsonField
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    ReadCalculation,
+    within_view,
+)
 from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
@@ -28,6 +33,7 @@ from core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
     TermKnowledge,
+    TextForm,
 )
 from core.query.firewall import EVERYTHING, DataScope
 
@@ -252,10 +258,12 @@ UNREAD = [
 ]
 
 
-def reading(held: list[DocumentDefinition]) -> QuestionRunner:
+def reading(
+    held: list[DocumentDefinition], whole: KnowledgeSnapshot | None = None
+) -> QuestionRunner:
     artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
     publish_version(
-        artifacts, versions, knowledge(), origin="t", applied="automatic", replaces=None
+        artifacts, versions, whole or knowledge(), origin="t", applied="automatic", replaces=None
     )
     return QuestionRunner(
         InMemoryQuestionRepository(),
@@ -298,6 +306,143 @@ def test_a_definition_kept_with_anothers_formula_is_held_to_a_view_by_its_own():
     assert whole["amount 점수"].formula == "CAS = amount * 3"
     assert whole["amount 점수"].named == [(PAYMENT, "amount")]
     assert words(runner.snapshot("p", scope=SCOPE)) == {"amount 점수"}
+
+
+def beside(word: str, said: str, what: str = "usual") -> DocumentDefinition:
+    """One read whole to what they may read, with the words of its document that are no part
+    of what it counts."""
+    kept = {"table": PAYMENT, "aggregation": "count"}
+    left = [{"words": said, "what": what}]
+    of = [condition(PAYMENT, "status", "held")]
+    return defined(word, **kept, conditions=of, left_out=left)
+
+
+def saying(word: str, **said) -> DocumentDefinition:
+    """OPEN, its document saying more of it."""
+    return OPEN.model_copy(update={"word": word, **said})
+
+
+NAMING = [
+    beside("보류 결제", "대개 card_grade가 낮은 회원의 것이다"),
+    beside("held payment", "mostly of a low card_grade", "remark"),
+    beside("保留決済", "多くはcard_gradeが低い会員のもの"),
+    saying("뜻", meaning="상태가 paid인 결제. CARD_GRADE와는 상관없다"),
+    saying("식", formula="식 = sum(amount) * card_grade"),
+    saying("card_grade 결제"),
+    saying(
+        "번역",
+        i18n={"en": TextForm(description="Paid, of any card_grade", origin="generated", basis="b")},
+    ),
+]
+
+
+@pytest.mark.parametrize("held", NAMING, ids=lambda d: d.word)
+def test_one_whose_words_name_a_column_kept_from_them_is_left_out_whatever_it_was_read_to(held):
+    """2026-12-25: a definition read to a structure was asked of its structure alone, and
+    "usually with a fee_amt above 500" stood beside it."""
+    assert words(reading([held]).snapshot("p", scope=SCOPE)) == set()
+    assert words(reading([held]).snapshot("p", scope=EVERYTHING)) == {held.word}
+    # A name of theirs too, by another table, says nothing of the one kept from them.
+    both = knowledge()
+    both.tables[2].columns.append(ColumnKnowledge(name="Card_Grade", type="string"))
+    assert words(reading([held], both).snapshot("p", scope=SCOPE)) == {held.word}
+    # The words of one a person adopted are held to a view as they are.
+    taken = knowledge().model_copy(update={"terms": [adopted("그 말", held)]})
+    assert reading([], taken).snapshot("p", scope=SCOPE).terms == []
+
+
+def test_a_field_of_a_column_kept_from_them_is_named_where_a_formula_is_written_of_it():
+    """A field's key is as often a word of any sentence: "the total of the day", "Status"."""
+    fields = [JsonField(path=[key], kind="number", seen=1) for key in ("total", "pts")]
+    whole = knowledge()
+    whole.tables[0].columns.append(ColumnKnowledge(name="card", type="string", json_fields=fields))
+    scope = replace(SCOPE, denied_columns=frozenset({f"{PAYMENT}.card"}))
+    held = [
+        saying(
+            "평균", meaning="The total of the day, whatever the pts", formula="평균 = amount / 2"
+        ),
+        saying("점수", formula="점수 = amount * pts"),
+        saying("합", formula="합 = 0.5 * (amount + total)"),
+        saying("카드", meaning="As the card says"),
+    ]
+    assert words(reading(held, whole).snapshot("p", scope=scope)) == {"평균"}
+    assert len(words(reading(held, whole).snapshot("p", scope=EVERYTHING))) == 4
+
+
+def counting(word: str, column: str, **more) -> DocumentDefinition:
+    """One given in its document's words, read in part to a count of a column's values."""
+    part = {"mapped": False, "table": PAYMENT, "aggregation": "count_distinct", "column": column}
+    return DocumentDefinition(
+        word=word, meaning=f"{word}: status가 paid인 것", document_id="guide", partial=part,
+        read_as_words=True, named=[(PAYMENT, "status")], **more,
+    )  # fmt: skip
+
+
+def keyed() -> KnowledgeSnapshot:
+    whole = knowledge()
+    whole.tables[0].key_columns = ["payment_id"]
+    whole.tables[0].columns[4].role = "identifier"  # member_id
+    return whole
+
+
+@pytest.mark.parametrize("key", ["payment_id", "member_id"])
+def test_a_key_the_rows_are_only_counted_by_keeps_no_words_from_them(key):
+    """Its words say who is a prime customer, and nothing of the reference one is told by."""
+    scope = replace(SCOPE, denied_columns=frozenset({f"{PAYMENT}.{key}"}))
+    whole = [
+        counting("그 결제", key),
+        # A structure is read as it is: by a column they cannot read, it is none of theirs.
+        defined("그 구조", table=PAYMENT, aggregation="count_distinct", column=key),
+        counting("이름", key).model_copy(update={"meaning": f"status가 paid인 {key}의 수"}),
+    ]
+    assert words(reading(whole, keyed()).snapshot("p", scope=scope)) == {"그 결제"}
+    # Another column's values are what the words speak of, counted or not.
+    grades = [counting("등급 수", "card_grade"), counting("금액 수", "amount")]
+    assert words(reading(grades, keyed()).snapshot("p", scope=SCOPE)) == {"금액 수"}
+
+
+def calculated(word: str, *measures: dict, **held) -> DocumentDefinition:
+    """One given in its document's words, whose calculation was read."""
+    kind = {"kind": "measures", "measures": [*measures]} if measures else {}
+    read = ReadCalculation(held={"table": PAYMENT, **kind, **held})
+    return saying(word, structure=None, read_as_words=True, calculation=read,
+                  named=[(PAYMENT, "amount")], meaning="amount를 세는 법")  # fmt: skip
+
+
+def test_what_a_calculation_reads_is_theirs_or_the_definition_is_not():
+    def total(column: str, **more) -> dict:
+        return {"aggregation": "sum", "table": PAYMENT, "column": column, **more}
+
+    def ref(table_: str, column: str) -> dict:
+        return {"column": {"table": table_, "column": column}}
+
+    grade = condition(PAYMENT, "card_grade", "VIP")
+    kept = [
+        calculated("합", total("amount")),
+        calculated("몫", kind="figure", figure={"op": "/", "left": ref(PAYMENT, "amount"),
+                                                "right": ref(STORE, "region")}),
+        calculated("건수", {"aggregation": "count_distinct", "table": PAYMENT,
+                            "column": "payment_id"}),
+    ]  # fmt: skip
+    left = [
+        calculated("등급 합", total("card_grade")),
+        calculated("VIP 합", total("amount", filters=[{"all": [grade]}])),
+        calculated("등급 곱", kind="figure", figure={"op": "*", "left": ref(PAYMENT, "amount"),
+                                                    "right": ref(PAYMENT, "card_grade")}),
+        calculated("회원 곱", kind="figure", figure=ref(MEMBER, "tier")),
+        calculated("회원 수", {"aggregation": "count", "table": MEMBER}),
+        calculated("마지막", total("amount", aggregation="last", by="card_grade")),
+        calculated("견줌", kind="condition", condition={"columns": {
+            **ref(PAYMENT, "amount"), "op": ">",
+            "other": {"table": PAYMENT, "column": "card_grade"}}}),
+        calculated("등급 수", {"aggregation": "count_distinct", "table": PAYMENT,
+                               "column": "card_grade"}),
+    ]  # fmt: skip
+    denied = frozenset({f"{PAYMENT}.card_grade", f"{PAYMENT}.payment_id"})
+    view = reading([*kept, *left], keyed()).snapshot(
+        "p", scope=replace(SCOPE, denied_columns=denied)
+    )
+    assert words(view) == {d.word for d in kept}
 
 
 def test_what_tells_an_answer_is_in_a_documents_words_reads_a_version_once_and_fails_closed():

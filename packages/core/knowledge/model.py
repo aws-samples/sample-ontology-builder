@@ -1195,6 +1195,10 @@ class KnowledgeSnapshot(Persisted):
     # (query/row_scope.RowView): what their view leaves out may be what a rule is of. Never
     # stored or sent.
     _row_view: Any = PrivateAttr(default=None)
+    # What the columns kept from that person are called, and which of them tell rows apart
+    # (knowledge/document_definitions.ColumnsKept): a document's words may name one. Never
+    # stored or sent.
+    _columns_kept: Any = PrivateAttr(default=None)
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.
     edits: list[dict[str, Any]] = []

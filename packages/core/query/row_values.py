@@ -17,7 +17,8 @@ the documents' definitions they are read with (document_definitions.scoped):
   would say another thing. Of the others, what one counts decides, not the words it is said in:
   a metric, a term that points at something and a definition read onto the tables count the
   rows the person reads ("순이익: 영업이익에서 법인세를 뺀 값", to one kept from the 영업
-  department).
+  department). The words a structure or a calculation leaves beside it count nothing, and are
+  asked as words are.
 - A definition nothing of the data is read by tells what a document says of a thing. Of the
   things whose rows the rules keep (a store: RowNames.of_rows), one that names another's is
   none of theirs; of anything else, its words are the whole project's, as a term's are that
@@ -170,22 +171,26 @@ def definition_kept(names: RowNames, definition: Any) -> bool:
     another's (a figure of that name is a figure), nor where it is of the things the rules
     keep the rows of and names another's. A longer word than such a name ("영업일" beside 영업)
     is no saying of it. One given in its words alone is asked both: by the values it was read
-    to (DocumentDefinition.read_to), and by whose name they say."""
+    to (DocumentDefinition.read_to), and by whose name they say; so are the words beside a
+    structure or a calculation that are no part of it ("most of them the Harbour store's")."""
     held = definition.calculation and definition.calculation.held
     read = [definition.structure, held]
     counted = [*read, definition.read_to]
     if not all(values_kept(names, *said) for part in counted for said in _said_values(part)):
         return False
-    if any(_reads(part) for part in read):
-        return True
-    if definition.kind != "metric" and _is_another(names, definition.word, definition.i18n):
-        return False
-    if names.of_rows.isdisjoint(definition.concepts):
-        return True
     called = _own(definition.word, definition.i18n)
-    said = [*called, definition.meaning, definition.formula, *definition.quotes]
-    said += [f.description for f in definition.i18n.values()]
-    return not says_another(names, *said, of=called)
+    if any(_reads(part) for part in read):
+        left = (definition.structure or {}).get("left_out") or []
+        said = [str(part.get("words") or "") for part in left]
+        said += definition.calculation.left_out if held else []
+    elif definition.kind != "metric" and _is_another(names, definition.word, definition.i18n):
+        return False
+    else:
+        said = [*called, definition.meaning, definition.formula, *definition.quotes]
+        said += [f.description for f in definition.i18n.values()]
+    return names.of_rows.isdisjoint(definition.concepts) or not says_another(
+        names, *said, of=called
+    )
 
 
 def _called(items: Iterable[Any]) -> frozenset[str]:

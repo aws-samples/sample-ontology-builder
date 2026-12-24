@@ -13,7 +13,11 @@ from test_query_semantics import column, join, snapshot, table
 
 from core.analysis.json_text import JsonField
 from core.knowledge import document_definitions
-from core.knowledge.document_definitions import DocumentDefinition, with_document_labels
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    ReadCalculation,
+    with_document_labels,
+)
 from core.knowledge.model import (
     CodeDomain,
     CodeSet,
@@ -591,6 +595,44 @@ def test_words_read_in_part_are_still_asked_whose_name_they_say():
     said = _in_words("pier stock", "What is left at stage W on Pier Nine")
     assert _read_with(said) == {"pier stock"}
     assert _read_with(names, said) == set()
+
+
+# What stands beside a definition read whole to the person's own rows: said of any store, of
+# another's, of their own.
+BESIDE = [
+    ("open deal", "most of them close within a week", "most of them are of the Quay store", "Hill"),
+    ("열린 거래", "대부분 한 주 안에 닫힌다", "대부분 Quay 매장의 것이다", "Hill 매장"),
+    ("未決取引", "多くは一週間で終わる", "多くは Quay 店のものである", "Hill 店"),
+]
+
+
+@pytest.mark.parametrize(("word", "any_store", "another_s", "own"), BESIDE)
+def test_the_words_beside_what_a_definition_was_read_to_are_asked_whose_name_they_say(
+    word, any_store, another_s, own
+):
+    """2026-12-25: a structure keeps beside it the words that are no part of it, and they
+    reached a person of another store with it."""
+    won = {"table": "d.sale", "conditions": [_is("d.sale.stage", "W")]}
+
+    def beside(said: str, **more: Any) -> DocumentDefinition:
+        left = [{"words": said, "what": "remark"}]
+        read = {"aggregation": "count", **won, "left_out": left}
+        return _definition(word, f"{word}: {said}", structure=read, **more)
+
+    def computed(said: str) -> DocumentDefinition:
+        held = {"kind": "measures", "table": "d.sale", "measures": [won | {"aggregation": "count"}]}
+        read = ReadCalculation(held=held, left_out=[said])
+        words = {"structure": None, "read_as_words": True, "calculation": read}
+        words["named"] = [("d.sale", "stage")]
+        return _definition(word, f"{word}: {said}").model_copy(update=words)
+
+    for made in (beside, computed):
+        assert _read_with(made(any_store)) == {word}
+        assert _read_with(made(f"{any_store}, {own}")) == {word}
+        assert _read_with(made(another_s)) == set()
+        assert _read_with(made(another_s), scope=EVERYTHING) >= {word}
+    # Of no thing whose rows the rules keep, a name in it is an ordinary word.
+    assert _read_with(beside(another_s, concepts=["season"])) == {word}
 
 
 def test_a_term_adopted_from_a_definition_naming_the_others_leaves_their_view():

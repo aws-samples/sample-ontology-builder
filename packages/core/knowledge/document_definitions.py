@@ -12,7 +12,7 @@ the catalog whole: said beside an answer, never asked).
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field, PrivateAttr
@@ -916,17 +916,106 @@ def _rules_told(
     return told
 
 
+class ColumnsKept(NamedTuple):
+    """The columns a person's view leaves out, as a document may speak of them."""
+
+    # What they are called (casefolded), and none of those the person sees is.
+    names: frozenset[str]
+    # The fields of those of JSON, by their own keys: a name where a formula is written of
+    # it, for a sentence says such words too (total, status, communication).
+    fields: frozenset[str]
+    # Those that tell a table's rows apart, by (table, column).
+    keys: frozenset[tuple[str, str]]
+
+
+def columns_kept(whole: KnowledgeSnapshot, seen: KnowledgeSnapshot) -> ColumnsKept:
+    """The columns of `whole` that `seen`, a person's view of it, leaves out. A name in more
+    than three tables is a common word, as where a formula names one (formulas)."""
+    columns, fields = _columns(whole), _field_keys(whole)
+    theirs = _columns(seen).keys() | _field_keys(seen).keys()
+    places = {(t.id, c.name) for t in seen.tables for c in t.columns}
+
+    def none_of_theirs(called: Mapping[str, Sequence[tuple[str, str]]]) -> frozenset[str]:
+        return frozenset(n for n, at in called.items() if len(at) <= 3 and n not in theirs)
+
+    return ColumnsKept(
+        none_of_theirs(columns),
+        none_of_theirs(fields),
+        frozenset(
+            (t.id, c.name)
+            for t in whole.tables
+            for c in t.columns
+            if (c.role == "identifier" or c.name in t.key_columns) and (t.id, c.name) not in places
+        ),
+    )
+
+
+def _field_keys(snapshot: KnowledgeSnapshot) -> dict[str, list[tuple[str, str]]]:
+    """The fields of the catalog's JSON columns by their own key (casefolded): the places of
+    each."""
+    from core.knowledge.json_columns import field_columns
+
+    found: dict[str, list[tuple[str, str]]] = {}
+    for table in snapshot.tables:
+        for name, (_, field) in field_columns(table).items():
+            found.setdefault(field.keys[-1].casefold(), []).append((table.id, name))
+    return found
+
+
+def _names_kept(kept: ColumnsKept, d: DocumentDefinition) -> bool:
+    """Whether the words a person given `d` reads of it name a column kept from them: its
+    word, its meaning, its formula, and what stands beside its structure."""
+    beside = [str(p.get("words") or "") for p in (d.structure or {}).get("left_out") or []]
+    forms = [x for f in d.i18n.values() for x in (f.label, f.description)]
+    said = FORMULA_NAME.findall("\n".join([d.word, d.meaning, d.formula, *beside, *forms]))
+    if not kept.names.isdisjoint(m.casefold() for m in said):
+        return True
+    if not d.formula or not kept.fields:
+        return False
+    written = (n.casefold() for node in read_formula(d.formula) for n in node.names())
+    return not kept.fields.isdisjoint(written)
+
+
+def _read_by(part: Any, table: str = "") -> Iterator[tuple[str, str | None, bool]]:
+    """The tables and columns a held calculation reads, each with whether its rows or its
+    values are only counted there."""
+    if isinstance(part, list):
+        for each in part:
+            yield from _read_by(each, table)
+    if not isinstance(part, dict):
+        return
+    if isinstance(part.get("table"), str) and part["table"]:
+        table = part["table"]
+        yield table, None, False
+    counted = part.get("aggregation") in _COUNTED
+    for key in ("column", "other", "by", "time_column"):
+        if isinstance(part.get(key), str) and part[key]:
+            yield table, part[key], counted and key == "column"
+    for each in part.values():
+        yield from _read_by(each, table)
+
+
+# What of a column only its rows, or how many values it holds, is read of.
+_COUNTED = frozenset({"count", "count_distinct"})
+
+
 def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> bool:
     """Whether everything the definition reads is in `snapshot`, a person's view of the
     knowledge (firewall.visible: the tables and columns their scope lets them read): its
     structure's table and column, each condition, comparison, related row, code label and
-    route (its rows, its column and every join of its relation), and the metrics it lists.
-    One reading anything else is not theirs to read with: its conditions would count by a
-    column they cannot read, its labels name values of one (2026-12-02, A4). One given in its
-    words alone is asked of what it was read to as well (DocumentDefinition.read_to): they
-    name some of its columns, or none a scope keeps from them."""
+    route (its rows, its column and every join of its relation), what its calculation reads,
+    and the metrics it lists. One reading anything else is not theirs to read with: its
+    conditions would count by a column they cannot read, its labels name values of one
+    (2026-12-02, A4). One given in its words alone is asked of what it was read to as well
+    (DocumentDefinition.read_to): they name some of its columns, or none a scope keeps from
+    them. A key its rows are only counted by is none of what those words say. Nor is one
+    theirs whose words name a column kept from them, whatever was read of it: beside its
+    structure stand the words that are no part of it ("usually with a fee_amt above 500")."""
     from core.knowledge.json_columns import field_names
 
+    kept: ColumnsKept = snapshot._columns_kept or ColumnsKept(*[frozenset()] * 3)
+    if _names_kept(kept, definition):
+        return False
     tables = {t.id: t for t in snapshot.tables}
     columns = {t.id: {c.name for c in t.columns} for t in snapshot.tables}
     joins = {j.id for j in snapshot.joins}
@@ -968,7 +1057,15 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
             return False
 
     s: dict[str, Any] = definition.read_to or {}
-    if s.get("table") and not seen(s["table"], s.get("column")):
+    counts = not definition.structure and s.get("aggregation") in _COUNTED
+    by = None if counts and (s.get("table"), s.get("column")) in kept.keys else s.get("column")
+    if s.get("table") and not seen(s["table"], by):
+        return False
+    held = definition.calculation.held if definition.calculation else None
+    if not all(
+        seen(table, None if counted and (table, column) in kept.keys else column)
+        for table, column, counted in _read_by(held)
+    ):
         return False
     if not all(seen(c.get("table"), c.get("column")) for c in s.get("conditions") or []):
         return False
