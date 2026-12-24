@@ -23,7 +23,8 @@ case, and the context's need as any analysis decision's.
 
 import json
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
@@ -71,6 +72,7 @@ from core.knowledge.document_definitions import (
 )
 from core.knowledge.edit import TermAdd
 from core.knowledge.forms import basis
+from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import STORED, KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
 from core.knowledge.proposal_identity import fingerprint, prose, source_family, word
 from core.knowledge.registration import DecisionNeed, classify
@@ -109,23 +111,25 @@ _NOT_OBSERVED: dict[str, Any] = {
 
 def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[DocumentDefinition]:
     """The document's distinct definitions (word and meaning), each with every place it
-    is said, in the order the analysis first states them."""
-    found: dict[tuple[str, str], DocumentDefinition] = {}
+    is said, in the order the analysis first states them. A rule ("총액이 5만 달러 이상이면
+    구매본부장이 승인한다", "Long stay: from the 14th night a stay is ...") is one of no word
+    yet: what it is called is kept beside it (_ruled), and it is read for the class or assignee
+    it assigns by its conditions (_of_rule), kept only so. One said as a definition too is
+    that definition."""
+    found: dict[tuple[bool, str, str], DocumentDefinition] = {}
     entities = {e.id: e for e in analysis.entities}
     for s in analysis.statements:
-        # A rule of no word ("총액이 5만 달러 이상이면 구매본부장이 승인한다") is read for the
-        # class or assignee it assigns by its conditions (compared: _of_rule), kept only so.
-        rule = s.kind == "rule" and not s.term.strip()
+        rule = s.kind == "rule"
         if not s.text.strip() or not (
             rule or (s.kind in {"definition", "metric"} and s.term.strip())
         ):
             continue
         written = " ".join(s.term.split())  # one word however it is spaced
-        key = (word(written), prose(s.text))
+        key = (rule, word(written), prose(s.text))
         held = found.get(key)
         if held is None:
             held = found[key] = DocumentDefinition(
-                word=written,
+                word="" if rule else written,
                 meaning=s.text.strip(),
                 kind="definition" if rule else s.kind,  # type: ignore[arg-type]
                 document_id=document.id,
@@ -134,6 +138,7 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
                 formula=s.formula,
                 **_shaped(s),
             )
+            held._ruled = written if rule else ""
         elif held.negated is not None and (s.shape is None or s.shape.negated):
             # The same words said again: turned around, or of no shape read, if either is.
             held.negated = None if s.shape is None else True
@@ -147,7 +152,7 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
             held.citations.append(cited)
         if s.evidence.quote not in held.quotes and len(held.quotes) < 3:
             held.quotes.append(s.evidence.quote[:300])
-    return list(found.values())
+    return [d for (rule, *said), d in found.items() if not rule or (False, *said) not in found]
 
 
 def _shaped(statement: DocumentStatement) -> dict[str, Any]:
@@ -663,39 +668,48 @@ def _of_rule(
     definition: DocumentDefinition,
     comparer: Comparer | None,
     context: Sequence[str] = (),
+    taken: Collection[str] = (),
 ) -> DocumentDefinition:
-    """A rule of no word read for what it assigns: the class or assignee (assigns) of the
-    rows its conditions hold, read whole onto the catalog, is a usable definition of that
-    word (구매본부장 승인: total_due >= 50000); one that assigns nothing, or not whole,
-    stays wordless and is not kept (register)."""
+    """A rule read for what it assigns: the class or assignee (assigns) of the rows its
+    conditions hold, read whole onto the catalog, is a usable definition of that word
+    (구매본부장 승인: total_due >= 50000). One the document calls by a name of its own defines
+    that name, and where it is not read whole its words do, as any definition's; not a name
+    `taken` (_taken), whose rule is read as one of no name. One that assigns nothing but says
+    what codes mean names them (_of_codes). Any other (a procedure, a schedule) stays wordless
+    and is not kept (register)."""
     if comparer is None:
         return definition
+    name = definition._ruled
+    said = f"{name}: {definition.meaning}" if name else definition.meaning
+    if name in taken:
+        name = ""
     known = {t.id for t in snapshot.tables}
     tables = list(
-        dict.fromkeys(
-            [*(t for t in context if t in known), *tables_for(snapshot, definition.meaning)]
-        )
+        dict.fromkeys([*(t for t in context if t in known), *tables_for(snapshot, said)])
     )[:MOST_TABLES]
-    if not tables:
-        return definition
     try:
-        structure = comparer.structure(snapshot, tables, "", definition.meaning)
+        structure = comparer.structure(snapshot, tables, "", said)
     except OutOfTime:
         raise
     except Exception:
         log.exception("document.rule_unread", extra={"rule": definition.meaning[:80]})
         return definition
-    if structure is not None and structure.mapped and structure.reads and not structure.assigns:
+    if structure is None:
+        return definition
+    if structure.mapped and structure.reads and not structure.assigns:
         return _of_reads(snapshot, definition, structure)
-    word = " ".join((structure.assigns if structure else "").split())
+    assigned = " ".join(structure.assigns.split())
+    if not assigned:
+        return _of_codes(snapshot, definition, structure, name)
+    word = name or assigned
     if (
-        structure is None
-        or not structure.mapped
-        or not word
+        not structure.mapped
         or structure.table is None
         or not (structure.conditions or structure.comparisons or structure.related_rows)
     ):
-        return definition
+        if not name:
+            return definition
+        return definition.model_copy(update={"word": name, "partial": _in_part(structure)})
     named = metrics_named(snapshot, word)
     terms = terms_against(snapshot, word, definition.meaning)
     if named or terms:
@@ -703,6 +717,54 @@ def _of_rule(
         return compared(snapshot, definition.model_copy(update={"word": word}), comparer)
     return definition.model_copy(
         update={"word": word, "usable": True, "structure": structure.model_dump(mode="json")}
+    )
+
+
+def _taken(
+    snapshot: KnowledgeSnapshot,
+    rules: Sequence[DocumentDefinition],
+    defined: Sequence[DocumentDefinition],
+) -> set[str]:
+    """The names of rules that are no one rule's word: a heading over several ("Approval": over
+    50,000 by one, over 100,000 by another), or a word the document's own definition of it is
+    read whole of."""
+    canon = canonical(snapshot)
+    named = Counter(canon(d._ruled) for d in rules if d._ruled)
+    whole = {canon(d.word) for d in defined if d.usable or d.equivalent or d.metrics}
+    return {
+        d._ruled
+        for d in rules
+        if d._ruled and (named[canon(d._ruled)] > 1 or canon(d._ruled) in whole)
+    }
+
+
+def _of_codes(
+    snapshot: KnowledgeSnapshot,
+    definition: DocumentDefinition,
+    structure: StructuredDefinition,
+    name: str,
+) -> DocumentDefinition:
+    """A rule that assigns no class but says what a column's codes mean ("rooms of view 7 face
+    the sea"): those codes' names, as a list of codes' are, under the rule's own `name` or the
+    codes'. One that only names the codes themselves (to weigh each) says no meaning."""
+    columns = {(t.id, c.name): c for t in with_field_columns(snapshot).tables for c in t.columns}
+    said = [c for c in structure.code_labels if word(c.label) != word(c.value)]
+    codes: dict[tuple[str, str], list[str]] = {}
+    for c in said:
+        codes.setdefault((c.table, c.column), []).append(c.value)
+    if not codes or not codes.keys() <= columns.keys():
+        return definition
+    called = "; ".join(
+        f"{columns[place].label or place[1]}: {', '.join(dict.fromkeys(values))}"
+        for place, values in codes.items()
+    )
+    named = StructuredDefinition(mapped=True, code_labels=said, left_out=structure.left_out)
+    return definition.model_copy(
+        update={
+            "word": name or called,
+            "usable": True,
+            "structure": named.model_dump(mode="json"),
+        }
     )
 
 
@@ -1021,7 +1083,8 @@ def registered_first(
         else:
             distinct.append(d)
     worded = sorted((d for d in distinct if d.word), key=_registered_before)
-    rules = [d for d in distinct if not d.word]
+    # A rule the document names first: the name is one a question may say.
+    rules = sorted((d for d in distinct if not d.word), key=lambda d: not d._ruled)
     left += [(d, "capped") for d in [*worded[MOST_DEFINITIONS:], *rules[MOST_RULES:]]]
     return [*worded[:MOST_DEFINITIONS], *rules[:MOST_RULES]], left
 
@@ -1101,7 +1164,8 @@ def register(
         ]
         with ThreadPoolExecutor(COMPARED_AT_ONCE) as pool:
             rules = [d for d in found if not d.word]
-            read += pool.map(lambda d: _of_rule(current, d, comparer, own), rules)
+            taken = _taken(current, rules, read)
+            read += pool.map(lambda d: _of_rule(current, d, comparer, own, taken), rules)
         found = one_per_structure(current, read)
         # A definition read by no structure, read by the instances it lists.
         found = [by_instances(current, analysis, d) for d in found]

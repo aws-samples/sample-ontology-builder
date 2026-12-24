@@ -162,6 +162,9 @@ class DocumentDefinition(BaseModel):
     # The statements it is, where its document says its word in several (together), in the
     # document's order. Each is registered by itself: never stored.
     _parts: list[DocumentDefinition] = PrivateAttr(default_factory=list)
+    # Of a rule, read for the class it puts rows in before it is a definition of any word:
+    # what its document calls it. Never stored.
+    _ruled: str = PrivateAttr(default="")
     word: str = Field(description="The word as the document writes it")
     meaning: str = Field(description="What the document says it means, its own words")
     kind: Literal["definition", "metric"] = "definition"
