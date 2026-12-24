@@ -32,10 +32,11 @@ It is read so:
    (always 0, always 1), and it is sent back.
 
 What the values do not tell is not guessed: "!= N" keeps the rows of no value and of a value
-not listed, which "= Y" does not, and the knowledge says neither that there are such rows nor
-that there is none; so of a condition that reads such a column it is sent back, and of any
-other column nothing is lost by narrowing. What is sent back is written once more, told both
-readings; written so again it is refused, the person told what to settle.
+not listed, which "= Y" does not, and "like Y%" those of a text beginning so, and the knowledge
+says neither that there are such rows nor that there is none; so of a condition that reads such
+a column it is sent back, and of any other column nothing is lost by narrowing. What is sent
+back is written once more, told both readings; written so again it is refused, the person told
+what to settle.
 
 What the whole question says holds every figure of it to its rows, the definition's too: it is
 read as what is said beside is, but one that is the definition's own goes to the other figures
@@ -294,8 +295,9 @@ _SCALE = re.compile(r"\(\s*\d+\s*,\s*(\d+)\s*\)")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TRUTHS = {"true": Decimal(1), "false": Decimal(0)}
 _COMPARES = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
-# A text no condition calls, after every one of them; and what follows a text at once.
-_OTHER, _NEXT = "\U0010ffff", "\x00"
+# A text no condition calls, after every one of them; what follows a text at once; and a
+# letter where a pattern takes any.
+_OTHER, _NEXT, _ANY = "\U0010ffff", "\x00", "\ue000"
 
 
 @dataclass(frozen=True)
@@ -335,30 +337,55 @@ class _Values:
         for value in self.listed:
             yield value, True
         called = {v for t in tests if t.op != "like" for v in t.values}
-        near = self._texts(tests, called) if self.kind == "text" else self._numbers(called)
-        # Of a list of every value the table holds, one more only where a condition calls it.
-        asked = called | {_written(t.values[0]) for t in tests if t.op == "like"}
-        for value, plain in near:
-            if value in self.listed or (self.whole and value not in asked):
+        patterns = list(dict.fromkeys(t.values[0] for t in tests if t.op == "like"))
+        written = self._written(patterns, called)
+        near = (
+            self._texts(tests, patterns, called, written)
+            if self.kind == "text"
+            else self._numbers(called)
+        )
+        for value, there in near:
+            # Of a list of every value the table holds, one more only where a condition calls it.
+            if value in self.listed or (self.whole and value not in called | written):
                 continue
-            yield value, self.many and plain and value not in doubted
+            yield value, self.many and there and value not in doubted
 
-    def _texts(self, tests: Sequence[Test], called: set[Any]) -> Iterator[tuple[str, bool]]:
-        yield from ((text, True) for text in called)
-        patterns = [t.values[0] for t in tests if t.op == "like"]
-        # Words looked for in a text: each alone, among others, and with one another.
-        words = [w for w in map(contained_term, dict.fromkeys(patterns)) if w is not None]
-        yield from ((f"x {word} x", True) for word in words)
-        yield from ((" ".join(some), True) for some in _together(words))
-        letters = {text.lower() for text in (*self.listed, *called)}
+    def _written(self, patterns: Sequence[str], called: set[Any]) -> set[str]:
+        """The texts patterns call: what each writes, but for one that a text listed, or called
+        by another condition, is of already: it may be written for that text alone."""
+        plain = {pattern: _written(pattern) for pattern in patterns}
+        return {
+            text
+            for pattern, text in plain.items()
+            if not any(_like(pattern, x) for x in (*self.listed, *called))
+            and not any(x != text and _like(pattern, x) for x in plain.values())
+        }
+
+    def _texts(
+        self, tests: Sequence[Test], patterns: Sequence[str], called: set[Any], written: set[str]
+    ) -> Iterator[tuple[str, bool]]:
+        yield from ((text, True) for text in called | written)
+        # One text of several patterns: as one begins, or as none does, another ends, and the
+        # words others look for between. Words alone are looked for in a text wherever they
+        # are, each there with any other; how a text begins or ends as well is not known.
+        begun, ended = (
+            {text for p in patterns if "%" in p and (text := _written(p.split("%")[side]))}
+            for side in (0, -1)
+        )
+        begins, ends = ({"", "x", *some} if some else {""} for some in (begun, ended))
+        words = [w for w in map(contained_term, patterns) if w is not None]
+        for begin, some, end in itertools.product(begins, ((), *_together(words)), ends):
+            there = bool(some) and not begun and not ended and written.issuperset(some)
+            yield " ".join(x for x in (begin, *some, end) if x), there
+        letters = {text.lower() for text in (*self.listed, *called, *written)}
         for pattern in patterns:
             plain = _written(pattern)
             if plain not in letters:
-                yield plain, True
+                yield plain, False
             if plain != pattern:
-                # With other text about it: one pattern may keep a text another does not.
+                # With other text about it, or in it: one pattern may keep a text another does not.
                 about = (f"x{plain}", f"{plain}x", f"x {plain}", f"{plain} x", f"x {plain} x")
-                yield from ((text, False) for text in about)
+                yield from ((text, False) for text in (*about, _written(pattern, _ANY)))
         if any(t.op in _COMPARES for t in tests):
             yield "", False
             yield from ((text + _NEXT, False) for text in called)
@@ -399,9 +426,10 @@ def _together(words: Sequence[str]) -> Iterator[tuple[str, ...]]:
         yield tuple(words)
 
 
-def _written(pattern: str) -> str:
-    """The text a pattern writes, with nothing about it."""
-    return re.sub("[%_]", "", pattern)
+def _written(pattern: str, between: str = "") -> str:
+    """The text a pattern writes, with `between` wherever it takes any text (none), and
+    where it takes one letter, one that no condition calls."""
+    return pattern.replace("_", _ANY).replace("%", between)
 
 
 def _values_of(table: TableKnowledge, name: str) -> _Values:
@@ -523,7 +551,9 @@ class _Reader:
         if term is None:
             return None
         whole = whole_of(self.snapshot, term)
-        if not (whole.related or whole.relations or whole.undecidable):
+        if whole.undecidable:
+            return Test(frozenset(), "", (term.term,))  # no column says it: refused as such
+        if not (whole.related or whole.relations):
             conditions = [_condition(c, term.term) for c in whole.conditions]
             return Group("all", tuple(self._condition(c, start) for c in conditions))
         reads = frozenset((c.table, c.column, None) for c in whole.conditions).union(

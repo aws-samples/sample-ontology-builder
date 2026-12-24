@@ -4975,7 +4975,9 @@ def _of_column(c: Chooser, table: str, column: str) -> Condition:
     if "null" in op:
         return Condition(**own, op=op, value="")
     value = c.pick(called)
-    return Condition(**own, op=op, value=value[0] + "%" if "like" in op else value)
+    if "like" in op:  # by its first letter or its last, begun so, a word of it, or written whole
+        value = c.pick([f"{value[0]}%", f"%{value[-1]}", f"{value}%", f"%{value}%", value])
+    return Condition(**own, op=op, value=value)
 
 
 def _of_a_row(c: Chooser, *, players: bool = False) -> Condition | ConditionTree:

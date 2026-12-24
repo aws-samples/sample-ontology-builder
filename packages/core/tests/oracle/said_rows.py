@@ -98,11 +98,45 @@ def _values(table: TableKnowledge, column: ColumnKnowledge, said: list[Condition
             found[value] = found.get(value, False) or (many and there)
         return found
     texts = [v for c in said if "like" not in c.op and "null" not in c.op for v in _written(c)]
-    starts = [v.replace("%", "") for c in said if "like" in c.op for v in _written(c)]
-    found |= dict.fromkeys([*texts, *starts], many)
+    texts = [*texts, *listed]
+    patterns = {v: v.replace("%", "") for c in said if "like" in c.op for v in _written(c)}
+    # What a pattern writes is a value called too, where no other text is of the pattern.
+    own = [
+        text
+        for pattern, text in patterns.items()
+        if text not in texts
+        and not any(x != text and _is_of(column, x, pattern) for x in (*texts, *patterns.values()))
+    ]
+    found |= dict.fromkeys([*texts, *own], many)
     if not whole:
-        found |= {f"{x}~": False for x in starts} | {"~": many}
-    return found | dict.fromkeys(listed, True)
+        # Every text of up to four of what the patterns write, and of any other: words looked
+        # for anywhere in a text are there together, how one begins or ends is not known.
+        parts = ["~", *dict.fromkeys(patterns.values())]
+        anywhere = all(len(p) > 1 and p[0] == p[-1] == "%" for p in patterns)
+        for n, glue in itertools.product((1, 2, 3, 4), ("", " ")):
+            for some in itertools.product(parts, repeat=n if patterns else 1):
+                text = glue.join(some)
+                there = some == ("~",) or (anywhere and glue == " " and {*some} <= {*own})
+                found[text] = found.get(text, False) or (many and there)
+    return _apart(column, said, found | dict.fromkeys(listed, True))
+
+
+def _is_of(column: ColumnKnowledge, text: str, pattern: str) -> bool:
+    from oracle.interpreter import holds
+
+    return holds("like", column, text, pattern)
+
+
+def _apart(column: ColumnKnowledge, said: list[Condition], found: dict[Any, bool]) -> dict:
+    """One value of each kind the conditions tell apart: there, where one of the kind is."""
+    from oracle.interpreter import holds
+
+    kinds: dict[tuple[bool, ...], Any] = {}
+    for value, there in found.items():
+        kind = tuple(holds(c.op, column, value, c.value) for c in said)
+        if kind not in kinds or (there and not found[kinds[kind]]):
+            kinds[kind] = value
+    return {value: found[value] for value in kinds.values()}
 
 
 @dataclass(frozen=True)
