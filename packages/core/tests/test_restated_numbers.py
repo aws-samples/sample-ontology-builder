@@ -428,6 +428,18 @@ def test_a_sum_of_a_column_no_value_is_known_of_is_counted_on_the_rows_said():
         assert figure(with_late(held, unknown, None), said, "그 값은?", LATES) == answer
 
 
+def test_a_number_not_known_to_be_one_whatever_the_data_hold_is_as_it_is_written():
+    """Of 2 hours, and not said whether of a rework: r8 alone, where the knowledge does not say
+    that there may be such."""
+    brief = concept("짧은 수리", cond("hours", "=", "2"), cond("rework", "is null", ""))
+    data = {**ROWS, T: [(*r[:2], None if r[0] == "r8" else r[2], *r[3:]) for r in ROWS[T]]}
+    each = definition("95", "장비당 시간", hours("h"), distinct("machine_id"))
+    for held in (single(hours("h"), "시간"), each):
+        view, said = world(held, terms=[brief]), {"used_terms": ["짧은 수리"]}
+        for asked in (spec(ref(held, **said)), spec(ref(held), **said)):
+            assert figure(view, asked, "그 값은?", data) == 2.0
+
+
 @pytest.mark.parametrize("held", LATE_RATES)
 def test_a_rate_of_a_column_of_0_and_1_that_is_1_is_said_to_be_of_the_same_rows(held):
     """r1, r4 and r6 are all of the late, and the late all of these; r2 is not."""
