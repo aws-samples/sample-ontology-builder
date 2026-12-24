@@ -125,16 +125,33 @@ def together(snapshot: KnowledgeSnapshot, chains: Sequence[Chain]) -> list[tuple
 
 
 def standing_for(snapshot: KnowledgeSnapshot, group: Sequence[Chain]) -> Chain:
-    """The chain of a group that is followed for all of it, and named in the answer: one
-    through each parent's own key before one through another column of it; then one whose
-    columns are named as the parent is (_named_after); then by the joins' ids, so that it is
-    the same one every time. They are of as many joins: none goes there more directly."""
+    """The chain of a group that is followed for all of it, and named in the answer: one that
+    goes as the documents say before one that goes otherwise (_otherwise), since rows that come
+    after the analysis may part the two; then one through each parent's own key before one
+    through another column of it; then one whose columns are named as the parent is
+    (_named_after); then by the joins' ids, so that it is the same one every time. They are of
+    as many joins: none goes there more directly."""
+    if len(group) == 1:
+        return group[0]
+    from core.query.route_rules import settled  # it reads the relationships this one groups
 
-    def order(chain: Chain) -> tuple[int, int, list[str]]:
+    said = settled(snapshot)
+
+    def order(chain: Chain) -> tuple[int, int, int, list[str]]:
         by_other = sum(not _by_key(snapshot, j) for j in chain)
-        return by_other, -sum(_named_after(snapshot, j) for j in chain), [j.id for j in chain]
+        named = sum(_named_after(snapshot, j) for j in chain)
+        return _otherwise(said, chain), by_other, -named, [j.id for j in chain]
 
-    return group[0] if len(group) == 1 else min(group, key=order)
+    return min(group, key=order)
+
+
+def _otherwise(said: Mapping[tuple[str, str], tuple[str, ...]], chain: Chain) -> int:
+    """How many stretches of the chain go from some rows to what a document says of them by
+    another relation than it says (route_rules.settled): to a store, a rental's by the copy
+    rented where it says by the staff who handled it, and on from there to the store's city."""
+    stretches = [chain[i:k] for i, k in combinations(range(len(chain) + 1), 2)]
+    paths = {(s[0].child_table, s[-1].parent_table): tuple(j.id for j in s) for s in stretches}
+    return sum(said.get(ends, path) != path for ends, path in paths.items())
 
 
 def _by_key(snapshot: KnowledgeSnapshot, join: JoinKnowledge) -> bool:

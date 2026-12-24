@@ -7,6 +7,7 @@ followed as named. Synthetic tables only."""
 import random
 from collections import Counter
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pytest
 from test_query_semantics import _ran, column
@@ -508,6 +509,28 @@ def test_the_parent_s_own_key_goes_before_a_name():
     known = measured(known, rows)
     assert len(relationships(known, INVOICE, CUSTOMER)) == 1
     assert [j.id for j in join_path(known, INVOICE, CUSTOMER)] == [PAYER]
+
+
+def test_what_a_document_says_goes_before_the_parent_s_own_key_and_a_name():
+    """ "The customer of an invoice is the one of its code": followed for every reference that
+    names none, though the buyer is by the customer's own key."""
+    known, rows = world(joins=(BUYER, CODE))
+    bound = [ConceptBinding(table=CUSTOMER, columns=["id"], identity=True)]
+    concept = Concept(name="customer", label="customer", bindings=bound)
+    known = measured(known.model_copy(update={"concepts": [concept]}), rows)
+    assert [j.id for j in join_path(known, INVOICE, CUSTOMER)] == [BUYER]
+    read = {"rows": INVOICE, "table": CUSTOMER, "column": "id", "concept": "customer"}
+    structure = {"reads": [read | {"via": [CODE]}]}
+    rule = SimpleNamespace(
+        usable=True, structure=structure, document_name="rules", document_id="rules"
+    )
+    known._document_definitions = [rule]
+    assert [j.id for j in join_path(known, INVOICE, CUSTOMER)] == [CODE]
+    assert [j.id for j in join_path(known, INVOICE, REGION)] == [CODE, "region"]
+    # After the rows part it is counted so, by the customer's name too.
+    rows[INVOICE][7] = ("i7", "c7", "c7", "k8", 7)
+    counted = dict(answered(known, rows, by()))
+    assert (counted["name 7"], counted["name 8"]) == (37, 53)
 
 
 # ---- held to one relationship alone, on many drawn questions ------------------------------

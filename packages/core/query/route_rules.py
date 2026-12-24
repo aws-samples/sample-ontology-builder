@@ -7,19 +7,29 @@ and the concept the column is of. A spec counting those rows whose condition or 
 on another column of that concept (the rented copy's store, inventory.store_id) reads it as
 the rule says: the rule's column, through its relation, said as the relation used
 (join.selected) and as the document's (document.route), whatever relation the model wrote
-for it (2026-11-28: it wrote the rented copy's). One on the rule's own column that names no
-relation, where others lead to its table too, is read through the rule's: left to the plan it
-would be asked about, or read by another of those that reach one row today (plan/same_rows.py),
-whose rows may part tomorrow. One that names another relation is left as it names it. A spec
-replayed (a person's chosen relation applied to it) is not read here (answer); nor is anything
-where the rule's relation no longer holds (its joins changed since it was read).
+for it (2026-11-28: it wrote the rented copy's). A spec replayed (a person's chosen relation
+applied to it) is not read here (answer); nor is anything where the rule's relation no longer
+holds (its joins changed since it was read).
+
+One on the rule's own column that names no relation, where others lead to its table too, is
+asked about, as one of no rule is: the rule is what a document says, approved by no one. It
+is read through the rule's where nothing is asked, the analysis having read every one of them
+to reach one row (plan/same_rows.py): the rows may part tomorrow, and are counted then as the
+document says. So is what the plan follows for them, wherever a reference names none (settled).
+One that names another relation is left as it names it.
+
+A rule the document says of some of its rows ("온라인 대여의 지점은 …"), or with a part no
+column says, is applied to none (Route.partial): which of a question's rows it is of is not
+told here (2026-12-25: the counter's rentals were counted by the online ones' store).
 
 Two rules of the same rows and concept that read it differently (one document: the staff's
 store, another: the rented copy's) are a conflict between the documents, not an order to
 take the first of: neither is applied, and the answer says which documents disagree
-(document.route_conflict), whatever order they were listed in.
+(document.route_conflict), whatever order they were listed in. So is a rule of all of the
+rows with one of some of them that reads those differently.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
@@ -37,6 +47,12 @@ class Route:
     column: str
     via: tuple[str, ...]
     document: str
+    # Of some of its rows alone, or of which no column says: applied to no question's.
+    partial: bool = False
+
+
+# What of a rule's structure says which of its rows it is of, or that a part of it is unsaid.
+_OF_SOME = ("conditions", "comparisons", "related_rows", "unmapped")
 
 
 def routes(snapshot: KnowledgeSnapshot) -> list[Route]:
@@ -59,6 +75,7 @@ def routes(snapshot: KnowledgeSnapshot) -> list[Route]:
                     column=read["column"],
                     via=via,
                     document=d.document_name or d.document_id,
+                    partial=any(structure.get(part) for part in _OF_SOME),
                 )
             )
     return found
@@ -69,10 +86,42 @@ def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
     return {m.table or metrics.get(m.metric or "", "") for m in spec.measures} - {""}
 
 
-def _taken_unnamed(snapshot: KnowledgeSnapshot, rule: Route) -> bool:
-    """Whether a reference that names no relation can only be read through the rule's."""
-    chains = [c for group in relationships(snapshot, rule.rows, rule.table) for c in group]
-    return [tuple(j.id for j in chain) for chain in chains] == [rule.via]
+def settled(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, ...]]:
+    """The one relation the documents say goes from some rows to a table, by the two: to a
+    rule's own table, and on from its column to the concept's own rows (from the staff's
+    store_id, to the store). None where rules differ: neither goes before the other."""
+    rules = routes(snapshot)
+    if not rules:
+        return {}
+    own = {
+        (c.name, b.table, tuple(b.columns))
+        for c in snapshot.concepts
+        for b in c.bindings
+        if b.identity and b.aligned
+    }
+    said: dict[tuple[str, str], set[tuple[str, ...]]] = defaultdict(set)
+    whole = set()
+    for r in rules:
+        ways = [(r.table, r.via)] + [
+            (j.parent_table, (*r.via, j.id))
+            for j in snapshot.joins
+            if j.child_table == r.table
+            and [child for child, _ in j.pairs] == [r.column]
+            and (r.concept, j.parent_table, tuple(parent for _, parent in j.pairs)) in own
+        ]
+        for table, way in ways:
+            said[r.rows, table].add(way)
+            if not r.partial:
+                whole.add((r.rows, table))
+    return {ends: next(iter(said[ends])) for ends in whole if len(said[ends]) == 1}
+
+
+def _one_of_several(snapshot: KnowledgeSnapshot, rule: Route) -> bool:
+    """Whether the rule's relation is one of several to its table that reach one row, and there
+    is no other: a reference that names none is read by one of them, unasked."""
+    groups = relationships(snapshot, rule.rows, rule.table)
+    ways = [tuple(j.id for j in chain) for chain in groups[0]] if len(groups) == 1 else []
+    return len(ways) > 1 and rule.via in ways
 
 
 def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, list[Note]]:
@@ -101,7 +150,7 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
         for r in rules:
             if r.concept == concept and r.rows in counted:
                 ways.setdefault((r.table, r.column, r.via), []).append(r)
-        if not ways:
+        if all(r.partial for same in ways.values() for r in same):
             return ref
         reference = ref.label if isinstance(ref, Dimension) and ref.label else ref.column
         if len(ways) > 1:
@@ -116,13 +165,16 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
                     )
                 )
             return ref
-        [((table, column, via), [rule, *_])] = ways.items()
-        document = ", ".join(sorted({r.document for r in ways[(table, column, via)]}))
+        [((table, column, via), same)] = ways.items()
+        rule, *_ = whole = [r for r in same if not r.partial]
+        document = ", ".join(sorted({r.document for r in whole}))
         if (table, column) == (ref.table, ref.column):
             own = tuple(ref.via or ())
             # The rule's relation is one of its rows': of figures of other tables beside
             # them, each part reads the column its own way (plan/resolve._read_as).
-            if own != via and (own or counted != {rule.rows} or _taken_unnamed(snapshot, rule)):
+            if own != via and (
+                own or counted != {rule.rows} or not _one_of_several(snapshot, rule)
+            ):
                 return ref
             # Written as the rule reads it already: still the document's rule that it is
             # read so, said, so the answer's review reads why this relation (2026-12-02:

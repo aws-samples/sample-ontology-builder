@@ -8,7 +8,11 @@ from types import SimpleNamespace
 import pytest
 
 from application.knowledge.document_definitions import _of_reads
-from core.knowledge.definition_structure import ReadThrough, StructuredDefinition
+from core.knowledge.definition_structure import (
+    DefinedCondition,
+    ReadThrough,
+    StructuredDefinition,
+)
 from core.knowledge.document_definitions import DocumentDefinition
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.route_rules import routed
@@ -174,18 +178,47 @@ def test_a_rule_is_kept_with_the_relation_it_names_though_another_reaches_the_sa
         kept = _of_reads(knowledge_, RULE, structure(table="dw.store"))
         [read] = kept.structure["reads"]
         assert read["via"] == [TO_STAFF.id, "dw.staff->dw.store"]
-    # What the document says is counted after the rows part, before the next analysis and after
-    # it: 60 by the staff's store, 10 by the copy's. Of a condition on the copy's store, and of
-    # one on the store itself that names no relation.
+    # What the document says is counted after the rows part: 60 by the staff's store, 10 by the
+    # copy's. Of a condition on the copy's store, and of one on the store itself that names no
+    # relation.
+    for asked in ({"table": "dw.inventory"}, {}):
+        for held, n in ((rows, 10), (later, 60)):
+            counted = rentals_of_store_1(with_rule(told, kept), held, **asked)
+            assert counted == (n, ["document.route"])
+    # The next analysis finds them two. The copy's store is still read as the document says; of
+    # the store named by no relation the person is asked, the rule being approved by no one.
     parted = measured(known, later)
     assert parted.same_rows == []
-    for asked in ({"table": "dw.inventory"}, {}):
-        assert rentals_of_store_1(with_rule(told, kept), rows, **asked) == (10, ["document.route"])
-        for now in (told, parted):
-            assert rentals_of_store_1(with_rule(now, kept), later, **asked) == (
-                60,
-                ["document.route"],
-            )
+    now = with_rule(parted, kept)
+    assert rentals_of_store_1(now, later, table="dw.inventory") == (60, ["document.route"])
+    with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
+        rentals_of_store_1(now, later)
+
+
+@pytest.mark.parametrize(
+    "some",
+    [
+        {
+            "conditions": [
+                DefinedCondition(table="dw.rental", column="rental_id", op="<", value="1000")
+            ]
+        },
+        {"unmapped": ["온라인 대여"]},
+    ],
+)
+def test_a_rule_of_some_rows_is_kept_with_what_says_which_and_applied_to_no_question(some):
+    """ "온라인 대여의 지점은 처리한 직원의 소속 매장": kept as it was read, for a person to see.
+    A question on every rental, or on the counter's, is read as with no rule (2026-12-25)."""
+    known, told, _, later = one_so_far()
+    read = structure(table="dw.store").model_copy(update=some)
+    kept = _of_reads(known, RULE, read)
+    assert kept.usable and all(kept.structure[part] for part in some)
+    for knowledge_ in (known, told):
+        of_the_copy = rentals_of_store_1(with_rule(knowledge_, kept), later, table="dw.inventory")
+        assert of_the_copy == (10, [])
+    assert rentals_of_store_1(with_rule(told, kept), later) == (10, ["join.same_rows"])
+    with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
+        rentals_of_store_1(with_rule(known, kept), later)
 
 
 def test_a_rule_whose_words_name_neither_of_two_roles_is_not_kept_though_they_are_one_so_far():
