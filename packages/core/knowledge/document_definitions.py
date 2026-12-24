@@ -565,11 +565,16 @@ def still_held(
     """The definitions as the knowledge now holds their metrics: a metric gone, or now
     equivalent by structure to the document's (an edit made it so), is no longer one it
     conflicts with; one no longer conflicting and pending of nothing is held no more.
-    Measured outcomes stand as measured while their metric is unchanged."""
+    Measured outcomes stand as measured while their metric is unchanged. One read as rows
+    where its words name a figure another defines, whatever document says it, is no more
+    than its words (figures_named.built_on)."""
     from core.knowledge.definition_structure import StructuredDefinition, compare
+    from core.knowledge.figures_named import built_on
 
     if snapshot is None:
         return list(held)
+    built = built_on(snapshot, held)
+    held = [_as_words(snapshot, d) if i in built else d for i, d in enumerate(held)]
     by_id = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     kept = []
     for d in held:
@@ -598,10 +603,30 @@ def still_held(
         if metrics or pending or d.terms or d.usable or d.named or d.read_as_words:
             kept.append(
                 d.model_copy(
-                    update={"metrics": metrics, "pending": pending, "equivalent": equivalent}
+                    update={
+                        "metrics": metrics,
+                        "pending": pending,
+                        "equivalent": equivalent,
+                    }
                 )
             )
     return kept
+
+
+def _as_words(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefinition:
+    """A definition read by no structure: against the metrics of its word pending, else the
+    document's words (formulas)."""
+    pending = list(dict.fromkeys([*d.pending, *d.metrics, *d.equivalent]))
+    words = d.model_copy(
+        update={
+            "structure": None,
+            "usable": False,
+            "metrics": [],
+            "equivalent": [],
+            "pending": pending,
+        }
+    )
+    return formulas(snapshot, words)
 
 
 def adopted(snapshot: KnowledgeSnapshot | None) -> list[DocumentDefinition]:

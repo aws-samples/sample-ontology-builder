@@ -5,6 +5,7 @@ beside them, and the structure was dropped (2026-12-24). Synthetic tables and do
 
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,8 @@ from core.knowledge.definition_structure import (
     structured,
     tool_spec,
 )
+from core.knowledge.document_definitions import DocumentDefinition
+from core.query.definition_choice import _adopted_calculation, document_term
 
 ROOMS, GUESTS = "stay.rooms", "stay.guests"
 KNOWN = snapshot(
@@ -306,3 +309,38 @@ def test_what_a_reading_left_out_is_said_to_who_writes_by_it():
     assert "stays_a_year > 20" in said and "in the past year" in said
     # The reason beside a definition is no words of a condition: said with its meaning alone.
     assert "guests ask" not in described(KNOWN, whole("Sea view room", SEA | REMARK))
+
+
+GOLD = {"table": GUESTS, "column": "rank", "op": "=", "value": "Gold"}
+
+
+def test_each_condition_is_said_with_the_table_it_is_of():
+    read_as = whole(
+        "Gold sea room",
+        {
+            **COUNTED,
+            "conditions": [of("view", "Sea"), GOLD],
+            "related_rows": [
+                {"table": GUESTS, "conditions": [GOLD | {"value": "Blue"}], "absent": True}
+            ],
+        },
+    )
+    said = described(KNOWN, read_as)
+    assert "view = Sea" in said and f"{GUESTS}.rank = Gold" in said and f"{ROOMS}.view" not in said
+    assert f"{GUESTS}의 행이 없음(rank = Blue)" in said
+    d = DocumentDefinition(
+        word="Gold sea room", meaning="As said.", document_id="guide", usable=True,
+        structure=read_as.model_dump(mode="json"), formula="x = 1",
+    )  # fmt: skip
+    at = {"added_by": "kim", "at": datetime.now(UTC), "said": "채택"}
+    now, earlier = (document_term(KNOWN, d, **at, earlier=e) for e in (False, True))
+    assert [(r.table, r.column) for r in now.refers] == [(GUESTS, "rank"), (ROOMS, "view")]
+    assert [(r.table, r.column) for r in earlier.refers] == [(ROOMS, "rank"), (ROOMS, "view")]
+    # A term adopted in either wording is the document's still; one a person rewrote is not.
+    known = KNOWN.model_copy()
+    known._document_definitions = [d]
+    for term in (now, earlier):
+        adopted = term.model_copy(update={"document_definition": d.model_dump(mode="json")})
+        assert _adopted_calculation(known, adopted, "Gold sea room", set()) == d
+        edited = adopted.model_copy(update={"meaning": f"{term.meaning} And more."})
+        assert _adopted_calculation(known, edited, "Gold sea room", set()) is None

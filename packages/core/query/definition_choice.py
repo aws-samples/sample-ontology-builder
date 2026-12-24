@@ -413,10 +413,7 @@ def _listing_read(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> tuple[s
                 f"{member['word']} = 문서 정의: {x.meaning} "
                 f"[카탈로그로: {described(snapshot, structure)}]"
             )
-            refers += [
-                TermRef(table=structure.table, column=c.column) for c in structure.conditions
-            ]
-            refers += [TermRef(table=structure.table)] if not structure.conditions else []
+            refers += _refers(structure)
     return (
         f"[이 말이 고르는 수치 {len(said)}개, 각각 하나의 측정으로: {'; '.join(said)}]",
         list({(r.table, r.column): r for r in refers}.values()),
@@ -726,8 +723,13 @@ def _adopted_calculation(
     ):
         return None
     if d.structure and d.structure.get("mapped"):
-        original = document_term(snapshot, d, added_by=term.added_by, at=term.added_at, said="채택")
-        if term.meaning != original.meaning or term.refers != original.refers:
+        said = [
+            document_term(
+                snapshot, d, added_by=term.added_by, at=term.added_at, said="채택", earlier=earlier
+            )
+            for earlier in (False, True)
+        ]
+        if all((term.meaning, term.refers) != (each.meaning, each.refers) for each in said):
             return None
     elif term.meaning != d.meaning or term.refers:
         return None
@@ -796,13 +798,35 @@ def _executable(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> HeldDefin
     return by_code or as_read(snapshot, d, others)
 
 
+def _refers(structure: StructuredDefinition, *, earlier: bool = False) -> list[TermRef]:
+    """The columns a structure's rows are told by, each of its own table (`earlier`: as the
+    counted table's, and none of the rows of another it requires: described); the table it
+    counts where it is told by none."""
+    each = {(c.table, c.column) for c in structure.conditions}
+    each |= {(c.table, x) for c in structure.comparisons for x in (c.column, c.other)}
+    if earlier:
+        each = {(structure.table or "", column) for _, column in each}
+    else:
+        each |= {(c.table, c.column) for r in structure.related_rows for c in r.conditions}
+    if not each and structure.table:
+        return [TermRef(table=structure.table)]
+    return [TermRef(table=table, column=column) for table, column in sorted(each)]
+
+
 def document_term(
-    snapshot: KnowledgeSnapshot, d: DocumentDefinition, *, added_by: str, at: datetime, said: str
+    snapshot: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    *,
+    added_by: str,
+    at: datetime,
+    said: str,
+    earlier: bool = False,
 ) -> TermKnowledge:
     """A document's definition as a term: its words and the structure it was read as (what
     the paths count by), its refers that structure's columns. `said`: how it stands (자료
     기준(미승인) while a candidate, 채택 once adopted). One of no rows counted (a code list,
-    a route rule) refers to nothing: its labels and reads are applied from the definition."""
+    a route rule) refers to nothing: its labels and reads are applied from the definition.
+    `earlier`: as it was written before (described), to tell a term adopted then."""
     structure = StructuredDefinition.model_validate(d.structure) if d.structure else None
     if structure is None or structure.table is None:
         return TermKnowledge(
@@ -812,17 +836,13 @@ def document_term(
             added_by=added_by,
             added_at=at,
         )
-    columns = {c.column for c in structure.conditions} | {
-        x for c in structure.comparisons for x in (c.column, c.other)
-    }
     return TermKnowledge(
         term=d.word,
         meaning=(
             f"{said}, {of_document(d)} 정의: {d.meaning} "
-            f"[카탈로그로: {described(snapshot, structure)}]"
+            f"[카탈로그로: {described(snapshot, structure, earlier=earlier)}]"
         ),
-        refers=[TermRef(table=structure.table, column=c) for c in sorted(columns)]
-        or [TermRef(table=structure.table)],
+        refers=_refers(structure, earlier=earlier),
         source=f"document:{d.document_id}",
         added_by=added_by,
         added_at=at,
@@ -1273,16 +1293,12 @@ def definition_option(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Opt
     said = f"자료 기준(미승인), {of_document(d)} '{d.word}' 정의"
     if d.usable and d.structure and not _no_reading(d.structure):
         structure = StructuredDefinition.model_validate(d.structure)
-        columns = {c.column for c in structure.conditions} | {
-            x for c in structure.comparisons for x in (c.column, c.other)
-        }
         read_as = _executable(snapshot, d) if d.calculation and d.calculation.held else None
         return Option(
             label=label,
             description=description,
             meaning=f"{said}: {d.meaning} [카탈로그로: {described(snapshot, structure)}]",
-            refers=[TermRef(table=structure.table, column=c) for c in sorted(columns)]
-            or [TermRef(table=structure.table)],
+            refers=_refers(structure),
             held=read_as.model_dump(mode="json") if read_as is not None else None,
             documents=[d.document_id],
         )

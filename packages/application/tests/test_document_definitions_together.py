@@ -1,13 +1,19 @@
-"""A document's rules as they are registered (application/knowledge/document_definitions.
-register): one the document names defines that name, and one that says what codes mean names
-them. Synthetic tables and wording; what the model reads is given."""
+"""A document's definitions held to one another as they are registered (application/knowledge/
+document_definitions.register), and its rules: a value of a list is read on the list's column
+(core/documents/listed_values.py), a definition built on another no column holds is not the
+figure it was read to (core/knowledge/figures_named.py), a rule the document names defines that
+name, and one that says what codes mean names them. Synthetic tables and wording; what the
+model reads is given."""
 
 from datetime import UTC, datetime
+
+import pytest
 
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.document_definitions import Comparer, pending, register
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
+from core.analysis.interpret import Filter
 from core.analysis.json_text import JsonField
 from core.documents.model import (
     Document,
@@ -17,7 +23,7 @@ from core.documents.model import (
     StatementShape,
 )
 from core.knowledge.definition_structure import StructuredDefinition
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
 GUESTS = "stay.guests"
@@ -142,6 +148,137 @@ def registered(readings, *statements, known=KNOWN):
     return {d.word: d for d in pending(registry.records, "p")}, asked
 
 
+# What a list of the document names is read on the list's column.
+LISTED = said("definition", "Visit rhythm", "Weekly, Monthly or Rarely.", items=RHYTHM)
+LIST = labels("visits", Weekly="Weekly", Monthly="Monthly", Rarely="Rarely")
+
+
+def test_a_value_of_a_list_is_read_on_the_column_the_list_is_of():
+    found, _ = registered(
+        {
+            "Visit rhythm": LIST,
+            "Weekly": counted(of("logins", "Weekly"), left_out=[left("comes often", "usual")]),
+            "Monthly": counted(of("visits", "Monthly")),
+            "Rarely": unread(left("less than once a year", "condition")),
+        },
+        LISTED,
+        said("definition", "Weekly", "A weekly guest comes often."),
+        said("definition", "Monthly", "A monthly guest comes each month."),
+        said("definition", "Rarely", "Comes less than once a year."),
+    )
+    for word in RHYTHM:
+        [condition] = found[word].structure["conditions"]
+        assert (condition["column"], condition["value"]) == ("visits", word), word
+        assert found[word].usable and found[word].partial is None
+    # What else was said of the rows stays beside them.
+    assert found["Weekly"].structure["left_out"][0]["words"] == "comes often"
+    assert found["Rarely"].structure["left_out"][0] == left("less than once a year", "usual")
+
+
+def test_a_value_with_a_limit_of_its_own_or_out_of_the_lists_passage_is_read_as_it_was():
+    limit = counted(of("nights", "7", ">="))
+    logins = counted(of("logins", "Weekly"))
+    weekly = said("definition", "Weekly", "Seven nights or more.")
+    found, _ = registered({"Visit rhythm": LIST, "Weekly": limit}, LISTED, weekly)
+    assert found["Weekly"].structure["conditions"][0]["column"] == "nights"
+    elsewhere = said("definition", "Weekly", "Signs in each week.", segment=2)
+    found, _ = registered({"Visit rhythm": LIST, "Weekly": logins}, LISTED, elsewhere)
+    assert found["Weekly"].structure["conditions"][0]["column"] == "logins"
+    # Said before the list, or by a list of another thing.
+    found, _ = registered({"Visit rhythm": LIST, "Weekly": logins}, weekly, LISTED)
+    assert found["Weekly"].structure["conditions"][0]["column"] == "logins"
+    figures = said("definition", "Key figures", "Weekly and Monthly.", items=["Weekly", "Monthly"])
+    found, _ = registered(
+        {"Visit rhythm": LIST, "Weekly": logins, "Key figures": unread()}, LISTED, figures, weekly
+    )
+    assert found["Weekly"].structure["conditions"][0]["column"] == "logins"
+
+
+SCORE = said(
+    "metric",
+    "Bond Score (BS)",
+    "The bond score weighs points and nights.",
+    formula="BS = 0.3 \\times points + 0.7 \\times nights",
+)
+LOYAL = said("definition", "Loyal guest", "A guest whose BS is over 0.7.")
+READ_AS_POINTS = counted(of("points", "0.7", ">"))
+
+
+def test_a_definition_built_on_another_no_column_holds_is_not_what_it_was_read_to():
+    score = unread(left("weighs points and nights", "computation"))
+    star = said("definition", "Star guest", "A loyal guest from abroad.")
+    found, _ = registered(
+        {
+            "Bond Score (BS)": score,
+            "Loyal guest": READ_AS_POINTS,
+            "Star guest": counted(of("country", "KR", "!="), of("points", "0.7", ">")),
+        },
+        SCORE,
+        LOYAL,
+        star,
+    )
+    loyal = found["Loyal guest"]
+    assert not loyal.usable and loyal.structure is None
+    assert loyal.partial["conditions"] == [of("points", "0.7", ">")]
+    assert loyal.partial["unmapped"] == ["Bond Score (BS)"]
+    assert loyal.partial["left_out"] == [left("Bond Score (BS)", "condition")]
+    # What is built on that in turn is not either.
+    assert found["Star guest"].partial["unmapped"] == ["Loyal guest"]
+
+
+@pytest.mark.parametrize(
+    ("score", "loyal", "known"),
+    [
+        # The score is a column's.
+        ({"mapped": True, "table": GUESTS, "column": "points"}, READ_AS_POINTS, KNOWN),
+        # The name is said beside the definition, not in it.
+        (None, READ_AS_POINTS | {"left_out": [left("whose BS is over 0.7", "remark")]}, KNOWN),
+        # Nothing was read of it: whether a column holds it is not known.
+        (None, READ_AS_POINTS, KNOWN),
+    ],
+)
+def test_a_name_a_column_holds_or_that_nothing_is_known_of_keeps_what_was_read(score, loyal, known):
+    plain = said("metric", "Bond Score (BS)", "The bond score weighs points and nights.")
+    found, _ = registered(
+        {"Bond Score (BS)": score, "Loyal guest": loyal}, plain, LOYAL, known=known
+    )
+    assert found["Loyal guest"].usable
+
+
+def test_a_column_called_by_the_name_holds_it_unless_the_document_computes_it_of_that_column():
+    called = KNOWN.model_copy(deep=True)
+    called.tables[0].columns[4].label = "Bond score"
+    apart = unread(left("weighs points and nights", "computation"))
+    readings = {"Bond Score (BS)": apart, "Loyal guest": READ_AS_POINTS}
+    plain = said("metric", "Bond Score (BS)", "The bond score weighs points and nights.")
+    found, _ = registered(readings, plain, LOYAL, known=called)
+    assert found["Loyal guest"].usable
+    # Its formula takes the column as a part: the column is not the score.
+    found, _ = registered(readings, SCORE, LOYAL, known=called)
+    assert not found["Loyal guest"].usable
+
+
+def test_a_count_is_not_the_share_the_documents_formula_makes():
+    share = said(
+        "metric",
+        "Long stay share",
+        "The share of guests staying over 14 nights.",
+        formula="Long stay share = \\frac{long stays}{all stays}",
+    )
+    long = counted(of("nights", "14", ">"))
+    found, _ = registered({"Long stay share": long}, share)
+    held = found["Long stay share"]
+    assert not held.usable and held.partial["conditions"] == [of("nights", "14", ">")]
+    assert held.partial["left_out"][0]["what"] == "computation"
+    # An average may be written as a sum over a count: it is the column's.
+    mean = said("metric", "Mean nights", "The mean.", formula="Mean = \\frac{nights}{guests}")
+    average = {"mapped": True, "table": GUESTS, "aggregation": "avg", "column": "nights"}
+    assert registered({"Mean nights": average}, mean)[0]["Mean nights"].usable
+    # A count written as a count is itself.
+    total = said("metric", "Long stays", "How many.", formula="Long stays = stays over 14 nights")
+    assert registered({"Long stays": long}, total)[0]["Long stays"].usable
+
+
 # Rules.
 LONG = "From the 14th night on, a stay is a long one."
 
@@ -211,3 +348,23 @@ def test_a_rule_saying_what_codes_mean_names_them():
     weights = "View 7 counts 2 points, view 8 one."
     weighed = labels("extras.view", **{"7": "7", "8": "8"})
     assert registered({weights: weighed}, said("rule", "", weights))[0] == {}
+
+
+def test_a_class_held_against_a_metric_of_its_name_is_pending_where_it_is_not_whole():
+    guests = MetricKnowledge(
+        id=f"{GUESTS}.loyal",
+        name="loyal",
+        label="Loyal guest",
+        table=GUESTS,
+        aggregation="count",
+        target_column=None,
+        filters=[Filter(column="points", op=">", value="0.7")],
+        time_column=None,
+    )
+    known = KNOWN.model_copy(update={"metrics": [guests]})
+    score = unread(left("weighs points and nights", "computation"))
+    readings = {"Bond Score (BS)": score, "Loyal guest": READ_AS_POINTS}
+    alone, _ = registered({"Loyal guest": READ_AS_POINTS}, LOYAL, known=known)
+    assert "Loyal guest" not in alone or alone["Loyal guest"].equivalent == [guests.id]
+    held, _ = registered(readings, SCORE, LOYAL, known=known)
+    assert held["Loyal guest"].pending == [guests.id] and not held["Loyal guest"].equivalent

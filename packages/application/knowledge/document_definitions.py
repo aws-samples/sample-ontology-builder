@@ -37,6 +37,7 @@ from application.knowledge.expansion_store import (
     every,
 )
 from core.analysis.athena import QueryResult
+from core.documents.listed_values import of_their_lists
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement
 from core.documents.resolve import normalized
 from core.knowledge.concepts import entity_iri
@@ -44,10 +45,13 @@ from core.knowledge.definition_structure import (
     MOST_TABLES,
     CodeLabel,
     DefinedCondition,
+    LeftOut,
     StructuredDefinition,
     as_metric,
     catalog_slice,
     compare,
+    counts_a_part,
+    lacking,
     measurable,
     measured,
     measurement,
@@ -71,6 +75,7 @@ from core.knowledge.document_definitions import (
     unread,
 )
 from core.knowledge.edit import TermAdd
+from core.knowledge.figures_named import built_on
 from core.knowledge.forms import basis
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import STORED, KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
@@ -486,8 +491,11 @@ def compared(
 def _as_defined(
     snapshot: KnowledgeSnapshot, definition: DocumentDefinition, read: StructuredDefinition
 ) -> StructuredDefinition:
-    """`read` as far as it is the definition's: not the whole of it where it counts every row
-    of its table for a class the definition says more of, whatever its reading calls the rest."""
+    """`read` as far as it is the definition's: not the whole of it where it only counts a
+    part of the figure the document's own formula makes, nor where it counts every row of its
+    table for a class the definition says more of, whatever its reading calls the rest."""
+    if read.mapped and counts_a_part(read, definition.formula):
+        return lacking(read, LeftOut(words=definition.formula, what="computation"))
     if read.mapped and definition.kind == "definition" and _every_row(snapshot, read):
         return read.model_copy(
             update={"mapped": False, "unmapped": [p.words for p in read.left_out]}
@@ -874,6 +882,40 @@ def one_per_structure(
     return kept
 
 
+def _of_their_lists(
+    snapshot: KnowledgeSnapshot, analysis: DocumentAnalysis, found: list[DocumentDefinition]
+) -> list[DocumentDefinition]:
+    """The definitions of the values a list of the document names, each read on the column its
+    list is of (core.documents.listed_values)."""
+    read = of_their_lists(snapshot, analysis, found)
+    return [_read_as(snapshot, d, read[i]) if i in read else d for i, d in enumerate(found)]
+
+
+def _with_figures(
+    snapshot: KnowledgeSnapshot, found: list[DocumentDefinition], comparer: Comparer | None
+) -> list[DocumentDefinition]:
+    """The definitions with those that list the document's figures read as them (by_members),
+    none read whole that is built on another no column holds: what it was read to is another
+    figure's (built_on). One held no more may be what a third is built on."""
+    while True:
+        figures = [by_members(snapshot, d, found) for d in found]
+        built = built_on(snapshot, figures)
+        if not built:
+            return figures
+        for i, names in built.items():
+            d = found[i]
+            read = lacking(
+                StructuredDefinition.model_validate(d.structure),
+                *(LeftOut(words=name, what="condition") for name in names),
+            )
+            named = metrics_named(snapshot, d.word)
+            found[i] = (
+                _against(snapshot, d, read, named, comparer)
+                if named
+                else _read_as(snapshot, d, read)
+            )
+
+
 def _measured(
     snapshot: KnowledgeSnapshot,
     structure: StructuredDefinition,
@@ -1166,11 +1208,12 @@ def register(
             rules = [d for d in found if not d.word]
             taken = _taken(current, rules, read)
             read += pool.map(lambda d: _of_rule(current, d, comparer, own, taken), rules)
+        read = _of_their_lists(current, analysis, read)
         found = one_per_structure(current, read)
         # A definition read by no structure, read by the instances it lists.
         found = [by_instances(current, analysis, d) for d in found]
         # One read by neither, read as the figures it lists (the document's own beside).
-        found = [by_members(current, d, found) for d in found]
+        found = _with_figures(current, found, comparer)
         # One saying it is the rest of another (기타 장르), read as that one turned.
         found = [by_complement(current, d, found) for d in found]
         # What was read of one in part stands beside its words alone.

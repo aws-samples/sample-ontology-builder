@@ -36,6 +36,7 @@ from core.bedrock import SHORT_ANSWER_TOKENS
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import MODEL, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.knowledge.written_formula import arithmetic_of
 from core.literals import exact_literal
 from core.prompts import text
 from core.query.context import converse_within
@@ -266,9 +267,13 @@ def tables_holding(snapshot: KnowledgeSnapshot, items: Sequence[str]) -> list[st
     return sorted(held, key=lambda t: -held[t])
 
 
-def described(snapshot: KnowledgeSnapshot, definition: StructuredDefinition) -> str:
+def described(
+    snapshot: KnowledgeSnapshot, definition: StructuredDefinition, *, earlier: bool = False
+) -> str:
     """The structure in the catalog's words, for the model writing a question's answer:
-    the rows it counts and the conditions on them."""
+    the rows it counts and the conditions on them, a column of another table by that table's
+    name. `earlier`: as it was said before that, and before the conditions of the rows of
+    another table were (2026-12-24): a term adopted then holds those words."""
     by_id = {t.id: t for t in snapshot.tables}
 
     def column(table: str, name: str | None) -> str:
@@ -279,19 +284,24 @@ def described(snapshot: KnowledgeSnapshot, definition: StructuredDefinition) -> 
         )
         return f"{name}({found.label})" if found is not None and found.label else str(name)
 
+    def limit(c: DefinedCondition, rows: str) -> str:
+        name = c.column if earlier or c.table == rows else f"{c.table}.{c.column}"
+        return f"{name} {c.op} {c.value if isinstance(c.value, str) else ', '.join(c.value)}"
+
+    def of(related: RelatedRows) -> str:
+        said = [] if earlier else [limit(c, related.table) for c in related.conditions]
+        if related.within_days:
+            said.append(f"최근 {related.within_days}일, {related.time_column}")
+        return f"({'; '.join(said)})" if said else ""
+
     table = definition.table or ""
-    parts = [
-        f"{c.column} {c.op} {c.value if isinstance(c.value, str) else ', '.join(c.value)}"
-        for c in definition.conditions
-    ]
+    parts = [limit(c, table) for c in definition.conditions]
     parts += [
         f"{column(c.table, c.column)} {c.op} {c.factor:g} * {column(c.table, c.other)}"
         for c in definition.comparisons
     ]
     parts += [
-        f"{r.table}의 행이 {'없음' if r.absent else '있음'}"
-        + (f"(최근 {r.within_days}일, {r.time_column})" if r.within_days else "")
-        for r in definition.related_rows
+        f"{r.table}의 행이 {'없음' if r.absent else '있음'}{of(r)}" for r in definition.related_rows
     ]
     figure = f"{definition.aggregation}({definition.column or '*'})"
     # What the definition says beside, that a reader could take for one more condition.
@@ -635,6 +645,36 @@ def _amounts_unnamed(snapshot: KnowledgeSnapshot, read: RecordedDefinition) -> R
                 *read.left_out,
                 *(LeftOut(words=f"{c.value}: {c.label}", what="remark") for c in beside),
             ],
+        }
+    )
+
+
+# An operation between two figures, as a document's formula writes it.
+_OPERATED = re.compile(r"\\[dt]?frac|\\times|\\cdot|\\div|[*/\u00d7\u00f7\u00b7]")
+
+
+def counts_a_part(read: StructuredDefinition, formula: str) -> bool:
+    """Whether the structure is a part of the figure the document's `formula` makes (the rows
+    over the line of a share of them): it counts or adds up, where every side of the formula
+    divides or multiplies. An average is written as a sum over a count, and a comparison
+    holds a multiple of its own: neither tells."""
+    sides = arithmetic_of(formula)
+    return (
+        read.aggregation in ("count", "count_distinct", "sum")
+        and not read.comparisons
+        and bool(sides)
+        and all(_OPERATED.search(side) for side in sides)
+    )
+
+
+def lacking(read: StructuredDefinition, *parts: LeftOut) -> StructuredDefinition:
+    """A structure read whole that is not the whole of its definition, for the `parts` said
+    beside it."""
+    return read.model_copy(
+        update={
+            "mapped": False,
+            "unmapped": [*read.unmapped, *(p.words for p in parts)],
+            "left_out": [*read.left_out, *parts],
         }
     )
 
