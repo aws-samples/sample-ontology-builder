@@ -790,8 +790,12 @@ def _by_code_names(
     named = snapshot.model_copy()
     named._document_definitions = [d for d in read if (d.structure or {}).get("code_labels")]
     known = with_document_labels(named)
+    # Never the code itself: "a late payer" says no A, "3 months" no 3.
     codes = {
-        (t.id, c.name): {v: {v, x.meaning, x.display} for v, x in c.value_labels.items()}
+        (t.id, c.name): {
+            v: {n for n in (x.meaning, x.display) if n and word(n) != word(v)}
+            for v, x in c.value_labels.items()
+        }
         for t in with_field_columns(known).tables
         for c in t.columns
         if f"{t.id}.{c.name}" in known._document_labels
@@ -816,7 +820,7 @@ def _by_code_names(
         read_to = [(codes[t, c], values) for t, c, values in said if (t, c) in codes]
         if not all(set(values) <= held.keys() for held, values in read_to):
             return False
-        names = {name for held, values in read_to for v in values for name in held[v] if name}
+        names = {name for held, values in read_to for v in values for name in held[v]}
         text = f"{d.word}\n{d.meaning}"
         return any(says(text, name) or says(name, d.word) for name in names)
 

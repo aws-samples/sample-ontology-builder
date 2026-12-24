@@ -597,6 +597,37 @@ def test_a_code_is_a_definitions_only_where_its_words_call_it_so():
     assert found["Paused"].usable
 
 
+@pytest.mark.parametrize(
+    "code", ["A", "3", "IN", "GD"], ids=["a_letter", "a_number", "a_word", "letters"]
+)
+def test_a_code_written_as_a_word_of_the_definition_is_not_called_so(code):
+    """Codes C, B and A, or 3, 2 and 1: "a late payer" says no A, "3 months" no 3."""
+    states = {"N": "New", "P": "Paused", code: "Closed"}
+    told = CODED.tables[0].model_copy(
+        update={
+            "columns": [
+                *CODED.tables[0].columns[:-1],
+                column("state", "Guest state", values=list(states)),
+            ]
+        }
+    )
+    known = CODED.model_copy(update={"tables": [told]})
+    names = said("definition", "Guest state", "What a guest is.", items=list(states))
+    late = said("definition", "Late payer", "A guest who paid 3 months late, in GD or not.")
+    then = by_the_names(counted(of("state", code)), [])
+    readings = {"Guest state": labels("state", **states), "Late payer": then}
+    found, _ = registered(readings, names, late, known=known)
+    assert not found["Late payer"].usable
+    # Nor by a list that calls its codes by themselves: it names none.
+    itself = labels("state", **{value: value for value in states})
+    found, _ = registered(readings | {"Guest state": itself}, names, late, known=known)
+    assert not found["Late payer"].usable
+    # By the name the document gives it, it is.
+    closed = said("definition", "Late payer", "A guest whose account is closed.")
+    found, _ = registered(readings, names, closed, known=known)
+    assert found["Late payer"].usable
+
+
 def test_a_list_read_by_the_names_puts_each_of_its_values_on_its_column():
     """Two columns call a code Paused: the one defined after a list is the list's."""
     told = CODED.tables[0].model_copy(
