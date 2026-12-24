@@ -20,8 +20,10 @@ with, not only to a number it writes (`paired`): a mapping writing A=4 .. D=1, o
 moved, writes every number given and none where it was given (`Unsourced.moved`). The
 pairs are read from where the values and the numbers stand in one piece of the text, never
 from its words: each value once, a number after each (or before each, or the values listed
-and then as many numbers), of two values or more. Two pieces pairing a value otherwise say
-nothing of it.
+and then as many numbers), of two values or more. A value's part of the text may write
+several (a formula's branch, "0.9 - loss / 10 if Good"): their places do not say which of
+them the value is read as, so it is held to being one of them. Two pieces with none in
+common for a value say nothing of it.
 
 told_parts holds what this finds to every path, as it holds a definition's numbers: the
 writer is sent back once, told which mapping no one gave and what to do instead (ask with
@@ -31,6 +33,7 @@ concrete proposals, or answer the rest and name the figure left out).
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from itertools import combinations
 
 import sqlglot
 from sqlglot import exp
@@ -97,18 +100,21 @@ class Mapping:
 class Unsourced:
     """A mapping some of whose numbers nothing given says (`missing`), or whose values a
     text given pairs with other numbers than it does (`moved`: the value, the number the
-    mapping reads it as, the number given for it)."""
+    mapping reads it as, the numbers given for it)."""
 
     mapping: Mapping
     missing: tuple[float, ...]
-    moved: tuple[tuple[str, float, float], ...] = ()
+    moved: tuple[tuple[str, float, tuple[float, ...]], ...] = ()
 
     def said(self) -> str:
-        """What of it no one gave: the numbers, then each pair moved and the one given."""
+        """What of it no one gave: the numbers, then each pair moved and what was given."""
         return ", ".join(
             [
                 *(f"{n:g}" for n in self.missing),
-                *(f"'{v}' → {n:g} (받은 대응: '{v}' → {g:g})" for v, n, g in self.moved),
+                *(
+                    f"'{v}' → {n:g} (받은 대응: '{v}' → {' 또는 '.join(f'{g:g}' for g in given)})"
+                    for v, n, given in self.moved
+                ),
             ]
         )
 
@@ -312,12 +318,12 @@ def _spans(value: str, piece: str) -> list[int]:
     return [m.start() for m in re.finditer(before + re.escape(word) + after, piece, flags)]
 
 
-def paired(piece: str, values: Sequence[str]) -> dict[str, float]:
-    """The number `piece` pairs each of `values` with, read from where they stand (module
-    doc): each value written once (one written twice: none), numbers after each value
-    (before the next), or before
-    each, or the values listed and then as many numbers (or the numbers, then the values).
-    Of two values or more, and of one way alone: none otherwise."""
+def paired(piece: str, values: Sequence[str]) -> dict[str, tuple[float, ...]]:
+    """The numbers `piece` pairs each of `values` with, read from where they stand (module
+    doc), the nearest first: each value written once (one written twice: none), numbers
+    after each value (before the next), or before each, or the values listed and then as
+    many numbers (or the numbers, then the values). Of two values or more, and of one way
+    alone: none otherwise."""
     at: list[tuple[int, str]] = []
     for value in dict.fromkeys(values):
         found = _spans(value, piece)
@@ -339,27 +345,30 @@ def paired(piece: str, values: Sequence[str]) -> dict[str, float]:
     for p, n in numbers:
         gaps[sum(1 for e in edges if e < p)].append(n)
     k = len(at)
-    ways: list[dict[str, float]] = []
+    ways: list[dict[str, tuple[float, ...]]] = []
     if all(gaps[i + 1] for i in range(k)):
-        ways.append({v: gaps[i + 1][0] for i, (_, v) in enumerate(at)})
+        ways.append({v: tuple(dict.fromkeys(gaps[i + 1])) for i, (_, v) in enumerate(at)})
     if all(gaps[i] for i in range(k)):
-        ways.append({v: gaps[i][-1] for i, (_, v) in enumerate(at)})
+        ways.append({v: tuple(dict.fromkeys(gaps[i][::-1])) for i, (_, v) in enumerate(at)})
     if not any(gaps[1:k]) and len(gaps[k]) == k:
-        ways.append({v: gaps[k][i] for i, (_, v) in enumerate(at)})
+        ways.append({v: (gaps[k][i],) for i, (_, v) in enumerate(at)})
     if not any(gaps[1 : k + 1]) and len(gaps[0]) == k:
-        ways.append({v: gaps[0][i] for i, (_, v) in enumerate(at)})
+        ways.append({v: (gaps[0][i],) for i, (_, v) in enumerate(at)})
     return ways[0] if len(ways) == 1 else {}
 
 
-def _pairs_given(pieces_: Iterable[str], values: Sequence[str]) -> dict[str, float]:
-    """The number the pieces pair each value with; a value two pieces pair otherwise, none."""
-    found: dict[str, float] = {}
-    torn: set[str] = set()
+def _pairs_given(pieces_: Iterable[str], values: Sequence[str]) -> dict[str, tuple[float, ...]]:
+    """The numbers the pieces pair each value with, every piece's; none for a value two
+    pieces pair with nothing in common (they say other things of it)."""
+    given: dict[str, dict[tuple[float, ...], None]] = {}
     for piece in pieces_:
-        for value, number in paired(piece, values).items():
-            if found.setdefault(value, number) != number:
-                torn.add(value)
-    return {v: n for v, n in found.items() if v not in torn}
+        for value, numbers in paired(piece, values).items():
+            given.setdefault(value, {})[numbers] = None
+    return {
+        value: tuple(dict.fromkeys(n for numbers in ways for n in numbers))
+        for value, ways in given.items()
+        if all(set(one) & set(other) for one, other in combinations(ways, 2))
+    }
 
 
 def pieces(texts: Iterable[str]) -> list[str]:
@@ -408,7 +417,7 @@ def unsourced(
                 used
                 and mapping.otherwise != number
                 and all(
-                    given_pairs.get(v) == number
+                    number in given_pairs.get(v, ())
                     and any(_stated_points(p, v, number) for p in sayers)
                     for v in used
                 )
@@ -421,7 +430,7 @@ def unsourced(
         moved = tuple(
             (v, n, given_pairs[v])
             for v, n in mapping.pairs
-            if v in given_pairs and given_pairs[v] != n
+            if v in given_pairs and n not in given_pairs[v]
         )
         if missing or moved:
             found.append(Unsourced(mapping, missing, moved))

@@ -760,7 +760,7 @@ REVERSED = {"A": 1, "B": 2, "C": 3, "D": 4}
 
 def test_a_text_pairs_each_value_with_the_number_where_it_stands():
     values = ["A", "B", "C", "D"]
-    want = {"A": 1.0, "B": 2.0, "C": 3.0, "D": 4.0}
+    want = {"A": (1.0,), "B": (2.0,), "C": (3.0,), "D": (4.0,)}
     assert paired("A=1, B=2, C=3, D=4", values) == want
     assert paired("등급 A는 1점, B는 2점, C는 3점, D는 4점", values) == want
     assert paired("1 for A, 2 for B, 3 for C, 4 for D", values) == want
@@ -782,10 +782,48 @@ def test_a_mapping_moving_a_pair_given_writes_every_number_given_and_is_unsource
     assert "'A' → 4 (받은 대응: 'A' → 1)" in moved.said()
     one = Mapping("grade", "", (("A", 1.0), ("B", 3.0), ("C", 2.0), ("D", 4.0)))
     [swapped] = unsourced([one], given)
-    assert [(v, n, g) for v, n, g in swapped.moved] == [("B", 3.0, 2.0), ("C", 2.0, 3.0)]
+    assert list(swapped.moved) == [("B", 3.0, (2.0,)), ("C", 2.0, (3.0,))]
     # Two texts pairing a value otherwise say nothing of it: its number is only present.
     torn = ["Count A=1, B=2, C=3, D=4.", "Or A=4, B=3, C=2, D=1."]
     assert unsourced([turned], torn) == []
+
+
+def test_a_value_whose_part_writes_several_numbers_is_held_to_being_one_of_them():
+    # A formula written by cases: the number of each case stands with another part's.
+    by_case = (
+        r"SHELF = \begin{cases} 0.9 - \frac{draft}{10} & \text{if seal = 'Tight'} "
+        r"\\ 0.6 - \frac{draft}{20} & \text{if seal = 'Loose'} "
+        r"\\ 0.3 & \text{if seal = 'Torn'} \end{cases}"
+    )
+    values = ["Tight", "Loose", "Torn"]
+    assert paired(by_case, values) == {
+        "Tight": (10.0, 0.9),
+        "Loose": (20.0, 0.6),
+        "Torn": (0.3,),
+    }
+    right = Mapping("seal", "", (("Tight", 0.9), ("Loose", 0.6), ("Torn", 0.3)))
+    assert unsourced([right], [by_case]) == []
+    # A number of another value's part is still none of its own.
+    turned = Mapping("seal", "", (("Tight", 0.6), ("Loose", 0.9), ("Torn", 0.3)))
+    [moved] = unsourced([turned], [by_case])
+    assert moved.missing == ()
+    assert list(moved.moved) == [("Tight", 0.6, (10.0, 0.9)), ("Loose", 0.9, (20.0, 0.6))]
+    assert "'Tight' → 0.6 (받은 대응: 'Tight' → 10 또는 0.9)" in moved.said()
+
+
+def test_texts_that_share_a_number_for_a_value_are_held_together_and_apart_say_nothing():
+    several = "Top is 5 points with weight 2, Mid is 3 points with weight 1."
+    alone = "Top 5, Mid 3."
+    read = Mapping("band", "", (("Top", 5.0), ("Mid", 3.0)))
+    weighed = Mapping("band", "", (("Top", 2.0), ("Mid", 1.0)))
+    turned = Mapping("band", "", (("Top", 3.0), ("Mid", 5.0)))
+    for given in ([several, alone], [alone, several]):
+        assert unsourced([read], given) == []
+        assert unsourced([weighed], given) == []
+        [moved] = unsourced([turned], given)
+        assert [v for v, _, _ in moved.moved] == ["Top", "Mid"]
+    # A third pairing it with neither: the three say no one thing of the value.
+    assert unsourced([turned], [several, alone, "Top 9, Mid 8, of 3 and 5."]) == []
 
 
 def test_unspaced_japanese_points_are_evidence_only_for_their_exact_grade_pairs():
