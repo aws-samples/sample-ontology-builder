@@ -52,7 +52,7 @@ _PIECE = re.compile(r"(?<=[.;!?。])\s+|\n+")
 _NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A-Za-z0-9_])")
 # A Japanese score written immediately after its value and particle ("Fineを3点").
 _POINTS = re.compile(
-    r"\s*[をはに]\s*([0-9]+(?:\.[0-9]+)?)\s*点(?=$|[\s、。,.;)\uFF09]|として|とする)"
+    r"\s*[をはに]\s*([0-9]+(?:\.[0-9]+)?)\s*点(?=$|[\s、。,.;()\uFF08\uFF09]|として|とする)"
 )
 _DENIED_POINTS = re.compile(r"ではなく|でなく|しない|いない|ません|除外|以外|違う|異なる")
 # A value or a name this short is read with its letters' case, as a whole: one or two

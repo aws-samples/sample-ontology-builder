@@ -851,6 +851,22 @@ def test_unspaced_japanese_points_are_evidence_only_for_their_exact_grade_pairs(
     assert unsourced([grade], [given, "Fineを1点、Fairを3点。"])
 
 
+def test_a_note_in_brackets_after_japanese_points_ends_the_number():
+    for opened, closed in (("\uff08", "\uff09"), ("(", ")")):
+        given = "、".join(
+            f"{grade}は{points}点{opened}重み{weight}{closed}"
+            for grade, points, weight in (("Low", 3, 1), ("Medium", 2, 2), ("High", 1, 3))
+        )
+        assert (
+            unsourced([Mapping("grade", "", (("Low", 3), ("Medium", 2), ("High", 1)))], [given])
+            == []
+        )
+        [moved] = unsourced(
+            [Mapping("grade", "", (("Low", 4), ("Medium", 2), ("High", 1)))], [given]
+        )
+        assert "4" in moved.said()
+
+
 def test_spec_a_mapping_given_in_the_question_with_its_pairs_moved_is_sent_back():
     asked = f"{ASKED}, counting A as 1, B as 2, C as 3 and D as 4"
     found, model = _by_spec(asked, _mapped_spec(GRADED), _mapped_spec(REVERSED))
