@@ -189,14 +189,20 @@ When one period covers the whole question, the spec holds it once and the compil
 
 - When no date condition can be one of the stated periods, the spec is sent back to the model once, with the missing words (`sent_back.condition_dropped`). The same happens when a figure, or a rate made of figures, is named by a period that its own dates do not hold ("March sales" with no date at all)
 - When the period is still missing after that, this path does not answer, because the figures would count other rows than the ones asked for. The next path is tried (`period.unheld`)
-- The answer says which days, or hours, each figure was computed from (`sense.dated_by`). It also says when a figure has no condition on a date (`sense.undated`), such as all members beside the sign-ups of March
-- A rate of a period's rows to rows of every date is sent back once as well, unless one figure is the other's on those days. "The share of grade G in March's sign-ups" with the month missing from the total, and "March's grade G sign-ups in all members", are written as the same two figures, so the model is asked which one the question means
+- The answer says which days, or hours, each figure was computed from (`sense.dated_by`). It also says when a figure has no condition on a date (`sense.undated`), such as all members beside the sign-ups of March, whether March is kept by dates, by a text (`202603`) or by a number of its own
+- A figure made of two others (a ratio, a change, a difference or a sum) is sent back once as well when only one of the two is of the period. "The share of grade G in March's sign-ups" with the month missing from the total, "the share of March in this year's sign-ups" with the year missing from it, and "March's grade G sign-ups in all members" are written as the same two figures, so the model is asked which one the question means. When it leaves the other figure as it was, the first reading is answered, and the answer says that the other figure is of every date. When it moves the period to the other figure alone, the next path is tried (`period.unheld`). A ratio that a document defines is not asked about, because its two figures are of the rows the document says
 
 The check compares the numbers in the words with the numbers the dates are written by, and with the length of time between them. The dates may be days, months or years in one column (`2026-03-01`, `202603`, `FY2025`), or a year and a month in two columns. A period is also held in these cases:
 
 - It is a year, a quarter, a month or a day between two others the question states, and one range covers them all ("2023, 2024 and 2025")
 - It is a number of months or years up to the day of the question, counted from the first day of one ("the last 5 years" from 1 January)
 - It is a quarter, and the figure is of the day the quarter ends or begins ("the balance at the end of Q2")
+- It is a month or a day typed the way it is stored ("the sign-ups of 202603")
+- It is the same months of each of several years, or months beside another column of small numbers such as a region
+- It is a week counted from its Sunday or from its Monday, or a year said by its last two digits ("the 1980s and 90s", "FY25")
+- It is a time the calendar has no number for, such as a term or a round of applications, and the dates are of its year. The number of the term itself is not checked
+
+A value that the question names beside its periods, such as "the 2025 edition" or "the second sale", is not taken for a date or a number of the period.
 
 The check does not interpret words in any language. "March" and "until March" are therefore the same to it, so a condition that only ends on 31 March passes for both. The days in the answer show which of the two was counted. A month kept by its name in another language than the question's is not recognized, so such a question is passed to the next path.
 

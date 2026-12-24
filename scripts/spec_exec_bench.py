@@ -152,6 +152,7 @@ FELL = {
     "intent": "invalid",
     SENT_BACK: "invalid",
     "period.unstated": "invalid",
+    "period.unheld": "invalid",
     REQUIRED: "invalid",
     ContextTooLarge.code: "model_error",
     ModelBusy.code: "model_error",

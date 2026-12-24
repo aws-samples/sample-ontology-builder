@@ -1,6 +1,6 @@
 """The periods a question states that a spec, saying them by its conditions, holds for no figure:
 sent back once, as a condition the question states by a number and the spec holds nowhere is
-(condition_coverage), and read so again, not answered here (period.unstated). And the days each
+(condition_coverage), and read so again, not answered here (period.unheld). And the days each
 figure is of where they are its own (said), told with the answer.
 
 A spec writes the question's one period as its own (QuerySpec.period, period_relative): every
@@ -19,17 +19,28 @@ answer says which days it counted. A figure beside others that no date keeps may
 of time ("and all members"): it is answered, said to be of every date, unless its own name says a
 period its dates do not hold ("March sales").
 
+A figure made of two (a rate, a change, a difference) is of the period only where both are of the
+rows it is asked of: the share of grade G in March's sign-ups, the month left out below, reads as
+March's grade G sign-ups in all members, and only the question says which. One of the two without
+the period the other holds is asked about once, whatever was sent back before (one_sided). Written
+so again, it is what was asked: answered as it was first read (left_so), the other figure said to
+be of every date. Written with the period on the other side alone, it is neither, and not answered
+here.
+
 The days are read however a table keeps them: a date, a year or a month written as one value
 (202603, 2026/03), a year and its months each a number in a column of its own, a year among other
 letters (FY2025, 2026Q3). And however a period is said: "2023, 2024 and 2025" is one time from the
-first of them to the last, and the last 5 years may begin with a January (the review of
-2026-12-25: right specs, sent back and then left to a later path).
+first of them to the last, the last 5 years may begin with a January, 202603 is March of its year,
+and the 90 of "1980~90년대" is a year too (the reviews of 2026-12-25: right specs, sent back and
+then left to a later path). A time the calendar has no number for (a school term, a third round of
+applications) is held by its year. A value the question names beside its periods ("the 2025
+edition") is no date and no number of theirs.
 """
 
 import calendar
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -39,10 +50,12 @@ from pydantic import BaseModel
 
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.query.counted_days import asked_day, counted, counted_by, day_written
+from core.query.held import tag_of
 from core.query.notes import Note, note
 from core.query.plan.periods import said_in
 from core.query.spec import (
     Condition,
+    ConditionTree,
     Dimension,
     During,
     Measure,
@@ -57,8 +70,12 @@ _NUMBER = re.compile(r"\d+")
 _FROM = frozenset({"=", "in", "like", "between", ">", ">="})
 _TO = frozenset({"=", "in", "like", "between", "<", "<="})
 _DAY = timedelta(days=1)
+# The most days a month has: a number past it, beside a year, is no day and no month.
+_DAYS = 31
 # The most quarters a length of time is read as (three years of them).
 _QUARTERS = 12
+# What a reading says of itself and of the question, beside what it computes.
+_TOLD = ("reason", "said", "stated", "restricting", "outputs", "time_sense")
 # A year or a month a condition writes with no day of it: "2026", "2026-03", "2026/03", "202603".
 _YEAR = re.compile(r"(?:19|20|21)\d\d")
 _MONTH = re.compile(r"((?:19|20|21)\d\d)[-/.]?(0[1-9]|1[0-2])")
@@ -89,12 +106,31 @@ class Unheld:
         return bool(self.periods or self.figures)
 
 
+@dataclass(frozen=True)
+class OneSided:
+    """A figure made of two others, one alone of which is of periods the question states: their
+    words, the name of the figure no date keeps, and whether that is the second of the two. And
+    the place of the one that is of them."""
+
+    label: str
+    periods: tuple[str, ...]
+    without: str
+    second: bool
+    of: int
+
+    def asked_in(self, told: Iterable[OneSided]) -> bool:
+        """Whether it was asked about so: each period, in as many words or not, left out on the
+        same side."""
+        before = [q for one in told if one.second == self.second for q in one.periods]
+        return all(any(_names(q, b) or _names(b, q) for b in before) for q in self.periods)
+
+
 @dataclass
 class _Dates:
     """What dates keep a figure's rows by: whether any does, the numbers its days are said by, the
     times they are of (the first and the last day, or the one an open end is said by), those that
     run till now (`since`, their first days), and the days themselves; and the words that keep
-    them by a value of no number ("March")."""
+    them by a value of no number ("March"), and those the question names beside its periods."""
 
     dated: bool = False
     numbers: set[int] = field(default_factory=set)
@@ -103,16 +139,25 @@ class _Dates:
     since: set[date] = field(default_factory=set)
     days: set[date] = field(default_factory=set)
     words: set[str] = field(default_factory=set)
+    named: set[str] = field(default_factory=set)
 
     def hold(self, quote: str, beside: AbstractSet[int] = frozenset()) -> bool:
         """Whether these can be the period `quote` says, `beside` the numbers of the question's
         others: by its year and by the rest of it, each by one of its numbers. A value of no
-        number may be the rest ("March" for "2026년 3월"), so it is not looked for beside one."""
-        said = _numbers_in(quote)
+        number may be the rest ("March" for "2026년 3월"), so it is not looked for beside one, nor
+        in a time the calendar has no number for ("2026년 1학기", March to August)."""
+        said = _numbers_said(quote)
         if not said:
             return self.dated or any(_says(quote, word) for word in self.words)
         years = {n for n in said if _YEAR.fullmatch(str(n))}
-        rest = said - years
+        # Of the years a time has, another may be said by its last two digits ("1980~90년대").
+        short = {
+            year % 100
+            for first, last in self.spans
+            for year in range(first.year, last.year + 1)
+            if year % 100 > _DAYS
+        }
+        rest = said - years - short
         if not years or not rest or self.words:
             return self._said_by(said, beside)
         # The first and the last day of whole years are said by the years, and by their own dates
@@ -120,7 +165,22 @@ class _Dates:
         times = [*self.spans, *((day,) for day in self.ends)]
         return self._said_by(years, beside) and (
             self._said_by(rest, beside)
+            or any(not _numbered(*span) for span in self.spans)
             or any(all(_written_by(day) & rest for day in time) for time in times)
+        )
+
+    @property
+    def bounded(self) -> bool:
+        """Whether a date keeps rows, or a year the question names beside its periods ("FY2025"):
+        that is no period of its own to say, and no figure of it is of every date."""
+        return self.dated or any(_YEAR_WITHIN.search(value) for value in self.named)
+
+    def of(self, periods: Iterable[str]) -> bool:
+        """Whether they keep rows by a date, or by a number or a word of the periods: a month
+        kept as a number in a column of its own is of no date, and of the period."""
+        return self.bounded or any(
+            _numbers_said(q) & self.numbers or any(_says(q, word) for word in self.words)
+            for q in periods
         )
 
     def _said_by(self, said: set[int], beside: AbstractSet[int]) -> bool:
@@ -150,98 +210,170 @@ def unheld(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec) -
     asked = periods_said(question, spec)
     if not asked or not _each_its_own(spec):
         return Unheld()
-    whole, kept = _figures(snapshot, spec)
-    numbers = {n for quote in asked for n in _numbers_in(quote)}
+    whole, kept = _figures(snapshot, spec, question, asked)
+    numbers = {n for quote in asked for n in _numbers_said(quote)}
     measures = (spec.over or spec).measures
 
-    def held(place: int, quote: str, seen: frozenset[int] = frozenset()) -> bool:
-        """Whether a figure's own dates hold a period, or those of one it is made of."""
+    def held(
+        place: int, quote: str, beside: AbstractSet[int], seen: frozenset[int] = frozenset()
+    ) -> bool:
+        """Whether a figure's own dates hold a period, or those of one it is made of, `beside`
+        the numbers of its name ("1월, 2월, 3월 가입자")."""
         if place in kept:
-            return whole.hold(quote) or kept[place].hold(quote)
+            return whole.hold(quote, beside) or kept[place].hold(quote, beside)
         derive = measures[place].derive if 0 <= place < len(measures) else None
         read = {derive.of, derive.other} - {None} - seen if derive is not None else set()
-        return derive is None or any(held(n, quote, seen | {place}) for n in read if n is not None)
+        return derive is None or any(
+            held(n, quote, beside, seen | {place}) for n in read if n is not None
+        )
+
+    def lost(place: int, figure: Measure) -> bool:
+        # The figures a definition is computed of are named by it, not by what is asked of it.
+        if "#" in (tag_of(figure) or ""):
+            return False
+        beside = _numbers_said(figure.label)
+        return any(_names(figure.label, q) and not held(place, q, beside) for q in asked)
 
     return Unheld(
         tuple(q for q in asked if not any(d.hold(q, numbers) for d in (whole, *kept.values()))),
-        tuple(
-            figure.label
-            for place, figure in enumerate(measures)
-            if any(_names(figure.label, q) and not held(place, q) for q in asked)
-        ),
+        tuple(figure.label for place, figure in enumerate(measures) if lost(place, figure)),
     )
 
 
-def rates_apart(
-    snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
-) -> dict[str, str]:
-    """The rates of a period's rows and rows no date keeps, each with the period, that are no share
-    a figure has in all of its own: "the share of grade G in March's sign-ups", the month left out
-    below, and "March's grade G sign-ups in all members" are written as the same two figures. Which
-    was asked is the writer's to say again (rate_repair), told once."""
+def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec) -> list[OneSided]:
+    """The figures made of a period's rows and of rows no date keeps. "The share of grade G in
+    March's sign-ups", the month left out below, and "March's grade G sign-ups in all members" are
+    written as the same two figures; so are the share of March in this year's, the year left out,
+    and in all there are. Which was asked is the writer's to say again (rate_repair), told once.
+    None of a definition's: its two figures are of the rows its document says."""
     asked = periods_said(question, spec)
     if not asked or not _each_its_own(spec):
-        return {}
-    whole, kept = _figures(snapshot, spec)
-    columns = _columns(snapshot)
+        return []
+    whole, kept = _figures(snapshot, spec, question, asked)
+    numbers = {n for quote in asked for n in _numbers_said(quote)}
     measures = (spec.over or spec).measures
-    found: dict[str, str] = {}
+    found: list[OneSided] = []
     for m in measures:
-        if m.derive is None or m.derive.op != "ratio" or m.derive.other is None:
+        if whole.bounded or tag_of(m) or m.derive is None or m.derive.other is None:
             continue
         ends = m.derive.of, m.derive.other
-        if whole.dated or not all(end in kept for end in ends):
-            continue
         for of, beside in (ends, ends[::-1]):
-            undated = not kept[beside].dated
-            said = [q for q in asked if undated and kept[of].hold(q) and not kept[beside].hold(q)]
-            if said and not _all_of(columns, measures[of], measures[beside]):
-                found[m.label] = said[0]
+            if of not in kept or beside not in kept or kept[beside].bounded:
+                continue
+            lost = [q for q in asked if kept[of].hold(q, numbers) and not kept[beside].hold(q)]
+            if lost:
+                second = beside == m.derive.other
+                found.append(OneSided(m.label, tuple(lost), measures[beside].label, second, of))
     return found
 
 
-def _all_of(columns: dict[tuple[str, str], ColumnKnowledge], part: Measure, whole: Measure) -> bool:
-    """Whether one figure is another's on some days: the same but for conditions on a date."""
+def left_so(
+    snapshot: KnowledgeSnapshot, question: str | None, first: QuerySpec, again: QuerySpec
+) -> bool:
+    """Whether a reading asked about figures made of two (those of the `first`, one_sided) is the
+    first again: all of it as it was, but for how the one figure's period is said ("March", of
+    every year). The first is then what was asked, for nothing but the other figure was to be
+    written again (asked so of a model, 2026-12-25: 12 of 36 right shares of all came back with
+    their March read as every year's, none with it on the other figure)."""
+    sides = one_sided(snapshot, question, first)
+    were, now = ((s.over or s).measures for s in (first, again))
+    if not sides or len(were) != len(now) or _rest(again) != _rest(first):
+        return False
+    of_period = {one.of for one in sides}
+    if not all(
+        _as_written(was, written, *(["filters"] if place in of_period else []))
+        for place, (was, written) in enumerate(zip(were, now, strict=True))
+    ):
+        return False
+    # Both by the periods the first lists: the other may have listed none.
+    asked = periods_said(question, first)
+    columns, beside = _columns(snapshot), _beside(question, asked)
 
-    def counted_as(measure: Measure) -> dict[str, Any]:
-        return measure.model_dump(exclude={"label", "filters", "decimals"})
+    def of(conditions: Sequence[Condition | ConditionTree]) -> _Dates:
+        return _dates(snapshot, columns, conditions, (), None, beside)
 
-    def undated(measure: Measure) -> list[Any]:
-        return [
-            c
-            for c in measure.filters
-            if not (isinstance(c, Condition) and _dated(columns.get((c.table, c.column))))
-        ]
+    def so(one: OneSided) -> bool:
+        lost = [c for c in were[one.of].filters if c not in now[one.of].filters]
+        new = [c for c in now[one.of].filters if c not in were[one.of].filters]
+        # By as few columns as before, and those there are: none can be answered by one there is
+        # not, whatever it says. A word or a number may be the month's ("March" for "3월"); a date
+        # that is not is more of the question, read by this one alone.
+        before, after, said = _read(lost), _read(new), of(new)
+        return (
+            before <= columns.keys()
+            and min(len(before), 1) <= len(after) <= len(before)
+            and all(of([c]).of(asked) for c in lost)
+            and not said.named
+            and (not said.dated or all(said.hold(q) for q in one.periods))
+        )
 
-    beside, within = undated(whole), undated(part)
-    alike = all(c in beside for c in within) and all(c in within for c in beside)
-    return alike and counted_as(part) == counted_as(whole)
+    return all(so(one) for one in sides)
 
 
-def said(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Note]:
+def _rest(spec: QuerySpec) -> dict[str, Any]:
+    """A reading but for its figures, the names of its groups and what it says of itself and of the
+    question; of the sense of time, whether it reads its rows as they are at a time (_in_time)."""
+    aside: dict[str, Any] = dict.fromkeys(_TOLD, True) | {"dimensions": {"__all__": {"label"}}}
+    aside |= {"over": {"measures"}} if spec.over is not None else {"measures": True}
+    return spec.model_dump(exclude=aside) | {"in_time": _in_time(spec)}
+
+
+def _read(conditions: Sequence[Condition | ConditionTree]) -> set[tuple[str, str]]:
+    """The columns some conditions keep rows by."""
+    return {
+        (part.table, part.column)
+        for condition in conditions
+        for part in _within(condition)
+        if isinstance(part, Condition)
+    }
+
+
+def _as_written(was: Measure, now: Measure, *but: str) -> bool:
+    """Whether a figure is written as it was, its name and a table it leaves out aside."""
+    aside = {"label", *but} | ({"table"} if now.table is None else set())
+    return now.model_dump(exclude=aside) == was.model_dump(exclude=aside)
+
+
+def still_unheld(
+    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec, told: Sequence[OneSided]
+) -> tuple[str, ...]:
+    """The periods (or the figures named by one) a reading does not hold when it is to answer:
+    those no date of it does; else those of a figure made of two that is of them on one side alone
+    and was not `told` of so. Written again as it was told of, it is what was asked."""
+    lost = unheld(snapshot, question, spec)
+    if lost or not told:
+        return lost.periods or lost.figures
+    sides = one_sided(snapshot, question, spec)
+    return next((s.periods for s in sides if not s.asked_in(told)), ())
+
+
+def said(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None) -> list[Note]:
     """The days each figure is of, where the question's periods are the figures' own: those its
-    conditions keep of each date, and that a figure beside them is of every date there is."""
-    if not periods_said(None, spec) or not _each_its_own(spec):
+    conditions keep of each date, and that a figure beside one of a period is of every date."""
+    asked = periods_said(None, spec)
+    if not asked or not _each_its_own(spec):
         return []
-    whole, kept = _figures(snapshot, spec)
+    whole, kept = _figures(snapshot, spec, question, asked)
     measures = (spec.over or spec).measures
     of_days: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for place in kept:
         for days in _own_days(snapshot, spec, measures[place]):
             of_days[days].append(measures[place].label)
-    # One kept by the month's number in a column of its own is of no date, and of the period.
-    numbers = {n for quote in periods_said(None, spec) for n in _numbers_in(quote)}
     of_all = [
         measures[place].label
         for place, dates in kept.items()
-        if not (dates.dated or whole.dated or dates.numbers & numbers)
+        if not (whole.bounded or dates.of(asked))
     ]
     return [
         *(
             note("sense.dated_by", measure=", ".join(labels), column=column, days=_said(*days))
             for (column, *days), labels in of_days.items()
         ),
-        *([note("sense.undated", measure=", ".join(of_all))] if of_days and of_all else []),
+        *(
+            [note("sense.undated", measure=", ".join(of_all))]
+            if 0 < len(of_all) < len(kept)
+            else []
+        ),
     ]
 
 
@@ -258,13 +390,23 @@ def repair(found: Unheld) -> str:
     )
 
 
-def rate_repair(rates: dict[str, str]) -> str:
-    """What the model is told of the rates of a period's rows and of every date's."""
-    each = ", ".join(f"'{label}'({quote})" for label, quote in rates.items())
+def rate_repair(rates: Iterable[OneSided]) -> str:
+    """What the model is told of the figures made of a period's rows and of every date's: by what
+    the other of the two counts, the three questions they may be and what to write for each. Which
+    of them it is stays the writer's to read, and the shapes are told, no words of a business."""
+    each = ", ".join(
+        f"'{r.label}'({', '.join(f"'{q}'" for q in r.periods)} 기간이 없는 수: '{r.without}')"
+        for r in rates
+    )
     return (
-        f"다음 비율은 두 수 가운데 하나에만 그 기간이 있고 나머지는 모든 날짜의 행입니다: {each}. "
-        "그 기간의 것 가운데의 비율이면(3월 가입자 중 G등급) 두 수의 filters에 모두 그 기간을 "
-        "적고, 전체 가운데의 비율이면(전체 회원 중 3월에 가입한 G등급) 그대로 두세요."
+        "다음 측정은 두 수로 만드는데, 질문이 말한 기간이 한 수에만 있고 다른 수는 모든 날짜의 "
+        f"행을 셉니다: {each}. 이 일로 고칠 곳은 그 다른 수의 filters뿐이니, 기간이 있는 수와 "
+        "나머지는 이 스펙에 쓴 그대로 두세요. 질문이 그 다른 수를 무엇이라고 하는지 다시 읽고 "
+        "맞는 것을 고릅니다. (1) 같은 기간의 것이면(그 기간의 것 중 어떤 조건에 맞는 것의 비율) "
+        "그 수의 filters에 같은 기간을 적습니다. (2) 다른 기간의 것이면(더 긴 기간의 것 중 그 "
+        "기간의 비율, 앞 기간과 견준 증감이나 차이) 그 수의 filters에 그 다른 기간을 적습니다. "
+        "(3) 질문이 그 수에는 기간을 말하지 않으면(전체, 또는 어떤 조건에 맞는 것 전체 중 그 "
+        "기간의 비중) 고칠 것이 없으니 이 스펙을 그대로 다시 쓰세요."
     )
 
 
@@ -274,7 +416,9 @@ def _each_its_own(spec: QuerySpec) -> bool:
     return spec.answerable and not spec.parts and not of_all
 
 
-def _figures(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[_Dates, dict[int, _Dates]]:
+def _figures(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None, asked: Sequence[str]
+) -> tuple[_Dates, dict[int, _Dates]]:
     """The dates that keep every row a spec counts, and those of each of its figures counted from
     rows, by its place (of one counted again over groups, of the figures within)."""
     inner = spec.over
@@ -282,14 +426,23 @@ def _figures(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[_Dates, dict
     if inner is not None:
         # What the outer question keeps of the rows counted within it, and its other parts.
         shared += [spec.measures, *(value for name, value in inner if name != "measures")]
-    columns = _columns(snapshot)
-    whole = _dates(snapshot, columns, shared, spec.used_terms, None)
+    columns, beside = _columns(snapshot), _beside(question, asked)
+    whole = _dates(snapshot, columns, shared, spec.used_terms, None, beside)
     whole.dated = whole.dated or _in_time(spec)
     return whole, {
-        place: _dates(snapshot, columns, [*shared, m], m.used_terms, m)
+        place: _dates(snapshot, columns, [*shared, m], m.used_terms, m, beside)
         for place, m in enumerate((inner or spec).measures)
         if m.derive is None
     }
+
+
+def _beside(question: str | None, asked: Sequence[str]) -> Callable[[str], bool]:
+    """Whether a question names a value beside the periods `asked` of it, not in their words."""
+    return lambda value: (
+        question is not None
+        and _names(question, value)
+        and not any(_names(q, value) or _names(value, q) for q in asked)
+    )
 
 
 def _columns(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], ColumnKnowledge]:
@@ -390,6 +543,20 @@ def _numbers_in(text: str) -> set[int]:
     return {int(n) for n in _NUMBER.findall(text)}
 
 
+def _numbers_said(quote: str) -> set[int]:
+    """The numbers a period's words say it by: a month or a day typed as it is kept ("202603",
+    "20260630") by its year, its month and its day."""
+    found: set[int] = set()
+    for number in _NUMBER.findall(quote):
+        written = _written(number, None) if len(number) > len("2026") else None
+        if written is None:
+            found.add(int(number))
+            continue
+        first, last = written
+        found |= {first.year, first.month} | ({first.day} if first == last else set())
+    return found
+
+
 def _dated(column: ColumnKnowledge | None) -> bool:
     return column is not None and (
         column.role == "time" or column.type.lower().startswith(("date", "timestamp"))
@@ -427,6 +594,15 @@ def _whole(first: date | None, last: date | None, months: int) -> bool:
     return all(d is None or (d.day == 1 and (d.month - 1) % months == 0) for d in starts)
 
 
+def _numbered(first: date, last: date) -> bool:
+    """Whether a time is one the calendar has a number for: a day, a month, three of them, or
+    quarters, halves and years."""
+    months = 12 * (last.year - first.year) + last.month - first.month + 1
+    return first == last or (
+        _whole(first, last, 1) and (months in (1, 3) or _whole(first, last, 3))
+    )
+
+
 def _written_by(day: date) -> set[int]:
     """The numbers of a day's date but its year's, and that of its quarter."""
     return {day.month, day.day, (day.month - 1) // 3 + 1}
@@ -435,8 +611,8 @@ def _written_by(day: date) -> set[int]:
 def _numbers(first: date | None, last: date | None) -> set[int]:
     """The numbers a time from `first` to `last` is said by, one of them without the other: the
     years of its ends; of no whole years, their months, the quarters it is whole ones of, and the
-    week it is; of no whole months, their days. A day a quarter begins or ends on is said by the
-    quarter too ("at the end of Q2")."""
+    week it is (one that begins on a Sunday, by the week of its Monday); of no whole months, their
+    days. A day a quarter begins or ends on is said by the quarter too ("at the end of Q2")."""
     days = [d for d in (first, last) if d is not None]
     found = {n for d in days for n in (d.year, d.year % 100)}
     if _whole(first, last, 12):
@@ -445,7 +621,7 @@ def _numbers(first: date | None, last: date | None) -> set[int]:
     if _whole(first, last, 1):
         return found
     if first is not None and last is not None and (last - first).days == 6:
-        found.add(first.isocalendar().week)
+        found |= {first.isocalendar().week, last.isocalendar().week}
     if first is not None and first == last and (_whole(first, None, 3) or _whole(None, last, 3)):
         found |= _written_by(first)
     return found | {n for d in days for n in (d.month, d.day)}
@@ -493,9 +669,11 @@ def _dates(
     parts: Iterable[Any],
     terms: Iterable[str],
     figure: Measure | None,
+    beside: Callable[[str], bool],
 ) -> _Dates:
     """What the dates of a figure's own conditions and of the question's keep its rows by; of no
-    figure, the rows a question lists."""
+    figure, the rows a question lists. A value the question names `beside` its periods ("the 2025
+    edition", "the second sale") has a name's numbers, and none of a period's."""
     found = _Dates()
     ends: dict[tuple[str, str], _Ends] = defaultdict(_Ends)
     conditions: list[Condition] = []
@@ -521,14 +699,20 @@ def _dates(
         column = columns.get((condition.table, condition.column))
         found.dated = found.dated or _dated(column)
         for value in _keep(ends, condition, column):
+            if beside(value):
+                found.named.add(value)
+                continue
             # A month or a week kept in a column of its own, or so many days in one of days.
             if column is None or column.role != "identifier":
                 found.numbers |= _numbers_in(value)
             if not _amount(column) and not _dated(column):
-                found.dated = found.dated or _YEAR_WITHIN.search(value) is not None
+                # A year among letters, by its last two digits too ("FY25").
+                years = {int(year) for year in _YEAR_WITHIN.findall(value)}
+                found.dated = found.dated or bool(years)
+                found.numbers |= {year % 100 for year in years}
                 if not _numbers_in(value):
                     found.words.add(value)
-    for kept in (*ends.values(), *_months_of_years(conditions, columns)):
+    for kept in (*ends.values(), *_months_of_years(conditions, columns, beside)):
         found.dated = True
         _count(found, kept)
     # A word of the project's ("active within 30 days"), and the name of what a figure reads
@@ -599,27 +783,33 @@ def _hour(value: str) -> str:
 
 
 def _months_of_years(
-    conditions: Iterable[Condition], columns: dict[tuple[str, str], ColumnKnowledge]
+    conditions: Iterable[Condition],
+    columns: dict[tuple[str, str], ColumnKnowledge],
+    beside: Callable[[str], bool],
 ) -> Iterator[_Ends]:
-    """The days of a year's months where each is a number in a column of its own of one table
-    ("year = 2026 and month in (4, 5, 6)"): of one year, and of months one after another."""
+    """The days of the months of each year where each is a number in a column of its own of one
+    table ("year in (2025, 2026) and month in (4, 5, 6)"), of months one after another. Which
+    column of small numbers has the months is not said: any may, but one of what the question
+    names `beside` its periods ("region 3")."""
     years: dict[str, set[int]] = defaultdict(set)
     months: dict[tuple[str, str], set[int]] = {}
     for c in conditions:
         column = columns.get((c.table, c.column))
         values = [value.strip() for value in _values(c)]
-        if _amount(column) or _dated(column):
+        if _amount(column):
             continue
         if c.op in ("=", "in") and all(_YEAR.fullmatch(value) for value in values):
             years[c.table] |= {int(value) for value in values}
-        elif c.op != "like" and all(_MONTH_NUMBER.fullmatch(value) for value in values):
+        elif all(_MONTH_NUMBER.fullmatch(value) for value in values) and not all(
+            beside(value) for value in values
+        ):
             numbers = [int(value) for value in values]
             kept = {n for n in range(1, 13) if _compared(n, c.op, numbers)}
             months[c.table, c.column] = kept & months.get((c.table, c.column), kept)
     for (table, _), kept in months.items():
-        alone = [place for place, _ in months].count(table) == 1 and len(years[table]) == 1
-        if alone and kept and kept == set(range(min(kept), max(kept) + 1)):
-            (year,) = years[table]
+        if not kept or kept != set(range(min(kept), max(kept) + 1)):
+            continue
+        for year in years[table]:
             last = calendar.monthrange(year, max(kept))[1]
             yield _Ends({date(year, min(kept), 1)}, {date(year, max(kept), last)})
 

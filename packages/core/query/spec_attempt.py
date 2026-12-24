@@ -337,7 +337,7 @@ def read_meaning(
     spec, aged = age_reference(snapshot, defined.spec, question, today)
     spec = settle(snapshot, spec)
     reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
-    dated = period_coverage.said(snapshot, spec)
+    dated = period_coverage.said(snapshot, spec, question)
     return MeaningReading(reading, (*period.notes, *defined.notes, *aged, *dated))
 
 

@@ -40,6 +40,18 @@ A measure uses its own event or state date. Date partition pruning is a physical
 
 An unqualified previous month is the complete calendar month before the latest measured month of the report's facts. For example, when payments end on October 28, a December question about last month's revenue uses September 1 through 30. An explicit reference date takes precedence. If the visible report has no usable measurement, the question's calendar reference day is used.
 
+Where the figures of a question are of different periods, each says its own by conditions, and `period_coverage.py` looks for the question's words for a period among the numbers and the lengths of time of those conditions. It finds that nothing in a spec can be the period, never that something is. These other days therefore pass as the period:
+
+- A length of time is held by every number that counts it. A quarter holds `1월` (January) and `1분기` (Q1) as one quarter, and `3월` (March) and `3분기` (Q3) as three months. A whole year holds `1월` as one year, `4월` (April) as four quarters and `12월` (December) as twelve months. Yesterday, or a range that ends with it, holds 1, 2, 24 and 48.
+- The numbers of the first and the last day of a range are held for any unit. A range from April to June holds `4분기` (Q4) as it holds `4월`.
+- In the month that is asked, this year so far holds it, and so does the whole year: in October, `10월` is the ten months since January.
+- "March" and "until March" are one to it.
+- A time the calendar has no number for, such as a term or a round of applications, is held by its year alone.
+- A number that a column beside the dates is kept by may be the period's when the period says it too (region 3 beside `3월`).
+- A value that is a year and nothing else is a date, whatever the question calls it (an edition stored as `2025`).
+
+They are left so because a writer's spec is right far more often than wrong. Of made-up specs, reading a year's quarters more narrowly caught 88 wrong ones more and sent 44 right ones back, and reading the months since January more narrowly caught 80 and sent 72 back.
+
 A report's date range controls the rows displayed. A preceding period may be read to compute a comparison or rolling statistic. Empty buckets within covered data can be shown explicitly with `fill`. Counts and sums for those empty buckets are zero, while an undefined statistic such as an empty average is NULL. A bucket outside observed coverage does not gain a measurement from the calendar alone.
 
 `fill` on a breakdown that is not by time shows every registered item, including one that no row was counted for (`roster.every`). The items are the rows of the table that registers them: the table whose single key the breakdown is by, the table that key names through a verified N:1 relationship, or, for a code that names no row of another table (the kind of a repair), the values the breakdown's own table holds. That table is read apart from the counted rows, with its own row rules and the question's conditions about the items. The question's period and conditions on the counted rows decide what is counted and do not remove an item. The groups and the items meet in a full outer join, so rows whose key names no registered item keep their group. A count or a sum of an item without rows is zero, and an average or a ratio is NULL. Shares, ranks, comparisons and top limits are calculated after this step, so the note says that every item was computed, not that every one is shown. An outer breakdown over an inner query uses the item of the inner breakdown it takes.
