@@ -43,7 +43,10 @@ average of 1 where reworked, else 0, is the count of the reworked over the count
    difference), the same words ask for either number: it is sent back.
 3. Any other narrows. Not to nothing: where no row of a figure could be left, or both
    figures of a share would count the same rows, or one number of several is left to average,
-   the number is one whatever the data hold (always 0, always 1), and it is sent back.
+   the number is one whatever the data hold (always 0, always 1), and it is sent back. A
+   column no value is listed of, held to one number ("= 1"), is read as a flag of it: its
+   average is that number then, whatever else it may hold, and where it is a flag this is the
+   definition's own condition. Only by the name is that known, and a term of it left out.
 
 What the values do not tell is not guessed: "!= N" keeps the rows of no value and of a value
 not listed, which "= Y" does not, and "like Y%" those of a text beginning so, and the knowledge
@@ -224,6 +227,8 @@ _TOLD = {
 # A column as a row reaches it: its table, its name and the relationships to it; none where
 # they are not known to be one (two ways to the table and none named, or no way).
 type Column = tuple[str, str, tuple[str, ...] | None]
+# A column of a table and the one number of it that what is said keeps.
+type _Flag = tuple[str, str, Decimal]
 
 
 @dataclass(frozen=True)
@@ -629,7 +634,7 @@ class _Reader:
         self._names = note_names(snapshot)
         self._values: dict[tuple[str, str], _Values] = {}
         self._rows: dict[tuple[_Said, str], Rows | None] = {}
-        self._numbers: dict[str, _Number | _Figure] = {}
+        self._numbers: dict[tuple[str, frozenset[_Flag]], _Number | _Figure] = {}
         self._to_look_at = _MOST_KINDS
 
     # As tests of a row of a table.
@@ -800,22 +805,39 @@ class _Reader:
 
     # Of a definition.
 
-    def number(self, d: HeldDefinition) -> _Number | _Figure:
-        """The definition's own number, by its figures."""
-        if d.id not in self._numbers:
+    def number(self, d: HeldDefinition, flags: frozenset[_Flag] = frozenset()) -> _Number | _Figure:
+        """The definition's own number, by its figures, each of `flags` read as one."""
+        if (d.id, flags) not in self._numbers:
             made: list[_Number | _Figure] = []
             for m in d.measures:
                 if m.derive is not None:
                     of = (m.derive.of, m.derive.other)
                     made.append(_Number(m.derive.op, tuple(made[i] for i in of if i is not None)))
                     continue
-                one = self.made(m, m.table or d.table)
+                one = self.made(m, m.table or d.table, flags)
                 if isinstance(one, _Figure):
                     one.label = m.label  # of one made of two, neither's
                 made.append(one)
-            self._numbers[d.id] = made[-1]
+            self._numbers[d.id, flags] = made[-1]
             self._tell_apart(_figures(made[-1]))
-        return self._numbers[d.id]
+        return self._numbers[d.id, flags]
+
+    def flags(self, d: HeldDefinition, said: Iterable[_Said]) -> frozenset[_Flag]:
+        """The columns no number is listed of (but 0) that `said` holds to one each. What it
+        leaves of a number made of one is what it leaves of a flag's, and it may be a flag."""
+        tests = [
+            test
+            for start in dict.fromkeys(f.start for f in _figures(self.number(d)))
+            for rows in self.every(said, start)
+            for test in _each(rows)
+            if isinstance(test, Test) and test.op == "in" and len(test.values) == 1
+        ]
+        return frozenset(
+            (table, column, test.values[0])
+            for test in tests
+            for table, column, _ in test.reads
+            if (known := self._of(table, column)).kind == "number" and not any(known.listed)
+        )
 
     def _tell_apart(self, figures: Sequence[_Figure]) -> None:
         several = len({f.start for f in figures}) > 1
@@ -830,7 +852,9 @@ class _Reader:
         for f in figures:
             f.apart = tuple(x for x in f.own if not all(has(other.own, x) for other in figures))
 
-    def made(self, m: Measure, start: str) -> _Number | _Figure:
+    def made(
+        self, m: Measure, start: str, flags: frozenset[_Flag] = frozenset()
+    ) -> _Number | _Figure:
         """A measure by the rows it counts, those its number chooses among them: the average
         of 1 where reworked, else 0, is the count of the reworked over the count of all."""
         own = tuple(x for rows in self.every(_said_by(m), start) for x in _each(rows))
@@ -863,7 +887,14 @@ class _Reader:
         as_written = figure((m.aggregation, text, m.denominator_scope))
         if e is None or m.aggregation not in _OF_NUMBERS:
             return as_written
-        parts = [(self._meeting(met, start), number) for met, number in numbers(e, self._listed)]
+
+        def listed(c: ColumnRef) -> Collection[Decimal]:
+            known = self._of(c.table, c.column)
+            if known.kind == "number" and any(known.listed):
+                return known.listed
+            return [value for *column, value in flags if column == [c.table, c.column]]
+
+        parts = [(self._meeting(met, start), number) for met, number in numbers(e, listed)]
         numbered = [(rows, number) for rows, number in parts if number is not None]
         kinds = {number for _, number in numbered}
         some = () if len(numbered) == len(parts) else _any_of([rows for rows, _ in numbered])
@@ -896,10 +927,6 @@ class _Reader:
     def _meeting(self, met: Iterable[tuple[Condition | ConditionTree, bool]], start: str) -> Rows:
         conditions = [(self._condition(c, start), holds) for c, holds in met]
         return Group("all", tuple(x if holds else Group("none", (x,)) for x, holds in conditions))
-
-    def _listed(self, c: ColumnRef) -> Collection[Decimal]:
-        known = self._of(c.table, c.column)
-        return known.listed if known.kind == "number" else ()
 
     def _same(self, x: Rows, y: Rows) -> bool:
         """Whether two conditions of one column keep the same rows, whatever a row holds."""
@@ -954,7 +981,8 @@ class _Reader:
     ) -> _Part:
         """What a concept the definition's name says is of its calculation, held to what else
         is said `beside` it."""
-        said, figures = _Said("used_terms", term.term), _figures(self.number(d))
+        said = _Said("used_terms", term.term)
+        figures = _figures(self.number(d, self.flags(d, [said])))
         within = self._within(said, figures)
         if any(within):
             return "all" if all(within) else "some"
@@ -1200,7 +1228,20 @@ def _beside(reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[
     against the definition (module doc, 2 and 3)."""
     if not beside and not wide:
         return _Read()
-    number = reader.number(d)
+    read = _against(reader, reader.number(d), beside, wide)
+    if not (flags := reader.flags(d, [*beside, *wide])):
+        return read
+    as_flags = _against(reader, reader.number(d, flags), beside, wide)
+    if as_flags.again and not read.again:
+        # Of a flag said again. Of any other, held to it, one whatever the data hold.
+        return _Read(unsettled=as_flags.again, constant=True)
+    return as_flags if as_flags.unsettled else read
+
+
+def _against(
+    reader: _Reader, number: _Number | _Figure, beside: list[_Said], wide: list[_Said]
+) -> _Read:
+    """What is said, read against the definition's number."""
     figures = _figures(number)
     for start in dict.fromkeys(f.start for f in figures):
         rows = reader.every([*wide, *beside], start)
