@@ -13,6 +13,7 @@ import io
 import json
 import os
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,20 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[2] / "scripts"))
 sys.path.insert(0, str(Path(__file__).parents[2] / "packages" / "core" / "tests"))
 import knoria_ops
-from test_same_rows import CUSTOMER, INVOICE, by, held_by_files, refused, rows_of, world
+from test_same_rows import (
+    CUSTOMER,
+    INVOICE,
+    PARCEL,
+    PAYER,
+    by,
+    held_by_files,
+    joined,
+    measured,
+    parcels,
+    refused,
+    rows_of,
+    world,
+)
 
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.knowledge_store import (
@@ -177,6 +191,68 @@ def test_what_the_budget_does_not_cover_is_said_and_left_as_it_was(deployed, run
     said = run("--budget-gib", "0", "--apply")
     assert "same_rows.over_budget" in said and "nothing to apply" in said
     assert [v.version for v in deployed.knowledge.list("p")] == [1]
+
+
+def publish(deployed, snapshot):
+    """Another analysis's version over the active one, approved where it waits for a person."""
+    was = deployed.knowledge.active("p").version
+    made = publish_version(
+        deployed.artifacts, deployed.knowledge, snapshot.model_copy(update={"version": was + 1}),
+        origin="analysis", applied="automatic", replaces=was,
+    )  # fmt: skip
+    if made.status == "candidate":
+        promote_version(
+            deployed.artifacts, deployed.knowledge, "p", made.version, by="owner", reason="seen"
+        )
+
+
+def test_what_this_command_read_is_not_lost_to_a_run_that_reads_less(deployed, run):
+    """Nothing says of what files it was read, so a run that cannot read it again cannot tell
+    that it stands: a version without it would ask again what this one answers."""
+    run("--apply")
+    known = deployed.active()
+    assert len(known.same_rows) == 1
+    for flags in (["--apply"], []):
+        said = run("--budget-gib", "0", *flags)
+        assert f"{INVOICE} -> {CUSTOMER}: one relationship in v2, not read now" in said
+        assert "nothing written" in said and "--budget-gib" in said
+        assert "candidate" not in said and "dry run" not in said
+    assert [v.version for v in deployed.knowledge.list("p")] == [1, 2]
+    assert deployed.active().same_rows == known.same_rows
+    # Read, it is as it was known: there is nothing to apply.
+    assert "nothing to apply" in run("--apply")
+
+
+def test_what_an_analysis_read_stands_where_it_is_not_read_now(deployed, run):
+    """The version says what files it was read from, and they are those it holds."""
+    known = deployed.active()
+    known = measured(known, deployed.lambdas.rows, read_on=date(2026, 9, 27))
+    publish(deployed, known)
+    said = run("--budget-gib", "0", "--apply")
+    assert "same_rows.over_budget (0 rows; carried" in said and "nothing to apply" in said
+    # Read again on another day and found the same, it stays as the analysis read it: of the
+    # files it did, which spares the next analysis the read.
+    assert "nothing to apply" in run("--apply")
+    assert deployed.active().same_rows == known.same_rows and known.same_rows[0].held
+
+
+def test_what_is_read_and_what_stands_make_one_version(deployed, run):
+    """Two tables the analysis had no time for are read, beside those it had."""
+    known, rows = parcels()
+    known = held_by_files(known)
+    first = measured(known, rows)
+    assert [(f.table, f.other_table) for f in first.same_rows] == [(PARCEL, CUSTOMER)]
+    payer = joined(PAYER, INVOICE, CUSTOMER, ("payer", "id"))
+    known = first.model_copy(update={"joins": [*first.joins, payer]})
+    publish(deployed, known)
+    deployed.lambdas.rows = rows
+    assert SAME in run("--apply")
+    facts = {(f.table, f.other_table): f for f in deployed.active().same_rows}
+    assert facts.keys() == {(INVOICE, CUSTOMER), (PARCEL, CUSTOMER)}
+    # Which of the parcel's was read before is read by its files still, and what was read here
+    # is not said to be of any.
+    assert facts[INVOICE, CUSTOMER].held == ""
+    assert never_read(deployed.active()) == {}
 
 
 def test_a_project_of_no_knowledge_has_none_to_read(deployed, run):

@@ -10,6 +10,11 @@ waiting).
 
 The files an analysis listed (TableKnowledge.files_digest) may have changed since: what is
 read here is not said to be of them (SameRows.held), so the next analysis reads it again.
+
+What the version knows and could not be read now (the budget spent, a query that failed)
+stands as it was, where what it was read from is what the version holds. Where nothing says
+so, it is `unread`: a version without it would ask again what this one answers, so the caller
+writes none.
 """
 
 from collections.abc import Callable
@@ -23,8 +28,9 @@ from application.knowledge.knowledge_store import (
     prepare_snapshot,
 )
 from core.analysis.athena import QueryResult
-from core.knowledge.model import KnowledgeSnapshot
-from core.knowledge.same_rows import SameRowsRead, measure_same_rows
+from core.knowledge.model import KnowledgeSnapshot, SameRows
+from core.knowledge.same_rows import COUNTED, SameRowsRead, measure_same_rows
+from core.query.plan.same_rows import as_read
 
 ORIGIN = "same-rows:"
 # What reading them changes of a version, and what a version made from another holds anew.
@@ -38,16 +44,46 @@ def measure(
     budget_bytes: int,
 ) -> tuple[KnowledgeSnapshot, list[SameRowsRead]]:
     """The snapshot with the relationships between each source's tables read, within
-    `budget_bytes` for all of them, and how each two tables' read ended."""
-    read = snapshot.model_copy(
-        update={"tables": [t.model_copy(update={"files_digest": ""}) for t in snapshot.tables]}
-    )
+    `budget_bytes` for all of them, and how each two tables' read ended. What it knew already
+    and is read the same stays as it was."""
+    read = snapshot
     made: list[SameRowsRead] = []
     for source_id in sorted({t.source_id for t in snapshot.tables}):
         left = budget_bytes - sum(r.scanned_bytes or 0 for r in made)
-        read, found = measure_same_rows(read, query_within, left, source_id=source_id)
+        read, found = measure_same_rows(
+            read, query_within, left, source_id=source_id, previous=snapshot, again=True
+        )
         made += found
-    return snapshot.model_copy(update={name: getattr(read, name) for name in _READ}), made
+    known = {_said(fact): fact for fact in snapshot.same_rows}
+    facts = [known.get(_said(f), f.model_copy(update={"held": ""})) for f in read.same_rows]
+    return read.model_copy(update={"same_rows": facts}), made
+
+
+def learned(snapshot: KnowledgeSnapshot, read: KnowledgeSnapshot) -> bool:
+    """Whether `read` (measure) says anything of the relationships that the snapshot did not."""
+    was, now = (sorted(map(_said, s.same_rows)) for s in (snapshot, read))
+    return (was, snapshot.same_rows_read) != (now, read.same_rows_read)
+
+
+def unread(
+    snapshot: KnowledgeSnapshot, read: KnowledgeSnapshot, made: list[SameRowsRead]
+) -> list[SameRows]:
+    """What the snapshot knew of two tables and `read` does not, though their rows were not
+    counted (`made`)."""
+    left = {(r.table, r.other_table) for r in made if r.outcome not in COUNTED}
+    known = set(map(_said, read.same_rows))
+    return [
+        fact
+        for fact in snapshot.same_rows
+        if (fact.table, fact.other_table) in left
+        and _said(fact) not in known
+        and len(as_read(snapshot, fact)) > 1
+    ]
+
+
+def _said(fact: SameRows) -> str:
+    """What a fact says, but for the day it was read and the files it was read from."""
+    return fact.model_dump_json(exclude={"held", "read_on"})
 
 
 def prepare(

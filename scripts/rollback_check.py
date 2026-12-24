@@ -427,6 +427,7 @@ def _snapshot() -> Any:
                     "rows": 1000,
                     "met": 1000,
                     "held": "2" * 16,
+                    "read_on": "2026-12-24",
                 }
             ],
             same_rows_read={SOURCE: "same-rows-v1"},

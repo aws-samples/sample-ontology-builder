@@ -529,14 +529,16 @@ def read_same_rows(args: argparse.Namespace) -> None:
     worker's source_query, each stopped past what --budget-gib has left. Prints how each
     ended. With --apply, the knowledge so read is made a candidate version and promoted as
     knoria_ops promote does it, refused where it would change a confirmed answer; a candidate
-    already made from the active version is promoted, and nothing is read."""
+    already made from the active version is promoted, and nothing is read. Nothing is written
+    where that would leave out what the version knows of two tables that could not be read:
+    they are named."""
     from knoria_ops import deployed_function, deployed_settings, invoke
 
     from adapters.persistence.artifacts import S3ArtifactStore
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.knowledge.json_field_refresh import digest_of, waiting
     from application.knowledge.knowledge_store import load_snapshot
-    from application.knowledge.same_rows_refresh import ORIGIN, measure, prepare
+    from application.knowledge.same_rows_refresh import ORIGIN, learned, measure, prepare, unread
     from ops.versions import decide_version
 
     settings = deployed_settings()
@@ -562,7 +564,15 @@ def read_same_rows(args: argparse.Namespace) -> None:
             print(f"  {r.table} -> {r.other_table}: {r.paths} relationships, {r.outcome} ({said})")
         scanned = sum(r.scanned_bytes or 0 for r in made) / 1024**3
         print(f"v{snapshot.version}: {len(made)} pair(s) of tables, {scanned:.3f} GiB scanned")
-        if (read.same_rows, read.same_rows_read) == (snapshot.same_rows, snapshot.same_rows_read):
+        if left := unread(snapshot, read, made):
+            for f in left:
+                print(
+                    f"  {f.table} -> {f.other_table}: one relationship in v{snapshot.version},"
+                    " not read now, and nothing says its tables' files are as they were"
+                )
+            print("nothing written, for it would be asked about again: give a larger --budget-gib")
+            return
+        if not learned(snapshot, read):
             print("as the version already knows them: nothing to apply")
             return
         if not args.apply:
