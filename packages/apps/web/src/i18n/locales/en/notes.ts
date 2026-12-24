@@ -14,6 +14,11 @@ export default {
     none_any:
       'No row of {{table}} has a {{column}}, so no reference date was found. Answer again with another reference date.',
   },
+  days: {
+    range: '{{start}} to {{end}}',
+    from: '{{start}} or later',
+    to: '{{end}} or earlier',
+  },
   span: {
     before: 'within {{low}} days before {{anchor}}',
     before_range: '{{low}} to {{high}} days before {{anchor}}',
@@ -72,6 +77,9 @@ export default {
     current_rows: '{{measure}}: a table not split by date, so its current rows were counted.',
     no_time: '{{measure}} has no time to read a period by.',
     own_date: '{{measure}}: counted the rows whose {{column}} falls in the period.',
+    dated_by: '{{measure}}: computed from the rows whose {{column}} is {{days}}.',
+    undated:
+      '{{measure}}: computed from the rows of every date, not only those of the period asked.',
     event_period:
       '{{measure}}: a value of a table of events is counted as what happened over the period only; no metric counts it as {{sense}}.',
     state_newest:

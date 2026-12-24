@@ -556,6 +556,9 @@ COMPUTED_NOTES = frozenset(
         "later.week",
         "later.month",
         "later.span",
+        "days.range",
+        "days.from",
+        "days.to",
         "having.sum",
         "having.count",
         "having.count_distinct",
@@ -656,6 +659,8 @@ COMPUTED_NOTES = frozenset(
         "period.on",
         "measure.period_on",
         "sense.own_date",  # the counted table's own date the period was read on
+        "sense.dated_by",  # the days of its own date a figure's conditions keep
+        "sense.undated",  # a figure of every date, beside those of the period asked
         "sense.current_rows",  # a day's state read as the table's current rows
         "filter.matched_values",  # the values of a column read, a like matched
         "filter.matched_picked",  # the values the person picked for a term

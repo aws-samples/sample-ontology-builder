@@ -16,7 +16,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime
 
-from core.query.plan.periods import bucket_start, month_end, months_later, shifted_bucket
 from core.query.spec import QuerySpec
 
 # A writer counts the first day in or leaves it out ("within 7 days": from the day 7 days back,
@@ -57,6 +56,8 @@ def day_written(value: str) -> date | None:
 def _months_from(asked: date, months: int) -> tuple[date, date]:
     """The day `months` from `asked`: a month's last day counted to the last of its month, and
     to the same day of it."""
+    from core.query.plan.periods import bucket_start, month_end, months_later, shifted_bucket
+
     first = shifted_bucket(bucket_start(asked, "month"), "month", months)
     return months_later(asked, months), first.replace(day=min(asked.day, month_end(first).day))
 

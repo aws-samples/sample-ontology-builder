@@ -183,6 +183,16 @@ A question may name a period relative to today, such as "last week", but the dat
 
 For example, when the data ends on 14 February 2006 and "last week" is asked long after, the answer reads: "Counted for last week (2006-02-06~2006-02-12), back from the data's newest payment date, 2006-02-14." The first reading, counted from today, stays in the answer as a fall-through record of kind `period.data_clock`.
 
+### A Period of Each Figure's Own
+
+When one period covers the whole question, the spec holds it once and the compiler applies it to every figure. When the periods differ ("the sign-ups of March and of April"), each figure holds its own as conditions on a date column. Code then checks those conditions against the words of the question that state a period, which the model lists in the spec:
+
+- When no date condition can be one of the stated periods, the spec is sent back to the model once, with the missing words (`sent_back.condition_dropped`). The same happens when a figure is named by a period that its own dates do not hold ("March sales" with no date at all)
+- When the period is still missing after that, this path does not answer, because the figures would count other rows than the ones asked for. The next path is tried (`period.unstated`)
+- The answer says which days each figure was computed from (`sense.dated_by`). It also says when a figure covers every date (`sense.undated`), such as all members beside the sign-ups of March
+
+The check compares the numbers in the words with the numbers the dates are written by, and with the length of time between them. It does not interpret words in any language. "March" and "until March" are therefore the same to it, so a condition that only ends on 31 March passes for both. The days in the answer show which of the two was counted.
+
 ---
 
 ## Asking Back

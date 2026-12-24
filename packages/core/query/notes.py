@@ -35,6 +35,9 @@ KO = {
     "later.week": " {n}주 뒤에",
     "later.month": " {n}달 뒤에",
     "later.span": " {anchor}부터 {start}일 이상 {end}일 미만에",
+    "days.range": "{start}~{end}",
+    "days.from": "{start}부터",
+    "days.to": "{end}까지",
     "having.sum": "{column} 합계",
     "having.count": "행 수",
     "having.count_distinct": "{column} 고유 수",
@@ -101,6 +104,8 @@ KO = {
     "sense.no_time": "{measure}에는 기간을 읽을 시간이 없습니다.",
     "sense.current_rows": "{measure}: 날짜로 나뉘지 않는 표라 지금 있는 행으로 셌습니다.",
     "sense.own_date": "{measure}: {column}이(가) 기간 안인 행을 셌습니다.",
+    "sense.dated_by": "{measure}: {column}이(가) {days}인 행으로 계산했습니다.",
+    "sense.undated": "{measure}: 질문의 기간을 걸지 않고 모든 날짜의 행으로 계산했습니다.",
     "sense.state_newest": (
         "{measure}: 조건이나 기준을 그날 상태로 읽을 표({table})가 행마다 그 행의 날과 이어지지 "
         "않아 최신일의 상태로만 읽힙니다. 그날 상태 기준으로 셀 수 없습니다."

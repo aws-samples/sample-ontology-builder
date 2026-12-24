@@ -29,7 +29,7 @@ from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
-from core.query import asked_outputs, joined_text, spec_edit, told_parts
+from core.query import asked_outputs, joined_text, period_coverage, spec_edit, told_parts
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
@@ -1056,6 +1056,7 @@ def _row_scope_before_fresh(
     if not replayed and (
         days_not_stated(question, candidate)
         or calendar_guessed(snapshot, candidate, answered, question)
+        or period_coverage.unheld(snapshot, question, candidate)
     ):
         return None
     try:
@@ -1504,6 +1505,8 @@ def _spec_path(
             # more, told which. Read so again, it goes on as read: a number the spec says
             # another way (a share, a unit) is not refused for its form.
             lost = condition_coverage.dropped(question, spec) if checked else []
+            # A period the question states that the dates of no figure hold (period_coverage).
+            undated = checked and period_coverage.unheld(state.snapshot, question, spec)
             told_lost = [
                 *(told_parts.spec_unheld(state.snapshot, spec) if checked else []),
                 *quotes_lost,
@@ -1544,6 +1547,7 @@ def _spec_path(
             if (
                 edit_lost
                 or lost
+                or undated
                 or told_lost
                 or unsourced
                 or unasked
@@ -1553,9 +1557,10 @@ def _spec_path(
                 or misbound
             ):
                 log.info(
-                    "spec.condition_dropped %s told=%d mapping=%d unasked=%d untold=%d "
-                    "restricting=%d held=%d misbound=%d unkept=%d",
+                    "spec.condition_dropped %s periods=%s told=%d mapping=%d unasked=%d "
+                    "untold=%d restricting=%d held=%d misbound=%d unkept=%d",
                     json.dumps(lost, ensure_ascii=False),
+                    json.dumps(undated.periods if undated else (), ensure_ascii=False),
                     len(told_lost),
                     len(unsourced),
                     len(unasked),
@@ -1568,6 +1573,7 @@ def _spec_path(
                 rules = state.snapshot._document_rules
                 repairs = [
                     *([condition_coverage.repair(lost)] if lost else []),
+                    *([period_coverage.repair(undated)] if undated else []),
                     *([told_parts.spec_repair(told_lost, spec)] if told_lost else []),
                     *([held_repair] if held_repair else []),
                     *([binding.repair(misbound)] if misbound else []),
@@ -1586,6 +1592,10 @@ def _spec_path(
                 # the next reading refuses without asking (_sent_word_asked).
                 sent_back += [
                     *(note("sent_back.condition_dropped", words=w) for w in lost),
+                    *(
+                        note("sent_back.condition_dropped", words=w)
+                        for w in (undated.periods if undated else ())
+                    ),
                     *(note("sent_back.unkept", part=p) for p in edit_lost),
                     *(told_parts.mapping_sent(u) for u in unsourced),
                     *untold_values.sent_notes(untold),
@@ -1598,7 +1608,7 @@ def _spec_path(
                     (
                         code
                         for code, found in (
-                            ("sent_back.condition_dropped", lost),
+                            ("sent_back.condition_dropped", lost or undated),
                             *((u.note().code, told_lost) for u in told_lost[:1]),
                             ("held.unapplied", held_repair),
                             ("told.misbound", misbound),
@@ -1619,6 +1629,7 @@ def _spec_path(
                     state = replace(state, readings=max(state.readings, attempt + 2))
                 if (
                     not lost
+                    and not undated
                     and not told_lost
                     and not unsourced
                     and not unasked
@@ -1717,6 +1728,15 @@ def _spec_path(
                 )
             state = state.mend(attempt, spec, _RELATIVE_DAYS, "relative_days")
             continue
+        if not authored.replayed and period_coverage.unheld(state.snapshot, question, spec):
+            # Read again, and still no date holds a period the question states: not answered
+            # here, for its figures are of other rows, or of all there are.
+            if state.doubted:
+                return state.doubted
+            unstated = note("period.unstated")
+            return result.model_copy(update={"message": unstated.text}), _fell(
+                "period.unstated", unstated.text
+            )
         if not authored.replayed and (
             guessed := calendar_guessed(state.snapshot, spec, answered, question)
         ):

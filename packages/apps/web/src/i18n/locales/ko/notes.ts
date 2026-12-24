@@ -23,6 +23,11 @@ export default {
     none_any:
       '{{table}}에 {{column}} 값이 있는 행이 없어 기준 시점을 찾지 못했습니다. 다른 기준 날짜로 다시 답하세요.',
   },
+  days: {
+    range: '{{start}}~{{end}}',
+    from: '{{start}}부터',
+    to: '{{end}}까지',
+  },
   span: {
     before: '{{anchor}} 전 {{low}}일',
     before_range: '{{anchor}} 전 {{low}}일~{{high}}일',
@@ -79,6 +84,8 @@ export default {
     current_rows: '{{measure}}: 날짜로 나뉘지 않는 표라 지금 있는 행으로 셌습니다.',
     no_time: '{{measure}}에는 기간을 읽을 시간이 없습니다.',
     own_date: '{{measure}}: {{column}}이(가) 기간 안인 행을 셌습니다.',
+    dated_by: '{{measure}}: {{column}}이(가) {{days}}인 행으로 계산했습니다.',
+    undated: '{{measure}}: 질문의 기간을 걸지 않고 모든 날짜의 행으로 계산했습니다.',
     event_period:
       '{{measure}}: 일어난 일을 담은 표의 값이라 기간 동안 일어난 것으로만 셉니다. {{sense}} 기준으로 센 지표는 없습니다.',
     state_newest:

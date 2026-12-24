@@ -24,6 +24,7 @@ from core.knowledge.sql import table_cover
 from core.knowledge.time_sense import last_activity
 from core.query.asked_words import READER
 from core.query.notes import Note, note
+from core.query.period_coverage import periods_said, unheld
 from core.query.spec import (
     Condition,
     ConditionTree,
@@ -242,24 +243,28 @@ def _dated_by_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozen
     """The figures of their tables' own rows whose period is said by their conditions, where the
     question's is said so alone (March and April side by side, each a figure of its own; no
     period of the spec): all of them, each bounded on a date of its own table. None where one is
-    not: read as all of its rows, it would be answered with everything."""
+    not: read as all of its rows, it would be answered with everything. Unless each period the
+    question states is held, and the figure is named by none of them ("March's sign-ups, and all
+    members"): it is asked of all its rows, and said to be (period_coverage)."""
     if spec.time_sense != "period" or spec.period or spec.period_relative:
         return frozenset()
     tables = {t.id: t for t in snapshot.tables}
     own = [i for i, m in enumerate(spec.measures) if not m.metric and not m.derive]
+    bounded = []
     for index in own:
         measure = spec.measures[index]
         table = tables.get(measure.table or "")
         dates = {c.name for c in table.columns if _dated(c)} if table else set()
-        if not any(
+        if any(
             isinstance(c, Condition)
             and (c.table, c.column) in {(measure.table, name) for name in dates}
             and c.op in _BOUNDS
             and not c.via
             for c in [*measure.filters, *spec.filters]
         ):
-            return frozenset()
-    return frozenset(own)
+            bounded.append(index)
+    every_one_held = periods_said(None, spec) and not unheld(snapshot, None, spec)
+    return frozenset(own if bounded == own or (bounded and every_one_held) else ())
 
 
 def _a_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool:

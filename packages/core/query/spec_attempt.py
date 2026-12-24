@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from core.analysis.athena import QueryResult
 from core.knowledge.identifiers import canonical_tables
 from core.knowledge.model import KnowledgeSnapshot
+from core.query import period_coverage
 from core.query.age_reference import age_reference
 from core.query.default_filter import (
     lifted_notes,
@@ -336,7 +337,8 @@ def read_meaning(
     spec, aged = age_reference(snapshot, defined.spec, question, today)
     spec = settle(snapshot, spec)
     reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
-    return MeaningReading(reading, (*period.notes, *defined.notes, *aged))
+    dated = period_coverage.said(snapshot, spec)
+    return MeaningReading(reading, (*period.notes, *defined.notes, *aged, *dated))
 
 
 @dataclass(frozen=True)
