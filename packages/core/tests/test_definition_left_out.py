@@ -329,6 +329,38 @@ def test_two_readings_of_the_same_rows_are_one_in_whatever_words():
     assert not read(Reader(SEA | REMARK, LISTED)).mapped
 
 
+def test_the_figure_two_readings_of_the_same_rows_do_not_agree_on_is_left_undecided():
+    """Rooms facing the sea counted by one reader and their scores averaged by the other, or
+    counted of two tables: the rows are what the document says, and the first figure read was
+    given as if it said that too (2026-12-24: four of 128 definitions so read)."""
+    remarked = SEA | REMARK
+    mean = {**SEA, "aggregation": "avg", "column": "score"}
+    other = {"left_out": [left("guests ask for it", "remark")]}
+    gold = {"table": GUESTS, "column": "rank", "op": "=", "value": "Gold"}
+    of_rooms, of_guests = ({"table": t, "aggregation": "count"} for t in (ROOMS, GUESTS))
+    for word, first, second in (
+        ("Sea view room", remarked, mean | other),
+        ("Sea view room", mean | REMARK, SEA | other),
+        (
+            "Gold guest",
+            of_rooms | {"conditions": [gold]} | REMARK,
+            of_guests | {"conditions": [gold]},
+        ),
+    ):
+        found = read(Reader(first, second), word)
+        assert found.mapped and found.table == first["table"] and found.conditions
+        assert (found.aggregation, found.column) == (None, None)
+        assert "수치는 정하지 않음" in described(KNOWN, found)
+    # Counted either way, or said to be a class with no figure of its own, it is one.
+    keyed = {**SEA, "aggregation": "count_distinct", "column": "room_id"}
+    a_class = {"table": ROOMS, "conditions": SEA["conditions"]}
+    a_value = {"code_labels": LISTED["code_labels"][:1]}
+    for second in (keyed, a_class, a_value):
+        assert read(Reader(remarked, second | other)).aggregation == "count"
+    assert read(Reader(a_class | REMARK, SEA | other)).aggregation is None
+    assert read(Reader(mean | REMARK, mean | other)).column == "score"
+
+
 def test_the_class_a_rule_assigns_is_none_of_a_definitions_whose_word_it_is():
     named = {"assigns": "Sea view room"}
     found = read(Reader(SEA | REMARK | named, SEA | REMARK))

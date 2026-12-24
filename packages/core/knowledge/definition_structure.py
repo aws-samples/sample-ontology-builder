@@ -598,7 +598,8 @@ def read_definition(
 
     One that leaves a part out as one that tells none of its rows apart is read again, by a
     reader who does not see the first: it stands where both hold its rows to the same
-    conditions (same_rows) and neither calls what is left out one."""
+    conditions (same_rows) and neither calls what is left out one. Where they compute two
+    figures of those rows, it is a class with no figure: neither is what the document says."""
     view = with_field_columns(snapshot)
     every, called = [t.id for t in view.tables], _called(view)
     ids = {name.lower(): i for i, name in called.items()}
@@ -623,6 +624,8 @@ def read_definition(
         return first
     second = once()
     if second is not None and second.mapped and same_rows(view, first, second):
+        if _another_figure(view, first, second):
+            return first.model_copy(update={"aggregation": None, "column": None})
         return first
     lacking = second.unmapped if second is not None else []
     return first.model_copy(
@@ -934,13 +937,30 @@ def same_rows(
             bool(d.assigns.strip()),
         )
 
-    def figure(d: StructuredDefinition) -> tuple[str | None, str | None, str | None]:
-        if d.table and d.aggregation and _counts_rows(snapshot, d.table, d.aggregation, d.column):
-            return d.table, "count", None
-        return d.table, d.aggregation, d.column
-
     ours, theirs = read(a), read(b)
-    return ours == theirs and (any(ours[:5]) or figure(a) == figure(b))
+    return ours == theirs and (any(ours[:5]) or _figure(snapshot, a) == _figure(snapshot, b))
+
+
+def _figure(
+    snapshot: KnowledgeSnapshot, d: StructuredDefinition
+) -> tuple[str | None, str | None, str | None]:
+    """What a structure computes: a count of its table's rows, written either way, is one."""
+    if d.table and d.aggregation and _counts_rows(snapshot, d.table, d.aggregation, d.column):
+        return d.table, "count", None
+    return d.table, d.aggregation, d.column
+
+
+def _another_figure(
+    snapshot: KnowledgeSnapshot, a: StructuredDefinition, b: StructuredDefinition
+) -> bool:
+    """Whether two readings of the same rows compute two figures of them. One that says no
+    figure is of the rows themselves, as a count of them is (the name of a value, of those
+    that hold it wherever they are)."""
+    ours, theirs = _figure(snapshot, a), _figure(snapshot, b)
+    rows = (("count", None), (None, None))
+    if ours[1:] in rows and theirs[1:] in rows:
+        return ours[0] != theirs[0] and None not in (ours[0], theirs[0])
+    return ours != theirs
 
 
 def _keys(conditions: Sequence[DefinedCondition]) -> list[str]:
