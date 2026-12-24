@@ -39,6 +39,7 @@ from core.query.plan.held import (
     parts_of,
     placed,
     referenced,
+    rows_kept,
     said_numbers,
     tagged,
     unplaced,
@@ -539,6 +540,25 @@ def test_a_reference_composes_and_a_condition_is_placed_where_a_tree_stands():
     assert sorted(run(SNAP, out, ROWS)) == [(500.0,)]
     none_of = spec(measures=COUNT, filters=[{"none_of": [{"definition": h.id}]}])
     assert run(SNAP, placed(none_of, held).spec, ROWS) == [(2,)]
+
+
+def test_the_rows_a_spec_keeps_by_a_definition_are_those_of_its_conditions_alone():
+    """Wherever a condition stands (a filter, one of none, a figure's own, a case's), as the
+    writer wrote it or expanded; never a definition computed."""
+    d, h = score(), high()
+    held, ref = {d.id: d, h.id: h}, {"definition": h.id}
+    one = {"case": {"branches": [{"when": ref, "then": num(1)}], "otherwise": num(0)}}
+    for fields in (
+        {"measures": COUNT, "filters": [ref]},
+        {"measures": COUNT, "filters": [{"none_of": [ref]}]},
+        {"measures": [{**COUNT[0], "filters": [ref]}]},
+        {"measures": [avg_of(one)]},
+        {"measures": [avg_of({"definition": d.id})], "filters": [ref, {"any_of": [ref]}]},
+    ):
+        asked = spec(**fields)
+        assert rows_kept(asked) == rows_kept(placed(asked, held).spec) == [h.id]
+    computed = spec(measures=[avg_of({"definition": d.id})])
+    assert rows_kept(computed) == rows_kept(placed(computed, held).spec) == []
 
 
 def test_a_kept_spec_is_placed_from_the_definition_as_it_is_now():

@@ -26,6 +26,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked, quoted_words
 from core.query.document_statements import said, statements
+from core.query.held import class_names, held_in
 from core.query.spec import AlsoAsked, AssumedTerm, Clarification, QuerySpec
 
 
@@ -93,13 +94,15 @@ def _key(word: str) -> str:
 def known_words(snapshot: KnowledgeSnapshot) -> set[str]:
     """The words (casefolded) the knowledge names, in each language it is kept in: its terms
     and their synonyms, its metrics' names, labels and synonyms, its documents' defined
-    words."""
+    words, and the classes the definitions of this question name."""
     words = {t.term for t in snapshot.terms} | {s for t in snapshot.terms for s in t.synonyms}
     words |= {w for m in snapshot.metrics for w in (m.name, m.label, *m.synonyms)}
     for item in (*snapshot.terms, *snapshot.metrics):
         words |= {w for form in item.i18n.values() for w in (form.label, *form.synonyms)}
     documented = getattr(snapshot, "_document_definitions", None) or []
     words |= {name for d in documented for name in called(d)}
+    # The classes a definition given with this question puts rows in: its document names them.
+    words |= class_names(held_in(snapshot))
     return {_key(w) for w in words if w.strip()}
 
 

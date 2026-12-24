@@ -303,6 +303,13 @@ def referenced(spec: BaseModel) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def rows_kept(spec: BaseModel) -> list[str]:
+    """The held definitions whose rows a spec keeps or counts by (each written where a
+    condition stands, expanded or not); never one it computes or divides its rows by."""
+    trees = (m for _, m in _walk(collapsed(spec)) if isinstance(m, ConditionTree))
+    return list(dict.fromkeys(m.definition for m in trees if m.definition is not None))
+
+
 def collapsed[T: BaseModel](spec: T) -> T:
     """`spec` with each node the code expanded from a held definition its reference again
     (`{"definition": id}`): what the writer wrote, and what a kept spec is placed from."""

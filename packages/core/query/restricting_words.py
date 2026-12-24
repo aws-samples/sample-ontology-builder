@@ -124,18 +124,28 @@ def unkept(
     kept: Iterable[Kept],
     defined: Iterable[str] | None = None,
     applied: Callable[[str], bool] | None = None,
+    placed: Iterable[str] = (),
 ) -> list[Unkept]:
     """Each recorded word (of the question's or a reply's own words) the query does not
     keep by what was given: read by no condition, carried by no definition the query
     uses (`defined`: their names; None, every term and metric of the knowledge) and
     applies (`applied`, of a name; None, each it uses), or kept by a number nothing given
-    writes."""
+    writes. `placed`: what the definitions whose rows the query keeps by their ids are
+    called (held.names_of): a word recorded by one of these names, or itself one, is kept,
+    whatever else the record says of it."""
+    from core.query.document_statements import said
+
     conditions = list(kept)
     carriers = definitions(snapshot) if defined is None else {d.strip().casefold() for d in defined}
+    by_id = {key for name in placed if (key := name.strip().casefold())}
     found: list[Unkept] = []
     for record in records:
         if not given.quotes(record.words):
             continue  # not the question's words: no reading of it to hold
+        if any(b.strip().casefold() in by_id for b in record.by) or any(
+            said(name, (record.words,)) for name in by_id
+        ):
+            continue
         carried = [b for b in record.by if b.strip().casefold() in carriers]
         if any(applied is None or applied(b) for b in carried):
             continue

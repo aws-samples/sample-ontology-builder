@@ -13,8 +13,10 @@ from core.query.class_rows import each_class, number_places
 from core.query.held import (
     HeldDefinition,
     class_id,
+    class_names,
     definition_of,
     names_classes,
+    names_of,
     reference,
     with_references,
 )
@@ -25,6 +27,7 @@ from core.query.plan.held import (
     hand_written,
     placed,
     referenced,
+    rows_kept,
     tagged,
     unplaced,
 )
@@ -322,6 +325,8 @@ def test_a_placed_spec_is_taken_out_again_to_what_was_written():
     both = by_class(filters=[{"any_of": [one("High"), one("Low")]}])
     assert referenced(both) == [RISK.id, class_id(RISK.id, "High"), class_id(RISK.id, "Low")]
     assert {definition_of(i) for i in referenced(both)} == {RISK.id}
+    # Its rows are kept by the two classes, only divided by the whole of them.
+    assert rows_kept(both) == [class_id(RISK.id, "High"), class_id(RISK.id, "Low")]
     assert unplaced(both) == ["dimensions[0]", "filters[0].any_of[0]", "filters[0].any_of[1]"]
     found = placed(both, HELD).spec
     # Each told by the whole definition: another's limits are its own too.
@@ -329,11 +334,23 @@ def test_a_placed_spec_is_taken_out_again_to_what_was_written():
     assert sorted(t.partition("@")[2] for t in tagged(found)) == [digest] * 3
     assert unplaced(found) == [] and collapsed(found) == both
     assert placed(found, HELD).spec == found and referenced(found) == referenced(both)
+    assert rows_kept(found) == rows_kept(both)
     assert run(SHOT, found, ROWS) == [("High", 1), ("Low", 3)]
     # Never compiled as it was written.
     with pytest.raises(PlanRefusal) as refused:
         compiled(SHOT, by_class())
     assert refused.value.code == "definition.unplaced"
+
+
+def test_a_class_is_called_by_its_name_its_documents_word_and_either_id():
+    high = class_id(RISK.id, "High")
+    assert names_of(HELD, [high]) == {high, "High", "Risk level: High", RISK.id, "Risk level"}
+    assert names_of(HELD, [RISK.id]) == {RISK.id, "Risk level"}
+    assert names_of(HELD, ["doc:gone0000"]) == set()
+    assert class_names(HELD) == {"High", "Middle", "Low"}
+    # Rows of none of them have no name to be called by.
+    graded = classes("Grade", ("Best", of("grade", "=", "A")), id_="doc:grade000")
+    assert class_names(holding(graded)) == {"Best"}
 
 
 def test_a_definition_corrected_since_is_computed_as_it_is_now():

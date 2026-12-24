@@ -5,6 +5,7 @@ definition held in parts written elsewhere sent back, then said. Scripted engine
 
 from dataclasses import dataclass, field
 
+import pytest
 from test_plan_held import (
     RISK,
     ROWS,
@@ -174,6 +175,25 @@ def test_a_condition_reference_filters_as_defined():
     found = asked(engine, d, words, "high risk", "high-risk months by customer")
     assert found.status == "answered" and rows(found) == [["c3", "1"]]
     assert found.spec.filters[0].held == d.tag()
+
+
+@pytest.mark.parametrize("recorded", ["word", "id", "nothing"])
+def test_a_word_whose_rows_a_reference_keeps_is_never_told_as_left_out(recorded):
+    """Recorded (`restricting`) by its id, by its word or by nothing: it is kept."""
+    d = high()
+    by = {"word": ["high risk"], "id": [d.id], "nothing": []}[recorded]
+    spec = months({"definition": d.id}) | {"restricting": [{"words": "high risk", "by": by}]}
+    engine = Writes([spec])
+    words = "high risk: overdue ratio over 0.3"
+    found = asked(engine, d, words, "high risk", "months of high risk by customer")
+    assert found.status == "answered" and rows(found) == [["c3", "1"]]
+    assert len(engine.asked) == 1
+    assert not any(n.code.startswith("sent_back.") for n in found.notes)
+    # Of no condition it is still told: every month counted.
+    engine = Writes([spec | {"filters": []}])
+    found = asked(engine, d, words, "high risk", "months of high risk by customer")
+    assert len(engine.asked) == 2
+    assert "sent_back.restricting_dropped" in [n.code for n in found.notes]
 
 
 def test_a_tree_filter_the_question_wrote_is_read_with_no_definition_held():

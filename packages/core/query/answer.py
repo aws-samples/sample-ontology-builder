@@ -5286,9 +5286,12 @@ def _spec_unsaid(
     answers, the conversation's turns, the answer before it, the terms, the metrics'
     definitions), and the question's restricting words it does not keep by what was given
     (restricting_words: carried by a term or a metric only where the spec uses it, a term
-    among `restated` where the definition it refers to does)."""
+    among `restated` where the definition it refers to does, and by a definition whose rows
+    it keeps by id)."""
     from core.query import restricting_words, untold_values
+    from core.query.held import held_in, names_of
     from core.query.intent import question_payload
+    from core.query.plan.held import rows_kept
     from core.query.previous_answer import payload as previous_payload
 
     if not spec.answerable:
@@ -5318,6 +5321,7 @@ def _spec_unsaid(
         conditions,
         used,
         partial(restricting_words.term_applied, snapshot, spec, conditions),
+        names_of(held_in(snapshot), rows_kept(spec)),
     )
 
 

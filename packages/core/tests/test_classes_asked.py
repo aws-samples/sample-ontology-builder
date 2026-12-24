@@ -14,6 +14,7 @@ from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.query import intent
 from core.query.answer import answer
+from core.query.assumed_words import known_words
 from core.query.definition_choice import (
     document_terms,
     uncomputed_formulas,
@@ -188,6 +189,68 @@ def test_the_word_said_is_computed_by_either_id_and_never_by_neither(language):
         assert uncomputed_formulas(view, by_level, spec) == []
     bare = spec_of()
     assert [u.definition.word for u in uncomputed_formulas(view, by_level, bare)] == [word]
+
+
+@LANGUAGES
+@pytest.mark.parametrize(
+    "recorded", ["word", "id", "class id", "class", "word: class", "column", "nothing"]
+)
+def test_the_word_of_a_class_kept_by_its_id_is_never_told_as_left_out(language, recorded):
+    """However the writer records what it kept the word's rows by (`restricting`): the spec
+    keeps those very rows. Told that it left the word out, it was asked once more and the
+    answer said so."""
+    d = defined(language)
+    word, _, (_, watch, _), *_, question = SAID[language]
+    whole = document_id("guide", word)
+    by_ = {
+        "word": [word],
+        "id": [whole],
+        "class id": [class_id(whole, watch)],
+        "class": [watch],
+        "word: class": [f"{word}: {watch}"],
+        "column": [f"{SITE}.score"],
+        "nothing": [],
+    }[recorded]
+    spec = spec_of(
+        {"definition": class_id(whole, watch)}, restricting=[{"words": watch, "by": by_}]
+    )
+    result, engine = answered(asked_of(d, question), question, spec)
+    assert len(engine.asked) == 1 and [int(r[0]) for r in result.rows] == [2]
+    assert [n.code for n in result.notes] == ["figure.document_definition_used"]
+
+
+def test_a_word_the_rows_are_not_kept_by_is_still_told():
+    d = defined("en")
+    word, _, (_, watch, _), *_ = SAID["en"]
+    whole = document_id("guide", word)
+    question = "How many busy sites are at the risk level Watch?"
+    # Another word beside it, and the class itself where the answer is only divided by all.
+    for spec in (
+        spec_of(
+            {"definition": class_id(whole, watch)},
+            restricting=[{"words": "busy", "by": []}, {"words": watch, "by": [word]}],
+        ),
+        spec_of(dimensions=by(whole), restricting=[{"words": watch, "by": []}]),
+    ):
+        result, engine = answered(asked_of(d, question), question, spec)
+        assert len(engine.asked) == 2
+        told = [n for n in result.notes if n.code == "sent_back.restricting_dropped"]
+        assert [n.params["word"] for n in told] == [spec.restricting[0].words]
+
+
+@LANGUAGES
+def test_a_class_its_document_names_is_no_guess_of_the_writers(language):
+    """Listed as a word it tied to the data by its own reading, it is asked back of no one:
+    the document says what it is."""
+    d = defined(language)
+    word, _, (_, watch, _), *_, question = SAID[language]
+    guessed = [{"term": watch, "meaning": "score", "refers": [{"table": SITE, "column": "score"}]}]
+    kept = {"definition": class_id(document_id("guide", word), watch)}
+    result, engine = answered(asked_of(d, question), question, spec_of(kept, assumed_terms=guessed))
+    assert len(engine.asked) == 1 and [int(r[0]) for r in result.rows] == [2]
+    # Of a question the definition is not given with, its class names are no one's.
+    view = asked_of(d, "how many sites?")
+    assert watch.casefold() not in known_words(view) and word.casefold() in known_words(view)
 
 
 def test_a_later_question_changing_the_answer_still_says_whose_the_classes_are():

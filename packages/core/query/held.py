@@ -211,6 +211,26 @@ def held_in(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
     return found
 
 
+def class_names(held: Mapping[str, HeldDefinition]) -> set[str]:
+    """What the definitions held call the classes they put rows in."""
+    each = [d.labels for d in held.values() if d.labels is not None]
+    found = {b.label for labels in each for b in labels.branches}
+    return found | {labels.otherwise for labels in each if labels.otherwise is not None}
+
+
+def names_of(held: Mapping[str, HeldDefinition], ids: Iterable[str]) -> set[str]:
+    """What the definitions of `ids` may be called where a writer says what it read a word
+    by: the id and the word of each and, of the rows of one class, the class's name and the
+    id and the word of the definition that names it."""
+    found: set[str] = set()
+    for one in (held[i] for i in ids if i in held):
+        of = held.get(definition_of(one.id), one)
+        found |= {one.id, one.term, of.id, of.term}
+        if of is not one:
+            found.add(one.term.removeprefix(f"{of.term}: "))
+    return found
+
+
 def shown(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
     """The definitions the writer refers to by id: those held whole, by their word
     (casefolded), a person's over a document's of the same word. One held in parts is
