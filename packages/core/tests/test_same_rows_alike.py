@@ -451,12 +451,14 @@ def test_a_condition_on_figures_of_two_tables_says_it_once_with_the_breakdown():
     assert len(said(compile_plan(known, side_by_side(filters=[asked])))) == 1
 
 
-def test_of_three_the_two_that_carry_the_identifier_are_followed_and_said():
+@pytest.mark.parametrize("carrying", [("buyer", "payer"), ("payer", "buyer")])
+def test_of_three_the_two_that_carry_the_identifier_are_followed_and_said(carrying):
     """The customer's identifier is carried by the buyer and by the payer, which are one, and
-    not by the code, which parts from them."""
+    not by the code, which parts from them. The same one is followed whichever of the two the
+    concept lists first."""
     known, rows = visited(*world(joins=(BUYER, PAYER, CODE)))
     rows[INVOICE][7] = ("i7", "c7", "c7", "k8", 7)
-    held = [(INVOICE, "buyer"), (INVOICE, "payer"), (CUSTOMER, "id"), (VISIT, "customer")]
+    held = [(INVOICE, c) for c in carrying] + [(CUSTOMER, "id"), (VISIT, "customer")]
     bound = [ConceptBinding(table=t, columns=[c], identity=t == CUSTOMER) for t, c in held]
     concept = Concept(name="customer", label="customer", bindings=bound)
     known = known.model_copy(update={"concepts": [concept]})

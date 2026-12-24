@@ -11,7 +11,7 @@ import pytest
 
 from core.knowledge.model import Concept, ConceptBinding, MetricKnowledge, SameRows
 from core.query.plan import PlanRefusal, compile_plan
-from core.query.plan.resolve_tables import relationships
+from core.query.plan.resolve_tables import candidate_paths, relationships
 from core.query.plan.same_rows import reads, standing_for
 from core.query.route_rules import routed, settled
 from core.query.spec import (
@@ -741,3 +741,41 @@ def test_what_a_document_says_of_a_stretch_of_the_way_is_followed_on_all_of_it()
     # What a document says of other rows says nothing of these.
     copies = COPYS | {"rows": "dw.inventory", "table": "dw.store", "via": [BY_COPY[1]]}
     assert followed(ruled(told, copies), "dw.rental", "dw.store") == BY_COPY
+    # Nor does what it says of the way to the staff alone, where nothing says whose store_id
+    # theirs is: going by way of the staff is no reason to be followed.
+    [concept] = told.concepts
+    unkeyed = [b.model_copy(update={"identity": False}) for b in concept.bindings]
+    told = told.model_copy(update={"concepts": [concept.model_copy(update={"bindings": unkeyed})]})
+    known = ruled(told, STAFFS)
+    assert settled(known) == {("dw.rental", "dw.staff"): (TO_STAFF.id,)}
+    assert followed(known, "dw.rental", "dw.store") == BY_COPY
+
+
+def test_a_way_goes_as_the_documents_say_as_far_as_it_can():
+    """Once the rows part, the copy's store is another than a document says a rental's is. The
+    region it goes on to is still the one another says a store's is, by whichever of two
+    columns that hold one: it is offered so beside the staff's."""
+    region = table("dw.region", [column("region_id", "bigint", "identifier")], role="dimension")
+    lies, sells = (
+        join("dw.store", "dw.region", (c, "region_id")).model_copy(update={"id": c})
+        for c in ("region_id", "sold_in")
+    )
+    one = SameRows(
+        table="dw.store", other_table="dw.region", paths=[[lies.id], [sells.id]],
+        read=[reads((lies,)), reads((sells,))], rows=40, met=40,
+    )  # fmt: skip
+    _, parted, _ = rented()
+    known = parted.model_copy(
+        update={
+            "tables": [*parted.tables, region],
+            "joins": [*parted.joins, lies, sells],
+            "same_rows": [one],
+        }
+    )
+    a_store_s = {
+        "rows": "dw.store", "table": "dw.region", "column": "region_id", "name": "매장의 지역",
+        "via": [sells.id], "concept": "region",
+    }  # fmt: skip
+    for reads_, goes_on in (([STAFFS], lies.id), ([STAFFS, a_store_s], sells.id)):
+        ways = candidate_paths(ruled(known, *reads_), "dw.rental", "dw.region")
+        assert set(ways) == {(*TO_STORE, goes_on), (*BY_COPY, goes_on)}
