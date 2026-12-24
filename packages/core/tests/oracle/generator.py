@@ -860,14 +860,16 @@ def role_example(c: Chooser, kind: str | None = None) -> Example:
     return Example(World(snapshot, rows, features), spec, features)
 
 
-SAME_ROWS_KINDS = ("one", "unread", "changed", "found_since")
+SAME_ROWS_KINDS = ("one", "unread", "changed", "found_since", "in_part")
 
 
 def same_rows_example(c: Chooser, kind: str | None = None) -> Example:
     """Two roles of one parent (role_example) that take every row to one row of it, each
     reference of the question by either of them or by none named. `kind`: told so by the
-    knowledge ("one"); by nothing ("unread"); told of one of them that reads other columns now
-    ("changed"); told before a third was found ("found_since")."""
+    knowledge ("one"), at times of the codes of one group of a dictionary; by nothing
+    ("unread"); told of one of them that reads other columns now ("changed"); told before a
+    third was found ("found_since"); told of two that meet the parent's rows of one condition,
+    and it no dictionary ("in_part")."""
     kind = kind or c.pick(SAME_ROWS_KINDS)
     if kind not in SAME_ROWS_KINDS:
         raise ValueError(kind)
@@ -883,6 +885,10 @@ def same_rows_example(c: Chooser, kind: str | None = None) -> Example:
     now, other = ("name", "id") if by_name else ("id", "name")
     joins = {j.id: j for j in snapshot.joins}
     joins[DESTINATION] = joins[DESTINATION].model_copy(update={"pairs": [("destination", now)]})
+    grouped = kind == "one" and c.chance(0.3)
+    if grouped or kind == "in_part":
+        under = {"parent_conditions": [("region", "r1")]}
+        joins |= {i: joins[i].model_copy(update=under) for i in (ORIGIN, DESTINATION)}
     told = [[ORIGIN], [DESTINATION]]
     read = [reads([joins[i] for i in path]) for path in told]
     if kind == "changed":
@@ -897,6 +903,10 @@ def same_rows_example(c: Chooser, kind: str | None = None) -> Example:
     )
     ex.world.snapshot = snapshot.model_copy(
         update={
+            "tables": [
+                t.model_copy(update={"role": "dictionary"}) if grouped and t.id == LOCATIONS else t
+                for t in snapshot.tables
+            ],
             "joins": c.subset(list(joins.values()), len(joins), len(joins)),
             "same_rows": [] if kind == "unread" else [fact],
         }

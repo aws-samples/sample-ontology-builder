@@ -419,9 +419,11 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # joins' columns, the parents' conditions and the days, as one digest): a chain whose joins
 # read something else now is none of the fact's. A chain that holds one of them, its joins in
 # a row, is one with the chain that holds another of them there, and so on from one to the
-# next. A question that names no relationship is read by any of the shortest where they are all
-# one: here by the last found, by the plan as it chooses, so a fact that is not true of the
-# rows makes the two differ. Else it is ambiguous, whatever the rows hold.
+# next. A chain that meets a table's rows of a condition alone is one with no other, unless the
+# table is a dictionary, whose condition names the group of codes. A question that names no
+# relationship is read by any of the shortest where they are all one: here by the last found,
+# by the plan as it chooses, so a fact that is not true of the rows makes the two differ. Else
+# it is ambiguous, whatever the rows hold.
 JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in the digest
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
@@ -668,8 +670,13 @@ class Data:
 
     def _parents_read(self, join: JoinKnowledge) -> list[dict]:
         """D30: a parent of a dated partition is read on its newest one unless the join
-        is aligned by day (each child row meets its own day's)."""
-        rows = self.rows.get(join.parent_table, [])
+        is aligned by day (each child row meets its own day's). A parent met under a
+        condition is read by the rows of it."""
+        rows = [
+            row
+            for row in self.rows.get(join.parent_table, [])
+            if all(str(row.get(column)) == value for column, value in join.parent_conditions)
+        ]
         latest = self.tables[join.parent_table].latest_partition
         if join.aligned_on or not latest:
             return rows
@@ -753,6 +760,13 @@ class Data:
     def one_relationship(self, chains: list[list[JoinKnowledge]]) -> bool:
         """D50: whether the chains are one, each come to from the first by exchanging paths
         of a fact for one another."""
+        met_in_part = {
+            j.id
+            for j in self.joins
+            if j.parent_conditions and self.tables[j.parent_table].role != "dictionary"
+        }
+        if len(chains) > 1 and met_in_part & {j.id for chain in chains for j in chain}:
+            return False
         facts = []
         by_id = {j.id: j for j in self.joins}
         for fact in self.snapshot.same_rows:

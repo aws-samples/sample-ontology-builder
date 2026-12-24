@@ -29,7 +29,7 @@ from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.combined import combined_view
 from core.query.plan.resolve import _identity_path
 from core.query.plan.resolve_tables import candidate_paths, join_path, nearest, relationships
-from core.query.plan.same_rows import reads
+from core.query.plan.same_rows import as_read, reads
 from core.query.spec import Condition, Dimension, Measure, QuerySpec
 
 INVOICE, CUSTOMER, REGION = "d.invoice", "d.customer", "d.region"
@@ -413,10 +413,11 @@ def test_where_the_columns_do_not_settle_the_row_nothing_is_read(unread):
     assert (sent, made, out.same_rows) == ([], [], [])
 
 
-def test_relationships_that_meet_the_other_table_under_different_conditions_are_not_compared():
+def test_relationships_that_meet_the_other_table_by_different_groups_are_not_compared():
     """Two code groups of one table: a row of the one is never a row of the other. What they
     both go on to is met alike, and is read."""
     known, rows = world()
+    known = retabled(known, CUSTOMER, role="dictionary")
     known = changed(known, PAYER, parent_conditions=[("name", "x")])
     assert outcomes(known, rows) == [(INVOICE, REGION, "apart")]
     # Every customer of the group: the regions they are of are one, the customers asked about.
@@ -428,6 +429,7 @@ def test_relationships_that_meet_the_other_table_under_different_conditions_are_
 
 def test_a_code_group_is_met_as_the_plan_meets_it():
     known, rows = world()
+    known = retabled(known, CUSTOMER, role="dictionary")
     under = [("name", "a")]
     known = changed(changed(known, BUYER, parent_conditions=under), PAYER, parent_conditions=under)
     # Each customer in two groups: the key repeats in the table, not in the group read.
@@ -436,6 +438,35 @@ def test_a_code_group_is_met_as_the_plan_meets_it():
     ]
     [fact, *_] = measured(known, rows).same_rows
     assert (fact.other_table, fact.rows, fact.met) == (CUSTOMER, 60, 60)
+
+
+def test_relationships_that_meet_some_of_a_table_s_rows_are_asked_about_as_before():
+    """A key that is one row's only under a condition: rows of the others are found by neither
+    relationship, which does not say the two are one. Nor is anything beyond such a table."""
+    known, rows = world()
+    rows[CUSTOMER] = [(ident_, code, name, "r1") for ident_, code, name, _ in rows[CUSTOMER]]
+    under = [("region", "r1")]
+    known = changed(changed(known, BUYER, parent_conditions=under), PAYER, parent_conditions=under)
+    sent = []
+    out, made = measure_same_rows(known, asked(known, rows, sent), 10**9, source_id="s")
+    assert (sent, made, out.same_rows, out.same_rows_read) == ([], [], [], {})
+    assert refused(out, by()) == refused(out, by(REGION)) == "path.ambiguous"
+    # Read as a dictionary's group, and the table found to be none since.
+    read = measured(retabled(known, CUSTOMER, role="dictionary"), rows)
+    [fact] = read.same_rows
+    assert compile_plan(read, by()) and compile_plan(read, by(REGION))
+    since = retabled(read, CUSTOMER, role="dimension")
+    assert refused(since, by()) == refused(since, by(REGION)) == "path.ambiguous"
+    assert (len(as_read(read, fact)), as_read(since, fact)) == (2, [])
+
+
+def test_what_leads_on_through_some_of_a_table_s_rows_is_asked_about_as_before():
+    """The two are read as one, and go on alike to where only some rows are met."""
+    known, rows = world()
+    assert compile_plan(measured(known, rows), by(REGION))
+    some = measured(changed(known, "region", parent_conditions=[("name", "region 1")]), rows)
+    assert [f.other_table for f in some.same_rows] == [CUSTOMER]
+    assert compile_plan(some, by()) and refused(some, by(REGION)) == "path.ambiguous"
 
 
 def test_a_key_of_two_columns_is_met_by_both():

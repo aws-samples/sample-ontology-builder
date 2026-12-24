@@ -6,8 +6,9 @@ analysis read every row of the table, and both chains took each to the same row,
 none (knowledge/same_rows.py). Whichever is followed then counts the same.
 
 This tells which of the chains between two tables were read so, and which one is followed for
-them. It never chooses between two that differ, that were not read, or of which a join is not
-as it was when they were read: those stay as many readings as before.
+them. It never chooses between two that differ, that were not read, that meet a table in part
+(in_part), or of which a join is not as it was when they were read: those stay as many readings
+as before.
 
 What was read of a stretch of a chain holds wherever that stretch is part of one: what comes
 before it and after it is the same (a line's order, then the order's customer by either of two
@@ -33,13 +34,25 @@ def reads(chain: Sequence[JoinKnowledge]) -> str:
     return hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]
 
 
+def in_part(snapshot: KnowledgeSnapshot, chain: Sequence[JoinKnowledge]) -> bool:
+    """Whether a chain meets only some rows of a table on it: those of a condition, under
+    which alone its key is one row's. A row of any other is met by no chain through it, which
+    says nothing of whether two of them lead to one row. A code dictionary's group is not such
+    a condition: it says whose codes the column holds."""
+    return any(
+        j.parent_conditions and snapshot.table(j.parent_table).role != "dictionary" for j in chain
+    )
+
+
 def as_read(snapshot: KnowledgeSnapshot, fact: SameRows) -> list[Chain]:
     """The chains of `fact` whose joins are as they were when it was read."""
     joins = {join.id: join for join in snapshot.joins}
     return [
         chain
         for path, read in zip(fact.paths, fact.read, strict=False)
-        if joins.keys() >= set(path) and reads(chain := tuple(joins[i] for i in path)) == read
+        if joins.keys() >= set(path)
+        and reads(chain := tuple(joins[i] for i in path)) == read
+        and not in_part(snapshot, chain)
     ]
 
 
@@ -57,6 +70,8 @@ def _told(snapshot: KnowledgeSnapshot, one: Chain, other: Chain) -> bool:
 def alike(snapshot: KnowledgeSnapshot, one: Chain, other: Chain) -> bool:
     """Whether two chains of as many joins between the same two tables reach one row: they
     were read so, or a stretch of them was, outside which they are one."""
+    if in_part(snapshot, (*one, *other)):
+        return False
     apart = [i for i, (a, b) in enumerate(zip(one, other, strict=True)) if a is not b]
     return any(
         _told(snapshot, one[first:after], other[first:after])

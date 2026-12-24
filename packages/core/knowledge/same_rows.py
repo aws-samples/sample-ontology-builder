@@ -16,8 +16,10 @@ relationships, asked about as before. So are those not read:
 
 - a parent whose key repeats, is met on the child's own day, or holds a version a day: which
   row is met then hangs on more than the join's columns;
+- a parent whose key is one row's only under a condition, wherever it is on the way: what two
+  chains both leave out is no row they share (query/plan/same_rows.in_part);
 - key columns of two types, whose equal values are not one key (query/join_contract.py);
-- those that meet the other table's rows under different conditions (its code groups);
+- those that meet the other table's rows by different groups of its codes;
 - from a table of dated partitions, unless what is left to read covers all of them;
 - those that reach too few rows of the other table (LOW_CARDINALITY): two columns that name
   one of five regions may agree by chance, or hold one value throughout;
@@ -49,7 +51,7 @@ from core.query.plan.bound import BoundJoin
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.lower_values import typed
 from core.query.plan.resolve_tables import join_path, nearest, relationships
-from core.query.plan.same_rows import Chain, as_read, reads, standing_for
+from core.query.plan.same_rows import Chain, as_read, in_part, reads, standing_for
 from core.query.scan_estimate import upper_bound
 from core.sqltree import aliased, all_of, any_of, column, fragment, render, select, subquery
 from core.sqltree import table as table_ref
@@ -185,13 +187,15 @@ def _compared(
 ) -> list[list[tuple[Chain, ...]]]:
     """The relationships between two tables that `facts` do not say are one and that can be
     compared, two or more together: whose joins' columns alone settle the row met, and which
-    meet the other table's rows under one condition."""
+    meet the other table's rows by one group of its codes."""
     named = Counter(join.id for join in snapshot.joins)
     under: dict[tuple[tuple[str, str], ...], list[tuple[Chain, ...]]] = {}
     for group in relationships(snapshot.model_copy(update={"same_rows": facts}), start, goal):
         chain = standing_for(snapshot, group)
         # Two joins under one id are not told apart by a path, which names its joins by it.
-        if all(named[join.id] == 1 and _settled(snapshot, join) for join in chain):
+        if not in_part(snapshot, chain) and all(
+            named[join.id] == 1 and _settled(snapshot, join) for join in chain
+        ):
             under.setdefault(tuple(sorted(chain[-1].parent_conditions)), []).append(group)
     return [compared for compared in under.values() if len(compared) > 1]
 
