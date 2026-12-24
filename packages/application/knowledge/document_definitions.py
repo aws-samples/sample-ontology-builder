@@ -104,8 +104,9 @@ MEASURE_SCAN_BYTES = 2 * 1024**3
 # The distinct definitions one document's analysis registers at most: each is one
 # registry transaction. The rest stay in the document's source knowledge (logged).
 MOST_DEFINITIONS = 100
-# The rules of no word a document's are read for what they assign, at most: beside the
-# definitions of a word, never in their room, nor those in theirs.
+# The rules of no word a document's are read for what they assign, at most: of those it calls
+# by a name, and of the others. Beside the definitions of a word, never in their room, nor
+# those in theirs.
 MOST_RULES = 40
 # The definitions of one document compared at once (each its own model call).
 COMPARED_AT_ONCE = 4
@@ -1192,17 +1193,17 @@ def _hold(
 def registered_first(
     found: list[DocumentDefinition],
 ) -> tuple[list[DocumentDefinition], list[tuple[DocumentDefinition, str]]]:
-    """The definitions of a document registered, at most MOST_DEFINITIONS of a word and
-    MOST_RULES rules of none, and those left with why (2026-12-08 audit: a glossary of 197
-    had its formulas after the hundredth).
+    """The definitions of a document registered, at most MOST_DEFINITIONS of a word and, of
+    the rules of none, MOST_RULES it calls by a name and MOST_RULES others, and those left with
+    why (2026-12-08 audit: a glossary of 197 had its formulas after the hundredth).
     A word another definition says by its short form ("MCR" beside "Mesh Complexity Ratio
     (MCR)") with the same formula or words is that one's alias: the longer is read by
     both forms (word_forms). Formulas first, then metrics, then the lists of what a word may
     be (a code table's: each names every code of one column), then the other words, then the
     rules of no word, each in the analysis's order. The rules are counted apart: a handbook's
     163 took the room of the code table on its last page, and every question of a state was
-    asked back; counted after the words, none was read of a glossary of a hundred
-    (2026-12-24)."""
+    asked back; counted after the words, none was read of a glossary of a hundred. So are
+    those with a name: in nine documents they took the room of 26 others (2026-12-24)."""
     from core.query.definition_choice import word_forms
 
     shorts: dict[str, list[DocumentDefinition]] = {}
@@ -1224,9 +1225,11 @@ def registered_first(
             distinct.append(d)
     worded = sorted((d for d in distinct if d.word), key=_registered_before)
     # A rule the document names first: the name is one a question may say.
-    rules = sorted((d for d in distinct if not d.word), key=lambda d: not d._ruled)
-    left += [(d, "capped") for d in [*worded[MOST_DEFINITIONS:], *rules[MOST_RULES:]]]
-    return [*worded[:MOST_DEFINITIONS], *rules[:MOST_RULES]], left
+    named = [d for d in distinct if not d.word and d._ruled]
+    others = [d for d in distinct if not d.word and not d._ruled]
+    rooms = [(worded, MOST_DEFINITIONS), (named, MOST_RULES), (others, MOST_RULES)]
+    left += [(d, "capped") for each, most in rooms for d in each[most:]]
+    return [d for each, most in rooms for d in each[:most]], left
 
 
 def _registered_before(d: DocumentDefinition) -> int:
@@ -1792,7 +1795,7 @@ def compared_in(
                 "status": candidate.data.get("status", "open") if candidate else "open",
                 "case_state": case.data.get("state", "") if case else "",
             }
-        if following is None or len(found) >= MOST_DEFINITIONS + MOST_RULES:
+        if following is None or len(found) >= MOST_DEFINITIONS + 2 * MOST_RULES:
             break
         after = following
     if review is not None and review.project_id == project:

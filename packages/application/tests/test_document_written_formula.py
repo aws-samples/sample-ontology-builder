@@ -209,6 +209,22 @@ def test_the_rules_of_a_long_glossary_are_registered_beside_its_words(words: int
     assert left == [(d, "capped") for d in terms[MOST_DEFINITIONS:]]
 
 
+@pytest.mark.parametrize("many", [MOST_RULES - 1, MOST_RULES + 5])
+def test_the_rules_a_document_names_take_no_room_of_the_others(many: int) -> None:
+    """Read first and in one room with the others, a handbook's rules under headings left none
+    for those said in its sentences (2026-12-24: 26 rules of nine documents)."""
+    named = [_defined("", f"Case {i} is approved by the manager.") for i in range(many)]
+    for i, rule in enumerate(named):
+        rule._ruled = f"Approval {i}"
+    others = [_defined("", f"Rule {i} holds.") for i in range(many)]
+    word = _defined("Standby", "Standby is a machine waiting for a customer.")
+    # Said by turns, as a document writes them.
+    each = [rule for pair in zip(others, named, strict=True) for rule in pair]
+    kept, left = registered_first([*each, word])
+    assert kept == [word, *named[:MOST_RULES], *others[:MOST_RULES]]
+    assert left == [(d, "capped") for d in [*named[MOST_RULES:], *others[MOST_RULES:]]]
+
+
 def test_what_an_analysis_no_longer_holds_is_taken_off_past_the_first_hundred() -> None:
     from application.knowledge.document_definitions import PENDING, _prune_pending
 
