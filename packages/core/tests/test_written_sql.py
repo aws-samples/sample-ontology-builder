@@ -513,18 +513,34 @@ def test_an_operation_no_spec_computes_is_said_as_it_is_written(kind, sql):
     assert lacking.value.operation
 
 
-def test_a_number_of_a_json_field_cast_to_a_whole_one_is_sent_back_to_be_written_plain():
+@pytest.mark.parametrize(
+    ("recorded", "whole"),
+    [
+        (["12", "40", "7"], True),
+        (["12.0", "40"], True),
+        (["-3", "0"], True),
+        (["12.5", "40"], False),  # a cast rounds it: 12.5 is not the document's 13
+        (["12", "4e1"], False),
+        ([], False),
+    ],
+)
+def test_a_json_number_cast_to_a_whole_one_is_itself_only_where_its_values_are_whole(
+    recorded, whole
+):
     """2026-12-25: a document's `(profile->>'followers')::int` was written as a cast, and what
     only reads the field's text as a number was asked of a person as an operation."""
-    load = column("load", "string", "attribute").model_copy(
-        update={"json_fields": [JsonField(path=["kilos"], kind="number", seen=2)]}
-    )
+    field = JsonField(path=["kilos"], kind="number", seen=3, values=recorded)
+    load = column("load", "string", "attribute").model_copy(update={"json_fields": [field]})
     key = column("move_id", "string", "identifier")
     view = with_field_columns(snapshot([table("yard.moves", [key, load])]))
-    for sql in ("CAST(moves.load ->> 'kilos' AS INTEGER)", "moves.load.kilos::int / 2"):
-        with pytest.raises(NotRead, match=r"load\.kilos is a number already"):
-            Reader(view).number(sql)
-    # As it is, and as a number with its fraction, it is the field.
+    for sql in ("CAST(moves.load ->> 'kilos' AS INTEGER)", "moves.load.kilos::int"):
+        if whole:
+            of = Reader(view).number(sql).column
+            assert of is not None and of.column == "load.kilos"
+        else:
+            with pytest.raises(NotComputed):
+                Reader(view).number(sql)
+    # As it is, and as a number with its fraction, it is the field whatever it holds.
     for sql in ("moves.load ->> 'kilos'", "CAST(moves.load ->> 'kilos' AS DOUBLE)"):
         of = Reader(view).number(sql).column
         assert of is not None and of.column == "load.kilos"

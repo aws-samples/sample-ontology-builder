@@ -36,7 +36,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from core.knowledge.days import day_of
-from core.knowledge.json_columns import FieldColumn
+from core.knowledge.json_columns import field_of
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.knowledge.sql import date_form
 from core.query.plan.expression import EXPRESSION_AGGREGATIONS, exact, value_kind
@@ -484,18 +484,14 @@ class Reader:
             raise NotComputed(self._written(e))
         inside = self._number(e.this)
         if _whole_number(e) and not self._is_whole(inside):
-            if inside.column is not None and isinstance(self.known(inside.column), FieldColumn):
-                raise NotRead(
-                    f"{inside.column.column} is a number already: write it with no cast where "
-                    "the words only read it as one, and ask in missing where they drop a fraction"
-                )
             raise NotComputed(self._written(e))
         return inside
 
     def _is_whole(self, x: Expression) -> bool:
         """Whether a number is a whole one already: a column of them, or one chosen among some."""
         if x.column is not None:
-            return self.known(x.column).type.startswith(("bigint", "int", "smallint", "tinyint"))
+            whole = self.known(x.column).type.startswith(("bigint", "int", "smallint", "tinyint"))
+            return whole or self._is_whole_field(x.column)
         if x.mapped is not None:
             given = [*(n.number for n in x.mapped.numbers), x.mapped.otherwise or 0]
             return all(n.is_integer() for n in map(float, given))
@@ -505,6 +501,15 @@ class Reader:
         return all(
             map(self._is_whole, [*chosen, *([x.case.otherwise] if x.case.otherwise else [])])
         )
+
+    def _is_whole_field(self, of: ColumnRef) -> bool:
+        """Whether a JSON field holds whole numbers, by every value of it that was recorded:
+        JSON has one kind of number, so its values alone say which. None recorded, or one with
+        a fraction, which a cast would round: not said to be."""
+        table = next((t for t in self.view.tables if t.id == of.table), None)
+        found = field_of(table, of.column) if table is not None else None
+        values = found[1].values if found is not None else []
+        return bool(values) and all(re.fullmatch(r"[-+]?\d+(\.0*)?", v.strip()) for v in values)
 
     def _arithmetic(self, sign: Literal["+", "-", "*", "/"], e: exp.Expr) -> Expression:
         below = e.expression
