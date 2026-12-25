@@ -453,6 +453,16 @@ def test_a_statement_s_own_name_and_the_last_word_it_says_are_read_as_any_other_
     assert [i for _, i in _nearest(rates, 0)] == [0, 2]
 
 
+def test_a_fact_defines_nothing_it_is_about_and_what_it_says_is_said_there():
+    # "Realised rate" is no word of the document's here: the fact says "rate", which is.
+    rates = sheet(
+        "d",
+        said("The realised rate was 40% in May.", "fact", word="Realised rate"),
+        said("A share.", "definition", word="Rate"),
+    )
+    assert [i for _, i in _nearest(rates, 0)] == [0, 1]
+
+
 @pytest.mark.parametrize("everything", [True, False])
 def test_the_more_a_rule_ties_together_the_further_each_of_it_is(everything):
     """The things of one rule, and the rules of all a document defines: up to four of them are
