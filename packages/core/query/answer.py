@@ -3928,32 +3928,32 @@ def _held(
 ) -> tuple[Answer, Fallthrough | None]:
     """A plan-only construct (plan_only.py) goes to no later path, whatever stopped the
     plan's answer: refused, failed to run, empty, or doubted. A later path would read it
-    the way ruled wrong. An answer it gave stands, said why; none is not answerable.
+    the way ruled wrong. An answer it gave stands, said why; none is not answerable. A
+    relationship named that is the only one between its tables is none (PlanOnly.apart): it
+    is the join a later path takes too, whatever stopped the answer (2026-12-26: three turns
+    of businesses unseen before ended with no answer, each naming the one join of two tables,
+    two of them run and doubted, one read again into no spec at all).
 
     So does a question using a concept a person defined (query/defined_concepts.py): only
     the QuerySpec counts it as defined; Ontop's SQL and the model's read no definition and
     would count something else, unsaid. Its refusal says which concepts and why."""
     if fell is None or not goes_on(fell):
         return first, fell
-    # A spec the plan never read (its shape is one no spec says): only a construct a later
-    # path would read otherwise holds it (PlanOnly.apart; BIRD-Interact s2b robot_4: a
-    # follow-up naming its only join was held from every path). So does one the compiler
-    # refused to build (across.unreachable: no join reaches a table, BIRD-Interact s2d, a
-    # two-hop join the SQL writer had answered by): a relationship that is the only join
-    # between its tables is the one a later path takes too. So does one sent back before it
-    # compiled (SENT_BACK), and one an output no column shows kept from answering, whether it
-    # was run first or not (_missing_outputs): the plan read the question and can only not show
-    # it so, and none of its rows was given (BIRD-Interact m1: seven of thirty turns left
-    # unanswered had a constant, a route written as one text or a total row asked for beside a
-    # relationship the model wrote unasked). One the plan built, ran and did not answer
-    # otherwise stays the plan's (a repaired relationship opens no later engine). Held, it says
-    # by which construct, its code and reason the failure's (a cause kept, never none).
-    unshown = fell.kind == ASKED_UNSHOWN
-    over = snapshot if unshown or fell.kind in ("shape", "compile", SENT_BACK) else None
+    # A relationship chosen among several is the plan's to read, but where the plan gave the
+    # question no reading of its rows, it is the later paths' too: a spec it never read (its
+    # shape is one no spec says, or what was read again is no spec at all: "intent"), one the
+    # compiler refused to build (across.unreachable: no join reaches a table, BIRD-Interact
+    # s2d, a two-hop join the SQL writer had answered by), one sent back before it compiled
+    # (SENT_BACK), and one an output no column shows kept from answering, whether it was run
+    # first or not (_missing_outputs): the plan read the question and can only not show it so
+    # (BIRD-Interact m1: seven of thirty turns left unanswered had a constant, a route written
+    # as one text or a total row asked for beside a relationship the model wrote unasked). One
+    # the plan built, ran and did not answer otherwise keeps the relationship it chose the
+    # plan's (a repaired relationship opens no later engine). Held, it says by which construct,
+    # its code and reason the failure's (a cause kept, never none).
+    unread = fell.kind in (ASKED_UNSHOWN, "shape", "intent", "compile", SENT_BACK)
     read = first.spec
-    if read is not None and (
-        fell.kind == ROUTE_UNWRITTEN or (over is not None and _routes_its_own(first))
-    ):
+    if read is not None and (fell.kind == ROUTE_UNWRITTEN or (unread and _routes_its_own(first))):
         # Its relationships are the model's, one of them none it could write: no choice of
         # a person's or of the plan's a later path would read otherwise (2026-12-05 ruling).
         # So are the roles a spec the plan never read wrote unasked: the later paths read
@@ -3961,7 +3961,7 @@ def _held(
         # runs ended so, 13 of their 22 turns answered right by the model's SQL in another).
         read = _routes_unchosen(read)
     picked = not _routes_its_own(first)
-    if read is not None and (construct := plan_only(read, over, picked=picked)):
+    if read is not None and (construct := plan_only(read, snapshot, picked=picked)):
         held = fell.model_copy(update={"kind": "plan_refused", "held_by": construct})
         if first.status == "answered":
             return first, held

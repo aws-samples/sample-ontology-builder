@@ -12,7 +12,7 @@ from core.knowledge.model import SameRows
 from core.query.answer import ASKED_UNSHOWN, Answer, _held, answer
 from core.query.asked_outputs import AskedOutput
 from core.query.engines import ModelSpecEngine, ReplayEngine
-from core.query.path import Path, PathAnswer
+from core.query.path import Fallthrough, Path, PathAnswer
 from core.query.plan import Unsupported
 from core.query.plan.same_rows import reads
 from core.query.review import Review
@@ -24,6 +24,7 @@ from core.query.spec import (
     MembershipBridge,
     QuerySpec,
 )
+from core.query.spec_attempt import SENT_BACK
 
 answer_module = importlib.import_module("core.query.answer")
 
@@ -243,15 +244,17 @@ def test_a_role_the_model_wrote_unasked_on_a_spec_the_plan_never_read_goes_on(mo
     assert found.fallthrough[0].kind == "compile"
 
 
-def test_a_named_relationship_that_is_the_only_one_is_no_selection_and_its_doubt_passes_on(
-    monkeypatch,
-):
-    """A path named that is the one relationship between its tables is the join every
-    path takes unasked (plan_only.chooses_a_role): a doubted answer over it is read again
-    and kept beside its doubt, as any other is, for the later paths to answer over; never
-    refused as a relationship left unconfirmed."""
+def only_one():
+    """`selected` over a knowledge holding one of the two relationships: the one it names."""
     known, spec, rows = selected()
-    known = known.model_copy(update={"joins": [j for j in known.joins if j.id == "origin"]})
+    return (
+        known.model_copy(update={"joins": [j for j in known.joins if j.id == "origin"]}),
+        spec,
+        rows,
+    )
+
+
+def doubting(monkeypatch):
     monkeypatch.setattr(
         answer_module,
         "review",
@@ -260,20 +263,92 @@ def test_a_named_relationship_that_is_the_only_one_is_no_selection_and_its_doubt
             {},
         ),
     )
-    found = answer(
-        "출발 주별 항공편 수",
-        known,
-        client=None,
-        model_id="scripted",
-        engine=ReplayEngine(spec),
-        run_sql=on_duck(known, rows),
-        today=date(2026, 11, 5),
-        check=True,
-        later=[],
-    )
+
+
+def over_the_only_one(known, spec, run_sql, *later, check=False):
+    return answer(
+        "출발 주별 항공편 수", known, client=None, model_id="scripted",
+        engine=ReplayEngine(spec), run_sql=run_sql, today=date(2026, 11, 5), check=check,
+        later=[Path("direct", lambda *_, got=got: got) for got in later],
+    )  # fmt: skip
+
+
+def test_a_named_relationship_that_is_the_only_one_is_no_selection_and_its_doubt_passes_on(
+    monkeypatch,
+):
+    """A path named that is the one relationship between its tables is the join every
+    path takes unasked (plan_only.chooses_a_role): a doubted answer over it is read again
+    and kept beside its doubt, as any other is, for the later paths to answer over; never
+    refused as a relationship left unconfirmed."""
+    known, spec, rows = only_one()
+    doubting(monkeypatch)
+    found = over_the_only_one(known, spec, on_duck(known, rows), check=True)
     assert found.refusal is None and found.status == "answered"
     assert "answer.retried_doubted" in [n.code for n in found.notes]
-    assert [f.kind for f in found.fallthrough] == ["plan_refused"]
+    assert [(f.kind, f.held_by) for f in found.fallthrough] == [("doubted", "")]
     # The same doubt over one of two relationships is refused (the test above).
     two, _, _ = selected()
     assert len(two.joins) == 2
+
+
+def test_an_answer_over_the_only_relationship_that_failed_is_the_later_paths_to_give():
+    """Failed to run, or run and empty of figures: the later path reads the question by the
+    same one join (2026-12-26: an answer over it, once doubted, was held from every path and
+    the question ended with none)."""
+    known, spec, _ = only_one()
+    shown = PathAnswer(status="answered", sql="SELECT 1 AS n", columns=["n"], rows=[["1"]])
+
+    def stopped(*_args):
+        raise QueryFailed("no such column")
+
+    failed = over_the_only_one(known, spec, stopped, shown)
+    assert (failed.status, failed.engine) == ("answered", "direct")
+    assert [(f.kind, f.held_by) for f in failed.fallthrough] == [("run", "")]
+    # One of two relationships, chosen: no later path is told which, so none is asked.
+    known, spec, _ = selected()
+    held = over_the_only_one(known, spec, stopped, shown)
+    assert held.status == "not_answerable" and not held.rows
+    assert [(f.kind, f.held_by) for f in held.fallthrough] == [("plan_refused", "join.via")]
+
+
+def test_a_doubted_answer_over_the_only_relationship_gives_way_to_a_later_path_s(monkeypatch):
+    known, spec, rows = only_one()
+    # The spec's answer is doubted each time it is read; the later path's is not.
+    doubts = iter([False, False, True])
+    monkeypatch.setattr(
+        answer_module,
+        "review",
+        lambda *_args, **_kwargs: (
+            Review(answers=True)
+            if next(doubts)
+            else Review(answers=False, kind="condition_extra", problem="Not asked.", stated=""),
+            {},
+        ),
+    )
+    shown = PathAnswer(status="answered", sql="SELECT 1 AS n", columns=["n"], rows=[["1"]])
+    found = over_the_only_one(known, spec, on_duck(known, rows), shown, check=True)
+    assert (found.status, found.engine, found.rows) == ("answered", "direct", [["1"]])
+    assert [(f.kind, f.held_by) for f in found.fallthrough] == [("doubted", "")]
+
+
+@pytest.mark.parametrize("kind", ["shape", "intent", "compile", SENT_BACK])
+def test_a_role_written_unasked_goes_on_where_the_plan_gave_no_reading_of_its_rows(kind):
+    known, spec, _ = selected()
+    first = Answer(question="q", status="not_answerable", knowledge_version=1, spec=spec)
+    fell = Fallthrough(engine="queryspec", kind=kind, reason="told")
+    assert _held(first, fell, known, "q") == (first, fell)
+    # The one of the two a person picked is told to no later path.
+    picked = first.model_copy(update={"spec_engine": ReplayEngine.name})
+    _, held = _held(picked, fell, known, "q")
+    assert held is not None and (held.kind, held.held_by) == ("plan_refused", "join.via")
+
+
+@pytest.mark.parametrize("kind", ["run", "empty", "doubted"])
+def test_a_role_the_plan_ran_is_held_only_where_it_was_a_choice(kind):
+    known, spec, _ = selected()
+    first = Answer(question="q", status="not_answerable", knowledge_version=1, spec=spec)
+    fell = Fallthrough(engine="queryspec", kind=kind, reason="told")
+    _, held = _held(first, fell, known, "q")
+    assert held is not None and (held.kind, held.held_by) == ("plan_refused", "join.via")
+    known, _, _ = only_one()
+    assert _held(first, fell, known, "q") == (first, fell)
