@@ -363,11 +363,13 @@ class _Said:
     item: Any
 
 
-def _asked(conditions: Iterable[Condition | ConditionTree]) -> Iterator[Condition | ConditionTree]:
+def each_met(
+    conditions: Iterable[Condition | ConditionTree],
+) -> Iterator[Condition | ConditionTree]:
     """The conditions every row kept meets, those of an all_of one by one."""
     for c in conditions:
         if isinstance(c, ConditionTree) and c.all_of:
-            yield from _asked(c.all_of)
+            yield from each_met(c.all_of)
         else:
             yield c
 
@@ -377,7 +379,7 @@ def _said_by(holder: QuerySpec | InnerQuery | Measure) -> list[_Said]:
     return [
         _Said(name, item)
         for name in _FIELDS
-        for item in (_asked(holder.filters) if name == "filters" else getattr(holder, name, []))
+        for item in (each_met(holder.filters) if name == "filters" else getattr(holder, name, []))
     ]
 
 

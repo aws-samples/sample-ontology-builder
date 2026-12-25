@@ -618,7 +618,8 @@ def test_a_reading_told_it_may_leave_out_a_condition_leaves_out_its_relationship
     assert not two(of([a, c], [flights]), of([a, b, c], [flights, legs]))
 
 
-def test_a_relationship_may_be_left_out_on_the_reading_right_after_it_was_told_so():
+@pytest.mark.parametrize("of_rows", [True, False], ids=["a definition's rows", "a condition"])
+def test_a_relationship_may_be_left_out_on_the_reading_right_after_it_was_told_so(of_rows):
     """One read again after that for another mistake keeps what the reading before it selected."""
     known, spec, _ = world()
     one, other = (
@@ -626,9 +627,10 @@ def test_a_relationship_may_be_left_out_on_the_reading_right_after_it_was_told_s
         for j in ("origin", "destination")
     )
     without = spec.model_copy(update={"dimensions": []})
-    told = RowsTold(frozenset({"doc:1"}), without)
+    told = RowsTold(frozenset({"doc:1"}), without) if of_rows else None
+    may_leave = None if of_rows else without
     state = AttemptState(known, written=one, roles_locked=True)
-    right_after = state.mend(0, one, "", SENT_BACK, rows_told=told)
+    right_after = state.mend(0, one, "", SENT_BACK, rows_told=told, may_leave=may_leave)
     assert right_after.keeps(one) and right_after.keeps(without) and not right_after.keeps(other)
     later = right_after.mend(1, one, "", SENT_BACK)
     assert later.rows_told == told

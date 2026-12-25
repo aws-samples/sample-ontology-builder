@@ -101,10 +101,14 @@ class AttemptState:
     kept: str | None = None
     # What the writer was told of the rows of definitions, for what it said beside them
     # (query/restated_rows.py): said so again, it is as it is written. None: nothing said of
-    # rows was sent back yet, which is done once. The reading right after may leave out what
-    # it said of them (`may_leave`), and the relationships it said it by.
+    # rows was sent back yet, which is done once.
     rows_told: RowsTold | None = None
-    may_leave: bool = False
+    # The conditions the writer was told no row meets as of one thing, each time it was
+    # (route_rules.held_to_two): said so again, they are of two.
+    of_two: frozenset[frozenset[str]] = frozenset()
+    # The spec it wrote without what it was told of either, which the reading right after may
+    # leave out, and the relationships it said it by.
+    may_leave: QuerySpec | None = None
 
     def can_read(self, attempt: int) -> bool:
         return not (
@@ -130,11 +134,12 @@ class AttemptState:
         why: str,
         code: str = "",
         rows_told: RowsTold | None = None,
+        may_leave: QuerySpec | None = None,
     ) -> AttemptState:
         """This reading read once more to mend one part of it (`why`, told `diagnostic`):
         a number told, a condition, a value, the days, an output's label, never its
         relationships. Of one whose roles are locked, those it selects are kept, but for what
-        it is told it may leave out (`rows_told`)."""
+        it is told it may leave out (`rows_told`, or what `may_leave` is without)."""
         kept = self.kept
         if kept is None and self.roles_locked and self.written is not None:
             kept = relationship(self.written, self.snapshot)
@@ -146,7 +151,7 @@ class AttemptState:
             mended=attempt,
             kept=kept,
             rows_told=rows_told or self.rows_told,
-            may_leave=rows_told is not None,
+            may_leave=rows_told.without if rows_told is not None else may_leave,
         )
 
     def keeps(self, again: QuerySpec) -> bool:
@@ -154,10 +159,9 @@ class AttemptState:
         relationships that one did (`kept`), or, told what it may leave out, those left."""
         assert self.kept is not None
         now = relationship(again, self.snapshot)
-        if now == self.kept or not self.may_leave or self.rows_told is None:
+        if now == self.kept or self.may_leave is None:
             return now == self.kept
-        least = relationship(self.rows_told.without, self.snapshot)
-        return left_out_alone(now, self.kept, least)
+        return left_out_alone(now, self.kept, relationship(self.may_leave, self.snapshot))
 
     def correction(self) -> SpecFailure | None:
         if self.failed is not None and self.failed[0] is not None and self.written is not None:
