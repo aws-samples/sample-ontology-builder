@@ -5951,6 +5951,8 @@ def _so_many_times(share: Measure) -> list[Measure]:
 
 # A concept people defined, by its word: said in the names of calculations and of figures.
 WORD = "우대"
+# The rows it is of, by other words: only the one who asks knows that they are.
+OTHER_WORDS = "챙겨 주는 손님 것만 놓고"
 # How the calculation is written that one's word is in the name of, and how a question says it.
 NAMED = (
     "named.of_every_row",  # a count of all there are is called by the word
@@ -5965,6 +5967,7 @@ NAMED = (
     "named.by_name",  # the question says the word in the names alone
     "named.beside",  # or in the label of a figure beside too
     "named.of_the_rows",  # or of the rows, apart from the names
+    "named.other_words",  # or the rows by other words, the word in the names alone
     "named.after",  # it names no calculation
     "named.written_out",  # the concept's condition is written beside its word
 )
@@ -5976,11 +5979,11 @@ def _own(m: Measure) -> list[Any]:
 
 def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
     """A question that says a concept by its word in the name of a document's calculation, of a
-    figure beside it, or of the rows it asks about, or one asked after another, that names no
-    calculation: and what the one who asks means by it, by how a person says each, or either
-    where the words do not tell. The spec writes the concept beside the calculation, of a figure
-    beside or of the whole question, whichever is meant. The example, the definitions held, what
-    is meant (said_rows.Named), and the question's words."""
+    figure beside it, or of the rows it asks about, or those by other words, or one asked after
+    another, that names no calculation: and what the one who asks means by it, by how a person
+    says each, or either where the words do not tell. The spec writes the concept beside the
+    calculation, of a figure beside or of the whole question, whichever is meant. The example, the
+    definitions held, what is meant (said_rows.Named), and the question's words."""
     from core.knowledge.model import (
         Concept,
         ConceptBinding,
@@ -5991,8 +5994,11 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
     from oracle.said_rows import Named, counted_of, no_row, one_whatever, written_on
 
     kinds = [k for k in CALCULATIONS if k != "apart"]
+    # A share, the concept what it is a share of, said of the whole question: a figure beside it
+    # may be of those rows, or of all.
+    its_share = c.chance(0.1)
     while True:
-        ex, held = calculation_example(c, c.pick(kinds), "none")
+        ex, held = calculation_example(c, "rate" if its_share else c.pick(kinds), "none")
         if ex.spec.over is None:
             break
     w = ex.world
@@ -6049,7 +6055,7 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
         )
         held[other.id] = written(other, called("지수", 0.5))
         measures.append(Measure(definition=other.id, label="다른 값"))
-    if all(m.definition for m in measures) and c.chance(0.3):
+    if all(m.definition for m in measures) and (its_share or c.chance(0.3)):
         measures.append(Measure(table=PAY, aggregation="max", column="price", label="따로"))
     for i, m in enumerate(measures):
         name = held[m.definition].term if m.definition and c.chance(0.4) else called(m.label, 0.4)
@@ -6057,7 +6063,9 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
 
     own = [x for m in d.measures for x in m.filters if isinstance(x, Condition)]
     said: list[Condition] = []
-    for _ in range(c.pick([1, 1, 2])):
+    if its_share and own:
+        said = own[:1]
+    for _ in range(0 if said else c.pick([1, 1, 2])):
         x = c.pick(own) if own and c.chance(0.75) else None
         if x is None or c.chance(0.3):
             at = (x.table, x.column) if x is not None else c.pick(_TOLD_BY)
@@ -6080,7 +6088,7 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
     # figure beside; and its condition, instead of the word there, or with it.
     at = next(i for i, m in enumerate(measures) if m.definition == d.id)
     every_one = {*range(len(measures))}
-    whole = c.chance(0.6)
+    whole = its_share or c.chance(0.6)
     words = {i for i in every_one if (not whole if i == at else c.chance(0.3))}
     out = {i for i in every_one - words if not measures[i].definition and c.chance(0.3)}
     everywhere = False
@@ -6100,10 +6108,13 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
     front = c.chance(0.4) and not any(
         i in called_so or i in words | out or counted_so(i) == "all" for i in every_one - {at}
     )
+    # Or of those rows by other words, whatever a figure beside is called: of every figure then.
+    in_others = not front and c.chance(0.3)
     naming = [] if c.chance(0.3) else [x for x in held.values() if c.chance(0.9)]
     spoken = [i for i in called_so if not measures[i].definition and c.chance(0.7)]
     names = [x.term for x in naming] + [measures[i].label for i in spoken]
-    question = " ".join([*([f"{WORD} 건의"] if front else []), *names, "그 값은?"])
+    rows_said = [f"{WORD} 건의"] if front else [OTHER_WORDS] if in_others else []
+    question = " ".join([*rows_said, *names, "그 값은?"])
     if front or spoken:
         # One said by its name without the count it ends with: the word is that name then.
         short = [x for x in held.values() if x.term == counted and x not in naming]
@@ -6118,7 +6129,8 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
         of = held[measures[i].definition]
         if counted_so(i) == "all":
             return True  # of its rows as defined
-        meant = front or (aside and WORD not in of.term) or (of not in naming and c.chance(0.5))
+        meant = front or in_others or (aside and WORD not in of.term)
+        meant = meant or (of not in naming and c.chance(0.5))
         if i in out or everywhere:
             written = written_on(
                 w.snapshot, beside[of.id], *((said, []) if i in out else ([], said))
@@ -6128,7 +6140,7 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
 
     # What the spec says of the whole question is of a figure beside as it is written: or either,
     # where it may be said for a calculation's name alone, and the figure is not called so.
-    unsure = not (front or everywhere) and any(
+    unsure = not (front or in_others or everywhere) and any(
         (WORD in held[measures[i].definition].term or not aside)
         and i not in out
         and counted_so(i) != "all"
@@ -6198,6 +6210,8 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
         feats.add("named.by_name")
     if aside:
         feats.add("named.of_the_rows" if front else "named.beside")
+    if in_others and any(WORD in x.term for x in naming):
+        feats.add("named.other_words")
     return replace(ex, spec=first, features=feats), held, Named(meant, told, beside), question
 
 
