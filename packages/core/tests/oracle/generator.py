@@ -12,7 +12,7 @@ child rows, NULL keys, nullable codes, a second date column.
 """
 
 import random
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -47,6 +47,7 @@ from core.query.spec import (
     Derived,
     Dimension,
     During,
+    ElapsedTime,
     Expression,
     FigureFormula,
     Funnel,
@@ -58,6 +59,7 @@ from core.query.spec import (
     MappedNumber,
     Measure,
     MeasureCompare,
+    Moment,
     NumbersCompared,
     Overall,
     Period,
@@ -71,6 +73,7 @@ from core.query.spec import (
     TopShare,
     Window,
 )
+from oracle.interpreter import TODAY
 
 T = TypeVar("T")
 
@@ -2457,6 +2460,248 @@ def expression_example(c: Chooser, kind: str | None = None) -> Example:
         spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3))
     if c.chance(0.3):
         spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+# ======================================================================================
+# The time from one moment of a row to another (definition table expression.elapsed, D48)
+# ======================================================================================
+
+# The kinds drawn: between two times in any unit, between two days however written (a time, a
+# date, a text, a parent's), each end chosen among several, to the day the question is asked of,
+# within a number of the row, a share of the rows no longer than so much, the question's rows
+# kept by it, over an inner query's days; and each refusal, by both.
+ELAPSED_KINDS = (
+    "times",
+    "days",
+    "chosen",
+    "today",
+    "number",
+    "share",
+    "rows",
+    "over",
+    "refused",
+)
+# Seconds apart that tell a whole unit from the one under it.
+_APART = (
+    0,
+    1,
+    59,
+    60,
+    61,
+    119,
+    120,
+    600,
+    3599,
+    3600,
+    3601,
+    43_200,
+    86_399,
+    86_400,
+    86_401,
+    200_000,
+)
+_TIMES = ("ordered_at", "sent_at", "fixed_at")
+
+
+def elapsed_world(c: Chooser) -> World:
+    """`expression_world`, its purchases holding three times of one order (ordered, sent,
+    fixed: seconds to days apart, either way, the last two often none), a day due and a day
+    billed as text."""
+    w = expression_world(c)
+    form = c.pick(["iso", "compact", "iso_time"])
+    write = {
+        "iso": lambda d: d.isoformat(),
+        "compact": lambda d: d.strftime("%Y%m%d"),
+        "iso_time": lambda d: f"{d.isoformat()} {c.pick(['00:00:00', '09:30:00', '23:59:59'])}",
+    }[form]
+
+    def near(of: datetime) -> datetime | None:
+        apart = timedelta(seconds=c.pick(_APART) * c.pick([1, 1, -1]))
+        return c.pick([of + apart, of + apart, of + apart, None])
+
+    rows = []
+    for r in w.rows[PAY]:
+        d = c.pick(DAYS[:6])
+        ordered = datetime(d.year, d.month, d.day, c.pick([0, 12, 23]), c.pick([0, 59]))
+        due = c.pick([d, d + timedelta(days=1), d - timedelta(days=2), None])
+        billed = c.pick([write(d), write(d + timedelta(days=c.pick([1, 3, -1]))), None])
+        rows.append((*r, ordered, near(ordered), near(ordered), due, billed))
+    w.rows[PAY] = rows
+    # How the text writes days is known where its values were sampled, else read either way.
+    values = [write(DAYS[0])] if form == "iso_time" or c.chance(0.7) else []
+    pay = w.snapshot.table(PAY)
+    columns = [
+        *pay.columns,
+        *(_col(name, "timestamp", "time") for name in _TIMES),
+        _col("due_on", "date", "time"),
+        _col("billed", "string", "time", values=values),
+    ]
+    tables = [
+        t.model_copy(update={"columns": columns}) if t.id == PAY else t for t in w.snapshot.tables
+    ]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    w.features.add("elapsed")
+    return w
+
+
+def _when(column: str, table: str = PAY) -> Moment:
+    return Moment(column=ColumnRef(table=table, column=column))
+
+
+def _a_day(c: Chooser) -> Moment:
+    """A moment of the row whose day is told: a time's, a date's, a text's, its player's."""
+    return c.pick(
+        [*(_when(n) for n in (*_TIMES, "due_on", "billed", "paid_on")), _when("signup_on", PLAYERS)]
+    )
+
+
+def _chosen_moment(c: Chooser, one: Callable[[], Moment], depth: int = 2) -> Moment:
+    """One of two or three moments, one of them itself chosen among some at times."""
+    kind = c.pick(["first_of", "latest_of", "earliest_of"])
+    each = [
+        _chosen_moment(c, one, depth - 1) if depth > 1 and c.chance(0.25) else one()
+        for _ in range(c.int(2, 3))
+    ]
+    return Moment.model_validate({kind: each})
+
+
+def _elapsed_time(c: Chooser, kind: str) -> ElapsedTime:
+    """A time between two moments of a purchase, the two never one."""
+    timed = lambda: _when(c.pick(_TIMES))  # noqa: E731
+    if kind == "today":
+        ends = [c.pick([Moment(today=True), Moment(day=c.pick(DAYS))]), _a_day(c)]
+        if c.chance(0.3):
+            open_still = Moment(first_of=[_a_day(c), Moment(today=True)])
+            ends[0] = open_still
+        unit = "day"
+    elif kind == "days" or (kind == "chosen" and c.chance(0.4)):
+        ends, unit = [_a_day(c), _a_day(c)], "day"
+        if kind == "chosen":
+            ends[c.int(0, 1)] = _chosen_moment(c, lambda: _a_day(c))
+    else:
+        ends, unit = [timed(), timed()], c.pick(["second", "minute", "hour", "day"])
+        if kind == "chosen":
+            ends[c.int(0, 1)] = _chosen_moment(c, timed)
+    if ends[0] == ends[1]:
+        ends[1] = _when("ordered_at" if ends[0] != _when("ordered_at") else "sent_at")
+    start, end = ends if c.chance(0.5) else reversed(ends)
+    return ElapsedTime(start=start, end=end, unit=unit)
+
+
+# A length told from the one beside it, in each unit.
+_LENGTHS = {
+    "second": (0, 59, 60, 3600),
+    "minute": (0, 1, 10, 60),
+    "hour": (0, 1, 12),
+    "day": (0, 1, 2),
+}
+
+
+def _so_long(c: Chooser, e: ElapsedTime) -> ConditionTree:
+    op = c.pick(["<=", "<", ">", ">=", "=", "!="])
+    value = c.pick(_LENGTHS[e.unit]) * c.pick([1, 1, -1])
+    return ConditionTree(
+        compared=NumbersCompared(expression=Expression(elapsed=e), op=op, value=value)
+    )
+
+
+def elapsed_example(c: Chooser, kind: str | None = None) -> Example:
+    """A question whose number of each purchase, or whose purchases, are of the time from one
+    of its moments to another (D48)."""
+    w = elapsed_world(c)
+    kind = kind or c.pick(ELAPSED_KINDS)
+    feats = set(w.features) | {f"elapsed.{kind}"}
+    figure = lambda e, how=("sum", "avg", "min", "max"): Measure(  # noqa: E731
+        table=PAY, aggregation=c.pick(list(how)), label="걸린 시간", expression=e
+    )
+    counted = Measure(table=PAY, aggregation="count", label="건수")
+    if kind == "over":
+        inner = InnerQuery(
+            measures=[
+                Measure(table=PAY, aggregation="min", column="ordered_at", label="처음"),
+                Measure(table=PAY, aggregation="max", column="sent_at", label="마지막"),
+                Measure(table=PAY, aggregation="max", column="due_on", label="기한"),
+            ],
+            dimensions=[
+                Dimension(table=PAY, column="player_id", label="대상"),
+                Dimension(table=PLAYERS, column="signup_on", label="가입일"),
+            ],
+        )
+        ends = c.pick([("m0", "m1"), ("m1", "m0"), ("m0", "m2"), ("d1", "m0"), ("m2", "d1")])
+        unit = c.pick(["hour", "minute", "day"]) if set(ends) == {"m0", "m1"} else "day"
+        start, end = (_when(x, "over") for x in ends)
+        between = ElapsedTime(start=start, end=end, unit=unit)
+        again = figure(Expression(elapsed=between)).model_copy(update={"table": "over"})
+        over: dict[str, Any] = {"over": inner, "measures": [again]}
+        if c.chance(0.4):
+            over["filters"] = [_so_long(c, between)]
+        return Example(w, QuerySpec(answerable=True, **over), feats)
+    spec: dict[str, Any] = {}
+    if kind == "refused":
+        amount, player = _when("amt"), _when("signup_on", PLAYERS)
+        dated = c.pick([_when("due_on"), player, Moment(today=True), Moment(day=DAYS[0])])
+        twice = c.pick([_when("sent_at"), Moment(first_of=[_when("sent_at"), _when("fixed_at")])])
+        start, end, unit = c.pick(
+            [
+                (_when("ordered_at"), amount, "day"),
+                (Moment(first_of=[_when("sent_at"), amount]), _when("ordered_at"), "hour"),
+                (dated, _when("ordered_at"), c.pick(["hour", "minute", "second"])),
+                (twice, twice.model_copy(), c.pick(["day", "minute"])),
+                (Moment(today=True), Moment(day=TODAY), "day"),
+            ]
+        )
+        spec["measures"] = [
+            figure(Expression(elapsed=ElapsedTime(start=start, end=end, unit=unit)))
+        ]
+        return Example(w, QuerySpec(answerable=True, **spec), feats)
+    drawn = {"number": "times", "share": "times", "rows": c.pick(["times", "days", "today"])}
+    between = _elapsed_time(c, drawn.get(kind, kind))
+    e = Expression(elapsed=between)
+    if kind == "number":
+        # Its number with others: over an hour's seconds, times the count, less another time.
+        other = Expression(elapsed=_elapsed_time(c, "times"))
+        e = c.pick(
+            [
+                Expression(op="/", left=e, right=Expression(number=c.pick([60, 3600, 24]))),
+                _combined(c, e, _own_number(c), "*+-"),
+                _combined(c, e, other, "+-"),
+                Expression(op="/", left=_own_number(c), right=e),
+            ]
+        )
+        spec["measures"] = [figure(e)]
+    elif kind == "share":
+        chosen = Case(
+            branches=[CaseBranch(when=_so_long(c, between), then=Expression(number=1))],
+            otherwise=c.pick([Expression(number=0), Expression(number=0), None, e]),
+        )
+        spec["measures"] = [figure(Expression(case=chosen), ("avg", "sum"))]
+    elif kind == "rows":
+        length = _so_long(c, between)
+        kept = [ConditionTree(none_of=[length]) if c.chance(0.3) else length]
+        if c.chance(0.3):  # one figure's own rows, beside every row's
+            alone = Measure(table=PAY, aggregation="count", label="곁", filters=kept)
+            spec["measures"] = [counted, alone]
+        else:
+            spec["filters"] = kept
+            spec["measures"] = [counted, *([figure(e)] if c.chance(0.4) else [])]
+    else:
+        spec["measures"] = [figure(e)]
+    if kind != "rows" and c.chance(0.3):
+        spec["measures"].append(counted)
+    if c.chance(0.5):
+        by = c.pick([(PAY, "platform"), (PLAYERS, "country"), (PAY, "player_id")])
+        spec["dimensions"] = [Dimension(table=by[0], column=by[1], label="기준")]
+    if c.chance(0.25) and "filters" not in spec:
+        t, column, k = c.pick(_conditions_for(w, PAY))
+        spec["filters"] = [_cond(c, t, column, k)]
+    if c.chance(0.3):
+        spec["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<=", "!="]), value=1)]
+    if c.chance(0.3):
+        spec["sort"] = Sort(measure=0, lowest=c.chance(0.5))
+    if c.chance(0.3):
+        dated = ColumnRef(table=PAY, column=c.pick(["ordered_at", "due_on"]))
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 3), column=dated)
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 

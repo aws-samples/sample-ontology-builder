@@ -27,6 +27,7 @@ from core.query.restated_rows import rows_read
 from core.query.settle import by_sense
 from core.query.spec import QuerySpec
 from oracle.interpreter import (
+    TODAY,
     Answer,
     Loose,
     Row,
@@ -36,8 +37,6 @@ from oracle.interpreter import (
     within_place,
 )
 from oracle.said_rows import Named
-
-TODAY = date(2026, 9, 27)
 
 _TYPES = {
     "string": "VARCHAR",

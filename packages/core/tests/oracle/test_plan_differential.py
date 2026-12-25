@@ -23,6 +23,7 @@ from oracle.generator import (
     CONDITION_REFUSED,
     DAY_SENSE_KINDS,
     DECIMALS_KINDS,
+    ELAPSED_KINDS,
     EXPRESSION_KINDS,
     FORMULA_KINDS,
     INNER_KINDS,
@@ -47,6 +48,7 @@ from oracle.generator import (
     condition_example,
     day_sense_example,
     decimals_example,
+    elapsed_example,
     expression_example,
     first_value_over_example,
     formula_example,
@@ -578,6 +580,29 @@ def test_a_family_read_combined_answers_as_the_interpreter_counts_and_as_the_row
 # Of the draws of each kind, at least this many answered alike by both (or, of a refused
 # kind, refused by both): the coverage a field new to the plan is held to.
 DRAWN_AT_LEAST = 50
+
+
+@pytest.mark.parametrize("kind", ELAPSED_KINDS)
+def test_the_time_from_one_moment_of_a_row_to_another_answers_as_the_interpreter_counts(kind):
+    """Definition table expression.elapsed (D48): whole units toward zero, days of the two dates
+    however each is written, each end a column's, a day, the day the question is asked of, or
+    chosen among several; alone, in a number of the row, in a condition, over an inner query's
+    days; its refusals refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = elapsed_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
 
 
 @pytest.mark.parametrize("kind", INNER_KINDS)

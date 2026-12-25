@@ -314,6 +314,21 @@ def test_each_refusal_is_said_by_its_code():
     ]
 
 
+def test_a_refusal_calls_a_column_by_its_label():
+    labels = {"due_on": "Day due", "fee": "Fee charged"}
+    columns = [
+        c.model_copy(update={"label": labels[c.name]}) if c.name in labels else c
+        for c in JOBS.columns
+    ]
+    named = snapshot([JOBS.model_copy(update={"columns": columns}), SHOPS], KNOWN.joins)
+    said = []
+    for s, _ in elapsed_refused()[:2]:
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(named, s, today_is=T)
+        said.append(refused.value.params["column_label"])
+    assert said == ["Fee charged", "Day due"]
+
+
 @pytest.mark.parametrize("unit", ["hour", "minute", "second"])
 def test_a_day_has_no_hours(unit):
     for start in ({"day": "2026-07-10"}, {"today": True}, when("since", "fix.shops")):
@@ -377,21 +392,11 @@ def test_what_an_expression_holds_and_reads():
     # The sum, the time between, its start, its end and the two chosen among, the number.
     assert e.size() == 7
     assert e.columns() == [("fix.jobs", n) for n in ("opened_at", "redone_at", "finished_at")]
-    assert e.model_dump() == {
-        "op": "+",
-        "left": between(
-            {"column": {"table": "fix.jobs", "column": "opened_at"}},
-            {"first_of": [
-                {"column": {"table": "fix.jobs", "column": "redone_at"}},
-                {"column": {"table": "fix.jobs", "column": "finished_at"}},
-            ]},
-        ),
-        "right": {"number": 1.0},
-    } or json.loads(e.model_dump_json(exclude_defaults=True)) == {
+    assert json.loads(e.model_dump_json(exclude_defaults=True)) == {
         "op": "+",
         "left": between(when("opened_at"), done),
         "right": {"number": 1.0},
-    }  # fmt: skip
+    }
     bound = bound_expression(KNOWN, "fix.jobs", e, "x", "x")
     assert [c.name for c in columns_of(bound)] == ["opened_at", "redone_at", "finished_at"]
 
@@ -437,6 +442,8 @@ def test_its_number_is_a_whole_one():
     assert day.start.among[1] == BoundDay(date(2026, 7, 10))
     planned = compile_plan(KNOWN, spec(figure(between(*LATE, "hour"), "sum")), today_is=T)
     assert "DOUBLE) / 3600" in planned.sql
+    planned = compile_plan(KNOWN, spec(figure(between(*LATE, "day"), "sum")), today_is=T)
+    assert "DATE_DIFF('DAY', CAST(" in planned.sql  # of the two days, never a time's hours
 
 
 def test_the_writer_is_not_shown_it_and_a_reader_of_the_api_is():

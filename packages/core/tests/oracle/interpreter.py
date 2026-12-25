@@ -395,11 +395,23 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # the rows are first by it, as by a figure of two; an inner query's is read outside as a
 # number (D20).
 
+# D48 (definition table expression.elapsed) The time from one moment of the row to another is
+# a number of the row (D33) in whole units, the rest of one dropped either side of 0, below 0
+# where the end is first; days are of the two dates, whatever the hours. A moment is a
+# column's (the row's own, or a parent's it reaches N:1), one day, the day the question is
+# asked of (TODAY here, the same for every row), or one of several: the first in their order
+# that has a value, the latest or the earliest, which is none where one of them has none. No
+# value at either end, no number. Refused: a column that is no date and no time, a unit under a
+# day of what holds no time of day (a DATE, a day), and one moment as both ends.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
 # cause of a difference (the difference vanishes under that reading).
 NO_READINGS: frozenset[str] = frozenset()
+
+# The day every question is asked of (D48), the compiled side's too (engine.py).
+TODAY = date(2026, 9, 27)
 
 
 class Loose:
@@ -1274,6 +1286,8 @@ def _expression_reads(e: contract.Expression) -> Iterator[tuple[str, tuple[str, 
         yield e.column.table, tuple(e.column.via)
     if e.mapped is not None:
         yield e.mapped.table, tuple(e.mapped.via)
+    for column in _moment_columns(e):
+        yield column.table, tuple(column.via)
     if e.case is not None:
         for b in e.case.branches:
             yield from _reads([b.when])
@@ -1283,6 +1297,21 @@ def _expression_reads(e: contract.Expression) -> Iterator[tuple[str, tuple[str, 
     for x in (e.left, e.right, e.sqrt):
         if x is not None:
             yield from _expression_reads(x)
+
+
+def _chosen_among(m: contract.Moment) -> list[contract.Moment]:
+    """D48: the moments one is chosen among, in their order (none: it is one of its own)."""
+    return [*m.first_of, *m.latest_of, *m.earliest_of]
+
+
+def _moment_columns(e: contract.Expression) -> Iterator[contract.ColumnRef]:
+    """D48: the columns the two ends of a time between are read from, in order."""
+    left = [e.elapsed.end, e.elapsed.start] if e.elapsed is not None else []
+    while left:
+        m = left.pop()
+        if m.column is not None:
+            yield m.column
+        left += reversed(_chosen_among(m))
 
 
 def _reads(items: Iterable[Written]) -> list[tuple[str, tuple[str, ...]]]:
@@ -1967,6 +1996,9 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
     if e.sqrt is not None:
         _expression_type(data, table, e.sqrt)
         return "double", 0
+    if e.elapsed is not None:
+        _elapsed_checked(data, table, e)
+        return "integer", 0
     assert e.left is not None and e.right is not None
     left, right = _expression_type(data, table, e.left), _expression_type(data, table, e.right)
     if e.op == "/" or "double" in (left[0], right[0]):
@@ -1974,6 +2006,67 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
     if left[0] == right[0] == "integer":
         return "integer", 0
     return "decimal", left[1] + right[1] if e.op == "*" else max(left[1], right[1])
+
+
+def _elapsed_checked(data: Data, table: str, e: contract.Expression) -> None:
+    """D48's refusals: what each end is read from, and one moment as both."""
+    apart = e.elapsed
+    assert apart is not None
+    for ref in _moment_columns(e):
+        if not data.reaches(table, ref.table, ref.via):
+            raise Undefined("expression.unreachable", f"{table} -> {ref.table}")
+        col = data.column(ref.table, ref.column)
+        kind = col.type.lower()
+        if not kind.startswith(("date", "timestamp")) and col.role != "time":
+            raise Undefined("elapsed.not_time", ref.column)
+        if apart.unit != "day" and not kind.startswith("timestamp"):
+            raise Undefined("elapsed.only_days", ref.column)
+
+    def said(m: contract.Moment) -> tuple:
+        """What a moment is, the same for two ways of writing one."""
+        if m.column is not None:
+            return ("column", m.column.table, m.column.column, tuple(m.column.via))
+        if m.day is not None or m.today:
+            if apart.unit != "day":
+                raise Undefined("elapsed.only_days", str(m.day or TODAY))
+            return ("day", m.day or TODAY)
+        kind = "first" if m.first_of else "latest" if m.latest_of else "earliest"
+        return (kind, *(said(x) for x in _chosen_among(m)))
+
+    if said(apart.start) == said(apart.end):
+        raise Undefined("elapsed.same", apart.unit)
+
+
+def _moment(data: Data, table: str, row: dict, m: contract.Moment, read: Callable) -> Any:
+    """D48: the moment on the row, `read` as a day or as an instant."""
+    if m.column is not None:
+        return read(data.value(table, row, m.column.table, m.column.column, m.column.via))
+    if m.day is not None or m.today:
+        return read(m.day or TODAY)
+    each = [_moment(data, table, row, x, read) for x in _chosen_among(m)]
+    if m.first_of:
+        return next((x for x in each if x is not None), None)
+    if None in each:
+        return None
+    return max(each) if m.latest_of else min(each)
+
+
+_UNITS = {
+    "day": timedelta(days=1),
+    "hour": timedelta(hours=1),
+    "minute": timedelta(minutes=1),
+    "second": timedelta(seconds=1),
+}
+
+
+def _elapsed(data: Data, table: str, row: dict, e: contract.ElapsedTime) -> int | None:
+    """D48: the whole units from the start to the end."""
+    read = day if e.unit == "day" else instant
+    start, end = (_moment(data, table, row, m, read) for m in (e.start, e.end))
+    if start is None or end is None:
+        return None
+    apart = end - start
+    return apart // _UNITS[e.unit] if apart >= timedelta(0) else -(-apart // _UNITS[e.unit])
 
 
 def _expression_typed(data: Data, table: str, e: contract.Expression) -> str:
@@ -2051,6 +2144,8 @@ def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any
         if kind == "double":
             return float(value)
         return int(value) if kind == "integer" else Decimal(value)
+    if e.elapsed is not None:
+        return _elapsed(data, table, row, e.elapsed)
     if e.sqrt is not None:
         child = _row_value(data, table, row, e.sqrt)
         return math.sqrt(child) if child is not None and child >= 0 else None
@@ -4663,9 +4758,8 @@ def _columns_named(x: Any) -> list[tuple[str | None, str]]:
         branches = [n for b in x.branches for y in (b.when, b.then) for n in _columns_named(y)]
         return [*branches, *_columns_named(x.otherwise)]
     assert isinstance(x, contract.Expression)
-    return [
-        n for y in (x.column, x.mapped, x.case, x.left, x.right, x.sqrt) for n in _columns_named(y)
-    ]
+    inside = (x.column, x.mapped, *_moment_columns(x), x.case, x.left, x.right, x.sqrt)
+    return [n for y in inside for n in _columns_named(y)]
 
 
 def _as_inner_columns(spec: QuerySpec, names: set[str]) -> QuerySpec:
@@ -5845,7 +5939,9 @@ def _expression_columns(e: contract.Expression) -> Iterator[tuple[str, str, list
     if e.column is not None:
         yield e.column.table, e.column.column, list(e.column.via)
     elif e.mapped is not None:
-        yield e.mapped.column.table, e.mapped.column.column, list(e.mapped.column.via)
+        yield e.mapped.table, e.mapped.column, list(e.mapped.via)
+    elif e.elapsed is not None:
+        yield from ((ref.table, ref.column, list(ref.via)) for ref in _moment_columns(e))
     elif e.case is not None:
         for b in e.case.branches:
             yield from _condition_columns(b.when)
