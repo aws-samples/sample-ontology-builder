@@ -677,7 +677,8 @@ def test_the_elapsed_probes_ask_the_times_the_plan_writes():
 # A number of a row brought to a multiple of a unit (definition table expression.rounded): of
 # each case the unit, and the numbers as a column of the kind holds them, each brought down, up
 # and to the nearer. Half of one, as much below zero, a DOUBLE just short of a number and one
-# just past it (200 * 0.29, 50 * 1.1), one already there, none, and one no decimal holds.
+# just past it (200 * 0.29, 50 * 1.1), one already there, none, and one no decimal holds;
+# the largest of 15 digits a DECIMAL(38, 12) holds, and the first past it.
 KINDS = {"weight": "DOUBLE", "price": "DECIMAL(12, 3)"}
 ROUNDED: dict[str, tuple[float, str, list[str | None]]] = {
     "whole_of_double": (
@@ -685,6 +686,7 @@ ROUNDED: dict[str, tuple[float, str, list[str | None]]] = {
         "weight",
         ["1234.5", "-1234.5", "57.99999999999999", "55.00000000000001", "1200", None, "1E27"],
     ),
+    "most_of_double": (1, "weight", ["9.99999999999999E25", "-9.99999999999999E25", "1E26"]),
     "whole_of_decimal": (1, "price", ["1234.500", "-1234.500", "0.005", "1200.000", None]),
     "ten_of_double": (10, "weight", ["1235", "-1235", "1234.999", "1200"]),
     "ten_of_decimal": (10, "price", ["1235.000", "-1235.000", "1234.999", "1200.000"]),
@@ -758,6 +760,18 @@ def test_the_rounded_probes_ask_the_numbers_the_plan_writes():
         assert _expected(probe.get("trino") or probe["defined"]) == {
             "rows": [rounded_defined(case)]
         }, case
+
+
+ROW_RECORDING = "row-times-and-units-2026-12-26"
+
+
+def test_the_elapsed_and_rounded_probes_are_bound_to_their_recording():
+    """Recorded from Athena on 2026-12-26, map_agg.no_key with them, one query a probe; a probe
+    new since awaits its record."""
+    for prefix, probes in (("elapsed", elapsed_probes()), ("rounded", rounded_probes())):
+        held = _bound((ROW_RECORDING,), prefix)
+        waiting = [name for name in AWAITING if name.startswith(prefix)]
+        assert sorted(held + waiting) == sorted(probes)
 
 
 @pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))

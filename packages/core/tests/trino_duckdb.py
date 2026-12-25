@@ -117,8 +117,11 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         if type(node) is exp.Cast:
             return exp.Cast(this=exp.Cast(this=node.this, to=finer), to=node.to)
         fine = exp.Cast(this=exp.TryCast(this=node.this.copy(), to=finer), to=node.to)
-        whole = exp.TryCast(this=node.this.copy(), to=node.to)
-        return exp.Coalesce(this=fine, expressions=[whole])
+        # DuckDB reads a text with an exponent past the digits a DECIMAL holds (1e26 as a
+        # DECIMAL(38, 12)). Written out in digits it is no such number, as in Trino.
+        read = exp.TryCast(this=node.this.copy(), to=node.to)
+        digits = exp.Cast(this=read, to=exp.DataType.build("VARCHAR", dialect="duckdb"))
+        return exp.Coalesce(this=fine, expressions=[exp.TryCast(this=digits, to=node.to)])
     if isinstance(node, exp.ApproxQuantile):
         value, quantile = node.this.sql("duckdb"), node.args["quantile"].sql("duckdb")
         # The value at 0-based rank floor(p * n), never past the last.
