@@ -62,9 +62,10 @@ open is not: the model says what is missing and the question its owner would hav
 What was read is kept with the definition (DocumentDefinition.calculation) and given to a
 question only as it still stands (`as_read`): the knowledge a question reads binds it, its
 document says of its word what it said then, in the same statements, every other definition
-whose calculation stands in it does too, no other document says its words but those it was
-read with the rules of, each still in that analysis, and none defines its word that was read
-to nothing held, or to another figure (`read_otherwise`).
+whose calculation stands in it does too and is none over many rows that it takes of one
+(`taken_of_one`), no other document says its words but those it was read with the rules of,
+each still in that analysis, and none defines its word that was read to nothing held, or to
+another figure (`read_otherwise`).
 """
 
 import hashlib
@@ -215,6 +216,9 @@ def as_read(
             now[o.word].append(o)
     if any(not now[word] or said_by(now[word]) != said for word, said in pinned.items()):
         return None
+    # A word it is made of is a number over many rows, which it takes of one of them.
+    if any(taken_of_one(d.calculation, o.calculation) for of in now.values() for o in of):
+        return None
     # Read with the rules of these documents, each in this analysis: one that says its words
     # and is none of them, or is analysed again since, may count it otherwise.
     told = [*d.calculation.written_with, *d.calculation.of_words]
@@ -243,6 +247,52 @@ def told_by(
         if o.document_id != d.document_id
         and (o.word in built_on or said(f"{o.word}\n{quoted_words(o)}"))
     ]
+
+
+# Of the numbers of many rows, the most (or the least) and how it is compared where one row
+# compared so says the same of it: there is one above exactly where the most of them is.
+_ONE_SAYS = {"max": (">", ">="), "min": ("<", "<=")}
+
+
+def taken_of_one(read: ReadCalculation, of: ReadCalculation | None) -> bool:
+    """Whether what was `read`, of one row, takes of that row the number another word makes of
+    many: "a patient of a support score of 5 or more", the score the average of the patient's
+    assessments, read as the assessments of 5 or more. A calculation of one row writes no
+    number over many, so a reading leaves the average out, and both readings alike. That word
+    was read by itself (`of`), and says what it is; not where it was not, or is no such
+    number (a count reads no column)."""
+    if of is None or of.held is None or of.held.get("kind") != "measures":
+        return False
+    try:
+        held, made = (HeldDefinition.model_validate(x.held) for x in (read, of))
+    except ValidationError:
+        return False
+    if held.measures:
+        return False
+    numbers = [
+        {(m.table, m.column)} if m.expression is None else {*_read_columns(m.expression)}
+        for m in made.measures
+        if m.aggregation not in (None, "count", "count_distinct")
+    ]
+    parts = [x for x in (held.figure, held.condition, held.labels) if x is not None]
+    read_ = {column for part in parts for column in _read_columns(part)}
+    if not numbers or not all(number and number <= read_ for number in numbers):
+        return False
+    one = made.measures[0].aggregation if len(made.measures) == 1 else None
+    signs = _ONE_SAYS.get(one or "")
+    return signs is None or held.condition is None or not _so(held.condition, numbers[0], signs)
+
+
+def _so(c: Condition | ConditionTree, number: Set[Any], signs: Collection[str]) -> bool:
+    """Whether a condition compares `number` with a value by one of `signs` alone, wherever it
+    reads it."""
+    if number.isdisjoint(_read_columns(c)):
+        return True
+    if isinstance(c, Condition):
+        return c.op in signs
+    if c.compared is not None:
+        return c.compared.op in signs and c.compared.other is None
+    return not c.none_of and bool(c.items) and all(_so(x, number, signs) for x in c.items)
 
 
 def unbound(snapshot: KnowledgeSnapshot, held: HeldDefinition) -> tuple[str, str] | None:

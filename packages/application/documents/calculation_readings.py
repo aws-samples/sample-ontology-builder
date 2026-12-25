@@ -7,7 +7,9 @@ its word themselves, and with the names the documents give the catalog's codes. 
 rules were not read is read by its definitions' own words. One that needs the rules of another
 document still to be read waits for them: it is read once they are (document_pipeline._calculate).
 Where another document defines the word and was read to nothing held, or to another figure, that
-is kept with the calculation, which is not used while the other says the word.
+is kept with the calculation, which is not used while the other says the word. One that takes of
+one row the number a word of its makes of many is open: an average compared, or classed, is no
+condition of a row (document_calculation.taken_of_one).
 
 What a document says of one word in several statements is read as one definition, each of them
 answered for (core.knowledge.document_definitions.together), and every one of them keeps what was
@@ -46,6 +48,7 @@ from core.documents.definition_rules import Rule, rules_on, rules_saying
 from core.documents.model import DocumentAnalysis
 from core.knowledge.document_definitions import (
     QUOTED,
+    CalculationLack,
     DocumentDefinition,
     ReadCalculation,
     one_passage,
@@ -272,6 +275,13 @@ class CalculationReader:
                 once = part is d.parts[0] or result.held is not None
                 readings[id(part)] = result if once else ReadCalculation(why="read_together")
 
+        def over_many(held: ReadCalculation, o: DocumentDefinition) -> bool:
+            """Whether what was read takes of one row the number `o`, which its words name,
+            makes of many: another reading would say no more of it."""
+            return any(
+                dc.taken_of_one(held, readings.get(id(part), part.calculation)) for part in o.parts
+            )
+
         by_word: dict[str, list[DocumentDefinition]] = defaultdict(list)
         for d in stands:
             if d.word.strip():
@@ -330,7 +340,8 @@ class CalculationReader:
                     # Of the same rules, in another analysis of the document they are of.
                     result = result.model_copy(update=looked_for)
                     kept = d.model_copy(update={"calculation": result})
-                    if dc.as_read(snapshot, kept, related) is None:
+                    stands_ = dc.as_read(snapshot, kept, related) is not None
+                    if not stands_ and not any(over_many(result, o) for o in named):
                         result = None
                 if result is None:
                     to_read.append((d, named, key))
@@ -394,6 +405,12 @@ class CalculationReader:
                 continue
             if on := [o.word for o in named if o.word in against]:
                 keep(d, ReadCalculation(why="ambiguous_dependency", detail=on))
+            elif of := [o.word for o in named if over_many(held, o)]:
+                lacks = [CalculationLack(name=word, why="operation") for word in of]
+                keep(
+                    d,
+                    ReadCalculation(why="open", lacks=lacks, written_with=held.written_with),
+                )
             elif of := dc.read_otherwise(snapshot, d, held, beside):
                 keep(d, held.model_copy(update={"otherwise": of}))
         log.info(

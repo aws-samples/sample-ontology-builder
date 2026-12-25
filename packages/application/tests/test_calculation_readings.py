@@ -349,6 +349,53 @@ def test_a_word_another_document_was_read_otherwise_of_waits_for_its_owner(reade
     assert asked == ["guide"]
 
 
+@pytest.mark.parametrize("own", [True, False])
+def test_a_word_of_an_average_read_as_a_row_s_is_left_open_and_asks_no_model_again(
+    reader, monkeypatch, own
+):
+    """ "A far move is one of a Reach over 5", Reach the average of the moves: the reading, of
+    one move, is not used, and says of what it is not. The average is its document's own, or
+    another's, read before."""
+    of = "guide" if own else "manual"
+    reach = definition("Reach", of, "Reach is the average distance of the moves.").model_copy(
+        update={"candidate_id": "c0"}
+    )
+    far = said("Far", "Far is a Reach over 5.", partial=left("condition"), candidate_id="c1")
+
+    def made(d: DocumentDefinition, kind: str, **held: Any) -> ReadCalculation:
+        by = module.dc.document_id(d.document_id, d.word)
+        told = {"Reach": module.dc.says(reach)} if d.word == "Far" else {}
+        whole = {"id": by, "term": d.word, "kind": kind, "table": "dw.moves", "words": "-"}
+        return ReadCalculation(held=whole | held | {"whole": True}, written_with=told)
+
+    average = {"table": "dw.moves", "aggregation": "avg", "label": "r", "column": "distance"}
+    over = {"table": "dw.moves", "column": "distance", "op": ">", "value": "5"}
+    asked = []
+
+    def read(_client, _model, _snapshot, d, _others, _shown, _rules):
+        asked.append(d.word)
+        if d.word == "Reach":
+            return made(d, "measures", measures=[average])
+        return made(d, "condition", condition=over)
+
+    monkeypatch.setattr(module.dc, "read", read)
+    if own:
+        given = [reach, far]
+    else:
+        reader.documents.put_new(published("manual"))
+        reach = reach.model_copy(
+            update={"calculation": made(reach, "measures", measures=[average])}
+        )
+        given = [far]
+    records = registered([reach, far])
+    for _ in range(2):
+        found = {d.word: d.calculation for d in reader(KNOWN, given, records)}
+        assert found["Far"].held is None and found["Far"].why == "open"
+        assert [(x.name, x.why) for x in found["Far"].lacks] == [("Reach", "operation")]
+        assert not own or found["Reach"].held is not None
+    assert sorted(asked) == (["Far", "Reach"] if own else ["Far"])
+
+
 def test_a_document_that_says_the_word_is_read_with_it_once_its_own_rules_are(reader, monkeypatch):
     """A memo that changes a guide's figure from a day on: its rules of that word are given,
     and until they are read the guide's figure waits, read by neither."""

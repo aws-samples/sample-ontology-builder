@@ -382,6 +382,9 @@ def rows(column: str, sign: str, value: str | list[str] | None = None, of: str =
     return {"table": of, "column": column, "op": sign, "value": value}
 
 
+LINE_1 = rows("line", "=", "L1", "plant.machines")
+
+
 def test_the_rows_a_word_means_are_held_by_another_definitions_figure_and_by_either_of_two():
     wear = definition("Wear", formula="Wear = heat / (noise + 1)")
     risky = definition("Risky", "A check is risky when its Wear is above 2 or its heat over 90.")
@@ -636,6 +639,79 @@ def test_the_definitions_a_word_names_are_given_with_it_and_held_to_what_they_sa
     now = wear.model_copy(update={"formula": "Wear = heat / (noise + 2)"})
     assert dc.as_read(PLANT, kept, [kept, now, other]) is None
     assert dc.as_read(PLANT, kept, [kept, other]) is None
+
+
+def of_checks(aggregation: str, number: dict | str | None) -> dict:
+    """A number of many checks, as one measure of a record."""
+    of = {"column": number} if isinstance(number, str) else {"expression": number}
+    counted = {"aggregation": aggregation, "table": "plant.checks", "label": "Wear"}
+    return {"kind": "measures", "measures": [counted | (of if number is not None else {})]}
+
+
+def above(sign: str = ">=") -> dict:
+    return {"kind": "condition", "condition": rows("heat", sign, "5")}
+
+
+BOTH = op("+", col("heat"), col("noise"))
+WEAR = definition("Wear", "Wear is made of the heat of the checks, and of their noise.")
+WORN = definition("Worn", "A machine is worn at a Wear of 5.")
+
+
+@pytest.mark.parametrize(
+    ("wear", "worn", "stands"),
+    [
+        # The average, or the total, of its checks is no check's.
+        (of_checks("avg", "heat"), above(), False),
+        (of_checks("sum", "heat"), above(), False),
+        (of_checks("avg", BOTH), {"kind": "condition", "condition": past(BOTH, ">=", 5)}, False),
+        (of_checks("avg", "heat"), figure(op("/", col("heat"), num(5))), False),
+        (of_checks("avg", "heat"), classes(("Worn", above()["condition"])), False),
+        # A check above is there where the most of them is above, and nowhere else.
+        (of_checks("max", "heat"), above(), True),
+        (of_checks("max", "heat"), above(">"), True),
+        (of_checks("max", "heat"), above("<"), False),
+        (of_checks("max", "heat"), above("="), False),
+        (of_checks("min", "heat"), above("<="), True),
+        (of_checks("min", "heat"), above(), False),
+        (of_checks("max", BOTH), {"kind": "condition", "condition": past(BOTH, ">", 5)}, True),
+        (of_checks("max", "heat"), figure(op("/", col("heat"), num(5))), False),
+        (of_checks("max", "heat"), classes(("Worn", above()["condition"])), False),
+        # Another condition beside takes nothing from it; not being above is no check's.
+        (
+            of_checks("max", "heat"),
+            {"kind": "condition", "condition": {"all_of": [rows("heat", ">", "5"), LINE_1]}},
+            True,
+        ),
+        (
+            of_checks("max", "heat"),
+            {"kind": "condition", "condition": {"none_of": [rows("heat", ">", "5")]}},
+            False,
+        ),
+        # It reads one of the columns alone, or the other is a count: it is not that number.
+        (of_checks("avg", BOTH), above(), True),
+        (of_checks("count", None), above(), True),
+        # The word was read to a number of one check, or to nothing.
+        (figure(col("heat")), above(), True),
+        (None, above(), True),
+    ],
+)
+def test_a_number_a_word_makes_of_many_rows_is_not_read_of_one(wear, worn, stands):
+    """ "A patient of a support score of 5 or more", the score an average of the patient's
+    assessments, was read, and read again, as the assessments of 5 or more (2026-12-25)."""
+
+    def made(d: DocumentDefinition, wrote: dict) -> ReadCalculation:
+        """What a reading that holds keeps, whatever else the words of `d` would say of it."""
+        reading = dc.structured(PLANT, dc.Record.model_validate(as_written(wrote)))
+        assert reading is not None
+        kept = dc._held(PLANT, d, [WEAR], reading).model_dump(mode="json")
+        return ReadCalculation(held=kept, written_with={"Wear": dc.says(WEAR)})
+
+    kept = WORN.model_copy(update={"calculation": made(WORN, worn)})
+    of = WEAR.model_copy(update={"calculation": wear and made(WEAR, wear)})
+    assert (dc.as_read(PLANT, kept, [kept, of]) is not None) is stands
+    # A definition its words do not name says nothing of it.
+    other = of.model_copy(update={"word": "Heat of a day"})
+    assert dc.as_read(PLANT, kept, [kept, WEAR, other]) is not None
 
 
 @pytest.mark.parametrize("why", [None, "open"])
