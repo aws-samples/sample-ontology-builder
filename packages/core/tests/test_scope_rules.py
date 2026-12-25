@@ -19,7 +19,7 @@ from core.knowledge.model import (
 )
 from core.query.direct import catalog
 from core.query.firewall import DataScope, Refused, guard_sql, source_columns, visible
-from core.query.sparql import vocabulary
+from core.query.sparql import system, vocabulary
 from core.query.spec import Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -103,26 +103,44 @@ def test_sql_a_model_writes_for_a_member_is_not_offered_a_table_whose_rule_is_hi
     assert "dw.sales" in {t["table"] for t in catalog(WHOLE)["tables"]}
 
 
+def mapped(knowledge: KnowledgeSnapshot = WHOLE) -> KnowledgeSnapshot:
+    """`knowledge` with every table's key counted: each is in the graph."""
+    counted = [
+        t.model_copy(
+            update={"key_verified": True, "key_columns": t.key_columns or [t.columns[0].name]}
+        )
+        for t in knowledge.tables
+    ]
+    return knowledge.model_copy(update={"tables": counted})
+
+
 @pytest.mark.parametrize("kept", list(KEPT))
 def test_ontop_offers_a_member_a_table_whose_rule_is_hidden_and_names_no_rule(kept):
     """Through Ontop the rule is the mapping's (its rows view), not the model's to write:
     the table is offered, the rule and what it reads are not."""
-    counted = WHOLE.model_copy(
-        update={
-            "tables": [
-                t.model_copy(
-                    update={
-                        "key_verified": True,
-                        "key_columns": t.key_columns or [t.columns[0].name],
-                    }
-                )
-                for t in WHOLE.tables
-            ]
-        }
-    )
-    words = vocabulary(visible(counted, KEPT[kept]))
+    words = vocabulary(visible(mapped(), KEPT[kept]))
     assert "dw.sales" in {t["table"] for t in words["tables"]}
     assert "excl_user_yn" not in str(words) and "exclude_rows" not in str(words)
+    assert "left_out" not in str(words)
+
+
+def test_the_vocabulary_names_the_rows_the_graph_leaves_out_and_no_others():
+    """What a document or the question leaves out is the query's to filter: a writer told only
+    that some rows are out took those a document does not count for them (2026-12-25)."""
+    left_out = {t["table"]: t.get("left_out") for t in vocabulary(mapped())["tables"]}
+    # The marked table's own rows, those that refer to one of them, and none elsewhere.
+    assert left_out == dict.fromkeys(left_out) | {
+        "dw.daily_users": ["excl_user_yn = Y"],
+        "dw.sales": ["those of a 유저 whose excl_user_yn = Y"],
+    }
+    # A document's rule given with the question is no row the graph leaves out.
+    ruled = mapped(SNAPSHOT)
+    ruled._document_rules = [
+        {"document": "guide.md", "kind": "rule", "says": "A void sale is not counted."}
+    ]
+    words = vocabulary(ruled)
+    assert words["document_rules"] and not any("left_out" in t for t in words["tables"])
+    assert "`left_out`" in system()
 
 
 def test_a_table_whose_partition_key_is_denied_is_kept_out_whole():

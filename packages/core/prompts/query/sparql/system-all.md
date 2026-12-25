@@ -35,8 +35,9 @@ Rules:
   stated reference day takes precedence. Other relative dates use `today`. Do not substitute older
   days when the requested period has no data.
 {{> query/semantics/covered}}
-- Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
-  filter them out yourself.
+- Rows a table's `left_out` names are not in the graph: never filter those out yourself.
+  Nothing else is left out for you: rows the question or a document's rule does not count
+  (cancelled, void, a test) are in the graph until your query filters them out.
 - A ratio (one figure per another) is one expression over two aggregates, divided as
   they are: never multiplied by 1.0 or cast first.
 - Group by a computed value as GROUP BY (expression AS ?name), and SELECT ?name. Every

@@ -191,11 +191,33 @@ def _value_type(table: TableKnowledge, column: ColumnKnowledge) -> str:
     return "text"
 
 
+def _left_out(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[str]:
+    """The rows of a table its class does not hold, by the rules the person may see: its own
+    and those of what its rows belong to (rules_said says them in the answer)."""
+
+    def marked(c: ColumnKnowledge) -> str:
+        return f"{c.label or c.name} = {c.excludes_rows_when}"
+
+    rules = row_rules(snapshot, table)
+    return [
+        *(marked(c) for c, hidden in rules.own if not hidden),
+        *(
+            f"those of a {parent.label or parent.name} whose {marked(c)}"
+            for inherited in rules.inherited
+            if not inherited.hidden
+            for parent in inherited.marks
+            for c in entity_rules(parent)
+        ),
+    ]
+
+
 def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     """What the mapping holds, as the model reads it: the tables mapped (a table whose
     rows no counted key names is not, knowledge/ontop_rows.py), their joins to each other,
     the metrics and terms over them. The rows the rules leave out are out of the mapping
-    already, whoever asks: a rule the person may not see is applied, and not named."""
+    already, whoever asks: a table names them (`left_out`), a rule the person may not see is
+    applied, and not named. No other rows are: told only that some are, the writer took what a
+    document leaves out for them, and counted it (2026-12-25)."""
     offered = {t.id for t in mapped_tables(snapshot)}
     named = _named(snapshot)
     tables = []
@@ -236,6 +258,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "class": str(table_class(snapshot, table.id)),
                 "label": shown_labels[table.id],
                 "role": table.role,
+                **({"left_out": left_out} if (left_out := _left_out(snapshot, table)) else {}),
                 **shown_availability(snapshot, table.id),
                 **(
                     {"partition": table.temporal_partition_keys[0], "newest": latest}
