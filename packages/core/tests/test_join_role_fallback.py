@@ -8,12 +8,20 @@ from test_join_choices import world
 from test_query_semantics import on_duck
 
 from core.analysis.athena import QueryFailed, ScanStopped
-from core.query.answer import answer
+from core.query.answer import ASKED_UNSHOWN, Answer, _held, answer
 from core.query.asked_outputs import AskedOutput
 from core.query.engines import ModelSpecEngine, ReplayEngine
 from core.query.path import Path, PathAnswer
 from core.query.plan import Unsupported
 from core.query.review import Review
+from core.query.spec import (
+    ColumnRef,
+    Dimension,
+    Measure,
+    Membership,
+    MembershipBridge,
+    QuerySpec,
+)
 
 answer_module = importlib.import_module("core.query.answer")
 
@@ -41,6 +49,22 @@ def selected():
     return known, spec, rows
 
 
+def member() -> QuerySpec:
+    """The flights counted by the groups each one's airport belongs to."""
+    airport = ColumnRef(table="d.flights", column="origin")
+    bridge = MembershipBridge(table="d.airports", entity_join="origin", category_join="origin")
+    groups = Membership(
+        version=1, entity=airport, bridge=bridge, time_basis="current", null_policy="keep"
+    )
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(table="d.flights", aggregation="count", label="Flights")],
+        dimensions=[
+            Dimension(table="d.airports", column="state", label="Group", membership=groups)
+        ],
+    )
+
+
 def run(mode, known, spec, run_sql, *, check=False):
     model = ChangingModel(spec)
     engine = ReplayEngine(spec) if mode == "replay" else ModelSpecEngine(model, "scripted")
@@ -64,14 +88,44 @@ def run(mode, known, spec, run_sql, *, check=False):
     return found
 
 
-@pytest.mark.parametrize("mode", ["replay", "model"])
-def test_unmapped_object_cannot_drop_a_selected_role(mode):
+# An output no field of a spec shows: known before it runs, or only from its result.
+UNSHOWN = [
+    pytest.param(AskedOutput(asked="airport details", form="object", column=""), id="not run"),
+    pytest.param(AskedOutput(asked="marked 'Domestic'", column=""), id="run"),
+]
+
+
+@pytest.mark.parametrize("output", UNSHOWN)
+def test_an_output_no_column_shows_cannot_drop_a_role_a_person_picked(output):
     known, spec, rows = selected()
-    detail = AskedOutput(asked="airport details", form="object", column="")
-    spec = spec.model_copy(update={"outputs": [detail]})
-    got = run(mode, known, spec, on_duck(known, rows))
+    spec = spec.model_copy(update={"outputs": [output]})
+    got = run("replay", known, spec, on_duck(known, rows))
     assert got.status == "not_answerable" and not got.rows
-    assert got.fallthrough[0].held_by == "join.via"
+    assert (got.fallthrough[0].kind, got.fallthrough[0].held_by) == ("plan_refused", "join.via")
+    assert got.fallthrough[0].code == ASKED_UNSHOWN
+
+
+@pytest.mark.parametrize("output", UNSHOWN)
+def test_a_role_the_model_wrote_unasked_goes_on_where_only_what_is_shown_fell_short(output):
+    """The plan read the question and gives none of its rows, for want of a column: the later
+    paths read the words the role was read from, as they do of a spec it never read
+    (2026-12-05 ruling, extended; BIRD-Interact m1: seven turns ended so with no answer)."""
+    known, spec, rows = selected()
+    model = ChangingModel(spec.model_copy(update={"outputs": [output]}))
+    shown = PathAnswer(status="answered", sql="SELECT 1 AS n", columns=["n"], rows=[["1"]])
+    found = answer(
+        "출발 주별 항공편 수", known, client=model, model_id="scripted",
+        engine=ModelSpecEngine(model, "scripted"), run_sql=on_duck(known, rows),
+        today=date(2026, 11, 5), later=[Path("direct", lambda *_: shown)],
+    )  # fmt: skip
+    assert model.calls == 1
+    assert (found.status, found.engine) == ("answered", "direct")
+    [fell] = found.fallthrough
+    assert (fell.kind, fell.code, fell.held_by) == (ASKED_UNSHOWN, ASKED_UNSHOWN, "")
+    assert bool(fell.sql) is (output.form != "object")
+    # Grouped by a membership, a later path would count another thing: held whatever fell short.
+    refused = Answer(question="q", status="not_answerable", knowledge_version=1, spec=member())
+    assert _held(refused, fell, known, "q")[1].held_by == "membership"
 
 
 @pytest.mark.parametrize("mode", ["replay", "model"])

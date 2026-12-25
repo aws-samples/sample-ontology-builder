@@ -2121,17 +2121,17 @@ def _spec_path(
             ), None
         # An unnamed JSON output cannot acquire a column from the returned rows.
         # Keep user-selected routes, partial answers and named JSON fields on
-        # their normal path. Never send a plan-only choice to another engine.
+        # their normal path. Never send a plan-only choice to another engine, but for
+        # the relationships the model wrote unasked, which go on as they are (_held).
         if (
             not compiled.labels
             and not authored.replayed
-            and not state.roles_locked
             and state.via_repair is None
             and any(
                 o.form in ("list", "object") and not o.column.strip() and not o.needs.strip()
                 for o in spec.outputs
             )
-            and not plan_only(spec, state.snapshot)
+            and not plan_only(_routes_unchosen(spec), state.snapshot)
         ):
             sized = estimate(
                 on_source(state.snapshot, state.snapshot.table(compiled.base_table).source_id),
@@ -2389,7 +2389,7 @@ def _missing_outputs(
     """`found` refused for the asked outputs it does not show, and its fall-through: said of
     how the result is shown, never as a shape (a calculation no spec can say: a later
     path's answer is refused for one, _shape_refused). It carries the SQL that ran: none
-    when no column could show the output and nothing was run (_held reads it so)."""
+    when no column could show the output and nothing was run."""
     params = {"outputs": ", ".join(asked_outputs.said(missed))}
     refused = found.model_copy(
         update={
@@ -3899,14 +3899,15 @@ def _held(
     # refused to build (across.unreachable: no join reaches a table, BIRD-Interact s2d, a
     # two-hop join the SQL writer had answered by): a relationship that is the only join
     # between its tables is the one a later path takes too. So does one sent back before it
-    # compiled (SENT_BACK), and one never run for an output no column can show
-    # (_missing_outputs without SQL). One the plan built, ran and did not answer stays the
-    # plan's (a repaired relationship opens no later engine). Held, it says by which
-    # construct, its code and reason the failure's (a cause kept, never none).
-    unrun = fell.kind in ("shape", "compile", SENT_BACK) or (
-        fell.kind == ASKED_UNSHOWN and not fell.sql
-    )
-    over = snapshot if unrun else None
+    # compiled (SENT_BACK), and one an output no column shows kept from answering, whether it
+    # was run first or not (_missing_outputs): the plan read the question and can only not show
+    # it so, and none of its rows was given (BIRD-Interact m1: seven of thirty turns left
+    # unanswered had a constant, a route written as one text or a total row asked for beside a
+    # relationship the model wrote unasked). One the plan built, ran and did not answer
+    # otherwise stays the plan's (a repaired relationship opens no later engine). Held, it says
+    # by which construct, its code and reason the failure's (a cause kept, never none).
+    unshown = fell.kind == ASKED_UNSHOWN
+    over = snapshot if unshown or fell.kind in ("shape", "compile", SENT_BACK) else None
     read = first.spec
     if read is not None and (
         fell.kind == ROUTE_UNWRITTEN or (over is not None and _routes_its_own(first))

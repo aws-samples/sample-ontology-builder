@@ -58,6 +58,7 @@ Each path that does not answer leaves a fall-through record, which says which pa
 | The query failed to run | `run` | Yes |
 | The reading left out part of the question or of the person's replies | `sent_back` | Yes |
 | Rows came back with every figure empty | `empty` | Yes |
+| No field of a spec shows something the question asked to be shown, such as a constant, a row of totals, or two columns written as one text | `answer.asked_unshown` | Yes |
 | The review read the SQL as another calculation than asked | `doubted` | Yes |
 | The compiler crashed on the spec (code `plan.crash`), or the path failed on a mistake of its own | `compile`, `crash` | Yes |
 | The knowledge lacks what the question needs | `not_answerable` | No, with two exceptions where the next path is tried. One: the model wrote the spec over a narrowed part of the catalog, not the whole of it (`spec.narrow_view`). The catalog is the list of the knowledge's tables, columns, metrics, joins and terms that the model is shown. Two: code cannot confirm that what the spec names as missing is absent from the catalog, which includes a spec that names nothing (`spec.absence_unverified`) |
@@ -69,6 +70,8 @@ Each path that does not answer leaves a fall-through record, which says which pa
 | A record list (an answer that lists records and computes no figure) does not declare its base table, the table whose records it lists, or an answer that is not a record list declares one, also in the spec written when the question was read again | `records.source_required` | No |
 
 The constructs only the plan compiler reads (the plan-only constructs) are these: a membership classification (subjects broken down by what they belong to), a relationship path named with `via` when it is one of several between two tables, a window (a condition that counts only the rows dated within some days of an anchor date) whose anchor is picked by a condition on a joined table, a code set (a named set of codes that go together), and an `entries` reading (one that counts only the subjects that newly took the value that day). A later path would read them another way. So a spec that uses one goes to no later path even when the QuerySpec path does not answer it, and that outcome is final.
+
+A relationship path is held this way when a person picked it from the options offered, or when the spec ran and its answer failed. When the model wrote the path itself, it read it from the words of the question, and the later paths read the same words. So the question goes on when that spec gave no result to hold: its calculation has no shape in a spec, it did not compile, it was sent back, or it cannot show what was asked to be shown.
 
 A later path starts only within 480 seconds, counted from the moment the worker has loaded the knowledge and read its data clock (the newest day the tables hold), so one more model call still fits in the worker's 900 second timeout. Past it no later path is started, and the fall-through record says `question.out_of_time`.
 
