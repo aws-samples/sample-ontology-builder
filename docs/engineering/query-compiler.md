@@ -118,7 +118,11 @@ A document can say which relationship an attribute of some rows is read through:
   - It compares the two with each other, or it holds one row to conditions on both that no one store meets, such as the staff's store 1 and the copy's store 2. Conditions that one store can meet are read as of one store. A question that asks for store 1 by the staff and by the copy at once is therefore counted by the rule's alone.
   - Two figures are alike but for which of the two they are of.
 - What tells the two apart is the column that holds the value: a store reached through the staff is the staff's own `store_id`. A column of other rows that a condition requires (`rows_in`) is not one of the two.
-- A rule the document gives for some of its rows is applied when every row the question's figures count is one of them, by the rule's conditions and the question's (`restated_rows.kept_among`). When some rows may be others, or when the rule has a comparison, related rows or a part that no column says, the question is read as without the rule and the answer says so (`document.route_partial`).
+- A rule the document gives for some of its rows is applied when every row the question's figures count is one of them (`restated_rows.kept_among`). When some rows may be others, or when the rule has a comparison, related rows or a part that no column says, the question is read as without the rule and the answer says so (`document.route_partial`), also when the question tells two stores apart. The rule's conditions are compared with everything the code knows about the counted rows:
+  - The conditions of the question, of the figure and of the figure's metric.
+  - The question's period, on the date the figure is counted by. A figure of the previous period (`period_shift`) and a gap since the row before (`gap`) read other days, so the period is not used for them.
+  - For a ratio, the same for the denominator. The figure's own conditions do not limit the denominator, so they are left out there.
+  - `!=` and `not in` as the remaining values, only when the knowledge lists every value of the column: the profile read the whole table (at most 5,000 rows), the table has no date partition, and no row is known to hold an empty value with a meaning of its own.
 - Rules that conflict are not applied, and the answer names the documents (`document.route_conflict`). A rule of some rows conflicts with another unless the question counts none of those rows.
 
 ## Current membership counts

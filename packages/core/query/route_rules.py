@@ -35,9 +35,13 @@ the customers who belong to store 1"): they are not read here.
 
 A rule the document says of some of its rows ("온라인 대여의 지점은 …") is applied where every
 row the question's figures count is one of them ("the online rentals at store 1"), told by its
-conditions and the question's (restated_rows.kept_among). Where some may be others, or the rule
-has a part no column says, it is applied to none and the answer says so (document.route_partial;
-2026-12-25: the counter's rentals were counted by the online ones' store).
+conditions and all that is known to hold those rows (_Asked.counted, restated_rows.kept_among):
+the question's conditions and the figure's, those of its metric (a metric "the online rentals"),
+the days of the question's period, each of what the figure is divided by too; and what was not
+at the counter was online where the knowledge lists every channel there is. Where some may be
+others, or the rule has a part no column says, it is applied to none and the answer says so, of
+two things the question tells apart too (document.route_partial; 2026-12-25: the counter's
+rentals were counted by the online ones' store).
 
 Two rules of the same rows and concept that read it differently (one document: the staff's
 store, another: the rented copy's) are a conflict between the documents, not an order to
@@ -48,7 +52,7 @@ of those.
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
@@ -59,6 +63,7 @@ from core.knowledge.model import (
     DefinitionCondition,
     JoinKnowledge,
     KnowledgeSnapshot,
+    MetricKnowledge,
     condition_problem,
     normalized,
 )
@@ -217,17 +222,45 @@ class _Asked:
             for b in c.bindings
             if b.aligned and len(b.columns) == 1
         }
-        metrics = {m.id: m.table for m in snapshot.metrics}
+        self.metrics = {m.id: m for m in snapshot.metrics}
         # Its figures by the table whose rows they count.
         self.figures: dict[str, list[Measure]] = defaultdict(list)
         for m in spec.measures:
-            if table := m.table or metrics.get(m.metric or "", ""):
+            metric = self.metrics.get(m.metric or "")
+            if table := m.table or (metric.table if metric is not None else ""):
                 self.figures[table].append(m)
 
     @cached_property
     def rulings(self) -> list[_Ruling]:
         """The documents' rules of the rows its figures count."""
         return [_Ruling(self, r) for r in routes(self.snapshot) if r.rows in self.figures]
+
+    def counted(self, m: Measure, rows: str) -> Iterator[list[QuerySpec | Measure | Condition]]:
+        """All that is known to hold the rows of `rows` a figure counts, and then those it is
+        divided by, which none of its own conditions does: what the question says of them, the
+        conditions of the metric each is of, and the days of the question's period."""
+        metric = self.metrics.get(m.metric or "")
+        yield [self.spec, m, *self._of_metric(m, metric, rows)]
+        below = self.metrics.get(m.divide_by or (metric and metric.divide_by) or "")
+        if below is not None and below.table == rows:
+            yield [self.spec, *self._of_metric(m, below, rows)]
+
+    def _of_metric(
+        self, m: Measure, metric: MetricKnowledge | None, rows: str
+    ) -> Iterator[Condition]:
+        from core.query.plan.resolve_fields import time_of  # it reads the plan, as of_them does
+
+        for f in metric.filters if metric is not None else ():
+            yield Condition(table=rows, column=f.column, op=f.op, value=f.value)
+        period = self.spec.period
+        table = next((t for t in self.snapshot.tables if t.id == rows), None)
+        # Rows of other days: those of the period before, and of a gap, each row's before it.
+        if period is None or table is None or m.period_shift is not None or m.gap is not None:
+            return
+        time, _ = time_of(self.spec, table, metric.time_column if metric is not None else None)
+        if time is not None:
+            days = [period.start.isoformat(), period.end.isoformat()]
+            yield Condition(table=rows, column=time, op="between", value=days)
 
 
 class _Ruling:
@@ -250,8 +283,12 @@ class _Ruling:
         if any(map(condition_problem, of)):
             return None
         meets = [Condition.model_validate(c.model_dump()) for c in of]
-        snapshot, spec = self.asked.snapshot, self.asked.spec
-        found = {kept_among(snapshot, self.rule.rows, [spec, m], meets) for m in self.figures}
+        asked, rows = self.asked, self.rule.rows
+        found = {
+            kept_among(asked.snapshot, rows, said, meets)
+            for m in self.figures
+            for said in asked.counted(m, rows)
+        }
         if found == {False}:
             return False
         return True if found == {True} and not self.rule.unread else None
@@ -272,8 +309,13 @@ class _Ruling:
         return self._ruled(ref)
 
     def moves(self, ref: Condition | Dimension) -> bool:
-        """Whether the rule would read a reference to its concept by another relation."""
-        return self._read(ref) != self.own and self.by_it(ref) is not None
+        """Whether the rule would read a reference to its concept by another relation than it is
+        read by, one of two things the question means among them: no rule moves it, and a rule
+        passed over is still to be said of it. Not one the question names a relation for."""
+        if self._read(ref) == self.own:
+            return False
+        named = self._as_named(ref) or self._thing(ref) in self._named
+        return self.by_it(ref) is not None or (self._two and not named)
 
     @cached_property
     def _unasked(self) -> bool:

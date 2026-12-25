@@ -699,7 +699,7 @@ def test_nor_is_one_of_the_whole_question_where_both_are_named(mine):
                 assert found[0][0] == (0.5 if site else 0.625)
         # No analysis read the two as one: which it is by is asked of the person, as before.
         said = spec(ref(share), *of_it, filters=[L1, *on_a])
-        assert told(apart, said, "일라인비중은?", SAME_MACHINE) in ("path.ambiguous", UNSETTLED)
+        assert told(apart, said, "일라인비중은?", SAME_MACHINE) == "path.ambiguous"
 
 
 @pytest.mark.parametrize(

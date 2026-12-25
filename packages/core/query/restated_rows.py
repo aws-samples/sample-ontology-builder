@@ -309,6 +309,17 @@ def _each(rows: Rows) -> Iterator[Rows]:
         yield rows
 
 
+def _either(rows: Rows) -> Iterator[Rows]:
+    """The conditions a row kept meets one of, one by one."""
+    if isinstance(rows, Group) and (
+        rows.kind == "any" or (rows.kind, len(rows.items)) == ("all", 1)
+    ):
+        for x in rows.items:
+            yield from _either(x)
+    else:
+        yield rows
+
+
 def _any_of(rows: Sequence[Rows]) -> tuple[Rows, ...]:
     """The rows any of these keeps, as the conditions each of them meets."""
     return tuple(_each(rows[0])) if len(rows) == 1 else (Group("any", tuple(rows)),)
@@ -867,6 +878,37 @@ class _Reader:
             for table, _, way in _columns(self.every([said], start))
         )
 
+    def of_the_others(self, rows: Rows) -> Rows:
+        """`rows` with a column that is of none of some values read as of one of the others it
+        holds (`_others`): "not the counter's", where the knowledge lists the counter and online."""
+        if isinstance(rows, Test):
+            return rows
+        if rows.kind != "none":
+            return Group(rows.kind, tuple(map(self.of_the_others, rows.items)))
+        none = [x for item in rows.items for x in _either(item)]
+        called: dict[frozenset[Column], set[Any]] = {}
+        for x in none:
+            if isinstance(x, Test) and x.op == "in":
+                called.setdefault(x.reads, set()).update(x.values)
+        others = {
+            reads: Test(reads, "in", tuple(sorted(left)))
+            for reads, values in called.items()
+            if (left := self._others(*reads) - values)
+        }
+        rest = [x for x in none if not (isinstance(x, Test) and x.op == "in" and x.reads in others)]
+        return Group("all", (*others.values(), *([Group("none", tuple(rest))] if rest else [])))
+
+    def _others(self, column: Column) -> frozenset[Any]:
+        """The values of a column where the knowledge says what every row holds: it lists each of
+        them, of all the table's rows and not of its newest days, and says of no row that it
+        holds none."""
+        table = self._tables[column[0]]
+        known = next(c for c in table.columns if c.name == column[1])
+        if table.temporal_partition_keys or known.empty_means is not None:
+            return frozenset()
+        values = self._of(*column[:2])
+        return values.listed if values.whole else frozenset()
+
     def _of(self, table: str, column: str) -> _Values:
         if (table, column) not in self._values:
             of = self._tables.get(table)
@@ -1178,13 +1220,14 @@ def kept_among(
     kept: Iterable[Condition],
 ) -> bool | None:
     """Of the rows of `start` that all of `said` keeps, whether each is one `kept` keeps (True)
-    or none is (False), whatever rows there may be. None: some may be, or no value tells."""
+    or none is (False), whatever rows there may be. None: some may be, or no value tells. A row
+    said to be of none of some values is of one of the others, where these are all known."""
     said, kept = [*said], [*kept]
     reader = _Reader(snapshot, {}, [*said, *kept])
     of = [reader._condition(c, start) for c in kept]
     each = [_Said("filters", x) if isinstance(x, Condition) else x for x in said]
     every = [x for one in each for x in ([one] if isinstance(one, _Said) else _said_by(one))]
-    asked = _bearing(of, reader.every(every, start))
+    asked = _bearing(of, [reader.of_the_others(x) for x in reader.every(every, start)])
 
     def always(holds: Callable[[Kind], bool]) -> bool:
         return reader.always(holds, of, asked) is True

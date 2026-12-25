@@ -3,6 +3,7 @@
 attribute's concept (the rented copy's store) through the rule's relation."""
 
 import sys
+from datetime import date
 from functools import cache
 from itertools import product
 from pathlib import Path
@@ -10,7 +11,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.knowledge.model import Concept, ConceptBinding, MetricKnowledge, SameRows
+from core.analysis.interpret import EmptyMeaning, Filter
+from core.knowledge.model import (
+    Concept,
+    ConceptBinding,
+    MetricKnowledge,
+    SameRows,
+)
 from core.query.join_choice import JoinPathChoice, apply, signature
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.resolve_tables import candidate_paths, relationships
@@ -23,8 +30,10 @@ from core.query.spec import (
     ConditionTree,
     Dimension,
     Expression,
+    Gap,
     InnerQuery,
     Measure,
+    Period,
     QuerySpec,
     RecordSource,
     RowsIn,
@@ -786,6 +795,16 @@ HOLDS = [
 
 
 @pytest.mark.parametrize("rule", BY_THE_STAFF)
+def test_one_store_no_row_can_be_of_twice_is_still_one(rule):
+    """ "But for store 1: those of store 1, and them all": the first is none by either relation,
+    which is not to say that the question tells the two apart. The other is read by the rule."""
+    _, parted, tables = rented()
+    but_1 = Condition(**OF_COPY, op="!=", value="1")
+    spec = by_store(filters=[but_1], measures=[OF_THE_COPYS_1, COUNT])
+    assert answered(ruled(parted, BY_THE_STAFF[rule]), tables, spec) == ([(0, 390)], READ)
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
 def test_conditions_on_one_row_are_of_two_stores_only_where_no_store_meets_both(rule):
     """Each condition beside each other, one written on the staff's store and one on the copy's.
     2026-12-25: they were of one only where one kept all the other did, and of the questions
@@ -1177,7 +1196,8 @@ def test_the_rest_of_the_store_is_read_by_the_rule_of_the_rows_asked_for_too():
         ([COUNTERS], [ONLINE], False),
         ([ONLINE], [COUNTERS | {"op": "!="}], True),
         ([COUNTERS], [COUNTERS | {"op": "!="}], False),
-        # What is not the counter's is online, or of a channel not listed, or of none.
+        # What is not the counter's is online, or of a channel not listed: how many rows the
+        # table holds is not known here, nor whether the profile read each of them.
         ([COUNTERS | {"op": "!="}], [ONLINE], None),
         ([], [ONLINE], None),
         # By how much, and beside what the rule says nothing of.
@@ -1200,6 +1220,263 @@ def test_whether_a_question_counts_the_rows_a_rule_is_of_is_told_by_its_conditio
     conditions = [Condition(**c) for c in asked]
     [read] = routes(known)
     assert _Ruling(_Asked(known, by_store(filters=conditions)), read).of_them is expected
+
+
+def of_them(known, spec) -> bool | None:
+    [read] = routes(known)
+    return _Ruling(_Asked(known, spec), read).of_them
+
+
+def of_rentals(known, channel=None, **more):
+    """The rentals' table known so, and its channel."""
+    rental, *others = known.tables
+    columns = [
+        c.model_copy(update=channel) if c.name == "channel" else c
+        for c in [*rental.columns, *more.pop("columns", [])]
+    ]
+    rental = rental.model_copy(update={"rows": 450, "columns": columns, **more})
+    return known.model_copy(update={"tables": [rental, *others]})
+
+
+NOT_COUNTERS, AN_APPS = COUNTERS | {"op": "!="}, A_CHANNEL | {"op": "=", "value": "app"}
+
+
+@pytest.mark.parametrize(
+    ("asked", "expected"),
+    [
+        (NOT_COUNTERS, True),
+        (A_CHANNEL | {"op": "not in", "value": ["counter"]}, True),
+        ({"none_of": [COUNTERS]}, True),
+        ({"none_of": [AN_APPS, {"any_of": [COUNTERS, AN_APPS]}]}, True),
+        ({"none_of": [{"all_of": [COUNTERS]}, FROM_500]}, True),
+        ({"any_of": [NOT_COUNTERS, ONLINE]}, True),
+        # Of what is left the counter's too, or all of them.
+        (AN_APPS | {"op": "!="}, None),
+        ({"any_of": [NOT_COUNTERS, FROM_500]}, None),
+        ({"none_of": [{"all_of": [COUNTERS, FROM_500]}]}, None),
+        # None is left but the rentals of no channel, which are not the online ones.
+        (A_CHANNEL | {"op": "not in", "value": ["counter", "online"]}, False),
+        (ONLINE | {"op": "!="}, False),
+        # Said of the channel, that it holds one: not which.
+        (A_CHANNEL | {"op": "is not null", "value": ""}, None),
+    ],
+)
+def test_what_is_not_of_one_value_is_of_the_others_where_every_one_is_listed(asked, expected):
+    """ "The rentals that were not at the counter": the online ones, where the table holds no
+    other channel; 2026-12-25: by the copy's store, 10 for 20."""
+    _, parted, _ = rented()
+    spec = by_store(filters=[AT_STORE_1, asked])
+    assert of_them(ruled(of_rentals(parted), STAFFS, conditions=[ONLINE]), spec) is expected
+
+
+@pytest.mark.parametrize(
+    ("more", "known_whole"),
+    [
+        ({}, True),
+        ({"rows": 5000}, True),
+        ({"rows": 5001}, False),  # the list may be the profile's sample
+        ({"rows": None}, False),  # nor was it counted
+        ({"temporal_partition_keys": ["rental_id"]}, False),  # of its newest days alone
+        ({"channel": {"values": []}}, False),
+        (
+            {
+                "channel": {
+                    "empty_means": EmptyMeaning(rows="전화 대여", count_label="전화 대여 수")
+                }
+            },
+            False,
+        ),
+    ],
+)
+def test_a_list_of_values_is_every_value_only_of_a_table_read_whole(more, known_whole):
+    _, parted, tables = rented()
+    known = ruled(of_rentals(parted, **more), STAFFS, conditions=[ONLINE])
+    spec = by_store(filters=[AT_STORE_1, Condition(**NOT_COUNTERS)])
+    assert of_them(known, spec) is (True if known_whole else None)
+    if "temporal_partition_keys" not in more:
+        assert answered(known, tables, spec) == (
+            ([(20,)], READ) if known_whole else ([(10,)], PASSED)
+        )
+
+
+ONLINE_ONES = RENTALS.model_copy(
+    update={
+        "id": "online",
+        "label": "온라인 대여",
+        "filters": [Filter(**{k: ONLINE[k] for k in ("column", "op", "value")})],
+    }
+)
+
+
+def rate(id_, of, by_) -> MetricKnowledge:
+    return of.model_copy(update={"id": id_, "label": id_, "divide_by": by_.id})
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+def test_what_a_metric_counts_of_the_rows_is_known_of_a_figure_of_it(rule):
+    """2026-12-25: those of store 1 of a metric "the online rentals" were the copy's, 10 for 20:
+    the condition is the metric's, and was not looked at."""
+    _, parted, tables = rented()
+    metrics = [
+        RENTALS, ONLINE_ONES, rate("online share", ONLINE_ONES, RENTALS),
+        rate("online of online", ONLINE_ONES, ONLINE_ONES),
+        rate("all of online", RENTALS, ONLINE_ONES),
+    ]  # fmt: skip
+    known = ruled(parted, BY_THE_STAFF[rule], conditions=[ONLINE])
+    known = known.model_copy(update={"metrics": metrics})
+    online = rented_by("online")
+    for measure, expected in (
+        (Measure(metric="online", label="n"), ([(20,)], READ)),
+        (Measure(metric="rentals", label="n"), ([(10,)], PASSED)),
+        # A figure divided by another counts the rows of both, and holds its own to its conditions.
+        (Measure(metric="online of online", label="n"), ([(1.0,)], READ)),
+        (Measure(metric="online share", label="n"), ([(1.0,)], PASSED)),
+        (Measure(metric="all of online", label="n"), ([(1.0,)], PASSED)),
+        (
+            Measure(metric="rentals", divide_by="online", filters=[online], label="n"),
+            ([(1.0,)], READ),
+        ),
+        (Measure(metric="online", divide_by="rentals", label="n"), ([(1.0,)], PASSED)),
+        (
+            Measure(metric="rentals", divide_by="rentals", filters=[online], label="n"),
+            ([(1.0,)], PASSED),
+        ),
+        (
+            Measure(**COUNT.model_dump(exclude={"divide_by"}), divide_by="online"),
+            ([(1.0,)], PASSED),
+        ),
+    ):
+        spec = by_store(filters=[AT_STORE_1], measures=[measure])
+        assert answered(known, tables, spec) == expected, measure
+        # What the question says holds both.
+        of_online = by_store(filters=[AT_STORE_1, online], measures=[measure])
+        assert answered(known, tables, of_online)[1] == READ
+    # What the copies are counted by says nothing of the rentals.
+    copies = RENTALS.model_copy(update={"id": "copies", "table": "dw.inventory"})
+    known = known.model_copy(update={"metrics": [*metrics, copies]})
+    for metric, expected in (("online", True), ("rentals", None)):
+        per_copy = Measure(metric=metric, divide_by="copies", label="n")
+        assert of_them(known, by_store(filters=[AT_STORE_1], measures=[per_copy])) is expected
+
+
+@cache
+def rented_by_day():
+    """The same rentals, each of a day of January 2026: the 1st to the 20th, one after another."""
+    _, parted, tables = rented()
+    rows = {t: tables.sql(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in KEYS}
+    rows["dw.rental"] = [(*r, date(2026, 1, 1 + r[0] % 20)) for r in rows["dw.rental"]]
+    known = of_rentals(parted, columns=[column("rented_on", "date", "time")])
+    dated = [m.model_copy(update={"time_column": "rented_on"}) for m in (RENTALS, ONLINE_ONES)]
+    return known.model_copy(update={"metrics": dated}), filled(known, rows)
+
+
+A_DAY = {"table": "dw.rental", "column": "rented_on"}
+FROM_THE_11TH = A_DAY | {"op": ">=", "value": "2026-01-11"}
+
+
+def january(start, end, **more) -> Period:
+    return Period(start=date(2026, 1, start), end=date(2026, 1, end), **more)
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+def test_the_days_a_question_asks_of_are_known_of_its_rows(rule):
+    """ "From the 11th on, a rental's store is the staff's", and the rentals of store 1 from the
+    11th to the 31st: days are written as the question's period, and as no condition; 2026-12-25:
+    0 for 20."""
+    known, tables = rented_by_day()
+    later = ruled(known, BY_THE_STAFF[rule], conditions=[FROM_THE_11TH])
+    both = ruled(known, BY_THE_STAFF[rule], conditions=[ONLINE, FROM_THE_11TH])
+    a_day = Condition(**A_DAY, op="between", value=["2026-01-11", "2026-01-31"])
+    online = rented_by("online")
+    for ruling, asked, expected in (
+        (later, {"filters": [AT_STORE_1, a_day]}, ([(20,)], READ)),
+        (later, {"period": january(11, 31)}, ([(20,)], READ)),
+        (later, {"period": january(16, 31)}, ([(10,)], READ)),
+        (later, {"period": january(11, 31), "measures": [COUNT]}, ([(20,)], READ)),
+        (later, {"period": january(10, 31)}, ([(0,)], PASSED)),
+        (later, {"period": january(1, 10)}, ([(10,)], PASSED)),
+        (both, {"period": january(11, 31), "filters": [AT_STORE_1, online]}, ([(4,)], READ)),
+        (
+            both,
+            {"period": january(11, 31), "measures": [Measure(metric="online", label="n")]},
+            ([(4,)], READ),
+        ),
+        (both, {"period": january(11, 31)}, ([(0,)], PASSED)),
+    ):
+        assert answered(ruling, tables, by_store(**{"filters": [AT_STORE_1], **asked})) == expected
+
+
+def test_the_days_are_known_of_the_date_they_are_asked_on_and_of_no_other_days_rows():
+    known, _ = rented_by_day()
+    known = ruled(known, STAFFS, conditions=[FROM_THE_11TH])
+    asked = {"filters": [AT_STORE_1], "period": january(11, 31)}
+    count = Measure(metric="rentals", label="n")
+    assert of_them(known, by_store(**asked, measures=[count])) is True
+    before = count.model_copy(update={"period_shift": "previous", "label": "before"})
+    assert of_them(known, by_store(**asked, measures=[count, before])) is None
+    # A gap is from the row before, which may be of a day before.
+    gap = Measure(
+        table="dw.rental", aggregation="avg", label="n", gap=Gap(by="rented_on", per="staff_id")
+    )
+    assert of_them(known, by_store(**asked, measures=[gap])) is None
+    # Of two dates the period is on the one it names; on neither where it names none.
+    back = column("returned_on", "date", "time")
+    dated = [
+        RENTALS.model_copy(update={"id": time, "time_column": time})
+        for time in ("rented_on", "returned_on")
+    ]
+    two = of_rentals(known, columns=[back]).model_copy(update={"metrics": dated})
+    two._document_definitions = known._document_definitions
+    on = {name: ColumnRef(table="dw.rental", column=name) for name in ("rented_on", "returned_on")}
+    for measure, period, expected in (
+        (COUNT, january(11, 31), None),
+        (COUNT, january(11, 31, column=on["rented_on"]), True),
+        (COUNT, january(11, 31, column=on["returned_on"]), None),
+        # A metric is on the date of its own.
+        (Measure(metric="rented_on", label="n"), january(11, 31), True),
+        (Measure(metric="returned_on", label="n"), january(11, 31), None),
+    ):
+        spec = by_store(filters=[AT_STORE_1], period=period, measures=[measure])
+        assert of_them(two, spec) is expected
+
+
+def test_a_rule_of_a_table_the_reader_may_not_see_reads_nothing_and_stops_nothing():
+    """A figure that names the table all the same is refused by the plan, which says why."""
+    known, _ = rented_by_day()
+    own = STAFFS | {"table": "dw.rental", "column": "store_id", "via": []}
+    of_all = ruled(known, own, conditions=[FROM_THE_11TH])
+    hidden = of_all.model_copy(update={"tables": of_all.tables[1:], "joins": []})
+    hidden._document_definitions = of_all._document_definitions
+    spec = by_store(filters=[AT_STORE_1], period=january(11, 31), measures=[COUNT])
+    assert of_them(hidden, spec) is None
+    assert routed(hidden, spec)[0] == spec
+    with pytest.raises(PlanRefusal, match=r"table\.unknown"):
+        compile_plan(hidden, spec)
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+@pytest.mark.parametrize("asked", TWO_THINGS)
+def test_a_rule_passed_over_is_said_where_a_question_tells_two_things_apart_too(asked, rule):
+    """2026-12-25: a rule with a part no column says is not applied, and where the staff's store was
+    written beside the copy's nothing said so."""
+    _, parted, tables = rented()
+    spec, expected = TWO_THINGS[asked]
+    # The rule's own column by a relation the question names is the question's own word for it.
+    own = rule == "the store's" and asked == "by both, the copy's through the store"
+    for part in ({"unmapped": ["2024년 3월 시행"]}, {"conditions": [ONLINE]}):
+        known = ruled(parted, BY_THE_STAFF[rule], **part)
+        assert answered(known, tables, spec) == (expected, set() if own else PASSED)
+
+
+def test_a_relation_the_question_names_is_not_said_to_have_passed_a_rule_over():
+    """By the staff's store and by the copy's, and by the city, said to be that of the copy's."""
+    _, parted, _ = rented()
+    city = CITY.model_copy(update={"via": BY_COPY})
+    for part in ({"unmapped": ["2024년 3월 시행"]}, {"conditions": [ONLINE]}, {}):
+        known = ruled(parted, STAFFS, **part)
+        spec = by_store(filters=[], dimensions=[BY_STAFF, BY_THE_COPY, city])
+        read, notes = routed(known, spec)
+        assert read == spec and {n.code for n in notes} <= {"document.route"}
 
 
 def followed(known, start, goal):
