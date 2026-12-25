@@ -393,17 +393,23 @@ def test_copy_type_proof_uses_the_firewalls_resolved_columns(column, kind, expec
 
 
 @pytest.mark.parametrize("axis", ["missing", "?day", "#day", "DAY", "total", ""])
-@pytest.mark.parametrize("tail", ["", " ORDER BY total DESC LIMIT 3"])
+@pytest.mark.parametrize("tail", ["", " LIMIT 3"])
 def test_invalid_axis_is_not_silently_ignored_even_with_authored_selection(axis, tail):
     with pytest.raises(TimeAxisUnproved):
         direct_window(TIME_SQL + tail, SNAPSHOT, time_axis=axis)
+
+
+@pytest.mark.parametrize("axis", ["missing", "?day", "DAY", "total", "", "day"])
+@pytest.mark.parametrize("tail", [" ORDER BY total DESC LIMIT 3", " ORDER BY day"])
+def test_no_axis_puts_a_window_over_an_order_the_query_writes(axis, tail):
+    assert direct_window(TIME_SQL + tail, SNAPSHOT, time_axis=axis) is None
 
 
 @pytest.mark.parametrize(
     "sql",
     [
         "SELECT category AS day, SUM(amount) AS total FROM dw.sales GROUP BY category",
-        "SELECT day FROM dw.sales ORDER BY day",
+        "SELECT day FROM dw.sales",
         "SELECT MAX(day) AS day FROM dw.sales",
         "SELECT CAST(NULL AS DATE) AS day, category, SUM(amount) AS total "
         "FROM dw.sales GROUP BY 1,2",

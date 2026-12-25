@@ -187,7 +187,9 @@ def prove_order(
     if len(statements) != 1 or not isinstance(statements[0], exp.Query):
         raise UnprovedOrder("query_shape")
     query = statements[0]
-    if time_axis is None and query.args.get("order") is not None:
+    if query.args.get("order") is not None:
+        # The order a query writes stands, and no window of the host's is put over it: a time
+        # axis named beside it asks for nothing, so nothing is refused for its proof.
         return None
     sliced = authored_slice(sql) or any(query.args.get(k) is not None for k in ("limit", "offset"))
     try:
@@ -204,8 +206,6 @@ def prove_order(
         raise
     if time_axis is not None and time_axis not in temporal:
         raise TimeAxisUnproved("axis_not_a_temporal_group_output")
-    if query.args.get("order") is not None:
-        return None
     if sliced:
         raise UnprovedOrder("authored_slice_without_order")
     return ResultOrder(order.group_columns, order.measure_column, time_axis)

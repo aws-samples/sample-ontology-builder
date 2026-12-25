@@ -187,11 +187,35 @@ def test_axis_only_repair_is_progress_even_when_sql_is_unchanged(monkeypatch):
     assert got.result_window is not None and got.result_window.newest_kept
 
 
-@pytest.mark.parametrize("sql", [TIME_SQL, TIME_SQL + " ORDER BY total LIMIT 3"])
-def test_repeated_invalid_axis_never_runs_even_a_small_result(monkeypatch, sql):
-    got, written, executed = ask(monkeypatch, [sql, sql], [], axes=["missing", "missing"])
+def test_repeated_invalid_axis_never_runs_even_a_small_result(monkeypatch):
+    got, written, executed = ask(monkeypatch, [TIME_SQL, TIME_SQL], [], axes=["missing", "missing"])
     assert got.status == "not_answerable" and got.failure_code == TIME_AXIS_UNPROVED
     assert got.rows == [] and len(written) == 2 and executed == []
+
+
+BY_DAY_OF_STEPS = (
+    "WITH each_row AS (SELECT day AS d, amount, AVG(amount) OVER () AS usual FROM dw.sales) "
+    'SELECT d AS "Day", COUNT_IF(amount > usual) AS above, COUNT(*) AS n '
+    "FROM each_row GROUP BY d ORDER BY d"
+)
+
+
+@pytest.mark.parametrize(
+    ("sql", "kind"),
+    [
+        (BY_DAY_OF_STEPS, "first"),
+        (TIME_SQL + " ORDER BY day", "first"),
+        (TIME_SQL + " ORDER BY total DESC LIMIT 3", "authored"),
+    ],
+)
+@pytest.mark.parametrize("axis", ["Day", "missing", "day"])
+def test_a_query_that_orders_itself_runs_whatever_axis_it_names(monkeypatch, sql, kind, axis):
+    """No window of the host's is put over it, so an axis no one can prove refuses nothing."""
+    got, written, executed = ask(monkeypatch, [sql], [3], axes=[axis])
+    unclaimed, _, plain = ask(monkeypatch, [sql], [3])
+    assert got.status == "answered" and len(got.rows) == 3
+    assert len(written) == 1 and executed == plain and got.sql == unclaimed.sql
+    assert got.result_window is not None and got.result_window.kind == kind
 
 
 def test_axis_can_be_corrected_to_categorical_without_changing_sql(monkeypatch):
