@@ -996,6 +996,52 @@ def test_a_spec_s_case_of_a_columns_values_is_a_mapping_as_its_mapped_values_are
     assert spec({"branches": [first, others], "otherwise": None}, held="doc:x@1") == []
 
 
+def test_a_hundred_of_the_rows_kept_is_a_percentage_only_where_it_is_averaged():
+    percent = "CASE grade WHEN 'A' THEN 100 ELSE 0 END"
+    for share in (
+        f"SELECT AVG({percent}) FROM t",
+        f"SELECT ROUND(AVG(CAST({percent} AS DOUBLE)), 2) FROM t",
+        f"SELECT SUM({percent}) / COUNT(*) FROM t",
+        f"SELECT CAST(SUM({percent}) AS DOUBLE) / NULLIF(COUNT(*), 0) FROM t",
+    ):
+        [m] = sql_mappings(share)
+        assert m.averaged and unsourced([m], [ASKED]) == [], share
+    for points in (
+        f"SELECT SUM({percent}) FROM t",
+        f"SELECT COUNT(*) / SUM({percent}) FROM t",
+        f"SELECT AVG({percent} * paid) FROM t",
+        "SELECT AVG(CASE grade WHEN 'A' THEN 100 WHEN 'B' THEN 50 ELSE 0 END) FROM t",
+        "SELECT AVG(CASE grade WHEN 'A' THEN 100 ELSE 1 END) FROM t",
+        "SELECT AVG(CASE grade WHEN 'A' THEN 10 ELSE 0 END) FROM t",
+    ):
+        [found] = unsourced(sql_mappings(points), [ASKED])
+        assert found.missing, points
+
+
+def test_a_specs_average_of_a_hundred_of_the_rows_kept_is_a_percentage():
+    a = {"table": "shop.reviews", "column": "grade", "op": "=", "value": "A"}
+    percent = {
+        "case": {
+            "branches": [{"when": a, "then": {"number": 100}}],
+            "otherwise": {"number": 0},
+        }
+    }
+
+    def found(aggregation: str, expression: dict, **of_measure) -> list:
+        written = _mapped_spec(GRADED)
+        measure = written["measures"][1]
+        measure |= {"aggregation": aggregation, "expression": expression, **of_measure}
+        return unsourced(spec_mappings(QuerySpec.model_validate(written)), [ASKED])
+
+    assert found("avg", percent) == []
+    assert found("sum", percent)[0].missing == (100.0,)
+    paid = {"column": {"table": "shop.reviews", "column": "paid"}}
+    assert found("avg", {"op": "*", "left": percent, "right": paid})[0].missing == (100.0,)
+    # Of a definition held whole, or on some of its rows, every number is the document's.
+    assert found("sum", percent, held="doc:x@1") == []
+    assert found("sum", percent, narrowed={"tag": "doc:x@1"}) == []
+
+
 def test_the_one_of_a_factor_leaves_a_figure_as_it_is_and_is_no_number_given():
     halved = "CASE grade WHEN 'A' THEN 0.5 ELSE 1 END"
     for factor in (
@@ -1069,6 +1115,18 @@ def test_a_number_a_document_says_in_words_is_read_once_and_used_as_given():
     found = _directly(ASKED, writer, known=known)
     assert found.status == "answered" and len(writer.calls) == len(writer.readings) == 1
     assert not [c for c in _codes(found) if "mapping" in c]
+
+
+def test_a_number_only_the_second_writing_reads_is_looked_for_in_the_texts_too():
+    """Sent back for numbers no one gave, each writer writes the document's own."""
+    known = _ruled(IN_WORDS)
+    given = _says("counts double", "one graded B as it is")
+    model = _writer(_mapped_spec(GRADED), _mapped_spec(DOUBLED), given=given)
+    found = answer(ASKED, known, client=model, model_id="m", run_sql=_run(), today=T)
+    assert found.status == "answered" and len(model.calls) == len(model.readings) == 2
+    writer = _writer(_sql(SCORED), _sql(_weighted(DOUBLED)), given=given)
+    found = _directly(ASKED, writer, known=known)
+    assert found.status == "answered" and len(writer.calls) == len(writer.readings) == 2
 
 
 def test_what_is_read_is_each_value_what_it_means_and_the_texts_the_question_was_given():

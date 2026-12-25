@@ -1311,7 +1311,9 @@ def _answer_once(
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
             )
-        if not (may_send and not told_sent) and (still := unsourced(told, sql, snapshot)):
+        if not (may_send and not told_sent) and (
+            still := unsourced(told, sql, snapshot, reads_numbers)
+        ):
             # Told already, and still reading a column's values as numbers no one gave:
             # never run so. Asked back, openly, when no path answers (answer._asked_undefined).
             column = still[0].term

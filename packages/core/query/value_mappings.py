@@ -13,7 +13,8 @@ number is traced to a text given beside the question that writes it together wit
 it maps: one of the mapped values, or the column's name or label (a piece of it: a
 sentence, a line), in figures (30% says 0.3 too), or in words a model read it to say
 (given_numbers: `read`). A mapping of 0 and 1 alone marks the rows kept (a count of them),
-no scale of anyone's; a number that only orders the rows (ORDER BY CASE ..., a VALUES list's
+as one of 0 and 100 averaged over the rows does (a percentage of them): no scale of
+anyone's; a number that only orders the rows (ORDER BY CASE ..., a VALUES list's
 second column no more than ordered by) is no figure; a value writing its own number ('125'
 as 125) reads nothing into it, nor does the 1 of a factor, which leaves its rows' figure as
 it is (words * CASE kind WHEN 'P' THEN 0.5 ELSE 1 END): none of them is read.
@@ -44,7 +45,8 @@ import sqlglot
 from sqlglot import exp
 
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
-from core.query.spec import Case, Condition, Expression, QuerySpec, expressions_of
+from core.query.held import tag_of
+from core.query.spec import Case, Condition, Expression, Measure, QuerySpec, expressions_of
 
 # A number as a pairing reads it: a letter of another script after it ends it ("1점", "2는").
 _PAIRED = re.compile(
@@ -69,6 +71,8 @@ _DENIED_POINTS = re.compile(r"ではなく|でなく|しない|いない|ませ�
 _CASED = 2
 # The marks of rows a mapping of these alone makes (a count of those kept): no scale.
 _MARKS = frozenset({0.0, 1.0})
+# The same marks averaged over the rows, as a percentage.
+_PERCENT_MARKS = frozenset({0.0, 100.0})
 _SHOWN = 8
 # The calls a column or a literal is written through as itself.
 _ITSELF = (exp.Cast, exp.TryCast, exp.Paren, exp.Lower, exp.Upper, exp.Trim)
@@ -82,13 +86,14 @@ class Mapping:
     """A column's values read as numbers: the column ('' for a VALUES list, which names
     none), its table as the query names it, each value and its number, and the number of
     every other row (None: none). `factor`: another figure of the row is multiplied or
-    divided by it."""
+    divided by it. `averaged`: it is averaged over the rows, or summed and the sum divided."""
 
     column: str
     table: str
     pairs: tuple[tuple[str, float], ...]
     otherwise: float | None = None
     factor: bool = False
+    averaged: bool = False
 
     def numbers(self) -> list[float]:
         found = [n for _, n in self.pairs]
@@ -223,7 +228,7 @@ def _case(case: exp.Case) -> Mapping | None:
         if otherwise is None:
             return None
     # A SQL names its table by an alias, no name of the catalog's: the column alone.
-    return Mapping(column.name, "", tuple(pairs), otherwise, _multiplies(case))
+    return Mapping(column.name, "", tuple(pairs), otherwise, _multiplies(case), _averaged(case))
 
 
 def _multiplies(node: exp.Expr) -> bool:
@@ -236,6 +241,19 @@ def _multiplies(node: exp.Expr) -> bool:
         return False
     other = by.expression if by.this is node else by.this
     return _number(other) is None and (isinstance(by, exp.Mul) or by.expression is node)
+
+
+def _averaged(node: exp.Expr) -> bool:
+    """Whether the numbers of `node` are averaged over the rows, or summed and that divided."""
+    while isinstance(node.parent, _ITSELF):
+        node = node.parent
+    by = node.parent
+    if not isinstance(by, exp.Sum):
+        return isinstance(by, exp.Avg)
+    total: exp.Expr = by
+    while isinstance(total.parent, _ITSELF):
+        total = total.parent
+    return isinstance(total.parent, exp.Div) and total.parent.this is total
 
 
 def _listed(values: exp.Values) -> Mapping | None:
@@ -354,7 +372,8 @@ def _spec_case(case: Case) -> Mapping | None:
 
 def spec_mappings(spec: QuerySpec) -> list[Mapping]:
     """The value mappings a spec's measures read (Expression.mapped, or a case of them), its
-    inner query's too. None of a definition held by its id: its numbers are its own."""
+    inner query's too. None of a definition held by its id, a whole figure or a part of one:
+    its numbers are its own."""
 
     def walk(node: Expression | None, factor: bool = False) -> Iterator[Mapping]:
         if node is None or node.held is not None:
@@ -375,8 +394,17 @@ def spec_mappings(spec: QuerySpec) -> list[Mapping]:
         yield from walk(right, node.op in ("*", "/") and left is not None and left.number is None)
         yield from walk(node.sqrt)
 
+    def averaged(m: Measure) -> bool:
+        whole = m.expression
+        return m.aggregation == "avg" and whole is not None and bool(whole.case or whole.mapped)
+
     measures = [*spec.measures, *(spec.over.measures if spec.over else ())]
-    return [found for m in measures for found in walk(m.expression)]
+    return [
+        replace(found, averaged=averaged(m))
+        for m in measures
+        if tag_of(m) is None
+        for found in walk(m.expression)
+    ]
 
 
 def _says(written: re.Match[str]) -> tuple[float, ...]:
@@ -552,12 +580,13 @@ def unsourced(
     """Each mapping some of whose numbers no piece of `given` (nor of the catalog's words of
     its column) writes beside one of its values or the column's name or label, nor `read`
     holds of each value read so, or one of whose values such a piece pairs with another
-    number (`paired`); a mapping of 0 and 1 alone is none, nor is a value's own number."""
+    number (`paired`); a mapping that marks the rows kept alone is none (0 and 1, or 0 and
+    100 averaged), nor is a value's own number."""
     parts = pieces(given)
     found: list[Unsourced] = []
     for mapping in mappings:
         numbers = mapping.numbers()
-        if set(numbers) <= _MARKS:
+        if set(numbers) <= (_PERCENT_MARKS if mapping.averaged and 100 in numbers else _MARKS):
             continue
         names, own = column_names(mapping, snapshot), column_words(mapping, snapshot)
         values = list(dict.fromkeys(v for v, _ in mapping.pairs))
