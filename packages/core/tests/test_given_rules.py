@@ -18,6 +18,7 @@ from core.documents.given_rules import (
     found_sheets,
     given_rules,
     placed_elsewhere,
+    said_by,
     tables_read,
     words_said,
 )
@@ -423,6 +424,79 @@ def test_what_says_the_words_of_a_name_apart_leads_to_it_after_what_says_it():
     assert 2 not in [i for _, i in _nearest(book, 0)]
 
 
+def test_a_name_met_only_in_part_or_in_words_said_everywhere_leads_nowhere():
+    """The words of a name are met where a statement says no more than them, and tell a thing
+    from the others where a quarter of the statements say them or fewer."""
+
+    def of(count: int, text: str = "The mean of the scores of the reviews.") -> list[int]:
+        book = sheet(
+            "d",
+            said(text, "metric", word="Quality"),
+            said("A score of a review.", "metric", word="Review score"),
+            *(said(f"Page{i}", "definition", word=f"Thing{i}") for i in range(count - 2)),
+        )
+        return [i for _, i in _nearest(book, 0)]
+
+    assert of(8) == [0, 1] and of(7) == [0]
+    assert of(8, "Reviews, scores.") == [0, 1] and of(8, "The scores.") == [0]
+
+
+def test_a_statement_s_own_name_and_the_last_word_it_says_are_read_as_any_other_words():
+    # "Rate" is but a part of the name the statement is of: no part of what it is made of.
+    rates = sheet(
+        "d",
+        said("The realised rate is net of credits", "metric", word="Realised rate"),
+        said("A share.", "definition", word="Rate"),
+        said("Money given back.", "definition", word="Credits"),
+    )
+    rates = rates._replace(said=(rates.said[0]._replace(quote="See table 2."), *rates.said[1:]))
+    assert [i for _, i in _nearest(rates, 0)] == [0, 2]
+
+
+@pytest.mark.parametrize("everything", [True, False])
+def test_the_more_a_rule_ties_together_the_further_each_of_it_is(everything):
+    """The things of one rule, and the rules of all a document defines: up to four of them are
+    nearer than what a statement says the words of apart, more are further."""
+
+    def order(count: int) -> list[int]:
+        text = "The mean of the scores of the reviews."
+        tied = range(2, 2 + count)
+        book = sheet(
+            "d",
+            said(text, "metric", word="Quality") if everything else said(text),
+            said("Told by readers.", "metric", word="Review score"),
+            *(said(f"T{i}", word="" if everything else f"Thing{i}") for i in tied),
+            *(said(f"P{i}", "definition", word=f"Page{i}") for i in range(12)),
+        )
+        of = {"every": tuple(tied)} if everything else {"bears": tuple((i, 0) for i in tied)}
+        return [i for _, i in _nearest(book._replace(**of), 0)]
+
+    assert order(4) == [0, 2, 3, 4, 5, 1]
+    assert order(5) == [0, 1, 2, 3, 4, 5, 6]
+
+
+def test_a_rule_leads_to_what_it_bears_on_and_to_no_rule_of_everything():
+    """One of two things leads from one to the other, naming neither; the rules of all a
+    document defines are of what defines something, not of a rule beside them."""
+    book = sheet(
+        "d",
+        said("The fee charged.", "metric", word="Fee"),
+        said("What is owed.", "metric", word="Fine"),
+        said("They are never summed."),
+        said("Counted in pounds."),
+    )._replace(bears=((0, 2), (1, 2)), read=frozenset({2, 3}))
+    assert [i for _, i in _nearest(book, 0)] == [0, 2, 1]
+    every = book._replace(bears=(), every=(3,))
+    assert [i for _, i in _nearest(every, 2)] == [2]
+    assert [i for _, i in _nearest(every, 0)] == [0, 3]
+
+
+def test_the_nearest_is_first_however_what_is_found_is_given():
+    library = module._Library(snapshot(), [sheet("d", said("a"), said("b"), said("c"))])
+    found = library.nearest({(0, 0): 2.0, (0, 1): 1.0, (0, 2): 0.0})
+    assert [i for _, i in found] == [2, 1, 0]
+
+
 def test_the_question_goes_no_further_than_the_farthest_nor_through_more_than_the_most(monkeypatch):
     chain = sheet(
         "d", *(said(f"Built on step {i + 1}.", "metric", word=f"Step {i}") for i in range(9))
@@ -529,6 +603,21 @@ def test_what_the_question_is_of_is_given_before_the_rest_of_any_document(monkey
         "Timely returns over completed loans",
         "A second scan moves nothing",
     ]
+
+
+def test_a_statement_of_other_tables_leads_to_nothing_of_its_document(monkeypatch):
+    """The question's words come near to a figure of the staff: neither it nor the rule of it
+    comes before what the document says of the loans."""
+    book = sheet(
+        "book",
+        said("A lost loan is written off.", about=["e1"]),
+        said("Hours worked.", "metric", word="Hours", about=["e2"]),
+        said("Breaks are not hours."),
+        links=[("e1", "table", "dw.loans"), ("e2", "table", "dw.staff")],
+    )._replace(bears=((1, 2),), read=frozenset({2}))
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 30)
+    given = given_rules(snapshot(), ["dw.loans"], [About(book, met(1))])
+    assert words(given) == ["A lost loan is written off."]
 
 
 def leave(count: int = 6) -> Sheet:
@@ -689,6 +778,34 @@ def test_a_question_comes_to_what_it_says_then_to_what_it_is_near_to_and_what_it
     # What the question is read with as the document's is a step, what is of its tables two.
     assert come_to(known, ["?"], sheets, links) == {"style": {2: 1, 1: 2}}
     assert come("?") == {}
+
+
+def test_what_a_question_comes_near_to_is_further_the_less_near_and_the_longer_ago():
+    def come(*asked: str) -> dict[int, float]:
+        return come_to(snapshot(), asked, {"finance": FINANCE}, {})["finance"]
+
+    # The nearest of two things a step away, the other a twelfth of a step more.
+    near = come("How much is invoiced per thousand words, less credits?")
+    assert near == {1: 1.0, 0: pytest.approx(1 + 1 / 12)}
+    assert come("?", "How much of what was invoiced is left less the credits?") == {1: 2.0}
+
+
+def test_a_word_is_said_but_where_it_is_part_of_a_longer_one_said_there():
+    names = ("Rate", "Rate of return", "Realised rate", "Fee", "Net rate")
+    book = sheet(
+        "d", *(said(n, "definition", word=n) for n in names), said("b", "fact", word="Desk")
+    )
+
+    def of(text: str) -> list[str]:
+        return [book.said[i].term for _, i in said_by(snapshot(), {"d": book}, text)]
+
+    assert of("the rate") == ["Rate"]
+    # Its beginning, its end; beside one, not in it, a shorter word is said.
+    assert of("the rate of return") == ["Rate of return"]
+    assert of("the realised rate, and the fee") == ["Realised rate", "Fee"]
+    assert of("the fee, and the realised rate") == ["Realised rate", "Fee"]
+    # Two that share a word are both said. A fact defines nothing it is about.
+    assert of("the net rate of return by desk") == ["Rate of return", "Net rate"]
 
 
 def found_sheets_of(document: str, *texts: str) -> Sheet:

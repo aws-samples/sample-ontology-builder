@@ -87,6 +87,10 @@ def test_a_statement_of_no_word_is_found_by_its_own_words(monkeypatch):
     assert ruled(["margins reported by client"], [book]) == [[("d", 1)]]
     assert ruled(["고객별 마진을 보고해"], [book]) == [[("d", 1)]]
     assert ruled(["the vans washed"], [book]) == [[("d", 3)]]
+    # What defines a word is none of them; the last word of a text is met as any other.
+    assert ruled(["what is left"], [book]) == [[("d", 3)]]
+    unended = sheet("d", said("", "Never paid", "rule", texts="지급하지 않음"))
+    assert ruled(["what was paid"], [unended]) == [[("d", 0)]]
     # As near as half the first of them; no more than the most.
     asked = "are margins reported in pence, and prices?"
     assert ruled([asked, "parcels"], [book]) == [[("d", 2), ("d", 1)], []]
@@ -106,6 +110,6 @@ def test_words_are_met_in_any_script_and_ending():
 
 def test_a_word_is_told_from_another_by_its_beginning_or_its_letters():
     assert stems_of("Reviews of a review, reviewed") == {"review", "of", "a"}
-    assert stems_of("Gas in cases") == {"gas", "in", "case"}
+    assert stems_of("Gas in cases") == {"gas", "in", "case"} and stems_of("Fees") == {"fee"}
     assert stems_of("貸出数") == {"貸出", "出数"} and stems_of("か") == {"か"}
     assert {"대출"} <= stems_of("대출") and stems_of("") == set()
