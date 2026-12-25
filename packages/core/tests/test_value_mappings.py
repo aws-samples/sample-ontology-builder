@@ -17,6 +17,7 @@ from core.knowledge.model import Assumption, TermKnowledge, TermRef, ValueLabel
 from core.query.answer import answer
 from core.query.asked_outputs import AskedOutput
 from core.query.direct import answer_directly
+from core.query.engines import Authored, ReplayEngine, SpecRequest
 from core.query.given_numbers import TOOL, given_in
 from core.query.path import Path
 from core.query.proposals import asked_before, left_unasked, options_of, proposed_before
@@ -130,6 +131,8 @@ def test_a_case_or_a_list_reading_a_columns_values_as_numbers_is_a_mapping():
         "ON r.grade = v.g"
     )
     assert [dict(m.pairs) for m in listed] == [{"A": 4, "B": 3}]
+    # The writer is told of each by its column, or as the list it is.
+    assert (simple.named(), listed[0].named()) == ("grade", "VALUES")
     # An ordering is no figure; a CASE giving a column is no mapping.
     assert sql_mappings("SELECT grade FROM t ORDER BY CASE grade WHEN 'A' THEN 1 ELSE 2 END") == []
     assert sql_mappings("SELECT CASE WHEN grade = 'A' THEN amt END FROM t") == []
@@ -235,6 +238,20 @@ def test_direct_a_mapping_no_one_gave_is_sent_back_once_and_never_run():
     assert "'A' → 4, 'B' → 3, 'C' → 2, 'D' → 1" in sent and "지어내지 않습니다" in sent
     assert found.status != "answered" and not [s for s in executed if "CASE" in s]
     assert found.clarification is not None and found.clarification.reads_as == "mapping"
+
+
+def test_direct_a_writing_told_of_another_thing_is_held_to_its_numbers_too():
+    """Run once, its grades are no list as asked: written again for that alone, a SQL reading
+    the grades as numbers no one gave is not run, and the first one's answer stands."""
+    grades = {"asked": "grades of each store", "column": "grades", "form": "list"}
+    listed = COUNTED.replace('COUNT(*) AS "reviews"', 'MAX(r.grade) AS "grades"')
+    scored = SCORED.replace('COUNT(*) AS "reviews"', 'ARRAY_AGG(r.grade) AS "grades"')
+    executed: list[str] = []
+    writer = _writer(_sql(listed, outputs=[grades]), _sql(scored, outputs=[grades]))
+    found = _directly("Grades by store", writer, executed=executed)
+    assert len(writer.calls) == 2 and "grades of each store" in told(writer.calls[1])
+    assert found.status == "answered" and found.rows == [["s1", "C"], ["s2", "D"]]
+    assert executed and not [s for s in executed if "CASE" in s]
 
 
 def test_direct_left_to_knoria_the_next_ask_offers_concrete_proposals():
@@ -411,6 +428,24 @@ def test_a_column_two_tables_have_is_named_by_the_label_they_share(other, named)
     # A spec names its table too: that table's label alone.
     [of_a_spec] = spec_unsourced(known, QuerySpec.model_validate(_mapped_spec(GRADED)))
     assert column_said(of_a_spec, known) == "Review grade"
+
+
+def test_spec_given_again_is_computed_by_the_numbers_it_was_kept_with():
+    """One its answer rested on once: no text is read for its numbers again, nor is it asked
+    of the writer that is not there."""
+    given: list[SpecRequest] = []
+
+    class Again(ReplayEngine):
+        def author(self, request: SpecRequest) -> Authored:
+            given.append(request)
+            return super().author(request)
+
+    kept = QuerySpec.model_validate(_mapped_spec(GRADED))
+    found = answer(
+        ASKED, KNOWN, client=None, model_id="m", run_sql=_run(), today=T, engine=Again(kept)
+    )
+    assert found.status == "answered" and len(given) == 1
+    assert {k: float(v) for k, v in _figures(found).items()} == {"s1": 3.0, "s2": 2.0}
 
 
 def test_spec_left_to_knoria_is_no_agreement():
@@ -820,6 +855,9 @@ def test_a_text_pairs_each_value_with_the_number_where_it_stands():
     assert paired("1 for A, 2 for B, 3 for C, 4 for D", values) == want
     assert paired("A, B, C and D as 1, 2, 3 and 4", values) == want
     assert paired("1, 2, 3, 4 for A, B, C and D", values) == want
+    # A value's own digits are none of the numbers; one written right after it is.
+    for piece in ("1등급=4, 2등급=3", "4 for 1등급, 3 for 2등급", "1등급4점, 2등급3점"):
+        assert paired(piece, ["1등급", "2등급"]) == {"1등급": (4.0,), "2등급": (3.0,)}, piece
     # One value, a value written twice, or numbers that pair no one way: no pairing.
     assert paired("grade A customers over 30 days", values) == {}
     assert paired("A=1, B=2, C=3, A again", values) == {}
@@ -953,6 +991,14 @@ def test_a_list_or_a_case_that_only_orders_the_rows_is_no_mapping():
         "SELECT g FROM w ORDER BY nth",
         "WITH w AS (SELECT grade, CASE grade WHEN 'A' THEN 4 ELSE 3 END AS place "
         "FROM shop.reviews) SELECT grade FROM w GROUP BY grade, place ORDER BY place",
+        # Under its own name, and written as another type.
+        f"WITH w AS (SELECT v.g, v.place {joined}) SELECT g FROM w ORDER BY place",
+        f"WITH w AS (SELECT v.g, CAST(v.place AS DOUBLE) AS nth {joined}) "
+        "SELECT g FROM w ORDER BY nth",
+        f"WITH w AS (SELECT v.g, MAX(v.place) AS place {joined} GROUP BY v.g) "
+        "SELECT g FROM w ORDER BY place",
+        "WITH w AS (SELECT grade, CAST(CASE grade WHEN 'A' THEN 4 ELSE 3 END AS INTEGER) AS place "
+        "FROM shop.reviews) SELECT grade FROM w GROUP BY grade, place ORDER BY place",
     ):
         assert sql_mappings(ordering) == [], ordering
     for figure in (
@@ -962,7 +1008,13 @@ def test_a_list_or_a_case_that_only_orders_the_rows_is_no_mapping():
         f"SELECT v.g {joined} WHERE v.place > 3 ORDER BY v.place",  # compared
         f"SELECT * {joined} ORDER BY v.place",
         f"WITH w AS (SELECT v.g, v.place AS nth {joined}) SELECT g, SUM(nth) FROM w GROUP BY g",
+        f"SELECT 1 AS one, * {joined} ORDER BY v.place",
         f"SELECT v.g {joined} UNION ALL SELECT CAST(v.place AS VARCHAR) {joined}",
+        f"SELECT CAST(v.place AS VARCHAR) {joined} UNION ALL SELECT v.g {joined}",
+        f"(SELECT v.g, v.place {joined} ORDER BY v.place LIMIT 2)",
+        "WITH w AS (SELECT store_cd, SUM(CASE grade WHEN 'A' THEN 4 ELSE 3 END) AS total FROM t "
+        "GROUP BY store_cd) SELECT store_cd, total FROM w",  # computed with, by no name of its own
+        "SELECT v.g, v.place FROM (VALUES ('A', 4)) AS v(g, place)",  # a list of one
         "SELECT grade, CASE grade WHEN 'A' THEN 4 ELSE 3 END AS place FROM t ORDER BY place",
         "SELECT AVG(CASE grade WHEN 'A' THEN 4 ELSE 3 END) FROM t",
         "SELECT v.g FROM (VALUES ('A', 4), ('B', 3)) AS v ORDER BY 1",  # its number unnamed
@@ -974,6 +1026,8 @@ def test_a_percentage_says_its_hundredth_and_a_value_s_own_number_is_its_own():
     shares = Mapping("grade", "", (("A", 0.3), ("B", 0.125)), None)
     for given in ("A counts 30% and B 12.5%.", "A 30 %, B 12.5 %", "A 30\uff05、B 12.5\uff05"):
         assert unsourced([shares], [given]) == [], given
+    thousands = Mapping("grade", "", (("A", 1200.0), ("B", 10500.5)), None)
+    assert unsourced([thousands], ["A is 1,200 points, B 10,500.5"]) == []
     # The other way round is moved, and a number with no sign is itself alone.
     [moved] = unsourced([shares], ["A counts 12.5% and B 30%."])
     assert {v for v, _, _ in moved.moved} == {"A", "B"}
@@ -993,6 +1047,7 @@ def test_a_number_written_with_a_minus_sign_is_the_negative_one():
     signed = Mapping("side", "", (("Buy", 1.0), ("Sell", -1.0), ("Hold", 0.0)), None)
     for given in (
         "1 if Buy, -1 if Sell, 0 if Hold",
+        "-1 if Sell, 0 if Hold, 1 if Buy",
         "Buy = 1, Sell = \u22121, Hold = 0",
         "Buy (1), Sell (-1), Hold (0)",
     ):
@@ -1021,10 +1076,20 @@ def test_a_spec_s_case_of_a_columns_values_is_a_mapping_as_its_mapped_values_are
     [m] = spec({"branches": [first, others], "otherwise": {"number": 1}})
     assert (m.table, m.column, m.otherwise) == ("shop.reviews", "grade", 1)
     assert dict(m.pairs) == {"A": 4, "B": 2, "C": 2}
+    [named] = spec({"branches": [branch(when("=", "s1", "store_cd"), 2)], "otherwise": None})
+    assert dict(named.pairs) == {"s1": 2}
     # Conditions on other columns, or by a range, choose a number by no column's values.
     store = branch(when("=", "s1", "store_cd"), 2)
     assert spec({"branches": [first, store], "otherwise": None}) == []
     assert spec({"branches": [branch(when("!=", "A"), 4)], "otherwise": None}) == []
+    either = branch({"any_of": [when("=", "A"), when("=", "s1", "store_cd")]}, 4)
+    assert spec({"branches": [either], "otherwise": None}) == []
+    # Nor do the codes of a set, or none of them; and every other row as its own number is none.
+    of_set = branch(when("in", []) | {"code_set": "top"}, 2)
+    assert spec({"branches": [first, of_set], "otherwise": None}) == []
+    assert spec({"branches": [branch(when("in", []), 2)], "otherwise": None}) == []
+    paid = {"column": {"table": "shop.reviews", "column": "paid"}}
+    assert spec({"branches": [first], "otherwise": paid}) == []
     # One within another's branch is read there.
     inner = {"case": {"branches": [first], "otherwise": None}}
     within = {"when": when("=", "s1", "store_cd"), "then": inner}
@@ -1033,10 +1098,43 @@ def test_a_spec_s_case_of_a_columns_values_is_a_mapping_as_its_mapped_values_are
     assert spec({"branches": [first, others], "otherwise": None}, held="doc:x@1") == []
 
 
+def test_the_catalog_s_words_give_numbers_to_the_column_they_are_of_alone():
+    """Two tables have a grade: a SQL's may be either's, one a spec names is its table's."""
+
+    def of(name: str, of_type: str, role: str, **known):
+        return column(name, of_type, role).model_copy(update=known)
+
+    reviews = table(
+        "shop.reviews",
+        [
+            of("review_id", "string", "identifier"),
+            of("grade", "string", "code", label="review grade", description="A is 4, B is 3."),
+            of("paid", "double", "measure", label="Amount", description="A is 9, B is 8."),
+        ],
+    )
+    stores = table("shop.stores", [of("grade", "string", "code", label="tier")])
+    known = snapshot([reviews, stores])
+
+    def given(numbers: dict[str, float], *texts: str, table_: str = "shop.reviews") -> bool:
+        return not unsourced([Mapping("grade", table_, tuple(numbers.items()))], texts, known)
+
+    assert given({"A": 4, "B": 3}) and given({"A": 4, "B": 3}, table_="")
+    assert not given({"A": 9, "B": 8}) and not given({"A": 4, "B": 3}, table_="shop.stores")
+    by_name = {"X": 4, "Y": 3}
+    assert given(by_name, "The Review Grade is 4 or 3.")
+    assert not given(by_name, "The tier is 4 or 3.") and not given(by_name, "The amount: 4 or 3.")
+    assert given(by_name, "The tier is 4 or 3.", table_="")
+    # A table is named by its id, or by its database and its name.
+    known.tables[0] = reviews.model_copy(update={"id": "lake.r1"})
+    for named, held in (("lake.r1", True), ("shop.reviews", True), ("lake.reviews", False)):
+        assert given({"A": 4, "B": 3}, table_=named) is held, named
+
+
 def test_a_hundred_of_the_rows_kept_is_a_percentage_only_where_it_is_averaged():
     percent = "CASE grade WHEN 'A' THEN 100 ELSE 0 END"
     for share in (
         f"SELECT AVG({percent}) FROM t",
+        "SELECT AVG(CASE grade WHEN 'A' THEN 1 ELSE 0 END) FROM t",
         f"SELECT ROUND(AVG(CAST({percent} AS DOUBLE)), 2) FROM t",
         f"SELECT SUM({percent}) / COUNT(*) FROM t",
         f"SELECT CAST(SUM({percent}) AS DOUBLE) / NULLIF(COUNT(*), 0) FROM t",
@@ -1045,6 +1143,8 @@ def test_a_hundred_of_the_rows_kept_is_a_percentage_only_where_it_is_averaged():
         assert m.averaged and unsourced([m], [ASKED]) == [], share
     for points in (
         f"SELECT SUM({percent}) FROM t",
+        f"SELECT SUM({percent}) AS points FROM t",
+        "SELECT SUM(v.n) FROM t JOIN (VALUES ('A', 100), ('B', 0)) AS v(g, n) ON t.grade = v.g",
         f"SELECT COUNT(*) / SUM({percent}) FROM t",
         f"SELECT AVG({percent} * paid) FROM t",
         "SELECT AVG(CASE grade WHEN 'A' THEN 100 WHEN 'B' THEN 50 ELSE 0 END) FROM t",
@@ -1071,6 +1171,9 @@ def test_a_specs_average_of_a_hundred_of_the_rows_kept_is_a_percentage():
         return unsourced(spec_mappings(QuerySpec.model_validate(written)), [ASKED])
 
     assert found("avg", percent) == []
+    grade = {"table": "shop.reviews", "column": "grade"}
+    mapped = grade | {"numbers": [{"value": "A", "number": 100}], "otherwise": 0}
+    assert found("avg", {"mapped": mapped}) == [] != found("sum", {"mapped": mapped})
     assert found("sum", percent)[0].missing == (100.0,)
     paid = {"column": {"table": "shop.reviews", "column": "paid"}}
     assert found("avg", {"op": "*", "left": percent, "right": paid})[0].missing == (100.0,)
@@ -1091,6 +1194,8 @@ def test_the_one_of_a_factor_leaves_a_figure_as_it_is_and_is_no_number_given():
     for score in (
         f"SELECT AVG({halved}) FROM t",
         f"SELECT SUM({halved} * 1.0) FROM t",
+        f"SELECT SUM(2 * {halved}) FROM t",
+        "SELECT SUM(v.n) FROM t JOIN (VALUES ('A', 0.5), ('B', 1)) AS v(g, n) ON t.grade = v.g",
         f"SELECT SUM({halved} / paid) FROM t",
         f"SELECT SUM(paid + {halved}) FROM t",
     ):
@@ -1109,7 +1214,8 @@ def test_the_one_of_a_factor_leaves_a_figure_as_it_is_and_is_no_number_given():
     column, number = {"column": grade | {"column": "paid"}}, {"number": 2}
     assert of("*", column, mapped).factor and of("*", mapped, column).factor
     assert of("/", column, mapped).factor and not of("/", mapped, column).factor
-    assert not of("*", number, mapped).factor and not of("+", column, mapped).factor
+    assert not of("*", number, mapped).factor and not of("*", mapped, number).factor
+    assert not of("+", column, mapped).factor
 
 
 # What a text says in words, as a model reads it (given_numbers).
@@ -1195,6 +1301,15 @@ def test_what_is_read_is_each_value_what_it_means_and_the_texts_the_question_was
     ]  # fmt: skip
     texts = [words for _, words in body["texts"]]
     assert texts[:2] == [ASKED, IN_WORDS] and "A: Top. the best of a store" in texts
+
+
+def test_a_number_read_in_words_is_given_only_where_it_is_read_of_each_value_it_is_of():
+    a, b = ("grade", "A", 2.0), ("grade", "B", 2.0)
+    both = Mapping("grade", "", (("A", 2.0), ("B", 2.0)))
+    assert unsourced([both], [], read={a, b}) == []
+    assert [u.missing for u in unsourced([both], [], read={a})] == [(2.0,)]
+    # The value writing that number itself has no need of it.
+    assert unsourced([Mapping("grade", "", (("2", 2.0), ("B", 2.0)))], [], read={b}) == []
 
 
 def test_words_a_text_does_not_hold_or_no_words_give_nothing():

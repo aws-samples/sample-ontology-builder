@@ -1193,6 +1193,24 @@ def test_a_period_dropped_with_its_list_is_looked_for_in_every_reading_after():
     assert (found.rows, len(given)) == ([["1", "5", "0.2"]], 3)
 
 
+def test_numbers_no_one_gave_are_told_of_once_and_a_period_no_date_holds_beside_them_after():
+    """Told of the grades it reads as numbers, the writer reads them so again and lists the
+    month: it is told of the month alone, and a figure on such numbers is never run."""
+    numbers = [{"value": "G", "number": 3}, {"value": "S", "number": 2}]
+    mapped = {"table": MEMBERS, "column": "grade", "numbers": numbers, "otherwise": None}
+    scored = {
+        "aggregation": "avg",
+        "table": MEMBERS,
+        "label": "등급 점수",
+        "expression": {"mapped": mapped},
+    }
+    found, given = _asked("3월 회원의 등급 점수는?", _spec([], scored), _spec(["3월"], scored))
+    # Three writings, and after the first the one reading of the texts for the numbers.
+    assert ["'G' → 3" in turn for turn in given] == [False, False, True, False]
+    assert not found.rows
+    assert [f.kind for f in found.fallthrough] == ["told.mapping_unsourced"]
+
+
 def test_a_period_that_names_none_is_looked_for_no_more_once_it_is_listed_no_more():
     """A plan or a coupon called by a month: told that no date holds it, or read again for a number
     it left out, the writer lists it no more. Only of a rate asked about, whose figure of the
