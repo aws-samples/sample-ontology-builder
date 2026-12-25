@@ -89,6 +89,7 @@ from oracle.test_role_generator import (
     TIED,
     its_tie,
     named_by_one_or_two,
+    named_by_two_alike,
     names_each_code,
     says_what_it_followed,
     says_whose_rows,
@@ -248,7 +249,9 @@ def test_rows_elsewhere_of_a_subject_named_twice_answer_as_the_interpreter_ties_
     wrong = []
     n = max(len(TIED_ROWS_KINDS) * 30, N // 5)
     for i in range(n):
-        kind = TIED_ROWS_KINDS[i % len(TIED_ROWS_KINDS)] if i % 2 else TIED[i // 2 % len(TIED)]
+        kind = (TIED_ROWS_KINDS if i % 2 else TIED)[
+            i // 2 % (len(TIED_ROWS_KINDS) if i % 2 else len(TIED))
+        ]
         ex = tied_rows_example(RandomChooser(SEED * 1_000_003 + i), kind)
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[f"{kind}: {out.kind}"] += 1
@@ -275,6 +278,17 @@ def test_tables_that_name_a_player_by_one_column_or_two_answer_as_the_interprete
     print("named by two columns", kind, dict(apart), "by one", dict(alike))
     assert not wrong, wrong[:5]
     assert apart[its_tie(kind)] >= n // 5 and alike["match"] >= n // 2
+
+
+@pytest.mark.parametrize("kind", APART_KINDS)
+def test_two_columns_measured_to_hold_the_same_values_tie_as_the_interpreter_ties_them(kind):
+    """Definition tables rows_in.tie, point.pick, funnel.subject: a player's number is their id."""
+    n = max(100, N // 10)
+    seeds = range(SEED * 1_000_003, SEED * 1_000_003 + n)
+    measured, unmeasured, wrong = named_by_two_alike(kind, seeds)
+    print("measured alike", kind, dict(measured), "not measured", dict(unmeasured))
+    assert not wrong, wrong[:5]
+    assert measured["match"] >= n // 2 and unmeasured[its_tie(kind)] >= n // 5
 
 
 def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():

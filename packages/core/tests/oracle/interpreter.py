@@ -434,11 +434,14 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # subject's own key, its rows are tied by the one of them the question names, wherever a `via`
 # of it starts so, else by any of them (here the last), where they are all one relationship and
 # every row the fact was read over reached its subject: one that did not is still of whom its
-# key says, and the fact says nothing of the keys of rows that reach none. Not so, or two of
-# them named: whose rows are asked about is not known, refused. The two tables name their
-# subject by the same columns of it, whichever those are: what one holds is compared with what
-# the other does, and its code is never its id, so by different columns nothing says whose rows
-# they are, refused; as is a date picked among such rows (D23, definition table point.pick).
+# key says, and the fact says nothing of the keys of rows that reach none. Where a fact does not
+# say over how many rows it was read (0: whoever asks sees a part of the data), whether each did
+# is not known. Not so, or two of them named: whose rows are asked about is not known, refused.
+# The two tables name their subject by the same columns of it, whichever those are: what one
+# holds is compared with what the other does, and its code is never its id, so by different
+# columns nothing says whose rows they are, refused; as is a date picked among such rows (D23,
+# definition table point.pick). But two columns, one of each table, measured to hold the same
+# values are compared as they are: there its code is its id (as of a funnel's steps, D7).
 JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in the digest
 
 # D51 (definition table held.things) A definition held may be of the many rows each thing has.
@@ -2461,8 +2464,9 @@ class Points:
         if counted == subject:
             return subject, _key_of(data, table, subject), _tie(data, table, subject)
         mine, theirs = _tie(data, counted, subject), _tie(data, table, subject)
-        by = [named_by(j) for t in (counted, table) for j in joins_to(data, t, subject)]
-        if by[0] != by[1]:
+        ties = [j for t in (counted, table) for j in joins_to(data, t, subject)]
+        if not one_named(data, *ties):
+            by = [named_by(j) for j in ties]
             raise Undefined("point.tie", f"{counted}, {table} -> {subject}: {by}")
         return subject, mine, theirs
 
@@ -2575,6 +2579,18 @@ def named_by(join: JoinKnowledge) -> list[str]:
     return sorted(p for _, p in join.pairs)
 
 
+def one_named(data: Data, one: JoinKnowledge, other: JoinKnowledge) -> bool:
+    """D8, D23: whether what the rows of two tables hold of a subject is one value for each of
+    them: they name it by the same columns of it, or by one column each that were measured to
+    hold the same values."""
+    if named_by(one) == named_by(other):
+        return True
+    if len(one.pairs) > 1 or len(other.pairs) > 1:
+        return False
+    mine, theirs = ((j.child_table, j.pairs[0][0]) for j in (one, other))
+    return not known_apart(data, mine, theirs)
+
+
 def _tie(data: Data, table_id: str, subject: str) -> Callable[[dict], tuple]:
     found = joins_to(data, table_id, subject)
     if len(found) != 1:
@@ -2682,8 +2698,9 @@ class Presence:
         self.mine = self._tie(counted, subject)
         theirs = self._tie(other, subject)
         if subject not in self.ends:
-            by = [named_by(self._joined(t, subject)) for t in self.ends]
-            if by[0] != by[1]:
+            ties = [self._joined(t, subject) for t in self.ends]
+            if not one_named(data, *ties):
+                by = [named_by(j) for j in ties]
                 raise Undefined("rows_in.tie", f"{counted}, {other} -> {subject}: {by}")
         for c in rows_in.filters:
             # D18 (C7): a rows_in's conditions are on its own table's columns (phase 1).
@@ -2941,7 +2958,7 @@ class Presence:
             named = [j for j in keyed if j.id in set(_first_joins(self.spec))]
             if (
                 not data.one_relationship([[j] for j in keyed])
-                or any(f.met < f.rows for f in told)
+                or any(f.rows == 0 or f.met < f.rows for f in told)
                 or len(named) > 1
             ):
                 raise Undefined("rows_in.tie", f"{table_id} -> {subject}: {sorted(paths)}")

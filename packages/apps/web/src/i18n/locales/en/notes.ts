@@ -56,7 +56,7 @@ export default {
     on: 'in the analysis of {{day}}',
     undated: 'in the analyzed data',
     counted: 'each of the {{n}} linked rows of {{table}}',
-    uncounted: 'each row read',
+    uncounted: 'each linked row',
   },
   during: {
     each: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in overlapping periods counts once for each.',

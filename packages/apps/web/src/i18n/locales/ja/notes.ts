@@ -56,7 +56,7 @@ export default {
     on: '{{day}}の分析では、',
     undated: '分析したデータでは、',
     counted: 'つながりのある{{table}}の{{n}}行はそれぞれ、',
-    uncounted: '読んだ行はそれぞれ、',
+    uncounted: 'つながりのある行はそれぞれ、',
   },
   during: {
     each: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。期間が重なると期間ごとに1回ずつ数えます。',

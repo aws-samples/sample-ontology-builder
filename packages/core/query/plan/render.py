@@ -252,7 +252,9 @@ def _unmeasured(said: Said, node: Part, column: BoundColumn) -> None:
 
 def _followed_note(parent: str, one_of: OneOf) -> Note:
     """Which relationship was followed for several that reach one row of `parent`, and what
-    says they do: the rows the analysis read, on its day. Rows added since are none of them."""
+    says they do: the rows of those the analysis read that reach one, on its day. Rows added
+    since are none of them. How many they are is not said where it is not told: a row may have
+    reached none."""
     when, seen = note("same_rows.undated"), note("same_rows.uncounted")
     if one_of.read_on is not None:
         when = note("same_rows.on", day=str(one_of.read_on))

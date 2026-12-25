@@ -240,6 +240,34 @@ def named_by_one_or_two(kind, seeds):
     return apart, alike, wrong
 
 
+def named_by_two_alike(kind, seeds):
+    """The questions of named_by_one_or_two, one of the two tables naming the player by a number
+    that is their id: how each ended where the two columns were measured to hold the same values
+    and where nothing was, and those where the two compilers differ, where it is not answered
+    though the question of one column is, or is though the values were not measured."""
+    measured: Counter = Counter()
+    unmeasured: Counter = Counter()
+    wrong = []
+    tie = its_tie(kind)
+    for seed in seeds:
+        one = apart_example(RandomChooser(seed), kind, False)
+        by_one = differ(one.world.snapshot, one.spec, one.world.rows)
+        ex = apart_example(RandomChooser(seed), kind, True, alike=True)
+        known, rows = ex.world.snapshot, ex.world.rows
+        assert known.shared_domains
+        out = differ(known, ex.spec, rows)
+        nothing = known.model_copy(update={"shared_domains": []})
+        blind = differ(nothing, ex.spec, rows)
+        measured[out.refusal.split(":")[0] or out.kind] += 1
+        unmeasured[blind.refusal.split(":")[0] or blind.kind] += 1
+        if (out.kind == "match") != (by_one.kind == "match"):
+            wrong.append((seed, "measured", out.kind, out.refusal[:80], out.undefined[:80]))
+        refused = blind.refusal.startswith(tie) and blind.undefined.startswith(tie)
+        if not refused and blind.kind != out.kind:
+            wrong.append((seed, "not measured", blind.kind, blind.refusal[:80]))
+    return measured, unmeasured, wrong
+
+
 def its_tie(kind):
     apart = {"between": "point.tie", "window": "point.tie", "funnel": "funnel.step_subject"}
     return apart.get(kind, "rows_in.tie")
@@ -253,3 +281,11 @@ def test_two_tables_are_tied_by_the_one_column_of_a_player_that_both_name_it_by(
     assert apart[its_tie(kind)] >= 4, dict(apart)
     # By one, which is not its key: answered, a table's own rows of no date aside.
     assert alike["match"] >= 12 and alike[its_tie(kind)] <= 1, dict(alike)
+
+
+@pytest.mark.parametrize("kind", APART_KINDS)
+def test_two_columns_measured_to_hold_the_same_values_tie_two_tables_as_one_does(kind):
+    measured, unmeasured, wrong = named_by_two_alike(kind, range(20))
+    assert not wrong, wrong[:3]
+    assert measured["match"] >= 12 and measured[its_tie(kind)] <= 1, dict(measured)
+    assert unmeasured[its_tie(kind)] >= 4, dict(unmeasured)

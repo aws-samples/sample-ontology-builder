@@ -149,6 +149,7 @@ from core.query.subjects import (
     Untied,
     counted_columns,
     counted_identifier,
+    named_apart,
     own_key,
     own_rows_ask_nothing,
     tie,
@@ -1522,7 +1523,9 @@ def _one_of_several(
     the one the question (`asked`) names of them anywhere, else the one followed for them
     all. None where it names two of them, which are two roles; and where some row was read to
     reach no subject: a row is of whom its key says, found or not, and what two keys that
-    find no one hold was not compared (one may be empty, which is no one's)."""
+    find no one hold was not compared (one may be empty, which is no one's). Nor where whether
+    one was is not told (SameRows.all_met), to who may see a part of the data: answered where
+    every row reached one and refused where not, they would learn it of rows kept from them."""
     from core.query.join_choice import references  # it reads the tables this one ties
 
     keyed = _by_own_key(snapshot, table_id, subject) if table_id != subject else []
@@ -1533,10 +1536,22 @@ def _one_of_several(
     facts, _ = told_of(snapshot, group)
     said = {ref.via[0] for _, ref in references(asked) if ref.via}
     named = [chain for chain in group if chain[0].id in said]
-    if len(named) > 1 or any(fact.met < fact.rows for fact in facts):
+    if len(named) > 1 or not all(fact.all_met for fact in facts):
         return None
     [join] = read_by(snapshot, group, *(named or [standing_for(snapshot, group)]))
     return join
+
+
+def _one_value(
+    snapshot: KnowledgeSnapshot, counted: str, mine: list[str], other: str, theirs: list[str]
+) -> bool:
+    """Whether two tables that name their subject by different columns of it, one each, hold
+    one value for it all the same: the analysis measured theirs to be the same values, as
+    where a code is written as the id is. Not measured, a code is never an id. As the steps of
+    a funnel are held to one subject (subjects.named_apart)."""
+    if len(mine) != 1 or len(theirs) != 1:
+        return False
+    return named_apart(snapshot, (counted, mine[0]), (other, theirs[0])) is None
 
 
 def _rows_time(table: TableKnowledge) -> str | None:
@@ -1627,7 +1642,7 @@ def rows_in(
     else:
         mine, keys = tied(counted)
         theirs, its = tied(other.id, keys)
-    if its != keys:  # they name it by different columns of it: a code is never an id
+    if its != keys and not _one_value(snapshot, counted, mine, other.id, theirs):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     counted_table = _table(snapshot, counted)
     later = span = None
@@ -1780,7 +1795,7 @@ def _point(
         else:
             mine, keys = _tied(snapshot, counted, subject_id, None)
             theirs, its = _tied(snapshot, table.id, subject_id, keys)
-        if its != keys:  # they name it by different columns of it, as of rows elsewhere
+        if its != keys and not _one_value(snapshot, counted, mine, table.id, theirs):
             raise ResolveError("rows_in.tie", table=table.id, subject=subject_id)
     except ResolveError as error:
         if error.code == "rows_in.subject":

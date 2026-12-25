@@ -41,7 +41,8 @@ from test_same_rows_alike import (
     visited,
 )
 
-from core.knowledge.model import Concept, ConceptBinding
+from core.knowledge.model import Concept, ConceptBinding, SharedAxis
+from core.query.firewall import DataScope, visible
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.route_rules import routed
 from core.query.spec import (
@@ -267,6 +268,84 @@ def test_a_row_of_an_unknown_customer_leaves_them_as_many_readings_as_before():
         assert refused(known, ask(RowsIn(table=VISIT, present=present))) == "rows_in.tie"
 
 
+# ---- asked by one who sees a part of the data ---------------------------------------------
+
+
+def seen_in_part(known, *denied):
+    """The knowledge of one who may read these tables, and not every one there is, as the
+    firewall gives it."""
+    tables = frozenset({CUSTOMER, INVOICE, VISIT})
+    return visible(known, DataScope(tables=tables, denied_columns=frozenset(denied)))
+
+
+def with_lost(lost):
+    """The shop, and as many invoices of customers since taken out: the buyer's id was kept,
+    the payer's emptied."""
+    known, rows = shop()
+    rows[INVOICE] += [(f"i{60 + i}", f"gone{i}", None, "", 1000) for i in range(lost)]
+    return measured(known, rows), rows
+
+
+OF_THOSE = AMOUNT.model_copy(update={"rows_in": [RowsIn(table=VISIT)], "label": "of those"})
+SPLIT = Dimension(table=INVOICE, column="", label="visits?", rows_in=RowsIn(table=VISIT))
+ELSEWHERE = {
+    "those with": ask(RowsIn(table=VISIT)),
+    "those without": ask(RowsIn(table=VISIT, present=False)),
+    "those with three": ask(RowsIn(table=VISIT, having=THRICE)),
+    "by the payer": ask(RowsIn(table=VISIT), dimensions=[named(PAYER)]),
+    "one figure's": ask(measures=[AMOUNT, OF_THOSE]),
+    "a breakdown": ask(dimensions=[SPLIT]),
+    "the customers": ask(RowsIn(table=INVOICE), measures=[CUSTOMERS]),
+}
+
+
+@pytest.mark.parametrize("asked", ELSEWHERE)
+def test_one_who_sees_a_part_is_refused_whether_or_not_every_row_reached_a_customer(asked):
+    """How many rows were compared, and how many of them reached a customer, is of rows that may
+    not be theirs. An answer where each did and a refusal where not would tell them."""
+    spec, told = ELSEWHERE[asked], []
+    for lost in (0, 6):
+        known, _ = with_lost(lost)
+        [fact] = known.same_rows
+        assert (fact.rows, fact.met, fact.all_met) == (60 + lost, 60, lost == 0)
+        if lost:
+            assert refused(known, spec) == "rows_in.tie"
+        else:
+            assert compile_plan(known, spec)
+        member = seen_in_part(known)
+        [theirs] = member.same_rows
+        assert (theirs.rows, theirs.met, theirs.all_met) == (0, 0, False)
+        with pytest.raises(PlanRefusal) as error:
+            compile_plan(member, spec)
+        assert error.value.code == "rows_in.tie"
+        told.append(error.value.params)
+    assert told[0] == told[1]
+
+
+def test_one_who_sees_one_of_the_two_relationships_is_answered_by_it():
+    """Of the other, and of what it was compared in, nothing is theirs to see."""
+    known, rows = with_lost(6)
+    member = seen_in_part(known, f"{INVOICE}.payer")
+    assert member.same_rows == []
+    planned = compile_plan(member, ask(RowsIn(table=VISIT)))
+    assert _ran(filled(known, rows), planned.sql) == [(WITH_VISITS,)]
+    assert tied_by(planned) == "buyer" and not said(planned)
+
+
+@pytest.mark.parametrize("lost", [0, 6])
+def test_what_an_answer_says_of_the_rows_compared_is_of_those_that_reached_one(lost):
+    """A customer's column is read by either relationship, whatever a row that reaches none holds
+    of it. Who is not told how many rows reached one is not told that each of them did."""
+    known, _ = with_lost(lost)
+    names = ask(dimensions=[Dimension(table=CUSTOMER, column="name", label="who")])
+    for whose, seen in (
+        (known, "연결된 invoice 60행이 각각 어느 관계로"),
+        (seen_in_part(known), "연결된 행이 각각 어느 관계로"),
+    ):
+        [note] = said(compile_plan(whose, names))
+        assert seen in note.text
+
+
 # ---- where they are not one ---------------------------------------------------------------
 
 
@@ -293,6 +372,32 @@ def test_of_three_two_that_are_one_do_not_say_whose_rows_they_are():
         assert refused(known, ask(RowsIn(table=VISIT), dimensions=[named(role)])) == "rows_in.tie"
 
 
+def test_of_three_told_to_be_one_by_two_reads_each_row_of_both_has_reached_a_customer():
+    """The agent was compared with the payer on another day. Where a row reached no customer in
+    one of the two readings, that each did in the other says nothing of it."""
+    known, rows = shop()
+    known = retabled(known, INVOICE, columns=[*known.table(INVOICE).columns, ident("agent")])
+    joins = [*known.joins, joined(AGENT, INVOICE, CUSTOMER, ("agent", "id"))]
+    known = known.model_copy(update={"joins": joins})
+    rows[INVOICE] = [(*row, row[1]) for row in rows[INVOICE]]
+    [fact] = measured(known, rows).same_rows
+    of = dict(zip((path[0] for path in fact.paths), fact.read, strict=True))
+
+    def told_of(met, *ids):
+        update = {"paths": [[i] for i in ids], "read": [of[i] for i in ids], "met": met}
+        return fact.model_copy(update=update)
+
+    spec = ask(RowsIn(table=VISIT))
+    for one, other in ((60, 60), (60, 59), (59, 60)):
+        facts = [told_of(one, BUYER, PAYER), told_of(other, PAYER, AGENT)]
+        told = known.model_copy(update={"same_rows": facts})
+        if one == other:
+            planned = compile_plan(told, spec)
+            assert _ran(filled(told, rows), planned.sql) == [(WITH_VISITS,)]
+        else:
+            assert refused(told, spec) == "rows_in.tie"
+
+
 def test_another_column_of_the_subject_does_not_tie_it():
     """One relationship is to the customer's own key and one to the code it is also told by:
     the rows elsewhere are of who it is (D8), whichever is read elsewhere."""
@@ -317,6 +422,27 @@ def test_two_tables_that_name_it_by_different_columns_are_not_tied():
     assert refused(known, ask(RowsIn(table=VISIT))) == "rows_in.tie"
     customers = ask(RowsIn(table=INVOICE), measures=[CUSTOMERS])
     assert compile_plan(known, customers)
+
+
+def test_a_code_measured_to_be_the_id_ties_by_the_relationship_followed():
+    """The visits name their customer by a code that is the id: found so of the buyers' values,
+    or of the payers', it ties the rows followed by that one alone."""
+    known, rows = shop()
+    by_code = joined(VISITOR, VISIT, CUSTOMER, ("customer", "code"))
+    joins = [by_code if j.id == VISITOR else j for j in known.joins]
+    known = known.model_copy(update={"joins": joins})
+    rows[CUSTOMER] = [(who, who, *rest) for who, _, *rest in rows[CUSTOMER]]
+    known = measured(known, rows)
+    by_payer = {"dimensions": [named(PAYER, "region")]}
+    for column_, more, others in (("buyer", {}, by_payer), ("payer", by_payer, {})):
+        pair = {"table": INVOICE, "column": column_, "other_table": VISIT}
+        alike = SharedAxis(id="s", shared=24, overlap=1.0, other_column="customer", **pair)
+        told = known.model_copy(update={"shared_domains": [alike]})
+        planned = compile_plan(told, ask(RowsIn(table=VISIT), **more))
+        got = _ran(filled(told, rows), planned.sql)
+        assert (sum(r[-1] for r in got), tied_by(planned)) == (WITH_VISITS, column_)
+        assert refused(told, ask(RowsIn(table=VISIT), **others)) == "rows_in.tie"
+        assert refused(known, ask(RowsIn(table=VISIT), **more)) == "rows_in.tie"
 
 
 # ---- what the question, a person or a document names --------------------------------------

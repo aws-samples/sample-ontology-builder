@@ -66,7 +66,7 @@ export default {
     on: '{{day}} 분석에서',
     undated: '분석한 데이터에서',
     counted: '연결된 {{table}} {{n}}행이 각각',
-    uncounted: '읽은 행이 각각',
+    uncounted: '연결된 행이 각각',
   },
   during: {
     each: '{{column}}이(가) {{whose}}{{periods}} 기간({{start}}~{{end}}) 안에 든 행만 셌습니다. 기간이 겹치면 기간마다 한 번씩 셉니다.',

@@ -50,7 +50,7 @@ KO = {
     "same_rows.on": "{day} 분석에서",
     "same_rows.undated": "분석한 데이터에서",
     "same_rows.counted": "연결된 {table} {n}행이 각각",
-    "same_rows.uncounted": "읽은 행이 각각",
+    "same_rows.uncounted": "연결된 행이 각각",
     "periods.day": "{n}일",
     "periods.week": "{n}주",
     "periods.month": "{n}달",

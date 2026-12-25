@@ -547,7 +547,8 @@ class SameRows(Persisted):
     # What each of `paths` read, as its joins were then (plan/same_rows.reads): one whose join
     # was changed since under the same id is not the one that was read.
     read: list[str]
-    # The rows of `table` compared, and those of them that reach a row of `other_table`.
+    # The rows of `table` compared, and those of them that reach a row of `other_table`. Both 0
+    # where they are not told: of rows whoever asks may not see (query/firewall.py).
     rows: int
     met: int
     # What the tables on the paths held when they were read (same_rows.held), "" where
@@ -557,6 +558,12 @@ class SameRows(Persisted):
     # The day they were read, which an answer read by one of them says: rows added since were
     # not. Additive: None of one read before the day was kept.
     read_on: date | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @property
+    def all_met(self) -> bool:
+        """Whether every row compared is known to reach one. Not where how many were is not
+        told: that they are not is no sign that each does."""
+        return 0 < self.rows == self.met
 
     def of_paths(self, stands: Callable[[list[str]], bool]) -> SameRows | None:
         """The fact as far as those of its paths that stand; None where they are no longer two."""

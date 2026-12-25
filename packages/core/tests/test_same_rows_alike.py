@@ -351,7 +351,8 @@ def test_one_kept_to_part_of_the_data_is_told_no_number():
     [told] = said(compile_plan(view, by()))
     assert told.params["seen"] == note("same_rows.uncounted")
     assert told.params["when"] == note("same_rows.on", day="2026-09-27")
-    assert "60" not in told.text and "읽은 행이 각각" in told.text
+    # Nor that each row read reached one, which is not known without them.
+    assert "60" not in told.text and "연결된 행이 각각" in told.text
 
 
 def test_a_day_not_known_is_not_said():

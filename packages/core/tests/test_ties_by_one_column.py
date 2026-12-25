@@ -1,8 +1,9 @@
 """Rows of two tables of one subject are tied where both name it by the same columns of it
 (definition tables rows_in.tie, point.pick), whichever those are. One that holds its code and
 one that holds its id name it by values that never meet: compared, nobody had rows elsewhere
-and no date was found, whatever the tables held, so whose rows they are is refused. Synthetic
-tables only."""
+and no date was found, whatever the tables held, so whose rows they are is refused. Unless the
+analysis measured the two to hold the same values: there the code is the id. Synthetic tables
+only."""
 
 from datetime import timedelta
 from itertools import permutations
@@ -47,6 +48,8 @@ ISSUED = ColumnRef(table=INVOICE, column="issued_on")
 CAME = ColumnRef(table=STAY, column="came")
 SAME = [("id", "id"), ("code", "code")]
 APART = [("code", "id"), ("id", "code")]
+# The column of the invoices that names their customer by its id, and by its code.
+HOLDS = {"id": "buyer", "code": "buyer_code"}
 
 
 def shop(invoices, stays):
@@ -218,6 +221,41 @@ def test_rows_that_name_their_customer_by_one_column_are_tied_whichever_it_is(
     assert found == [pytest.approx(row) for row in right]
 
 
+def coded_as_ids(invoices, stays):
+    """The shop, its customers' codes being their ids."""
+    known, rows = shop(invoices, stays)
+    rows[CUSTOMER] = [(who, who, *rest) for who, _, *rest in rows[CUSTOMER]]
+    rows[INVOICE] = [(i, b, p, b, *rest) for i, b, p, _, *rest in rows[INVOICE]]
+    rows[STAY] = [(s, who.replace("k", "c"), *rest) for s, who, *rest in rows[STAY]]
+    return known, rows
+
+
+def measured_alike(known, column_, other="customer", *, turned=False):
+    """What the analysis found: a column of the invoices and one of the stays hold the same."""
+    ends = [(INVOICE, column_), (STAY, other)]
+    (mine, its), (theirs, other_) = reversed(ends) if turned else ends
+    pair = {"table": mine, "column": its, "other_table": theirs, "other_column": other_}
+    alike = SharedAxis(id="alike", shared=20, overlap=1.0, **pair)
+    return known.model_copy(update={"shared_domains": [alike]})
+
+
+@pytest.mark.parametrize("asked", {**ROWS, **DATES})
+@pytest.mark.parametrize(("invoices", "stays"), APART)
+def test_a_code_measured_to_hold_the_id_ties_the_rows_as_the_id_does(invoices, stays, asked):
+    spec, right = {**ROWS, **DATES}[asked]
+    known, rows = coded_as_ids(invoices, stays)
+    for turned in (False, True):
+        found = answered(measured_alike(known, HOLDS[invoices], turned=turned), rows, spec)
+        if asked == "a breakdown":
+            found = sorted(amount for *_, amount in found)
+        assert found == [pytest.approx(row) for row in right]
+    # Not measured, that they meet is not known; nor by what was measured of other columns.
+    refused = "point.tie" if asked in DATES else "rows_in.tie"
+    assert answered(known, rows, spec) == refused
+    assert answered(measured_alike(known, "payer"), rows, spec) == refused
+    assert answered(measured_alike(known, HOLDS[invoices], "id"), rows, spec) == refused
+
+
 @pytest.mark.parametrize(("invoices", "stays"), [*SAME, *APART])
 def test_the_customers_are_tied_to_each_by_the_column_it_names_them_by(invoices, stays):
     """Only two tables are compared by it: the customers hold both."""
@@ -340,8 +378,6 @@ def test_a_subject_of_two_columns_named_by_one_of_them_is_not_tied():
 
 # ---- the steps of a funnel ----------------------------------------------------------------
 
-HOLDS = {"id": "buyer", "code": "buyer_code"}
-
 
 def step(label, table_=STAY, subject="customer", time="came"):
     return Step(label=label, table=table_, subject=subject, time=time)
@@ -454,15 +490,6 @@ def test_steps_not_known_to_name_a_customer_by_two_columns_are_counted_as_they_a
 
 def test_steps_measured_to_hold_the_same_values_are_followed():
     """The customers' codes are their ids: the analysis found the two columns' values alike."""
-    known, rows = shop("code", "id")
-    rows[CUSTOMER] = [(who, who, *rest) for who, _, *rest in rows[CUSTOMER]]
-    rows[INVOICE] = [(i, b, p, b, *rest) for i, b, p, _, *rest in rows[INVOICE]]
-    pair = {
-        "table": INVOICE,
-        "column": "buyer_code",
-        "other_table": STAY,
-        "other_column": "customer",
-    }
-    alike = SharedAxis(id="alike", shared=20, overlap=1.0, **pair)
-    known = known.model_copy(update={"shared_domains": [alike]})
+    known, rows = coded_as_ids("code", "id")
+    known = measured_alike(known, "buyer_code")
     assert reached(known, rows, funnel(STAYED, invoiced("code"))) == [20, 20]

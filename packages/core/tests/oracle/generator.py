@@ -31,9 +31,11 @@ from core.knowledge.model import (
     PartitionLag,
     RowIdentity,
     SameRows,
+    SharedAxis,
     TableKnowledge,
     ValueDynamics,
 )
+from core.query.firewall import DataScope, visible
 from core.query.plan.same_rows import reads
 from core.query.spec import (
     CONDITION_DEPTH,
@@ -1068,7 +1070,9 @@ def rostered_role_example(c: Chooser) -> Example:
     return ex
 
 
-TIED_ROWS_KINDS = ("one", "named", "other_column", "unread", "unmet", "third", "two_named")
+TIED_ROWS_KINDS = (
+    "one", "named", "other_column", "unread", "unmet", "untold", "third", "two_named",
+)  # fmt: skip
 VISITS = "o.visits"
 PLACE, SPOT, STOP = "visits.place", "visits.spot", "routes.stop"
 
@@ -1081,8 +1085,9 @@ def tied_rows_example(c: Chooser, kind: str | None = None) -> Example:
     `kind`: every one of them read to reach one row ("one"); the question names one, by which
     rows that came since are of another location than by the other ("named"); the second is by
     the location's name, not its key ("other_column"). Refused: nothing read ("unread"), read
-    with a row that found no location ("unmet"), a third not read to be one with them
-    ("third"), two named ("two_named")."""
+    with a row that found no location ("unmet"), asked by who may see a part of the data and is
+    not told whether each did ("untold"), a third not read to be one with them ("third"), two
+    named ("two_named")."""
     kind = kind or c.pick(TIED_ROWS_KINDS)
     if kind not in TIED_ROWS_KINDS:
         raise ValueError(kind)
@@ -1142,7 +1147,7 @@ def tied_rows_example(c: Chooser, kind: str | None = None) -> Example:
     role, another = c.subset([ORIGIN, DESTINATION], 2, 2)
     feats = {f"rows_in.tied.{kind}", *({"rows_in.tied.both_sides"} if twice else ())}
     # A reference names one of the two, or none where they are of one row.
-    either = [[], [role]] if kind in ("one", "other_column", "unmet") else [[role]]
+    either = [[], [role]] if kind in ("one", "other_column", "unmet", "untold") else [[role]]
 
     def of_place(table: str, column: str, target: str, label: str) -> Dimension:
         way = c.pick({ROUTES: either, VISITS: [[], [PLACE]], LOCATIONS: [[]]}[table])
@@ -1252,6 +1257,9 @@ def tied_rows_example(c: Chooser, kind: str | None = None) -> Example:
             "same_rows": facts,
         }
     )
+    if kind == "untold":
+        theirs = frozenset(t.id for t in ex.world.snapshot.tables)
+        ex.world.snapshot = visible(ex.world.snapshot, DataScope(tables=theirs))
     ex.spec = QuerySpec(answerable=True, **spec)
     ex.features = feats
     return ex
@@ -1261,13 +1269,16 @@ APART_KINDS = ("rows_in.range", "rows_in.having", "during", "between", "window",
 NUMBER = "player_no"
 
 
-def apart_example(c: Chooser, kind: str | None = None, apart: bool | None = None) -> Example:
+def apart_example(
+    c: Chooser, kind: str | None = None, apart: bool | None = None, alike: bool = False
+) -> Example:
     """Rows elsewhere, periods, dates picked among another table's rows or a funnel's steps
     (definition tables rows_in.tie, point.pick, funnel.subject), drawn as their own kind is, the
     players known by a number too:
     their column each table names them by is drawn, and one's number is never another's id.
     `apart`: of the tables a figure counts and reads elsewhere, one names them by each;
-    else both by the number, which ties them as their key would."""
+    else both by the number, which ties them as their key would. `alike`: the number is the id,
+    and the analysis measured the tables' columns to hold the same values, which ties them too."""
     kind = kind or c.pick(APART_KINDS)
     apart = c.chance(0.5) if apart is None else apart
     if kind == "rows_in.range":
@@ -1291,11 +1302,12 @@ def apart_example(c: Chooser, kind: str | None = None, apart: bool | None = None
     numbered = players.model_copy(
         update={"columns": [*players.columns, _col(NUMBER, "string", "identifier")]}
     )
-    w.rows[PLAYERS] = [(*r, f"no {r[0]}") for r in w.rows[PLAYERS]]
+    number = "{}" if alike else "no {}"
+    w.rows[PLAYERS] = [(*r, number.format(r[0])) for r in w.rows[PLAYERS]]
     for t in changed:
         at = [column.name for column in w.snapshot.table(t).columns].index("player_id")
         w.rows[t] = [
-            tuple(f"no {v}" if i == at and v is not None else v for i, v in enumerate(r))
+            tuple(number.format(v) if i == at and v is not None else v for i, v in enumerate(r))
             for r in w.rows[t]
         ]
     joins = [
@@ -1306,8 +1318,25 @@ def apart_example(c: Chooser, kind: str | None = None, apart: bool | None = None
     ]
     tables = [numbered if t.id == PLAYERS else t for t in w.snapshot.tables]
     w.snapshot = w.snapshot.model_copy(update={"tables": tables, "joins": joins})
+    if alike:
+        pairs = [(a, b) for i, a in enumerate(naming) for b in naming[i + 1 :]]
+        same = [_same_values(*(p if c.chance(0.5) else p[::-1])) for p in pairs]
+        w.snapshot = w.snapshot.model_copy(update={"shared_domains": same})
     ex.features = {*ex.features, f"tie.{'apart' if apart else 'number'}.{kind}"}
     return ex
+
+
+def _same_values(table: str, other: str) -> SharedAxis:
+    """Two tables' columns of the player, measured to hold the same values."""
+    return SharedAxis(
+        id=f"{table} {other}",
+        table=table,
+        column="player_id",
+        other_table=other,
+        other_column="player_id",
+        shared=9,
+        overlap=1.0,
+    )
 
 
 def _two_table_funnel(c: Chooser) -> Example:
