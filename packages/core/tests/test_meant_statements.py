@@ -66,6 +66,13 @@ def test_the_nearest_come_first_across_the_documents_and_the_far_ones_are_left(m
     assert meant(["parcel delay hours"], [first, second]) == [[("b", 0)]]
 
 
+def test_a_thing_just_as_near_as_it_has_to_be_is_found(monkeypatch):
+    # Written alike, each is as near as the other.
+    book = sheet("d", said("Parcel weight", "Grams."), said("Parcel delay", "Hours."))
+    monkeypatch.setattr(module, "NEAR", 1.0)
+    assert meant(["parcels"], [book]) == [[("d", 0), ("d", 1)]]
+
+
 def test_each_text_asked_finds_its_own():
     book = sheet("d", said("Parcel weight", "Kilograms."), said("Fine total", "Money charged."))
     assert meant(["and the fines?", "parcel weight by branch"], [book]) == [[("d", 1)], [("d", 0)]]
