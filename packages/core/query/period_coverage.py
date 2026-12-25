@@ -460,27 +460,31 @@ def _days_kept(was: _Dates, now: _Dates, dated: AbstractSet[_Place]) -> bool:
 
 
 def _of_its_year(was: _Dates, now: _Dates, dated: AbstractSet[_Place]) -> bool:
-    """Whether the next reading keeps the whole year of each time the first does, by that column or
-    one that is no date: its month may be said beside it by a number."""
+    """Whether the next reading keeps the whole year of each time the first does and no other year,
+    by that column or one that is no date: its month may be said beside it by a number."""
     today = asked_day() or date.max
 
-    def year_of(first: date, last: date, whole: frozenset[_Time]) -> bool:
-        return any(
+    def in_year(time: _Time, year: _Time) -> bool:
+        (first, _, last, _), (start, _, end, _) = time, year
+        return (
             start <= first
             and last <= end
             and start.year == min(end, today).year
             and _whole(start, None if end == date.max else end, 12)
-            for start, _, end, _ in whole
+        )
+
+    def years_of(times: frozenset[_Time], years: frozenset[_Time]) -> bool:
+        return all(any(in_year(time, year) for year in years) for time in times) and all(
+            any(in_year(time, year) for time in times) for year in years
         )
 
     return bool(was.times) and all(
         any(
-            year_of(first, last, whole)
-            for at, whole in now.times.items()
+            years_of(times, years)
+            for at, years in now.times.items()
             if at == place or not {at, place} <= dated
         )
         for place, times in was.times.items()
-        for first, _, last, _ in times
     )
 
 
