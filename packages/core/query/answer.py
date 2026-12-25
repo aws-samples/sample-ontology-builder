@@ -29,7 +29,14 @@ from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
-from core.query import asked_outputs, joined_text, period_coverage, spec_edit, told_parts
+from core.query import (
+    asked_outputs,
+    given_numbers,
+    joined_text,
+    period_coverage,
+    spec_edit,
+    told_parts,
+)
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
@@ -1230,6 +1237,14 @@ def _spec_path(
     def record_spec(spec: QuerySpec) -> None:
         result.spec = spec
 
+    def spend(more: dict[str, int]) -> None:
+        result.tokens = _added(result.tokens, more)
+
+    def no_ones(spec: QuerySpec) -> list[told_parts.Unheld]:
+        """The column's values `spec` reads as numbers no one gave (told_parts)."""
+        reader = given_numbers.reader(client, model_id, state.snapshot, spend)
+        return told_parts.spec_unsourced(state.snapshot, spec, reader)
+
     def refused_via() -> tuple[Answer, Fallthrough | None]:
         assert state.via_refused is not None
         refused, failure = state.via_refused
@@ -1573,7 +1588,7 @@ def _spec_path(
             ]
             # A column's values read as numbers no one gave (value_mappings): read once
             # more, told to ask with proposals or to leave that figure out.
-            unsourced = told_parts.spec_unsourced(state.snapshot, spec) if checked else []
+            unsourced = no_ones(spec) if checked else []
             # A figure left out that this conversation never asked for what it needs
             # (proposals.left_unasked): read once more, told to ask it back.
             unasked = _left_unasked(state.snapshot, spec) if checked else []
@@ -1716,7 +1731,7 @@ def _spec_path(
                     unsaid_spent = 1
                     state = replace(state, readings=state.readings + 1)
                 continue
-        if not authored.replayed and (still := told_parts.spec_unsourced(state.snapshot, spec)):
+        if not authored.replayed and (still := no_ones(spec)):
             # Read again and still reading values as numbers no one gave: never computed so.
             # A later path, writing its own query, is held to the same (told_parts).
             said = asked_sentence("mapping_unsaid", options="", word=still[0].term)

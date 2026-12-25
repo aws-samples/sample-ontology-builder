@@ -64,6 +64,7 @@ from core.knowledge.sql import (
     with_row_rules,
 )
 from core.prompts import text, without
+from core.query import given_numbers
 from core.query.asked_outputs import (
     OUTPUTS_FIELD,
     UNSHOWN_SAID,
@@ -1215,6 +1216,13 @@ def _answer_once(
     # What a value its conditions keep rows by may be said by (untold_values), and the
     # question's restricting words held to them (restricting_words): read once.
     was_given = _given(snapshot, question, told, periods, history)
+
+    def spend(more: dict[str, int]) -> None:
+        nonlocal tokens
+        tokens = _added(tokens, more)
+
+    # What tells a number no text writes in figures from one a text says in words.
+    reads_numbers = given_numbers.reader(client, model_id, snapshot, spend)
     for attempt in range(WRITINGS_LEAN + 1):
         if attempt >= writings + told_sent:
             break
@@ -1337,9 +1345,8 @@ def _answer_once(
         if may_send and not told_sent:
             # What it left out of a definition in hand, and each column's values it reads
             # as numbers no one gave (told_parts: with no definition in hand too).
-            missing = [
-                u for u in unheld(told, written.told_parts, sql, snapshot) if u.kind != "declined"
-            ]
+            held = unheld(told, written.told_parts, sql, snapshot, numbers_reader=reads_numbers)
+            missing = [u for u in held if u.kind != "declined"]
             # A document's formula the question names, read as a like-named column instead.
             missing += sql_misread(snapshot, question, sql, told, written.outputs)
             names = _output_names(sql)

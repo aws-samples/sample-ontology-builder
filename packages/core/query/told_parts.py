@@ -67,6 +67,7 @@ from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowled
 from core.knowledge.written_formula import _TIMES, checked, formula_said, numbers_of
 from core.query import value_mappings
 from core.query.counted_days import counted_by, day_written, days_kept_by
+from core.query.given_numbers import Reader
 from core.query.notes import Note, note
 from core.query.spec import QuerySpec
 
@@ -302,6 +303,11 @@ _answered: ContextVar[tuple[_Answered, ...]] = ContextVar("told_answered", defau
 # The person's own words this question is asked with: it, and the questions before it in
 # its conversation. What a number a query reads a value as may be said by (_unsourced).
 _asked: ContextVar[tuple[str, ...]] = ContextVar("told_asked", default=())
+# The numbers a query of this question reads values as that a model read the texts given for
+# (given_numbers), and whether one gives it: each read once, on whichever path.
+_numbers_read: ContextVar[dict[value_mappings.NumberRead, bool] | None] = ContextVar(
+    "told_numbers", default=None
+)
 
 
 def _offered(given: Mapping[str, Any]) -> tuple[str, ...]:
@@ -338,9 +344,11 @@ def told_with(
         )
     )
     said = _asked.set(tuple(a for a in asked if a.strip()))
+    numbers_read = _numbers_read.set({})
     try:
         yield
     finally:
+        _numbers_read.reset(numbers_read)
         _asked.reset(said)
         _answered.reset(token)
 
@@ -1119,6 +1127,7 @@ def unheld(
     snapshot: KnowledgeSnapshot | None = None,
     shown: Sequence[str] = (),
     days: Collection[date] = (),
+    numbers_reader: Reader | None = None,
 ) -> list[Unheld]:
     """What each definition in hand says that `sql` does not hold (module docstring), the
     writer's `parts` read against it: a part whose quote is no definition's words is none
@@ -1127,12 +1136,13 @@ def unheld(
     names and descriptions hold their own numbers (_named_numbers). `shown`: the columns
     the answer shows by names its SQL does not write (a QuerySpec's labels, its SQL's
     outputs d0, m0), outputs of its own. `days`: the days the conditions of the spec it was
-    compiled from compare with, which may hold a length a definition says (_counted_in)."""
+    compiled from compare with, which may hold a length a definition says (_counted_in).
+    `numbers_reader`: what reads the texts given for a number no one is found to give."""
     if not sql.strip():
         return []
     return [
         *_unheld(definitions, parts, sql, snapshot, shown, days),
-        *unsourced(definitions, sql, snapshot),
+        *unsourced(definitions, sql, snapshot, numbers_reader),
     ]
 
 
@@ -1297,41 +1307,71 @@ def _unsourced_held(found: Sequence[value_mappings.Unsourced]) -> list[Unheld]:
 def _given(definitions: Sequence[Told], snapshot: KnowledgeSnapshot | None) -> list[str]:
     """What a value mapping's numbers may be said by: the person's own words (this question,
     those before it, their answers and the proposals they agreed to), the definitions in
-    hand, the terms' meanings, the documents' definitions, the metrics' descriptions."""
+    hand, the documents' statements its writer was given, the documents' definitions, the
+    terms' meanings, the metrics' descriptions."""
     texts = [*_asked.get(), *(d.words for d in definitions), *(d.assumption for d in definitions)]
     if snapshot is not None:
-        texts += [t.meaning for t in snapshot.terms]
+        texts += [str(rule.get("says", "")) for rule in snapshot._document_rules]
         texts += [str(getattr(d, "meaning", "")) for d in snapshot._document_definitions]
+        texts += [t.meaning for t in snapshot.terms]
         texts += [m.description for m in snapshot.metrics]
     return [t for t in texts if t]
 
 
-def unsourced(
-    definitions: Sequence[Told], sql: str, snapshot: KnowledgeSnapshot | None = None
+def _no_ones(
+    mappings: Sequence[value_mappings.Mapping],
+    definitions: Sequence[Told],
+    snapshot: KnowledgeSnapshot | None,
+    reader: Reader | None,
 ) -> list[Unheld]:
-    """Each value mapping `sql` holds whose numbers nothing given says (value_mappings)."""
-    mappings = value_mappings.sql_mappings(sql)
+    """Each of `mappings` whose numbers nothing given says: in figures (value_mappings), nor
+    in words, as `reader` reads the texts for those not read yet of this question (one a
+    text pairs with another number is that text's to say, not read)."""
     if not mappings:
         return []
-    return _unsourced_held(
-        value_mappings.unsourced(mappings, _given(definitions, snapshot), snapshot)
-    )
+    given = _given(definitions, snapshot)
+    remembered = _numbers_read.get()
+    known = remembered if remembered is not None else {}
+
+    def lacking() -> list[value_mappings.Unsourced]:
+        said = {reading for reading, is_given in known.items() if is_given}
+        return value_mappings.unsourced(mappings, given, snapshot, said)
+
+    found = lacking()
+    unread = [
+        u
+        for u in found
+        if not u.moved and any(r not in known for n in u.missing for r in u.mapping.readings(n))
+    ]
+    if reader is not None and unread:
+        known |= reader(unread, given)
+        found = lacking()
+    return _unsourced_held(found)
 
 
-def spec_unsourced(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
+def unsourced(
+    definitions: Sequence[Told],
+    sql: str,
+    snapshot: KnowledgeSnapshot | None = None,
+    reader: Reader | None = None,
+) -> list[Unheld]:
+    """Each value mapping `sql` holds whose numbers nothing given says (_no_ones)."""
+    return _no_ones(value_mappings.sql_mappings(sql), definitions, snapshot, reader)
+
+
+def spec_unsourced(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, reader: Reader | None = None
+) -> list[Unheld]:
     """Each value mapping an answerable spec reads whose numbers nothing given says."""
     mappings = value_mappings.spec_mappings(spec) if spec.answerable else []
-    if not mappings:
-        return []
-    return _unsourced_held(
-        value_mappings.unsourced(mappings, _given(in_hand(snapshot), snapshot), snapshot)
-    )
+    return _no_ones(mappings, in_hand(snapshot), snapshot, reader) if mappings else []
 
 
-def sql_unheld(snapshot: KnowledgeSnapshot, sql: str) -> list[Unheld]:
+def sql_unheld(snapshot: KnowledgeSnapshot, sql: str, reader: Reader | None = None) -> list[Unheld]:
     """What the definitions in hand say that a SQL no writer listed parts for (Ontop's,
     the QuerySpec's) does not hold (unheld)."""
-    return [u for u in unheld(in_hand(snapshot), (), sql, snapshot) if u.kind != "declined"]
+    held = unheld(in_hand(snapshot), (), sql, snapshot, numbers_reader=reader)
+    return [u for u in held if u.kind != "declined"]
 
 
 # What the spec writer is told of the values a person quoted that its spec does not write

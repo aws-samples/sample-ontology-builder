@@ -20,6 +20,7 @@ from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import ExpandError, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
+from core.query import given_numbers
 from core.query.asked_outputs import (
     UNWRITTEN_FORM,
     labelled,
@@ -188,14 +189,26 @@ def sparql_path(
         or when the second is no answer; what is still missing is said in its notes
         (answer.py, told_parts.said)."""
 
+        reading: dict[str, int] = {}
+
+        def spend(more: dict[str, int]) -> None:
+            reading.update({k: reading.get(k, 0) + n for k, n in more.items()})
+
+        reads_numbers = given_numbers.reader(client, model_id, snapshot, spend)
+
+        def with_reading(tokens: dict[str, int]) -> dict[str, int]:
+            return {k: tokens.get(k, 0) + reading.get(k, 0) for k in {*tokens, *reading}}
+
         def lacking(sql: str) -> list[Unheld]:
             # A document's formula the question names read as a like-named column too.
             return [
-                *sql_unheld(snapshot, sql),
+                *sql_unheld(snapshot, sql, reads_numbers),
                 *sql_misread(snapshot, question, sql, in_hand(snapshot)),
             ]
 
         missing = lacking(first.sql)
+        first = first.model_copy(update={"tokens": with_reading(first.tokens)})
+        reading.clear()
         if not missing:
             return first
         if answered_after():
@@ -224,11 +237,14 @@ def sparql_path(
             and len(lacking(again.sql)) < len(missing)
         )
         kept = again if better else first
-        spent = {
-            k: first.tokens.get(k, 0) + again.tokens.get(k, 0)
-            for k in {*first.tokens, *again.tokens}
-        }
-        if invented := [u for u in lacking(kept.sql) if u.kind == "mapping"]:
+        invented = [u for u in lacking(kept.sql) if u.kind == "mapping"]
+        spent = with_reading(
+            {
+                k: first.tokens.get(k, 0) + again.tokens.get(k, 0)
+                for k in {*first.tokens, *again.tokens}
+            }
+        )
+        if invented:
             # Told, and still reading a column's values as numbers no one gave: never
             # answered so; the model's SQL, held to the same, tries (value_mappings).
             return PathAnswer(

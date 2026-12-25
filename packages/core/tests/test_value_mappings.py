@@ -13,10 +13,11 @@ from pathlib import Path as FilePath
 import pytest
 
 from core.analysis.athena import QueryResult
-from core.knowledge.model import Assumption, TermKnowledge, TermRef
+from core.knowledge.model import Assumption, TermKnowledge, TermRef, ValueLabel
 from core.query.answer import answer
 from core.query.asked_outputs import AskedOutput
 from core.query.direct import answer_directly
+from core.query.given_numbers import TOOL, given_in
 from core.query.path import Path
 from core.query.proposals import asked_before, left_unasked, options_of, proposed_before
 from core.query.spec import QuerySpec
@@ -166,13 +167,29 @@ def test_a_spec_s_mapped_values_are_its_mappings():
 # The direct path: SQL the model writes.
 
 
-def _writer(*written: dict):
-    class Writer(FakeModel):
-        def converse(self, **request):
-            self.spec = written[min(len(self.calls), len(written) - 1)]
-            return super().converse(**request)
+def _writer(*written: dict, given=(), fails: bool = False):
+    """A fake writer, and beside it the reading of numbers the texts say in words
+    (given_numbers): its requests kept apart (`readings`), answered with `given`, or failing."""
 
-    return Writer({})
+    class Writer(FakeModel):
+        def __init__(self) -> None:
+            super().__init__({})
+            self.readings: list[dict] = []
+
+        def converse(self, **request):
+            if request["toolConfig"]["toolChoice"].get("tool", {}).get("name") != TOOL:
+                self.spec = written[min(len(self.calls), len(written) - 1)]
+                return super().converse(**request)
+            self.readings.append(request)
+            if fails:
+                raise RuntimeError("model down")
+            use = {"name": TOOL, "input": {"given": list(given)}}
+            return {
+                "output": {"message": {"content": [{"toolUse": use}]}},
+                "usage": {"inputTokens": 500, "outputTokens": 7},
+            }
+
+    return Writer()
 
 
 def _sql(sql: str, **extra) -> dict:
@@ -882,3 +899,245 @@ def test_direct_a_case_with_its_pairs_moved_is_sent_back_once_and_never_run():
     found = _directly(asked, writer, executed=executed)
     assert len(writer.calls) == 2 and "받은 대응: 'D' → 4" in told(writer.calls[1])
     assert found.status != "answered" and not [s for s in executed if "CASE" in s]
+
+
+# What is no number given to a value, and what a text says of one in other figures.
+
+
+def test_a_list_or_a_case_that_only_orders_the_rows_is_no_mapping():
+    listed = "(VALUES ('A', 4), ('B', 3)) AS v(g, place)"
+    joined = f"FROM shop.reviews r JOIN {listed} ON r.grade = v.g"
+    for ordering in (
+        f"SELECT v.g, COUNT(*) {joined} GROUP BY v.g, v.place ORDER BY v.place",
+        f"SELECT v.g, COUNT(*) {joined} GROUP BY v.g ORDER BY MIN(v.place)",
+        "WITH v(g, place) AS (VALUES ('A', 4), ('B', 3)) SELECT g FROM v ORDER BY place DESC",
+        # Passed on under another name by a select that is no result, then ordered by.
+        f"WITH w AS (SELECT v.g, MAX(v.place) AS nth {joined} GROUP BY v.g) "
+        "SELECT g FROM w ORDER BY nth",
+        "WITH w AS (SELECT grade, CASE grade WHEN 'A' THEN 4 ELSE 3 END AS place "
+        "FROM shop.reviews) SELECT grade FROM w GROUP BY grade, place ORDER BY place",
+    ):
+        assert sql_mappings(ordering) == [], ordering
+    for figure in (
+        f"SELECT v.g, v.place {joined} ORDER BY v.place",  # shown
+        f"SELECT v.g, AVG(v.place) {joined} GROUP BY v.g",  # computed with
+        f"SELECT v.g, MAX(v.place) AS top {joined} GROUP BY v.g",  # shown as the greatest
+        f"SELECT v.g {joined} WHERE v.place > 3 ORDER BY v.place",  # compared
+        f"SELECT * {joined} ORDER BY v.place",
+        f"WITH w AS (SELECT v.g, v.place AS nth {joined}) SELECT g, SUM(nth) FROM w GROUP BY g",
+        f"SELECT v.g {joined} UNION ALL SELECT CAST(v.place AS VARCHAR) {joined}",
+        "SELECT grade, CASE grade WHEN 'A' THEN 4 ELSE 3 END AS place FROM t ORDER BY place",
+        "SELECT AVG(CASE grade WHEN 'A' THEN 4 ELSE 3 END) FROM t",
+        "SELECT v.g FROM (VALUES ('A', 4), ('B', 3)) AS v ORDER BY 1",  # its number unnamed
+    ):
+        assert len(sql_mappings(figure)) == 1, figure
+
+
+def test_a_percentage_says_its_hundredth_and_a_value_s_own_number_is_its_own():
+    shares = Mapping("grade", "", (("A", 0.3), ("B", 0.125)), None)
+    for given in ("A counts 30% and B 12.5%.", "A 30 %, B 12.5 %", "A 30\uff05、B 12.5\uff05"):
+        assert unsourced([shares], [given]) == [], given
+    # The other way round is moved, and a number with no sign is itself alone.
+    [moved] = unsourced([shares], ["A counts 12.5% and B 30%."])
+    assert {v for v, _, _ in moved.moved} == {"A", "B"}
+    assert unsourced([shares], ["A counts 30 and B 12.5."])[0].missing == (0.3, 0.125)
+    whole = Mapping("grade", "", (("A", 30.0), ("B", 12.5)), None)
+    assert unsourced([whole], ["A counts 30% and B 12.5%."]) == []
+    # '125' read as 125 is what it writes; read as 8000, or every other row as a number, not.
+    own = Mapping("rate_hz", "", (("125", 125.0), ("1000", 1000.0)), None)
+    assert unsourced([own], [ASKED]) == []
+    [other] = unsourced([Mapping("rate_hz", "", (("125", 125.0), ("1000", 8000.0)), None)], [])
+    assert other.missing == (8000.0,)
+    [rest] = unsourced([Mapping("rate_hz", "", (("125", 125.0),), 60.0)], [])
+    assert rest.missing == (60.0,)
+
+
+def test_a_number_written_with_a_minus_sign_is_the_negative_one():
+    signed = Mapping("side", "", (("Buy", 1.0), ("Sell", -1.0), ("Hold", 0.0)), None)
+    for given in (
+        "1 if Buy, -1 if Sell, 0 if Hold",
+        "Buy = 1, Sell = \u22121, Hold = 0",
+        "Buy (1), Sell (-1), Hold (0)",
+    ):
+        assert unsourced([signed], [given]) == [], given
+    [moved] = unsourced([signed], ["Buy = -1, Sell = 1, Hold = 0"])
+    assert {v for v, _, _ in moved.moved} == {"Buy", "Sell"}
+    # A dash of a range, or one apart from the number, is no sign.
+    of_range = Mapping("side", "", (("Buy", 5.0),), None)
+    assert unsourced([of_range], ["Buy scores 1-5"]) == []
+    assert unsourced([of_range], ["Buy - 5 points"]) == []
+
+
+def test_a_spec_s_case_of_a_columns_values_is_a_mapping_as_its_mapped_values_are():
+    def spec(case: dict, **of_expression) -> list[Mapping]:
+        written = _mapped_spec(GRADED)
+        written["measures"][1]["expression"] = {"case": case, **of_expression}
+        return spec_mappings(QuerySpec.model_validate(written))
+
+    def when(op, value, column="grade"):
+        return {"table": "shop.reviews", "column": column, "op": op, "value": value}
+
+    def branch(condition, number):
+        return {"when": condition, "then": {"number": number}}
+
+    first, others = branch(when("=", "A"), 4), branch(when("in", ["B", "C"]), 2)
+    [m] = spec({"branches": [first, others], "otherwise": {"number": 1}})
+    assert (m.table, m.column, m.otherwise) == ("shop.reviews", "grade", 1)
+    assert dict(m.pairs) == {"A": 4, "B": 2, "C": 2}
+    # Conditions on other columns, or by a range, choose a number by no column's values.
+    store = branch(when("=", "s1", "store_cd"), 2)
+    assert spec({"branches": [first, store], "otherwise": None}) == []
+    assert spec({"branches": [branch(when("!=", "A"), 4)], "otherwise": None}) == []
+    # One within another's branch is read there.
+    inner = {"case": {"branches": [first], "otherwise": None}}
+    within = {"when": when("=", "s1", "store_cd"), "then": inner}
+    assert len(spec({"branches": [within], "otherwise": None})) == 1
+    # A definition held by its id computes with its own numbers.
+    assert spec({"branches": [first, others], "otherwise": None}, held="doc:x@1") == []
+
+
+def test_the_one_of_a_factor_leaves_a_figure_as_it_is_and_is_no_number_given():
+    halved = "CASE grade WHEN 'A' THEN 0.5 ELSE 1 END"
+    for factor in (
+        f"SELECT SUM(paid * {halved}) FROM t",
+        f"SELECT SUM(CAST({halved} AS DOUBLE) * (paid + tip)) FROM t",
+        f"SELECT SUM(paid / {halved}) FROM t",
+    ):
+        [m] = sql_mappings(factor)
+        assert m.factor and unsourced([m], [ASKED])[0].missing == (0.5,), factor
+    for score in (
+        f"SELECT AVG({halved}) FROM t",
+        f"SELECT SUM({halved} * 1.0) FROM t",
+        f"SELECT SUM({halved} / paid) FROM t",
+        f"SELECT SUM(paid + {halved}) FROM t",
+    ):
+        [m] = sql_mappings(score)
+        assert not m.factor and unsourced([m], [ASKED])[0].missing == (0.5, 1), score
+
+    def of(op: str, *sides: dict) -> Mapping:
+        written = _mapped_spec(GRADED)
+        left, right = sides
+        written["measures"][1]["expression"] = {"op": op, "left": left, "right": right}
+        [m] = spec_mappings(QuerySpec.model_validate(written))
+        return m
+
+    grade = {"table": "shop.reviews", "column": "grade"}
+    mapped = {"mapped": grade | {"numbers": [{"value": "A", "number": 0.5}], "otherwise": 1}}
+    column, number = {"column": grade | {"column": "paid"}}, {"number": 2}
+    assert of("*", column, mapped).factor and of("*", mapped, column).factor
+    assert of("/", column, mapped).factor and not of("/", mapped, column).factor
+    assert not of("*", number, mapped).factor and not of("+", column, mapped).factor
+
+
+# What a text says in words, as a model reads it (given_numbers).
+
+IN_WORDS = "A review graded A counts double, one graded B as it is."
+DOUBLED = {"A": 2, "B": 1}
+
+
+def _ruled(*says: str):
+    known = KNOWN.model_copy(deep=True)
+    known._document_rules = [{"kind": "rule", "about": "Reviews", "says": s} for s in says]
+    return known
+
+
+def _says(*words: str, text: str = "T1", numbers=(2, 1)) -> list[dict]:
+    return [
+        {"id": f"N{i}", "text": text, "words": w, "number": n}
+        for i, (w, n) in enumerate(zip(words, numbers, strict=False))
+    ]
+
+
+def _weighted(numbers: dict[str, float]) -> str:
+    branches = " ".join(f"WHEN '{v}' THEN {n}" for v, n in numbers.items())
+    return SCORED.replace(
+        "WHEN 'A' THEN 4 WHEN 'B' THEN 3 WHEN 'C' THEN 2 WHEN 'D' THEN 1", branches
+    )
+
+
+def test_a_number_a_document_says_in_words_is_read_once_and_used_as_given():
+    known = _ruled(IN_WORDS)
+    given = _says("counts double", "one graded B as it is")
+    spec, sql = _mapped_spec(DOUBLED), _sql(_weighted(DOUBLED))
+    model = _writer(spec, given=given)
+    found = answer(ASKED, known, client=model, model_id="m", run_sql=_run(), today=T)
+    assert found.status == "answered" and len(model.calls) == len(model.readings) == 1
+    assert not [c for c in _codes(found) if "mapping" in c]
+    # Its tokens are the answer's.
+    assert found.tokens["input"] == 510 and found.tokens["output"] == 12
+    writer = _writer(sql, given=given)
+    found = _directly(ASKED, writer, known=known)
+    assert found.status == "answered" and len(writer.calls) == len(writer.readings) == 1
+    assert not [c for c in _codes(found) if "mapping" in c]
+
+
+def test_what_is_read_is_each_value_what_it_means_and_the_texts_the_question_was_given():
+    known = _ruled(IN_WORDS)
+    label = ValueLabel(display="Top", meaning="the best of a store")
+    known.tables[0].columns[2] = (
+        known.tables[0]
+        .columns[2]
+        .model_copy(update={"label": "review grade", "value_labels": {"A": label}})
+    )
+    spec = _mapped_spec(DOUBLED)
+    spec["measures"][1]["expression"]["mapped"]["otherwise"] = 1
+    model = _writer(spec)
+    answer(ASKED, known, client=model, model_id="m", run_sql=_run(), today=T)
+    [reading, *again] = model.readings
+    assert again == []  # read once of a question, though its next writing reads it so again
+    body = json.loads(reading["messages"][0]["content"][0]["text"])
+    column = "grade, review grade"
+    assert body["readings"] == [
+        {
+            "id": "N0", "column": column, "value": "A", "means": "Top. the best of a store",
+            "as": 2.0,
+        },
+        {"id": "N1", "column": column, "value": "B", "as": 1.0},
+        {
+            "id": "N2", "column": column, "value": None, "listed": {"A": 2.0, "B": 1.0},
+            "as": 1.0,
+        },
+    ]  # fmt: skip
+    texts = [words for _, words in body["texts"]]
+    assert texts[:2] == [ASKED, IN_WORDS] and "A: Top. the best of a store" in texts
+
+
+def test_words_a_text_does_not_hold_or_no_words_give_nothing():
+    texts = [ASKED, IN_WORDS]
+
+    def read(*given: dict, name: str = TOOL):
+        use = {"toolUse": {"name": name, "input": {"given": list(given)}}}
+        return given_in({"output": {"message": {"content": [use]}}}, [2.0, 1.0], texts)
+
+    held = _says("Counts  DOUBLE,", "as it is")
+    assert read(*held) == {0, 1}
+    # The number read out of the words is the query's, or gives it nothing.
+    assert read(*_says("counts double", "as it is", numbers=(2.01, 1.5))) == {0}
+    assert read(*_says("counts double", numbers=(None,))) == set()
+    assert read(*_says("counts double", numbers=(True,))) == set()
+    assert read(*_says("counts twice")) == read(*_says("")) == set()  # none of its words
+    assert read(*_says("counts double", text="T0")) == set()  # another text's
+    none_asked = {"id": "N9", "text": "T1", "words": "double", "number": 2}
+    assert read(none_asked, "x") == set()
+    assert read(*held, name="record_query") == set()
+    assert given_in({}, [2.0, 1.0], texts) == set()
+
+
+def test_a_reading_that_gives_nothing_or_fails_leaves_the_number_no_one_s():
+    for model in (_writer(_mapped_spec(GRADED)), _writer(_mapped_spec(GRADED), fails=True)):
+        executed: list[str] = []
+        found = answer(
+            ASKED, _ruled(IN_WORDS), client=model, model_id="m", run_sql=_run(executed), today=T
+        )
+        assert len(model.calls) == 2 and len(model.readings) == 1 and executed == []
+        assert found.status == "not_answerable"
+        assert found.fallthrough[0].kind == "told.mapping_unsourced"
+
+
+def test_a_number_a_text_pairs_the_value_with_otherwise_is_not_read():
+    model = _writer(_mapped_spec(GRADED), given=_says("A as 1", numbers=(4,)))
+    answer(
+        f"{ASKED}, counting A as 1, B as 2, C as 3 and D as 4", KNOWN, client=model,
+        model_id="m", run_sql=_run(), today=T,
+    )  # fmt: skip
+    assert len(model.calls) == 2 and model.readings == []

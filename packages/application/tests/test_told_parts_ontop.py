@@ -12,6 +12,7 @@ import pytest
 
 from application.questions.paths import sparql_path
 from core.analysis.athena import QueryResult
+from core.query.given_numbers import TOOL
 from core.query.sparql import ANSWERED_AFTER
 from core.query.told_parts import TOLD_UNHELD, told_with
 from core.stopping import heeding
@@ -165,3 +166,51 @@ def test_without_a_definition_in_hand_nothing_is_sent_back(database):
     model = Model()
     result = ontop(model, [LOOSE], database)("orders", known())
     assert result.status == "answered" and len(model.told) == 1
+
+
+IN_WORDS = "A large order counts double."
+WEIGHTED = "SELECT SUM(amount * CASE id WHEN 'large' THEN 2 ELSE 1 END) AS total FROM dw.orders"
+
+
+class Reads(Model):
+    """Beside the SPARQL, answers what is asked of the numbers the texts say in words."""
+
+    def __init__(self, *given: dict):
+        super().__init__()
+        self.given, self.asked = list(given), 0
+
+    def converse(self, **request):
+        if request["toolConfig"]["toolChoice"].get("tool", {}).get("name") != TOOL:
+            return super().converse(**request)
+        self.asked += 1
+        use = {"name": TOOL, "input": {"given": self.given}}
+        return {
+            "output": {"message": {"content": [{"toolUse": use}]}},
+            "usage": {"inputTokens": 40, "outputTokens": 2},
+        }
+
+
+def ruled():
+    seen = known()
+    seen._document_rules = [{"kind": "rule", "about": "Orders", "says": IN_WORDS}]
+    return seen
+
+
+def test_a_number_a_document_says_in_words_is_read_and_no_sparql_is_sent_back(database):
+    model = Reads({"id": "N0", "text": "T1", "words": "counts double", "number": 2})
+    with told_with([], ["weighted total"]):
+        result = ontop(model, [WEIGHTED], database)("weighted total", ruled())
+    assert (result.status, result.rows) == ("answered", [["1900"]]), result.message
+    assert (len(model.told), model.asked) == (1, 1)
+    # The reading's tokens are the answer's.
+    alone = ontop(Model(), [LOOSE], database)("orders", known()).tokens
+    assert sum(result.tokens.values()) == sum(alone.values()) + 42
+
+
+def test_a_number_no_text_says_sends_the_sparql_back_and_is_never_answered(database):
+    model = Reads({"id": "N0", "text": "", "words": "", "number": None})
+    with told_with([], ["weighted total"]):
+        result = ontop(model, [WEIGHTED, WEIGHTED], database)("weighted total", ruled())
+    assert result.status != "answered" and result.rows == []
+    # Asked about it once, whatever is written after.
+    assert (len(model.told), model.asked) == (2, 1)
