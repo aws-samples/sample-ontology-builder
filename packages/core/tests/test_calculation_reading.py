@@ -275,6 +275,49 @@ def test_the_formula_code_reads_and_what_the_model_wrote_compute_one_number():
     assert faults(twice, figure(op("*", num(2), col("heat"))), wear) == ["name_unread"]
 
 
+@pytest.mark.parametrize(
+    ("load", "leak", "tells", "tells_none"),
+    [
+        (
+            "Heat Load Score (HLS)",
+            "Hidden Leak Score (HLS)",
+            "What the heat load of a check adds.",
+            "What the score of a check adds.",
+        ),
+        (
+            "열 부하 점수(HLS)",
+            "숨은 누설 점수(HLS)",
+            "점검의 열 부하를 더한 값이다.",
+            "점검의 점수를 더한 값이다.",
+        ),
+        (
+            "熱負荷スコア(HLS)",
+            "漏れスコア(HLS)",
+            "点検の熱負荷スコアを加えた値である。",
+            "点検のスコアを加えた値である。",
+        ),
+    ],
+)
+def test_of_two_definitions_with_one_short_form_the_words_tell_which_is_read(
+    load: str, leak: str, tells: str, tells_none: str
+):
+    both = (definition(load, formula="HLS = 2 * heat"), definition(leak, formula="HLS = 3 * noise"))
+    by_heat = figure(op("+", num(1), op("*", num(2), col("heat"))))
+    by_noise = figure(op("+", num(1), op("*", num(3), col("noise"))))
+    told = definition("Upkeep", tells, formula="Upkeep = 1 + HLS")
+    assert held(told, by_heat, *both).whole
+    # The other one is not what its words say, nor is this one weighed as the other is.
+    assert faults(told, by_noise, *both) == ["name_unread"]
+    weighed = figure(op("+", num(1), op("*", num(3), col("heat"))))
+    assert faults(told, weighed, *both) == ["formula"]
+    # Its words tell none of the two, or name both: which is meant is not chosen.
+    untold = definition("Upkeep", tells_none, formula="Upkeep = 1 + HLS")
+    assert faults(untold, by_heat, *both) == ["name_unread"]
+    assert faults(untold, by_noise, *both) == ["name_unread"]
+    each = definition("Upkeep", tells, f"{load} / {leak}", formula="Upkeep = 1 + HLS")
+    assert faults(each, by_heat, *both) == ["name_unread"]
+
+
 def test_every_name_of_the_written_formula_is_read_a_key_aside():
     per = definition("Heat share", formula="Heat share = heat / rated")
     assert faults(per, figure(col("heat"))) == ["name_unread"]

@@ -1322,6 +1322,7 @@ def _formula(
     formulas = formulas_written(d.parts)
     if reading.figure is None or not formulas:
         return None
+    named = _told_apart(d, named)
     columns: dict[str, dict[str, Expression]] = {}
     for _, m in _walk(reading.figure):
         if isinstance(m, Expression) and (m.column or m.mapped):
@@ -1703,7 +1704,7 @@ def _written(
         text_ = "\n".join(own).replace("\\_", "_")
         met += [
             o
-            for o in named
+            for o in _told_apart(at, named)
             if o not in met
             and any(
                 f.casefold() not in read_
@@ -1712,6 +1713,32 @@ def _written(
             )
         ]
     return sides
+
+
+def _told_apart(
+    at: DocumentDefinition, named: Sequence[DocumentDefinition]
+) -> Sequence[DocumentDefinition]:
+    """`named`, of those that share a short form ("HLS") only the one the words of `at` tell:
+    they write every word of its name that the others' lack ("heat load"), and so of no
+    other. Where they tell none of them, or two, each is still meant: a person says which."""
+    from core.query.definition_choice import word_forms
+
+    sharing: dict[str, list[DocumentDefinition]] = {}
+    for o in named:
+        for f in word_forms(o.word):
+            sharing.setdefault(f.casefold(), []).append(o)
+    said, other = own_words(at).casefold(), set[str]()
+    for those in sharing.values():
+        names = [set(re.findall(r"\w+", o.word.casefold())) for o in those]
+        told = [
+            o.word
+            for i, o in enumerate(those)
+            if (own := names[i].difference(*names[:i], *names[i + 1 :]))
+            and all(w in said for w in own)
+        ]
+        if len(told) == 1:
+            other |= {o.word for o in those} - {*told}
+    return [o for o in named if o.word not in other]
 
 
 def _keys(view: KnowledgeSnapshot) -> set[str]:
