@@ -1712,8 +1712,8 @@ def _spec_path(
                 periods_sent = periods_sent or bool(undated)
                 sides_told += rates
                 sides_asked = authored if rates and len(repairs) == 1 else None
-                if rates and not undated:
-                    dated_by = authored.spec
+                if rates or held.rows_told is not None:
+                    dated_by = period_coverage.with_periods_held(state.snapshot, question, spec)
                 if len(repairs) == 1 and (rates or held.rows_told is not None):
                     which_spent += 1
                     state = replace(state, readings=state.readings + 1)

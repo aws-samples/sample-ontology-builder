@@ -279,6 +279,16 @@ def unheld(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec) -
     )
 
 
+def with_periods_held(
+    snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
+) -> QuerySpec:
+    """A reading with those of the periods it lists that its dates hold: another may be no period,
+    a plan or an issue called by its month."""
+    lost = unheld(snapshot, question, spec).periods
+    stated = [x for x in spec.stated if x.kind != "period" or x.quote not in lost]
+    return spec.model_copy(update={"stated": stated})
+
+
 def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec) -> list[OneSided]:
     """The figures made of a period's rows and of rows no date keeps. "The share of grade G in
     March's sign-ups", the month left out below, and "March's grade G sign-ups in all members" are
@@ -423,11 +433,12 @@ def read_again(
 
 
 def with_its_periods(question: str | None, first: QuerySpec, again: QuerySpec) -> QuerySpec:
-    """A reading after one asked about figures made of two (read_again), with the periods the
-    first listed where it lists none. They are the question's whichever reading lists them, and
-    the first's figures hold each. With none, no date is looked for: a reading that dropped the
-    period is answered, and a rate a document defines of a table with no time of its own is
-    refused as one of no time (a model asked so, 2026-12-25: 3 of 9 right rates were)."""
+    """A reading after one asked about figures made of two (read_again), or about the rows a
+    definition is asked of (restated_rows), with the periods the first listed where it lists
+    none. They are the question's whichever reading lists them, and the first's figures hold
+    each. With none, no date is looked for: a reading that dropped the period is answered, and a
+    rate a document defines of a table with no time of its own is refused as one of no time (a
+    model asked so, 2026-12-25: 3 of 9 right rates were)."""
     if periods_said(question, again):
         return again
     listed = [x for x in first.stated if x.kind == "period"]

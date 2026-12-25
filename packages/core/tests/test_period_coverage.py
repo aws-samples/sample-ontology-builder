@@ -1214,7 +1214,8 @@ def test_numbers_no_one_gave_are_told_of_once_and_a_period_no_date_holds_beside_
 def test_a_period_that_names_none_is_looked_for_no_more_once_it_is_listed_no_more():
     """A plan or a coupon called by a month: told that no date holds it, or read again for a number
     it left out, the writer lists it no more. Only of a rate asked about, whose figure of the
-    period holds it, is the period the question's whatever the next reading lists."""
+    period holds it, or of rows (test_restated_rows), is the period the question's whatever the
+    next reading lists."""
     fifty = {"kind": "number", "quote": "50 이상", "value": 50, "op": ">="}
     coupon = {"kind": "period", "quote": "3월"}
     in_march = _on("ordered_on", "between", ["2026-03-01", "2026-03-31"], ORDERS)

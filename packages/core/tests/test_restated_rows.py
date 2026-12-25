@@ -2084,6 +2084,30 @@ def test_rows_first_said_on_a_later_reading_are_told_then_and_once():
         assert float(found.rows[0][0]) == pytest.approx(per_done, abs=1e-3)
 
 
+def test_rows_asked_after_are_of_the_question_s_period_where_the_next_reading_lists_none():
+    """Asked which rows are meant, the writer leaves the condition out, and the month and its
+    listing with it: 132 hours over the 7 done of every day would be answered for the 32 over
+    the 6 of July. The month is the question's yet, looked for in each reading after."""
+    view, question = world(PER_DONE), "2026년 7월에 완료된 수리의 완료 건당 시간은?"
+    june = ("r9", "m1", "N", "oil", "done", 100.0, date(2026, 6, 30))
+    data = {**ROWS, "plant.repairs": [*ROWS["plant.repairs"], june]}
+    first = spec(ref(PER_DONE, "시간", filters=[DONE]), **OF_JULY, filters=JULY)
+    of_july, unlisted = (spec(ref(PER_DONE, "시간"), **x, filters=JULY) for x in (OF_JULY, {}))
+    dropped = spec(ref(PER_DONE, "시간"))
+    for after, readings in (([of_july], 2), ([unlisted], 2), ([dropped, of_july], 3)):
+        found, made = answered(view, question, first, *after, data=data)
+        assert (found.rows, made) == ([["5.333333", "32.0", "6"]], readings)
+    found, made = answered(view, question, first, dropped, data=data)
+    assert (found.status, found.rows, made) == ("not_answerable", [], 3)
+    # Told beside it that no date holds the month, the writer lists it no more: it was none.
+    issue = {"stated": [{"kind": "period", "quote": "7월"}]}
+    named = spec(ref(PER_DONE, "시간", filters=[DONE]), **issue)
+    found, made = answered(
+        view, "7월호에 실린 완료 수리의 완료 건당 시간은?", named, dropped, data=data
+    )
+    assert (found.rows, made) == ([["18.857143", "132.0", "7"]], 2)
+
+
 def test_told_of_its_rows_a_reading_is_still_sent_back_for_a_mistake():
     """Which of the two is meant is no mistake: the one reading a mistake has is not spent."""
     view, question = world(PER_DONE), "완료된 수리의 완료 건당 시간은?"
