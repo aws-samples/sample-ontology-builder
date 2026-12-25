@@ -12,7 +12,6 @@ import pytest
 from core.analysis.athena import QueryResult
 from core.query.direct import answer_directly
 from core.query.explore import admitted
-from core.query.ontop_head import projected
 from core.query.truth_tests import truth_tests
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -110,14 +109,3 @@ def test_the_sql_path_runs_the_test_as_written():
 def test_a_look_at_the_data_runs_the_test_as_written():
     sql, _, _ = admitted(SNAPSHOT, "한국이 아닌 매출 건수", WRITTEN)
     assert KEPT in sql
-
-
-def test_what_ontop_says_of_a_condition_is_said_where_it_is_unknown_too():
-    """A value bound where a condition does not hold: with v1 empty it does not."""
-    head = (
-        "ans1(n)\nCONSTRUCT [n] [n/RDF(v0,IF_ELSE_NULL(NOT(IS_TRUE("
-        'NUM_NON_STRICT_EQ(v1,"1"^^BIGINT))),xsd:integer))]\n   NATIVE [v0, v1]'
-    )
-    native = "SELECT * FROM (VALUES (7, 1), (8, 2), (9, NULL)) AS t (v0, v1)"
-    query = projected(head, native).sql(dialect="trino")
-    assert _on_duck(to_duckdb(query)) == [(8,), (9,), (None,)]

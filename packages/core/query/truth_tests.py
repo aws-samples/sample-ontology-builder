@@ -6,9 +6,15 @@ them out in silence. `x IS DISTINCT FROM TRUE` is the same test, and Trino's."""
 import sqlglot
 from sqlglot import exp
 
-# What reads as one value beside IS DISTINCT FROM as it is; a comparison or an AND needs its
-# own parentheses.
+# What does not read as one value beside another test: a comparison or an AND needs its own
+# parentheses.
 _NOT_ONE_VALUE = (exp.Predicate, exp.Connector, exp.Not)
+
+
+def one_value(value: exp.Expr) -> exp.Expr:
+    """What is tested or compared, in parentheses where it is a test itself: Trino reads no
+    `a = b IS NULL`."""
+    return exp.paren(value, copy=False) if isinstance(value, _NOT_ONE_VALUE) else value
 
 
 def truth_tests(sql: str) -> str:
@@ -21,9 +27,7 @@ def truth_tests(sql: str) -> str:
     tests = [n for n in tree.find_all(exp.Is) if isinstance(n.expression, exp.Boolean)]
     # The inner ones first: a test of a test is written over what it tests, already written.
     for test in reversed(tests):
-        value = test.this.copy()
-        if isinstance(value, _NOT_ONE_VALUE):
-            value = exp.paren(value)
+        value = one_value(test.this.copy())
         turned = isinstance(test.parent, exp.Not)
         kind = exp.NullSafeNEQ if turned else exp.NullSafeEQ
         (test.parent if turned else test).replace(

@@ -40,6 +40,7 @@ import sqlglot
 from sqlglot import exp
 
 from core.query.column_schema import ColumnRole, ColumnSchema, unknown_schema
+from core.query.truth_tests import one_value
 
 # The code a path refusal is counted by: the head makes a variable this module does not
 # show (a constant, several columns, a form not read).
@@ -313,10 +314,11 @@ def _condition(term: Term, read: Head) -> exp.Expression:
             return exp.true() if found.group(1).lower() == "true" else exp.false()
         return _value(term, read)
     if name == "IS_NOT_NULL" and len(a) == 1:
-        return exp.Not(this=exp.Is(this=_value(a[0], read), expression=exp.Null()))
+        return exp.Not(this=exp.Is(this=one_value(_value(a[0], read)), expression=exp.Null()))
     if name == "IS_TRUE" and len(a) == 1:
-        # Trino's IS TRUE: written so, a NOT of it keeps the rows the condition is unknown of.
-        return exp.NullSafeEQ(this=exp.paren(_condition(a[0], read)), expression=exp.true())
+        # A true/false column read as a condition: Ontop writes the column as it is, unknown
+        # where it has no value (not SQL's IS TRUE, which is false there).
+        return _condition(a[0], read)
     if name == "NOT" and len(a) == 1:
         return exp.Not(this=exp.Paren(this=_condition(a[0], read)))
     if re.fullmatch(r"AND\d+", name) and a:
@@ -324,7 +326,7 @@ def _condition(term: Term, read: Head) -> exp.Expression:
     if re.fullmatch(r"OR\d+", name) and a:
         return exp.Paren(this=exp.or_(*(_condition(x, read) for x in a)))
     if name in ("STRICT_EQ2", "NUM_NON_STRICT_EQ") and len(a) == 2:
-        return exp.EQ(this=_value(a[0], read), expression=_value(a[1], read))
+        return exp.EQ(this=one_value(_value(a[0], read)), expression=one_value(_value(a[1], read)))
     if re.fullmatch(r"BOOL_CASE\d+_UNORDERED", name) and len(a) % 2 == 1:
         return _case(a, read, _condition)
     raise Unread(f"a function not read here: {name}")

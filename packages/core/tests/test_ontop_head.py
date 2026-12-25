@@ -174,6 +174,43 @@ def test_a_value_whose_datatype_is_null_is_unbound():
     assert [None if v is None else float(v) for (v,) in _rows(head, sql)] == [0.5, None, None]
 
 
+@pytest.mark.parametrize(
+    ("bound", "shown"),
+    [
+        ("IS_TRUE(v1)", [1.0, None, None]),
+        ("NOT(IS_TRUE(v1))", [None, 2.0, None]),
+        ("IS_NOT_NULL(IS_TRUE(v1))", [1.0, 2.0, None]),
+        ("AND2(IS_NOT_NULL(v0),NOT(IS_TRUE(v1)))", [None, 2.0, None]),
+        ("OR2(IS_TRUE(v1),NOT(IS_TRUE(v1)))", [1.0, 2.0, None]),
+    ],
+)
+def test_a_true_or_false_column_is_unknown_where_it_has_no_value(bound, shown):
+    """IS_TRUE(v) is Ontop's name for a true/false column read as a condition: the column, of
+    no value where it has none, never SQL's IS TRUE. A value is unbound where nothing says
+    whether it is so."""
+    head = (
+        f"ans1(n)\nCONSTRUCT [n] [n/RDF(v0,IF_ELSE_NULL({bound},xsd:double))]\n   NATIVE [v0, v1]"
+    )
+    sql = "SELECT * FROM (VALUES (1.0, TRUE), (2.0, FALSE), (3.0, NULL)) AS t (v0, v1)"
+    assert [None if n is None else float(n) for (n,) in _rows(head, sql)] == shown
+
+
+@pytest.mark.parametrize(
+    ("bound", "shown"),
+    [
+        ('IS_NOT_NULL(NUM_NON_STRICT_EQ(v1,"2"^^BIGINT))', [1.0, 2.0, None]),
+        ('STRICT_EQ2(NUM_NON_STRICT_EQ(v1,"2"^^BIGINT),"true"^^BOOLEAN)', [None, 2.0, None]),
+        ("IS_NOT_NULL(NOT(IS_NOT_NULL(v1)))", [1.0, 2.0, 3.0]),
+    ],
+)
+def test_a_test_of_a_test_is_written_in_parentheses_of_its_own(bound, shown):
+    head = (
+        f"ans1(n)\nCONSTRUCT [n] [n/RDF(v0,IF_ELSE_NULL({bound},xsd:double))]\n   NATIVE [v0, v1]"
+    )
+    sql = "SELECT * FROM (VALUES (1.0, 1), (2.0, 2), (3.0, NULL)) AS t (v0, v1)"
+    assert [None if n is None else float(n) for (n,) in _rows(head, sql)] == shown
+
+
 def test_a_cast_to_text_is_left_out_and_another_is_kept():
     """BIGINTToVARCHAR is how Ontop writes a literal: the value keeps its type. A double
     to BIGINT inside a condition is a cast of the value."""
