@@ -13,7 +13,11 @@ from test_query_semantics import column, join, snapshot, table
 
 from core.analysis.interpret import Filter
 from core.knowledge.model import MetricKnowledge, TermKnowledge
-from core.knowledge.name_collisions import name_collisions, with_name_collisions
+from core.knowledge.name_collisions import (
+    figure_names,
+    name_collisions,
+    with_name_collisions,
+)
 from core.knowledge.publication import requires_review
 from core.query.metric_choice import metric_asked, metric_choice, namesake_choice
 from core.query.spec import (
@@ -380,6 +384,80 @@ def test_the_unit_a_label_ends_with_is_no_name_of_its_figure():
     assert metric_asked(stored, question) is None
     assert metric_choice(stored, spec, question) == (spec, None)
     assert namesake_choice(stored, spec, question) == (spec, None, None)
+
+
+@pytest.mark.parametrize(
+    "written, unit",
+    [
+        ("s", "seconds"),
+        ("min", "minutes"),
+        ("ly", "light-years"),
+        ("deg", "degrees"),
+        ("C", "Celsius"),
+        ("m3", "cubic meters"),
+        ("kph", "kilometers per hour"),
+        ("tons", "tons per day"),
+        # And the column's unit the shorter of the two.
+        ("seconds", "s"),
+        ("kg", "Kg"),
+    ],
+)
+def test_the_unit_a_label_writes_shorter_or_longer_than_its_column_is_no_name(written, unit):
+    from core.knowledge.model import NameCollision
+
+    ledger, both = _amounts(unit)
+    labels = (f"Longest wait ({written})", f"Average wait ({written})")
+    named = [m.model_copy(update={"label": label}) for m, label in zip(both, labels, strict=True)]
+    data = snapshot([ledger], metrics=named)
+    assert name_collisions(data) == []
+    # Knowledge published before it was told so is read by the same rule.
+    word = written.casefold()
+    found = [NameCollision(word=word, metrics=sorted(m.id for m in named))]
+    stored = data.model_copy(update={"name_collisions": found})
+    question = f"What is the wait in {written} by state?"
+    spec = QuerySpec(answerable=True, measures=[Measure(metric=named[0].id, label="Wait")])
+    assert metric_asked(stored, question) is None
+    assert metric_choice(stored, spec, question) == (spec, None)
+
+
+@pytest.mark.parametrize(
+    "label, unit",
+    [
+        # An abbreviation of the figure, whose letters its unit happens to hold in order.
+        ("Cost per order (CPO)", "cents per box or bag"),
+        ("Posted cost per order (CPO)", "cents per box or bag"),
+        # Letters the unit does not hold so, or holds from no start of a word.
+        ("Posted value (PV)", "points"),
+        ("Posted wait (nds)", "seconds"),
+        ("Posted wait (sm)", "seconds"),
+        # No unit known.
+        ("Posted wait (s)", ""),
+    ],
+)
+def test_a_word_in_parentheses_that_is_no_unit_of_the_column_is_a_name(label, unit):
+    ledger, both = _amounts(unit)
+    labels = (label, f"Whole {label}")
+    named = [m.model_copy(update={"label": x}) for m, x in zip(both, labels, strict=True)]
+    word = label.rpartition("(")[2][:-1].casefold()
+    assert all(word in figure_names(m, {ledger.id: ledger}) for m in named)
+    assert [c.word for c in name_collisions(snapshot([ledger], metrics=named))] == [word]
+
+
+def test_the_end_of_a_word_after_an_apostrophe_says_no_figure():
+    """BIRD-Interact m1 robot_7: "each robot's cycle time" was asked which figure "s" means."""
+    ledger, both = _amounts("points")
+    named = [
+        m.model_copy(update={"label": label})
+        for m, label in zip(both, ("Posted size (S)", "Whole size (S)"), strict=True)
+    ]
+    data = with_name_collisions(snapshot([ledger], metrics=named))
+    assert [c.word for c in data.name_collisions] == ["s"]
+    for said in ("each ledger's lines", "each ledger\u2019s lines", "in 2026's lines"):
+        assert metric_asked(data, f"How many are {said}?") is None
+    # Said as a word, or quoted by itself: asked still.
+    for said in ("What is S by state?", "What is 'S' by state?", "상태별 'S'는?"):
+        asking = metric_asked(data, said)
+        assert asking is not None and asking.term.casefold() == "s", said
 
 
 def test_an_abbreviation_or_a_synonym_that_is_a_unit_s_word_is_still_a_name():

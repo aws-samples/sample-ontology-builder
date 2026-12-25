@@ -13,10 +13,11 @@ another aggregation or counted column on the same table. Two plain counts of one
 on two tables (no condition either) are not this: they are two definitions of one
 figure, measured and decided as such (definitions.py), and a period one does not cover
 reads the other (query/settle.py). Nor is the unit a label writes after its name
-("Posted amount (cents)", "Total amount (cents)"): every amount kept in cents has it
-(figure_names).
+("Posted amount (cents)", "Total amount (cents)"), in full or shorter ("(s)", of seconds):
+every amount kept in cents has it (figure_names).
 """
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 
@@ -34,11 +35,42 @@ def names_of(m: MetricKnowledge) -> set[str]:
 
 def unit_in_label(m: MetricKnowledge, tables: Mapping[str, TableKnowledge]) -> str:
     """The unit of what a metric computes where its label ends with it in parentheses
-    ("Posted amount (cents)", of a column kept in cents), normalised; "" otherwise."""
+    ("Posted amount (cents)", of a column kept in cents), as the label writes it, which may be
+    shorter than the column does or longer ("Cycle time (s)", of one kept in seconds);
+    normalised; "" otherwise."""
     table = tables.get(m.table)
     column = next((c for c in table.columns if c.name == m.target_column), None) if table else None
     unit = _norm(column.unit or "") if column is not None else ""
-    return unit if unit and _norm(m.label).endswith(f"({unit})") else ""
+    label = _norm(m.label)
+    if not unit or not label.endswith(")"):
+        return ""
+    if label.endswith(f"({unit})"):
+        return unit
+    name, _, written = (part.strip() for part in label[:-1].rpartition("("))
+    shorter = _shortens(written, unit) or _shortens(unit, written)
+    return written if shorter and not _initials(written, name) else ""
+
+
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _shortens(short: str, unit: str) -> bool:
+    """Whether `short` is `unit` written shorter: its letters are the unit's, in order, from
+    where one of its words starts ("s" of seconds, "min" of minutes, "kph" of kilometers per
+    hour, "m3" of cubic meters)."""
+    letters = [c for c in short if c.isalpha()]
+
+    def in_order(at: int) -> bool:
+        rest = iter(unit[at + 1 :])
+        return unit[at] == letters[0] and all(c in rest for c in letters[1:])
+
+    return bool(letters) and any(in_order(w.start()) for w in _WORD.finditer(unit))
+
+
+def _initials(short: str, name: str) -> bool:
+    """Whether `short` is what words of `name` start with, in order: an abbreviation of the
+    figure ("Cost per order (CPO)"), whatever its unit is called. One letter is of no name."""
+    return len(short) > 1 and short in "".join(w[0][0] for w in _WORD.finditer(name))
 
 
 def figure_names(m: MetricKnowledge, tables: Mapping[str, TableKnowledge]) -> set[str]:

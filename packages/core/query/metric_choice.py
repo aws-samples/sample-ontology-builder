@@ -389,8 +389,10 @@ def _condition_said(
 
 
 def _occurrences(word: str, said: str) -> list[int]:
-    """Where the word is said as whole words (normalised text): its starts."""
-    pattern = rf"(?<![0-9a-z가-힣]){re.escape(word)}(?![0-9a-z])"
+    """Where the word is said as whole words (normalised text): its starts. What follows a
+    letter and an apostrophe ends the word before it (BIRD-Interact m1 robot_7: "each robot's
+    cycle time" was asked which figure "s" means)."""
+    pattern = rf"(?<![0-9a-z가-힣])(?<![0-9a-z]['\u2019]){re.escape(word)}(?![0-9a-z])"
     return [m.start() for m in re.finditer(pattern, said)]
 
 
