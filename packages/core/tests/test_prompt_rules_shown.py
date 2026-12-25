@@ -148,8 +148,10 @@ PLAIN = snapshot(
 # what else it could be (`needs_rule`, `could_be`).
 # Repinned 2026-12-25 for all three: what the question says of one figure is no condition of
 # the others (semantics/one-figure).
+# Repinned 2026-12-26 for intent: a number brought to a unit on each row, before the rows are
+# added up, is the expression `rounded`.
 BEFORE = {
-    intent: "0aa3fbf69736f51298baf98ab97faf96908c84ab29c50cefa29254746f2b9297",
+    intent: "136c5ee1595e69d442e277f8203995d2b2bad2622d4eeff8a83e18c787f4f837",
     sparql: "508a0845efdfc624c3c4b585993317dee2d6584a0d7c0f217c6e88e5d763df30",
     direct: "e48d605ec1e710964e65ee762c33fb429eaebf5d3195561494cee3936b727657",
 }

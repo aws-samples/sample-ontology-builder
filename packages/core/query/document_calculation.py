@@ -1551,6 +1551,9 @@ def _sides(figure: Expression) -> list[Expression]:
         ]
     if figure.sqrt is not None:
         return [figure.model_copy(update={"sqrt": s}) for s in _sides(figure.sqrt)]
+    if (r := figure.rounded) is not None:
+        each_way = [r.model_copy(update={"of": s}) for s in _sides(r.of)]
+        return [figure.model_copy(update={"rounded": x}) for x in each_way]
     return [figure]
 
 

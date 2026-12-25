@@ -43,6 +43,11 @@ def number(value: float | int | str) -> exp.Literal:
 
 
 def cast(value: exp.Expr, to: str) -> exp.Cast:
+    """`value` as a `to`: once where it is cast to that type already, and again where it is a
+    DECIMAL of other places, any two of which sqlglot's own cast takes for one type."""
+    kind = exp.DataType.build(to, dialect=DIALECT)
+    if isinstance(value, exp.Cast) and kind.is_type("decimal") and value.to != kind:
+        return exp.Cast(this=value.copy(), to=kind)
     return exp.cast(value.copy(), to, dialect=DIALECT)
 
 

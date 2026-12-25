@@ -39,6 +39,7 @@ from oracle.generator import (
     RATIO_CASES,
     RATIO_UNSUPPORTED,
     ROLE_KINDS,
+    ROUNDED_KINDS,
     ROW_PICK_KINDS,
     SAME_ROWS_KINDS,
     SENSE_KINDS,
@@ -72,6 +73,7 @@ from oracle.generator import (
     role_example,
     rostered_example,
     rostered_role_example,
+    rounded_example,
     row_pick_example,
     same_rows_example,
     sense_example,
@@ -746,6 +748,25 @@ def test_the_time_from_one_moment_of_a_row_to_another_answers_as_the_interpreter
         assert kinds["refused_both"] == n, dict(kinds)
     else:
         assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", ROUNDED_KINDS)
+def test_a_number_of_a_row_brought_to_a_unit_answers_as_the_interpreter_counts(kind):
+    """Definition table expression.rounded (D53): down, up or to the nearest multiple of a unit,
+    of exact numbers and of DOUBLEs, made of others and of one another, chosen by conditions,
+    choosing the rows, over an inner query's groups."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = rounded_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]
 
 

@@ -270,8 +270,9 @@ def _in_percent(snapshot: KnowledgeSnapshot, e: Expression) -> bool | None:
 
 
 def _under(e: Expression) -> list[Expression]:
-    """The numbers one is written of: its operands, what its root is of, its cases'."""
-    under = [e.left, e.right, e.sqrt]
+    """The numbers one is written of: its operands, what is rounded, what its root is of, its
+    cases'."""
+    under = [e.left, e.right, e.sqrt, e.rounded.of if e.rounded is not None else None]
     if e.case is not None:
         under += [*(b.then for b in e.case.branches), e.case.otherwise]
     return [x for x in under if x is not None]
@@ -289,7 +290,7 @@ def _alone(snapshot: KnowledgeSnapshot, e: Expression) -> bool:
         told = [n.number for n in e.mapped.numbers]
         told += [] if e.mapped.otherwise is None else [e.mapped.otherwise]
         return all(0 <= n <= 1 for n in told)
-    if e.case is not None:
+    if e.case is not None or e.rounded is not None:
         return all(_alone(snapshot, x) for x in _under(e))
     if e.op == "/" and e.left is not None and e.right is not None:
         read = all(any(n.column is not None for n in _nodes(x)) for x in (e.left, e.right))

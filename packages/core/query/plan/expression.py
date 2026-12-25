@@ -1,9 +1,9 @@
 """A number computed on each row (definition table measure.expression), bound: its columns
 reached from the counted row (its own, or N:1), each a number; a mapped column's values each
 one the column was measured to hold; a number chosen by conditions on the row
-(expression.case); the time from one of its moments to another (expression.elapsed); and the
-SQL type the computation has, as Trino types it (exact but for a division, whose quotient is
-a DOUBLE).
+(expression.case); the time from one of its moments to another (expression.elapsed); a number
+brought to a multiple of a unit (expression.rounded); and the SQL type the computation has, as
+Trino types it (exact but for a division, whose quotient is a DOUBLE).
 
 A condition on the row (definition table cond.tree) is bound here too, the two reading each
 other: a case chooses by conditions, and a condition compares numbers computed on the row.
@@ -12,8 +12,16 @@ The numbers are exact as the writer wrote them (a model's JSON number read back 
 shortest decimal: 0.2 is 0.2, never the binary double nearest it).
 """
 
+import math
 from collections.abc import Iterator
-from decimal import Decimal
+from decimal import (
+    ROUND_DOWN,
+    ROUND_HALF_UP,
+    ROUND_UP,
+    Decimal,
+    InvalidOperation,
+    localcontext,
+)
 from typing import Literal
 
 from core.knowledge.assemble import MAX_DOMAIN_VALUES
@@ -33,6 +41,7 @@ from core.query.plan.bound import (
     BoundMoment,
     BoundNumber,
     BoundPredicate,
+    BoundRounded,
     BoundSquareRoot,
     BoundTree,
 )
@@ -48,6 +57,7 @@ from core.query.spec import (
     Expression,
     Mapped,
     Moment,
+    RoundWay,
     tree_shape,
 )
 from core.query.stored_values import stored_forms
@@ -56,6 +66,9 @@ from core.query.stored_values import stored_forms
 EXPRESSION_AGGREGATIONS = frozenset({"sum", "avg", "min", "max"})
 # The most digits after the point an exact number of Trino's holds (DECIMAL(38, s)).
 MOST_SCALE = 38
+# What a number rounded on its row is read as first: the digits a DECIMAL holds, this many of
+# them after the point (definition table expression.rounded).
+ROUNDED_DIGITS, ROUNDED_PLACES = 38, 12
 # The held values said in a refusal, at most.
 _HELD_SAID = 20
 
@@ -92,6 +105,9 @@ def bound_expression(
         return BoundSquareRoot(
             bound_expression(snapshot, counted, e.sqrt, measure, f"{field}.sqrt")
         )
+    if e.rounded is not None:
+        value = bound_expression(snapshot, counted, e.rounded.of, measure, f"{field}.rounded.of")
+        return BoundRounded(value, e.rounded.way, exact(e.rounded.unit))
     if e.number is not None:
         return BoundNumber(exact(e.number))
     if e.mapped is not None:
@@ -439,7 +455,7 @@ def columns_of(e: BoundExpression) -> Iterator[BoundColumn]:
     elif isinstance(e, BoundElapsed):
         yield from moment_columns(e.start)
         yield from moment_columns(e.end)
-    elif isinstance(e, BoundSquareRoot):
+    elif isinstance(e, BoundSquareRoot | BoundRounded):
         yield from columns_of(e.value)
     elif isinstance(e, BoundArithmetic):
         yield from columns_of(e.left)
@@ -455,7 +471,7 @@ def columns_of(e: BoundExpression) -> Iterator[BoundColumn]:
 def _inside(e: BoundExpression) -> Iterator[BoundExpression]:
     """The expressions directly inside one: an operation's two; a case's numbers and those
     its conditions compare."""
-    if isinstance(e, BoundSquareRoot):
+    if isinstance(e, BoundSquareRoot | BoundRounded):
         yield e.value
     elif isinstance(e, BoundArithmetic):
         yield from (e.left, e.right)
@@ -493,6 +509,27 @@ def digits_of(value: Decimal) -> int:
     return len(str(abs(int(value)))) + scale_of(value)  # a fraction's whole part is one 0
 
 
+def brought_to(value: Decimal, way: RoundWay, unit: Decimal) -> Decimal:
+    """A number brought to a multiple of `unit` (definition table expression.rounded): toward
+    zero, away from it, or to the nearer, half of one away from zero."""
+    how = {"down": ROUND_DOWN, "up": ROUND_UP, "nearest": ROUND_HALF_UP}[way]
+    with localcontext(prec=ROUNDED_DIGITS * 2):
+        return (value / unit).quantize(Decimal(1), rounding=how) * unit
+
+
+def as_written(value: float) -> Decimal | None:
+    """A DOUBLE as the decimal it is rounded as: its 15 significant digits (56.99999999999999
+    is 57), to ROUNDED_PLACES after the point; None where it holds no number."""
+    if not math.isfinite(value):
+        return None
+    with localcontext(prec=ROUNDED_DIGITS):
+        written = Decimal(format(value, ".14e"))
+        try:
+            return written.quantize(Decimal(1).scaleb(-ROUNDED_PLACES), rounding=ROUND_HALF_UP)
+        except InvalidOperation:  # more digits than a DECIMAL holds
+            return None
+
+
 def column_kind(type_: str) -> tuple[Kind, int]:
     kind = type_.lower().replace(" ", "")
     if kind.startswith("decimal"):
@@ -528,6 +565,9 @@ def kind_of(e: BoundExpression, measure: str) -> tuple[Kind, int]:
     if isinstance(e, BoundSquareRoot):
         kind_of(e.value, measure)
         return "double", 0
+    if isinstance(e, BoundRounded):
+        kind_of(e.value, measure)
+        return "decimal", scale_of(e.unit)
     if isinstance(e, BoundElapsed):
         return "integer" if e.whole else "double", 0
     if isinstance(e, BoundCase):

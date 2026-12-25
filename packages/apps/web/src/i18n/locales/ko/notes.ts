@@ -16,6 +16,11 @@ export default {
     latest_of: '{{moments}} 중 가장 늦은 것',
     earliest_of: '{{moments}} 중 가장 이른 것',
   },
+  round: {
+    down: '버림한',
+    up: '올림한',
+    nearest: '반올림한',
+  },
   all: '전체',
   whose: {
     same: '같은 {{subject}}의 ',
@@ -146,6 +151,7 @@ export default {
       '{{measure}}: {{column}}의 값을 수로 읽었습니다({{numbers}}). 그 밖의 값과 값이 없는 행은 수로 대응되지 않습니다.',
     divided: '{{measure}}: 0으로 나누는 행은 값이 없는 것으로 보았습니다.',
     elapsed: '{{measure}}: {{elapsed}}은(는) {{between}}입니다.',
+    rounded: '{{measure}}: {{rounded}}은(는) {{of}}을(를) 행마다 {{unit}} 단위로 {{way}} 값입니다.',
   },
   condition: {
     no_label: '그 밖에는 이름표 없음',
@@ -499,6 +505,7 @@ export default {
     tree: '{{condition}}인 행만 셌습니다.',
     case: '{{case}}은(는) 행마다 처음 맞는 조건의 값입니다: {{branches}}.',
     elapsed: '{{elapsed}}은(는) {{between}}입니다.',
+    rounded: '{{rounded}}은(는) {{of}}을(를) 행마다 {{unit}} 단위로 {{way}} 값입니다.',
     matched_values: "{{column}}: '{{pattern}}'를 낱말로 담은 값 {{n}}개를 셌습니다: {{values}}.",
     shared_name:
       "{{table}}에는 {{column}}이(가) '{{value}}'인 행이 {{n}}개({{keys}}) 있어 모두 함께 셌습니다.",

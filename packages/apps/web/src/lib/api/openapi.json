@@ -24785,6 +24785,17 @@
        }
       ],
       "description": "행의 한 시점부터 다른 시점까지 걸린 시간 (날 수, 또는 시간·분·초)"
+     },
+     "rounded": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Rounded"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "행마다 계산한 수의 끝수를 더하거나 평균 내기 전에 처리한 수(행마다 원 미만 절사처럼 질문이나 문서가 정한 때만). 답에 보이는 자릿수는 decimals"
      }
     },
     "additionalProperties": false,
@@ -36996,6 +37007,39 @@
     ],
     "title": "RoleBinding",
     "description": "A column holding what a concept is in one service's table, by role, not by\nidentity: an error code of each service's error log, each service's result of\napplying a configuration (knowledge/concept_roles.py). Values of two role bindings may\ndiffer (one service's 502 is not another's 502), so a role binding is no reference:\nno instance IRI, no join. Derived again at every publish."
+   },
+   "Rounded": {
+    "properties": {
+     "of": {
+      "$ref": "#/components/schemas/Expression",
+      "description": "끝수를 처리할 식"
+     },
+     "way": {
+      "type": "string",
+      "enum": [
+       "down",
+       "up",
+       "nearest"
+      ],
+      "title": "Way",
+      "description": "down 버림(절사, 切捨て: 0 쪽으로), up 올림(절상, 切上げ: 0에서 먼 쪽으로), nearest 반올림(四捨五入: 절반은 0에서 먼 쪽으로)"
+     },
+     "unit": {
+      "type": "number",
+      "exclusiveMinimum": 0.0,
+      "title": "Unit",
+      "description": "남기는 단위. 이 수의 배수가 된다: 1 정수, 10 십 단위(10 미만을 처리), 0.01 소수 둘째 자리, 15 15마다",
+      "default": 1
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "of",
+     "way"
+    ],
+    "title": "Rounded",
+    "description": "A number of the row brought to a multiple of a unit before anything is made of it\n(definition table expression.rounded): each line's tax cut to the whole won, each\nparking charged by every quarter hour begun."
    },
    "Route": {
     "properties": {

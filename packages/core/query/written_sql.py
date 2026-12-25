@@ -798,6 +798,8 @@ class Reader:
             for m in (x.elapsed.start, x.elapsed.end):
                 if (told := self._told(m)) is not None:
                     yield told
+        elif x.rounded is not None:
+            yield from self._needs(x.rounded.of)
         elif x.sqrt is not None:
             yield from self._needs(x.sqrt)
             yield compared(x.sqrt, ">=", Expression(number=0))

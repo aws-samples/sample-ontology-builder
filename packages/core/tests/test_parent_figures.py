@@ -210,6 +210,18 @@ def test_a_figure_and_a_breakdown_that_name_two_roles_are_of_two_parents():
     assert _refused(alike, told) is not None
 
 
+def test_a_parent_s_number_brought_to_a_unit_is_still_the_parent_s():
+    region = _by(OBSERVATORIES.id, "region", VIA)
+    glare = _of(OBSERVATORIES.id, "glare", VIA)
+    for of, refused in (
+        (INTERFERENCE, True),
+        ({"op": "*", "left": glare, "right": _of(SIGNALS.id, "power")}, False),
+    ):
+        cut = {"rounded": {"of": of, "way": "down"}}
+        for expression in (cut, {"op": "+", "left": cut, "right": {"number": 1}}):
+            assert (_refused(_spec([region], expression=expression)) is not None) == refused
+
+
 def test_an_average_a_person_said_how_to_weigh_is_kept_as_they_said():
     """Each signal counts its observatory once more, as decided (measure.repeats): it is no
     slip of the reading, which the refusal would have it read again."""

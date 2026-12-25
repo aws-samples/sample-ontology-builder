@@ -109,10 +109,16 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         and isinstance(node.this, exp.Anonymous)
         and node.this.name.upper() == "PRINTF"
     ):
-        # At most 15 - places digits stand before the point (exact_numbers.decimal_round).
+        # Where at most 15 - places digits stand before the point (all exact_numbers.
+        # decimal_round casts); a text of 15 digits with more before it has fewer after it than
+        # the places, and is cast to them as it is.
         places = int(node.to.expressions[1].name)
         finer = exp.DataType.build(f"DECIMAL(38, {38 - (15 - places)})", dialect="duckdb")
-        return exp.Cast(this=exp.Cast(this=node.this, to=finer), to=node.to)
+        if type(node) is exp.Cast:
+            return exp.Cast(this=exp.Cast(this=node.this, to=finer), to=node.to)
+        fine = exp.Cast(this=exp.TryCast(this=node.this.copy(), to=finer), to=node.to)
+        whole = exp.TryCast(this=node.this.copy(), to=node.to)
+        return exp.Coalesce(this=fine, expressions=[whole])
     if isinstance(node, exp.ApproxQuantile):
         value, quantile = node.this.sql("duckdb"), node.args["quantile"].sql("duckdb")
         # The value at 0-based rank floor(p * n), never past the last.

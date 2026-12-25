@@ -511,6 +511,28 @@ def test_the_same_column_names_used_in_a_different_calculation_are_not_the_formu
         assert spec_misread(known, QUESTION, spec.model_copy(update={"measures": [measure]}))
 
 
+def test_a_formula_brought_to_a_unit_over_inner_columns_is_the_formula_brought_so():
+    """The document's grade cut to the whole ten, computed so of the groups' own inputs; one
+    brought up, or left as it is, is another."""
+    known, spec = _over_grade()
+    [term], outer = known.terms, spec.measures[0]
+    assert term.held is not None and outer.expression is not None
+
+    def cut(e: dict, way: str = "down") -> Expression:
+        return Expression.model_validate({"rounded": {"of": e, "way": way, "unit": 10}})
+
+    whole = term.held | {"figure": cut(term.held["figure"]).model_dump(mode="json")}
+    known = known.model_copy(update={"terms": [term.model_copy(update={"held": whole})]})
+
+    def misread(e: Expression) -> bool:
+        measure = outer.model_copy(update={"expression": e})
+        return bool(spec_misread(known, QUESTION, spec.model_copy(update={"measures": [measure]})))
+
+    written = outer.expression.model_dump(mode="json")
+    assert not misread(cut(written))
+    assert misread(cut(written, "up")) and misread(outer.expression)
+
+
 def test_a_group_key_named_beside_a_tagged_formula_is_not_an_arithmetic_input():
     from core.query.document_held import minted
     from core.query.plan.held import placed

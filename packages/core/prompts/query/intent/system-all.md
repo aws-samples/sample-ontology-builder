@@ -203,6 +203,10 @@ never force a question into fields that do not mean it.
   dimension on its key and max. Its columns are the measure table's or a table it meets
   N:1 (`via`); a mapped value is one the catalog lists for its column, as it is written.
   Write the formula whole, every column it names; a number no one gave is asked back.
+- What the question or a document says is done to each row's number before the rows are
+  added up (each line's tax cut to the whole cent, every kilogram begun charged as a whole
+  one) is that number in `rounded`, inside its expression: `way` down, up or nearest, and
+  `unit` what it becomes a multiple of. How a total is shown is `decimals`, never this.
 - Conditions joined by or, or a not, across columns, and a number computed on each row
   compared (`compared`: an `expression` and `op` against a `value` or an `other`
   expression), are a condition tree in `filters`, the question's or a measure's own:

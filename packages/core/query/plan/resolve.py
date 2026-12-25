@@ -154,9 +154,7 @@ def _trees(spec: QuerySpec) -> list[SpecPath]:
 
 
 def _cased(e: Expression) -> bool:
-    if e.case is not None:
-        return True
-    return any(_cased(x) for x in (e.left, e.right, e.sqrt) if x is not None)
+    return e.case is not None or any(_cased(x) for x in e.inside())
 
 
 def _outer_entity_list(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:

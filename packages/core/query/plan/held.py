@@ -1128,6 +1128,8 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
         return ("column", x.column.table, x.column.column, tuple(x.column.via))
     if x.sqrt is not None:
         return ("sqrt", canonical(x.sqrt))
+    if x.rounded is not None:
+        return ("rounded", canonical(x.rounded.of), x.rounded.way, exact(x.rounded.unit))
     if x.number is not None:
         return ("number", exact(x.number))
     if x.elapsed is not None:

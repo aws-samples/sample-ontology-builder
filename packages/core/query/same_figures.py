@@ -29,6 +29,7 @@ from datetime import date
 from typing import Any, Protocol
 
 from core.knowledge.days import day_of
+from core.query.plan.expression import as_written, brought_to, exact
 from core.query.plan.held import _walk, canonical
 from core.query.spec import (
     Between,
@@ -472,6 +473,10 @@ def _number(e: Expression, row: Row) -> float | None:
     if e.sqrt is not None:
         x = _number(e.sqrt, row)
         return math.sqrt(x) if x is not None and x >= 0 else None
+    if (r := e.rounded) is not None:
+        x = _number(r.of, row)
+        read = None if x is None else as_written(x)
+        return None if read is None else float(brought_to(read, r.way, exact(r.unit)))
     if e.case is not None:
         for branch in e.case.branches:
             if _holds(branch.when, row):

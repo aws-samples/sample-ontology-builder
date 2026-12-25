@@ -26,6 +26,7 @@ from core.query.spec import (
     MappedNumber,
     Measure,
     QuerySpec,
+    Rounded,
 )
 
 SHIFT = table(
@@ -223,6 +224,11 @@ def test_a_metric_named_so_reads_by_what_it_divides_too(metric, reading):
     assert read("Mean", inner, mean) == reading
 
 
+def cut(number: Expression) -> Expression:
+    """What is left of it after its second place."""
+    return Expression(rounded=Rounded(of=number, way="down", unit=0.01))
+
+
 def averaged(number: Expression | str, label: str = "Named (%)", **asked) -> Measure:
     return total(number, aggregation="avg").model_copy(update={"label": label, **asked})
 
@@ -259,6 +265,9 @@ def test_the_average_of_ones_and_zeros_is_a_share_whatever_it_is_named(number):
         (op("*", one_when("done"), one_when("late")), "percent"),
         (one_when("done", otherwise=0.5), "percent"),  # half of one, where it is not
         (op("/", of("hours"), of("open_hours")), "percent"),
+        (cut(op("/", of("hours"), of("open_hours"))), "percent"),
+        (cut(of("score")), "number"),
+        (cut(op("*", one_when("done"), num(100))), "number"),
         ("tries", "number"),
         ("uptime_pct", "number"),
         ("score", "number"),

@@ -419,6 +419,7 @@ def spec_mappings(spec: QuerySpec) -> list[Mapping]:
         yield from walk(left, node.op == "*" and right is not None and right.number is None)
         yield from walk(right, node.op in ("*", "/") and left is not None and left.number is None)
         yield from walk(node.sqrt)
+        yield from walk(node.rounded.of if node.rounded is not None else None)
 
     def averaged(m: Measure) -> bool:
         whole = m.expression

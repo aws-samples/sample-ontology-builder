@@ -37,6 +37,7 @@ path falls through (answer: definition.like_named_column) so a later path comput
 
 import re
 from collections.abc import Callable, Sequence, Set
+from typing import Any
 
 import sqlglot
 from sqlglot import exp
@@ -328,13 +329,14 @@ def _computed_over(
     def original(e: Expression) -> Expression:
         if (col := e.column) and col.table == "over" and not col.via and col.column in sources:
             return e.model_copy(update={"column": sources[col.column]})
-        return e.model_copy(
-            update={
-                field: original(child)
-                for field in ("left", "right", "sqrt")
-                if (child := getattr(e, field)) is not None
-            }
-        )
+        made: dict[str, Any] = {
+            field: original(child)
+            for field in ("left", "right", "sqrt")
+            if (child := getattr(e, field)) is not None
+        }
+        if e.rounded is not None:
+            made["rounded"] = e.rounded.model_copy(update={"of": original(e.rounded.of)})
+        return e.model_copy(update=made)
 
     return any(
         m.table == "over"

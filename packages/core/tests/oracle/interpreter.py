@@ -469,6 +469,13 @@ JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in
 # tied are taken as the question orders them after that figure, where it orders by it the same
 # way, and only then as D11 and D41 say.
 
+# D53 (definition table expression.rounded) A number of the row may be brought to a multiple of a
+# unit before anything is made of it: down (what is over it dropped, whichever side of 0), up
+# (what is over it counted as a whole one, away from 0) or to the nearest (half of one away from
+# 0). It is read as the decimal it stands for first: of a DOUBLE its 15 significant digits, and
+# of any 12 places after the point, half away from 0. What comes of it is exact, a DECIMAL of the
+# places its unit has. No number, or one of more digits than a DECIMAL holds, no value.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -1427,9 +1434,14 @@ def _expression_reads(e: contract.Expression) -> Iterator[tuple[str, tuple[str, 
             yield from _expression_reads(b.then)
         if e.case.otherwise is not None:
             yield from _expression_reads(e.case.otherwise)
-    for x in (e.left, e.right, e.sqrt):
+    for x in (e.left, e.right, e.sqrt, _rounded_of(e)):
         if x is not None:
             yield from _expression_reads(x)
+
+
+def _rounded_of(e: contract.Expression) -> contract.Expression | None:
+    """D53: the number one brings to a multiple of its unit."""
+    return e.rounded.of if e.rounded is not None else None
 
 
 def _chosen_among(m: contract.Moment) -> list[contract.Moment]:
@@ -1496,6 +1508,7 @@ def _cases(e: contract.Expression | None) -> Iterator[contract.Case]:
             yield from _cases(b.then)
         yield from _cases(e.case.otherwise)
     yield from _cases(e.sqrt)
+    yield from _cases(_rounded_of(e))
     yield from _cases(e.left)
     yield from _cases(e.right)
 
@@ -2134,6 +2147,9 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
     if e.elapsed is not None:
         _elapsed_checked(data, table, e)
         return "integer" if e.elapsed.whole or e.elapsed.unit == "day" else "double", 0
+    if e.rounded is not None:
+        _expression_type(data, table, e.rounded.of)
+        return "decimal", _places(_written(e.rounded.unit))
     assert e.left is not None and e.right is not None
     left, right = _expression_type(data, table, e.left), _expression_type(data, table, e.right)
     if e.op == "/" or "double" in (left[0], right[0]):
@@ -2286,6 +2302,9 @@ def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any
     if e.sqrt is not None:
         child = _row_value(data, table, row, e.sqrt)
         return math.sqrt(child) if child is not None and child >= 0 else None
+    if e.rounded is not None:
+        child = _row_value(data, table, row, e.rounded.of)
+        return None if child is None else _brought(child, e.rounded)
     assert e.left is not None and e.right is not None
     a, b = _row_value(data, table, row, e.left), _row_value(data, table, row, e.right)
     if a is None or b is None:
@@ -2303,6 +2322,24 @@ def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any
     if e.op == "-":
         return a - b
     return a * b
+
+
+def _brought(value: Any, to: contract.Rounded) -> Decimal | None:
+    """D53: a row's number at a multiple of the unit."""
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        value = Decimal(f"{value:.14e}")
+    read = Fraction(value) * 10**12
+    parts = int(abs(read) + Fraction(1, 2))  # in millionths of a millionth, half away from 0
+    if parts >= 10**38:  # more digits than a DECIMAL holds
+        return None
+    unit = Fraction(_written(to.unit))
+    whole, over = divmod(Fraction(parts, 10**12), unit)
+    if (to.way == "up" and over) or (to.way == "nearest" and 2 * over >= unit):
+        whole += 1
+    made = whole * unit * (-1 if read < 0 else 1)
+    return Decimal(made.numerator) / Decimal(made.denominator)
 
 
 def _defined(
@@ -5207,7 +5244,7 @@ def _columns_named(x: Any) -> list[tuple[str | None, str]]:
         return [*branches, *_columns_named(x.otherwise)]
     assert isinstance(x, contract.Expression)
     inside = (x.column, x.mapped, *_moment_columns(x), x.case, x.left, x.right, x.sqrt)
-    return [n for y in inside for n in _columns_named(y)]
+    return [n for y in (*inside, _rounded_of(x)) for n in _columns_named(y)]
 
 
 def _as_inner_columns(spec: QuerySpec, names: set[str]) -> QuerySpec:
@@ -6412,7 +6449,7 @@ def _expression_columns(e: contract.Expression) -> Iterator[tuple[str, str, list
         if e.case.otherwise is not None:
             yield from _expression_columns(e.case.otherwise)
     else:
-        for side in (e.left, e.right, e.sqrt):
+        for side in (e.left, e.right, e.sqrt, _rounded_of(e)):
             if side is not None:
                 yield from _expression_columns(side)
 

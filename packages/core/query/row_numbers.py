@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from core.query.plan.expression import exact
+from core.query.plan.expression import brought_to, exact
 from core.query.spec import ColumnRef, Condition, ConditionTree, Expression
 
 # The most parts of the rows an expression is read by, one with another: past them it is one
@@ -70,6 +70,16 @@ def numbers(e: Expression, listed: Listed) -> list[Part]:
             before = (*before, (branch.when, False))
         rest = [((), None)] if e.case.otherwise is None else numbers(e.case.otherwise, listed)
         return _few([*found, *(((*before, *met), number) for met, number in rest)], e)
+    if (r := e.rounded) is not None:
+        way, unit = r.way, exact(r.unit)
+
+        def brought(x: Number | None) -> Number | None:
+            """A number known brought to its unit; one the row holds, as what it is made of."""
+            if x is None or not x.of:
+                return None if x is None else Number(brought_to(x.times, way, unit))
+            return Number(ONE, (f"{way}({x.times} {x.of}, {unit})",))
+
+        return [(met, brought(x)) for met, x in numbers(r.of, listed)]
     if e.left is not None and e.right is not None:
         both = itertools.product(numbers(e.left, listed), numbers(e.right, listed))
         return _few([((*a, *b), _made(e.op or "", x, y)) for (a, x), (b, y) in both], e)

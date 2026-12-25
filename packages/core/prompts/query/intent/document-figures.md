@@ -13,6 +13,6 @@
   each step of the calculation. One your spec does not hold, or holds only nearly (the
   same week for "within ten days"), is written in `rules_unheld` in the document's own
   words: another path then answers, never this one with the omission said in `reason`
-  alone. Rounding each row's amount before they are added up is such a step. One of
-  another figure, of the places a figure is shown to or of how it is laid out is not
-  listed.
+  alone. Rounding each row's amount before they are added up is such a step, held by
+  `rounded`. One of another figure, of the places a figure is shown to or of how it is
+  laid out is not listed.

@@ -8883,6 +8883,8 @@ export interface components {
             case?: components["schemas"]["Case"] | null;
             /** @description 행의 한 시점부터 다른 시점까지 걸린 시간 (날 수, 또는 시간·분·초) */
             elapsed?: components["schemas"]["ElapsedTime"] | null;
+            /** @description 행마다 계산한 수의 끝수를 더하거나 평균 내기 전에 처리한 수(행마다 원 미만 절사처럼 질문이나 문서가 정한 때만). 답에 보이는 자릿수는 decimals */
+            rounded?: components["schemas"]["Rounded"] | null;
         };
         /**
          * Fallthrough
@@ -14435,6 +14437,28 @@ export interface components {
             success?: string[];
             /** Failure */
             failure?: string[];
+        };
+        /**
+         * Rounded
+         * @description A number of the row brought to a multiple of a unit before anything is made of it
+         *     (definition table expression.rounded): each line's tax cut to the whole won, each
+         *     parking charged by every quarter hour begun.
+         */
+        Rounded: {
+            /** @description 끝수를 처리할 식 */
+            of: components["schemas"]["Expression"];
+            /**
+             * Way
+             * @description down 버림(절사, 切捨て: 0 쪽으로), up 올림(절상, 切上げ: 0에서 먼 쪽으로), nearest 반올림(四捨五入: 절반은 0에서 먼 쪽으로)
+             * @enum {string}
+             */
+            way: "down" | "up" | "nearest";
+            /**
+             * Unit
+             * @description 남기는 단위. 이 수의 배수가 된다: 1 정수, 10 십 단위(10 미만을 처리), 0.01 소수 둘째 자리, 15 15마다
+             * @default 1
+             */
+            unit: number;
         };
         /**
          * Route

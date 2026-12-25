@@ -9,6 +9,11 @@ export default {
     latest_of: '{{moments}}のうち最も遅いもの',
     earliest_of: '{{moments}}のうち最も早いもの',
   },
+  round: {
+    down: '切り捨てた',
+    up: '切り上げた',
+    nearest: '四捨五入した',
+  },
   all: '全体',
   whose: { same: '同じ{{subject}}の', each: '{{subject}}ごと' },
   point: {
@@ -138,6 +143,7 @@ export default {
       '{{measure}}: {{column}}の値を数として読みました({{numbers}})。それ以外の値と値のない行は数値に対応しません。',
     divided: '{{measure}}: 0で割る行は値がないものとしました。',
     elapsed: '{{measure}}: {{elapsed}}は{{between}}です。',
+    rounded: '{{measure}}: {{rounded}}は{{of}}を行ごとに{{unit}}単位で{{way}}値です。',
   },
   condition: {
     no_label: 'それ以外はラベルなし',
@@ -492,6 +498,7 @@ export default {
     tree: '{{condition}}の行だけを数えました。',
     case: '{{case}}は行ごとに最初に当てはまる条件の値です: {{branches}}。',
     elapsed: '{{elapsed}}は{{between}}です。',
+    rounded: '{{rounded}}は{{of}}を行ごとに{{unit}}単位で{{way}}値です。',
     matched_values: "{{column}}：'{{pattern}}'を語として含む値{{n}}件を数えました：{{values}}。",
     shared_name:
       "{{table}}には{{column}}が'{{value}}'の行が{{n}}件（{{keys}}）あり、すべて合わせて数えました。",

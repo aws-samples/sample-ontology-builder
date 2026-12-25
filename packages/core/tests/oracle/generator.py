@@ -69,6 +69,7 @@ from core.query.spec import (
     Overall,
     Period,
     QuerySpec,
+    Rounded,
     RowsHaving,
     RowsIn,
     Sort,
@@ -3103,6 +3104,130 @@ def expression_example(c: Chooser, kind: str | None = None) -> Example:
         spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3))
     if c.chance(0.3):
         spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+# ======================================================================================
+# A number of a row brought to a multiple of a unit (definition table expression.rounded, D53)
+# ======================================================================================
+
+# The kinds drawn: a number of exact numbers, one of a DOUBLE, one of a quotient, two rounded
+# apart and made one, one rounded of one rounded, a parent's, by conditions, the rows kept by
+# one, and an inner query's figure rounded for each of its groups.
+ROUNDED_KINDS = (
+    "exact",
+    "double",
+    "quotient",
+    "apart",
+    "nested",
+    "parent",
+    "case",
+    "rows",
+    "over",
+)
+_UNITS = (1, 1, 1, 10, 100, 0.1, 0.01, 0.5, 2.5, 5, 15, 0.25)
+# A tenth, a fifth and a hundredth part of these end on a unit, on half of one, and just off it.
+_ROUNDED_AMOUNTS = (0, 570, 1290, -1290, 285, 15, 7.5, -7.5, 14.99, 0.285, -0.045, 1005, 33.3)
+
+
+def _rounded(c: Chooser, e: Expression) -> Expression:
+    way = c.pick(["down", "up", "nearest"])
+    return Expression(rounded=Rounded(of=e, way=way, unit=c.pick(_UNITS)))
+
+
+def rounded_world(c: Chooser) -> World:
+    """`expression_world`, its purchases holding a rate and a DOUBLE amount besides."""
+    w = expression_world(c)
+    pay = w.snapshot.table(PAY)
+    more = [_col("rate", "decimal(4,3)", "measure"), _col("paid", "double", "measure")]
+    w.rows[PAY] = [
+        (
+            *r,
+            c.pick([Decimal("0.1"), Decimal("0.035"), Decimal("0.05"), Decimal("-0.1"), None]),
+            c.pick([*map(float, _ROUNDED_AMOUNTS), 1e27, None]),
+        )
+        for r in w.rows[PAY]
+    ]
+    held = pay.model_copy(update={"columns": [*pay.columns, *more]})
+    tables = [held if t.id == PAY else t for t in w.snapshot.tables]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    w.features.add("rounded")
+    return w
+
+
+def rounded_example(c: Chooser, kind: str | None = None) -> Example:
+    """A number of each purchase brought to a multiple of a unit (D53), aggregated, broken down,
+    compared and ordered as any figure is."""
+    w = rounded_world(c)
+    kind = kind or c.pick(ROUNDED_KINDS)
+    feats = set(w.features) | {f"rounded.{kind}"}
+
+    def own(*columns: str) -> Expression:
+        return Expression(column=ColumnRef(table=PAY, column=c.pick(columns)))
+
+    part = Expression(number=c.pick([0.1, 1.1, 0.05, 0.285, 1.005, 3]))
+    exact_one = _combined(c, own("price", "qty", "rate"), c.pick([part, own("rate", "qty")]), "*+")
+    double_one = _combined(c, own("paid", "amt"), c.pick([part, own("rate")]), "*")
+    if kind == "exact":
+        e = _rounded(c, exact_one)
+    elif kind in ("double", "rows", "over"):
+        e = _rounded(c, double_one)
+    elif kind == "quotient":
+        divisor = c.pick([own("qty", "price"), Expression(number=c.pick([3, 7, 60]))])
+        e = _rounded(c, Expression(op="/", left=own("paid", "price"), right=divisor))
+    elif kind == "apart":
+        e = _combined(c, _rounded(c, double_one), _rounded(c, exact_one), "+-*")
+        e = _combined(c, e, _number(c), "*+") if c.chance(0.3) else e
+    elif kind == "nested":
+        e = _rounded(c, _combined(c, _rounded(c, double_one), part, "*"))
+    elif kind == "parent":
+        score = Expression(column=ColumnRef(table=PLAYERS, column="score"))
+        e = _rounded(c, _combined(c, score, double_one, "*+"))
+    else:  # case: rounded one way where a condition holds, else another, or the choice rounded
+        when = _cond(c, PAY, "platform", "text")
+        chosen = Case(
+            branches=[CaseBranch(when=when, then=_rounded(c, double_one))],
+            otherwise=c.pick([None, exact_one, Expression(number=1)]),
+        )
+        e = Expression(case=chosen)
+        e = _rounded(c, e) if c.chance(0.5) else e
+    aggregation = c.pick(["sum", "sum", "avg", "min", "max"])
+    figure = Measure(table=PAY, aggregation=aggregation, label="금액", expression=e)
+    count = Measure(table=PAY, aggregation="count", label="건수")
+    by = c.pick([(PAY, "platform"), (PLAYERS, "country"), (PAY, "player_id")])
+    spec: dict[str, Any] = {"measures": [figure]}
+    if c.chance(0.6):
+        spec["dimensions"] = [Dimension(table=by[0], column=by[1], label="기준")]
+    if kind == "rows":
+        limit = NumbersCompared(
+            expression=e, op=c.pick([">", ">=", "<", "<=", "="]), value=c.pick([0, 1, 57, 30, 2.5])
+        )
+        spec |= {"measures": [count], "filters": [ConditionTree(compared=limit)]}
+    if kind == "over":
+        total = Measure(table=PAY, aggregation=c.pick(["sum", "avg"]), column="paid", label="합")
+        each = Dimension(table=PAY, column="player_id", label="대상")
+        spec = {
+            "over": InnerQuery(measures=[total], dimensions=[each]),
+            "measures": [
+                Measure(
+                    table="over",
+                    aggregation=c.pick(["sum", "avg", "max"]),
+                    label="금액",
+                    expression=_rounded(
+                        c,
+                        _combined(
+                            c, Expression(column=ColumnRef(table="over", column="m0")), part, "*"
+                        ),
+                    ),
+                )
+            ],
+        }
+    elif c.chance(0.3):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if spec.get("dimensions") and c.chance(0.4):
+        spec["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<=", "!="]), value=57)]
+    if spec.get("dimensions") and c.chance(0.4):
+        spec["sort"] = Sort(measure=0, lowest=c.chance(0.5))
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 

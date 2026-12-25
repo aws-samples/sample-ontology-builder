@@ -9,6 +9,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import date
+from decimal import Decimal
 from typing import Any, Literal, Self, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationInfo, model_validator
@@ -649,6 +650,52 @@ class ElapsedTime(BaseModel):
     )
 
 
+# Which way a number is brought to a multiple of a unit: down drops what is left over
+# (toward zero), up counts it as a whole one (away from zero), nearest whichever is nearer
+# (half of one away from zero).
+RoundWay = Literal["down", "up", "nearest"]
+# The digits a unit is written with, at most: after its point, and before it.
+ROUND_UNIT_PLACES, ROUND_UNIT_DIGITS = 6, 13
+# How many roundings stand one within another, at most: a line's amount, its tax, their sum.
+ROUNDINGS_NESTED = 4
+
+
+class Rounded(BaseModel):
+    """A number of the row brought to a multiple of a unit before anything is made of it
+    (definition table expression.rounded): each line's tax cut to the whole won, each
+    parking charged by every quarter hour begun."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    of: Expression = Field(description="끝수를 처리할 식")
+    way: RoundWay = Field(
+        description="down 버림(절사, 切捨て: 0 쪽으로), up 올림(절상, 切上げ: 0에서 먼 쪽으로), "
+        "nearest 반올림(四捨五入: 절반은 0에서 먼 쪽으로)"
+    )
+    unit: FiniteFloat = Field(
+        default=1,
+        gt=0,
+        description="남기는 단위. 이 수의 배수가 된다: 1 정수, 10 십 단위(10 미만을 처리), "
+        "0.01 소수 둘째 자리, 15 15마다",
+    )
+
+    @model_validator(mode="after")
+    def _of_few_digits(self) -> Self:
+        exponent = Decimal(repr(self.unit)).normalize().as_tuple().exponent
+        assert isinstance(exponent, int)
+        if -exponent > ROUND_UNIT_PLACES or self.unit >= 10**ROUND_UNIT_DIGITS:
+            raise PydanticCustomError(
+                "rounded_unit",
+                f"a unit has at most {ROUND_UNIT_DIGITS} digits before its point and "
+                f"{ROUND_UNIT_PLACES} after it",
+            )
+        if self.of.roundings() >= ROUNDINGS_NESTED:
+            raise PydanticCustomError(
+                "rounded_nested", f"at most {ROUNDINGS_NESTED} roundings one within another"
+            )
+        return self
+
+
 # The most nodes one expression holds: a formula a person or a document writes out, each
 # figure it is built of in its place (of 242 readings of a public benchmark's definitions the
 # largest are of 65, 70 and 74: 2026-12-25).
@@ -689,6 +736,12 @@ class Expression(BaseModel):
         exclude_if=_unset,
         description="행의 한 시점부터 다른 시점까지 걸린 시간 (날 수, 또는 시간·분·초)",
     )
+    rounded: Rounded | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="행마다 계산한 수의 끝수를 더하거나 평균 내기 전에 처리한 수(행마다 원 미만 "
+        "절사처럼 질문이나 문서가 정한 때만). 답에 보이는 자릿수는 decimals",
+    )
     # A figure a person defined in this conversation, by its id (query/held.py): expanded
     # by the code into its definition before anything reads the spec (plan/held.placed),
     # never compiled as written. Its schema is the model's only while one is held
@@ -714,13 +767,15 @@ class Expression(BaseModel):
                 self.case,
                 self.sqrt,
                 self.elapsed,
+                self.rounded,
                 self.definition,
             )
         ]
         if sum(kinds) != 1:
             raise PydanticCustomError(
                 "expression_node",
-                "an expression node is one of column, number, mapped, op, case, sqrt, definition",
+                "an expression node is one of column, number, mapped, op, case, sqrt, elapsed, "
+                "rounded, definition",
             )
         if (self.op is not None) != (self.left is not None and self.right is not None) or (
             self.op is None and (self.left is not None or self.right is not None)
@@ -732,15 +787,26 @@ class Expression(BaseModel):
             )
         return self
 
+    def inside(self) -> list[Expression]:
+        """The numbers it is made of: its operands, what is rounded or its root is of, a case's
+        branches', what is left and the numbers its conditions compare."""
+        found = [e for e in (self.left, self.right, self.sqrt) if e is not None]
+        found += [self.rounded.of] if self.rounded is not None else []
+        if self.case is not None:
+            found += [b.then for b in self.case.branches]
+            found += [self.case.otherwise] if self.case.otherwise is not None else []
+            found += [e for b in self.case.branches for e in expressions_of(b.when)]
+        return found
+
     def size(self) -> int:
         """Its nodes, a case's branches' and the numbers its conditions compare too."""
-        inside = [e for e in (self.left, self.right, self.sqrt) if e is not None]
-        if self.case is not None:
-            inside += [b.then for b in self.case.branches]
-            inside += [self.case.otherwise] if self.case.otherwise is not None else []
-            inside += [e for b in self.case.branches for e in expressions_of(b.when)]
         ends = (self.elapsed.start, self.elapsed.end) if self.elapsed is not None else ()
-        return 1 + sum(e.size() for e in inside) + sum(m.size() for m in ends)
+        return 1 + sum(e.size() for e in self.inside()) + sum(m.size() for m in ends)
+
+    def roundings(self) -> int:
+        """How many roundings stand one within another in it."""
+        most = max((e.roundings() for e in self.inside()), default=0)
+        return most + 1 if self.rounded is not None else most
 
     def columns(self) -> list[tuple[str, str]]:
         """(table, column) of each column it reads, a mapped one's, a moment's and a case's
@@ -751,6 +817,8 @@ class Expression(BaseModel):
             return [(self.mapped.table, self.mapped.column)]
         if self.elapsed is not None:
             return [*self.elapsed.start.columns(), *self.elapsed.end.columns()]
+        if self.rounded is not None:
+            return self.rounded.of.columns()
         if self.case is not None:
             found = []
             for b in self.case.branches:

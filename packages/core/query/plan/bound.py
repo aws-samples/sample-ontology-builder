@@ -16,6 +16,7 @@ from core.query.spec import (
     ElapsedUnit,
     RelativeKind,
     RelativePeriod,
+    RoundWay,
 )
 
 # A spec field's path: measures[1].filters[0], period, top.
@@ -254,6 +255,16 @@ class BoundSquareRoot:
 
 
 @dataclass(frozen=True)
+class BoundRounded:
+    """A number of the row brought to a multiple of `unit` (definition table
+    expression.rounded): toward zero, away from it, or to the nearer (half away from it)."""
+
+    value: BoundExpression
+    way: RoundWay
+    unit: Decimal
+
+
+@dataclass(frozen=True)
 class BoundDay:
     """One day, the same for every row (spec Moment.day): the day the question is asked of
     among them."""
@@ -308,6 +319,7 @@ BoundExpression = (
     | BoundCase
     | BoundSquareRoot
     | BoundElapsed
+    | BoundRounded
 )
 
 

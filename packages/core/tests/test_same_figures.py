@@ -386,3 +386,60 @@ def test_each_class_of_a_time_is_told_by_its_own_limit(unit):
         named = bands(moved).model_dump()
         named["branches"][i]["label"] = f"up to {n}"
         assert not classes_alike(told, Labels.model_validate(named))
+
+
+# ---- numbers brought to a unit ---------------------------------------------------------
+
+
+def fee(**to) -> dict:
+    return {"rounded": {"of": when("fee"), **to}}
+
+
+@pytest.mark.parametrize(
+    ("other", "alike"),
+    [
+        ({"way": "down"}, True),
+        ({"way": "down", "unit": 1}, True),
+        ({"way": "up"}, False),
+        ({"way": "nearest"}, False),
+        ({"way": "down", "unit": 10}, False),
+        ({"way": "down", "unit": 0.1}, False),
+    ],
+)
+def test_a_number_brought_to_a_unit_is_the_one_brought_so(other, alike):
+    down, of = (Expression.model_validate(fee(**to)) for to in ({"way": "down"}, other))
+    assert figures_alike(down, of) is alike and figures_alike(of, down) is alike
+    assert not figures_alike(of, Expression.model_validate(when("fee")))
+    # Added up over rows, as on each; and brought to it after they are added up is another.
+    sums = [
+        [Measure.model_validate({"table": "t.a", "aggregation": "sum", "label": "x", **what})]
+        for what in ({"expression": down}, {"expression": of}, {"column": "fee"})
+    ]
+    assert measures_alike(sums[0], sums[1]) is alike and not measures_alike(sums[0], sums[2])
+
+
+def test_so_many_begun_are_those_past_the_one_before():
+    """Two thirties begun is past thirty, and not at it: of one of thirty on the dot, one."""
+    begun = so_long(fee(way="up", unit=30), ">=", 60)
+    assert conditions_alike(begun, so_long(when("fee"), ">", 30))
+    assert conditions_alike(begun, so_long(fee(way="up", unit=30), ">", 30))
+    for op, value in ((">=", 30), (">", 31), (">=", 60)):
+        assert not conditions_alike(begun, so_long(when("fee"), op, value))
+    assert not conditions_alike(begun, so_long(fee(way="nearest", unit=30), ">=", 60))
+    # Gone by, it is sixty itself.
+    assert conditions_alike(
+        so_long(fee(way="down", unit=30), ">=", 60), so_long(when("fee"), ">=", 60)
+    )
+
+
+def test_a_time_begun_is_counted_whole():
+    """Each hour begun of a stay: an hour and a second is two."""
+    hours = between("made_at", "done_at", "hour")
+    up, down = ({"rounded": {"of": hours, "way": way}} for way in ("up", "down"))
+    assert conditions_alike(so_long(up, "<=", 1), so_long(hours, "<=", 1))
+    assert not conditions_alike(so_long(down, "<=", 1), so_long(hours, "<=", 1))
+    assert conditions_alike(so_long(down, "<=", 1), so_long(hours, "<", 2))
+    # Cut, it is DATE_DIFF's whole ones.
+    whole = Expression.model_validate(between("made_at", "done_at", "hour", whole=True))
+    assert figures_alike(Expression.model_validate(down), whole)
+    assert not figures_alike(Expression.model_validate(up), whole)

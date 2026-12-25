@@ -23,11 +23,19 @@ from core.query.plan.bound import (
     BoundMoment,
     BoundNumber,
     BoundPredicate,
+    BoundRounded,
     BoundSquareRoot,
     FigureOperand,
 )
 from core.query.plan.errors import PlanBug, Unsupported
-from core.query.plan.expression import case_kind, numbers_kind
+from core.query.plan.expression import (
+    ROUNDED_DIGITS,
+    ROUNDED_PLACES,
+    case_kind,
+    kind_of,
+    numbers_kind,
+    scale_of,
+)
 from core.sqltree import (
     cast,
     compact_day,
@@ -369,6 +377,39 @@ def _elapsed_sql(ref: Callable[[BoundColumn], exp.Expr], e: BoundElapsed) -> exp
     )
 
 
+def _rounded_sql(value: exp.Expr, e: BoundRounded) -> exp.Expr:
+    """Definition table expression.rounded: `value` brought to a multiple of the unit, a
+    DECIMAL of the unit's places. It is read as the decimal it stands for first, a DOUBLE by
+    its 15 significant digits (0.1 * 570 is 56.99999999999999 and down 57), and no quotient is
+    taken of it: a unit that is a power of ten cuts its digits, of any other the remainder is
+    taken off. A number of more digits than a DECIMAL holds, or none, has no value."""
+    of = f"DECIMAL({ROUNDED_DIGITS}, {ROUNDED_PLACES})"
+    in_double = kind_of(e.value, "")[0] == "double"
+    read = fragment(
+        f"TRY_CAST(format('%.14e', :v) AS {of})" if in_double else f"TRY_CAST(:v AS {of})",
+        v=value,
+    )
+    if e.unit.normalize().as_tuple().digits == (1,):
+        places = -e.unit.adjusted()
+        cut = "round(:x, :n)" if e.way == "nearest" else "truncate(:x, :n)"
+        made = fragment(
+            cut,
+            x=_past(read, e) if e.way == "up" else read,
+            n=number(places) if places >= 0 else exp.Neg(this=number(-places)),
+        )
+    else:
+        past = read if e.way == "down" else exp.paren(_past(read, e), copy=False)
+        made = fragment(":x - :x % :u", x=past, u=_exact_literal(e.unit, scale_of(e.unit)))
+    return cast(made, f"DECIMAL({ROUNDED_DIGITS}, {scale_of(e.unit)})")
+
+
+def _past(read: exp.Expr, e: BoundRounded) -> exp.Expr:
+    """A number as far on from zero as makes cutting it to a multiple of the unit bring it to
+    the one above (all of a unit but the least it is read to), or to the nearer (half of one)."""
+    far = e.unit / 2 if e.way == "nearest" else e.unit - Decimal(1).scaleb(-ROUNDED_PLACES)
+    return fragment(":x + sign(:x) * :far", x=read, far=_exact_literal(far, scale_of(far)))
+
+
 def expression_sql(
     ref: Callable[[BoundColumn], exp.Expr],
     e: BoundExpression,
@@ -384,7 +425,8 @@ def expression_sql(
     COALESCEd to FALSE: a choice of the row's number, never a figure's own condition on its
     rows (contradiction.py reads those), and its numbers each cast to the type they have
     together (expression.case_kind), a decimal never a DOUBLE. The time between two moments
-    (expression.elapsed) is a whole number of its unit, or a DOUBLE with a part of one."""
+    (expression.elapsed) is a whole number of its unit, or a DOUBLE with a part of one. A
+    number brought to a multiple of a unit (expression.rounded) is a DECIMAL (_rounded_sql)."""
     if isinstance(e, BoundColumn):
         value = ref(e)
         kind = e.type.lower()
@@ -397,6 +439,8 @@ def expression_sql(
         return _exact_literal(e.value, numbers_kind([e.value])[1])
     if isinstance(e, BoundElapsed):
         return _elapsed_sql(ref, e)
+    if isinstance(e, BoundRounded):
+        return _rounded_sql(expression_sql(ref, e.value, condition), e)
     if isinstance(e, BoundMapped):
         numbers = [n for _, n in e.numbers] + ([e.otherwise] if e.otherwise is not None else [])
         scale = numbers_kind(numbers)[1]

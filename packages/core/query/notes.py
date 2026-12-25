@@ -177,6 +177,14 @@ KO = {
     # The time from one moment of the row to another (definition table expression.elapsed).
     "expression.elapsed": "{measure}: {elapsed}은(는) {between}입니다.",
     "filter.elapsed": "{elapsed}은(는) {between}입니다.",
+    # A number of the row brought to a multiple of a unit (definition table expression.rounded).
+    "expression.rounded": (
+        "{measure}: {rounded}은(는) {of}을(를) 행마다 {unit} 단위로 {way} 값입니다."
+    ),
+    "filter.rounded": "{rounded}은(는) {of}을(를) 행마다 {unit} 단위로 {way} 값입니다.",
+    "round.down": "버림한",
+    "round.up": "올림한",
+    "round.nearest": "반올림한",
     "moment.first_of": "{moments} 중 값이 있는 첫 번째",
     "moment.latest_of": "{moments} 중 가장 늦은 것",
     "moment.earliest_of": "{moments} 중 가장 이른 것",

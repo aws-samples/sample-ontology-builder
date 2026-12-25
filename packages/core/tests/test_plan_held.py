@@ -1370,9 +1370,10 @@ def _listed(model: type[BaseModel], name: str) -> bool:
 
 def test_every_number_a_spec_holds_is_finite():
     fields = number_fields()
-    # An expression's, a mapping's two, a compared value, a group's, a subject's rows', a
-    # breakdown's bins, the top percents, a distance, a stated number, a formula of figures'.
-    assert len(fields) == 11
+    # An expression's, a mapping's two, a rounding's unit, a compared value, a group's, a
+    # subject's rows', a breakdown's bins, the top percents, a distance, a stated number, a
+    # formula of figures'.
+    assert len(fields) == 12
     for model, name in fields:
         field = TypeAdapter(model.model_fields[name].rebuild_annotation())
         for bad in (float("inf"), float("-inf"), float("nan")):

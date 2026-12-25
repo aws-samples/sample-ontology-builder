@@ -1218,6 +1218,10 @@ class _Reader:
             return f"({left} {e.op} {right})" if inside else f"{left} {e.op} {right}"
         if e.sqrt is not None:
             return f"√({self._number_words(e.sqrt)})"
+        if (r := e.rounded) is not None:
+            start, end = _ROUNDED_SIGNS[r.way]
+            to = "" if r.unit == 1 else f" [{r.unit:g}]"
+            return f"{start}{self._number_words(r.of)}{end}{to}"
         if (x := e.elapsed) is not None:
             apart = " - ".join(filter(None, map(self._moment_words, (x.end, x.start))))
             return f"({apart}, {_UNIT_SIGNS[x.unit]})" if inside else apart
@@ -1239,6 +1243,8 @@ class _Reader:
 
 
 _UNIT_SIGNS = {"day": "d", "hour": "h", "minute": "min", "second": "s"}
+# A number brought down, up or to the nearest, as mathematics writes each.
+_ROUNDED_SIGNS = {"down": "⌊⌋", "up": "⌈⌉", "nearest": "⌊⌉"}
 
 
 def kept_among(

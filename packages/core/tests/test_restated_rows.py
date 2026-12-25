@@ -2311,6 +2311,15 @@ def compared(expression, op, **to):
             compared({"sqrt": {"op": "+", "left": HALF, "right": HOURS}}, "<", other={"number": 9}),
             "√((hours * 0.5) + hours) < 9",
         ),
+        (compared({"rounded": {"of": HALF, "way": "up"}}, ">=", value=2), "⌈hours * 0.5⌉ ≥ 2"),
+        (
+            compared({"rounded": {"of": HOURS, "way": "down", "unit": 0.25}}, "<", value=9),
+            "⌊hours⌋ [0.25] < 9",
+        ),
+        (
+            compared({"rounded": {"of": HOURS, "way": "nearest", "unit": 10}}, "<", other=HOURS),
+            "⌊hours⌉ [10] < hours",
+        ),
         (
             {"filters": [columns_compared("repair_id", "!=", "machine_id")]},
             "repair_id ≠ machine_id",

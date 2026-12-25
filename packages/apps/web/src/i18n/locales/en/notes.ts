@@ -9,6 +9,11 @@ export default {
     latest_of: 'the latest of {{moments}}',
     earliest_of: 'the earliest of {{moments}}',
   },
+  round: {
+    down: 'rounded down to a',
+    up: 'rounded up to a',
+    nearest: 'rounded to the nearest',
+  },
   all: 'overall',
   whose: { same: 'of the same {{subject}} ', each: 'per {{subject}}' },
   point: {
@@ -138,6 +143,7 @@ export default {
       '{{measure}}: {{column}} read as numbers ({{numbers}}). Rows of any other value, or none, have no mapped number.',
     divided: '{{measure}}: rows that would divide by 0 have no value.',
     elapsed: '{{measure}}: {{elapsed}} is the {{between}}.',
+    rounded: '{{measure}}: {{rounded}} is {{of}}, {{way}} multiple of {{unit}} on each row.',
   },
   condition: {
     no_label: 'no label otherwise',
@@ -511,6 +517,7 @@ export default {
     tree: 'Counted only rows where {{condition}}.',
     case: '{{case}} is, on each row, the value of the first condition the row meets: {{branches}}.',
     elapsed: '{{elapsed}} is the {{between}}.',
+    rounded: '{{rounded}} is {{of}}, {{way}} multiple of {{unit}} on each row.',
     matched_values:
       "{{column}}: counted the {{n}} values holding '{{pattern}}' as a word: {{values}}.",
     shared_name:

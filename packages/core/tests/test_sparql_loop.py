@@ -264,7 +264,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # name that could be nothing else is read and said with the answer, never asked.
         # Repinned 2026-12-25: what the question says of one figure is no condition of the
         # others (semantics/one-figure), told to all three writers.
-        == "c612b775f212fa79ee2634da942200c98752c52da96fc6ff4324889d3a7df971"
+        # Repinned 2026-12-26: a number brought to a unit on each row before the rows are added
+        # up is the expression `rounded`, which a document that says so was left to another
+        # path for (`rules_unheld`).
+        == "84d22ca9f55430152ea9f5f444d451a040c0aecbd4d148516ff08d09fca39287"
     )
 
 

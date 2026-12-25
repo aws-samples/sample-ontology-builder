@@ -205,6 +205,43 @@ def test_a_flag_is_read_by_its_one_number(listed, parts):
     assert read(HOURS, listed) == parts
 
 
+def brought(e, way="up", unit=10):
+    return {"rounded": {"of": e, "way": way, "unit": unit}}
+
+
+def test_a_number_known_is_what_it_is_brought_to_where_it_is():
+    chosen = case((LATE, n(21)), otherwise=n(0.5))
+    for way, numbers_ in (("up", ("30", "10")), ("down", ("20", "0")), ("nearest", ("20", "0"))):
+        parts = [("rework Y", (numbers_[0], "")), ("≠ rework Y", (numbers_[1], ""))]
+        assert read(brought(chosen, way)) == parts, way
+    assert read(brought(case((LATE, n(1))))) == [("rework Y", ("10", "")), ("≠ rework Y", None)]
+    # What is made of it after: twice the thirty, and one more than none.
+    assert read(times(brought(n(21)), 2)) == [("", ("60", ""))]
+
+
+def test_what_a_row_holds_brought_to_a_unit_is_a_number_of_its_own():
+    def one(e):
+        [(met, number)] = numbers(of(**e), lambda c: ())
+        assert met == ()
+        return number
+
+    up = one(brought(HOURS))
+    assert up.times == 1 and up.of and up.of != one(HOURS).of
+    # So many times it, whichever is written first; and the same of the same number.
+    twice = one({"op": "*", "left": n(2), "right": brought(HOURS)})
+    assert twice == one(times(brought(HOURS), 2)) and (twice.times, twice.of) == (2, up.of)
+    assert one(by(brought(HOURS), "-", brought(HOURS))) == one(n(0))
+    others = [
+        brought(HOURS, "down"),
+        brought(HOURS, "nearest"),
+        brought(HOURS, unit=5),
+        brought(QTY),
+        brought(times(HOURS, 2)),  # 11 is 20 and 22 is 30: not twice what it is brought to
+        times(HOURS, 1),
+    ]
+    assert len({up.of, *(one(e).of for e in others)}) == 1 + len(others)
+
+
 def test_a_value_is_of_its_column_by_the_relationship_named():
     line = {"table": "plant.machines", "column": "line", "via": VIA}
     read_as = {"mapped": line | {"numbers": [{"value": "L1", "number": 1}]}}

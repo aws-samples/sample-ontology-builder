@@ -39,6 +39,7 @@ from core.query.plan.bound import (
     BoundMembership,
     BoundPeriod,
     BoundPredicate,
+    BoundRounded,
     BoundRule,
     BoundSpan,
     BoundSquareRoot,
@@ -1530,6 +1531,8 @@ def expression_paths(e: BoundExpression, at: SpecPath) -> Iterator[SpecPath]:
             yield from expression_paths(e.otherwise, f"{at}.case.otherwise")
     elif isinstance(e, BoundSquareRoot):
         yield from expression_paths(e.value, f"{at}.sqrt")
+    elif isinstance(e, BoundRounded):
+        yield from expression_paths(e.value, f"{at}.rounded.of")
     elif isinstance(e, BoundArithmetic):
         yield from expression_paths(e.left, f"{at}.left")
         yield from expression_paths(e.right, f"{at}.right")

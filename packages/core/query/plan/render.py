@@ -36,6 +36,7 @@ from core.query.plan.bound import (
     BoundNumber,
     BoundPeriod,
     BoundPredicate,
+    BoundRounded,
     BoundSpec,
     BoundSquareRoot,
     BoundTable,
@@ -392,22 +393,22 @@ def _between_phrase(said: Said, e: Elapsed) -> Note:
 
 
 # What a formula says by its place ([1]) and the notes after it in words.
-type Apart = BoundCase | BoundElapsed
+type Apart = BoundCase | BoundElapsed | BoundRounded
 
 
 def formula_text(e: BoundExpression, top: bool = True, cases: list[Apart] | None = None) -> str:
     """Definition table measure.expression as the answer says it: the columns by their
     labels, the numbers as written, a mapped column by its label (its numbers said apart),
-    a case (expression.case) and a time between two moments (expression.elapsed) by its
-    place among `cases` ([1], said apart in words), or, of no such list (the explain tree),
-    inline."""
+    a case (expression.case), a time between two moments (expression.elapsed) and a number
+    brought to a multiple of a unit (expression.rounded) by its place among `cases` ([1], said
+    apart in words), or, of no such list (the explain tree), inline."""
     if isinstance(e, BoundColumn):
         return _column_label(e)
     if isinstance(e, BoundNumber):
         return format(e.value, "f")
     if isinstance(e, BoundMapped):
         return _column_label(e.column)
-    if isinstance(e, BoundCase | BoundElapsed) and cases is not None:
+    if isinstance(e, BoundCase | BoundElapsed | BoundRounded) and cases is not None:
         cases.append(e)
         return f"[{len(cases)}]"
     if isinstance(e, BoundElapsed):
@@ -419,6 +420,8 @@ def formula_text(e: BoundExpression, top: bool = True, cases: list[Apart] | None
         return f"case({'; '.join([*branches, f'else {otherwise}'])})"
     if isinstance(e, BoundSquareRoot):
         return f"sqrt({formula_text(e.value, True, cases)})"
+    if isinstance(e, BoundRounded):
+        return f"round_{e.way}({formula_text(e.value)}, {format(e.unit, 'f')})"
     assert isinstance(e, BoundArithmetic)
     left, right = formula_text(e.left, False, cases), formula_text(e.right, False, cases)
     text = f"{left} {e.op} {right}"
@@ -584,8 +587,9 @@ def _row_labels_notes(said: Said, k: GrainKey) -> None:
 def _cases_notes(said: Said, node: Part, label: str | None, cases: list[Apart]) -> None:
     """Each case a formula said by its place ([1], formula_text) holds, said apart in words:
     its branches in order, then what is left (expression.case; filter.case of the question's
-    conditions, no figure's); and each time between two moments: from which, to which, in
-    what. A branch's number said may hold one of its own, said after."""
+    conditions, no figure's); each time between two moments: from which, to which, in what;
+    and each number rounded: of what, which way, to what. A number said may hold one of its
+    own, said after."""
     k = 0
     while k < len(cases):
         case = cases[k]
@@ -600,6 +604,24 @@ def _cases_notes(said: Said, node: Part, label: str | None, cases: list[Apart]) 
                     "expression.elapsed", measure=label, elapsed=f"[{k}]", between=between
                 )
                 said.add(node, elapsed)
+            continue
+        if isinstance(case, BoundRounded):
+            of, unit = formula_text(case.value, cases=cases), format(case.unit, "f")
+            place, way = f"[{k}]", note(f"round.{case.way}")
+            if label is None:
+                said.add(node, note("filter.rounded", rounded=place, of=of, unit=unit, way=way))
+            else:
+                said.add(
+                    node,
+                    note(
+                        "expression.rounded",
+                        measure=label,
+                        rounded=place,
+                        of=of,
+                        unit=unit,
+                        way=way,
+                    ),
+                )
             continue
         rest = (
             note("condition.otherwise", value=formula_text(case.otherwise, cases=cases))

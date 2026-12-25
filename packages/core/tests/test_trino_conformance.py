@@ -674,6 +674,92 @@ def test_the_elapsed_probes_ask_the_times_the_plan_writes():
         }, case
 
 
+# A number of a row brought to a multiple of a unit (definition table expression.rounded): of
+# each case the unit, and the numbers as a column of the kind holds them, each brought down, up
+# and to the nearer. Half of one, as much below zero, a DOUBLE just short of a number and one
+# just past it (200 * 0.29, 50 * 1.1), one already there, none, and one no decimal holds.
+KINDS = {"weight": "DOUBLE", "price": "DECIMAL(12, 3)"}
+ROUNDED: dict[str, tuple[float, str, list[str | None]]] = {
+    "whole_of_double": (
+        1,
+        "weight",
+        ["1234.5", "-1234.5", "57.99999999999999", "55.00000000000001", "1200", None, "1E27"],
+    ),
+    "whole_of_decimal": (1, "price", ["1234.500", "-1234.500", "0.005", "1200.000", None]),
+    "ten_of_double": (10, "weight", ["1235", "-1235", "1234.999", "1200"]),
+    "ten_of_decimal": (10, "price", ["1235.000", "-1235.000", "1234.999", "1200.000"]),
+    "hundredth_of_double": (0.01, "weight", ["1.005", "-1.005", "0.30000000000000004"]),
+    "hundredth_of_decimal": (0.01, "price", ["1.005", "-1.005", "0.300"]),
+    "fifteen_of_double": (15, "weight", ["1237.5", "-1237.5", "1200", "14.999"]),
+    "fifteen_of_decimal": (15, "price", ["1237.500", "-1237.500", "1200.000", "14.999"]),
+}
+
+
+def _brought() -> dict[str, list[dict]]:
+    """Each rounded case's expressions, as a spec writes them, in the order asked."""
+    from test_plan_rounded import col, rounded
+
+    return {
+        case: [rounded(col(name), way, unit) for _ in held for way in ("down", "up", "nearest")]
+        for case, (unit, name, held) in ROUNDED.items()
+    }
+
+
+def rounded_probes() -> dict[str, str]:
+    """Every rounded probe's SQL by its name: each number as the plan writes it for a row,
+    what the row holds in the place of its column."""
+    from test_plan_rounded import KNOWN, figure, spec
+
+    from core.query.plan import compile_plan
+
+    probes = {}
+    for case, asked in _brought().items():
+        _, name, held = ROUNDED[case]
+        written = []
+        for e, value in zip(asked, [v for v in held for _ in range(3)], strict=True):
+            said = "NULL" if value is None else f"'{value}'"
+            is_ = sqlglot.parse_one(f"CAST({said} AS {KINDS[name]})", read="trino")
+            sql = compile_plan(KNOWN, spec(figure(e)), today_is=date(2026, 7, 31)).sql
+            most = sqlglot.parse_one(sql, read="trino").find(exp.Max)
+            assert most is not None
+            at = most.this.transform(
+                lambda node, is_=is_: is_.copy() if isinstance(node, exp.Column) else node
+            )
+            written.append(at.sql("trino"))
+        probes[f"rounded.{case}"] = "SELECT " + ", ".join(written)
+    return probes
+
+
+def rounded_defined(case: str) -> list[object]:
+    """The numbers of a case by their definition, as the interpreter works them out (D53)."""
+    sys.path.insert(0, str(HERE))
+    from oracle.interpreter import _brought as brought
+
+    from core.query.spec import Expression
+
+    _, name, held = ROUNDED[case]
+    found: list[object] = []
+    for e, value in zip(_brought()[case], [v for v in held for _ in range(3)], strict=True):
+        rounded = Expression.model_validate(e).rounded
+        assert rounded is not None
+        number = None if value is None else (float if name == "weight" else Decimal)(value)
+        made = None if number is None else brought(number, rounded)
+        found.append(None if made is None else float(made))
+    return found
+
+
+def test_the_rounded_probes_ask_the_numbers_the_plan_writes():
+    """Definition table expression.rounded: each rounded probe is the plan's own number for a
+    row, and its answer the one its definition gives, whatever the row holds."""
+    written = {name: p["sql"] for name, p in PROBES.items() if name.startswith("rounded.")}
+    assert written == rounded_probes()
+    for case in ROUNDED:
+        probe = PROBES[f"rounded.{case}"]
+        assert _expected(probe.get("trino") or probe["defined"]) == {
+            "rows": [rounded_defined(case)]
+        }, case
+
+
 @pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))
 def test_decimal_average_input_conversion_keeps_the_native_double_result(name):
     probe = PROBES[name]
