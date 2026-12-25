@@ -568,6 +568,29 @@ def test_a_name_of_two_tables_columns_is_read_in_either():
     assert uncomputed_formulas(held, "Total Net Takings?", spec) == []
 
 
+def test_a_time_between_two_columns_reads_both():
+    """By the first of two that has a value too; from one of the two alone, it is not computed."""
+    times = [column(name, "timestamp", "time") for name in ("DockTs", "LeaveTs", "RebookTs")]
+    trucks = table("yard.trucks", [column("TruckId", "string", "identifier"), *times])
+    stay = _said("Yard Stay", "Yard Stay is the hours from DockTs to LeaveTs of a truck.")
+    held = _held(snapshot([trucks]), stay)
+
+    def spec(start, end):
+        took = {"elapsed": {"start": start, "end": end, "unit": "hour"}}
+        figure = {"table": "yard.trucks", "aggregation": "avg", "label": "stay"}
+        return QuerySpec.model_validate(
+            {"answerable": True, "measures": [figure | {"expression": took}]}
+        )
+
+    docked, left, rebooked = (_column("yard.trucks", c.name) for c in times)
+    question = "What is the average Yard Stay?"
+    assert uncomputed_formulas(held, question, spec(docked, left)) == []
+    either = {"first_of": [rebooked, left]}
+    assert uncomputed_formulas(held, question, spec(docked, either)) == []
+    [missing] = uncomputed_formulas(held, question, spec(docked, rebooked))
+    assert missing.unread == ("yard.trucks.LeaveTs",)
+
+
 class _Readings(FakeModel):
     """Each call answers the next spec (the last again after that)."""
 

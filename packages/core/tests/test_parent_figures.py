@@ -137,6 +137,25 @@ def test_a_sum_a_figure_of_the_child_s_own_and_a_one_to_one_parent_are_kept():
     assert _refused(_spec([region]), snapshot([SIGNALS, OBSERVATORIES], [one])) is None
 
 
+def test_how_long_it_is_between_a_parent_s_own_moments_is_its_own():
+    """How long each observatory took to build, averaged over its signals' rows, weighs one by
+    its signals; the time from its opening to each signal's own is the signal's."""
+    times = {name: column(name, "date", "time") for name in ("begun", "opened", "seen")}
+    built = OBSERVATORIES.model_copy(
+        update={"columns": [*OBSERVATORIES.columns, times["begun"], times["opened"]]}
+    )
+    seen = SIGNALS.model_copy(update={"columns": [*SIGNALS.columns, times["seen"]]})
+    known = snapshot([seen, built], [TO_STATION])
+    begun, opened = (_of(OBSERVATORIES.id, name, VIA) for name in ("begun", "opened"))
+    latest = {"latest_of": [opened, _of(SIGNALS.id, "seen")]}
+    region = _by(OBSERVATORIES.id, "region", VIA)
+    for end, refused in ((opened, True), (_of(SIGNALS.id, "seen"), False), (latest, False)):
+        took = {"elapsed": {"start": begun, "end": end, "unit": "day"}}
+        for expression in (took, {"op": "/", "left": took, "right": {"number": 7}}):
+            read = _refused(_spec([region], expression=expression), known)
+            assert (read is not None) == refused, end
+
+
 def test_an_average_a_person_said_how_to_weigh_is_kept_as_they_said():
     """Each signal counts its observatory once more, as decided (measure.repeats): it is no
     slip of the reading, which the refusal would have it read again."""
