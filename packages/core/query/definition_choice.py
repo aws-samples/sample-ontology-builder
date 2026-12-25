@@ -1282,7 +1282,8 @@ def used_definition_notes(
 ) -> list[Note]:
     """What an answer read with a document's definition says: whose, and that it is the
     document's, not approved (figure.document_definition_used): of each word the question
-    says, and of each the spec refers to by id (referred: the answer it changes said it)."""
+    says, and of each the spec refers to by id (referred: the answer it changes said it). And
+    where one asks for a value no row holds (definition_notes.unseen_notes)."""
     said = [
         *_usable(snapshot, question),
         *_listings(snapshot, question),
@@ -1290,6 +1291,7 @@ def used_definition_notes(
     ]
     words = {(d.document_id, d.word) for d in said}
     said += [d for d in referred(snapshot, spec) if (d.document_id, d.word) not in words]
+    from core.query.definition_notes import unseen_notes
     from core.query.document_pairs import repeat_notes
 
     return [
@@ -1300,7 +1302,7 @@ def used_definition_notes(
             definition=d.meaning[:200],
         )
         for d in said
-    ] + repeat_notes(snapshot, spec)
+    ] + [*repeat_notes(snapshot, spec), *unseen_notes(snapshot, spec)]
 
 
 # The most a question back offers of the documents' definitions its term is about.

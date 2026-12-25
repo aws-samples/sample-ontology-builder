@@ -821,6 +821,7 @@ SAID_NOTES = frozenset(
         # Knowledge beside what was read.
         "figure.document_definition",
         "figure.document_definition_used",
+        "figure.definition_value_unseen",
         # A document's average, by the labels of the rows that repeat its subject.
         "figure.repeated_once",
         "figure.repeated_each",

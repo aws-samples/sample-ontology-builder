@@ -2136,7 +2136,7 @@ def _unheld(view: KnowledgeSnapshot, reading: Reading) -> list[Fault]:
                 kept[(*at, v)] = None
                 said = [x for x in _pieces(m, v) if x]
                 if any(
-                    _matches(m, v, held) for held in (*column.values, *column.value_labels)
+                    _matches(m.op, v, held) for held in (*column.values, *column.value_labels)
                 ) or all(_written_in(x, source) for x in said):
                     found.add(at)
     lacking = {(t, c): columns[t, c].values for t, c, _ in kept if (t, c) not in found}
@@ -2152,9 +2152,9 @@ def _unheld(view: KnowledgeSnapshot, reading: Reading) -> list[Fault]:
     ]
 
 
-def _matches(c: Condition, value: str, held: str) -> bool:
+def _matches(op: str, value: str, held: str) -> bool:
     """Whether a condition's value is one a column holds; of a pattern, whether it finds it."""
-    if c.op != "like":
+    if op != "like":
         return value == held
     pattern = "".join({"%": ".*", "_": "."}.get(x, re.escape(x)) for x in value)
     return re.fullmatch(pattern, held, re.IGNORECASE | re.DOTALL) is not None

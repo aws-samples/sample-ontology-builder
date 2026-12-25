@@ -469,6 +469,8 @@ export default {
   figure: {
     document_definition_used:
       "'{{word}}' は文書 '{{document}}' の定義(資料基準、未承認)で数えました: {{definition}}",
+    definition_value_unseen:
+      "'{{word}}' の定義は {{column}} が {{values}} の行を見ます。分析したデータにそのような行がないため、この条件に合うものはありません。",
     repeated_once:
       "'{{word}}': 同じ {{subject}} が 1 つの {{group}} に複数回あっても 1 回だけ数えました。{{by}}",
     repeated_each:

@@ -593,6 +593,12 @@ KO = {
     "figure.document_definition_used": (
         "'{word}'은(는) 문서 '{document}'의 정의(자료 기준, 미승인)로 셌습니다: {definition}"
     ),
+    # A value it keeps rows by that the column's source lists and no row held when the data was
+    # analysed (query/definition_notes.unseen_notes).
+    "figure.definition_value_unseen": (
+        "'{word}'의 정의는 {column}이(가) {values}인 행을 봅니다. 분석한 데이터에는 그런 행이 "
+        "없어서, 이 조건에 맞는 것이 없습니다."
+    ),
     # How a document's average counted a subject its rows repeat in one group, and who
     # settled it (query/document_pairs.repeat_notes).
     "figure.repeated_once": (

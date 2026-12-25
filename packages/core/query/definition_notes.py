@@ -9,14 +9,32 @@ metrics as its spec names them; for SQL Ontop or a model wrote, an output column
 counts the distinct values of a pair metric's column over that metric's table, with no
 condition of its own and no condition on that table besides the period and its rules
 (query/ratios.py, the answer's Read). What cannot be told so is said nothing of: a note
-is never a guess."""
+is never a guess.
 
+And when it counts by a definition that asks for a value no row holds (`unseen_notes`): the
+source of a column may list one all the same, so the definition is read right, keeps nothing,
+and a 0 alone does not say why."""
+
+from collections.abc import Iterator
+
+from pydantic import BaseModel
+
+from core.knowledge.days import day_of
+from core.knowledge.json_columns import with_field_columns
 from core.knowledge.labels import table_label
-from core.knowledge.model import DefinitionPair, KnowledgeSnapshot, MetricKnowledge
+from core.knowledge.model import (
+    ColumnKnowledge,
+    DefinitionPair,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+)
+from core.knowledge.sql import is_number
+from core.query.held import held_in
 from core.query.notes import Note, note
+from core.query.plan.held import _walk, case_mapping, decimal_of, referenced
 from core.query.ratios import outputs
 from core.query.read import Read
-from core.query.spec import QuerySpec
+from core.query.spec import Case, Condition, ConditionTree, QuerySpec
 
 
 def _apart(snapshot: KnowledgeSnapshot) -> list[DefinitionPair]:
@@ -98,3 +116,65 @@ def definition_notes(
                     )
                 )
     return said
+
+
+def unseen_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec | None) -> list[Note]:
+    """What each held definition a spec counts by keeps rows by that no row held when the data
+    was analysed (ColumnKnowledge.values, listed only when complete), none of several: "good or
+    excellent" of a history whose rows are all "current" or "past" keeps no row."""
+    named = referenced(spec) if spec is not None else []
+    held = held_in(snapshot) if named else {}
+    if not held:
+        return []
+    columns = {(t.id, c.name): c for t in with_field_columns(snapshot).tables for c in t.columns}
+    said: list[Note] = []
+    for d in (held[i] for i in named if i in held):
+        unseen: dict[tuple[str, str], dict[str, None]] = {}
+        for part in (d.figure, d.condition, d.labels, *d.measures):
+            for table, column, op, values in _asked_for(part) if part is not None else ():
+                known = columns.get((table, column))
+                if known is not None and known.values and not _any_held(known, op, values):
+                    unseen.setdefault((table, column), {}).update(dict.fromkeys(values))
+        said += [
+            note(
+                "figure.definition_value_unseen",
+                word=d.term,
+                column=columns[at].label or columns[at].name,
+                values=", ".join(v.strip("%") for v in values),
+            )
+            for at, values in unseen.items()
+        ]
+    return said
+
+
+def _asked_for(part: BaseModel) -> Iterator[tuple[str, str, str, list[str]]]:
+    """The values a part of a definition keeps rows by, each condition's with its column and
+    how they are compared: those of a CASE that reads one column's values as numbers together,
+    and none of what it leaves rows out by."""
+    aside: set[int] = set()
+    for _, m in _walk(part):
+        if id(m) in aside:
+            continue
+        if isinstance(m, ConditionTree) and m.none_of:
+            aside |= {id(x) for c in m.none_of for _, x in _walk(c)}
+        elif isinstance(m, Case) and (one := case_mapping(m)) is not None:
+            aside |= {id(x) for b in m.branches for _, x in _walk(b.when)}
+            yield one.table, one.column, "=", [n.value for n in one.numbers]
+        elif isinstance(m, Condition) and m.op in ("=", "in", "like") and m.value:
+            yield m.table, m.column, m.op, m.value if isinstance(m.value, list) else [m.value]
+
+
+def _any_held(column: ColumnKnowledge, op: str, values: list[str]) -> bool:
+    """Whether a column was seen to hold one of `values`, or may since: a day is not said to be
+    of no row, one more of them coming with each day."""
+    from core.query.document_calculation import _matches
+
+    if column.type == "boolean":
+        return bool({v.casefold() for v in values} & {v.casefold() for v in column.values})
+    if op == "like":
+        return any(_matches(op, v, held) for v in values for held in column.values)
+    numbers = {decimal_of(v) for v in column.values} if is_number(column.type) else set()
+    return any(
+        v in column.values or day_of(v) is not None or decimal_of(v) in numbers - {None}
+        for v in values
+    )

@@ -1,7 +1,8 @@
 """What an answer says of a figure with two definitions (query/definition_notes.py), on
 every path: the other definition named while undecided, the project's named on the other
 side once decided, nothing for a pair equal on every measured day, and nothing when what
-the SQL counts cannot be told (never a guessed note)."""
+the SQL counts cannot be told (never a guessed note). And of a definition that asks for a
+value no row was seen to hold: that nothing meets it, which a 0 alone does not say."""
 
 import sys
 from datetime import date
@@ -10,8 +11,12 @@ from pathlib import Path as FilePath
 import pytest
 
 from core.analysis.athena import QueryResult
-from core.knowledge.model import DefinitionPair
+from core.knowledge.document_definitions import DocumentDefinition, for_questions, formulas
+from core.knowledge.model import DefinitionPair, TermKnowledge
 from core.query.answer import answer
+from core.query.definition_notes import unseen_notes
+from core.query.document_held import document_id
+from core.query.held import HeldDefinition, class_id
 from core.query.path import Path, PathAnswer
 from core.query.read import answer_read
 from core.query.spec import Measure, Period, QuerySpec
@@ -19,6 +24,7 @@ from core.query.spec import Measure, Period, QuerySpec
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_definition_pairs import ACTIVE_BY_DAY, ACTIVE_BY_EVENT, knowing
 from test_query import FakeModel
+from test_query_semantics import TODAY, column, on_duck, snapshot, table
 
 IDS = ("g.daily.active", "g.events.active")
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 3), quote="2026년 7월 1일~3일")
@@ -150,3 +156,138 @@ def test_every_catalog_marks_a_pair_measured_apart_and_which_is_the_project_s(mo
     alike = marks(paired(agree=True))
     assert all(not m for m in alike["intent"].values())
     assert all(not m for m in [*alike["direct"], *alike["sparql"]])
+
+
+# ---- a value no row holds -------------------------------------------------------------
+
+LOAN = "bank.loans"
+LOANS = table(
+    LOAN,
+    [
+        column("loan_id", "string", "identifier"),
+        column("history", "string", "code", values=["current", "past"], label="Credit history"),
+        column("rooms", "int", "measure", values=["2", "4"]),
+        column("insured", "boolean", "dimension", values=["false"]),
+        column("opened", "date", "time", values=["2026-01-01"]),
+        column("town", "string", "attribute"),
+    ],
+    key_columns=["loan_id"],
+)
+
+
+def where(name: str, sign: str, value: object) -> dict:
+    return {"table": LOAN, "column": name, "op": sign, "value": value}
+
+
+def scored(*branches: tuple, otherwise: float | None = 0) -> dict:
+    """A figure a CASE gives: each condition with its number."""
+    cases = [{"when": when, "then": {"number": n}} for when, n in branches]
+    last = None if otherwise is None else {"number": otherwise}
+    return {"case": {"branches": cases, "otherwise": last}}
+
+
+def holding(word: str, **made: object):
+    """A question's knowledge of loans with one definition of a document held, and a spec that
+    refers to it where one of its kind stands."""
+    d = HeldDefinition.model_validate(
+        {"id": document_id("guide", word), "term": word, "table": LOAN, "words": word}
+        | made
+        | {"whole": True}
+    )
+    term = TermKnowledge(
+        term=word,
+        meaning=word,
+        source="document:guide",
+        added_by="document",
+        added_at="2026-12-25T00:00:00Z",
+        held=d.model_dump(mode="json"),
+    )
+    count = {"aggregation": "count", "table": LOAN, "label": "n"}
+    by: dict = {"dimensions": [{"table": LOAN, "label": "class", "definition": d.id}]}
+    if d.kind == "condition":
+        by = {"filters": [{"definition": d.id}]}
+    elif d.kind == "figure":
+        count |= {"aggregation": "sum", "expression": {"definition": d.id}}
+    spec = QuerySpec.model_validate({"answerable": True, "measures": [count]} | by)
+    return snapshot([LOANS]).model_copy(update={"terms": [term]}), spec
+
+
+@pytest.mark.parametrize(
+    ("asks", "values"),
+    [
+        (where("history", "in", ["good", "excellent"]), "good, excellent"),
+        (where("history", "like", "%good%"), "good"),
+        (where("rooms", "=", "3"), "3"),
+        (where("insured", "=", "true"), "true"),
+        # Beside another: the part that nothing meets is said, whatever the other keeps.
+        ({"any_of": [where("history", "=", "good"), where("rooms", ">", "3")]}, "good"),
+        # One of several is there, or the same number written another way.
+        (where("history", "in", ["good", "past"]), None),
+        (where("rooms", "=", "4.0"), None),
+        (where("insured", "=", "FALSE"), None),
+        # What it leaves out, a limit, a day (more of them come), and a column of more values
+        # than are listed.
+        (where("history", "!=", "good"), None),
+        ({"none_of": [where("history", "=", "good")]}, None),
+        (where("rooms", ">", "9"), None),
+        (where("opened", "=", "2026-02-01"), None),
+        (where("town", "=", "Springfield"), None),
+    ],
+)
+def test_a_definition_that_keeps_rows_by_a_value_no_row_holds_says_so(asks, values):
+    view, spec = holding("Prime loan", kind="condition", condition=asks)
+    notes = unseen_notes(view, spec)
+    assert [n.params["values"] for n in notes] == ([values] if values else [])
+    assert all(n.code == "figure.definition_value_unseen" for n in notes)
+    assert all(n.params["word"] == "Prime loan" and "Prime loan" in n.text for n in notes)
+
+
+def test_the_label_of_the_column_is_said_and_only_of_a_definition_the_spec_counts_by():
+    view, spec = holding("Prime loan", kind="condition", condition=where("history", "=", "good"))
+    assert [n.params["column"] for n in unseen_notes(view, spec)] == ["Credit history"]
+    assert unseen_notes(view, None) == []
+    assert unseen_notes(view, spec.model_copy(update={"filters": []})) == []
+
+
+def test_a_figure_and_a_class_ask_for_a_value_as_a_condition_does():
+    good, past = where("history", "=", "good"), where("history", "=", "past")
+    for figure, said_ in (
+        (scored((good, 1.0)), ["good"]),
+        # A scale: one of its values is there, and the number is right.
+        (scored((good, 2.0), (past, 1.0), otherwise=None), []),
+    ):
+        view, spec = holding("Points", kind="figure", figure=figure)
+        assert [n.params["values"] for n in unseen_notes(view, spec)] == said_
+    named = {"branches": [{"when": past, "label": "old"}, {"when": good, "label": "sound"}]}
+    view, spec = holding("Loan kind", kind="classes", labels=named)
+    assert [n.params["values"] for n in unseen_notes(view, spec)] == ["good"]
+    # The rows of one class alone: of that one.
+    whole = document_id("guide", "Loan kind")
+    for name, said_ in (("sound", ["good"]), ("old", [])):
+        one = spec.model_copy(update={"dimensions": [], "filters": []})
+        kept = {"filters": [{"definition": class_id(whole, name)}]}
+        one = QuerySpec.model_validate(one.model_dump() | kept)
+        assert [n.params["values"] for n in unseen_notes(view, one)] == said_
+
+
+def test_an_answer_counted_by_it_says_why_it_is_none():
+    """2026-12-25: a word for customers of a good history, of data where nobody has one, was
+    answered 0 with nothing said."""
+    d = DocumentDefinition(
+        word="Prime loan",
+        meaning="A prime loan has a good or excellent history.",
+        document_id="guide",
+        document_name="Guide",
+        quotes=["A prime loan has a good or excellent history."],
+    )
+    view, spec = holding(
+        "Prime loan", kind="condition", condition=where("history", "in", ["good", "excellent"])
+    )
+    view._document_definitions = for_questions(view, [formulas(view, d)])
+    rows = {LOAN: [("a", "current", 2, False, None, "x"), ("b", "past", 4, False, None, "y")]}
+    result = answer(
+        "How many prime loans are there?", view, client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m", run_sql=on_duck(view, rows), today=TODAY, answered=[], later=(), check=False,
+    )  # fmt: skip
+    assert result.status == "answered" and [int(r[0]) for r in result.rows] == [0]
+    assert "figure.definition_value_unseen" in [n.code for n in result.notes]
