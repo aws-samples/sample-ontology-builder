@@ -24,7 +24,7 @@ What is compared, each by structure, never by words:
 """
 
 import json
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -157,6 +157,31 @@ def _dimension(spec: QuerySpec, index: int) -> Hashable:
 
 def _ranked(spec: QuerySpec, index: int) -> Hashable:
     return _measure(spec.measures[index]) if 0 <= index < len(spec.measures) else index
+
+
+def parts_on(spec: QuerySpec, columns: Collection[tuple[str, str]]) -> set[Hashable]:
+    """What of a spec reads one of these columns (table, column), each part as what it
+    computes: the conditions on them, its rows' or one figure's own, its breakdowns by them
+    and its figures of them."""
+    kept = [*spec.filters, *(c for m in spec.measures for c in m.filters)]
+    broken = [i for i, d in enumerate(spec.dimensions) if _reads(d, columns)]
+    computed = [m.model_copy(update={"filters": []}) for m in spec.measures]
+    return {
+        *(canonical(c) for c in kept if _reads(c, columns)),
+        *(_dimension(spec, i) for i in broken),
+        *(_measure(m) for m in computed if _reads(m, columns)),
+    }
+
+
+def _reads(part: BaseModel, columns: Collection[tuple[str, str]]) -> bool:
+    """Whether a part of a spec names one of these columns, itself or within it."""
+    table, column = getattr(part, "table", None), getattr(part, "column", None)
+    # (A formula's `column` is a reference of its own, read below.)
+    if isinstance(table, str) and isinstance(column, str) and (table, column) in columns:
+        return True
+    held = (getattr(part, name) for name in type(part).model_fields)
+    each = (x for value in held for x in (value if isinstance(value, list) else [value]))
+    return any(_reads(x, columns) for x in each if isinstance(x, BaseModel))
 
 
 def unkept(

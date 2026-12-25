@@ -181,6 +181,12 @@ _SAID: dict[str, dict[str, str]] = {
             "指すか教えてください。"
         ),
     },
+    # Such a word that names one of several things the data holds, each offered as a choice.
+    "assumed_which": {
+        "ko": "'{word}'은(는) 다음 중 무엇을 말하나요?",
+        "en": "Which of these do you mean by '{word}'?",
+        "ja": "「{word}」は次のどれを指しますか?",
+    },
     # Several such words in one question back. `words`: each quoted (quoted_words).
     "assumed_words": {
         "ko": (

@@ -422,6 +422,9 @@ export default {
     default_filter_lifted:
       '質問が{{column}}のほかの値や全体、またはその値ごとの内訳を求めていると読み、デフォルトフィルター「{{term}}」({{values}})は適用しませんでした。',
   },
+  word: {
+    read_as: "'{{word}}' は知識に定義がないため、次のように読みました: {{meaning}}",
+  },
   told: {
     number_unheld: "'{{term}}' の定義が述べる {{number}} が SQL にありません: {{words}}",
     value_unheld:

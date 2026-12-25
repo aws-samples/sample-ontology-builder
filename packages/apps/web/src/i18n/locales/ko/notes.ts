@@ -430,6 +430,9 @@ export default {
     default_filter_lifted:
       "질문이 {{column}}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 정해 둔 '{{term}}'({{values}})을(를) 걸지 않았습니다.",
   },
+  word: {
+    read_as: "'{{word}}'은(는) 지식에 정의된 말이 아니어서 다음과 같이 읽었습니다: {{meaning}}",
+  },
   told: {
     number_unheld: "'{{term}}'의 정의가 말한 {{number}}이(가) SQL에 없습니다: {{words}}",
     value_unheld:

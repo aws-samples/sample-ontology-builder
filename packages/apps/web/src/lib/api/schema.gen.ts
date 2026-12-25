@@ -4590,6 +4590,17 @@ export interface components {
              * @default []
              */
             refers: components["schemas"]["TermRef"][];
+            /**
+             * Needs Rule
+             * @description 누군가 기준을 정해야 어느 행이나 어떤 수인지 정해지는 말이면 true(한도, 등급, 점수, 계산식, 묶음). 데이터가 가진 것·상태·속성을 다른 이름으로 부른 말이면 false
+             */
+            needs_rule?: boolean | null;
+            /**
+             * Could Be
+             * @description 그 말이 가리킬 수도 있고, 그것으로 읽으면 다른 행이나 다른 수가 되는 카탈로그의 다른 컬럼이나 값 모두(같은 이름의 다른 컬럼, 한 행에 적힌 다른 사람이나 날짜, 가까운 다른 값). 없으면 []
+             * @default []
+             */
+            could_be: components["schemas"]["TermRef"][];
         };
         /**
          * Assumption

@@ -644,6 +644,11 @@ KO = {
         "{column}의 값을 읽은 수({mapping}) 중 {numbers}은(는) 질문, 답해 주신 말, 문서, 정의 "
         "어디에도 없는 수입니다."
     ),
+    # A word of the question the knowledge does not define, read by the spec writer's guess
+    # and not asked back: another name of what the data holds (assumed_words.read_as).
+    "word.read_as": (
+        "'{word}'은(는) 지식에 정의된 말이 아니어서 다음과 같이 읽었습니다: {meaning}"
+    ),
     # A proposal of Knoria's the person picked or agreed to, computed with: this analysis's
     # assumption, of its conversation only, never kept in the knowledge (told_parts.assumed).
     "told.assumed": (

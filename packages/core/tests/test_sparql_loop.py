@@ -259,7 +259,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # the writer never to add a document's condition the question does not ask for, and
         # the other to hold every one of them: "the question names no cancelled or own
         # account" left out the two its document takes off.
-        == "e40f284fdae9d4efa4f7ebbef68b68cf68bbd946f8a492f242f30f6901b678f2"
+        # Repinned 2026-12-25: of each word read by a guess the writer says whether someone
+        # has to set what counts and what else of the catalog it could be (assumed_words): a
+        # name that could be nothing else is read and said with the answer, never asked.
+        == "a9ab591b207ab9e368b8573ccb9a2464ac256c30d3d841a8b80c530ebe2a2746"
     )
 
 

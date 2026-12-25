@@ -16,6 +16,11 @@ const assumed: Note = {
   params: { assumption: "'A' → 4, 'B' → 3, 'C' → 2", term: '평균 등급 점수' },
   text: '이번 분석의 가정',
 };
+const readAs: Note = {
+  code: 'word.read_as',
+  params: { word: '미답변', meaning: '답변일이 비어 있는 리뷰' },
+  text: '다음과 같이 읽었습니다',
+};
 const leftOut: Note = {
   code: 'answer.figure_left_out',
   params: { figure: '평균 등급 점수', needs: '등급마다 셀 점수' },
@@ -61,6 +66,24 @@ test('each language says both notes', async () => {
     const { container } = render(<AnswerAssumptions answer={answer([assumed, leftOut])} />);
     expect(container).toHaveTextContent(said);
     expect(container.querySelector('.answer-left-out')?.textContent).toMatch(/평균 등급 점수/);
+    cleanup();
+  }
+});
+
+test('a word read by a guess and not asked back is shown beside the figures', async () => {
+  for (const [language, said] of [
+    [
+      'ko',
+      "'미답변'은(는) 지식에 정의된 말이 아니어서 다음과 같이 읽었습니다: 답변일이 비어 있는 리뷰",
+    ],
+    ['en', "'미답변' is not defined in the knowledge, so it was read as: 답변일이 비어 있는 리뷰"],
+    ['ja', "'미답변' は知識に定義がないため、次のように読みました: 답변일이 비어 있는 리뷰"],
+  ]) {
+    await i18n.changeLanguage(language);
+    const { container } = render(<AnswerAssumptions answer={answer([readAs])} />);
+    const [shown, ...others] = [...container.querySelectorAll('.answer-assumption')];
+    expect(shown).toHaveTextContent(said);
+    expect(others).toEqual([]);
     cleanup();
   }
 });

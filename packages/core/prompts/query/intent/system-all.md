@@ -376,6 +376,14 @@ never force a question into fields that do not mean it.
   for a time"); one that says something near to it, wider or narrower, does not. A date
   the catalog says a thing was done on says by being empty that it is not done yet. A word
   the question does not say (what a document's rule keeps or leaves out) is never listed.
+  Of each word listed say what it takes to read it:
+  - `needs_rule`: true where someone has to set what counts before the word says which
+    rows or what number (a limit, a grade, a score, a formula, a grouping: "large",
+    "loyal", "a good score"); false where it calls a thing, a state or an attribute the
+    data holds by another name.
+  - `could_be`: every other column or value of the catalog the word names as well and that
+    would give other rows or another number: another column of that name, the other of two
+    people or two dates on one row, a second value near to it. [] where there is none.
 - A word that chooses which figures to show ("[회사]의 핵심지표", "주요 지표", KPI,
   "[부서] 성과 지표", "key metrics") names the company's own selection, not something
   the catalog says. Never choose the figures for it yourself, however plausible: unless

@@ -222,11 +222,14 @@ Asking back is a question put to the person before an answer is given, when the 
 | Case | What is offered |
 |------|-----------------|
 | A word the knowledge does not know (**Unknown word**) | Candidate meanings grounded in the catalog (the model is told to give 2 to 4), or none when nothing grounds one |
+| A word the knowledge does not know that calls something the data holds by another name, and could name something else in it too ("status" where two tables have one) | What the model read it as and what else it could be, up to 4 |
 | A word that a document defines under another name, or that is the name of one class a document defines ("Watch" of a risk level) | That definition or class to confirm first, with its document and meaning shown in the question, then the other candidates |
 | A value left open (**Value left open**): which subject, which period or which item | The candidates |
 | Several relationships between two tables that take some row to different rows, or that no analysis compared (`path.ambiguous`) | The join routes to pick from, which the server finds among the knowledge's joins |
 | No path could answer for want of a word's meaning | The word, with up to 4 options |
 | More independent calculations than are split automatically (4) | A scope selection (next section) |
+
+A word that calls something the data holds by another name, and could name nothing else in it, is not asked back: asked what they mean by "unpaid", a person can only say the word again. The answer reads it and says how beside its figures (`word.read_as`). So it does for a word it read the same way in the answer before, and for a word of the model's own that the person did not write. A word that needs a rule someone has to set, such as a limit or a grade ("large customers"), is always asked. The model says which of the two a word is when it writes the spec (`assumed_terms`), and code adds any other column whose own label says the word.
 
 ![A question asked back, with its options, a reply in the person's own words and the checkbox that keeps the meaning in the knowledge](../assets/clarification.png)
 
@@ -286,7 +289,7 @@ A scope selection is a saved list of the proposed queries with an ID. The web ap
 
 ### Notes and Assumptions
 
-A note is a short statement of how an answer was computed. It is stored as a code with values, not as a sentence, and the screen shows it as a sentence in the reader's language. For example, `period.relative` says which days a relative period was counted over, and `rows.excluded` reads "Rows where active = 0 are left out of every figure." Two notes are shown beside the figures, not only in the notes list: `told.assumed`, a proposal the person agreed to for this conversation, and `answer.figure_left_out`, a figure the question asked that was not computed. Words the answer read in a particular way are listed as `spec.assumed_terms`; the person can propose one as knowledge with **Yes, propose as knowledge**.
+A note is a short statement of how an answer was computed. It is stored as a code with values, not as a sentence, and the screen shows it as a sentence in the reader's language. For example, `period.relative` says which days a relative period was counted over, and `rows.excluded` reads "Rows where active = 0 are left out of every figure." Three notes are shown beside the figures, not only in the notes list: `told.assumed`, a proposal the person agreed to for this conversation, `word.read_as`, a word the knowledge does not define and how the answer read it, and `answer.figure_left_out`, a figure the question asked that was not computed. Words the answer read in a particular way are listed as `spec.assumed_terms`; the person can propose one as knowledge with **Yes, propose as knowledge**.
 
 ### What Was Read
 

@@ -18,20 +18,38 @@ Over four BIRD-Interact full runs (2026-12-06/07) the QuerySpec's answers restin
 reading were right 21 times of 92, its other answers 172 of 368; of first turns, 10 of 64.
 The 2026-10-08 ruling: a definition the knowledge does not hold is asked at question time,
 the person's answer offered to be kept as knowledge.
+
+A name is no definition. Of the words asked so, "unpaid" of a paid date left empty and
+"linguist" of a translator are what the data holds, called by another name, and asked back
+the person can say only the word again: 4 of the 9 turns asked back on three businesses read
+for the first time (2026-12-25). So the writer says of each word whether someone has to set
+what counts (`needs_rule`: a limit, a grade, a formula) and what else of the catalog it could
+be (`could_be`). One that needs a rule is asked. One that names something is asked where it
+could name something else too, by the writer's word or by another column's own label, and is
+otherwise read as it was read, the reading shown with the answer. So is one the answer before
+this one read the same way, which the person saw and went on from.
 """
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 from core.knowledge.document_definitions import called, said_at
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.labels import labelled, table_label
+from core.knowledge.model import KnowledgeSnapshot, TermRef
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked, quoted_words
 from core.query.document_statements import said, statements
 from core.query.held import class_names, held_in
-from core.query.spec import AlsoAsked, AssumedTerm, Clarification, QuerySpec
+from core.query.notes import Note, note
+from core.query.previous_answer import previous_answer
+from core.query.proposals import columns_of
+from core.query.spec import AlsoAsked, AssumedTerm, Clarification, Option, QuerySpec
+from core.query.spec_edit import parts_on
 
+# What an answer says of a word it read by its writer's guess and did not ask.
+READ_AS = "word.read_as"
 # What the writer adds in brackets beside a word: the column or the code it read it as.
 _OPENS, _CLOSES = r"(\[\uff08\uff3b\u3010", r")\]\uff09\uff3d\u3011"
 _ASIDE = re.compile(rf"\s*[{_OPENS}][^{_OPENS}{_CLOSES}]*[{_CLOSES}]\s*")
@@ -132,16 +150,90 @@ def person_said(
     return [text for text in (question, *asked_before, *replies) if text.strip()]
 
 
-def _a_document_s_own(snapshot: KnowledgeSnapshot, word: str, person: Sequence[str]) -> bool:
+def _a_document_s_own(
+    snapshot: KnowledgeSnapshot, guess: AssumedTerm, person: Sequence[str]
+) -> bool:
     """A word a document's statement given with the question writes, in its own language or one
     it was prepared in, and the person did not, in this spelling or another (said_at): one
     they wrote is theirs, however the writer lists it. What the writer adds beside it in
     brackets ("settlement date (stl_dt)") is no part of it."""
-    word = _ASIDE.sub(" ", word).strip() or word
     given = [text for s in statements(snapshot) for text in (s.whole, s.prepared) if text]
-    if not given or not said(word, given) or said(word, person):
+    word = _bare(guess)
+    return bool(given) and said(word, given) and not _said_by(person, snapshot, word)
+
+
+def _bare(word: AssumedTerm) -> str:
+    """The word itself, without what its writer adds beside it in brackets."""
+    return _ASIDE.sub(" ", word.term).strip() or word.term.strip()
+
+
+def _said_by(person: Sequence[str], snapshot: KnowledgeSnapshot, word: str) -> bool:
+    """Whether the person wrote the word, in this spelling or another."""
+    return said(word, person) or any(
+        said_at(snapshot, word, text, names={}) is not None for text in person
+    )
+
+
+def _read_before(snapshot: KnowledgeSnapshot, spec: QuerySpec, word: AssumedTerm) -> bool:
+    """Whether the answer the person went on from read the word as this spec does: each part
+    of this one on what the word is tied to is a part of that one. A word that needs a rule
+    was read by one there only where the question before said it too: one said first now
+    ("of the large ones") is read by nothing the answer before it held."""
+    before = previous_answer()
+    if before is None or before.spec is None:
         return False
-    return all(said_at(snapshot, word, text, names={}) is None for text in person)
+    if word.needs_rule is not False and not _said_by([before.question], snapshot, _bare(word)):
+        return False
+    columns = columns_of(snapshot, word.refers)
+    now = parts_on(spec, columns)
+    return bool(now) and now <= parts_on(before.spec, columns)
+
+
+def others(snapshot: KnowledgeSnapshot, word: AssumedTerm) -> list[TermRef]:
+    """What else of the catalog a word could name than what it was read as: what its writer
+    says it could, and, of a word read as a column, every other whose own label says it
+    whole ("status" of a review, where a payment has one too), but the other end of a
+    relationship of the one read, which holds the same."""
+    read = {_ref(snapshot, r) for r in word.refers}
+    found = {k: r for r in word.could_be if (k := _ref(snapshot, r)) is not None and k not in read}
+    columns = columns_of(snapshot, word.refers)
+    if len(columns) == 1 and not any(r.values for r in word.refers):
+        [(table, column)] = columns
+        same = {(table, column)}
+        for j in snapshot.joins:
+            for child, parent in j.pairs:
+                ends = {(j.child_table, child), (j.parent_table, parent)}
+                same |= ends if (table, column) in ends else set()
+        for t in snapshot.tables:
+            for c in t.columns:
+                names = [n for n in (c.label, *c.synonyms) if n.strip()]
+                if (t.id, c.name) not in same and any(
+                    said_at(snapshot, _bare(word), n, names={}) is not None for n in names
+                ):
+                    found.setdefault((t.id, c.name, ()), TermRef(table=t.id, column=c.name))
+    return list(found.values())
+
+
+def _ref(snapshot: KnowledgeSnapshot, ref: TermRef) -> tuple[str, str, tuple[str, ...]] | None:
+    """One column of the catalog and the values of it a reference names; None of any other."""
+    if not (held := columns_of(snapshot, [ref])):
+        return None
+    [(table, column)] = held
+    return (table, column, tuple(sorted(ref.values)))
+
+
+def _plain(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, word: AssumedTerm, person: Sequence[str] | None
+) -> bool:
+    """A word that calls something the data holds by another name and could name nothing else
+    of it, or one the person never wrote: read as it was read, and said with the answer."""
+    if _read_before(snapshot, spec, word):
+        return True
+    if word.needs_rule is not False or not columns_of(snapshot, word.refers):
+        return False
+    return (person is not None and not _said_by(person, snapshot, _bare(word))) or not others(
+        snapshot, word
+    )
 
 
 def _reads_as(word: AssumedTerm) -> Literal["stored", "condition"]:
@@ -155,6 +247,34 @@ def unasked(
     spec: QuerySpec,
     answered: Sequence[Mapping[str, str]] | None,
     person: Sequence[str] | None = None,
+) -> list[AssumedTerm]:
+    """The words an answerable spec reads by its writer's guess that are the person's to say
+    the meaning of (_guesses), each once, in the writer's order."""
+    guesses = _guesses(snapshot, spec, answered, person)
+    return [word for word in guesses if not _plain(snapshot, spec, word, person)]
+
+
+def read_as(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    answered: Sequence[Mapping[str, str]] | None,
+    person: Sequence[str] | None = None,
+) -> list[Note]:
+    """What an answer says of each word it read by its writer's guess and asked no one (_plain):
+    no reading of the writer's own rests under a figure unsaid."""
+    guesses = _guesses(snapshot, spec, answered, person)
+    return [
+        note(READ_AS, word=word.term.strip(), meaning=word.meaning.strip())
+        for word in guesses
+        if _plain(snapshot, spec, word, person)
+    ]
+
+
+def _guesses(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    answered: Sequence[Mapping[str, str]] | None,
+    person: Sequence[str] | None,
 ) -> list[AssumedTerm]:
     """The words an answerable spec reads by its writer's guess that no one answered in this
     conversation and the knowledge does not name, each once, in the writer's order. `person`:
@@ -176,11 +296,41 @@ def unasked(
             and key not in known
             and not (period and key in period)
             and not _named_otherwise(snapshot, word.term, known)
-            and not (person is not None and _a_document_s_own(snapshot, word.term, person))
+            and not (person is not None and _a_document_s_own(snapshot, word, person))
             and not _declared_output(snapshot, spec, word)
         ):
             found.setdefault(key, word)
     return list(found.values())
+
+
+# The ways a word is offered to be read, at most.
+WAYS = 4
+
+
+def _ways(snapshot: KnowledgeSnapshot, word: AssumedTerm) -> list[Option]:
+    """What a word could name, each a choice called as the catalog calls it: what it was read
+    as first. None where that is no choice of two."""
+    refs = [r for r in (*word.refers, *others(snapshot, word)) if _ref(snapshot, r) is not None]
+    if len({_ref(snapshot, r) for r in word.refers}) != 1:
+        return []  # read as several columns together: no one of them is the reading
+    names = {c: labelled(snapshot, *c) for r in refs for c in [_column(snapshot, r)]}
+    shared = Counter(names.values())
+    ways: dict[str, Option] = {}
+    for ref in refs:
+        table, column = _column(snapshot, ref)
+        name = names[table, column]
+        # Two columns of one name are told apart by the table each is of.
+        called = name if shared[name] == 1 else f"{table_label(snapshot, table)} · {name}"
+        label = f"{called}: {', '.join(ref.values)}" if ref.values else called
+        held = TermRef(table=table, column=column, values=ref.values)
+        meaning = f"{word.term.strip()}: {label}"
+        ways.setdefault(label, Option(label=label, meaning=meaning, refers=[held]))
+    return list(ways.values())[:WAYS] if len(ways) > 1 else []
+
+
+def _column(snapshot: KnowledgeSnapshot, ref: TermRef) -> tuple[str, str]:
+    [found] = columns_of(snapshot, [ref])
+    return found
 
 
 def assumed_asked(
@@ -196,15 +346,18 @@ def assumed_asked(
     if not words:
         return spec
     first, *rest = words
+    term = first.term.strip()
+    ways = [] if rest or first.needs_rule is not False else _ways(snapshot, first)
     question = (
         asked("assumed_words", options="", words=quoted_words([w.term.strip() for w in words]))
         if rest
-        else asked("assumed", options="", word=first.term.strip())
+        else asked("assumed_which" if ways else "assumed", options="", word=term)
     )
     asking = Clarification(
         kind="term",
-        term=first.term.strip(),
+        term=term,
         question=question,
+        options=ways,
         reads_as=_reads_as(first),
         also=[AlsoAsked(term=w.term.strip(), reads_as=_reads_as(w)) for w in rest],
     )

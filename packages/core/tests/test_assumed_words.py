@@ -8,18 +8,32 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import pytest
+
 from core.documents.evidence import GivenRule
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import TermKnowledge, TermRef, TextForm
 from core.query.answer import answer
 from core.query.asked_words import READER
-from core.query.assumed_words import assumed_asked, person_said, unasked
-from core.query.spec import AlsoAsked, AssumedTerm
+from core.query.assumed_words import READ_AS, assumed_asked, person_said, read_as, unasked
+from core.query.intent import tool_spec
+from core.query.previous_answer import PreviousAnswer, following
+from core.query.spec import (
+    AlsoAsked,
+    AssumedTerm,
+    Condition,
+    Dimension,
+    Expression,
+    Measure,
+    QuerySpec,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, by_country, result_rows
 
 AMOUNT = TermRef(table="dw.sales", column="amt")
+KIND = TermRef(table="dw.sales", column="user_type_cd")
+SERVER = TermRef(table="dw.sales", column="server_cd")
 
 
 def guessed(*words: str, values: tuple[str, ...] = ()):
@@ -207,3 +221,297 @@ def test_the_question_back_is_said_in_the_reader_s_language():
         READER.reset(token)
     assert one.clarify.question.startswith("The knowledge does not define 'big markets'.")
     assert "'big markets', 'key countries'" in two.clarify.question
+
+
+def named(word: str, *could_be: TermRef, refers: TermRef = AMOUNT, **extra) -> QuerySpec:
+    """A spec whose writer read a word as another name of something the data holds."""
+    guess = AssumedTerm(
+        term=word, meaning=f"{word}: read so", refers=[refers], needs_rule=False,
+        could_be=[*could_be],
+    )  # fmt: skip
+    return by_country(assumed_terms=[guess], **extra)
+
+
+def labelled(**labels: str):
+    """SNAPSHOT with a label on some columns of its sales and its servers."""
+    tables = [
+        t.model_copy(
+            update={
+                "columns": [
+                    c.model_copy(update={"label": labels.get(f"{t.name}_{c.name}", c.label)})
+                    for c in t.columns
+                ]
+            }
+        )
+        for t in SNAPSHOT.tables
+    ]
+    return SNAPSHOT.model_copy(update={"tables": tables})
+
+
+ASKED_FOR = person_said("거래액은 국가별로 얼마인가요?", None, None)
+
+
+def test_a_name_that_could_be_nothing_else_is_read_and_said_with_the_answer():
+    """Asked back what they mean by it, the person can only say the word again."""
+    got = asked(named("큰 시장"))
+    assert got.status == "answered" and got.rows and got.clarification is None
+    assert got.spec is not None and [w.term for w in got.spec.assumed_terms] == ["큰 시장"]
+    # Said beside its figures, wherever the answer is read.
+    [said] = [n for n in got.notes if n.code == READ_AS]
+    assert said.params == {"word": "큰 시장", "meaning": "큰 시장: read so"}
+
+
+def test_only_a_word_read_by_a_guess_and_asked_of_no_one_is_said_so():
+    [said] = read_as(SNAPSHOT, named("큰 시장"), None)
+    assert (said.code, said.params["word"]) == (READ_AS, "큰 시장")
+    # Not one the person said the meaning of, one the knowledge names, one asked back, nor
+    # any word of a question asked back or refused.
+    assert read_as(SNAPSHOT, named("큰 시장"), [{"term": "큰 시장", "meaning": "m"}]) == []
+    assert read_as(SNAPSHOT, named(SNAPSHOT.metrics[0].label), None) == []
+    assert read_as(SNAPSHOT, named("큰 시장", KIND), None) == []
+    assert read_as(SNAPSHOT, guessed("큰 시장"), None) == []
+    refused = named("큰 시장").model_copy(update={"answerable": False})
+    assert read_as(SNAPSHOT, refused, None) == []
+
+
+def test_the_review_reads_the_answer_without_the_writer_s_word_for_its_own_guess():
+    """As the spec it reads leaves the guess out: it judges the SQL by the question."""
+
+    class Both(FakeModel):
+        """The writer's spec, then a review that finds it right."""
+
+        reviewed: str = ""
+
+        def converse(self, **request):
+            [tool] = [t for t in request["toolConfig"]["tools"] if "toolSpec" in t]
+            if tool["toolSpec"]["name"] != "record_review":
+                return super().converse(**request)
+            Both.reviewed = json.dumps(request["messages"], ensure_ascii=False)
+            use = {"name": "record_review", "toolUseId": "r", "input": {"answers": True}}
+            return {"output": {"message": {"content": [{"toolUse": use}]}}, "usage": {}}
+
+    got = answer(
+        "큰 시장의 국가별 매출", SNAPSHOT,
+        client=Both(named("큰 시장").model_dump(mode="json")), model_id="m",
+        run_sql=lambda *_: result_rows(), today=date(2026, 9, 24), check=True,
+    )  # fmt: skip
+    assert got.status == "answered" and [n.code for n in got.notes].count(READ_AS) == 1
+    assert "read_as" in Both.reviewed and "read so" not in Both.reviewed
+
+
+def test_a_word_someone_has_to_set_a_rule_for_is_asked_whatever_it_is_read_as():
+    rule = named("큰 시장").assumed_terms[0].model_copy(update={"needs_rule": True})
+    spec = assumed_asked(SNAPSHOT, by_country(assumed_terms=[rule]), None)
+    assert spec.clarify is not None and spec.clarify.options == []
+    assert spec.clarify.question.startswith("'큰 시장'의 뜻이 지식에 없습니다.")
+    # What else it could be is no way of setting its rule: none is offered as one.
+    wider = rule.model_copy(update={"could_be": [KIND]})
+    assert assumed_asked(SNAPSHOT, by_country(assumed_terms=[wider]), None).clarify.options == []
+    # A spec written before its writer was asked says nothing of it: asked, as before.
+    assert [w.term for w in unasked(SNAPSHOT, guessed("큰 시장"), None)] == ["큰 시장"]
+
+
+def test_a_name_read_as_nothing_the_catalog_holds_is_asked():
+    for refers in (
+        [],
+        [TermRef(table="dw.sales")],
+        [TermRef(table="dw.sales", column="no_such_column")],
+        [TermRef(table="dw.nowhere", column="amt")],
+    ):
+        guess = named("거래액").assumed_terms[0].model_copy(update={"refers": refers})
+        spec = by_country(assumed_terms=[guess])
+        assert [w.term for w in unasked(SNAPSHOT, spec, None, ASKED_FOR)] == ["거래액"], refers
+
+
+@pytest.mark.parametrize(
+    ("language", "question"),
+    [
+        ("ko", "'거래처'은(는) 다음 중 무엇을 말하나요?"),
+        ("en", "Which of these do you mean by '거래처'?"),
+        ("ja", "「거래처」は次のどれを指しますか?"),
+    ],
+)
+def test_a_name_that_could_be_another_thing_is_asked_with_what_it_could_be(language, question):
+    known = labelled(sales_user_type_cd="고객 구분", sales_server_cd="서버")
+    spec = named("거래처", SERVER, refers=KIND)
+    token = READER.set(language)
+    try:
+        asking = assumed_asked(known, spec, None).clarify
+    finally:
+        READER.reset(token)
+    assert asking is not None and asking.question == question
+    assert asking.kind == "term" and asking.term == "거래처"
+    # What it was read as first, each picked as the column it is.
+    assert [(o.label, o.meaning, o.refers) for o in asking.options] == [
+        ("고객 구분", "거래처: 고객 구분", [KIND]),
+        ("서버", "거래처: 서버", [SERVER]),
+    ]
+
+
+def test_a_value_that_could_be_another_is_asked_with_both():
+    new = KIND.model_copy(update={"values": ["NEW"]})
+    either = KIND.model_copy(update={"values": ["NEW", "BACK"]})
+    asking = assumed_asked(SNAPSHOT, named("새 손님", either, refers=new), None).clarify
+    assert asking is not None and asking.reads_as == "condition"
+    assert [o.label for o in asking.options] == ["user_type_cd: NEW", "user_type_cd: NEW, BACK"]
+    assert [o.refers for o in asking.options] == [[new], [either]]
+    # The same values said again are no other.
+    again = KIND.model_copy(update={"values": ["BACK", "NEW"]})
+    assert unasked(SNAPSHOT, named("새 손님", again, refers=either), None) == []
+
+
+def test_what_the_catalog_does_not_hold_is_no_other_thing_a_name_could_be():
+    nowhere = [TermRef(table="dw.sales", column="no_such_column"), TermRef(table="dw.sales")]
+    assert unasked(SNAPSHOT, named("거래액", *nowhere, AMOUNT), None) == []
+
+
+def test_a_name_another_column_s_own_label_says_is_asked_though_its_writer_saw_no_other():
+    known = labelled(sales_user_type_cd="회원 상태", sales_server_cd="서버 상태")
+    asking = assumed_asked(known, named("상태", refers=KIND), None).clarify
+    assert asking is not None
+    assert [o.label for o in asking.options] == ["회원 상태", "서버 상태"]
+    # A label that says less than the word, or runs it into another, does not say it.
+    for word in ("접속 상태", "상"):
+        assert unasked(known, named(word, refers=KIND), None) == [], word
+    # Nor is one read as some of a column's values any other column.
+    new = KIND.model_copy(update={"values": ["NEW"]})
+    assert unasked(known, named("상태", refers=new), None) == []
+
+
+def test_two_of_one_label_are_told_apart_by_the_table_each_is_of():
+    known = labelled(sales_user_type_cd="상태", server_server_nm="상태")
+    asking = assumed_asked(known, named("상태", refers=KIND), None).clarify
+    assert asking is not None
+    assert [o.label for o in asking.options] == ["sales · 상태", "server · 상태"]
+
+
+def test_the_other_end_of_a_relationship_is_the_same_thing_said_twice():
+    known = labelled(sales_server_cd="서버", server_server_cd="서버", server_server_nm="서버 이름")
+    guess = named("서버", refers=SERVER)
+    # The name of the server is another thing than its code; the code it is joined by is not.
+    asking = assumed_asked(known, guess, None).clarify
+    assert asking is not None and [o.label for o in asking.options] == ["서버", "서버 이름"]
+    joined = labelled(sales_server_cd="서버", server_server_cd="서버")
+    assert unasked(joined, guess, None) == []
+
+
+def test_several_columns_read_together_are_asked_as_one_word_with_no_choice():
+    """No one of them is the reading, so none is offered as it."""
+    both = named("거래처", AMOUNT, refers=KIND).assumed_terms[0]
+    both = both.model_copy(update={"refers": [KIND, SERVER]})
+    asking = assumed_asked(SNAPSHOT, by_country(assumed_terms=[both]), None).clarify
+    assert asking is not None and asking.options == []
+    assert asking.question.startswith("'거래처'의 뜻이 지식에 없습니다.")
+
+
+def test_at_most_four_ways_are_offered_and_several_words_are_asked_with_none():
+    every = [
+        TermRef(table="dw.sales", column=c)
+        for c in ("payment_time", "country_cd", "game_id", "guid", "expt_yn")
+    ]
+    asking = assumed_asked(SNAPSHOT, named("거래처", *every, refers=KIND), None).clarify
+    assert asking is not None and len(asking.options) == 4
+    assert asking.options[0].label == "user_type_cd"
+    first = named("거래처", SERVER, refers=KIND).assumed_terms
+    second = named("거래액", KIND).assumed_terms
+    together = assumed_asked(SNAPSHOT, by_country(assumed_terms=[*first, *second]), None).clarify
+    assert together is not None and together.options == []
+    assert together.also == [AlsoAsked(term="거래액")]
+
+
+def test_a_name_the_person_never_wrote_is_not_asked_of_them():
+    """The writer's own word for what a rule or a figure reads: shown with the answer."""
+    spec = named("외부 대행비", KIND)
+    assert unasked(SNAPSHOT, spec, None, ASKED_FOR) == []
+    theirs = person_said("외부대행비는 국가별로 얼마인가요?", None, None)
+    assert [w.term for w in unasked(SNAPSHOT, spec, None, theirs)] == ["외부 대행비"]
+    # Unknown who wrote it, it is theirs.
+    assert unasked(SNAPSHOT, spec, None, None)
+    # One that needs a rule is asked, whoever's word it is.
+    rule = spec.assumed_terms[0].model_copy(update={"needs_rule": True})
+    assert unasked(SNAPSHOT, by_country(assumed_terms=[rule]), None, ASKED_FOR)
+
+
+def before(spec: QuerySpec, question: str = "국가별 거래액은?") -> PreviousAnswer:
+    return PreviousAnswer(question=question, engine="spec", sql="SELECT 1", spec=spec)
+
+
+PAID = Condition(table="dw.sales", column="payment_time", op="is null")
+UNPAID = TermRef(table="dw.sales", column="payment_time")
+
+
+def test_a_word_read_as_the_answer_before_read_it_is_not_asked_again():
+    """The person saw what it was read as and went on from it."""
+    spec = named("미수", AMOUNT, refers=UNPAID, filters=[PAID])
+    assert unasked(SNAPSHOT, spec, None, person_said("미수는?", None, None))
+    with following(before(by_country(filters=[PAID]))):
+        assert unasked(SNAPSHOT, spec, None, person_said("미수는?", None, None)) == []
+    # Read otherwise than it did, by nothing of it, or with no spec to look at, it is asked.
+    kept = PAID.model_copy(update={"op": "is not null"})
+    for other in (by_country(filters=[kept]), by_country()):
+        with following(before(other)):
+            assert unasked(SNAPSHOT, spec, None), other.filters
+    with following(PreviousAnswer(question="q", engine="direct", sql="SELECT 1")):
+        assert unasked(SNAPSHOT, spec, None)
+    # A figure's own condition, a breakdown and a figure are read the same way too.
+    figure = Measure(table="dw.sales", aggregation="sum", column="amt", label="금액")
+    owned = figure.model_copy(update={"filters": [PAID]})
+    with following(before(by_country(measures=[owned]))):
+        assert unasked(SNAPSHOT, spec, None) == []
+        assert unasked(SNAPSHOT, named("거래액", KIND, measures=[figure]), None) == []
+        assert unasked(SNAPSHOT, named("거래액", KIND, measures=[figure], filters=[
+            Condition(table="dw.sales", column="amt", op=">", value="0")
+        ]), None)  # fmt: skip
+
+
+def test_a_breakdown_and_a_computed_figure_are_read_as_the_answer_before_read_them():
+    kind = Dimension(table="dw.sales", column="user_type_cd", label="구분")
+    by_kind = by_country(dimensions=[kind])
+    word = named("거래처", SERVER, refers=KIND).assumed_terms
+    now = by_kind.model_copy(update={"assumed_terms": word})
+    with following(before(by_kind)):
+        assert unasked(SNAPSHOT, now, None) == []
+    with following(before(by_country())):
+        assert unasked(SNAPSHOT, now, None)
+    # A figure whose formula reads the column reads it as much as one of the column alone.
+    half = Expression.model_validate(
+        {"op": "/", "left": {"column": "dw.sales.amt"}, "right": {"number": 2}}
+    )
+    figure = Measure(table="dw.sales", aggregation="sum", expression=half, label="절반")
+    whole = Measure(table="dw.sales", aggregation="sum", column="amt", label="금액")
+    now = named("거래액", KIND, measures=[figure])
+    with following(before(by_country(measures=[figure]))):
+        assert unasked(SNAPSHOT, now, None) == []
+    with following(before(by_country(measures=[whole]))):
+        assert unasked(SNAPSHOT, now, None)
+
+
+def test_a_word_the_spec_reads_nothing_by_was_not_read_before():
+    """Listed as read and nowhere in the query, it is the person's to say."""
+    with following(before(by_country())):
+        assert unasked(SNAPSHOT, named("미수", AMOUNT, refers=UNPAID), None)
+
+
+def test_a_rule_said_first_now_is_not_one_the_answer_before_read():
+    """Of "the large ones", after a figure the answer before showed, that figure is no rule."""
+    figure = Measure(table="dw.sales", aggregation="sum", column="amt", label="금액")
+    guess = named("큰 시장").assumed_terms[0].model_copy(update={"needs_rule": True})
+    spec = by_country(measures=[figure], assumed_terms=[guess])
+    with following(before(by_country(measures=[figure]))):
+        assert [w.term for w in unasked(SNAPSHOT, spec, None)] == ["큰 시장"]
+    # Said in the question before, whose answer read it so, it was seen and gone on from.
+    with following(before(by_country(measures=[figure]), "큰 시장의 국가별 거래액은?")):
+        assert unasked(SNAPSHOT, spec, None) == []
+
+
+def test_the_writer_says_of_each_guess_what_it_takes_to_read_it():
+    for membership in (False, True):
+        [tool] = [tool_spec(SNAPSHOT, membership=membership)["toolSpec"]["inputSchema"]["json"]]
+        guess = tool["$defs"]["AssumedTerm"]
+        assert {"needs_rule", "could_be"} <= set(guess["required"])
+        assert guess["properties"]["needs_rule"]["type"] == "boolean"
+        assert guess["properties"]["could_be"]["type"] == "array"
+        assert not any("default" in guess["properties"][f] for f in ("needs_rule", "could_be"))
+    # A spec kept from before it was asked is written out as it was.
+    was = {"term": "큰 시장", "meaning": "m", "refers": [AMOUNT.model_dump(mode="json")]}
+    assert AssumedTerm.model_validate(was).model_dump(mode="json") == was

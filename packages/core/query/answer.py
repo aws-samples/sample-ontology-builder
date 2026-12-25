@@ -41,7 +41,7 @@ from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import asked as asked_sentence
-from core.query.assumed_words import assumed_asked, person_said
+from core.query.assumed_words import READ_AS, assumed_asked, person_said, read_as
 from core.query.catalog_lacks import Found, lacks_all
 from core.query.catalog_lacks import found as found_held
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
@@ -1434,15 +1434,16 @@ def _spec_path(
             return not_of_the_period(moved)
         # A word read as a computed figure is asked how it is computed (computed_terms).
         # A word read by the writer's own guess, no knowledge or person defining it, is asked
-        # back before any answer rests on it (assumed_words); a route a person picked is
-        # resumed as it was read.
+        # back before any answer rests on it (assumed_words), or said with the answer where it
+        # is another name of what the data holds; a route a person picked is resumed as it
+        # was read.
+        person = person_said(question, history, answered)
         written = (
             authored.spec
             if authored.replayed
-            else assumed_asked(
-                state.snapshot, authored.spec, answered, person_said(question, history, answered)
-            )
+            else assumed_asked(state.snapshot, authored.spec, answered, person)
         )
+        guess_said = read_as(state.snapshot, authored.spec, answered, person)
         spec = as_asked(written, answered)
         if (word := asked_again(state.snapshot, written, spec, answered)) is not None:
             if not partial_spent and not authored.replayed and state.via_repair is None:
@@ -1919,7 +1920,7 @@ def _spec_path(
                     "notes": list(meaning.notes),
                 }
             ), None
-        period_said = [*held_said, *meaning.notes]
+        period_said = [*guess_said, *held_said, *meaning.notes]
         reading = meaning.reading
         # A sense refused is said after the family and service gates: a question back
         # they allow is asked, never lost to it.
@@ -3587,7 +3588,8 @@ def _reviewed(
         question,
         read_of(spec, snapshot, found.read, spec_scope(snapshot, spec)),
         display_sql if display_sql is not None else result.sql,
-        texts(result.notes),
+        # (A guess its writer said is its own is the reader's to judge, as read_of leaves it.)
+        texts([n for n in result.notes if n.code != READ_AS]),
         found.columns,
         found.rows,
         client=client,

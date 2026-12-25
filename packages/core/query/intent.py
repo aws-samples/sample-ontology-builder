@@ -571,6 +571,14 @@ def tool_spec(
     # API's schema (Clarification.also), so a screen reading `question` alone is unchanged.
     if not membership:
         _with_also(definitions)
+    # What it takes to read a word by a guess is asked with each one (assumed_words); a spec
+    # written before it was asked for reads without it.
+    guess = definitions["AssumedTerm"]
+    guess["required"] = [*guess["required"], "needs_rule", "could_be"]
+    guess["properties"]["needs_rule"]["type"] = "boolean"
+    for left in ("anyOf", "default"):
+        guess["properties"]["needs_rule"].pop(left)
+    guess["properties"]["could_be"].pop("default")
     # A newly authored spec is a closed contract, including nested objects. Storage
     # readers keep their permissive defaults for specs written by another release.
     for model in [schema, *definitions.values()]:

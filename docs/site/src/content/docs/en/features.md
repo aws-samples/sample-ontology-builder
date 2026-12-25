@@ -184,7 +184,7 @@ Question
 
 - The first path does not let the model write SQL. The model only fills a QuerySpec, a fixed structure for what the question asks (figures, groupings, conditions, period), and the compiler decides the tables, the joins, the dates and the SQL from the knowledge, or refuses the QuerySpec with a code ([QuerySpec Compiler](./queryspec.md))
 - An answer keeps its rows together with how they were made: the SQL, the notes that say how each figure was counted, the tables and rules that were read, the paths tried before the one that answered, and the knowledge version
-- What only the person can decide is asked back: a word the knowledge does not know, a value left open, or which of several relationships to use
+- What only the person can decide is asked back: a word that needs a rule the knowledge does not hold, a value left open, or which of several relationships to use
 - The days of a relative period such as "last week" are found on the calendar by code. A period wholly outside the data is refused, never answered with a blank figure or 0. A relative period wholly after the newest data is the exception: when the answer is one figure, it is counted once more back from the data's newest day, and the answer says so
 - The model is chosen for each question: Claude Sonnet 5.5 (default), Opus 5.5 or Haiku 5.5
 - A question's queries are stopped at a scan limit, 20 GiB by default

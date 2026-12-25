@@ -436,6 +436,9 @@ export default {
     default_filter_lifted:
       "The question was read as asking for another {{column}}, all of them, or a breakdown by it, so the default filter '{{term}}' ({{values}}) was not applied.",
   },
+  word: {
+    read_as: "'{{word}}' is not defined in the knowledge, so it was read as: {{meaning}}",
+  },
   told: {
     number_unheld:
       "The definition of '{{term}}' states {{number}}, which the SQL does not hold: {{words}}",

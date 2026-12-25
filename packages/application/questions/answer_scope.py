@@ -837,6 +837,8 @@ SAID_NOTES = frozenset(
         # to (value_mappings, proposals), in their own values and words.
         "told.mapping_unsourced",
         "told.assumed",
+        # A word of the question as the writer read it, in the writer's words (assumed_words).
+        "word.read_as",
         # A definition the person gave in this conversation, held and applied by the code,
         # in its own words and columns (core.query.held, plan/binding.py).
         "held.applied",
