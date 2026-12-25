@@ -368,6 +368,31 @@ def test_a_term_and_its_condition_do_not_settle_each_other_by_a_figure_called_so
     assert figure(view, alone, "완료된 것만 완료 건당 시간은?") == pytest.approx(17 / 6, abs=5e-4)
 
 
+def test_the_word_beside_the_name_may_be_of_a_figure_counted_by_it():
+    """The document's 32 hours for the 2 reworks, or the 3 hours of these: the figure beside is
+    called by other words and counts the rows the question says."""
+    per = definition("b4", "재작업 건당 시간", hours("시간"), count("재작업 건수", REWORK))
+    view, question = world(per), "재작업 건당 시간과 재작업한 수리의 수는?"
+    asked = spec(ref(per), count("다시 한 건수", REWORK), **SAID)
+    assert told(view, asked, question) == UNSETTLED
+    assert kept(view, asked, question)[0][:2] == (1.5, 2)
+
+
+def test_of_a_name_without_the_term_and_of_a_term_left_out_the_word_is_of_the_rows():
+    """The question says the rows, and a figure beside is of them and called so: 17 hours of the
+    6 done, for a definition whose name does not say them, and 15 of the 2 others."""
+    others = cond("status", "!=", "done")
+    per = definition("c4", "건당 시간", hours("h"), count("n", DONE))
+    asked = spec(ref(per, filters=[DONE]), count("완료 건수", DONE), used_terms=["완료"])
+    found = told(world(per), asked, "완료된 것만 놓고 건당 시간과 완료 건수는?")
+    assert found[0][:2] == (pytest.approx(17 / 6, abs=5e-4), 6)
+    left = definition("c5", "완료 제외 건당 시간", hours("h"), count("n", others))
+    beside, said = count("완료 제외 건수", others), {"excluded_terms": ["완료"]}
+    asked = spec(ref(left, filters=[others]), beside, **said)
+    question = "완료 제외한 것만 놓고 완료 제외 건당 시간과 완료 제외 건수는?"
+    assert told(world(left), asked, question)[0][:2] == (7.5, 2)
+
+
 def test_a_term_the_question_says_of_no_rows_does_not_settle_its_own_condition():
     """Asked after another, the hours per repair done: the term of the whole question and its
     condition beside the id say one thing twice, and either alone is asked of. Said of the rows,
@@ -404,6 +429,27 @@ def test_a_term_is_the_definitions_own_of_the_rows_the_rest_leaves():
     beside = spec(ref(share, **SAID, filters=[TYRE]))
     assert told(view, beside, question) == UNSETTLED
     assert kept(view, beside, question)[0][:3] == (0.25, 1, 4)
+
+
+def test_a_share_that_is_one_number_of_every_row_and_the_term_that_is_its_own():
+    """Every repair of 5 hours or more has its hours on record: 1 by the document, and of the
+    rows of the term. Of those not reworked none is reworked: 0, and the term does not make it
+    so, for of its rows there is none."""
+    long, known = cond("hours", ">=", "5"), cond("hours", "is not null", "")
+    held = definition("c6", "기록률", count("r", long, known), count("n", long))
+    view = world(held, terms=of_term(known, name="기록"))
+    for question, *beside in (
+        ("기록률은?",),
+        ("그 값은?",),
+        ("기록률과 기록 건수는?", count("기록 건수")),
+    ):
+        asked = spec(ref(held), *beside, used_terms=["기록"])
+        assert figure(view, asked, question) == 1
+        assert [code for code, _ in noted(view, asked, question)] == ["held.restated"]
+    none = single(of("avg", where(REWORK, n(1), n(0)), "n", cond("rework", "=", "N")))
+    for asked in (spec(ref(none), **SAID), spec(ref(none, **SAID))):
+        assert told(world(none), asked, ALONE) == CONSTANT
+        assert figure(world(none), spec(ref(none)), ALONE) == 0
 
 
 def test_a_term_left_out_beside_the_name_says_the_rows():
