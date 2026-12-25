@@ -264,12 +264,14 @@ def read_held(
     expanded and tagged, a figure or a condition written by hand as a definition is that
     definition, one written otherwise sent back once (`may_send_back`), then applied over
     when it is one definition in one place, else refused, but for one that may be a part of
-    another number (plan/held.Unequal.more), which is its writer's. A replayed spec is not compared
-    by hand (it is no new writing): placed as it was stored. With nothing held and nothing
+    another number (plan/held.Unequal.more), which is its writer's. So is a metric taken for a
+    word that is defined otherwise (query/metrics_told.py). A replayed spec is not compared
+    (it is no new writing): placed as it was stored. With nothing held and nothing
     referred to, `spec` as it is. What is said of the rows of a document's calculation is read
     before it is placed (query/restated_rows.py): what cannot be is sent back once too, on
     whichever reading says it first (`may_tell_rows`), and read by what the writer was told
     then (`rows_told`). A replayed spec was settled when it was kept."""
+    from core.query import metrics_told
     from core.query.restated_rows import RowsRead, rows_read
 
     held = held_in(snapshot)
@@ -295,6 +297,15 @@ def read_held(
             notes.append(note("held.applied_over", term=unequal[0].term))
         else:
             return HeldReading(spec, refused=("held.unapplied", {"term": unequal[0].term}))
+    taken = [] if replayed else metrics_told.taken_otherwise(snapshot, spec, held, question)
+    if taken and may_send_back:
+        repairs.append(metrics_told.repair(taken))
+    elif taken:
+        over = metrics_told.applied_over(spec, taken)
+        if over is None:
+            return HeldReading(spec, refused=("held.unapplied", {"term": taken[0].held.term}))
+        spec = over
+        notes.append(note("held.applied_over", term=taken[0].held.term))
     try:
         if snapshot._document_definitions:
             from core.query.document_pairs import paired_request

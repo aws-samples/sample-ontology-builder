@@ -641,11 +641,13 @@ def still_held(
     """The definitions as the knowledge now holds their metrics: a metric gone, or now
     equivalent by structure to the document's (an edit made it so), is no longer one it
     conflicts with; one no longer conflicting and pending of nothing is held no more.
-    Measured outcomes stand as measured while their metric is unchanged. One read as rows
-    where its words name a figure another defines, whatever document says it, is no more
+    Measured outcomes stand as measured while their metric is unchanged. One pending of a
+    metric is told by its calculation where that was read since (metrics_told). One read as
+    rows where its words name a figure another defines, whatever document says it, is no more
     than its words (figures_named.built_on)."""
     from core.knowledge.definition_structure import StructuredDefinition, compare
     from core.knowledge.figures_named import built_on
+    from core.query.metrics_told import told_by_calculation
 
     if snapshot is None:
         return list(held)
@@ -676,16 +678,13 @@ def still_held(
             ]
             metrics = list(dict.fromkeys([*metrics, *now]))
             equivalent = [i for i in equivalent if i not in now]
-        if metrics or pending or d.terms or d.usable or d.named or d.read_as_words:
-            kept.append(
-                d.model_copy(
-                    update={
-                        "metrics": metrics,
-                        "pending": pending,
-                        "equivalent": equivalent,
-                    }
-                )
-            )
+        d = told_by_calculation(
+            snapshot,
+            d.model_copy(update={"metrics": metrics, "pending": pending, "equivalent": equivalent}),
+            held,
+        )
+        if d.metrics or d.pending or d.terms or d.usable or d.named or d.read_as_words:
+            kept.append(d)
     return kept
 
 

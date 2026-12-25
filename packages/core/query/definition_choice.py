@@ -2,9 +2,11 @@
 (knowledge/document_definitions.py).
 
 While the project has not decided between a document's definition of a word and a
-metric's it was found by structure to differ from (a confirmed conflict, the decision
-card it holds), a question saying the word whose spec computes that metric's figure
-(the metric, or its column) is asked back, as one word naming two metrics is
+metric's it was found to differ from (a confirmed conflict: by structure, the decision
+card it holds, or by the calculation it is read into, metrics_told), a question saying the
+word whose spec computes that metric's figure (the metric, or its column) is asked back, and
+so is one whose spec keeps the metric's rows for another figure where the document's word
+names other rows (metrics_told.names_other_rows), as one word naming two metrics is
 (metric_choice): never answered from the data's definition alone. Its options differ in
 their answers: a metric equivalent to the document's definition (by structure, or
 measured equal) is not an option of its own but said with the document's, and metrics
@@ -17,13 +19,14 @@ comparison is pending: then the answer says a document defines the word too
 
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel
 
+from core.analysis.interpret import condition_key
 from core.knowledge.definition_structure import StructuredDefinition, described, places_of
 from core.knowledge.document_definitions import (
     FORMULA_NAME,
@@ -52,6 +55,7 @@ from core.query.over_columns import INNER_NAME
 from core.query.spec import (
     Clarification,
     Condition,
+    ConditionTree,
     Dimension,
     Expression,
     InnerQuery,
@@ -86,20 +90,48 @@ def _computes(m: MetricKnowledge, metrics: set[str], columns: set[tuple[str, str
     )
 
 
+def _keeps(m: MetricKnowledge, spec: QuerySpec) -> bool:
+    """Whether a figure or a list of the spec is of the rows the metric's own conditions keep:
+    the word read as the metric has it, whatever is asked of them ("the average weight of the
+    damaged crates", kept by the metric's mark)."""
+
+    def every(conditions: Iterable[Condition | ConditionTree]) -> Iterator[Condition]:
+        for c in conditions:
+            if isinstance(c, Condition):
+                yield c
+            else:
+                yield from every(c.all_of)
+
+    own = {condition_key(f) for f in m.filters}
+    queries: list[QuerySpec | InnerQuery] = [spec, *([spec.over] if spec.over else [])]
+    # Those of each figure, or of the rows listed where there is none.
+    kept = [[*q.filters, *x] for q in queries for x in [y.filters for y in q.measures] or [[]]]
+    return bool(own) and any(
+        own <= {condition_key(c) for c in every(each) if c.table == m.table} for each in kept
+    )
+
+
 def _structure(m: MetricKnowledge) -> tuple[object, ...]:
     filters = sorted((f.column, f.op, str(f.value)) for f in m.filters)
     return (m.table, m.aggregation, m.target_column, tuple(filters), m.divide_by)
 
 
-def _document_option(definition: DocumentDefinition, same: list[MetricKnowledge]) -> Option:
+def _document_option(
+    snapshot: KnowledgeSnapshot, definition: DocumentDefinition, same: list[MetricKnowledge]
+) -> Option:
+    """A document's definition of a word a metric defines otherwise. One read into a calculation
+    carries it, the person's once picked (terms.term_from_option)."""
     name = definition.document_name or definition.document_id
     alike = ", ".join(m.label for m in same)
+    read = definition.calculation and definition.calculation.held
+    held = _executable(snapshot, definition) if read else None
     return Option(
         label=asked("document_definition", options="", word=name)[:120],
         description=(
             definition.meaning + (asked("same_definition", options="", word=alike) if alike else "")
         )[:300],
         meaning=f"'{definition.word}'은(는) {of_document(definition)} 정의: {definition.meaning}",
+        held=held.model_dump(mode="json") if held is not None else None,
         documents=[definition.document_id],
     )
 
@@ -207,6 +239,8 @@ def definition_choice(
 ) -> Clarification | None:
     """The question to ask back when the question says a word whose document definition
     a figure the spec computes conflicts with, undecided (module docstring); else None."""
+    from core.query.metrics_told import names_other_rows
+
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     metrics_read, columns_read = _read(spec)
     for _, held in _held_by_word(snapshot, question or ""):
@@ -216,8 +250,15 @@ def definition_choice(
         same = [
             valid[i] for i in dict.fromkeys(i for d in held for i in d.equivalent) if i in valid
         ]
-        computed = [m for m in conflicting if _computes(m, metrics_read, columns_read)]
-        if not computed or any(_computes(m, metrics_read, columns_read) for m in same):
+        computed = [
+            m
+            for m in conflicting
+            if _computes(m, metrics_read, columns_read)
+            or (_keeps(m, spec) and any(names_other_rows(snapshot, d, m) for d in held))
+        ]
+        if not computed or any(
+            _computes(m, metrics_read, columns_read) or _keeps(m, spec) for m in same
+        ):
             continue
         # The documents' definitions the conflict is with (one pending of its comparison
         # is no option: what it means is not known).
@@ -239,7 +280,7 @@ def definition_choice(
             # of no time is no answer to it.
             shown = [m for m in shown if m.time_column] or shown
         options = [
-            *(_document_option(d, same) for d in meanings),
+            *(_document_option(snapshot, d, same) for d in meanings),
             *(metric_option(snapshot, written, m) for m in shown),
         ]
         return Clarification(

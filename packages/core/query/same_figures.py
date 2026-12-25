@@ -23,7 +23,7 @@ written the same (core.query.plan.held.canonical).
 import math
 import random
 import re
-from collections.abc import Callable, Iterable, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Protocol
@@ -101,6 +101,13 @@ def conditions_alike(
     return _alike(a, b, _holds, days)
 
 
+def conditions_apart(
+    a: Condition | ConditionTree, b: Condition | ConditionTree, days: Set[Key] = frozenset()
+) -> bool:
+    """Two conditions keep other rows, told on rows: not where these compute no part of one."""
+    return _on_rows(a, b, _holds, days) is False
+
+
 def measures_alike(
     a: Sequence[Measure],
     b: Sequence[Measure],
@@ -112,19 +119,42 @@ def measures_alike(
     each by its place the column "m0", "m1"). By which thing the rows are gathered is not told
     here (core.query.document_things.one_thing)."""
     try:
-        for seed in range(_SETS):
-            rows = _Rows([*(of_each[0] or a), *(of_each[1] or b)], seed, days)
-            one, other = (
-                _figure(made, len(made) - 1, _Things(rows, of, seed) if of else rows)
-                for made, of in zip((a, b), of_each, strict=True)
-            )
-            if not _near(one, other):
-                return False
-        return True
+        return all(_near(one, other) for one, other in _figures(a, b, days, of_each))
     except Uncomputed:
         return [[_shape(m) for m in x] for x in (a, of_each[0])] == [
             [_shape(m) for m in x] for x in (b, of_each[1])
         ]
+
+
+def measures_apart(
+    a: Sequence[Measure], b: Sequence[Measure], days: Set[Key] = frozenset()
+) -> bool:
+    """The last of each is another figure, told on rows: not where these compute no part of one,
+    nor where one is the other in another unit (0.93, and 93 for a percent of it)."""
+    try:
+        told = [x for x in _figures(a, b, days) if x[0] or x[1]]
+    except Uncomputed:
+        return False
+    if any(not one or not other for one, other in told):
+        return True
+    times = [one / other for one, other in told if one and other]
+    return any(not _near(x, times[0]) for x in times)
+
+
+def _figures(
+    a: Sequence[Measure],
+    b: Sequence[Measure],
+    days: Set[Key],
+    of_each: tuple[Sequence[Measure], Sequence[Measure]] = ((), ()),
+) -> Iterator[tuple[float | None, float | None]]:
+    """What the last of each comes to, on each set of rows."""
+    for seed in range(_SETS):
+        rows = _Rows([*(of_each[0] or a), *(of_each[1] or b)], seed, days)
+        one, other = (
+            _figure(made, len(made) - 1, _Things(rows, of, seed) if of else rows)
+            for made, of in zip((a, b), of_each, strict=True)
+        )
+        yield one, other
 
 
 def classes_alike(
@@ -204,6 +234,13 @@ def _shape(m: Measure) -> Any:
 
 
 def _alike(a: Any, b: Any, read: Callable[[Any, Row], Any], days: Set[Key]) -> bool:
+    found = _on_rows(a, b, read, days)
+    return bool(canonical(a) == canonical(b)) if found is None else found
+
+
+def _on_rows(a: Any, b: Any, read: Callable[[Any, Row], Any], days: Set[Key]) -> bool | None:
+    """Whether the two are one on every row made for them; None where a part of one is not
+    computed here."""
     try:
         for seed in range(_SETS):
             for row in _Rows([a, b], seed, days).of(""):
@@ -211,7 +248,7 @@ def _alike(a: Any, b: Any, read: Callable[[Any, Row], Any], days: Set[Key]) -> b
                     return False
         return True
     except Uncomputed:
-        return bool(canonical(a) == canonical(b))
+        return None
 
 
 def _near(a: Any, b: Any) -> bool:
@@ -335,7 +372,9 @@ class _Rows:
         if table not in self._made:
             order = sorted(self._columns)
             at = random.Random(f"{self._seed}|{table}")
-            count = _ROWS + 7 * sorted({t for t, _ in order} | {table}).index(table)
+            # (As many more in each set, so a share of the rows is told from their number.)
+            count = _ROWS + self._seed
+            count += 7 * sorted({t for t, _ in order} | {table}).index(table)
             count += _FOR_EACH * (len(self._apart) - 1)
             self._made[table] = [self._row(order, at) for _ in range(count)]
         return self._made[table]
