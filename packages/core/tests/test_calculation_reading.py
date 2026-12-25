@@ -19,6 +19,7 @@ from core.knowledge.document_definitions import (
 from core.query import document_calculation as dc
 from core.query.definitions_read import definition_digest
 from core.query.held import HeldDefinition
+from core.query.intent import fitted_catalog
 from core.query.tooluse import decoded
 
 MACHINES = table(
@@ -564,6 +565,116 @@ def test_two_readings_of_classes_put_the_same_rows_in_each():
     given = classes(("light wear", rows("heat", "<=", "30")), FAIR, HEAVY)
     found = read(Writes(right, turned, given), GRADES)
     assert (found.held, found.why) == (None, "readings_apart")
+
+
+def belts(*sizes: str, **more) -> tuple:
+    """The plant with its belts, of the sizes given."""
+    size = column("size", "string", "code", values=list(sizes)).model_copy(update=more)
+    each = [column("belt_id", "string", "identifier"), size, column("bw", "double", "measure")]
+    wide = "Belt width in mm (formerly 'BeltWidth')."
+    each[-1] = each[-1].model_copy(update={"source_description": wide})
+    return snapshot([table("plant.belts", each)])
+
+
+def points(**each: float) -> dict:
+    numbers = [{"value": v, "number": n} for v, n in each.items()]
+    return {"mapped": {"table": "plant.belts", "column": "size", "numbers": numbers}}
+
+
+def meant(**said: str) -> list[dict]:
+    return [
+        {"table": "plant.belts", "column": "size", "value": v, "words": w} for v, w in said.items()
+    ]
+
+
+@pytest.mark.parametrize(
+    ("words", "sizes", "said"),
+    [
+        (
+            "Belt points: Small is 1, medium is 2 and large is 4.",
+            ("S", "M", "L", "Other"),
+            {"S": "Small", "M": "medium", "L": "large"},
+        ),
+        (
+            "벨트 점수: 소형은 1, 중형은 2, 대형은 4이다.",
+            ("소", "중", "대", "기타 규격"),
+            {"소": "소형", "중": "중형", "대": "대형"},
+        ),
+        (
+            "ベルト点数: 小型は1、中型は2、大型は4とする。",
+            ("小", "中", "大", "その他"),
+            {"小": "小型", "中": "中型", "大": "大型"},
+        ),
+    ],
+)
+def test_the_codes_of_a_column_are_the_short_forms_of_the_words_where_every_one_of_them_is(
+    words, sizes, said
+):
+    """2026-12-25: "1.0 for Male, Female" of a column of M, F and Other was asked back."""
+    scored = definition("Belt points", words)
+    each = dict(zip(said, (1, 2, 4), strict=True))
+    wrote = figure(points(**each), "plant.belts", codes=meant(**said))
+    found = read_as(scored, wrote, view=belts(*sizes))
+    assert isinstance(found, ReadCalculation) and found.held, found
+    # What was taken from the column's own codes is kept beside it.
+    assert found.grounds == [f"belts.size = {v}: {w}" for v, w in said.items()]
+    # Of a column with another code as short, the codes say nothing by themselves.
+    found = read_as(scored, wrote, view=belts(*sizes, "X"))
+    assert isinstance(found, list) or found.grounds == []
+
+
+def test_a_code_that_only_begins_as_a_word_does_is_no_short_form_of_it():
+    size = "Belt points: Active is 1 and basic is 2."
+    scored = definition("Belt points", size)
+    wrote = figure(points(A=1, B=2), "plant.belts", codes=meant(A="Active", B="basic"))
+    # A grade of A to D has two more, and a code alone says nothing of the others.
+    for view in (belts("A", "B", "C", "D"), belts("A", "B", "Ba")):
+        [fault] = read_as(scored, wrote, view=view)
+        assert fault.code == "value_unsaid"
+    # Nor is it where no words are quoted for it.
+    [fault] = read_as(scored, figure(points(A=1, B=2), "plant.belts"), view=belts("A", "B"))
+    assert fault.code == "value_unsaid"
+    alone = definition("Belt points", "Belt points: Active is 1.")
+    wrote = figure(points(A=1), "plant.belts", codes=meant(A="Active"))
+    [fault] = read_as(alone, wrote, view=belts("A", "Blocked"))
+    assert fault.code == "value_unsaid"
+    # Words another code begins too, and a word none of them begins.
+    both = definition("Belt points", "Belt points: Small is 1 and special is 2.")
+    wrote = figure(points(S=1, SP=2), "plant.belts", codes=meant(S="Small", SP="special"))
+    [fault] = read_as(both, wrote, view=belts("S", "SP"))
+    assert fault.code == "value_unsaid"
+    turned = definition("Belt points", "Belt points: Small is 1 and medium is 2.")
+    wrote = figure(points(S=2, M=1), "plant.belts", codes=meant(S="medium", M="Small"))
+    [fault] = read_as(turned, wrote, view=belts("S", "M"))
+    assert fault.code == "value_unsaid"
+
+
+def test_a_column_the_source_calls_by_a_name_of_the_formula_is_kept_with_that_name():
+    """2026-12-25: a formula wrote the name a field had before, which its source alone says, and
+    the reading asked which column holds it."""
+    load = definition("Belt load", formula="Belt load = BeltWidth * 3", kind="metric")
+    view = belts("S", "M")
+    found = read_as(
+        load, figure(op("*", col("bw", "plant.belts"), num(3)), "plant.belts"), view=view
+    )
+    assert isinstance(found, ReadCalculation) and found.held
+    assert found.grounds == ["belts.bw: BeltWidth"]
+    # A name a column has, one the source does not say, and a word of prose are nothing to keep.
+    for formula in ("Belt load = bw * 3", "Belt load = Span * 3", ""):
+        plain = definition("Belt load", "Belt load is the width times 3.", formula=formula)
+        wrote = figure(op("*", col("bw", "plant.belts"), num(3)), "plant.belts")
+        found = read_as(plain.model_copy(update={"kind": "metric"}), wrote, view=view)
+        assert isinstance(found, ReadCalculation) and found.grounds == []
+    # A number the source alone says is no number of the definition.
+    told = figure(op("*", col("bw", "plant.belts"), num(25)), "plant.belts")
+    assert "number_invented" in [f.code for f in read_as(load, told, view=view)]
+
+
+def test_the_reader_is_shown_what_a_source_says_of_its_columns_and_a_question_is_not():
+    view = belts("S", "M")
+    shown = dc.catalog_text(view)
+    assert "Belt width in mm (formerly 'BeltWidth')." in shown and "source_says" in shown
+    assert "source_says" not in fitted_catalog(view).text
 
 
 def test_what_the_catalog_does_not_compute_is_told_in_the_compilers_words():

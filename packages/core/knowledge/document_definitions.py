@@ -102,6 +102,10 @@ class ReadCalculation(BaseModel):
     # The clauses of the words that state a number the calculation does not use, as written
     # (how a result is read, an example): said beside it, never dropped in silence.
     left_out: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # What it took from the data itself, where the document's words alone do not say it: each
+    # column found by what its source says of it, with those words, and each code read as the
+    # short form of a word of the document's. For whoever reviews it, never part of the number.
+    grounds: list[str] = Field(default=[], exclude_if=lambda v: not v)
     # The other definitions its words name, each by what it said when this was read: one
     # that says something else now makes this one not read. Of a word its document says in
     # several statements, by the calculation's own id, what they said together.

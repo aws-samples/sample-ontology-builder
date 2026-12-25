@@ -588,12 +588,13 @@ def tool_spec() -> dict[str, Any]:
 
 def catalog_text(snapshot: KnowledgeSnapshot) -> str:
     """The catalog a definition is read onto: a QuerySpec writer's, no metric or term of it
-    (a calculation is written by tables and columns). One for every definition of a
-    project: made once, and kept in the prompt cache from the first."""
+    (a calculation is written by tables and columns), each column with what its source says of
+    it: the name a formula writes may be there alone. One for every definition of a project:
+    made once, and kept in the prompt cache from the first."""
     from core.query.intent import fitted_catalog
 
     shown = with_field_columns(snapshot).model_copy(update={"metrics": [], "terms": []})
-    return fitted_catalog(shown).text
+    return fitted_catalog(shown, source_words=True).text
 
 
 def read(
@@ -944,7 +945,8 @@ def held_to_words(
     named_codes = {
         (t.id, c.name, v) for t in view.tables for c in t.columns for v in c.value_labels
     }
-    meant = _meant(reading, named_codes, whole)
+    shortened = _shortened(view, reading, named_codes, whole)
+    meant = _meant(reading, named_codes, whole) | shortened.keys()
     held = _held(view, d, named, reading)
     chosen = _relations(view, held, untold)
     if chosen:
@@ -978,6 +980,7 @@ def held_to_words(
     result = ReadCalculation(
         held=held.model_dump(mode="json"),
         left_out=[x.quote for x in record.left_out],
+        grounds=_grounds(view, d, named, reading, shortened),
         written_with=written_with,
     )
     if record.pair is not None:
@@ -1805,6 +1808,80 @@ def _meant(reading: Reading, named_codes: Set[Code], whole: str) -> set[Code]:
         and (said := _flat(c.words))
         and said in words
     }
+
+
+def _shortened(
+    view: KnowledgeSnapshot, reading: Reading, named_codes: Set[Code], whole: str
+) -> dict[Code, str]:
+    """The codes no document names that are the short forms of the words quoted for them, each with
+    those words: S, M and L of "small, medium, large". So where the column's codes say it by
+    themselves: each word quoted is begun by one of its values alone, and every value no longer
+    than those is one of them. A code alone is a guess (the A of a grade begins "active" too)."""
+    words = _flat(whole)
+    quoted: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
+    for c in reading.record.codes:
+        if (said := _flat(c.words)) and said in words:
+            quoted[c.table, c.column][c.value] = " ".join(c.words.split())
+    found: dict[Code, str] = {}
+    for t in view.tables:
+        for column in t.columns:
+            said_of = quoted.get((t.id, column.name), {})
+            if len(said_of) < 2 or any((t.id, column.name, v) in named_codes for v in said_of):
+                continue
+            longest = max(map(len, said_of))
+            its_own = all(
+                [v for v in column.values if _begins(v, w)] == [code] for code, w in said_of.items()
+            )
+            if its_own and {v for v in column.values if len(v) <= longest} == said_of.keys():
+                found |= {(t.id, column.name, v): w for v, w in said_of.items()}
+    return found
+
+
+def _begins(code: str, words: str) -> bool:
+    """Whether a code of letters alone is how `words`, longer than it, begin."""
+    return code.isalpha() and len(code) < len(words) and _flat(words).startswith(_flat(code))
+
+
+def _source_words(view: KnowledgeSnapshot, table: str, column: str) -> str:
+    """What the source says of a column: of a field of a JSON column, what it says of that."""
+    from core.knowledge.json_columns import field_of
+
+    for t in view.tables:
+        if t.id != table:
+            continue
+        if (found := field_of(t, column)) is not None:
+            return found[0].source_description
+        return next((c.source_description for c in t.columns if c.name == column), "")
+    return ""
+
+
+def _grounds(
+    view: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    named: Sequence[DocumentDefinition],
+    reading: Reading,
+    shortened: Mapping[Code, str],
+) -> list[str]:
+    """What the reading took from the data and not from the words, as it is kept for whoever
+    reviews it: a column it reads for a name of the written formula that no column has, where
+    the source gives the column that name, and a code read as the short form of its words."""
+    names = {t.id: t.name for t in view.tables}
+    read_ = dict.fromkeys(column for p in reading.parts() for column in _read_columns(p))
+    held = {c.name.rpartition(".")[2].casefold() for t in view.tables for c in t.columns}
+    words = "\n".join(_written(d, named, set())).replace("\\_", "_")
+    told = [n for n in dict.fromkeys(_NAME.findall(words)) if n.casefold() not in held]
+    said = [
+        f"{names.get(table, table)}.{column}: {name}"
+        for table, column in read_
+        for name in told
+        if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", _source_words(view, table, column))
+    ]
+    said += [
+        f"{names.get(table, table)}.{column} = {value}: {words}"
+        for (table, column, value), words in shortened.items()
+        if (table, column) in read_
+    ]
+    return list(dict.fromkeys(said))
 
 
 def _each(value: str | list[str]) -> list[str]:

@@ -38,7 +38,7 @@ from core.query.held import (
 from core.query.held import reference as held_reference
 from core.query.held import shown as shown_held
 from core.query.observation_order import writer_system
-from core.query.prompt_knowledge import description_shown
+from core.query.prompt_knowledge import description_shown, source_says
 from core.query.spec import AlsoAsked, QuerySpec
 from core.query.spec_edit import SpecEdit, edit_of
 from core.query.trim import Fitted, fit
@@ -128,12 +128,15 @@ def _newest_data(snapshot: KnowledgeSnapshot) -> str:
 VALUELESS_ROLES = frozenset({"time", "measure"})
 
 
-def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[str, Any]:
+def catalog(
+    snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True, source_words: bool = False
+) -> dict[str, Any]:
     """What the model may choose from, compact. The metrics alike are listed once, each
     group of ids together, not beside each metric (with a figure defined on P tables, P
     groups of P ids instead of P x (P - 1)); `alike_grouped` False lists them beside each,
     as before (prompt A/B's base). A column's sample values are shown where they name a
-    category or a key: a time or an amount is rarely what a question filters by."""
+    category or a key: a time or an amount is rarely what a question filters by.
+    `source_words`: each column with what its source says of it (source_says)."""
     from core.query.join_choice import nothing_to_choose
 
     tables = []
@@ -150,6 +153,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
                 "role": c.role,
                 **things.get((table.id, c.name), {}),
                 **description_shown(snapshot, table, c),
+                **(source_says(c) if source_words else {}),
                 **({"synonyms": c.synonyms} if c.synonyms else {}),
                 **({"code_list": c.code_domain} if c.code_domain else {}),
                 **({"value_labels": labels_shown(dict(c.value_labels))} if c.value_labels else {}),
@@ -163,6 +167,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
             }
             for c in table.columns
             if c.role in {"dimension", "code", "time", "identifier", "attribute", "measure"}
+            or (source_words and c.json_fields and source_says(c))
         ]
         tables.append(
             {
@@ -489,12 +494,16 @@ def fitted_catalog(
     membership: bool = False,
     square_root: bool = False,
     period_order: bool = False,
+    source_words: bool = False,
 ) -> Fitted:
-    """The CATALOG block the model is sent: cut toward the target when past it (trim.py)."""
+    """The CATALOG block the model is sent: cut toward the target when past it (trim.py), what
+    the sources say of their columns (`source_words`) before anything else."""
     from core.query.membership_authoring import annotate, rules
 
     def shown_catalog(shown: KnowledgeSnapshot, taken: frozenset[str]) -> str:
-        value = catalog(shown, alike_grouped="alike" in taken)
+        value = catalog(
+            shown, alike_grouped="alike" in taken, source_words=source_words and not taken
+        )
         if membership:
             value = annotate(value, shown)
         return "CATALOG " + json.dumps(value, ensure_ascii=False)

@@ -45,6 +45,19 @@ def description_shown(
     return by
 
 
+# How much of what a source says of one column is shown: of a JSON column it says all its fields.
+SHOWN_SOURCE = 4000
+
+
+def source_says(column: ColumnKnowledge) -> dict[str, str]:
+    """What the source itself says of a column (its comment there), as a reading of a document's
+    definition is shown it: no words of the analysis, which may be a guess. A JSON field's
+    stand with those of the column it is in."""
+    if isinstance(column, FieldColumn) or not column.source_description.strip():
+        return {}
+    return {"source_says": column.source_description[:SHOWN_SOURCE]}
+
+
 def labels_from(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, str]:
     """The document a column's value labels are of, as an answer prompt says it; nothing
     where no document gave them."""
