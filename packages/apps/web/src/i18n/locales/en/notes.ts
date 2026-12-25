@@ -169,6 +169,8 @@ export default {
       "{{reference}}: read as the rule of the document '{{document}}' says (source-based, not approved).",
     route_conflict:
       '{{reference}}: the documents {{documents}} give rules that read it through different relations, so neither was followed. Please check which document is right.',
+    route_partial:
+      '{{reference}}: the rule given in {{documents}} is for only some of the rows, or for rows that could not be determined, so it was not followed.',
   },
   join: {
     selected: '{{reference}}: calculated using the {{relationship}} relationship.',

@@ -1154,6 +1154,31 @@ class _Reader:
 _UNIT_SIGNS = {"day": "d", "hour": "h", "minute": "min", "second": "s"}
 
 
+def kept_among(
+    snapshot: KnowledgeSnapshot,
+    start: str,
+    said: Iterable[QuerySpec | Measure | Condition],
+    kept: Iterable[Condition],
+) -> bool | None:
+    """Of the rows of `start` that all of `said` keeps, whether each is one `kept` keeps (True)
+    or none is (False), whatever rows there may be. None: some may be, or no value tells."""
+    said, kept = [*said], [*kept]
+    reader = _Reader(snapshot, {}, [*said, *kept])
+    of = [reader._condition(c, start) for c in kept]
+    each = [_Said("filters", x) if isinstance(x, Condition) else x for x in said]
+    every = [x for one in each for x in ([one] if isinstance(one, _Said) else _said_by(one))]
+    asked = _bearing(of, reader.every(every, start))
+
+    def always(holds: Callable[[Kind], bool]) -> bool:
+        return reader.always(holds, of, asked) is True
+
+    if always(lambda kind: _keep_all(of, kind) or not _keep_all(asked, kind)):
+        return True
+    if always(lambda kind: not (_keep_all(of, kind) and _keep_all(asked, kind))):
+        return False
+    return None
+
+
 def _so_long(value: float, unit: str) -> str:
     """A length of time in the longest unit it is whole in (86,400 s are 24 h); days are of two
     dates, and no hours."""

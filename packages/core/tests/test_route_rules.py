@@ -10,10 +10,11 @@ from types import SimpleNamespace
 import pytest
 
 from core.knowledge.model import Concept, ConceptBinding, MetricKnowledge, SameRows
+from core.query.join_choice import JoinPathChoice, apply, signature
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.resolve_tables import candidate_paths, relationships
 from core.query.plan.same_rows import reads, standing_for
-from core.query.route_rules import routed, settled
+from core.query.route_rules import _Asked, _Ruling, routed, routes, settled
 from core.query.spec import (
     ColumnRef,
     ColumnsCompared,
@@ -25,6 +26,7 @@ from core.query.spec import (
     Measure,
     QuerySpec,
     RecordSource,
+    RowsIn,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -303,19 +305,24 @@ SOME = {
 
 
 @pytest.mark.parametrize("part", SOME)
-def test_a_rule_of_some_of_its_rows_is_applied_to_none(part):
-    """2026-12-25: "the online rentals' store is the staff's" counted the counter's too. A
-    question's rows are not told from the rule's here, so it is read as with no rule."""
+def test_a_rule_of_some_of_its_rows_is_not_applied_to_a_question_of_others_and_is_said_so(part):
+    """2026-12-25: "the online rentals' store is the staff's" counted the counter's too. Asked of
+    every rental, or where what says which the rule is of is not read here, it is read as with no
+    rule, and the answer says which document's was passed over."""
     known = one_so_far(ruled_by_the_store())
     [said] = known._document_definitions
     said.structure |= {part: SOME[part]}
     for asked in (
         by_store(),
         by_store(filters=[of_the_store()]),
-        by_store(filters=[of_the_store(*TO_STORE)]),
         by_store(filters=[], dimensions=[by_the_store()]),
     ):
-        assert routed(known, asked) == (asked, [])
+        spec, [passed] = routed(known, asked)
+        assert spec == asked and passed.code == "document.route_partial"
+        assert passed.params["documents"] == "'운영 지표 정의서'"
+    # Written as it says already, it is as any other: nothing was passed over.
+    asked = by_store(filters=[of_the_store(*TO_STORE)])
+    assert routed(known, asked) == (asked, [])
     assert settled(known) == {}
     # Said with nothing in it, it is of every row.
     said.structure |= {part: []}
@@ -357,7 +364,12 @@ def test_two_rules_of_some_rows_are_neither_applied_nor_told_to_disagree():
     """Each may be right of its own: the online rentals' store, and the counter's."""
     known = said_by(knowledge(rule=False), COPYS, conditions=SOME["conditions"])
     known = said_by(known, STAFFS, "온라인 운영 규정", unmapped=SOME["unmapped"])
-    assert routed(known, by_store()) == (by_store(), [])
+    spec, notes = routed(known, by_store())
+    # Read by the copy's, as the first says of some: the other's is the one passed over.
+    assert spec == by_store()
+    assert [(n.code, n.params["documents"]) for n in notes] == [
+        ("document.route_partial", "'온라인 운영 규정'")
+    ]
     assert settled(known) == {}
 
 
@@ -457,9 +469,13 @@ KEYS = {
 def rented():
     """Each store's copies are rented out by its own staff: a rental's store is one, by the copy
     and by the staff, of 10 rentals at each of 40 stores, 8 stores to a city. Then the staff of
-    store 1 rents out 50 copies of store 2. What an analysis of the first knows, what one of
-    them all does, and the tables with every row in them."""
-    city = column("city", "string", "dimension")
+    store 1 rents out 50 copies of store 2. Every other rental is online, and of the 50 one in
+    five. What an analysis of the first knows, what one of them all does, and the tables with
+    every row in them."""
+    more = {
+        "dw.store": [column("city", "string", "dimension")],
+        "dw.rental": [column("channel", "string", "dimension", values=["online", "counter"])],
+    }
     known = knowledge(rule=False)
     known = known.model_copy(
         update={
@@ -467,7 +483,7 @@ def rented():
                 t.model_copy(
                     update={
                         "key_columns": [KEYS[t.id]],
-                        "columns": [*t.columns, city] if t.id == "dw.store" else t.columns,
+                        "columns": [*t.columns, *more.get(t.id, [])],
                     }
                 )
                 for t in known.tables
@@ -477,13 +493,15 @@ def rented():
             ],
         }
     )
+    channel = ("counter", "online")
     rows = {
-        "dw.rental": [(i, i % 80, i % 40) for i in range(400)],
+        "dw.rental": [(i, i % 80, i % 40, channel[i % 2]) for i in range(400)],
         "dw.inventory": [(i, i % 40) for i in range(80)],
         "dw.staff": [(i, i % 40) for i in range(40)],
         "dw.store": [(i, f"city {i % 5}") for i in range(40)],
     }
-    later = {**rows, "dw.rental": [*rows["dw.rental"], *((1000 + i, 2, 1) for i in range(50))]}
+    more_rented = [(1000 + i, 2, 1, channel[i % 5 == 0]) for i in range(50)]
+    later = {**rows, "dw.rental": [*rows["dw.rental"], *more_rented]}
     told, parted = measured(known, rows), measured(known, later)
     assert len(told.same_rows) == 1 and parted.same_rows == []
     return told, parted, filled(told, later)
@@ -504,7 +522,7 @@ def answered(known, tables, spec):
     planned = compile_plan(known, spec)
     said = {n.code for n in (*notes, *planned.notes)}
     return sorted(_ran(tables, planned.sql)), said & {
-        "document.route", "document.route_conflict", "join.same_rows"
+        "document.route", "document.route_conflict", "document.route_partial", "join.same_rows"
     }  # fmt: skip
 
 
@@ -633,7 +651,7 @@ def of(ref, *stores):
 
 OF_STORE_1 = [of(OF_STAFF, 1)]
 OF_THE_COPYS_1 = COUNT.model_copy(update={"filters": [of(OF_COPY, 1)]})
-OF_THE_STAFFS_1 = COUNT.model_copy(update={"filters": OF_STORE_1})
+OF_THE_STAFFS_1 = COUNT.model_copy(update={"filters": OF_STORE_1, "label": "직원 매장의 대여"})
 APART = ColumnsCompared(column=ColumnRef(**OF_COPY), op="!=", other=ColumnRef(**OF_STAFF))
 STAFF_1_COPIES = [(1, 1, 10), (1, 2, 50)]
 # What each asks by the staff's store and by the copy's, and its answer after the rows part.
@@ -648,6 +666,19 @@ TWO_THINGS = {
         STAFF_1_COPIES,
     ),
     "one within the other": (by_store(filters=[*OF_STORE_1, of(OF_COPY, 2)]), [(50,)]),
+    "one within the other, of the same": (by_store(filters=[*OF_STORE_1, of(OF_COPY, 1)]), [(10,)]),
+    "one within the other, of some of the same": (
+        by_store(filters=[of(OF_STAFF, 1, 2), of(OF_COPY, 2, 3)]),
+        [(60,)],
+    ),
+    "one within the other, a figure of each": (
+        by_store(filters=OF_STORE_1, measures=[COUNT, OF_THE_COPYS_1]),
+        [(60, 10)],
+    ),
+    "either within one": (
+        by_store(filters=[of(OF_STAFF, 1, 2), ConditionTree(any_of=[of(OF_COPY, 1)])]),
+        [(10,)],
+    ),
     "either": (
         by_store(filters=[ConditionTree(any_of=[of(OF_STAFF, 2), of(OF_COPY, 2)])]),
         [(60,)],
@@ -673,6 +704,119 @@ def test_two_things_a_question_tells_apart_are_never_made_one_by_the_rule(asked,
     for known in (told, parted):
         rows, said = answered(ruled(known, BY_THE_STAFF[rule]), tables, spec)
         assert rows == expected and said <= {"document.route"}
+
+
+# ---- one thing a question says by two columns that hold it ---------------------------------
+
+OF_THE_COPYS_2 = COUNT.model_copy(update={"filters": [of(OF_COPY, 2)]})
+OF_STORES_1_AND_2 = by_store(filters=[of(OF_COPY, 1, 2)])
+# A question, what the next one adds to it, and what that counts by the staff's store. The writer
+# writes the copy's own store each time; the rule has read the first by then.
+THEN = {
+    "by store, then store 1 alone": (
+        by_store(filters=[], dimensions=[BY_THE_COPY]),
+        {"filters": [of(OF_COPY, 1)]},
+        [(1, 60)],
+    ),
+    "store 1's, then by store": (
+        by_store(filters=[of(OF_COPY, 1)]),
+        {"dimensions": [BY_THE_COPY]},
+        [(1, 60)],
+    ),
+    "store 1's, then store 2's beside it": (
+        by_store(filters=[], measures=[OF_THE_COPYS_1]),
+        {"measures": [OF_THE_COPYS_2]},
+        [(60, 10)],
+    ),
+    "stores 1 and 2, then those of 2": (OF_STORES_1_AND_2, {"filters": [of(OF_COPY, 2)]}, [(10,)]),
+    "stores 1 and 2, then those of 2 beside it": (
+        OF_STORES_1_AND_2,
+        {"measures": [OF_THE_COPYS_2]},
+        [(70, 10)],
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+@pytest.mark.parametrize("asked", THEN)
+def test_one_store_said_in_two_questions_is_read_by_the_rule_in_both(asked, rule):
+    """2026-12-25: "by store" said 60 of store 1, and "store 1 alone" after it 10: what the rule
+    had read of the first and what the writer wrote again were taken for two stores."""
+    told, parted, tables = rented()
+    first, more, expected = THEN[asked]
+    for known in (told, parted):
+        known = ruled(known, BY_THE_STAFF[rule])
+        kept, _ = routed(known, first)
+        said = {part: [*getattr(kept, part), *parts] for part, parts in more.items()}
+        assert answered(known, tables, kept.model_copy(update=said)) == (
+            expected,
+            {"document.route"},
+        )
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+def test_a_store_of_no_relation_named_and_the_copys_are_one_where_each_reaches_one_row(rule):
+    """ "Store 1's rentals by store": the breakdown is on the store itself, the condition on the
+    copy's own column. No relation is asked about, and both are the rule's."""
+    told, _, tables = rented()
+    known = ruled(told, BY_THE_STAFF[rule])
+    for spec in (
+        by_store(dimensions=[by_the_store()], filters=[of(OF_COPY, 1)]),
+        by_store(dimensions=[BY_THE_COPY], filters=[STORE_1]),
+    ):
+        assert answered(known, tables, spec) == ([(1, 60)], {"document.route"})
+
+
+def test_the_condition_beside_a_relation_a_person_picks_is_the_rules_by_then():
+    """No analysis read the two as one: which the store is by is asked, and the staff's is
+    picked. The spec kept to be answered by it has the rule's condition."""
+    _, parted, tables = rented()
+    known = ruled(parted, BY_THE_STAFF["the store's"])
+    asked = by_store(dimensions=[by_the_store()], filters=[of(OF_COPY, 1)])
+    kept, _ = routed(known, asked)
+    with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
+        compile_plan(known, kept)
+    picked = JoinPathChoice(
+        field="dimensions.0", start="dw.rental", table="dw.store", via=TO_STORE,
+        signature=signature(known, TO_STORE),
+    )  # fmt: skip
+    planned = compile_plan(known, apply(known, kept, picked))
+    assert _ran(tables, planned.sql) == [(1, 60)]
+
+
+def test_what_other_rows_are_required_by_is_no_second_thing_of_these():
+    """ "Of store 1's rentals, those paid at store 2": the payment's store is its own."""
+    _, parted, _ = rented()
+    paid_at = table(
+        "dw.payment",
+        [column(n, "bigint", "identifier") for n in ("payment_id", "rental_id", "store_id")],
+    )
+    pays = join("dw.payment", "dw.rental", ("rental_id", "rental_id"))
+    known = held_by(parted.model_copy(), ("dw.payment", "store_id", False))
+    known = known.model_copy(
+        update={
+            "tables": [*known.tables, paid_at.model_copy(update={"key_columns": ["payment_id"]})],
+            "joins": [
+                *known.joins,
+                pays.model_copy(update={"parent_unique": True, "coverage": 1.0}),
+            ],
+        }
+    )
+    known = ruled(known, STAFFS)
+    at_2 = RowsIn(
+        table="dw.payment", subject="dw.rental",
+        filters=[Condition(table="dw.payment", column="store_id", op="=", value="2")],
+    )  # fmt: skip
+    paid = COUNT.model_copy(update={"rows_in": [at_2]})
+    split = Dimension(table="", column="", label="결제", rows_in=at_2)
+    for more in ({"measures": [paid]}, {"rows_in": [at_2]}, {"dimensions": [split]}):
+        spec, notes = routed(known, by_store(filters=[of(OF_COPY, 1)], **more))
+        assert [c.via for c in spec.filters] == [[TO_STAFF.id]]
+        assert [n.code for n in notes] == ["document.route"]
+    # By store, each split so.
+    spec, notes = routed(known, by_store(dimensions=[BY_THE_COPY, split]))
+    assert (spec.dimensions[0].via, spec.dimensions[1]) == ([TO_STAFF.id], split)
+    assert {n.code for n in notes} == {"document.route"}
 
 
 @pytest.mark.parametrize("rule", BY_THE_STAFF)
@@ -754,9 +898,9 @@ def test_a_relation_that_does_not_lead_to_its_column_is_not_the_rules_beside_it(
         compile_plan(knowledge(), spec)
 
 
-def test_what_counts_as_read_of_the_rows_is_what_they_are_counted_by():
-    """The rows' own store is one more thing of them, as a figure names it or a metric does;
-    what a figure of other rows is counted by is not."""
+def test_what_a_figure_is_computed_by_is_no_second_thing_of_the_breakdown_beside_it():
+    """The rows' own store counted, by store: nothing is said twice, and the breakdown is the
+    rule's. What a figure computes is as written."""
     known = knowledge()
     bound = ConceptBinding(table="dw.rental", columns=["rented_at"])
     [concept] = known.concepts
@@ -771,16 +915,163 @@ def test_what_counts_as_read_of_the_rows_is_what_they_are_counted_by():
     )
     computed = Measure(
         table="dw.rental", aggregation="max", label="높은 지점 번호",
-        expression=Expression(column=ColumnRef(**OF_STAFF)),
+        expression=Expression(column=ColumnRef(**OF_COPY)),
     )  # fmt: skip
     for measure in (Measure(metric="stores", label="대여 지점 수"), written, computed):
         asked = by_store(measures=[measure], filters=[], dimensions=[BY_THE_COPY])
-        assert routed(known, asked) == (asked, [])
-    held = Measure(
-        table="dw.staff", aggregation="count_distinct", column="store_id", label="직원 지점 수"
-    )
-    asked = by_store(measures=[COUNT, held], filters=[], dimensions=[BY_THE_COPY])
-    assert [n.code for n in routed(known, asked)[1]] == ["document.route"]
+        spec, notes = routed(known, asked)
+        assert spec.measures == [measure] and spec.dimensions[0].via == [TO_STAFF.id]
+        assert [n.code for n in notes] == ["document.route"]
+
+
+# ---- a rule of some of its rows, and a question of those -----------------------------------
+
+NUMBER = {"table": "dw.rental", "column": "rental_id"}
+A_CHANNEL = {"table": "dw.rental", "column": "channel"}
+ONLINE, COUNTERS = (A_CHANNEL | {"op": "=", "value": v} for v in ("online", "counter"))
+FROM_500 = NUMBER | {"op": ">", "value": "500"}
+AT_STORE_1 = of(OF_COPY, 1)
+# What is said of a rule: read by it, passed over, and at odds with another.
+READ, PASSED, AT_ODDS = ({f"document.route{how}"} for how in ("", "_partial", "_conflict"))
+
+
+def rented_by(*channels) -> Condition:
+    return Condition(**A_CHANNEL, op="in", value=list(channels))
+
+
+def of_channels(copys=None, staffs=None):
+    """The rules of rentals by a channel each, of the copy's store and of the staff's."""
+    _, parted, tables = rented()
+    known = parted.model_copy()
+    known._document_definitions = []
+    for read, which in ((COPYS, copys), (STAFFS, staffs)):
+        if which is not None:
+            known = said_by(known, read, f"{read['table']} 규정", conditions=which)
+    return known, tables
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+def test_a_rule_of_some_rows_is_read_of_a_question_that_counts_those_alone(rule):
+    """2026-12-25: "the online rentals' store is the staff's", and the online rentals of store 1
+    were counted by the copy's, 10 for 20, with nothing said."""
+    _, parted, tables = rented()
+    known = ruled(parted, BY_THE_STAFF[rule], conditions=[ONLINE])
+    online = rented_by("online")
+    # The question says which, or each figure does.
+    figure = COUNT.model_copy(update={"filters": [online]})
+    of_store_1 = by_store(filters=[AT_STORE_1, online])
+    for spec in (of_store_1, by_store(filters=[AT_STORE_1], measures=[figure])):
+        assert answered(known, tables, spec) == ([(20,)], READ)
+    spec = by_store(filters=[of(OF_COPY, 1, 2), online], dimensions=[BY_THE_COPY])
+    assert answered(known, tables, spec) == ([(1, 20)], READ)
+    # Of every rental, of the counter's or beside a figure of them all, it says nothing of some.
+    spec = by_store(filters=[AT_STORE_1])
+    assert answered(known, tables, spec) == ([(10,)], PASSED)
+    spec = by_store(filters=[AT_STORE_1, rented_by("counter")])
+    assert answered(known, tables, spec) == ([(0,)], PASSED)
+    spec = by_store(filters=[AT_STORE_1], measures=[figure, COUNT])
+    assert answered(known, tables, spec) == ([(10, 10)], PASSED)
+    # Where a part of it is of no column, nothing tells whether it is of those asked for.
+    for part in ({}, {"conditions": [ONLINE]}):
+        known = ruled(parted, BY_THE_STAFF[rule], unmapped=["2024년 3월 시행"], **part)
+        assert answered(known, tables, of_store_1) == ([(10,)], PASSED)
+
+
+@pytest.mark.parametrize(
+    ("rules", "some", "said"),
+    [([STAFFS], [], READ), ([STAFFS, COPYS], [], AT_ODDS), ([STAFFS], [ONLINE], PASSED)],
+)
+def test_what_is_said_of_one_column_is_said_once(rules, some, said):
+    """ "Store 1's rentals and store 2's": the copy's store is written in each figure."""
+    _, parted, _ = rented()
+    spec = by_store(filters=[], measures=[OF_THE_COPYS_1, OF_THE_COPYS_2])
+    _, notes = routed(ruled(parted, *rules, conditions=some), spec)
+    assert [n.code for n in notes] == [*said]
+
+
+def test_rules_of_different_rows_conflict_only_of_a_question_that_counts_both():
+    known, tables = of_channels(copys=[ONLINE], staffs=[COUNTERS])
+    of = {
+        ("online",): ([(10,)], set()),  # it is written so already
+        ("counter",): ([(40,)], READ),
+        ("online", "counter"): ([(10,)], PASSED),
+    }
+    for channels, expected in of.items():
+        spec = by_store(filters=[AT_STORE_1, rented_by(*channels)])
+        assert answered(known, tables, spec) == expected
+    # One of every rental with one of the online ones: the counter's are the first's alone.
+    known, tables = of_channels(copys=[ONLINE], staffs=[])
+    of = {("counter",): ([(40,)], READ), ("online",): ([(10,)], AT_ODDS)}
+    for channels, expected in of.items():
+        spec = by_store(filters=[AT_STORE_1, rented_by(*channels)])
+        assert answered(known, tables, spec) == expected
+
+
+def test_the_rest_of_the_store_is_read_by_the_rule_of_the_rows_asked_for_too():
+    """The city of the store, where each relation has reached one row so far and none is named:
+    by the staff's, as the store beside it is, of the rentals the rule is of; by the copy's, as
+    with no rule, of any others."""
+    told, parted, tables = rented()
+    online, counters = rented_by("online"), rented_by("counter")
+    known = ruled(told, STAFFS, conditions=[ONLINE])
+    for spec, expected in (
+        (by_store(filters=[AT_STORE_1, online], dimensions=[CITY]), [("city 1", 20)]),
+        (
+            by_store(filters=[CITY_1, online], dimensions=[BY_THE_COPY]),
+            [(1, 20), (11, 10), (21, 10), (31, 10)],
+        ),
+        (by_store(filters=[CITY_1, online]), [(50,)]),
+    ):
+        assert answered(known, tables, spec) == (expected, READ)
+    of_a_city = by_store(filters=[CITY_1, counters])
+    assert answered(known, tables, of_a_city) == ([(40,)], {"join.same_rows"})
+    # Where another document says otherwise of the online ones, the counter's alone are read by
+    # the one of every rental.
+    both = said_by(ruled(told, STAFFS), COPYS, conditions=[ONLINE])
+    assert answered(both, tables, of_a_city) == ([(80,)], READ)
+    assert answered(both, tables, by_store(filters=[CITY_1])) == ([(80,)], {"join.same_rows"})
+    # Beside a figure of other rows, each reads the store its own way.
+    beside = by_store(measures=[COUNT, COPIES], filters=[CITY_1])
+    assert routed(both, beside) == (beside, [])
+    # The next analysis finds them two: which is meant is asked.
+    known = ruled(parted, STAFFS, conditions=[ONLINE])
+    with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
+        answered(known, tables, by_store(filters=[CITY_1, online]))
+
+
+@pytest.mark.parametrize(
+    ("asked", "rule", "expected"),
+    [
+        ([ONLINE], [ONLINE], True),
+        ([ONLINE | {"op": "in", "value": ["online"]}], [ONLINE], True),
+        ([ONLINE], [ONLINE | {"op": "in", "value": ["online", "app"]}], True),
+        ([ONLINE | {"op": "in", "value": ["online", "app"]}], [ONLINE], None),
+        ([COUNTERS], [ONLINE], False),
+        ([ONLINE], [COUNTERS | {"op": "!="}], True),
+        ([COUNTERS], [COUNTERS | {"op": "!="}], False),
+        # What is not the counter's is online, or of a channel not listed, or of none.
+        ([COUNTERS | {"op": "!="}], [ONLINE], None),
+        ([], [ONLINE], None),
+        # By how much, and beside what the rule says nothing of.
+        ([NUMBER | {"op": ">=", "value": "1000"}], [FROM_500], True),
+        ([NUMBER | {"op": "<", "value": "100"}], [FROM_500], False),
+        ([NUMBER | {"op": ">", "value": "100"}], [FROM_500], None),
+        ([FROM_500, ONLINE], [FROM_500], True),
+        # Every condition of the rule, and one it has of what the rows point to.
+        ([ONLINE], [ONLINE, FROM_500], None),
+        ([OF_STAFF | {"op": "=", "value": "1"}], [OF_STAFF | {"op": "<", "value": "3"}], True),
+        # An operator that means nothing is one no question holds.
+        ([ONLINE], [ONLINE | {"op": "about"}], None),
+    ],
+)
+def test_whether_a_question_counts_the_rows_a_rule_is_of_is_told_by_its_conditions(
+    asked, rule, expected
+):
+    _, parted, _ = rented()
+    known = ruled(parted, COPYS | {"rows": "dw.rental"}, conditions=rule)
+    conditions = [Condition(**c) for c in asked]
+    [read] = routes(known)
+    assert _Ruling(_Asked(known, by_store(filters=conditions)), read).of_them is expected
 
 
 def followed(known, start, goal):

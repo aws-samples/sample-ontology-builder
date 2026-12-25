@@ -162,11 +162,11 @@ def with_rule(known, kept):
     return known
 
 
-def rentals_of_store_1(known, rows, **condition):
+def rentals_of_store_1(known, rows, *beside, **condition):
     asked = Condition(
         **{"table": "dw.store", "column": "store_id", "op": "=", "value": "1"} | condition
     )
-    spec, notes = routed(known, by_store(filters=[asked]))
+    spec, notes = routed(known, by_store(filters=[asked, *beside]))
     planned = compile_plan(known, spec)
     [(n,)] = _ran(filled(known, rows), planned.sql)
     return n, [m.code for m in (*notes, *planned.notes)]
@@ -195,28 +195,27 @@ def test_a_rule_is_kept_with_the_relation_it_names_though_another_reaches_the_sa
         rentals_of_store_1(now, later)
 
 
+LATER = {"table": "dw.rental", "column": "rental_id", "op": ">=", "value": "1000"}
+
+
 @pytest.mark.parametrize(
-    "some",
-    [
-        {
-            "conditions": [
-                DefinedCondition(table="dw.rental", column="rental_id", op="<", value="1000")
-            ]
-        },
-        {"unmapped": ["온라인 대여"]},
-    ],
+    "some", [{"conditions": [DefinedCondition(**LATER)]}, {"unmapped": ["온라인 대여"]}]
 )
-def test_a_rule_of_some_rows_is_kept_with_what_says_which_and_applied_to_no_question(some):
+def test_a_rule_of_some_rows_is_kept_with_what_says_which_and_applied_to_those_alone(some):
     """ "온라인 대여의 지점은 처리한 직원의 소속 매장": kept as it was read, for a person to see.
-    A question on every rental, or on the counter's, is read as with no rule (2026-12-25)."""
+    A question on every rental is read as with no rule, and says so (2026-12-25). One that counts
+    those rows alone is read by it, where the rule's conditions say which they are."""
     known, told, _, later = one_so_far()
     read = structure(table="dw.store").model_copy(update=some)
     kept = _of_reads(known, RULE, read)
     assert kept.usable and all(kept.structure[part] for part in some)
+    copys, passed = {"table": "dw.inventory"}, "document.route_partial"
+    of_those = (50, ["document.route"]) if "conditions" in some else (0, [passed])
     for knowledge_ in (known, told):
-        of_the_copy = rentals_of_store_1(with_rule(knowledge_, kept), later, table="dw.inventory")
-        assert of_the_copy == (10, [])
-    assert rentals_of_store_1(with_rule(told, kept), later) == (10, ["join.same_rows"])
+        now = with_rule(knowledge_, kept)
+        assert rentals_of_store_1(now, later, **copys) == (10, [passed])
+        assert rentals_of_store_1(now, later, Condition(**LATER), **copys) == of_those
+    assert rentals_of_store_1(with_rule(told, kept), later) == (10, [passed, "join.same_rows"])
     with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
         rentals_of_store_1(with_rule(known, kept), later)
 

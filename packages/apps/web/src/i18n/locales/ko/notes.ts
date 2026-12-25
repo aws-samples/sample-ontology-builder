@@ -175,6 +175,8 @@ export default {
     route: "{{reference}}: 문서 '{{document}}'의 규칙대로 읽었습니다(자료 기준, 미승인).",
     route_conflict:
       '{{reference}}: 문서 {{documents}}의 규칙이 서로 다른 관계를 말해 어느 규칙도 따르지 않았습니다. 어느 문서가 맞는지 확인해 주세요.',
+    route_partial:
+      '{{reference}}: 문서 {{documents}}의 규칙은 일부 행에만 해당하거나 어느 행에 해당하는지 확인되지 않아 따르지 않았습니다.',
   },
   join: {
     selected: '{{reference}}: {{relationship}} 관계로 계산했습니다.',

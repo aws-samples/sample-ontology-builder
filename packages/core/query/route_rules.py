@@ -18,38 +18,53 @@ to reach one row (plan/same_rows.py): the rows may part tomorrow, and are counte
 document says. So is what the plan follows for them, wherever a reference names none (settled).
 One that names another relation is left as it names it.
 
-A question that reads the concept of those rows by two things (the staff's store and the
-copy's) tells them apart itself: the rule makes neither the other, and each is read as
-written. One that reads it by one other thing alone is read as the rule says, whatever its
-words mean by it ("the rentals of the customers who belong to store 1"): they are not read here.
+A question may say the store of those rows more than once, one by the rule's column and one by
+the copy's: it is one store still, each read as the rule says ("the rentals by store", then "and
+of store 1 alone", its condition written on the copy's again; 2026-12-25: read half by the rule,
+it was 10 rentals of 60). It is two things only where, read as one, the question would say one
+thing twice: broken down by both, one row held to both (unless one only narrows the other: of
+stores 1 and 2, those of 2), or two figures alike but for it. Those are each read as written.
+What other rows are required by is none of theirs ("paid at store 2": the payment's own store,
+rows_in). One that reads it by one other thing alone is read as the rule says, whatever its words
+mean by it ("the rentals of the customers who belong to store 1"): they are not read here.
 
-A rule the document says of some of its rows ("온라인 대여의 지점은 …"), or with a part no
-column says, is applied to none (Route.partial): which of a question's rows it is of is not
-told here (2026-12-25: the counter's rentals were counted by the online ones' store).
+A rule the document says of some of its rows ("온라인 대여의 지점은 …") is applied where every
+row the question's figures count is one of them ("the online rentals at store 1"), told by its
+conditions and the question's (restated_rows.kept_among). Where some may be others, or the rule
+has a part no column says, it is applied to none and the answer says so (document.route_partial;
+2026-12-25: the counter's rentals were counted by the online ones' store).
 
 Two rules of the same rows and concept that read it differently (one document: the staff's
 store, another: the rented copy's) are a conflict between the documents, not an order to
 take the first of: neither is applied, and the answer says which documents disagree
 (document.route_conflict), whatever order they were listed in. So is a rule of all of the
-rows with one of some of them that reads those differently.
+rows with one of some of them that reads those differently, unless the question counts none
+of those.
 """
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from functools import cache
+from functools import cached_property
+from itertools import combinations
 from typing import Any
 
 from pydantic import BaseModel
 
-from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
+from core.knowledge.model import (
+    DefinitionCondition,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    condition_problem,
+    normalized,
+)
 from core.query.join_choice import Reference, references
 from core.query.notes import Note, note
 from core.query.plan.resolve_tables import relationships
-from core.query.spec import ColumnRef, Condition, Dimension, QuerySpec, with_leaves
+from core.query.spec import Condition, ConditionTree, Dimension, Measure, QuerySpec, with_leaves
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Route:
     rows: str
     concept: str
@@ -57,12 +72,18 @@ class Route:
     column: str
     via: tuple[str, ...]
     document: str
-    # Of some of its rows alone, or of which no column says: applied to no question's.
-    partial: bool = False
+    # What those of its rows it is of meet, as the structure has it: none, it is of them all.
+    conditions: Sequence[Mapping[str, Any]] = ()
+    # Whether anything else says which they are, or a part of the rule no column says.
+    unread: bool = False
+
+    @property
+    def partial(self) -> bool:
+        return self.unread or bool(self.conditions)
 
 
-# What of a rule's structure says which of its rows it is of, or that a part of it is unsaid.
-_OF_SOME = ("conditions", "comparisons", "related_rows", "unmapped")
+# What of a rule's structure is not read of its rows here.
+_UNREAD = ("comparisons", "related_rows", "unmapped")
 
 
 def routes(snapshot: KnowledgeSnapshot) -> list[Route]:
@@ -85,29 +106,22 @@ def routes(snapshot: KnowledgeSnapshot) -> list[Route]:
                     column=read["column"],
                     via=via,
                     document=d.document_name or d.document_id,
-                    partial=any(structure.get(part) for part in _OF_SOME),
+                    conditions=structure.get("conditions") or (),
+                    unread=any(structure.get(part) for part in _UNREAD),
                 )
             )
     return found
 
 
-def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[tuple[str, str]]:
-    """The table whose rows each measure counts and the column of theirs it does it by, in
-    their order: "" where it names none."""
-    metrics = {m.id: (m.table, m.target_column or "") for m in snapshot.metrics}
-    return [
-        (m.table, m.column or "") if m.table else metrics.get(m.metric or "", ("", ""))
-        for m in spec.measures
-    ]
-
-
-def settled(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, ...]]:
-    """The one relation the documents say goes from some rows to a table, by the two: to a
-    rule's own table, and on from its column to the concept's own rows (from the staff's
-    store_id, to the store). None where rules differ: neither goes before the other."""
-    rules = routes(snapshot)
+def _led(
+    snapshot: KnowledgeSnapshot, rules: Sequence[Route]
+) -> dict[tuple[str, str], dict[tuple[str, ...], list[Route]]]:
+    """The relations the rules say go from some rows to a table, by the two, each with the rules
+    that say it: to a rule's own table, and on from its column to the concept's own rows (from
+    the staff's store_id, to the store)."""
+    led: dict[tuple[str, str], dict[tuple[str, ...], list[Route]]] = {}
     if not rules:
-        return {}
+        return led
     own = {
         (c.name, b.table, b.columns[0])
         for c in snapshot.concepts
@@ -120,8 +134,6 @@ def settled(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, ...
         if len(j.pairs) == 1:
             [(child, parent)] = j.pairs
             on[j.child_table, child].append((j, parent))
-    said: dict[tuple[str, str], set[tuple[str, ...]]] = defaultdict(set)
-    whole = set()
     for r in rules:
         ways = [(r.table, r.via)] + [
             (j.parent_table, (*r.via, j.id))
@@ -129,18 +141,30 @@ def settled(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, ...
             if (r.concept, j.parent_table, parent) in own
         ]
         for table, way in ways:
-            said[r.rows, table].add(way)
-            if not r.partial:
-                whole.add((r.rows, table))
-    return {ends: next(iter(said[ends])) for ends in whole if len(said[ends]) == 1}
+            led.setdefault((r.rows, table), {}).setdefault(way, []).append(r)
+    return led
 
 
-def _one_of_several(snapshot: KnowledgeSnapshot, rule: Route) -> bool:
-    """Whether the rule's relation is one of several to its table that reach one row, and there
+def settled(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, ...]]:
+    """The one relation the documents say goes from some rows to a table, by the two (_led).
+    None where rules differ: neither goes before the other."""
+    return {
+        ends: way
+        for ends, ways in _led(snapshot, routes(snapshot)).items()
+        if len(ways) == 1
+        for way, rules in ways.items()
+        if not all(r.partial for r in rules)
+    }
+
+
+def _one_of_several(
+    snapshot: KnowledgeSnapshot, rows: str, table: str, way: tuple[str, ...]
+) -> bool:
+    """Whether `way` is one of several relations between the two that reach one row, and there
     is no other: a reference that names none is read by one of them, unasked."""
-    groups = relationships(snapshot, rule.rows, rule.table)
+    groups = relationships(snapshot, rows, table)
     ways = [tuple(j.id for j in chain) for chain in groups[0]] if len(groups) == 1 else []
-    return len(ways) > 1 and rule.via in ways
+    return len(ways) > 1 and way in ways
 
 
 # The table and column that hold a value some rows are read by, and the relation to it.
@@ -172,110 +196,219 @@ def _read_from(
     return _held(joins, ref.table, ref.column, [j.id for j in ways[0]] if ways else [])
 
 
+class _Asked:
+    """What a question reads, by the knowledge the rules are of."""
+
+    def __init__(self, snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
+        self.snapshot, self.spec = snapshot, spec
+        self.joins = {j.id: j for j in snapshot.joins}
+        self.concepts = {
+            (b.table, b.columns[0]): c.name
+            for c in snapshot.concepts
+            for b in c.bindings
+            if b.aligned and len(b.columns) == 1
+        }
+        metrics = {m.id: m.table for m in snapshot.metrics}
+        # Its figures by the table whose rows they count.
+        self.figures: dict[str, list[Measure]] = defaultdict(list)
+        for m in spec.measures:
+            if table := m.table or metrics.get(m.metric or "", ""):
+                self.figures[table].append(m)
+
+
+class _Ruling:
+    """A document's rule beside a question that counts rows of the table it is of."""
+
+    def __init__(self, asked: _Asked, rule: Route) -> None:
+        self.asked, self.rule = asked, rule
+        self.figures = asked.figures[rule.rows]
+        self.own = _held(asked.joins, rule.table, rule.column, rule.via)
+
+    @cached_property
+    def of_them(self) -> bool | None:
+        """Whether every row the question's figures count is one the rule is of (True), or none
+        is (False). None: some may be others, or nothing here says which it is of."""
+        if not self.rule.partial:
+            return True
+        from core.query.restated_rows import kept_among  # it reads the plan, which reads settled
+
+        of = [normalized(DefinitionCondition.model_validate(c)) for c in self.rule.conditions]
+        if any(map(condition_problem, of)):
+            return None
+        meets = [Condition.model_validate(c.model_dump()) for c in of]
+        snapshot, spec = self.asked.snapshot, self.asked.spec
+        found = {kept_among(snapshot, self.rule.rows, [spec, m], meets) for m in self.figures}
+        if found == {False}:
+            return False
+        return True if found == {True} and not self.rule.unread else None
+
+    def by_it[R: (Condition, Dimension)](self, ref: R) -> R | None:
+        """A reference to the rule's concept as the rule reads it. None where it is left as it is:
+        the rule's own column by another relation it names, or by none where others lead there
+        that are not known to reach the same row; and one of two things the question means."""
+        rule = self.rule
+        if (ref.table, ref.column) == (rule.table, rule.column):
+            if tuple(ref.via) != rule.via and (ref.via or not self._unasked):
+                return None
+        elif self._read(ref) != self.own and (self._two or self._thing(ref) in self._named):
+            return None
+        return self._ruled(ref)
+
+    def moves(self, ref: Condition | Dimension) -> bool:
+        """Whether the rule would read a reference to its concept by another relation."""
+        return self._read(ref) != self.own and self.by_it(ref) is not None
+
+    @cached_property
+    def _unasked(self) -> bool:
+        """Whether a reference to the rule's own column that names no relation is read by the
+        rule's, which is of its rows alone: beside figures of other tables, each part reads
+        the column its own way (plan/resolve._read_as)."""
+        rule = self.rule
+        alone = set(self.asked.figures) == {rule.rows}
+        return alone and _one_of_several(self.asked.snapshot, rule.rows, rule.table, rule.via)
+
+    def _read(self, ref: Reference) -> Held | None:
+        return _read_from(self.asked.snapshot, self.asked.joins, self.rule.rows, ref)
+
+    def _thing(self, ref: Reference) -> Held | None:
+        """What a reference to the rule's concept reads of its rows, the rule's own where it
+        names none of several relations; None: a reference to anything else."""
+        if self.asked.concepts.get((ref.table, ref.column)) != self.rule.concept:
+            return None
+        return self._read(ref) or self.own
+
+    def _references(self, parts: Iterable[BaseModel]) -> list[Reference]:
+        """The references of `parts`, but for those of what other rows are required by."""
+        return [r for p in parts for at, r in references(p) if "rows_in" not in at.split(".")]
+
+    def _things(self, parts: Iterable[BaseModel]) -> frozenset[Held]:
+        found = map(self._thing, self._references(parts))
+        return frozenset(thing for thing in found if thing is not None)
+
+    @cached_property
+    def _named(self) -> set[Held | None]:
+        """What the question reads the rule's own column of by a relation it names, another than
+        the rule's: its own word for that, which is kept wherever it reads the same."""
+        spec, rule = self.asked.spec, self.rule
+        refs = self._references([*spec.filters, *spec.dimensions, *self.figures])
+        own = [r for r in refs if (r.table, r.column) == (rule.table, rule.column)]
+        return {self._thing(r) for r in own} - {self.own}
+
+    @cached_property
+    def _two(self) -> bool:
+        """Whether the question means two things by the rule's concept: read as one, it would
+        say one thing twice."""
+        spec = self.asked.spec
+        if len(self._things(spec.dimensions)) > 1:
+            return True
+        alike: dict[str, set[frozenset[Held]]] = defaultdict(set)
+        for m in self.figures:
+            if self._two_of_a_row([*spec.filters, *m.filters]):
+                return True
+            ruled = [with_leaves(f, self._ruled) for f in m.filters]
+            as_one = m.model_copy(update={"label": "", "filters": ruled}).model_dump_json()
+            alike[as_one].add(self._things(m.filters))
+        return any(len(things) > 1 for things in alike.values())
+
+    def _two_of_a_row(self, conditions: Sequence[Condition | ConditionTree]) -> bool:
+        """Whether conditions on one row hold it to two things: one of them to both, or two of
+        them, neither of which, read as one, only narrows the other."""
+        read = [(c, things) for c in conditions if (things := self._things([c]))]
+        return any(len(things) > 1 for _, things in read) or any(
+            one != other and not self._narrows(a, b)
+            for (a, one), (b, other) in combinations(read, 2)
+        )
+
+    def _narrows(self, a: Condition | ConditionTree, b: Condition | ConditionTree) -> bool:
+        from core.query.restated_rows import kept_among  # as of_them does
+
+        if not (isinstance(a, Condition) and isinstance(b, Condition)):
+            return False
+        pair, rows = (self._ruled(a), self._ruled(b)), self.rule.rows
+        within = (kept_among(self.asked.snapshot, rows, [x], [y]) for x, y in (pair, pair[::-1]))
+        return [w is True for w in within].count(True) == 1
+
+    def _ruled[R: (Condition, Dimension)](self, ref: R) -> R:
+        if self._thing(ref) is None:
+            return ref
+        rule = self.rule
+        way = {"table": rule.table, "column": rule.column, "via": list(rule.via)}
+        return ref.model_copy(update=way)
+
+
+def _onward(asked: _Asked, rulings: Sequence[_Ruling]) -> dict[str, tuple[list[str], str]]:
+    """The tables the rules applied lead the question's rows to by one of several relations that
+    reach one row, where the plan does not know which they say (settled: of all of the rows): by
+    each, the relation and the documents. Any column of them that names none is read by it, as
+    the rule's own is."""
+    if len(asked.figures) != 1:
+        return {}
+    by = {r.rule: r.of_them for r in rulings}
+    said, found = settled(asked.snapshot), {}
+    for ends, ways in _led(asked.snapshot, [r for r in by if by[r] is not False]).items():
+        [(way, rules), *others] = ways.items()
+        if others or said.get(ends) == way or not _one_of_several(asked.snapshot, *ends, way):
+            continue
+        if documents := sorted({r.document for r in rules if by[r]}):
+            found[ends[1]] = list(way), ", ".join(documents)
+    return found
+
+
 def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, list[Note]]:
     """`spec` with each condition and breakdown on another column of a rule's concept, of
     rows the rule is of, read through the rule's column and relation; and what was so."""
     rules = routes(snapshot)
     if not rules or not spec.answerable:
         return spec, []
-    measured = _counted(snapshot, spec)
-    counted = {table for table, _ in measured} - {""}
-    bound = {
-        (b.table, b.columns[0]): c.name
-        for c in snapshot.concepts
-        for b in c.bindings
-        if b.aligned and len(b.columns) == 1
-    }
-    joins = {j.id: j for j in snapshot.joins}
+    asked = _Asked(snapshot, spec)
+    rulings = [_Ruling(asked, r) for r in rules if r.rows in asked.figures]
+    onward = _onward(asked, rulings)
     notes: list[Note] = []
-    said: set[tuple[str, str]] = set()
 
-    @cache
-    def told_apart(rule: Route) -> bool:
-        """Whether the question reads the rule's concept of its rows by two things: by two
-        columns that hold it (_held), the rule's where a reference names none of several
-        relations. One that names another than the rule's to its own column is a thing apart
-        of itself: it is kept, so what else reads the same is."""
-        own = _held(joins, rule.table, rule.column, rule.via)
-        parts: list[BaseModel] = [*spec.filters, *spec.dimensions]
-        refs: list[Reference] = []
-        for m, (rows, column) in zip(spec.measures, measured, strict=True):
-            if rows == rule.rows:
-                parts.append(m)
-                refs.append(ColumnRef(table=rows, column=column))
-        refs += [ref for part in parts for _, ref in references(part)]
-        things = set()
-        for ref in refs:
-            if bound.get((ref.table, ref.column)) == rule.concept:
-                held = _read_from(snapshot, joins, rule.rows, ref) or own
-                named = (ref.table, ref.column) == (rule.table, rule.column) and held != own
-                things.add((held, named))
-        return len(things) > 1
-
-    def read(ref: Condition | Dimension) -> Condition | Dimension:
-        if not ref.table or not ref.column:
-            return ref
-        concept = bound.get((ref.table, ref.column))
-        # Each way the rules read this concept of the rows counted, once however many
-        # documents say it; the documents of each.
-        ways: dict[tuple[str, str, tuple[str, ...]], list[Route]] = {}
-        for r in rules:
-            if r.concept == concept and r.rows in counted:
-                ways.setdefault((r.table, r.column, r.via), []).append(r)
-        if all(r.partial for same in ways.values() for r in same):
-            return ref
+    def said(code: str, ref: Condition | Dimension, **params: str) -> None:
         reference = ref.label if isinstance(ref, Dimension) and ref.label else ref.column
-        if len(ways) > 1:
-            if (concept or "", reference) not in said:
-                said.add((concept or "", reference))
-                documents = sorted({r.document for same in ways.values() for r in same})
-                notes.append(
-                    note(
-                        "document.route_conflict",
-                        reference=reference,
-                        documents=", ".join(f"'{d}'" for d in documents),
-                    )
-                )
-            return ref
-        [((table, column, via), same)] = ways.items()
-        rule, *_ = whole = [r for r in same if not r.partial]
-        document = ", ".join(sorted({r.document for r in whole}))
-        if (table, column) == (ref.table, ref.column):
-            written = tuple(ref.via or ())
-            # The rule's relation is one of its rows': of figures of other tables beside
-            # them, each part reads the column its own way (plan/resolve._read_as).
-            if written != via and (
-                written or counted != {rule.rows} or not _one_of_several(snapshot, rule)
-            ):
-                return ref
-            # Written as the rule reads it already: still the document's rule that it is
-            # read so, said, so the answer's review reads why this relation (2026-12-02:
-            # unsaid, the review doubted the staff's store and the answer was refused).
-            if (concept or "", reference) not in said:
-                said.add((concept or "", reference))
-                notes.append(note("document.route", reference=reference, document=document))
-            return ref.model_copy(update={"via": list(via)})
-        own = _held(joins, table, column, via)
-        if _read_from(snapshot, joins, rule.rows, ref) != own and told_apart(rule):
-            return ref
-        notes.append(note("document.route", reference=reference, document=document))
-        return ref.model_copy(update={"table": table, "column": column, "via": list(via)})
+        one = note(code, reference=reference, **params)
+        if one not in notes:
+            notes.append(one)
 
-    def read_condition(c: Condition) -> Condition:
-        routed = read(c)
-        assert isinstance(routed, Condition)
-        return routed
+    def quoted(of: Iterable[_Ruling]) -> str:
+        return ", ".join(f"'{d}'" for d in sorted({r.rule.document for r in of}))
+
+    def read[R: (Condition, Dimension)](ref: R) -> R:
+        concept = asked.concepts.get((ref.table, ref.column))
+        of_it = [r for r in rulings if r.rule.concept == concept]
+        if not of_it and not ref.via and ref.table in onward:
+            way, document = onward[ref.table]
+            said("document.route", ref, document=document)
+            return ref.model_copy(update={"via": way})
+        applied = [r for r in of_it if r.of_them]
+        if not applied:
+            if passed := [r for r in of_it if r.moves(ref)]:
+                said("document.route_partial", ref, documents=quoted(passed))
+            return ref
+        # Each way the rules read this concept of the rows counted, once however many
+        # documents say it.
+        bearing = [r for r in of_it if r.of_them is not False]
+        if len({(r.rule.table, r.rule.column, r.rule.via) for r in bearing}) > 1:
+            said("document.route_conflict", ref, documents=quoted(bearing))
+            return ref
+        if (by_it := applied[0].by_it(ref)) is None:
+            return ref
+        # Said of one written as the rule reads it already too: it is the document's rule that
+        # it is read so, and the answer's review reads why this relation (2026-12-02: unsaid,
+        # the review doubted the staff's store and the answer was refused).
+        document = ", ".join(sorted({r.rule.document for r in applied}))
+        said("document.route", ref, document=document)
+        return by_it
 
     # A tree's conditions on a column are each read as one alone is (cond.tree); its
     # numbers computed on each row are as written.
     changed = spec.model_copy(
         update={
-            "filters": [with_leaves(f, read_condition) for f in spec.filters],
+            "filters": [with_leaves(f, read) for f in spec.filters],
             "dimensions": [read(d) for d in spec.dimensions],
             "measures": [
-                m.model_copy(
-                    update={"filters": [with_leaves(f, read_condition) for f in m.filters]}
-                )
+                m.model_copy(update={"filters": [with_leaves(f, read) for f in m.filters]})
                 for m in spec.measures
             ],
         }

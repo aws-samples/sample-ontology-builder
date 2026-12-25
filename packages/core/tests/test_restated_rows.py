@@ -49,8 +49,8 @@ from core.query.plan import PlanRefusal, answer_rows
 from core.query.plan.errors import Unsupported
 from core.query.plan.same_rows import reads
 from core.query.previous_answer import PreviousAnswer, following
-from core.query.restated_rows import RowsTold, answer_notes, names_own
-from core.query.spec import Labels, QuerySpec
+from core.query.restated_rows import RowsTold, answer_notes, kept_among, names_own
+from core.query.spec import Condition, Labels, Measure, QuerySpec
 from core.query.spec_attempt import read_held
 from core.query.spec_edit import SpecEdit
 
@@ -632,27 +632,77 @@ def test_of_two_relationships_the_condition_is_the_same_only_by_the_same_one():
         assert told(view, asked, "?", MOVED_ROWS) == UNSETTLED
 
 
+def of_ways_read_as_one(*held):
+    """Both take every repair to one machine, as an analysis reads them (plan/same_rows.py)."""
+    view = of_two_ways(*held)
+    one = SameRows(
+        table="plant.repairs", other_table="plant.machines", paths=[[j.id] for j in view.joins],
+        read=[reads([j]) for j in view.joins], rows=400, met=400,
+    )  # fmt: skip
+    return view.model_copy(update={"same_rows": [one]})
+
+
+SAME_MACHINE = {**ROWS, "plant.repairs": [(*r, r[1]) for r in ROWS["plant.repairs"]]}
 NAMED = [{}, *({"filters": [of_l1(way)]} for way in ("now", "old"))]
 
 
 @pytest.mark.parametrize("said", [*NAMED, {"filters": [L1]}, {"used_terms": ["일라인"]}])
 @pytest.mark.parametrize("mine", [of_l1("now"), of_l1("old"), L1])
 def test_of_relationships_read_as_one_what_names_none_is_of_the_one_named_beside_it(mine, said):
-    """Both take every repair to one machine (plan/same_rows.py): a condition of neither is the
-    definition's own, by whichever it is written there. Two that are named are two roles."""
+    """A condition of neither is the definition's own, by whichever it is written there. Two
+    that are named are two roles."""
     share = definition("16", "일라인비중", count("l1", mine), count("n"))
-    view = of_two_ways(share)
-    paths = [[j.id] for j in view.joins]
-    one = SameRows(table="plant.repairs", other_table="plant.machines", paths=paths,
-        read=[reads([j]) for j in view.joins], rows=400, met=400)  # fmt: skip
-    view = view.model_copy(update={"same_rows": [one]})
-    data = {**ROWS, "plant.repairs": [(*r, r[1]) for r in ROWS["plant.repairs"]]}
-    roles = {c.get("via", [""])[0] for c in (mine, *said.get("filters", []))} == {"now", "old"}
-    answer = figure(view, spec(ref(share, **said)), "일라인비중은?", data)
+    view = of_ways_read_as_one(share)
+    asked = [Condition(**c) for c in said.get("filters", [])]
+    roles = {c.via[0] for c in (Condition(**mine), *asked) if c.via} == {"now", "old"}
+    answer = figure(view, spec(ref(share, **said)), "일라인비중은?", SAME_MACHINE)
     assert answer == (1.0 if roles else 0.625)
+    if asked:
+        of = [Condition(**mine)]
+        assert kept_among(view, "plant.repairs", asked, of) is (None if roles else True)
     # Nor does its term, said in the definition's name alone, narrow what is counted beside it.
     [term] = [t for t in CONCEPTS if t.term == "일라인"]
     assert names_own(view, {share.id: share}, [share], "일라인비중은?", [term]) == [term]
+
+
+@pytest.mark.parametrize(("mine", "other"), [("now", "old"), ("old", "now")])
+def test_where_both_of_them_are_named_one_that_is_not_is_of_neither(mine, other):
+    """ "Of what was on a machine of site A before, the share of L1": the L1 the question says
+    is of the machine now or then, two roles by now, and nothing says which."""
+    share = definition("16", "일라인비중", count("l1", of_l1(mine)), count("n"))
+    view, site = of_ways_read_as_one(share), on_machine("site", "=", "A", via=[other])
+    asked = spec(ref(share, filters=[site, L1]))
+    assert told(view, asked, "일라인비중은?", SAME_MACHINE) == UNSETTLED
+    assert told(view, spec(ref(share, filters=[site])), "?", SAME_MACHINE) == [(0.5, 3, 6)]
+
+
+@pytest.mark.parametrize(
+    ("said", "kept", "found"),
+    [
+        ([{"used_terms": ["재작업"]}], [REWORK], True),
+        ([{"excluded_terms": ["재작업"]}], [REWORK], False),
+        ([{"used_terms": ["완료"]}], [REWORK], None),
+        ([{"filters": [TYRE]}, {"filters": [REWORK]}], [REWORK, TYRE], True),
+        ([{"filters": [TYRE]}, {"filters": [REWORK]}], [REWORK, OIL], False),
+        ([{"filters": [TYRE]}], [REWORK, TYRE], None),
+        ([{}], [REWORK], None),
+        ([{}], [], True),
+        # By the values it keeps, not by how it is written.
+        ([{"filters": [{"none_of": [cond("rework", "!=", "Y")]}]}], [REWORK], True),
+        ([{"filters": [cond("rework", "in", ["Y"])]}], [REWORK], True),
+        ([{"filters": [L1]}], [L1], True),
+        ([{"filters": [L2]}], [L1], False),
+    ],
+)
+def test_whether_all_that_is_said_keeps_only_what_other_conditions_keep(said, kept, found):
+    """The question and a figure of it, each saying its own, beside conditions held elsewhere."""
+    of = [spec(count("n"), **said[0]), *(Measure(**count("m", **more)) for more in said[1:])]
+    kept = [Condition(**c) for c in kept]
+    assert kept_among(world(), "plant.repairs", of, kept) is found
+    alone = [c for x in said for c in x.get("filters", []) if "column" in c]
+    if alone:
+        of = [Condition(**c) for c in alone]
+        assert kept_among(world(), "plant.repairs", of, kept) is found
 
 
 def test_a_condition_left_out_leaves_out_its_relationship_and_no_other():

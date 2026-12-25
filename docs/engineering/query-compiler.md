@@ -111,9 +111,14 @@ A document can say which relationship an attribute of some rows is read through:
 
 - A breakdown or a condition on another column of the concept is read through the rule's column and path, and the answer names the document (`document.route`).
 - A reference to the rule's own column that names no path takes the rule's path only where the paths there are read as one relationship. Where they are several relationships, the person is asked as without a rule (`path.ambiguous`). A reference that names another path keeps it.
-- A question that reads the concept of those rows by two things, such as the store of the staff and the store of the rented copy, keeps both as written. What tells the two apart is the column that holds the value: a store reached through the staff is the staff's own `store_id`.
-- A rule the document gives for some of its rows (with a condition, a comparison or related rows it requires), or with a part that no column says, is applied to no question. If it reads those rows otherwise than a rule of all of them, the two conflict.
-- Rules that conflict are not applied, and the answer names the documents (`document.route_conflict`).
+- A column on from there, such as the store's city, that names no path takes the rule's path where the paths there are read as one relationship.
+- A question can write the concept once by the rule's column and once by another, such as the rentals by store and then a condition on the rented copy's store. It is one store still, and each reference is read as the rule says. The question means two things only in these three cases, and then both are kept as written:
+  - It is broken down by both.
+  - One row is held to a condition on each. This does not count when the two, read as one, leave one condition only narrowing the other: stores 1 and 2, and of those store 2.
+  - Two figures are alike but for which of the two they are of.
+- What tells the two apart is the column that holds the value: a store reached through the staff is the staff's own `store_id`. A column of other rows that a condition requires (`rows_in`) is not one of the two.
+- A rule the document gives for some of its rows is applied when every row the question's figures count is one of them, by the rule's conditions and the question's (`restated_rows.kept_among`). When some rows may be others, or when the rule has a comparison, related rows or a part that no column says, the question is read as without the rule and the answer says so (`document.route_partial`).
+- Rules that conflict are not applied, and the answer names the documents (`document.route_conflict`). A rule of some rows conflicts with another unless the question counts none of those rows.
 
 ## Current membership counts
 

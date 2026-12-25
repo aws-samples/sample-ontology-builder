@@ -203,6 +203,10 @@ KO = {
         "{reference}: 문서 {documents}의 규칙이 서로 다른 관계를 말해 어느 규칙도 따르지 "
         "않았습니다. 어느 문서가 맞는지 확인해 주세요."
     ),
+    "document.route_partial": (
+        "{reference}: 문서 {documents}의 규칙은 일부 행에만 해당하거나 "
+        "어느 행에 해당하는지 확인되지 않아 따르지 않았습니다."
+    ),
     "join.selected": "{reference}: {relationship} 관계로 계산했습니다.",
     "join.same_rows": (
         "{table}에 이르는 관계가 여럿이지만, {when} {seen} 어느 관계로 읽어도 같은 {table}에 "

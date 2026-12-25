@@ -167,6 +167,8 @@ export default {
     route: '{{reference}}: 文書「{{document}}」の規則どおりに読みました（資料基準、未承認）。',
     route_conflict:
       '{{reference}}: 文書 {{documents}} の規則が異なる関係を示しているため、どちらの規則にも従いませんでした。どの文書が正しいか確認してください。',
+    route_partial:
+      '{{reference}}: 文書 {{documents}} の規則は一部の行だけに当たるか、どの行に当たるか確認できないため、従いませんでした。',
   },
   join: {
     selected: '{{reference}}: {{relationship}} の関係で計算しました。',

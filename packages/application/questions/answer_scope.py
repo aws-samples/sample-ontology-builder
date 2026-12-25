@@ -814,6 +814,7 @@ SAID_NOTES = frozenset(
         "same_rows.uncounted",
         "document.route",  # a document's name and the reference read by its rule
         "document.route_conflict",  # the documents' names whose rules disagree
+        "document.route_partial",  # the documents' names whose rules are of other rows too
         # The person's cut identifier, and the value of the rows it matched.
         "answer.prefix_read",
         "answer.prefix_read_one",
