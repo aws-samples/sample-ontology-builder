@@ -31,7 +31,7 @@ Every number you write is one the words write, or a rule you carry out: a weight
 
 A name in a formula is the column of that name, the column the words say it is, or another definition listed in `others`, whose own calculation is written in its place.
 
-Two tables in one expression are joined by the relation the catalog has between them. Where it has several and the words say which, name the table in `through` with that relation, and write that name in the SQL; where they do not say, it goes to `missing` (which_join).
+Two tables in one expression are joined by the relation the catalog has between them. Where it has several and the words tell which, by the table it goes through or the column it goes by, name the table in `through` with that relation, copy those words into `said`, and write that name in the SQL; a table read through two of them is named twice, each with its own words. Where they do not tell which, it goes to `missing` (which_join), unless `joins_reach_same_row` lists, under the table whose rows are read or a table on the way from it, the other table or one on the way to it: those relations have reached the same row so far, so the table is written by its own name and no which_join is missing. A relation the words tell that the catalog does not have goes to `missing` (which_join), whatever is listed.
 
 left_out: each clause of the words with a number or a catalog column's name that does not change the value: how a result is read ("above 1.5 suggests ..."), an example, the range a value lies in, a number that is part of a name. Copy the clause exactly. A weight, a limit, a mapping or a condition is never left out; when you cannot tell, it goes to `missing`.
 

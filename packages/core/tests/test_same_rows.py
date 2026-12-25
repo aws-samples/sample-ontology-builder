@@ -933,9 +933,9 @@ def test_the_catalog_says_between_which_tables_there_is_nothing_to_choose():
     # Every relationship is still there to be named.
     assert [j["id"] for j in shown["joins"]] == [BUYER, PAYER, "region"]
     assert '"joins_reach_same_row": {"d.invoice": ["d.customer"]}' in fitted_catalog(known).text
-    # The catalog a document's calculation is read onto is as it was, by which what was read
-    # of a document is taken again.
-    assert catalog_text(known) == catalog_text(before)
+    # As it is in the catalog a document's calculation is read onto.
+    assert '"joins_reach_same_row": {"d.invoice": ["d.customer"]}' in catalog_text(known)
+    assert "joins_reach_same_row" not in catalog_text(before)
     # One found since is not said of.
     since = known.model_copy(
         update={"joins": [*known.joins, joined("new", INVOICE, CUSTOMER, ("buyer_code", "code"))]}

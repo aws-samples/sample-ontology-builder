@@ -49,7 +49,10 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   (`_uncounted`);
 - every class it puts rows in is called what the words call it (`_called`);
 - the compiler computes it on the catalog (`unbound`), through relations the words leave no
-  choice of: of several, which one is its owner's to say (`_relations`);
+  choice of: of several, which one is its owner's to say (`_relations`). Of several that have
+  reached one row so far (core.query.plan.same_rows) it holds the one the words tell, by those
+  it quotes of them, and where they tell none it names none (`_told_through`): the day they
+  part, the first still counts what the document says, and which is meant is asked of the second;
 - a second reading, made with no sight of the first, computes the same (core.query.
   same_figures). Two readings can be wrong alike, so this is asked last, never alone. Where one
   of the two does not hold to the words, or they part, a third is made: two of three that
@@ -573,11 +576,7 @@ def catalog_text(snapshot: KnowledgeSnapshot) -> str:
     project: made once, and kept in the prompt cache from the first."""
     from core.query.intent import fitted_catalog
 
-    # Nothing of which relationships reach one row (same_rows): a definition is read onto the
-    # joins as it was before they were followed, and what was read of it stands.
-    shown = with_field_columns(snapshot).model_copy(
-        update={"metrics": [], "terms": [], "same_rows": []}
-    )
+    shown = with_field_columns(snapshot).model_copy(update={"metrics": [], "terms": []})
     return fitted_catalog(shown).text
 
 
@@ -906,8 +905,13 @@ def held_to_words(
         *_unwritten([r.says for r in rules], use),
     ]:
         return ReadCalculation(why="open", lacks=unwritten, written_with=written_with)
+    # The words it is written by: a rule it does not carry out says nothing of it.
+    carried = [r for n, r in enumerate(rules, 1) if use[n] == "computed"]
+    done = [r.words() for r in carried]
+    whole = "\n".join([*(own_words(o) for o in (d, *named)), *done])
+    through, untold = _told_through(record.through, whole)
     try:
-        reading = structured(view, record)
+        reading = structured(view, record.model_copy(update={"through": through}))
     except NotComputed as lacking:
         said = [CalculationLack(name=lacking.operation, why="operation")]
         return ReadCalculation(why="open", lacks=said, written_with=written_with)
@@ -915,16 +919,12 @@ def held_to_words(
         return [Fault("sql", f"the SQL is not read: {unread}")]
     if reading is None:
         return [Fault("form", f"kind is {record.kind}, but its field is not written")]
-    # The words it is written by: a rule it does not carry out says nothing of it.
-    carried = [r for n, r in enumerate(rules, 1) if use[n] == "computed"]
-    done = [r.words() for r in carried]
-    whole = "\n".join([*(own_words(o) for o in (d, *named)), *done])
     named_codes = {
         (t.id, c.name, v) for t in view.tables for c in t.columns for v in c.value_labels
     }
     meant = _meant(reading, named_codes, whole)
     held = _held(view, d, named, reading)
-    chosen = _relations(view, held)
+    chosen = _relations(view, held, untold)
     if chosen:
         return ReadCalculation(why="open", lacks=chosen, written_with=written_with)
     # Another statement, or a rule, that it carries out may take some rows from the formula.
@@ -1062,14 +1062,29 @@ def _paths(view: KnowledgeSnapshot, held: HeldDefinition) -> dict[tuple[str, str
     return found
 
 
-def _relations(view: KnowledgeSnapshot, held: HeldDefinition) -> list[CalculationLack]:
+def _told_through(through: Sequence[Through], whole: str) -> tuple[list[Through], set[str]]:
+    """The tables read through a relation of their own, each naming it only where the words
+    (`whole`) tell it; and those read through several, one of them told by no words: naming none,
+    it would be the other."""
+    words = _flat(whole)
+    told = {(x.table, *x.via) for x in through if x.said.strip() and _written_in(x.said, words)}
+    several = {x.table for x in through for y in through if x.table == y.table and x.via != y.via}
+    untold = {x.table for x in through if (x.table, *x.via) not in told}
+    named = [x.model_copy(update={} if (x.table, *x.via) in told else {"via": []}) for x in through]
+    return named, several & untold
+
+
+def _relations(
+    view: KnowledgeSnapshot, held: HeldDefinition, untold: Collection[str] = ()
+) -> list[CalculationLack]:
     """The relations a calculation reads another table's column through where the catalog
-    has several: which is meant is not the model's to choose, nor the shortest's."""
+    has several, or the reading does and tells not each by its words (`untold`): which is meant
+    is not the model's to choose, nor the shortest's."""
     names = {t.id: t.name for t in view.tables}
     return [
         CalculationLack(name=f"{names[root]} → {names[to]}", why="which_join")
         for (root, to), paths in _paths(view, held).items()
-        if len(paths) > 1
+        if len(paths) > 1 or to in untold
     ]
 
 

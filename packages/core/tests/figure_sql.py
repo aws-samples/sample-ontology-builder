@@ -21,7 +21,8 @@ _ROWS: TypeAdapter[Condition | ConditionTree] = TypeAdapter(Condition | Conditio
 
 def as_written(wrote: Mapping[str, Any], names: Mapping[str, str] | None = None) -> dict[str, Any]:
     """A reading as a model writes it (`record_calculation`), from one that holds its figure,
-    its condition, its classes or its measures in a spec's structures."""
+    its condition, its classes or its measures in a spec's structures. A relation it names is
+    told by no words."""
     sql = Written(names or {})
     held = ("table", "figure", "condition", "classes", "measures")
     said = {k: v for k, v in wrote.items() if k not in held}
@@ -68,7 +69,7 @@ class Written:
 
     def roles(self) -> list[dict[str, Any]]:
         return [
-            {"name": name, "table": table, "via": list(via)}
+            {"name": name, "table": table, "via": list(via), "said": ""}
             for (table, via), name in self.through.items()
         ]
 

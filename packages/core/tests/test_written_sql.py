@@ -440,8 +440,8 @@ def test_a_name_that_is_no_one_column_is_told_with_those_near_it():
 
 
 def test_a_table_the_words_choose_a_relation_to_is_named_for_it():
-    start = Through(name="origin", table="machines", via=[FROM.id])
-    end = Through(name="target", table="plant.machines", via=["to"])
+    start = Through(name="origin", table="machines", via=[FROM.id], said="")
+    end = Through(name="target", table="plant.machines", via=["to"], said="")
     figure = Reader(PLANT, [start, end]).number("target.rated - origin.rated")
     assert [x.column for x in (figure.left, figure.right)] == [
         ColumnRef(table="plant.machines", column="rated", via=[by]) for by in ("to", FROM.id)

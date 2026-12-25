@@ -8,7 +8,9 @@ import json
 import pytest
 from figure_sql import as_written
 from test_query_semantics import column, join, run, snapshot, table
+from test_same_rows import measured
 
+from core.documents.definition_rules import Rule
 from core.knowledge.document_definitions import (
     CalculationLack,
     DocumentDefinition,
@@ -834,3 +836,116 @@ def test_a_scale_is_held_to_the_definition_s_own_words_before_those_it_names():
     taken = definition("Grade credit", "Grade credit: the Upkeep credit, a Low grade included.")
     assert held(taken, points(3, 1), credit).figure is not None
     assert faults(taken, points(1, 3), credit) == ["value_swapped"]
+
+
+# ---- relations that have reached one row so far (plan/same_rows.py) -----------------------
+
+TO_LEFT, TO_MET = LEFT.id, "plant.moves->plant.machines#met"
+LOAD = definition("Load", "Load is the metres moved times the rated power of the machine it met.")
+
+
+def met_so_far():
+    """Every machine moved so far met itself: the machine a move left and the one it met are
+    one, of 60 moves. Then 60 moves of m0 meet m29."""
+    known = PLANT.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"key_columns": [t.columns[0].name]}) for t in PLANT.tables
+            ],
+            "joins": [
+                j.model_copy(update={"parent_unique": True, "coverage": 1.0}) for j in PLANT.joins
+            ],
+        }
+    )
+    rows = {
+        "plant.machines": [(f"m{i}", "L1", "Low", float(i), False) for i in range(30)],
+        "plant.checks": [],
+        "plant.moves": [(f"v{i}", f"m{i % 30}", f"m{i % 30}", 1.0) for i in range(60)],
+    }
+    told = measured(known, rows)
+    assert [f.paths for f in told.same_rows] == [[[TO_LEFT], [TO_MET]]]
+    rows["plant.moves"] += [(f"w{i}", "m0", "m29", 1.0) for i in range(60)]
+    parted = measured(told, rows)
+    assert parted.same_rows == []
+    return told, parted, rows
+
+
+def through(sql: str, *named: tuple[str, str, str], **more) -> dict:
+    """A figure whose tables of a name of their own are each read by a relation, and the words
+    quoted for it."""
+    each = [{"name": n, "table": "machines", "via": [via], "said": s} for n, via, s in named]
+    return {"kind": "figure", "figure": sql, "through": each, **more}
+
+
+def named_by(found) -> list[list[str]]:
+    """The relation each column of another table is read by."""
+    assert isinstance(found, ReadCalculation) and found.held is not None, found
+    kept = HeldDefinition.model_validate(found.held)
+    return [m.via for _, m in dc._walk(kept) if getattr(m, "table", "") == "plant.machines"]
+
+
+@pytest.mark.parametrize(
+    ("said", "by"),
+    [
+        ("the machine it met", [TO_MET]),
+        ("The machine\n it MET", [TO_MET]),
+        ("", []),
+        (" ", []),
+        ("the machine it was moved to", []),  # the document's words are others
+    ],
+)
+def test_the_relation_the_words_tell_is_kept_though_another_has_reached_the_same_row(said, by):
+    told, parted, rows = met_so_far()
+    wrote = through("moves.metres * met.rated", ("met", TO_MET, said))
+    found = dc.held_to_words(told, LOAD, [], wrote)
+    assert named_by(found) == [by]
+    kept = HeldDefinition.model_validate(found.held)
+    # Of the machine each move met, once some leave another; read by the one followed for both
+    # where the words tell none, and by neither once it is known that they part.
+    assert run(told, dc.alone(kept), rows) == [((14.5 * 60 + (29 if by else 0) * 60) / 120,)]
+    assert (dc.unbound(parted, kept) or ("",))[0] == ("" if by else "path.ambiguous")
+
+
+def test_words_of_a_rule_it_carries_out_tell_a_relation_too():
+    told, *_ = met_so_far()
+    load = definition("Load", "Load is the metres moved times the rated power of the machine.")
+    rule = Rule("Of a move, the machine is the one it met.")
+    wrote = through("moves.metres * met.rated", ("met", TO_MET, "the one it met"))
+    for use, by in (("computed", [TO_MET]), ("unchanged", [])):
+        used = wrote | {"rules": [{"n": 1, "use": use}]}
+        assert named_by(dc.held_to_words(told, load, [], used, [rule])) == [by]
+
+
+def test_two_relations_of_one_table_are_each_told_by_the_words_or_asked_about():
+    """Written by no relation, the machine it left would be the one it met: a gain of nothing."""
+    told, *_ = met_so_far()
+    gain = definition(
+        "Gain",
+        "Gain is the metres moved times what the rated power of the machine it met is above that "
+        "of the machine it left.",
+    )
+    met, left = "the machine it met", "the machine it left"
+
+    def of(*said: str):
+        sql = "moves.metres * (met.rated - origin.rated)"
+        roles = (("met", TO_MET, said[0]), ("origin", TO_LEFT, said[1]))
+        return dc.held_to_words(told, gain, [], through(sql, *roles))
+
+    assert named_by(of(met, left)) == [[TO_MET], [TO_LEFT]]
+    for said in (("", left), (met, ""), ("", "")):
+        found = of(*said)
+        assert isinstance(found, ReadCalculation)
+        assert (found.held, found.why) == (None, "open")
+        assert [(x.name, x.why) for x in found.lacks] == [("moves → machines", "which_join")]
+    # One relation by two names is one, told by the words of either.
+    sql = "moves.metres * (met.rated - again.rated)"
+    twice = through(sql, ("met", TO_MET, met), ("again", TO_MET, ""))
+    assert named_by(dc.held_to_words(told, gain, [], twice)) == [[TO_MET], [TO_MET]]
+
+
+def test_a_relation_is_written_with_the_words_that_tell_it_or_none():
+    told, *_ = met_so_far()
+    wrote = through("moves.metres * met.rated", ("met", TO_MET, "the machine it met"))
+    del wrote["through"][0]["said"]
+    [fault] = dc.held_to_words(told, LOAD, [], wrote)
+    assert fault.code == "form" and "through.0.said" in fault.said

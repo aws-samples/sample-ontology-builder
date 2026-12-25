@@ -87,6 +87,10 @@ class Through(BaseModel):
     via: list[str] = Field(
         min_length=1, max_length=32, description="the ids of the joins it is reached by, in order"
     )
+    said: str = Field(
+        description="the words that tell it is that relation (the table it goes through, or the "
+        "column it goes by), copied exactly; empty where no words do"
+    )
 
 
 # What answers a column's own name, where text holds it.
