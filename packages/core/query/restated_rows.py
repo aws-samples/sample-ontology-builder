@@ -120,6 +120,7 @@ from core.query.spec import (
     FigureFormula,
     InnerQuery,
     Measure,
+    Moment,
     QuerySpec,
     RowsIn,
     condition_columns,
@@ -1092,6 +1093,8 @@ class _Reader:
             return f"{one} {_SIGNS.get(x.op, x.op)} {other}"
         if (n := c.compared) is not None:
             to = self._number_words(n.other) if n.other is not None else f"{n.value:g}"
+            if n.value is not None and n.expression.elapsed is not None:
+                to = _so_long(n.value, n.expression.elapsed.unit)
             return f"{self._number_words(n.expression)} {_SIGNS.get(n.op, n.op)} {to}"
         return c.definition or ""  # one held no more
 
@@ -1106,10 +1109,36 @@ class _Reader:
             return f"({left} {e.op} {right})" if inside else f"{left} {e.op} {right}"
         if e.sqrt is not None:
             return f"√({self._number_words(e.sqrt)})"
+        if (x := e.elapsed) is not None:
+            apart = " - ".join(filter(None, map(self._moment_words, (x.end, x.start))))
+            return f"({apart}, {_UNIT_SIGNS[x.unit]})" if inside else apart
         return ", ".join(dict.fromkeys(self._label(t, name) for t, name in e.columns()))
+
+    def _moment_words(self, m: Moment) -> str:
+        """A moment as it is read in any language; the day a question is asked of, by none."""
+        if m.column is not None:
+            return self._label(m.column.table, m.column.column)
+        each = [x for x in map(self._moment_words, m.among) if x]
+        if m.first_of:
+            return " / ".join(each)
+        if each:
+            return f"{'max' if m.latest_of else 'min'}({', '.join(each)})"
+        return m.day.isoformat() if m.day is not None else ""
 
     def _label(self, table: str, column: str) -> str:
         return labelled(self.snapshot, table, column) if table in self._tables else column
+
+
+_UNIT_SIGNS = {"day": "d", "hour": "h", "minute": "min", "second": "s"}
+
+
+def _so_long(value: float, unit: str) -> str:
+    """A length of time in the longest unit it is whole in (86,400 s are 24 h); days are of two
+    dates, and no hours."""
+    for longer, seconds in (("hour", 3_600), ("minute", 60)):
+        if unit == "second" and value and value % seconds == 0:
+            value, unit = value / seconds, longer
+    return f"{value:g} {_UNIT_SIGNS[unit]}"
 
 
 def _bounds(rows: Iterable[Rows]) -> set[tuple[Column, Any]]:
