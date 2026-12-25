@@ -1152,6 +1152,14 @@ def test_the_rest_of_what_the_whole_question_says_narrows_every_figure(said, ans
         assert found[0][:2] == pytest.approx(answer, abs=5e-4)
 
 
+def test_a_figure_of_many_conditions_is_one_number_where_the_question_leaves_it_none():
+    """Too many to try in every part, and nothing said beside the id to try them with."""
+    many = definition("5a", "다섯비중", count("r", REWORK, TYRE, DONE, LONG_ENOUGH, L1), count("n"))
+    asked = spec(ref(many), filters=[cond("rework", "=", "N")])
+    assert told(world(many), asked, "그 값은?") == CONSTANT
+    assert told(world(many), spec(ref(many), filters=[L1]), "그 값은?")[0][:3] == (0.0, 0, 5)
+
+
 def test_of_the_whole_questions_conditions_the_definitions_alone_goes_to_the_others():
     view = with_columns(DONE_SHARE, STATUS)
     asked = spec(count("n"), ref(DONE_SHARE), filters=[DONE, IN_HAND])

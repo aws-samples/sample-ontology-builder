@@ -45,6 +45,7 @@ from test_restated_rows import (
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import Concept, TextForm
 from core.query.document_held import document_id
+from core.query.restated_rows import names_own
 from core.query.spec_attempt import read_held
 
 BESIDE = "held.beside_unsettled"
@@ -350,6 +351,48 @@ def test_a_term_the_question_says_of_no_rows_does_not_settle_its_own_condition()
         assert told(view, asked, question) == UNSETTLED
         assert kept(view, asked, question)[0][0] == pytest.approx(17 / 6)
     assert figure(view, asked, "완료된 것의 그 값은?") == pytest.approx(17 / 6)
+
+
+def test_a_term_of_more_rows_than_the_figure_counts_is_asked_of_where_no_name_is_said():
+    """3 repairs of 5 hours or more: of all 8, or of the 4 of 4 hours or more?"""
+    share = definition("c1", "장시간비율", count("l", cond("hours", ">=", "5")), count("n"))
+    view = world(share, terms=of_term(cond("hours", ">=", "4"), name="긴 수리"))
+    said = {"used_terms": ["긴 수리"]}
+    for asked in (spec(ref(share, **said)), spec(ref(share), **said)):
+        assert told(view, asked, "그 값은?") == UNSETTLED
+        assert kept(view, asked, "그 값은?")[0][:3] == (0.75, 3, 4)
+        assert told(view, asked, "그중 긴 수리는?")[0][:3] == (0.75, 3, 4)
+
+
+def test_a_term_is_the_definitions_own_of_the_rows_the_rest_leaves():
+    """The tyres reworked, of all repairs: 1 of the 4 of tyres."""
+    share = definition("c2", "타이어재작업비중", count("r", REWORK, TYRE), count("n"))
+    view, question = world(share), "그 값은?"
+    for asked in (
+        spec(ref(share, **SAID), filters=[TYRE]),
+        spec(ref(share), **SAID, filters=[TYRE]),
+    ):
+        assert told(view, asked, question)[0][:3] == (0.25, 1, 4)
+    # Beside the id, which rows the tyres are is asked; the term is its own of them still.
+    beside = spec(ref(share, **SAID, filters=[TYRE]))
+    assert told(view, beside, question) == UNSETTLED
+    assert kept(view, beside, question)[0][:3] == (0.25, 1, 4)
+
+
+def test_a_term_left_out_beside_the_name_says_the_rows():
+    """29 hours of the others, of 32: said in the name alone, it is asked of."""
+    held = definition("c3", "재작업 라인의 시간", hours("h"))
+    view, said = world(held), {"excluded_terms": ["재작업"]}
+    for asked in (spec(ref(held, **said)), spec(ref(held), **said)):
+        assert figure(view, asked, "재작업을 뺀 재작업 라인의 시간은?") == 29.0
+        assert told(view, asked, "재작업 라인의 시간은?") == UNSETTLED
+
+
+def test_a_name_holds_the_terms_it_says_and_no_other_of_their_rows():
+    again = concept("다시 고침", REWORK)
+    held = {RATE.id: RATE}
+    found = names_own(world(RATE), held, [RATE], "재작업률은?", [REWORKED, again])
+    assert found == [REWORKED]
 
 
 def test_a_term_a_figure_says_already_is_not_said_of_it_twice():
@@ -663,3 +706,26 @@ def test_a_term_of_a_question_that_counts_over_its_groups():
     # A line of no rework is one of the lines, or none: not as a figure's own condition leaves it.
     counted = over | {"measures": [ref(RATE, "r"), count("재작업 건수")]}
     assert told(world(RATE), spec(mean, over=counted, **SAID), question) == CONSTANT
+
+
+def test_what_a_question_over_its_groups_may_leave_out_is_of_its_own_words():
+    """The terms are the outer query's, and counted within the inner one."""
+    over = {"measures": [ref(RATE, "r")], "dimensions": LINES}
+    mean = {"aggregation": "avg", "table": "over", "column": "m0", "label": "평균"}
+    asked = spec(mean, over=over, used_terms=["타이어"], excluded_terms=["재작업"])
+    read = read_held(world(RATE), asked, "타이어의 라인별 재작업률의 평균은?", may_send_back=True)
+    assert read.correction.startswith(f"[{CONSTANT}]")
+    left = read.rows_told.without
+    assert (left.used_terms, left.excluded_terms, left.over) == (["타이어"], [], asked.over)
+
+
+def test_what_the_writer_may_leave_out_is_what_it_is_told_of_alone():
+    asked = spec(ref(PER_DONE), used_terms=["완료"], filters=[L1])
+    told_of = read_held(world(PER_DONE), asked, "그 값은?", may_send_back=True).rows_told
+    assert told_of.definitions == {PER_DONE.id}
+    assert (told_of.without.used_terms, told_of.without.filters) == ([], asked.filters)
+    # Of a figure beside, no definition is told of: neither reading of it is in doubt.
+    asked = spec(ref(RATE), count("전체 수리 건수"), **SAID)
+    read = read_held(world(RATE), asked, "재작업률과 전체 수리 건수는?", may_send_back=True)
+    assert read.correction.startswith(f"[{BESIDE}]")
+    assert read.rows_told.definitions == frozenset()
