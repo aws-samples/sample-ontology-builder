@@ -91,7 +91,7 @@ _DAYS = 31
 # The most quarters a length of time is read as (three years of them).
 _QUARTERS = 12
 # What a reading says of itself and of the question, beside what it computes.
-_TOLD = ("reason", "said", "stated", "restricting", "outputs", "time_sense")
+_TOLD = ("reason", "said", "stated", "restricting", "outputs", "rules_unheld", "time_sense")
 # A year or a month a condition writes with no day of it: "2026", "2026-03", "2026/03", "202603".
 _YEAR = re.compile(r"(?:19|20|21)\d\d")
 _MONTH = re.compile(r"((?:19|20|21)\d\d)[-/.]?(0[1-9]|1[0-2])")

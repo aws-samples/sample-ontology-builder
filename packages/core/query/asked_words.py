@@ -226,6 +226,19 @@ _SAID: dict[str, dict[str, str]] = {
             "ないため、計算していません。"
         ),
     },
+    # What a document says of the figure asked that its writer says it could not hold
+    # (QuerySpec.rules_unheld): no answer of this path.
+    "rule_unheld": {
+        "ko": "문서가 정한 '{word}'을(를) 이 방법으로는 계산에 담을 수 없어 답하지 않았습니다.",
+        "en": (
+            "This way of calculating cannot hold what the document says ('{word}'), so it was "
+            "not answered this way."
+        ),
+        "ja": (
+            "文書が定める「{word}」をこの方法では計算に含められないため、この方法では回答して"
+            "いません。"
+        ),
+    },
     # A choice the person made already, asked back again: stopped, not asked a third time
     # (application question_runner).
     "choice_repeated": {

@@ -250,6 +250,7 @@ def numerical_operand(obj: Any, number: float, words: str, spec: QuerySpec) -> b
                     "restricting",
                     "scopes",
                     "outputs",
+                    "rules_unheld",
                     "used_terms",
                     "excluded_terms",
                     "asked_as",

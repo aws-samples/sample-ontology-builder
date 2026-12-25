@@ -1520,8 +1520,18 @@ def assumed(
     ]
 
 
-# Its words, and what it records the question asks to show (in the question's words).
-_FREE_TEXT = {"reason", "said", "chat", "unsupported", "assumed_terms", "stated", "outputs"}
+# Its words, what it records the question asks to show (in the question's words), and the
+# documents' rules it says it does not hold (in theirs).
+_FREE_TEXT = {
+    "reason",
+    "said",
+    "chat",
+    "unsupported",
+    "assumed_terms",
+    "stated",
+    "outputs",
+    "rules_unheld",
+}
 # Beside them, the question's words it lists: what narrows its rows, what it says of whole
 # kinds, who asks, what it asks back, its parts, what the catalog lacks. A value one of them
 # repeats is no text the spec writes; nor is a period's quote of the question.

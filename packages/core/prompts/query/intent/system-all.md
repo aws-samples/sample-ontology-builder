@@ -315,6 +315,12 @@ never force a question into fields that do not mean it.
   table's; `subject` is the table of whom it is asked when the two share more than one;
   the table being counted needs none of its own. Two tables with no listed join are
   still tied by an identifier column both name alike (the same subject's id).
+- Rows of the other table within days of this row's own date (a member who visited within
+  two weeks of joining, a machine with an alarm in the three days before it failed) are the
+  same `rows_in` with `date` (the other table's), `of` (this row's), and `start_days` and
+  `end_days`: from the one (that day in) to the other (that day out) days after `of`. Up to
+  the fourteenth day after is 0 and 15, the first seven days 0 and 7, the three days before
+  -3 and 0.
 - A population picked first and then measured elsewhere is `rows_in`: the subjects
   picked on a day or over a period the question names with its year, apart from the
   figure's (on that day at or holding so much, over that period doing so much), then

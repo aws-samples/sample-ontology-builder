@@ -52,6 +52,7 @@ Each path that does not answer leaves a fall-through record, which says which pa
 | How the QuerySpec path ended | `kind` | Next path tried |
 |------------------------------|--------|-----------|
 | The model wrote in the spec (the QuerySpec it filled) that the calculation is a shape a QuerySpec cannot express | `shape` | Yes |
+| The model wrote in the spec (`rules_unheld`) what a project document says of the figure and the spec does not hold | `shape` (with the code `document.rule_unheld`) | Yes |
 | The compiler refused the spec, and also the spec written when the question was read again | `compile` (with the refusal `code`) | Yes, except `path.ambiguous` and `path.invalid`, which ask back which relationship to use |
 | Which relationship to use is unclear, and there is no option to offer | `spec.route_unwritten` | Yes |
 | The query failed to run | `run` | Yes |

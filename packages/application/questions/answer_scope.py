@@ -440,6 +440,8 @@ SAID_SPEC = frozenset(
         # What the question asks the answer to show, in its words, and the columns the
         # writer named for it (query/asked_outputs.py): words, no condition.
         "outputs",
+        # What a document says of the figure that the spec does not hold: its words.
+        "rules_unheld",
     }
 )
 # The question's own record (who asked it, when, how its run went: the path and step

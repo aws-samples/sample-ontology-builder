@@ -266,7 +266,8 @@ class RowsIn(BaseModel):
     )
     date: str | None = Field(
         default=None,
-        description="그 테이블의 날짜 컬럼: 이 행의 기간으로부터 after 기간 뒤에 행이 있는지 볼 때",
+        description="그 테이블의 날짜 컬럼: 이 행의 기간으로부터 after 기간 뒤에, 또는 이 행의 "
+        "날짜(of)에서 며칠 안에(start_days, end_days) 행이 있는지 볼 때",
     )
     of: ColumnRef | None = Field(default=None, description="이 행의 날짜 컬럼 (date와 함께)")
     grain: Literal["day", "week", "month"] = "month"
@@ -296,13 +297,17 @@ class RowsIn(BaseModel):
             ">= N)은 having이 아니라 filters"
         ),
     )
-    # A range of days after this row's date (`of`), not a period later: the other rows' `date` from
-    # start_days (in) to end_days (out) days after it ("within 7 days of the subject's signup": 0,
-    # 7). Read by the plan compiler only (compiler_semantics.ko.txt,
-    # `rows_in.range`): the model's schema leaves it out until it is widened for it (a prompt change
-    # of its own).
-    start_days: SkipJsonSchema[int | None] = None
-    end_days: SkipJsonSchema[int | None] = None
+    # A range of days after this row's date (`of`), not a period later (compiler_semantics.ko.txt,
+    # `rows_in.range`): the other rows' `date` from start_days (in) to end_days (out) days after it.
+    start_days: int | None = Field(
+        default=None,
+        description="그 테이블의 date가 of에서 며칠 뒤의 것부터인지(그 날 포함, 앞이면 음수). 가입 "
+        "뒤 2주 안에 방문한 → 0. grain·after 대신 end_days와 함께",
+    )
+    end_days: int | None = Field(
+        default=None,
+        description="며칠 뒤의 것까지인지(그 날은 포함하지 않음). 14일째까지면 15, 첫 7일이면 7",
+    )
 
     # The concept a person defined whose rows the code required here (Condition.defined).
     defined: SkipJsonSchema[str | None] = None
@@ -1615,6 +1620,16 @@ class QuerySpec(BaseModel):
         description="먼저 계산할 안쪽 질의. 있으면 이 질의의 measures·dimensions·filters는 안쪽 "
         "결과의 컬럼을 column에 쓴다: 안쪽 dimensions는 d0, d1…, measures는 m0, m1… "
         "(table은 'over'). 집계한 값을 다시 집계할 때 (예: 대상별 합계의 중앙값, 분포)",
+    )
+    # What of the documents' rules the figure is read by these fields do not hold, as its
+    # writer says: never answered so, a later path that can hold them tries
+    # (answer._spec_path). The authoring tool asks it only where documents are given.
+    rules_unheld: list[str] = Field(
+        default=[],
+        exclude_if=lambda v: not v,
+        description="묻는 수치를 정하는 document_rules의 조건·한도·계산 가운데 이 스펙이 담지 "
+        "못했거나 비슷하게만 담은 것: 문서의 그 말 그대로 하나씩(원문의 언어로). 모두 "
+        "담았으면 []. 반올림이나 보이는 방법은 아님. reason에만 적고 답하지 않는다",
     )
     # What the question asks the answer to show, recorded as the other paths' writers
     # record it (asked_outputs): the result is held to it (answer._spec_path), its column

@@ -537,6 +537,11 @@ def tool_spec(
     # The authoring tool always asks for the nullable declaration. Stored legacy
     # QuerySpecs still default to None; only fresh record lists require a table.
     schema["required"] = list(dict.fromkeys([*schema.get("required", []), "records_from"]))
+    if snapshot is not None and snapshot._document_rules:
+        # Asked each time a document's statements are given, never left to be thought of.
+        schema["required"].append("rules_unheld")
+    else:
+        schema["properties"].pop("rules_unheld")
     if snapshot is not None and (held := shown_held(snapshot)):
         # A definition held in this conversation is written by its id: the reference is the
         # schema's only while one is (a request without one is as before), for either
@@ -654,6 +659,20 @@ def _unwrapped(found: Any, depth: int = 0) -> Any:
         if inner is not None:
             return inner
     return found if depth == 0 else None
+
+
+# The fields of a spec that list things, none of them by default.
+_LISTS = frozenset(name for name, field in QuerySpec.model_fields.items() if field.default == [])
+
+
+def _lists_as_written(answer: dict[str, Any]) -> dict[str, Any]:
+    """`answer` with "" written for a list read as none of it, and one rule of a document
+    written alone as the list of it: a figure right in every other field was read again, or
+    lost, for the shape of an empty list."""
+    read = {name: value for name, value in answer.items() if value != "" or name not in _LISTS}
+    if isinstance(rule := read.get("rules_unheld"), str):
+        read["rules_unheld"] = [rule]
+    return read
 
 
 # The names the question is sent to the model with (question_payload): the model may write
@@ -951,7 +970,7 @@ def written(
     tool = {**tool, "input": names.unmint(tool["input"])}
     answer = _unwrapped(tool["input"])
     if isinstance(answer, dict):
-        answer = _without_counted_source(answer, snapshot)
+        answer = _without_counted_source(_lists_as_written(answer), snapshot)
     # Whether it edits the previous answer: a record of the follow-up, never the spec's.
     edits = answer.pop("edits_previous", None) if isinstance(answer, dict) else None
     changed = (

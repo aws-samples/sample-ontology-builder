@@ -1739,6 +1739,15 @@ def _spec_path(
                 update={"status": "not_answerable", "message": said, "spec": spec}
             )
             return refused, _fell(MAPPING_UNSOURCED, said)
+        if not authored.replayed and spec.answerable and spec.rules_unheld:
+            # What a document says of the figure asked that this spec, by its own word, does
+            # not hold: another figure, never answered as the one asked. A later path,
+            # writing its own query, may hold it.
+            said = asked_sentence("rule_unheld", options="", word=spec.rules_unheld[0])
+            refused = result.model_copy(
+                update={"status": "not_answerable", "message": said, "spec": spec}
+            )
+            return refused, _fell("shape", said, shape=RULE_SHAPE, code=RULE_UNHELD)
         if (
             not authored.replayed
             and state.via_repair is None
@@ -2464,6 +2473,10 @@ def _asks_through_self_join(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> boo
 # A reading still reading a column's values as numbers no one gave, after it was told
 # (value_mappings): not computed; a later path, held to the same, tries.
 MAPPING_UNSOURCED = "told.mapping_unsourced"
+# A document's rule of the figure asked that a spec's writer says it does not hold
+# (QuerySpec.rules_unheld), and the shape it is counted under: never the document's words.
+RULE_UNHELD = "document.rule_unheld"
+RULE_SHAPE = "a document's rule"
 
 
 def _left_unasked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[AskedOutput]:

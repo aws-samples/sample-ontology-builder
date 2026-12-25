@@ -48,8 +48,9 @@ def dropped(question: str, spec: QuerySpec) -> list[str]:
     conditions = numbers(question, spec)
     if not conditions or not spec.answerable:
         return []
-    # What it lists of the question's words (stated, outputs) holds none of its numbers.
-    written = spec.model_dump(mode="json", exclude={"stated", "outputs"})
+    # What it lists of the question's words (stated, outputs), or of a document's rule it
+    # does not hold (rules_unheld), holds none of its numbers.
+    written = spec.model_dump(mode="json", exclude={"stated", "outputs", "rules_unheld"})
     measures = [*written["measures"], *((written["over"] or {}).get("measures") or [])]
     for measure in measures:
         del measure["stated"]

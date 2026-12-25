@@ -236,7 +236,11 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # one changed.
         # Repinned 2026-12-25: a word is assumed only when the question says it and no label
         # says it in any language or form (`assumed_terms`).
-        == "4763990b1e074918f5cbf972cae2725f7dabcbc1585d2563e6bed8937674b89c"
+        # Repinned 2026-12-25: rows of another table within days of this row's own date are
+        # `rows_in` with `start_days` and `end_days`; and what a document says of the figure
+        # and the spec does not hold is `rules_unheld`, so another path answers (said in
+        # `reason` alone before, and the figure answered without it).
+        == "bc96484a8d2d3f4d48f8175611d8c247ed2cc5fbb85cc0915f7de9eed47ecc4a"
     )
 
 

@@ -141,8 +141,10 @@ PLAIN = snapshot(
 # the writer took the rows a document's rule excludes for gone already and counted them.
 # Repinned 2026-12-25 for intent: a word is assumed only when the question says it and no
 # label says it in any language or form (`assumed_terms`).
+# Repinned 2026-12-25 for intent: rows of another table within days of this row's own date
+# are `rows_in` with `start_days` and `end_days`.
 BEFORE = {
-    intent: "9d93afb6f0fd1f924153da0bd2289c703b6a1836777b3248dda53e671715b67a",
+    intent: "d6e6a4a831cae8ec206d9b8f6ca3140a82ea8fdc20ed22d21ca8357f622bc615",
     sparql: "bd7099d1d7c31b00690c41276e1f59387e1300a5f303ccb01eba6c0ca3ebda00",
     direct: "6b9996b14aaad7212937a8db142aaac5913269e869816474a29cd16898399499",
 }

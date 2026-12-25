@@ -12831,6 +12831,12 @@ export interface components {
             /** @description 먼저 계산할 안쪽 질의. 있으면 이 질의의 measures·dimensions·filters는 안쪽 결과의 컬럼을 column에 쓴다: 안쪽 dimensions는 d0, d1…, measures는 m0, m1… (table은 'over'). 집계한 값을 다시 집계할 때 (예: 대상별 합계의 중앙값, 분포) */
             over?: components["schemas"]["InnerQuery"] | null;
             /**
+             * Rules Unheld
+             * @description 묻는 수치를 정하는 document_rules의 조건·한도·계산 가운데 이 스펙이 담지 못했거나 비슷하게만 담은 것: 문서의 그 말 그대로 하나씩(원문의 언어로). 모두 담았으면 []. 반올림이나 보이는 방법은 아님. reason에만 적고 답하지 않는다
+             * @default []
+             */
+            rules_unheld: string[];
+            /**
              * Outputs
              * @description 질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. 질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 앞 결과에서 남길 것도 (앞 결과의 모양 그대로) 넣습니다. 질문이 보일 것을 말하지 않았으면 비움. column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 보일 수 없는 것(모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움
              * @default []
@@ -14504,7 +14510,7 @@ export interface components {
             subject?: string | null;
             /**
              * Date
-             * @description 그 테이블의 날짜 컬럼: 이 행의 기간으로부터 after 기간 뒤에 행이 있는지 볼 때
+             * @description 그 테이블의 날짜 컬럼: 이 행의 기간으로부터 after 기간 뒤에, 또는 이 행의 날짜(of)에서 며칠 안에(start_days, end_days) 행이 있는지 볼 때
              */
             date?: string | null;
             /** @description 이 행의 날짜 컬럼 (date와 함께) */
@@ -14532,6 +14538,16 @@ export interface components {
             period?: components["schemas"]["Period"] | null;
             /** @description 대상마다 그 테이블 행(filters와 기간이 남긴 행)을 집계한 값의 조건: 그 값이 조건을 만족하는 대상만 (기간 중 구매액 합계 >= 100, 그날 보유량 합계 >= 500). 그 테이블에 행이 없는 대상은 들지 않는다. 세는 행 자신의 컬럼(그 행이 가진 누적액 >= N)은 having이 아니라 filters */
             having?: components["schemas"]["RowsHaving"] | null;
+            /**
+             * Start Days
+             * @description 그 테이블의 date가 of에서 며칠 뒤의 것부터인지(그 날 포함, 앞이면 음수). 가입 뒤 2주 안에 방문한 → 0. grain·after 대신 end_days와 함께
+             */
+            start_days?: number | null;
+            /**
+             * End Days
+             * @description 며칠 뒤의 것까지인지(그 날은 포함하지 않음). 14일째까지면 15, 첫 7일이면 7
+             */
+            end_days?: number | null;
         };
         /**
          * Rule

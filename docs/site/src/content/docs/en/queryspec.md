@@ -44,10 +44,11 @@ Which engine writes the spec is a deploy setting, `KNORIA_SPEC_ENGINE`. With the
 | `period`, `period_relative`, `time_sense` | The period. Stated days with the question's words for them (`quote`), or only the kind of a relative period such as "last week" (then `period` is `null`). `time_sense` says how the figure relates to the period: `period` (what happened during it), `day_state` (the state held on that day), `to_date` (the total up to that day) or `unstated` (the question does not say) |
 | `top`, `sort`, `offset`, `top_per_group`, `compare` | Which rows of the result are kept (a top n, a top n in each group, rows skipped) and the order the question asks for; and groups kept after aggregating, by comparing their aggregated figures with each other or with a number |
 | `over` | An inner query computed first, for an aggregate of aggregated values (the median of each subject's total, for example). The outer query reads its dimensions as the columns `d0`, `d1` and its measures as `m0`, `m1`, with the table `over`. Its conditions, labels and cases can use and compare those columns |
-| `funnel`, `during`, `windows`, `rows_in`, `top_share` | In that order: how many subjects reach each of some ordered steps, only the rows inside another table's periods (each from a start to an end), a relative window per row (its date within some days of an anchor date), whether the same subject has rows in another table, and only the top percents of an inner query's rows |
+| `funnel`, `during`, `windows`, `rows_in`, `top_share` | In that order: how many subjects reach each of some ordered steps, only the rows inside another table's periods (each from a start to an end), a relative window per row (its date within some days of an anchor date), whether the same subject has rows in another table (at all, in a period after this row's, or dated from `start_days` to `end_days` days after this row's own date), and only the top percents of an inner query's rows |
 | `records_from` | The base table of a plain record list (dimensions and no measure, so that records are listed as they are): the table whose records it lists. `null` otherwise. The tool schema requires the field |
 | `clarify`, `parts`, `chat`, `unsupported`, `refused_for`, `lacks` | What a spec says in place of a query, when it does not become one: a question back, the question split into independent calculations, a reply to words that are not about the data (a greeting, small talk), or a refusal with its kind. The kind is `data` (a value, table or join the question needs is not in the catalog) or `shape` (the values exist, but the spec's fields cannot express the calculation) |
 | `stated`, `restricting`, `scopes`, `outputs`, `said`, `used_terms`, `excluded_terms`, `assumed_terms`, `asked_as` | The question's own words (a period, a number, a scope, what to show) and the terms used, listed so that code can hold the spec and the result to them |
+| `rules_unheld` | What a statement of the project's documents says of the figure asked that this spec does not hold, or holds only nearly, in the document's words. The tool asks for it only where such statements are given with the question. A spec that lists one is not run: another path answers (see [When a Question Moves to the Next Path](./answering.md#when-a-question-moves-to-the-next-path)) |
 | `near`, `combined`, `defaulted` | Set by code only. They are left out of the schema the model sees |
 
 ### Measures, Dimensions, Conditions and Periods
@@ -72,7 +73,8 @@ Which engine writes the spec is a deploy setting, `KNORIA_SPEC_ENGINE`. With the
 | `top_per_group.n` | 1 to 100 |
 | Join ids in one `via` | 32 |
 | Condition tree | 32 nodes, and groups nested 4 deep. Past either limit the compiler refuses with `condition.too_many` or `condition.too_deep`: each limit has its own code, so that the model is told which one it exceeded |
-| Number computed on a row (one expression), and figure computed from others (one formula) | 64 nodes |
+| Number computed on a row (one expression) | 128 nodes |
+| Figure computed from others (one formula) | 64 nodes |
 | Branches of a case (an expression that picks a different number by condition) or of labels | 16 |
 | Funnel steps | 2 to 10 |
 

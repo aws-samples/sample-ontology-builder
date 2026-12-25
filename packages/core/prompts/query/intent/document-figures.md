@@ -8,3 +8,10 @@
   percentage, its `decimals` the percentage's.
 - The first n with those tied for the last place are not `top` (cut to n rows): a `derive`
   rank of the figure, kept by `compare` where the rank is n or less.
+- What these statements say of the figure asked is held whole: which rows count and which
+  do not, every limit (cancelled within fourteen days of joining), what is counted once,
+  each step of the calculation. One your spec does not hold, or holds only nearly (the
+  same week for "within ten days"), is written in `rules_unheld` in the document's own
+  words: another path then answers. A figure with one left out is another figure, never
+  answered with the omission said in `reason` alone. One of another figure, or of how a
+  figure is rounded or laid out, is not listed.

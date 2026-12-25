@@ -89,6 +89,9 @@ ANSWER_FIELDS = frozenset(
         # What the question asks the answer to show: its result is held to it after the
         # plan ran (asked_outputs, answer._spec_unshown), never a part of the query.
         "outputs",
+        # What a document says of the figure that the spec does not hold: another path is
+        # asked before the plan (answer._spec_path), never a part of the query.
+        "rules_unheld",
     }
 )
 
