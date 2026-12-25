@@ -60,6 +60,7 @@ from core.query.spec import (
     Moment,
     NumbersCompared,
 )
+from core.query.text_match import said_not
 
 type Rows = Condition | ConditionTree
 
@@ -682,7 +683,7 @@ class Reader:
         if isinstance(e, exp.Is):
             return self._is_what(e, so=True)
         if isinstance(e, exp.Like | exp.ILike):
-            return self._like(e, "like")
+            return self._like(e, "not like" if said_not(e) else "like")
         if isinstance(e, exp.NullSafeEQ | exp.NullSafeNEQ):
             if _open(e.expression).is_string or isinstance(_open(e.expression), exp.Literal):
                 op = "=" if isinstance(e, exp.NullSafeEQ) else "!="
@@ -706,7 +707,7 @@ class Reader:
         if isinstance(e, exp.Is):
             return self._is_what(e, so=False)
         if isinstance(e, exp.Like | exp.ILike):
-            return self._like(e, "not like")
+            return self._like(e, "like" if said_not(e) else "not like")
         if isinstance(e, exp.Or):
             return ConditionTree(none_of=[self._rows(x) for x in e.flatten()])
         column = None if self._is_condition(e) else self._column(e)

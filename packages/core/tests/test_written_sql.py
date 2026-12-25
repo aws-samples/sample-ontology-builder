@@ -216,6 +216,9 @@ def test_what_is_not_so_keeps_the_rows_nothing_is_said_of():
     """As a complement does wherever a spec leaves rows out: SQL drops them in silence."""
     assert kept("checks.state <> 'ok'") == {"c2", "c3", "c4"}
     assert kept("checks.state NOT IN ('ok', 'Worn')") == {"c3", "c4"}
+    assert kept("checks.state NOT LIKE 'W%'") == {"c1", "c3", "c4", "c5"}
+    assert kept("NOT checks.state LIKE 'W%'") == {"c1", "c3", "c4", "c5"}
+    assert kept("NOT (checks.state NOT LIKE 'W%')") == {"c2"}
     assert kept("NOT (checks.passed AND checks.heat > 10)") == {"c2", "c3", "c4", "c5"}
 
 

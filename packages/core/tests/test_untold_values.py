@@ -291,6 +291,19 @@ def test_a_json_field_compared_as_itself_is_read_as_a_column_is():
     ]
 
 
+def test_how_a_condition_compares_is_read_with_the_not_written_in_it_or_before_it():
+    said = {
+        "f.check_status LIKE 'P%'": "LIKE",
+        "f.check_status NOT LIKE 'P%'": "NOT LIKE",
+        "NOT f.check_status LIKE 'P%'": "NOT LIKE",
+        "NOT f.check_status NOT LIKE 'P%'": "LIKE",
+        "f.check_status NOT IN ('Passed')": "NOT IN",
+        "NOT f.check_status = 'Passed'": "!=",
+    }
+    for where, op in said.items():
+        assert [k.op for k in sql_conditions(KNOWN, _sql(f"WHERE {where}"))] == [op], where
+
+
 def test_a_json_field_condition_is_its_json_column_s_too_and_an_element_is_no_field():
     sql = (
         "SELECT order_id FROM dw.orders WHERE json_extract_scalar(profile, '$.trade.mode') = 'Spot'"

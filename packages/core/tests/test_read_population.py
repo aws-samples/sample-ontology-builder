@@ -154,6 +154,7 @@ def test_declared_identifier_lookup_is_a_required_filter_not_an_optional_child_g
         "or",
         "not-stated",
         "containment",
+        "left-out",
     ],
 )
 def test_identifier_exception_never_hides_optional_child_or_unproven_filters(fault):
@@ -178,6 +179,8 @@ def test_identifier_exception_never_hides_optional_child_or_unproven_filters(fau
         predicate += " OR d.serial='different'"
     elif fault == "not-stated":
         question = "Find OTHER99"
+    elif fault == "left-out":
+        predicate = "h.value NOT LIKE 'TEST42%'"
     else:
         predicate = "h.value LIKE '%TEST42%'"
     sql = (

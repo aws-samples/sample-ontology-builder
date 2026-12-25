@@ -23,6 +23,7 @@ from core.query.firewall import Refused, reads, source_columns
 from core.query.notes import Note
 from core.query.ratios import Counted, ratios
 from core.query.sql_reads import Condition
+from core.query.text_match import said_not
 
 log = logging.getLogger(__name__)
 
@@ -325,7 +326,7 @@ def _required_identifier_lookup(
         columns = [c for c in condition.find_all(exp.Column) if c.table.casefold() == alias]
         if not columns:
             continue
-        if not isinstance(condition, (exp.EQ, exp.In, exp.Like, exp.ILike)):
+        if not isinstance(condition, (exp.EQ, exp.In, exp.Like, exp.ILike)) or said_not(condition):
             return False
         column = unwrap(condition.this)
         if (

@@ -134,7 +134,8 @@ def test_a_member_s_conditions_name_no_column_their_rule_hides(kept):
 def test_sql_a_model_wrote_says_its_conditions_as_its_sql_keeps_them():
     sql = (
         "SELECT sum(amt) FROM dw.sales WHERE country_cd = 'KR' AND guid IS NOT NULL "
-        "AND NOT country_cd IN ('JP') AND (country_cd = 'US' OR amt > 0)"
+        "AND NOT country_cd IN ('JP') AND (country_cd = 'US' OR amt > 0) "
+        "AND country_cd NOT LIKE 'J%' AND country_cd LIKE 'K%' AND NOT country_cd LIKE 'U%'"
     )
     read = answer_read(WHOLE, sql, None)
     assert read is not None
@@ -144,4 +145,7 @@ def test_sql_a_model_wrote_says_its_conditions_as_its_sql_keeps_them():
         ("country_cd", "=", ["KR"]),
         ("guid", "is not null", []),
         ("country_cd", "not in", ["JP"]),
+        ("country_cd", "not like", ["J%"]),
+        ("country_cd", "like", ["K%"]),
+        ("country_cd", "not like", ["U%"]),
     ]

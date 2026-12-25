@@ -18,14 +18,32 @@ def _bare(node: exp.Expr) -> exp.Expr:
     return node
 
 
-def _matched(this: exp.Expr, other: exp.Expr) -> exp.Expr:
-    text = exp.Lower(this=_bare(this).copy())
-    pattern = _bare(other)
-    if isinstance(pattern, exp.Literal) and pattern.is_string:
+def said_not(like: exp.Expr) -> bool:
+    """Whether a LIKE is written NOT LIKE. The parser keeps that NOT on the LIKE itself
+    (`negate`); before an IN or a BETWEEN it is an exp.Not above, as is one written before the
+    whole comparison (NOT d LIKE 'a')."""
+    return bool(like.args.get("negate"))
+
+
+def _matched(like: exp.Like) -> exp.Expr:
+    text = exp.Lower(this=_bare(like.this).copy())
+    pattern = _bare(like.expression)
+    if (
+        isinstance(pattern, exp.Literal)
+        and pattern.is_string
+        and not isinstance(like.parent, exp.Escape)  # REGEXP_LIKE takes no ESCAPE
+    ):
         term = contained_term(pattern.name)
         if term is not None and bounded(term):
-            return exp.RegexpLike(this=text, expression=exp.Literal.string(word_pattern(term)))
-    return exp.Like(this=text, expression=exp.Lower(this=pattern.copy()))
+            word = exp.RegexpLike(this=text, expression=exp.Literal.string(word_pattern(term)))
+            if not said_not(like):
+                return word
+            none = exp.Not(this=word)
+            return exp.paren(none) if isinstance(like.parent, exp.Predicate) else none
+    lowered = exp.Like(this=text, expression=exp.Lower(this=pattern.copy()))
+    if said_not(like):
+        lowered.set("negate", True)
+    return lowered
 
 
 def _lowered_already(this: exp.Expr, other: exp.Expr) -> bool:
@@ -44,7 +62,7 @@ def insensitive_like(sql: str) -> str:
     for node in list(tree.find_all(exp.Like, exp.StrPosition)):
         if isinstance(node, exp.Like):
             this, other = node.this, node.expression
-            replaced = _matched(this, other)
+            replaced = _matched(node)
             if isinstance(replaced, exp.Like) and _lowered_already(this, other):
                 continue
             node.replace(replaced)

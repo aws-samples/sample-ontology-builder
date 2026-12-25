@@ -48,6 +48,7 @@ from core.query.document_statements import (
 )
 from core.query.notes import Note, note
 from core.query.restricting_words import ASK_UNDEFINED
+from core.query.text_match import said_not
 
 if TYPE_CHECKING:
     from core.query.spec import Measure, QuerySpec
@@ -295,6 +296,8 @@ _SQL_OPS: dict[type[exp.Expr], str] = {
     exp.LT: "<",
     exp.LTE: "<=",
 }
+# How a comparison under a NOT compares.
+_TURNED = {"=": "!=", "IN": "NOT IN", "LIKE": "NOT LIKE", "NOT LIKE": "LIKE"}
 # The calls a column is compared through as itself (its letters' case, its spaces, its type).
 _AS_ITSELF = (exp.Lower, exp.Upper, exp.Trim, exp.Cast, exp.TryCast, exp.Paren)
 
@@ -376,7 +379,8 @@ def _sql_compared(part: exp.Expr) -> tuple[exp.Expr, str, list[exp.Literal]] | N
         return part.this, "BETWEEN", [v for v in bounds if v is not None]
     if isinstance(part, exp.Like | exp.ILike):
         pattern = _literal(part.expression)
-        return part.this, "LIKE", [pattern] if pattern is not None else []
+        op = "NOT LIKE" if said_not(part) else "LIKE"
+        return part.this, op, [pattern] if pattern is not None else []
     op = _SQL_OPS.get(type(part))
     if op is None or not isinstance(part, exp.Binary):
         return None
@@ -436,8 +440,8 @@ def sql_conditions(snapshot: KnowledgeSnapshot, sql: str) -> list[Kept]:
                 continue
             seen.add(id(part))
             side, op, literals = compared
-            if isinstance(part.parent, exp.Not) and op in ("=", "IN"):
-                op = "!=" if op == "=" else "NOT IN"
+            if isinstance(part.parent, exp.Not):
+                op = _TURNED.get(op, op)
             field = _json_field(side)
             if field is not None:
                 # A field read as itself is the field's condition (and its JSON column's,

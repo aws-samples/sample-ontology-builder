@@ -32,10 +32,55 @@ WORD = r"'(^|[^\p{L}\p{N}])diabetes([^\p{L}\p{N}]|$)'"
         ("SELECT 1 FROM t WHERE NOT d LIKE '%당뇨%'", "NOT LOWER(d) LIKE LOWER('%당뇨%')"),
         ("SELECT 1 FROM t WHERE d LIKE 'E11%'", "LOWER(d) LIKE LOWER('E11%')"),
         ("SELECT 1 FROM t WHERE strpos(upper(d), 'X') > 0", "STRPOS(LOWER(d), LOWER('X'))"),
+        # A NOT written before the LIKE is kept, the term a word or not.
+        ("SELECT 1 FROM t WHERE d NOT LIKE '%Diabetes%'", f"NOT REGEXP_LIKE(LOWER(d), {WORD})"),
+        ("SELECT 1 FROM t WHERE d NOT LIKE '%당뇨%'", "LOWER(d) NOT LIKE LOWER('%당뇨%')"),
+        ("SELECT 1 FROM t WHERE d NOT LIKE 'E11%'", "LOWER(d) NOT LIKE LOWER('E11%')"),
+        # What is asked of the comparison is asked of all of it.
+        (
+            "SELECT 1 FROM t WHERE (d NOT LIKE '%Diabetes%') = b",
+            f"(NOT REGEXP_LIKE(LOWER(d), {WORD})) = b",
+        ),
+        (
+            "SELECT 1 FROM t WHERE d NOT LIKE '%Diabetes%' IS NULL",
+            f"(NOT REGEXP_LIKE(LOWER(d), {WORD})) IS NULL",
+        ),
+        # An ESCAPE belongs to a LIKE: no word is matched under it.
+        (
+            "SELECT 1 FROM t WHERE d LIKE '%Diabetes%' ESCAPE '\\'",
+            "LOWER(d) LIKE LOWER('%Diabetes%') ESCAPE '\\'",
+        ),
+        (
+            "SELECT 1 FROM t WHERE d NOT LIKE '%10\\%%' ESCAPE '\\'",
+            "LOWER(d) NOT LIKE LOWER('%10\\%%') ESCAPE '\\'",
+        ),
     ],
 )
 def test_sql_a_model_wrote_reads_a_containment_whatever_the_case(sql, read):
     assert read in insensitive_like(sql)
+
+
+@pytest.mark.parametrize(
+    "pattern", ["%diabetes%", "%DIABETES%", "Diabet%", "%(disorder)", "%당뇨%", "%type_2%"]
+)
+@pytest.mark.parametrize("where", ["{}", "customer = 'A' AND {}", "customer = 'B' OR {}"])
+def test_what_a_text_does_not_contain_is_every_row_it_does_not_match(pattern, where):
+    """The rows a NOT LIKE keeps, and those the LIKE keeps, are the table's between them, as the
+    SQL that ran counts them: a NOT lost on the way counted one for the other."""
+    db = loaded(CONDITIONS, ROWS)
+
+    def counted(condition: str) -> set[str]:
+        sql = f"SELECT patient FROM dw.conditions WHERE {condition}"
+        return {str(r[0]) for r in _ran(db, insensitive_like(sql))}
+
+    everyone = {r[0] for r in ROWS["dw.conditions"]}
+    of_b = {r[0] for r in ROWS["dw.conditions"] if r[1] == "B"}
+    matched = counted(f"description LIKE '{pattern}'")
+    assert matched and matched < everyone
+    for written in (f"description NOT LIKE '{pattern}'", f"NOT description LIKE '{pattern}'"):
+        other = everyone - matched
+        expected = {"{}": other, "customer = 'A' AND {}": other - of_b}.get(where, other | of_b)
+        assert counted(where.format(written)) == expected, written
 
 
 def test_an_exact_value_and_a_lowered_containment_are_left_as_written():

@@ -4,6 +4,8 @@ as sqlglot bound it (qualify), each column traced to the table column it reads."
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope
 
+from core.query.text_match import said_not
+
 
 def joins_of(
     levels: list[Scope], known: dict[str, str]
@@ -248,7 +250,8 @@ def _condition(part: exp.Expression) -> tuple[exp.Column, str, tuple[str, ...]] 
         return inner.this, "not in" if negated else "in", tuple(v for v in values if v)
     if isinstance(inner, exp.Like) and isinstance(inner.this, exp.Column):
         value = _literal(inner.expression)
-        return None if value is None else (inner.this, "not like" if negated else "like", (value,))
+        op = "not like" if negated != said_not(inner) else "like"
+        return None if value is None else (inner.this, op, (value,))
     if isinstance(inner, exp.Is) and isinstance(inner.this, exp.Column):
         if isinstance(inner.expression, exp.Null):
             return inner.this, "is not null" if negated else "is null", ()

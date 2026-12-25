@@ -46,6 +46,8 @@ def steps(sql: str) -> Steps:
         ("a > CAST('0.5' AS DOUBLE)", "a > 0.50"),
         ("status = 'Done'", "o.status = 'done'"),
         ("a IN (1, 2)", "o.a IN (1.0, 2)"),
+        ("a NOT LIKE 'x%'", "NOT o.a LIKE 'x%'"),
+        ("a NOT LIKE 'x%' AND b = 1", "b = 1 AND NOT (a LIKE 'x%')"),
     ],
 )
 def test_what_changes_no_value_is_left_out(one, other):
@@ -67,6 +69,7 @@ def test_what_changes_no_value_is_left_out(one, other):
         ("a = 1 AND b = 2", "a = 1 OR b = 2"),
         ("a = 1 AND b = 2", "a = 1"),
         ("NOT a = 1", "a = 1"),
+        ("a NOT LIKE 'x%'", "a LIKE 'x%'"),
         ("SUM(a)", "AVG(a)"),
         ("COUNT(DISTINCT a)", "COUNT(a)"),
         ("ROUND(a, 1)", "ROUND(a, 2)"),

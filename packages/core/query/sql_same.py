@@ -23,6 +23,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.exact_numbers import decimal_rounded
+from core.query.text_match import said_not
 
 # What a column is read as: the expression an inner step computes it by, and how that one's
 # own columns are read; None: a table's own.
@@ -72,9 +73,11 @@ def normal(node: exp.Expr, read: Read | None = None) -> str:
     said = [
         f"{key}={_argument(value, read)}"
         for key, value in node.args.items()
-        if value is not None and value is not False and value != []
+        if value is not None and value is not False and value != [] and key != "negate"
     ]
-    return f"({node.key} {' '.join(said)})"
+    written = f"({node.key} {' '.join(said)})"
+    # d NOT LIKE 'a' is NOT d LIKE 'a'.
+    return f"({exp.Not.key} this={written})" if said_not(node) else written
 
 
 def _argument(value: object, read: Read | None) -> str:
