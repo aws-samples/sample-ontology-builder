@@ -4,11 +4,18 @@ another thing (each purchase's amount where each player's total was asked), and 
 path can answer with counts where a ratio was asked; such an answer looks answered and
 would never reach the path after it. The reader names what differs, or lets it
 be: when unsure, it answers. It never blocks an answer by failing itself.
+
+It is not told what the project's documents state, which the query's writer was: read
+beside the question alone, a limit a document sets is one the SQL adds. So an answer it
+doubts is read once more with those statements and the doubt (2026-12-26: over two sets of
+businesses unseen before, each of the three answers doubted for a condition not asked was
+right, one refused for a limit its document states).
 """
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from functools import partial
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -232,6 +239,7 @@ def review(
     told: list[dict[str, str]] | None = None,
     require_confirmation: bool = False,
     readings: Sequence[str] = (),
+    documents: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[Review, dict[str, int]]:
     """`told`: what the person answered to the questions asked back about this question
     ({"term", "meaning"}): the question is judged as the dialogue settled it, not as first
@@ -240,7 +248,9 @@ def review(
     column is shown (readings.py): a share kept as a fraction is read as the percentage its
     reader sees, told so (2026-12-23: 0.6667 shown as 66.67% was doubted for no percentage,
     and the question passed on). The doubt is written in the reader's language
-    (reader_payload), as every refusal shown is."""
+    (reader_payload), as every refusal shown is. `documents`: what the documents state of
+    the question's tables and words, as its writer was given it: a doubt is read again with
+    them, and what that reading finds is the review's."""
     payload: dict[str, Any] = {
         "question": question,
         **({"told": told} if told else {}),
@@ -262,43 +272,76 @@ def review(
 
     # A follow-up keeps what it does not change of the answer before it: asked, not added.
     payload |= previous_payload("review")
-    instructions = system()
-    if require_confirmation:
-        instructions += "\n" + text("query/review/confirm-empty")
+    instructions = [
+        system(),
+        *([text("query/review/confirm-empty")] if require_confirmation else []),
+    ]
+    ask = partial(_asked, client, model_id, read, confirming=require_confirmation)
+    found, tokens = ask(payload, instructions)
+    if found is None:  # a reader that fails lets the answer be
+        return Review(answers=not require_confirmation), tokens
+    if found.answers or not documents:
+        return found, tokens
+    doubt = found.model_dump(exclude={"answers"}, exclude_defaults=True)
+    again, spent = ask(
+        payload | {"document_rules": list(documents), "doubt": doubt},
+        [*instructions, text("query/review/with-documents")],
+    )
+    log.info(
+        "review.read_with_documents kind=%s answers=%s",
+        found.kind,
+        again.answers if again is not None else None,
+    )
+    together = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
+    return found if again is None else again, together
+
+
+def _asked(
+    client: Any,
+    model_id: str,
+    read: dict[str, Any],
+    payload: dict[str, Any],
+    instructions: Sequence[str],
+    *,
+    confirming: bool,
+) -> tuple[Review | None, dict[str, int]]:
+    """One reading of an answer, and its tokens: None when it gave none (the request failed,
+    or what came back is no review). `confirming`: whether it answers only when it says so
+    and names nothing against it."""
     try:
         response = client.converse(
             modelId=model_id,
-            system=[{"text": instructions}, BLOCK],
+            system=[{"text": "\n".join(instructions)}, BLOCK],
             messages=[
                 {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
             ],
             toolConfig={"tools": [_tool()], "toolChoice": {"tool": {"name": "record_review"}}},
             inferenceConfig={"maxTokens": SHORT_ANSWER_TOKENS},
         )
-    except Exception:  # a reader that fails lets the answer be
+    except Exception:
         log.exception("review failed")
-        return Review(answers=not require_confirmation), {}
+        return None, {}
     usage = response.get("usage", {})
     tokens = tokens_of(usage)
     blocks = response.get("output", {}).get("message", {}).get("content", [])
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
-    if require_confirmation and (
+    if confirming and (
         response.get("stopReason") != "tool_use"
         or tool is None
         or tool.get("name") != "record_review"
         or len([block for block in blocks if "toolUse" in block]) != 1
     ):
-        return Review(answers=False), tokens
+        return None, tokens
     try:
         found = Review.model_validate(decoded(tool.get("input", {})) if tool else {})
     except ValidationError:
-        return Review(answers=not require_confirmation), tokens
-    if require_confirmation and found.answers and (found.problem.strip() or found.kind):
+        return None, tokens
+    if confirming and found.answers and (found.problem.strip() or found.kind):
         return Review(answers=False), tokens
     if not found.answers and not found.problem.strip():
         # A doubt that names nothing is not one.
-        return Review(answers=not require_confirmation), tokens
+        return Review(answers=not confirming), tokens
     if not found.answers and _of_default_scope(found, read):
         log.info("review doubted the default scope only: %s", found.column)
-        return Review(answers=not require_confirmation), tokens
+        return Review(answers=not confirming), tokens
     return found, tokens

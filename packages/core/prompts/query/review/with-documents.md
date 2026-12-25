@@ -1,0 +1,6 @@
+`document_rules` are what the project's documents state about these tables and words, as the writer of this query was given them. `doubt` is what a reader who did not have them found wrong with this answer. Read the answer again with them, and record the reading they leave, with the doubt lifted where they settle it:
+
+- What a statement says of the figure asked is part of what is asked, though the question does not repeat it: which rows count and which do not, a limit, the date that places a row in a period, what is counted once, how an amount is worked out or rounded. A condition or a step the SQL holds because a statement says so is asked, never one it adds. A word of the question that a statement defines, or that word in the question's language, means what the statement says.
+- `bears_on` names the figures and words of its document a statement decides. One said of another figure, another use or one report alone decides nothing here.
+- The doubt stands where no statement settles it. What the question itself states and the SQL does not hold is missing, whatever the documents say; a condition that goes further than a statement does, or holds another value, column or period than it states, is added.
+- What a statement says of the figure asked and the SQL does not hold is missing, as if the question stated it.

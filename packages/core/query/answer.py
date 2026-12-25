@@ -3596,6 +3596,7 @@ def _reviewed(
         model_id=model_id,
         told=told,
         readings=spec_readings(snapshot, spec, found.columns) if spec.measures else (),
+        documents=snapshot._document_rules,
     )
     result.elapsed_ms["review"] = result.elapsed_ms.get("review", 0) + int(
         (time.monotonic() - started) * 1000
@@ -5237,7 +5238,15 @@ def _cascade(
                     read = _tables_of(got.read) if got.read is not None else set()
                     scope = sql_scope(snapshot, question, read, got.sql, used)
                     doubt, spent = _later_doubt(
-                        question, path, got, cut, scope, client, model_id, told=answered
+                        question,
+                        path,
+                        got,
+                        cut,
+                        scope,
+                        client,
+                        model_id,
+                        told=answered,
+                        documents=snapshot._document_rules,
                     )
                     tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
                 if doubt is None:
@@ -5284,6 +5293,7 @@ def _cascade(
                         model_id=model_id,
                         told=answered,
                         require_confirmation=True,
+                        documents=snapshot._document_rules,
                     )
                     tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
                     confirmed = verdict.answers
@@ -5964,11 +5974,12 @@ def _later_doubt(
     client: Any,
     model_id: str,
     told: list[dict[str, str]] | None = None,
+    documents: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[Fallthrough | None, dict[str, int]]:
     """A later path's answer read against the question as the dialogue settled it (review,
-    `told`: the person's answers to what was asked back), told the default filters its
-    SQL holds (default_filter.sql_scope): its doubt, None when it answers, and the
-    review's tokens."""
+    `told`: the person's answers to what was asked back; `documents`: what the documents
+    state of it, as every path was given it), told the default filters its SQL holds
+    (default_filter.sql_scope): its doubt, None when it answers, and the review's tokens."""
     from core.query.readings import sql_readings
 
     verdict, used = review(
@@ -5994,6 +6005,7 @@ def _later_doubt(
         model_id=model_id,
         told=told,
         readings=sql_readings(got.sql, len(got.columns)),
+        documents=documents,
     )
     return (None if verdict.answers else _doubted(path.engine, verdict, got.sql)), used
 
