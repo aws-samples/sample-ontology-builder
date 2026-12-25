@@ -125,6 +125,7 @@ from core.query.read import Read, ReadJoin, ReadMembership, answer_read
 from core.query.refusals import KO, UNRESOLVED_EMPTY
 from core.query.relative_days import (
     PeriodAsked,
+    as_carried,
     days_not_stated,
     month_last_weeks,
     resolved,
@@ -1803,6 +1804,8 @@ def _spec_path(
                 )
             state = state.mend(attempt, spec, _RELATIVE_DAYS, "relative_days")
             continue
+        if not authored.replayed:
+            spec = as_carried(question, spec)
         if not authored.replayed and (
             unheld := period_coverage.still_unheld(state.snapshot, question, spec, sides_told)
         ):

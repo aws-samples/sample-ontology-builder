@@ -459,6 +459,74 @@ def test_days_the_question_does_not_state_are_read_again_then_not_answered_here(
     assert "quote" in json.dumps(model.calls[1]["messages"], ensure_ascii=False)
 
 
+JUNE = (D(2026, 6, 1), D(2026, 6, 30))
+MAY = (D(2026, 5, 1), D(2026, 5, 31))
+OF_JUNE = PreviousAnswer(
+    question="2026년 6월 매출",
+    engine="queryspec",
+    sql="SELECT 1",
+    spec=by_country(period=Period(start=JUNE[0], end=JUNE[1], quote="2026년 6월")),
+)
+
+
+def _follow_up(question, before, days, quote, stated=()):
+    """The answer to a follow-up written once over `days` quoting `quote`: the SQL that ran,
+    the model's calls, the answer."""
+    written = by_country(
+        period=Period(start=days[0], end=days[1], quote=quote),
+        stated=[Stated(kind="period", quote=q) for q in stated],
+    )
+    model, ran = FakeModel(written.model_dump(mode="json")), []
+    with following(before):
+        found = answer(
+            question,
+            SNAPSHOT,
+            client=model,
+            model_id="m",
+            run_sql=lambda *a: ran.append(a[1]) or result_rows(),
+            today=D(2026, 10, 5),
+        )
+    return ran, model.calls, found
+
+
+@pytest.mark.parametrize(
+    ("question", "quote"),
+    [
+        ("그 달 매출을 국가별로 나눠 줘", "그 달"),
+        ("By country, what did we sell that month?", "that month"),
+        ("その月の売上を国別に見せて", "その月"),
+        # No period said again: the words of the question before it, or none.
+        ("국가별로 나눠 줘", "2026년 6월"),
+        ("국가별로 나눠 줘", None),
+    ],
+)
+def test_the_days_of_the_answer_before_it_are_a_follow_up_s_own(question, quote):
+    """Such a period, written right, was sent back for its words and then refused
+    (period.unstated): the days are the conversation's, not the model's."""
+    ran, calls, found = _follow_up(question, OF_JUNE, JUNE, quote)
+    assert len(calls) == 1 and not found.fallthrough
+    assert len(ran) == 1 and "2026-06-01" in ran[0] and "2026-06-30" in ran[0]
+    # The same words with no answer before them say no days.
+    ran, _, found = _follow_up(question, None, JUNE, quote)
+    assert ran == [] and [f.kind for f in found.fallthrough] == ["period.unstated"]
+
+
+def test_days_carried_are_those_of_the_answer_before_and_no_others():
+    refused = ["period.unstated"]
+    # Another month than the answer's is the writer's own.
+    ran, _, found = _follow_up("그 달 매출", OF_JUNE, MAY, "그 달")
+    assert ran == [] and [f.kind for f in found.fallthrough] == refused
+    # A period this question says for itself is not the one before.
+    ran, _, found = _follow_up("7월은 국가별로 어때?", OF_JUNE, JUNE, "2026년 6월", ["7월"])
+    assert ran == [] and [f.kind for f in found.fallthrough] == refused
+    # An answer another path wrote holds no days here, but its question says them.
+    elsewhere = replace(OF_JUNE, engine="direct", spec=None)
+    ran, calls, found = _follow_up("국가별로 나눠 줘", elsewhere, JUNE, "2026년 6월")
+    assert len(ran) == 1 and len(calls) == 1 and not found.fallthrough
+    ran, _, found = _follow_up("그 달 매출", elsewhere, JUNE, "그 달")
+    assert ran == [] and [f.kind for f in found.fallthrough] == refused
+
+
 def test_a_relative_word_beside_its_date_is_answered_on_that_date_at_once():
     """The words "어제(2026-07-31)" written as that day with their quote are
     answered on it, not read again nor refused (period.unstated)."""
