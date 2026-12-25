@@ -1068,6 +1068,152 @@ def test_forward_preserves_unicode_sparql_and_a_large_native_head_body(router, s
     assert observed == [("/ontop/reformulate", {"query": [query]})]
 
 
+def left_computing(router, monkeypatch, cpu, *, leased=()):
+    """A request whose caller's time ran out, of an engine whose CPU time reads `cpu`, one
+    reading after another; the k-th wait of the watcher finds another request being served
+    where k is in `leased`. The engine, and the waits."""
+    readings, waits = iter(cpu), []
+    monkeypatch.setattr(router, "computed_seconds", lambda process: next(readings))
+    target = router.served["p", 1]
+
+    def sleep(seconds):
+        waits.append(seconds)
+        with router.guard:
+            target.leases = int(len(waits) in leased)
+
+    monkeypatch.setattr(router.time, "sleep", sleep)
+    with pytest.raises(TimeoutError, match="budget"), router.endpoint("p", 1):
+        raise TimeoutError("Ontop request budget expired reading its response")
+    return target, waits
+
+
+@pytest.fixture
+def engine(router, monkeypatch, tmp_path):
+    """An engine that has served, and the threads that watch and stop one."""
+    records(router, monkeypatch, {1: "published"}, active=1)
+    started = starts(router, monkeypatch, tmp_path)
+    with router.endpoint("p", 1):
+        pass
+    threads = []
+    original = threading.Thread
+
+    def thread(*args, **kwargs):
+        threads.append(original(*args, **kwargs))
+        return threads[-1]
+
+    monkeypatch.setattr(router.threading, "Thread", thread)
+    return SimpleNamespace(started=started, threads=threads)
+
+
+def test_an_engine_that_computes_on_for_a_caller_gone_is_stopped_and_the_next_starts_another(
+    router, monkeypatch, engine
+):
+    logs = []
+
+    def log(line):
+        logs.append(line)
+        if "ontop.abandoned" in line:  # before it is stopped no other request is given it
+            assert router.served["p", 1].retired
+
+    monkeypatch.setattr(router, "log", log)
+    target, waits = left_computing(router, monkeypatch, [100.0, 129.5])
+    finished(engine.threads)
+    assert waits == [router.ABANDONED_SECONDS]
+    assert target.stopped and target.process.stopped and not router.served
+    assert router.ports.used == {}
+    events = [json.loads(line) for line in logs if line.startswith("{")]
+    assert {"event": "ontop.abandoned", "project": "p", "version": 1} in events
+    with router.endpoint("p", 1) as another:
+        assert another is not target
+    assert engine.started == [("p", 1), ("p", 1)]
+
+
+@pytest.mark.parametrize("cpu", [[100.0, 100.2], [None, None], [100.0, None]])
+def test_an_engine_whose_reformulation_ended_is_kept(router, monkeypatch, engine, cpu):
+    target, _ = left_computing(router, monkeypatch, cpu)
+    finished(engine.threads)
+    assert not target.retired and router.served["p", 1] is target
+    assert not target.watched  # the next one given up is watched again
+
+
+def test_what_an_engine_computes_for_another_request_is_not_left_over(router, monkeypatch, engine):
+    # Busy for someone over the first wait and into the second, idle over the third.
+    cpu = [0.0, 30.0, 30.0, 60.0, 60.0, 60.1]
+    target, waits = left_computing(router, monkeypatch, cpu, leased={1})
+    finished(engine.threads)
+    assert len(waits) == 3
+    assert not target.retired and not target.process.stopped
+
+
+def test_a_request_answered_meanwhile_is_not_taken_for_one_left_over(router, monkeypatch, engine):
+    target = router.served["p", 1]
+    readings = iter([0.0, 30.0, 30.0, 30.0])
+
+    def computed(process):
+        if (read := next(readings)) == 30.0 and target.requests == 2:
+            target.requests += 1  # asked and answered while the watcher waited
+        return read
+
+    monkeypatch.setattr(router, "computed_seconds", computed)
+    monkeypatch.setattr(router.time, "sleep", lambda seconds: None)
+    with pytest.raises(TimeoutError), router.endpoint("p", 1):
+        raise TimeoutError
+    finished(engine.threads)
+    assert next(readings, "all read") == "all read"
+    assert not target.retired
+
+
+def test_only_a_request_given_up_has_its_engine_watched(router, monkeypatch, engine):
+    monkeypatch.setattr(router, "computed_seconds", lambda process: pytest.fail("watched"))
+    with router.endpoint("p", 1):
+        pass
+    with pytest.raises(ValueError, match="no answer"), router.endpoint("p", 1):
+        raise ValueError("no answer")
+    assert engine.threads == []
+
+
+def test_an_engine_is_watched_by_one_thread_however_many_give_up(router, monkeypatch, engine):
+    target = router.served["p", 1]
+    waiting, end = threading.Event(), threading.Event()
+
+    def sleep(seconds):
+        waiting.set()
+        assert end.wait(3)
+
+    monkeypatch.setattr(router, "computed_seconds", lambda process: 0.0)
+    monkeypatch.setattr(router.time, "sleep", sleep)
+    router.watch(target)
+    assert waiting.wait(3)
+    router.watch(target)
+    assert len(engine.threads) == 1
+    end.set()
+    finished(engine.threads)
+
+
+def test_the_cpu_time_of_a_process_is_read_past_its_name(router, monkeypatch):
+    fields = ["S", *map(str, range(4, 14)), "250", "50", *map(str, range(16, 53))]
+    held = {"/proc/7/stat": f"7 (java (x) y) {' '.join(fields)}\n", "/proc/8/stat": "8 (java) S"}
+
+    class Opened:
+        def __init__(self, path, **_):
+            if path not in held:
+                raise FileNotFoundError(path)
+            self.text = held[path]
+
+        def __enter__(self):
+            return SimpleNamespace(read=lambda: self.text)
+
+        def __exit__(self, *_):
+            return False
+
+    monkeypatch.setattr(router, "open", Opened, raising=False)
+    monkeypatch.setattr(router.os, "sysconf", lambda name: {"SC_CLK_TCK": 100}[name])
+    assert router.computed_seconds(SimpleNamespace(pid=7)) == 3.0
+    assert router.computed_seconds(SimpleNamespace(pid=8)) is None  # cut short
+    assert router.computed_seconds(SimpleNamespace(pid=9)) is None  # gone
+    assert router.computed_seconds(SimpleNamespace()) is None
+
+
 def test_router_remains_parseable_by_the_containers_python_310():
     import ast
 

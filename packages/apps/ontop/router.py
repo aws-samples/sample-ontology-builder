@@ -43,6 +43,10 @@ TRANSLATE_SECONDS = 55
 # How long a process's first repository initialization may take. Like a start, it is
 # the engine's own work, timed by the engine and not by the request that set it off.
 INITIALIZE_SECONDS = PREPARE_SECONDS
+# A reformulation cannot be told to stop, and one whose terms multiply as they are simplified
+# never ends: seven were found computing hours after their callers had gone, each a CPU of its
+# own (2026-12-26). An engine still computing over this long with no one asking is stopped.
+ABANDONED_SECONDS = 30
 # ReformulateController gets the repository connection (and initializes it) before
 # reformulating this query. It never executes the resulting SQL.
 READY_QUERY = "SELECT (1 AS ?ready) WHERE {}"
@@ -91,6 +95,7 @@ class Served:
         self.ready = False
         self.ready_lock = threading.Lock()
         self.reaping = False
+        self.watched = False
 
 
 served: dict[tuple[str, int], Served] = {}
@@ -347,6 +352,65 @@ def resident_bytes(process) -> int | None:
     return None
 
 
+def computed_seconds(process) -> float | None:
+    """The CPU time a process has used, or None where it is not to be read."""
+    pid = getattr(process, "pid", None)
+    if not isinstance(pid, int):
+        return None
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as stream:
+            # The command's name, in parentheses, may hold spaces: the fields after it.
+            fields = stream.read().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def watch(target: Served) -> None:
+    """After a request that outlived its caller's time: the engine is stopped if it goes on
+    computing while no one asks it anything, and kept if the reformulation came to its end.
+    The next request starts another."""
+    with guard:
+        if target.watched or target.retired:
+            return
+        target.watched = True
+
+    def abandoned() -> bool:
+        while True:
+            with guard:
+                if target.retired or target.stopped:
+                    return False
+                asked, free = target.requests, not target.leases
+            before = computed_seconds(target.process)
+            time.sleep(ABANDONED_SECONDS)
+            after = computed_seconds(target.process)
+            with guard:
+                if not free or target.leases or target.requests != asked:
+                    continue  # it computes for another request
+                if before is None or after is None or after - before < ABANDONED_SECONDS / 2:
+                    return False
+                target.retired = True
+                return True
+
+    def run():
+        stopping = abandoned()
+        with guard:
+            target.watched = False
+        if stopping:
+            log(
+                json.dumps(
+                    {
+                        "event": "ontop.abandoned",
+                        "project": target.project,
+                        "version": target.version,
+                    }
+                )
+            )
+            reap(target)
+
+    threading.Thread(target=run, daemon=True, name="ontop-watcher").start()
+
+
 def reap(old: Served) -> None:
     """At most MOST reapers: reservations are held until the process is reaped."""
     with guard:
@@ -466,8 +530,12 @@ def endpoint(
         cold = not target.ready
         if phase == "translate":
             target.requests += 1
+    given_up = False
     try:
         yield target
+    except TimeoutError:
+        given_up = True
+        raise
     finally:
         rss = resident_bytes(target.process)
         with guard:
@@ -476,6 +544,8 @@ def endpoint(
             retired = target.retired and target.leases == 0
         if retired:
             reap(target)
+        elif given_up:
+            watch(target)
         log(
             json.dumps(
                 {
