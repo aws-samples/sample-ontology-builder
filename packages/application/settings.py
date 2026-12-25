@@ -162,6 +162,10 @@ class Settings(BaseSettings):
     # is asked back today and to lose nothing that is answered.
     named_rules: bool = False
     document_calculations: bool = True
+    # Whether a column holding another table's keys under words no rule ties to it is read by
+    # a model for what it refers to, as an analysis is published (core.knowledge
+    # .reference_readings). Off: it waits for a person, as a pair to confirm.
+    read_references: bool = True
     # Whether what each rule of a document bears on is read as it is published, for a
     # question to be given a figure's rules with it (core.documents.bearings).
     document_bearings: bool = True

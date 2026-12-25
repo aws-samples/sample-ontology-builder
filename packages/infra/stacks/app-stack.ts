@@ -1403,8 +1403,13 @@ export class AppStack extends Stack {
       ],
     });
     worker.addEnvironment('KNORIA_DOCUMENT_RENDERER_FUNCTION_NAME', renderer.functionName);
-    // What a document's analysis reads past its statements, each a model call of its own.
-    for (const name of ['KNORIA_DOCUMENT_CALCULATIONS', 'KNORIA_DOCUMENT_BEARINGS']) {
+    // What a document's analysis reads past its statements, and a source's past its tables,
+    // each a model call of its own.
+    for (const name of [
+      'KNORIA_DOCUMENT_CALCULATIONS',
+      'KNORIA_DOCUMENT_BEARINGS',
+      'KNORIA_READ_REFERENCES',
+    ]) {
       worker.addEnvironment(name, process.env[name] ?? '1');
     }
 

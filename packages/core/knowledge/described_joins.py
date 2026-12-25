@@ -79,7 +79,7 @@ def _says(text: str, word: str) -> bool:
     return word in text
 
 
-def _key(table: TableKnowledge) -> ColumnKnowledge | None:
+def one_key(table: TableKnowledge) -> ColumnKnowledge | None:
     """The table's verified key of one column, not one the importer wrote."""
     key = [c for c in table.key_columns if c not in table.temporal_partition_keys]
     if not table.key_verified or len(key) != 1 or key[0] in SYSTEM:
@@ -158,7 +158,7 @@ def _wanting_a_name(
 def described_candidates(snapshot: KnowledgeSnapshot) -> list[Relationship]:
     """The joins the identifier columns' descriptions propose (module docstring)."""
     leaving = {(j.child_table, child) for j in snapshot.joins for child, _ in j.pairs}
-    keys = {t.id: k for t in snapshot.tables if (k := _key(t)) is not None}
+    keys = {t.id: k for t in snapshot.tables if (k := one_key(t)) is not None}
     wanting = _wanting_a_name(snapshot, keys)
     names = ShortNames(
         (t.name, c.name, t.id in keys and keys[t.id].name == c.name)

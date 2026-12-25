@@ -1,9 +1,10 @@
 import pytest
 
-from adapters.models.analysis import interpret_with_bedrock
+from adapters.models.analysis import interpret_with_bedrock, read_references_with_bedrock
 from adapters.warehouse.analysis import profile_source_table, source_query
 from application.analysis.analysis import AlreadyRunning, InlineStarter, Pipeline, start_run
 from application.settings import Settings
+from knoria_api.app import create_app
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -42,6 +43,15 @@ def test_connecting_a_source_starts_its_analysis(client, source, as_user, profil
     assert run["scanned_bytes"] == 2_000
     assert sorted(profiler.calls) == ["sales_txn", "user_mst"]
     assert (run["interpreted"], run["metrics"]) == (2, 2)
+
+
+def test_an_app_run_whole_has_references_read_unless_its_model_is_a_test_s_own_or_it_is_off(app):
+    def reader(app):
+        return app.state.analysis_starter._pipeline.references_fn
+
+    assert reader(create_app(Settings(auth_mode="dev"))) is read_references_with_bedrock
+    assert reader(create_app(Settings(auth_mode="dev", read_references=False))) is None
+    assert reader(app) is None  # its tables are interpreted without a model
 
 
 def test_each_table_interpreted_says_its_cost_by_the_model_that_read_it(

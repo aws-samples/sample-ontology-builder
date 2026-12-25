@@ -26,6 +26,7 @@ from application.analysis.analysis_store import (
     UnreadableRun,
     interpretation_key,
     profile_key,
+    references_key,
     relationships_key,
     run_prefix,
     save_profile,
@@ -35,13 +36,14 @@ from application.analysis.deadlines import START_FAILED
 from application.analysis.progress import ProgressRepository, Reporter
 from application.analysis.publish_measures import PublishMeasures, publish_measures_key
 from application.analysis.round_reads import (
+    ROUND_RESERVE_S,
     Factory,
     RoundPaused,
     RoundReads,
     link_reads_key,
     publish_reads_key,
 )
-from application.artifacts import ArtifactStore
+from application.artifacts import ArtifactNotFound, ArtifactStore
 from application.documents.field_dictionaries import needs_document_fields
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import IdentifierRepository
@@ -104,6 +106,11 @@ from core.knowledge.merge import SourceMerge, merge_source
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.namesakes import fold_published, one_per_definition
 from core.knowledge.null_meanings import with_null_readings
+from core.knowledge.reference_readings import (
+    ReferenceReading,
+    ReferenceReadings,
+    joined_as_read,
+)
 from core.knowledge.row_identity import measure_row_identities
 from core.knowledge.same_rows import measure_same_rows
 from core.knowledge.scan_floor import answered, propose_floors
@@ -335,6 +342,9 @@ class Pipeline:
     context_for_run: Callable[[AnalysisRun], Revision | None] | None = None
     context_current: Callable[[AnalysisRun, Revision], bool] | None = None
     interpret_fn: InterpretFn = field(kw_only=True)
+    # Reads what the columns their names leave unsaid refer to (knowledge/reference_readings
+    # .py, adapters.models.analysis read_references_with_bedrock). None: they wait for a person.
+    references_fn: Callable[[KnowledgeSnapshot], ReferenceReadings] | None = None
     # What share of a run's budget its time-semantics measurement may scan.
     semantics_budget_share: float = SEMANTICS_BUDGET_SHARE
     # The project's questions, whose answers' scans are samples of the scan floor.
@@ -767,6 +777,26 @@ class Pipeline:
         reads.save()
         return {**published, "continue": False, "round": round_}
 
+    def _references(
+        self, run: AnalysisRun, snapshot: KnowledgeSnapshot, remaining_s: Callable[[], float]
+    ) -> list[ReferenceReading]:
+        """What the run's columns were read to refer to, read once: the publish's next round
+        and its publication again take what was kept. A model that did not answer is asked
+        again by them."""
+        if self.references_fn is None:
+            return []
+        with contextlib.suppress(ArtifactNotFound):
+            kept = self.artifacts.get_json(references_key(run))
+            return ReferenceReadings.model_validate_json(kept).readings
+        if remaining_s() < ROUND_RESERVE_S:
+            raise RoundPaused
+        read = self.references_fn(snapshot)
+        if read.model:
+            cost_metrics.spent(read.tokens, read.model, engine="analysis")
+        if not read.failed:
+            self.artifacts.put_json(references_key(run), read.model_dump_json())
+        return read.readings
+
     def _publish(
         self,
         event: dict[str, Any],
@@ -858,6 +888,10 @@ class Pipeline:
             # A reference only the analysis's reading of a column names (a role's key of
             # 1 to n, a manager in the same table): measured on the keys just verified.
             fresh = measure_described_joins(fresh, query)
+            # And one no rule finds in the words it is said in, read by a model: as the link
+            # stage measured it.
+            read = self._references(run, fresh, remaining_s)
+            fresh = joined_as_read(fresh, relationships, read, run.source_id)
         # What each metric's number is in time (events, a day's state, a total to date),
         # from how its columns move across the newest days: one query per snapshot table,
         # all of them within a cap of their own, a share of the run's budget.

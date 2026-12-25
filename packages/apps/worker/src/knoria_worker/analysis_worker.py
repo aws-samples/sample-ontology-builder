@@ -25,7 +25,7 @@ from adapters.execution.project_deletion import graph_counter, graph_dropper
 from adapters.execution.question_starters import LambdaQuestionStarter, graph_loader
 from adapters.execution.source_catalog import connect
 from adapters.execution.translation import document_translation_starter, translation_starter
-from adapters.models.analysis import interpret_with_bedrock
+from adapters.models.analysis import interpret_with_bedrock, read_references_with_bedrock
 from adapters.models.document_embeddings import DocumentEmbeddings
 from adapters.models.document_pipeline import (
     document_client,
@@ -218,6 +218,7 @@ def _analysis() -> Pipeline:
         profile_fn=profile_source_table,
         query_factory=source_query,
         interpret_fn=interpret_with_bedrock,
+        references_fn=read_references_with_bedrock if settings.read_references else None,
         knowledge=_knowledge(),
         identifiers=DynamoIdentifierRepository(settings.table_name),
         expansion=_expansion(),

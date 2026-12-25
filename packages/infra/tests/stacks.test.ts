@@ -127,7 +127,12 @@ beforeAll(() => {
   // An install with an ID, as a CloudShell one is (KNORIA_INSTALL_ID): main.ts gives it no
   // local origin; its remote MCP is on, as every install's is by default.
   const configured = withSettings(
-    { ...ANSWERING, KNORIA_DOCUMENT_CALCULATIONS: '0', KNORIA_DOCUMENT_BEARINGS: '0' },
+    {
+      ...ANSWERING,
+      KNORIA_DOCUMENT_CALCULATIONS: '0',
+      KNORIA_DOCUMENT_BEARINGS: '0',
+      KNORIA_READ_REFERENCES: '0',
+    },
     () =>
       new AppStack(cdk, 'Configured', {
         ...props,
@@ -685,7 +690,7 @@ describe('app', () => {
     },
   );
 
-  test.each(['KNORIA_DOCUMENT_CALCULATIONS', 'KNORIA_DOCUMENT_BEARINGS'])(
+  test.each(['KNORIA_DOCUMENT_CALCULATIONS', 'KNORIA_DOCUMENT_BEARINGS', 'KNORIA_READ_REFERENCES'])(
     '%s defaults on and can be disabled on the analysis worker',
     (name) => {
       const setting = (id: string, template: Template) =>

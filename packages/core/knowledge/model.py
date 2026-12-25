@@ -531,6 +531,10 @@ class JoinKnowledge(Persisted):
     # scope_key): a join the scope's rows never meet (0) is no path for its questions.
     # Additive: a release that does not know it keeps it and plans as before.
     scope_coverage: dict[str, float] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    # Which table the child column refers to was read by a model from what the column is said
+    # to be, its values bearing it out (knowledge/reference_readings.py): neither its name nor
+    # its label says so, and no one stated it. Additive.
+    by_reading: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class SameRows(Persisted):

@@ -56,6 +56,14 @@ def test_document_calculations_default_on_with_explicit_opt_out(monkeypatch):
     assert not Settings(auth_mode="dev").document_calculations
 
 
+def test_references_are_read_by_default_with_explicit_opt_out(monkeypatch):
+    key = "KNORIA_READ_REFERENCES"
+    monkeypatch.delenv(key, raising=False)
+    assert Settings(auth_mode="dev").read_references
+    monkeypatch.setenv(key, "0")
+    assert not Settings(auth_mode="dev").read_references
+
+
 def test_document_bearings_default_on_with_explicit_opt_out(monkeypatch):
     key = "KNORIA_DOCUMENT_BEARINGS"
     monkeypatch.delenv(key, raising=False)

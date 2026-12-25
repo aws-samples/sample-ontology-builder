@@ -9970,6 +9970,11 @@ export interface components {
             scope_coverage?: {
                 [key: string]: number;
             };
+            /**
+             * By Reading
+             * @default false
+             */
+            by_reading: boolean;
         };
         /**
          * JoinMeasured

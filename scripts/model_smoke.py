@@ -69,6 +69,7 @@ from application.knowledge.translation import Translation
 from application.projects.repository import InMemoryProjectRepository, Project
 from application.questions import answer_wording, gap_queue
 from core.analysis import interpret
+from core.analysis.link_relationships import CODES_ALONE
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import (
     about,
@@ -84,7 +85,7 @@ from core.documents import (
 from core.documents.bundle_reading import read_bundle_document
 from core.documents.model import DocumentStatement, Evidence, Segment
 from core.documents.prepare import prepare
-from core.knowledge import definition_structure, hierarchy, translate
+from core.knowledge import definition_structure, hierarchy, reference_readings, translate
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import (
     ColumnKnowledge,
@@ -93,6 +94,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
+    UnconfirmedPair,
 )
 from core.query import (
     direct,
@@ -1365,6 +1367,51 @@ def vendor_catalog() -> KnowledgeSnapshot:
     )
 
 
+def returned_parcels() -> KnowledgeSnapshot:
+    """Synthetic parcels, and the warehouse each went back to under a name of its own: a pair the
+    analysis left to confirm (reference_readings)."""
+
+    def table(name: str, label: str, *columns: ColumnKnowledge) -> TableKnowledge:
+        return TableKnowledge(
+            id=f"shop.{name}", source_id="s", database="shop", name=name, label=label,
+            columns=list(columns), key_columns=[columns[0].name], key_verified=True,
+        )  # fmt: skip
+
+    def code(name: str, label: str, description: str = "") -> ColumnKnowledge:
+        return ColumnKnowledge(
+            name=name, type="string", role="code", label=label, description=description,
+            values=["A01", "A02", "A03", "A04"],
+        )  # fmt: skip
+
+    warehouse = table("warehouse", "Warehouse", code("wh_cd", "Warehouse code"))
+    parcel = table(
+        "parcel",
+        "Parcel",
+        ColumnKnowledge(name="parcel_id", type="string", role="identifier"),
+        code("rtn_cd", "Returned to", "Code of the warehouse the parcel was sent back to."),
+    )
+    left = UnconfirmedPair(
+        id="rtn_cd",
+        table=parcel.id,
+        column="rtn_cd",
+        other_table=warehouse.id,
+        other_column="wh_cd",
+        shared=4,
+        overlap=1.0,
+        reason=CODES_ALONE,
+    )
+    return vendor_catalog().model_copy(
+        update={"tables": [warehouse, parcel], "unconfirmed_pairs": [left]}
+    )
+
+
+def read_as_the_warehouse(response: dict[str, Any]) -> str:
+    """The column a parcel's warehouse stands in, read to refer to the warehouses."""
+    parcels = returned_parcels()
+    read = reference_readings.named_in(response, parcels, reference_readings.unsaid(parcels))
+    return "" if read.get(0, ("", ""))[0] == "shop.warehouse" else f"read otherwise: {read}"
+
+
 def stated() -> list[DocumentStatement]:
     """What a synthetic handbook states: two figures it defines, and a rule of one of them."""
 
@@ -1862,6 +1909,12 @@ def paths(model: str) -> list[Path]:
                 lambda i: document_calculation.Record.model_validate(decoded(i, overclosed=True)),
                 name=document_calculation.TOOL,
             ),
+        ),
+        # What a column of codes its names do not explain refers to.
+        Path(
+            "reference_readings.read_references",
+            lambda c, m: reference_readings.read_references(returned_parcels(), c, m),
+            read_as_the_warehouse,
         ),
         # Which of the things a document defines each of its rules bears on.
         Path(

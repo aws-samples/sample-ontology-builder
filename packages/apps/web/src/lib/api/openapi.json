@@ -27568,6 +27568,11 @@
       },
       "type": "object",
       "title": "Scope Coverage"
+     },
+     "by_reading": {
+      "type": "boolean",
+      "title": "By Reading",
+      "default": false
      }
     },
     "additionalProperties": false,

@@ -23,7 +23,7 @@ from adapters.execution.table_samples import worker_samples
 from adapters.execution.translation import case_preparation_starter, translation_starter
 from adapters.mcp_management import McpManagement
 from adapters.mcp_management_admission import DynamoManagementAdmission, MemoryManagementAdmission
-from adapters.models.analysis import interpret_with_bedrock
+from adapters.models.analysis import interpret_with_bedrock, read_references_with_bedrock
 from adapters.models.bedrock import question_client
 from adapters.models.document_embeddings import DIMENSIONS, DocumentEmbeddings
 from adapters.models.document_pipeline import (
@@ -472,6 +472,10 @@ def create_app(
             profile_fn=profile_fn or profile_source_table,
             query_factory=query_factory or source_query,
             interpret_fn=interpret_fn or interpret_with_bedrock,
+            # A test's own interpretation asks no model: nor does this then.
+            references_fn=read_references_with_bedrock
+            if settings.read_references and interpret_fn is None
+            else None,
             knowledge=app.state.knowledge,
             identifiers=app.state.identifiers,
             expansion=app.state.expansion_intake,

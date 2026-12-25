@@ -159,6 +159,8 @@ export type JoinKnowledge = {
   cardinality: 'N:1' | '1:1';
   inner_safe: boolean;
   coverage: number | null;
+  /** Which table it leads to was read by a model from the column's own words. */
+  by_reading?: boolean;
 };
 
 export type CodeDomain = {

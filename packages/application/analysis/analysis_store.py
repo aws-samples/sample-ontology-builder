@@ -200,6 +200,11 @@ def relationships_key(run: AnalysisRun) -> str:
     return relationships_path(run.project_id, run.source_id, run.id)
 
 
+def references_key(run: AnalysisRun) -> str:
+    """What the run's publish read its columns to refer to (knowledge/reference_readings.py)."""
+    return f"{run_prefix(run)}/references.json"
+
+
 def relationships_path(project_id: str, source_id: str, run_id: str) -> str:
     return f"projects/{project_id}/sources/{source_id}/analyses/{run_id}/relationships.json"
 

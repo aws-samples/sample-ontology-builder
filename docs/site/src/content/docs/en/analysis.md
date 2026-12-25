@@ -12,7 +12,7 @@ The pipeline keeps three kinds of work apart: measuring, interpreting and checki
 | Kind of work | Where | How |
 |---|---|---|
 | Measuring | Profile, Link and the checks in Publish | SQL that Athena runs against the source (see [Data Sources](./sources.md)). No model takes part |
-| Interpreting | Interpret | One model call per table reads the evidence (the captured catalog, the profile and the measured joins) and proposes descriptions, roles and metrics |
+| Interpreting | Interpret | One model call per table reads the evidence (the captured catalog, the profile and the measured joins) and proposes descriptions, roles and metrics. Publish asks the model once more, only about columns that hold another table's codes under a name that does not say so (see [Verification before Publish](#verification-before-publish)) |
 | Checking | Interpret and Publish | Code checks each proposal against the evidence, then against the data. A metric that fails is published as invalid, and a rule or a join left in doubt is kept for a person to review. A metric is never repaired silently |
 
 The result is a new knowledge version (see [Knowledge](./knowledge.md)). An analysis starts in one of three ways.
@@ -59,7 +59,7 @@ Analysis  (one execution per run; the execution name is the run ID)
 | `AnalysisWorker` function | 15-minute timeout, 4,096 MB memory, 4 GiB ephemeral storage. Each state passes an `action`, for example `prepare`, `profile`, `link`, `interpret`, `publish`, `finalize` or `fail` |
 | `GraphLoader` function | 10-minute timeout, 2,048 MB memory, in the isolated subnets of the graph VPC |
 | Concurrency | 16 tables at a time in `InterpretTables`. Only 8 in `ProfileTables`: for a connected warehouse the profile queries run in the Athena account that owns the data, and this leaves room under that account's limit on concurrent queries |
-| Run files | Under `projects/<project_id>/sources/<source_id>/analyses/<run_id>/`: `profiles/<database>.<table>.json`, `relationships.json`, `interpretations/<database>.<table>.json` |
+| Run files | Under `projects/<project_id>/sources/<source_id>/analyses/<run_id>/`: `profiles/<database>.<table>.json`, `relationships.json`, `interpretations/<database>.<table>.json`, `references.json` (what the columns left unconfirmed were read to refer to, with the words that say so) |
 
 ---
 
@@ -127,7 +127,7 @@ relationships.json: join, shared_domain or failed
 | `status: shared_domain` | The values overlap, but the counts do not show one parent row per key or too few child rows find a parent, or a guard like the one below applies |
 | `inner_safe` | At least 95% of all child rows find a parent, so an inner join drops almost no child rows |
 
-A candidate that the rules leave unconfirmed keeps a reason code for a person to review. For example, `link.low_cardinality_parent` marks a join, inferred from values alone, to a parent with fewer than 20 keys, because a flag column of two or three codes would hold the keys of any small table. `link.short_name` marks a number whose short name could stand for the parent's row or for a count of such rows, toward keys that run 1, 2, 3 or 10, 20, 30. `link.codes_alone` marks a column that holds a table's codes under a name that does not say whose they are. A join between two tables partitioned by day is also checked day by day, to learn whether it must pair the days too.
+A candidate that the rules leave unconfirmed keeps a reason code for a person to review. For example, `link.low_cardinality_parent` marks a join, inferred from values alone, to a parent with fewer than 20 keys, because a flag column of two or three codes would hold the keys of any small table. `link.short_name` marks a number whose short name could stand for the parent's row or for a count of such rows, toward keys that run 1, 2, 3 or 10, 20, 30. `link.codes_alone` marks a column that holds a table's codes under a name that does not say whose they are. Publish reads what such a column is said to be before it leaves it to a person. A join between two tables partitioned by day is also checked day by day, to learn whether it must pair the days too.
 
 ---
 
@@ -200,6 +200,7 @@ Publish first assembles the source's knowledge from the catalog, the profiles, t
 |---|---|---|
 | Metrics | `EXPLAIN` of each metric's SQL, which plans the query without reading data. A filter value that the profile never showed is counted in the newest partition | The metric is `valid`, or `invalid` with its problems |
 | Row keys | Rows against distinct keys in the newest partition, for the stated grain (what one row stands for) plus the temporal partition keys. Up to 5 key candidates are tried | `key_verified` on the table |
+| References said in words | A column that Link left unconfirmed only because its name does not say which table it refers to. A label that is the parent key's own, word for word, names the parent. For any other label a model reads the labels and descriptions of the column, of its table and of the tables whose keys it holds, twice. The parent stands only when both readings name the same table and copy words that are really in the text of the column or its table | A join (`by_reading` when the model read it), if at least 90% of the rows that hold a value find exactly one parent row, as counted in the data. Otherwise the pair still waits for a person. No column to read, no model call. `KNORIA_READ_REFERENCES=0` at deployment turns the reading off |
 | Concept identifiers | The same count for columns said to identify a concept when they are not the row key | The claim is kept only if the columns are unique |
 | Exclusion rules | How many rows a proposed rule would leave out of the newest partition | A rule that would leave out more than 5%, or one on a reference table, becomes a proposal for a person |
 | Partition lag | How far each date of a table's rows is from the dated partition the row sits in, in one pruned query per partitioned table over its newest 14 partitions | A lag per date column |
