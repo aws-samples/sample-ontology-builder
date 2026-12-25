@@ -972,6 +972,7 @@ def held_to_words(
         *_called(reading, whole),
         *_rest(reading, whole),
         *_values(view, d, named, reading, whole, meant, [r.quote or r.says for r in carried]),
+        *_unheld(view, reading),
     ]
     if (refused := unbound(view, held)) is not None:
         faults.append(Fault(refused[0], f"the catalog does not compute it: {refused[1]}"))
@@ -1965,6 +1966,53 @@ def _values(
             f"values the words do not say: {', '.join(dict.fromkeys(unsaid))}. {_QUOTE_IT}",
         )
     ]
+
+
+def _unheld(view: KnowledgeSnapshot, reading: Reading) -> list[Fault]:
+    """The columns it keeps rows by values of, none of which the column holds, its source
+    lists or a document names a code of: it would find nothing, and which of the column's
+    values the words mean is asked. One of them held is enough: a state no row is in now is
+    a state all the same. A number and a day are no names."""
+    columns = {(t.id, c.name): c for t in view.tables for c in t.columns}
+    kept: dict[Code, None] = {}
+    found: set[tuple[str, str]] = set()
+    for p in reading.parts():
+        for _, m in _walk(p):
+            if not isinstance(m, Condition) or m.op not in ("=", "in", "like"):
+                continue
+            column = columns.get(at := (m.table, m.column))
+            if column is None or not column.values or yes_or_no(column):
+                continue
+            source = _flat(_source_words(view, *at))
+            for v in _each(m.value):
+                if not v or _is_number(v) or day_of(v) is not None:
+                    found.add(at)
+                    continue
+                kept[(*at, v)] = None
+                said = [x for x in _pieces(m, v) if x]
+                if any(
+                    _matches(m, v, held) for held in (*column.values, *column.value_labels)
+                ) or all(_written_in(x, source) for x in said):
+                    found.add(at)
+    lacking = {(t, c): columns[t, c].values for t, c, _ in kept if (t, c) not in found}
+    return [
+        Fault(
+            "value_unheld",
+            f"{at[1]} holds none of the values its rows are kept by, and its source lists none: "
+            f"{', '.join(v for *of, v in kept if tuple(of) == at)}. It holds "
+            f"{', '.join(values[:12])}. Keep rows by one of these only where the words say "
+            "it; else ask in missing which of them is meant.",
+        )
+        for at, values in lacking.items()
+    ]
+
+
+def _matches(c: Condition, value: str, held: str) -> bool:
+    """Whether a condition's value is one a column holds; of a pattern, whether it finds it."""
+    if c.op != "like":
+        return value == held
+    pattern = "".join({"%": ".*", "_": "."}.get(x, re.escape(x)) for x in value)
+    return re.fullmatch(pattern, held, re.IGNORECASE | re.DOTALL) is not None
 
 
 # A day in figures ("2026-04-01", "2026. 4. 1", a year, a month and a day each with its own

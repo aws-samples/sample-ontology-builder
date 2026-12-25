@@ -448,10 +448,13 @@ def test_the_rows_a_word_means_are_held_by_another_definitions_figure_and_by_eit
 def test_a_text_that_has_only_to_contain_the_words_is_theirs():
     logged = definition("Storm line", "A machine of a storm line has a line that contains Storm.")
     of = "plant.machines"
+    line = column("line", "string", "code", values=["Storm 1", "Storm 2", "Calm 1"])
+    view = snapshot([table(of, [column("machine_id", "string", "identifier"), line])])
     wrote = {"kind": "condition", "condition": rows("line", "like", "%Storm%", of)}
-    assert held(logged, wrote).condition.value == "%Storm%"
+    found = read_as(logged, wrote, view=view)
+    assert isinstance(found, ReadCalculation) and found.held["condition"]["value"] == "%Storm%"
     said = {"kind": "condition", "condition": rows("line", "like", "%Calm%", of)}
-    assert faults(logged, said) == ["value_unsaid"]
+    assert [f.code for f in read_as(logged, said, view=view)] == ["value_unsaid"]
 
 
 GRADES = definition(
@@ -690,6 +693,40 @@ def test_a_code_that_only_begins_as_a_word_does_is_no_short_form_of_it():
     wrote = figure(points(S=2, M=1), "plant.belts", codes=meant(S="medium", M="Small"))
     [fault] = read_as(turned, wrote, view=belts("S", "M"))
     assert fault.code == "value_unsaid"
+
+
+@pytest.mark.parametrize(
+    ("said", "value", "held"),
+    [
+        ("A wide belt is one whose size is 'Broad'.", "Broad", ("Narrow", "Plain")),
+        ("넓은 벨트는 규격이 '광폭'인 벨트이다.", "광폭", ("협폭", "보통")),
+        ("幅広ベルトとは規格が「広幅」のベルトである。", "広幅", ("狭幅", "普通")),
+    ],
+)
+def test_rows_kept_by_a_value_the_column_never_holds_are_asked_of_a_person(said, value, held):
+    """2026-12-25: "containing 'Detailed' or 'Critical'" of a column holding neither was held
+    as written, and would have found no row for whoever asked."""
+    wide = definition("Wide belt", said)
+
+    def by(*of: tuple[str, str | list[str]]) -> dict:
+        each = [rows("size", op, v, "plant.belts") for op, v in of]
+        return {"kind": "condition", "condition": each[0] if len(each) == 1 else {"any_of": each}}
+
+    for wrote in (by(("=", value)), by(("like", f"%{value}%")), by(("in", [value]))):
+        [fault] = read_as(wide, wrote, view=belts(*held))
+        assert fault.code == "value_unheld" and value in fault.said and held[0] in fault.said
+    # One the column holds, or the source lists though no row holds it now, is the column's.
+    assert read_as(wide, by(("=", value)), view=belts(*held, value)).held
+    longer = belts(*held, f"{value} XL")
+    assert read_as(wide, by(("like", f"%{value}%")), view=longer).held
+    assert [f.code for f in read_as(wide, by(("=", value)), view=longer)] == ["value_unheld"]
+    listed = belts(*held, source_description=f"{held[0]}, {held[1]}, {value}")
+    assert read_as(wide, by(("=", value)), view=listed).held
+    # So is a state no row is in now beside one that rows are in, and one nothing is known of.
+    either = definition("Wide belt", said, f"{held[0]} / {value}")
+    assert read_as(either, by(("=", value), ("=", held[0])), view=belts(*held)).held
+    assert read_as(either, by(("in", [value, held[0]])), view=belts(*held)).held
+    assert read_as(wide, by(("=", value)), view=belts()).held
 
 
 def test_a_column_the_source_calls_by_a_name_of_the_formula_is_kept_with_that_name():
