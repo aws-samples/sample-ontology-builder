@@ -224,6 +224,33 @@ def test_axis_can_be_corrected_to_categorical_without_changing_sql(monkeypatch):
     assert got.result_window is not None and got.result_window.kind == "first"
 
 
+@pytest.mark.parametrize("axis", [None, "day", "missing"])
+def test_sql_sent_back_for_its_axis_may_order_its_own_rows(monkeypatch, axis):
+    """The order is no part of the calculation: what the first SQL counted is what runs."""
+    ordered = TIME_SQL + " ORDER BY day"
+    got, written, executed = ask(monkeypatch, [TIME_SQL, ordered], [3], axes=["missing", axis])
+    plain, _, once = ask(monkeypatch, [ordered], [3])
+    assert got.status == "answered" and len(got.rows) == 3 and len(written) == 2
+    assert executed == once and got.sql == plain.sql
+    assert got.result_window is not None and got.result_window.kind == "first"
+    assert "top-level ORDER BY" in written[1][1]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        TIME_SQL.replace("SUM(", "AVG(") + " ORDER BY day",
+        TIME_SQL.replace("GROUP BY", "WHERE amount > 0 GROUP BY") + " ORDER BY day",
+        TIME_SQL + " ORDER BY day LIMIT 3",
+        "SELECT * FROM (" + TIME_SQL + ") AS t ORDER BY day",
+    ],
+)
+def test_sql_sent_back_for_its_axis_may_change_nothing_but_the_order(monkeypatch, changed):
+    got, written, executed = ask(monkeypatch, [TIME_SQL, changed], [], axes=["missing", None])
+    assert got.status == "not_answerable" and got.failure_code == TIME_AXIS_UNPROVED
+    assert len(written) == 2 and executed == []
+
+
 def test_axis_metadata_repair_cannot_change_the_sql_calculation_or_selection(monkeypatch):
     changed = TIME_SQL + " ORDER BY total DESC LIMIT 3"
     got, written, executed = ask(monkeypatch, [TIME_SQL, changed], [], axes=["missing", "day"])

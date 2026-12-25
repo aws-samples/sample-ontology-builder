@@ -151,7 +151,7 @@ from core.query.restricting_words import unkept as restricting_unkept
 from core.query.result_window import (
     ORDER_UNPROVED,
     ORDER_UNPROVED_MESSAGE,
-    TIME_AXIS_REPAIR,
+    SQL_TIME_AXIS_REPAIR,
     TIME_AXIS_UNPROVED,
     ResultWindow,
     TimeAxisUnproved,
@@ -159,7 +159,6 @@ from core.query.result_window import (
     apply_window,
     authored_slice,
     authored_window,
-    canonical_sql_hash,
     ordered_window,
     unproved_cut,
 )
@@ -1187,7 +1186,7 @@ def _answer_once(
     knowledge_given("direct", fitted)
     semantic = False
     order_body: str | None = None
-    axis_sql_hash: str | None = None
+    axis_body: str | None = None
     scanned_bytes = 0
     told = in_hand(snapshot)
     # An edit of the previous answer (previous_answer.py) is held to what it keeps of it.
@@ -1424,7 +1423,7 @@ def _answer_once(
             guard_sql(sql, source_columns(snapshot, snapshot.table(raw_base).source_id))
             if order_body is not None and calculation_hash(sql) != order_body:
                 raise UnprovedOrder("calculation_changed")
-            if axis_sql_hash is not None and canonical_sql_hash(sql) != axis_sql_hash:
+            if axis_body is not None and calculation_hash(sql) != axis_body:
                 raise TimeAxisUnproved("axis_repair_changed_sql")
             order_problem = ""
             try:
@@ -1516,11 +1515,11 @@ def _answer_once(
             last_error = str(error)
             failure_code = DEFAULT_UNAPPLIED
         except TimeAxisUnproved:
-            last_error = f"[{TIME_AXIS_UNPROVED}] {TIME_AXIS_REPAIR}"
+            last_error = f"[{TIME_AXIS_UNPROVED}] {SQL_TIME_AXIS_REPAIR}"
             failure_code = TIME_AXIS_UNPROVED
             semantic = True
-            if axis_sql_hash is None:
-                axis_sql_hash = canonical_sql_hash(repair_sql)
+            if axis_body is None:
+                axis_body = calculation_hash(repair_sql)
         except UnprovedOrder as error:
             last_error = (
                 f"[{ORDER_UNPROVED}] The result reaches the display cap without a proved "

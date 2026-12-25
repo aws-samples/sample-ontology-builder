@@ -23,11 +23,16 @@ ORDER_UNPROVED = "result.order_unproved"
 ORDER_UNPROVED_MESSAGE = "조회 결과의 순서를 확인하지 못해 답을 확정하지 못했습니다."
 WINDOW_MISMATCH = "result.window_mismatch"
 TIME_AXIS_UNPROVED = "result.time_axis_unproved"
-TIME_AXIS_REPAIR = (
+_TIME_AXIS_ASKS = (
     "time_axis requests a host default window for a supported simple group with a "
     "data-dependent date/timestamp output; use null when no host window is requested, "
     "including categorical dates and unsupported query shapes. "
-    "Correct only time_axis; keep the query itself unchanged."
+)
+TIME_AXIS_REPAIR = _TIME_AXIS_ASKS + "Correct only time_axis; keep the query itself unchanged."
+# The model's own SQL may put its rows in order itself: the calculation stays what it was.
+SQL_TIME_AXIS_REPAIR = _TIME_AXIS_ASKS + (
+    "Correct time_axis, or use null and order the rows by a top-level ORDER BY of the query; "
+    "keep the rest of the query unchanged."
 )
 
 
