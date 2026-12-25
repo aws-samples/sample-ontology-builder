@@ -147,6 +147,9 @@ def test_a_column_named_in_brackets_beside_a_document_s_word_is_no_part_of_it():
     # Of a word the document does not say, or brackets alone, nothing is the document's.
     for word in ("closing day (stl_dt)", "(stl_dt)"):
         assert unasked(given, guessed(word), None, asked_for), word
+    # One the document writes in brackets itself is its own as it stands.
+    given._document_rules = [{"kind": "metric", "about": "Handling time", "says": f"[Net] {says}"}]
+    assert unasked(given, guessed("[Net]"), None, asked_for) == []
 
 
 def test_a_document_s_word_is_its_own_in_each_language_its_statement_was_prepared_in():
