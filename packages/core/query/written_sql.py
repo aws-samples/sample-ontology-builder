@@ -25,8 +25,8 @@ short, and dividing by nothing gives no number, so `x / NULLIF(y, 0)` is x / y.
 import math
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
-from decimal import Decimal
+from dataclasses import dataclass, field, replace
+from decimal import Decimal, InvalidOperation
 from difflib import get_close_matches
 from typing import Literal
 
@@ -35,8 +35,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from core.knowledge.days import day_of
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
-from core.query.plan.expression import EXPRESSION_AGGREGATIONS, exact
+from core.knowledge.sql import date_form
+from core.query.plan.expression import EXPRESSION_AGGREGATIONS, exact, value_kind
 from core.query.plan.held import case_mapping
 from core.query.spec import (
     Between,
@@ -49,10 +51,13 @@ from core.query.spec import (
     ConditionTree,
     DatePoint,
     Derived,
+    ElapsedTime,
+    ElapsedUnit,
     Expression,
     FigureFormula,
     Mapped,
     Measure,
+    Moment,
     NumbersCompared,
 )
 
@@ -143,11 +148,14 @@ _AGGREGATES: dict[type[exp.Expr], Literal["sum", "avg", "min", "max", "median"]]
     exp.Max: "max",
     exp.Median: "median",
 }
-_UNITS: dict[str, Literal["day", "hour", "minute"]] = {
+_UNITS: dict[str, ElapsedUnit] = {
     "DAY": "day",
     "HOUR": "hour",
     "MINUTE": "minute",
+    "SECOND": "second",
 }
+# The seconds of each unit a length of time is written in: a month is of no one length.
+_LENGTHS = {"SECOND": 1, "MINUTE": 60, "HOUR": 3_600, "DAY": 86_400, "WEEK": 604_800}
 _MADE: dict[str, Literal["ratio", "sum", "difference"]] = {
     "/": "ratio",
     "+": "sum",
@@ -170,12 +178,15 @@ class Reader:
     """Reads what is written over one catalog (`view`: its JSON fields as columns). `through`:
     the tables the writer names a relation of. What it wrote is kept as it is read:
     `numbers`, every number of it; `free`, those a structure needs that SQL does not write
-    (the 0 a sign is taken off by, the 1 and 0 of whether something holds)."""
+    (the 0 a sign is taken off by, the 1 and 0 of whether something holds, the 600 seconds of
+    INTERVAL '10' MINUTE); `lengths`, those of the lengths of time, which no structure holds
+    as they are written (that 10)."""
 
     view: KnowledgeSnapshot
     through: Sequence[Through] = ()
     numbers: set[Decimal] = field(default_factory=set)
     free: set[Decimal] = field(default_factory=set)
+    lengths: set[Decimal] = field(default_factory=set)
     _paths: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -190,6 +201,7 @@ class Reader:
         for one in self.through:
             table = self._table(one.table)
             self._tables[one.name.casefold()] = [(table, tuple(one.via))]
+        self._times = _Times(self)
 
     def _table(self, name: str) -> str:
         found = {t for t, _ in self._tables.get(name.casefold(), [])}
@@ -351,6 +363,8 @@ class Reader:
             return _op("-", Expression(number=0), self._number(e.this))
         if isinstance(e, exp.Cast):  # TRY_CAST too
             return self._cast(e)
+        if (lasted := self._times.elapsed(e)) is not None:
+            return Expression(elapsed=lasted)
         if (sign := _SIGNS.get(type(e))) is not None:
             return self._arithmetic(sign, e)
         if isinstance(e, exp.Sqrt):
@@ -385,6 +399,8 @@ class Reader:
                 )
         elif isinstance(e, exp.BitwiseXor):
             return NotRead("write a power as POWER(x, n)")
+        elif isinstance(e, exp.TimestampDiff | exp.TimeToUnix) or _part_of_a_length(e):
+            return NotRead(f"{self._written(e)} is not read: {_HOW_LONG}")
         elif isinstance(e, exp.AggFunc) and not isinstance(e, exp.Rank | exp.DenseRank):
             return NotRead(
                 f"{self._written(e)} is of many rows, and this is a number of one: its kind is "
@@ -490,7 +506,10 @@ class Reader:
             return right
         if sign in "*/" and right.number == 1:
             return left
-        return _op(sign, left, right)
+        made = _op(sign, left, right)
+        if right.number is not None and _length_of_one(made) is not None:
+            self.free.add(exact(right.number))  # minutes / 60, hours: no words write the 60
+        return made
 
     def _is_nothing(self, e: exp.Nullif) -> bool:
         """Whether a NULLIF takes the 0 out alone: dividing by it gives no number anyway."""
@@ -592,6 +611,10 @@ class Reader:
             yield from self._needs(x.right)
             if x.op == "/" and x.right.number is None:
                 yield compared(x.right, "!=", Expression(number=0))
+        elif x.elapsed is not None:
+            for m in (x.elapsed.start, x.elapsed.end):
+                if (told := self._told(m)) is not None:
+                    yield told
         elif x.sqrt is not None:
             yield from self._needs(x.sqrt)
             yield compared(x.sqrt, ">=", Expression(number=0))
@@ -603,6 +626,16 @@ class Reader:
             yield whens[0] if len(whens) == 1 else ConditionTree(any_of=whens)
         elif x.case is not None or (x.mapped is not None and x.mapped.otherwise is None):
             raise NotComputed("COALESCE of a choice by conditions")
+
+    def _told(self, m: Moment) -> Rows | None:
+        """The rows a moment is told on; None: every row."""
+        if m.column is not None:
+            return _condition(m.column, "is not null", "")
+        each = [self._told(x) for x in m.among]
+        held = [x for x in each if x is not None]
+        if m.first_of:
+            return _any(held) if len(held) == len(each) else None
+        return _all_or_none(held)
 
     def _but(self, e: exp.Nullif) -> Expression:
         x, never = self._number(e.this), self._number(e.expression)
@@ -687,6 +720,8 @@ class Reader:
             left, op, right = right, _FLIPPED[op], left
         if isinstance(right, exp.Null) or isinstance(left, exp.Null):
             raise NotRead("whether a value is missing is IS NULL or IS NOT NULL")
+        if (timed := self._times.compared(left, op, right)) is not None:
+            return timed
         folded = isinstance(left, exp.Lower | exp.Upper | exp.Trim)
         column = self._column(_open(left.this) if folded else _uncast(left))
         if _a_value(right) and column is not None:
@@ -699,8 +734,6 @@ class Reader:
         other = self._column(_uncast(right))
         if column is not None and other is not None:
             return ConditionTree(columns=ColumnsCompared(column=column, op=op, other=other))
-        if _length_of_time(left) or _length_of_time(right):
-            raise NotComputed("rows kept by how long a time is")
         return compared(self._number(left), op, self._number(right))
 
     def _values(
@@ -754,7 +787,8 @@ class Reader:
         if isinstance(what, exp.Null):
             if column is not None:
                 return _condition(column, "is null" if so else "is not null", "")
-            held = self._held(self._number(e.this))
+            moment = self._times.when(e.this)
+            held = self._told(moment.moment) if moment else self._held(self._number(e.this))
             if held is None:
                 raise NotRead(f"{self._written(e.this)} is never missing")
             return ConditionTree(none_of=[held]) if so else held
@@ -928,7 +962,8 @@ class _Figures:
         if isinstance(e, exp.Count):
             if distinct:
                 column = read._column(_uncast(inside))
-                if column is None:
+                # (The days of a time's column are fewer than its times.)
+                if column is None or read._times.cut(inside):
                     raise NotComputed(read._written(e))
                 return self._over(
                     column.table, kept, aggregation="count_distinct", column=column.column
@@ -1070,30 +1105,345 @@ class _Figures:
         )
 
     def _lasting(self, e: exp.Expr) -> Between | None:
-        """The time from one date of a row to another."""
+        """The time from one date of a row to another, as a measure has it by itself. One
+        between other moments, or in seconds, is a number of the row."""
         e = _uncast(e) if isinstance(e, exp.Cast) and _numeric(e.to) else e
+        lasted = self.reader._times.elapsed(e)
+        if lasted is None or lasted.unit == "second":
+            return None
+        start, end = lasted.start.column, lasted.end.column
+        if start is None or end is None or start.table != end.table or start.via or end.via:
+            return None
+        points = [DatePoint(table=c.table, column=c.column) for c in (start, end)]
+        return Between(start=points[0], end=points[1], unit=lasted.unit)
+
+
+# ---- a time of a row -----------------------------------------------------------------
+
+_HOW_LONG = (
+    "how long it is from one time to another is DATE_DIFF('minute', start, end), and a limit on "
+    "it end <= start + INTERVAL '10' MINUTE"
+)
+_DATES_OR_CLOCK = (
+    "days from one time to another are counted by their dates, DATE(start) and DATE(end), or by "
+    "the clock, in hours: write the one the words mean"
+)
+_NOW = (exp.CurrentTimestamp, exp.Localtimestamp)
+# How long a time is: its days by the calendar, its seconds by the clock.
+type _Length = tuple[Decimal, Decimal]
+
+
+@dataclass(frozen=True)
+class _When:
+    """A moment as SQL writes it: which one of the row's, or a day; whether it is told by its
+    day alone; and how long after it (`days`, and `clock` in seconds), below zero before it."""
+
+    moment: Moment
+    by_day: bool
+    days: Decimal = Decimal(0)
+    clock: Decimal = Decimal(0)
+
+    def later(self, by: _Length) -> _When:
+        return replace(self, days=self.days + by[0], clock=self.clock + by[1])
+
+
+@dataclass
+class _Times:
+    """The moments of a row and how long it is from one to another, as SQL writes them: a
+    column's, DATE(x) of one, CURRENT_DATE, a day written out; the first of several that has
+    a value (COALESCE), the latest or the earliest of them (GREATEST, LEAST); each so long
+    after or before (INTERVAL, DATE_ADD). Nothing is taken for what it may not be: a day of
+    two times is by their dates or by the clock as the writer says, and a time is held against
+    a day only where the day's first instant tells them apart as their dates do."""
+
+    reader: Reader
+
+    def when(self, e: exp.Expr) -> _When | None:
+        """The moment `e` is; None where it is none (a number, a text)."""
+        e = _open(e)
+        if (of := _to_day(e)) is not None:
+            return self._day(_open(of), e)
+        if isinstance(e, exp.CurrentDate):
+            return _When(Moment(today=True), by_day=True)
+        if isinstance(e, _NOW):
+            raise NotRead(
+                "the time of day a question is asked at is not known: count by days, with "
+                "CURRENT_DATE and DATE(x)"
+            )
+        if isinstance(e, exp.TimestampTrunc):
+            raise NotComputed(self.reader._written(e))
+        if isinstance(e, exp.Cast):
+            return self.when(e.this) if e.to.this in exp.DataType.TEMPORAL_TYPES else None
+        if isinstance(e, exp.Coalesce | exp.Greatest | exp.Least):
+            return self._chosen(e)
+        if isinstance(e, exp.Case | exp.If):
+            return self._none_by_conditions(e)
+        if isinstance(e, exp.Add | exp.Sub | exp.DateAdd):
+            return self._moved(e)
+        column = self.reader._column(e)
+        told = self._told_as(column) if column is not None else None
+        return _When(Moment(column=column), by_day=told == "day") if told else None
+
+    def cut(self, e: exp.Expr) -> bool:
+        """Whether `e` is a time's column by its days alone."""
+        of = _to_day(_open(e))
+        column = self.reader._column(_uncast(of)) if of is not None else None
+        return column is not None and self._told_as(column) == "time"
+
+    def _told_as(self, column: ColumnRef) -> Literal["day", "time"] | None:
+        """What a column's values tell: a day, or a time of one, as the compiler reads them (a
+        text whose form was not measured is of days); None: neither."""
+        known = self.reader.known(column)
+        kind = value_kind(known.type)
+        form = date_form(next(t for t in self.reader.view.tables if t.id == column.table), known)
+        if kind == "timestamp" or form in ("iso_time", "compact_time"):
+            return "time"
+        return "day" if kind == "date" or form is not None else None
+
+    def _day(self, of: exp.Expr, e: exp.Expr) -> _When:
+        """A moment by its date alone (`e` writes the date of `of`)."""
+        if isinstance(of, _NOW):
+            return _When(Moment(today=True), by_day=True)
+        if isinstance(of, exp.Literal):
+            if (day := day_of(str(of.this))) is None:
+                raise NotRead(f"{self.reader._written(e)} is no day")
+            return _When(Moment(day=day), by_day=True)
+        found = self.when(of)
+        if found is None:
+            column = self.reader._column(_uncast(of))
+            if column is None:
+                raise NotComputed(self.reader._written(e))
+            return _When(Moment(column=column), by_day=True)  # of no date: refused as compiled
+        if found.clock:
+            raise NotComputed(self.reader._written(e))
+        return replace(found, by_day=True)
+
+    def _chosen(self, e: exp.Coalesce | exp.Greatest | exp.Least) -> _When | None:
+        """One of several moments; None where they are numbers or texts."""
+        found = [self.when(x) for x in (e.this, *e.expressions)]
+        of = [w for w in found if w is not None]
+        if not of:
+            return None
+        if len(of) < len(found):
+            raise NotRead(f"{self.reader._written(e)} chooses among times and what is no time")
+        if any(w.days or w.clock for w in of):
+            raise NotComputed(self.reader._written(e))
+        first, latest = isinstance(e, exp.Coalesce), isinstance(e, exp.Greatest)
+        among = "first_of" if first else "latest_of" if latest else "earliest_of"
+        moment = Moment.model_validate({among: [w.moment for w in of]})
+        return _When(moment, by_day=all(w.by_day for w in of))
+
+    def _none_by_conditions(self, e: exp.Case | exp.If) -> None:
+        """A choice by conditions is of numbers or texts, not of times."""
+        branches, last = ([e], "false") if isinstance(e, exp.If) else (e.args["ifs"], "default")
+        given = [*(b.args["true"] for b in branches), e.args.get(last)]
+        if any(self.when(x) is not None for x in given if x is not None and not _nothing(x)):
+            raise NotRead(
+                f"{self.reader._written(e)} chooses a time by conditions: the first of several "
+                "that has a value is COALESCE(a, b), the later of them GREATEST(a, b), the "
+                "earlier LEAST(a, b); chosen by anything else, it goes to `missing`"
+            )
+
+    def _moved(self, e: exp.Add | exp.Sub | exp.DateAdd) -> _When | None:
+        """A moment so long after another, or before it; None: numbers added up."""
+        of, by = e.this, e.expression
+        if isinstance(e, exp.DateAdd):
+            length: _Length | None = self._length(by, e.args.get("unit"), e)
+        else:
+            if isinstance(e, exp.Add) and isinstance(_open(of), exp.Interval):
+                of, by = by, of
+            length = self._interval(by)
+        if length is None:
+            return None
+        found = self.when(of)
+        if found is None:
+            raise NotRead(f"{self.reader._written(of)} is no date or time to put a length on")
+        days, clock = length
+        return found.later((-days, -clock) if isinstance(e, exp.Sub) else (days, clock))
+
+    def _interval(self, e: exp.Expr) -> _Length | None:
+        """The length of time an INTERVAL is; None where `e` is none."""
+        sign, e = 1, _open(e)
+        while isinstance(e, exp.Neg):
+            sign, e = -sign, _open(e.this)
+        if isinstance(e, exp.Mul):
+            if any(isinstance(_open(x), exp.Interval) for x in (e.this, e.expression)):
+                raise self._as_a_column_says(e)
+            return None
+        if not isinstance(e, exp.Interval):
+            return None
+        days, clock = self._length(e.this, e.args.get("unit"), e)
+        return sign * days, sign * clock
+
+    def _length(self, amount: exp.Expr, unit: exp.Expr | None, e: exp.Expr) -> _Length:
+        name, sign, amount = _unit(unit), 1, _open(amount)
+        if name not in _LENGTHS:
+            raise NotComputed(self.reader._written(e))
+        while isinstance(amount, exp.Neg):
+            sign, amount = -sign, _open(amount.this)
+        if not isinstance(amount, exp.Literal):
+            raise self._as_a_column_says(e)
+        try:
+            told = Decimal(str(amount.this).strip())
+        except InvalidOperation:
+            told = Decimal("nan")
+        if not told.is_finite():
+            raise NotRead(f"{self.reader._written(e)} is no length of time in one unit")
+        self.reader.numbers.add(abs(told))
+        if abs(told) != 1:  # one of a unit is said by the unit alone ("an hour")
+            self.reader.lengths.add(abs(told))
+        long = sign * told * _LENGTHS[name]
+        by_day = name in ("DAY", "WEEK")
+        return (long / _LENGTHS["DAY"], Decimal(0)) if by_day else (Decimal(0), long)
+
+    def _as_a_column_says(self, e: exp.Expr) -> NotRead:
+        return NotRead(
+            f"{self.reader._written(e)} is as long as a column says: hold DATE_DIFF(unit, start, "
+            "end) against that column"
+        )
+
+    # ---- how long it is ----------------------------------------------------------------
+
+    def elapsed(self, e: exp.Expr) -> ElapsedTime | None:
+        """How long it is from one moment to another, where `e` writes that."""
+        e = _open(e)
         if isinstance(e, exp.DateDiff):
-            unit = _UNITS.get(str(e.args["unit"].name).upper()) if e.args.get("unit") else "day"
+            unit = _UNITS.get(_unit(e.args.get("unit")))
             if unit is None:
                 raise NotComputed(self.reader._written(e))
-            start, end = e.expression, e.this
+            start, end = self._end(e.expression), self._end(e.this)
         elif isinstance(e, exp.Sub):
-            start, end, unit = e.expression, e.this, "day"
+            ends = [self.when(x) for x in (e.expression, e.this)]
+            if ends[0] is None or ends[1] is None:
+                return None
+            [start, end], unit = ends, "day"
+            if not (start.by_day and end.by_day):
+                raise NotRead(f"{self.reader._written(e)} is not read: {_HOW_LONG}")
         else:
             return None
-        ends = [self.reader._column(_uncast(_open(x))) for x in (start, end)]
-        if any(c is None for c in ends):
-            if isinstance(e, exp.DateDiff):
-                raise NotComputed(self.reader._written(e))
-            return None
-        dates = [c for c in ends if c is not None]
-        timed = [self.reader.known(c).role == "time" or _dated(self.reader.known(c)) for c in dates]
-        if isinstance(e, exp.Sub) and not all(timed):
-            return None
-        if len({c.table for c in dates}) != 1 or any(c.via for c in dates):
+        if any(w.days or w.clock for w in (start, end)):
+            raise NotRead(
+                f"{self.reader._written(e)} counts to a time moved by a length: put the length "
+                "beside what is counted, or hold the two times against each other"
+            )
+        if unit == "day" and not (start.by_day and end.by_day):
+            raise NotRead(f"{self.reader._written(e)}: {_DATES_OR_CLOCK}")
+        if unit != "day":
+            self._by_clock(start, end, e)
+        return ElapsedTime(start=start.moment, end=end.moment, unit=unit)
+
+    def _end(self, e: exp.Expr) -> _When:
+        if (found := self.when(e)) is None:
+            raise NotRead(f"{self.reader._written(e)} is no date or time of a row")
+        return found
+
+    def _by_clock(self, one: _When, other: _When, e: exp.Expr) -> None:
+        """Both have a time of day, stored as one."""
+        columns = [
+            ColumnRef(table=t, column=c) for w in (one, other) for t, c in w.moment.columns()
+        ]
+        if one.by_day or other.by_day or any(self._told_as(c) == "day" for c in columns):
+            raise NotRead(
+                f"{self.reader._written(e)}: one of them is a day, with no time of day. Count the "
+                "days, DATE_DIFF('day', DATE(start), DATE(end))"
+            )
+        if any(value_kind(self.reader.known(c).type) != "timestamp" for c in columns):
             raise NotComputed(self.reader._written(e))
-        points = [DatePoint(table=c.table, column=c.column) for c in dates]
-        return Between(start=points[0], end=points[1], unit=unit)
+
+    def compared(self, left: exp.Expr, op: CompareOp, right: exp.Expr) -> Rows | None:
+        """Two moments held against each other, or the time between two against an INTERVAL,
+        as how long it is from the one to the other. None: neither says more of a time than a
+        column or a value written out, which are compared as any two are."""
+        for a, held, b in ((left, op, right), (right, _FLIPPED[op], left)):
+            if (length := self._interval(b)) is not None:
+                a = _open(a)
+                ends = [self.when(x) for x in (a.this, a.expression)] if type(a) is exp.Sub else []
+                if not ends or ends[0] is None or ends[1] is None:
+                    raise NotRead(
+                        f"{self.reader._written(a)} is held against an INTERVAL: {_HOW_LONG}"
+                    )
+                return self._apart(ends[0], held, ends[1].later(length), a)
+        if self._plain(left) and self._plain(right):
+            return None
+        one, other = self.when(left), self.when(right)
+        if one is None and other is None:
+            return None
+        whole = exp.Tuple(expressions=[left.copy(), right.copy()])
+        return self._apart(
+            one or self._written_day(left), op, other or self._written_day(right), whole
+        )
+
+    def _plain(self, e: exp.Expr) -> bool:
+        """A column by itself, or a value written out."""
+        if _a_value(e):
+            return True
+        e = _open(e)
+        while isinstance(e, exp.Cast) and _to_day(e) is None:
+            e = _open(e.this)
+        return self.reader._path(e) is not None
+
+    def _written_day(self, e: exp.Expr) -> _When:
+        """A day written as a text, where a time is held against it."""
+        of = _uncast(e)
+        if isinstance(of, exp.Literal) and of.is_string:
+            return self._day(of, e)
+        raise NotRead(f"{self.reader._written(e)} is no date or time, and one is held against it")
+
+    def _apart(self, one: _When, op: CompareOp, other: _When, e: exp.Expr) -> Rows:
+        """`one` held against `other` (`e` writes the two)."""
+        days, clock = other.days - one.days, other.clock - one.clock
+        if one.by_day and other.by_day:
+            if clock:
+                raise NotRead(
+                    f"{self.reader._written(e)}: a day has no hours. Put days on it, or hold the "
+                    "times themselves against each other"
+                )
+            if not days and (plain := self._as_columns(one.moment, op, other.moment)):
+                return plain
+            return self._longer(one.moment, op, other.moment, "day", days, e)
+        if one.by_day or other.by_day:
+            # A day is its first instant: a time is at it or after it, or before it, as its own
+            # date is; at it or before it, or after it, is another thing of a time than of a date.
+            if clock:
+                raise NotComputed(self.reader._written(e))
+            if (op if other.by_day else _FLIPPED[op]) not in (">=", "<"):
+                raise NotRead(
+                    f"{self.reader._written(e)}: a time is held against a day. Write DATE(x) of "
+                    "the time, to hold its date against it"
+                )
+            return self._longer(one.moment, op, other.moment, "day", days, e)
+        if days:
+            raise NotRead(f"{self.reader._written(e)}: {_DATES_OR_CLOCK}")
+        self._by_clock(one, other, e)
+        return self._longer(one.moment, op, other.moment, "second", clock, e)
+
+    def _as_columns(self, one: Moment, op: CompareOp, other: Moment) -> Rows | None:
+        """Two days compared as a spec compares them already: a column with a day written out,
+        or with another column, of which one at least holds days."""
+        if one.day is not None:
+            one, op, other = other, _FLIPPED[op], one
+        if one.column is None:
+            return None
+        if other.day is not None:
+            return _condition(one.column, op, other.day.isoformat())
+        if other.column is None or {self._told_as(one.column), self._told_as(other.column)} == {
+            "time"
+        }:
+            return None
+        return ConditionTree(columns=ColumnsCompared(column=one.column, op=op, other=other.column))
+
+    def _longer(
+        self, one: Moment, op: CompareOp, other: Moment, unit: ElapsedUnit, by: Decimal, e: exp.Expr
+    ) -> Rows:
+        """`one` held against the moment `by` units after `other`: how long it is from the one
+        to the other, told the way round that is not below zero."""
+        if by != by.to_integral_value():
+            raise NotComputed(self.reader._written(e))
+        if by < 0 or (by == 0 and op in ("<", "<=")):
+            one, op, other, by = other, _FLIPPED[op], one, abs(by)
+        self.reader.free.add(by)
+        lasted = Expression(elapsed=ElapsedTime(start=other, end=one, unit=unit))
+        return compared(lasted, op, Expression(number=float(by)))
 
 
 # ---- pieces --------------------------------------------------------------------------
@@ -1123,9 +1473,22 @@ def _open(e: exp.Expr) -> exp.Expr:
 def _uncast(e: exp.Expr) -> exp.Expr:
     """What a value is cast from: the compiler reads a column as its kind is compared."""
     e = _open(e)
-    while isinstance(e, exp.Cast):
-        e = _open(e.this)
+    while (of := e.this if isinstance(e, exp.Cast) else _to_day(e)) is not None:
+        e = _open(of)
     return e
+
+
+def _to_day(e: exp.Expr) -> exp.Expr | None:
+    """What `e` writes the date of: DATE(x), CAST(x AS DATE), DATE_TRUNC('day', x)."""
+    by_date = isinstance(e, exp.Date) and not e.expressions and e.args.get("zone") is None
+    by_cast = isinstance(e, exp.Cast) and e.to.this == exp.DataType.Type.DATE
+    by_trunc = isinstance(e, exp.TimestampTrunc) and _unit(e.args.get("unit")) == "DAY"
+    return e.this if by_date or by_cast or by_trunc else None
+
+
+def _unit(e: exp.Expr | None) -> str:
+    """A unit of time as it is named, one of it or several ("MINUTE", "MINUTES")."""
+    return str(e.name).upper().removesuffix("S") if e is not None else ""
 
 
 def _numeric(to: exp.DataType) -> bool:
@@ -1148,8 +1511,21 @@ def _a_value(e: exp.Expr) -> bool:
     return isinstance(e, exp.Literal | exp.Boolean)
 
 
-def _length_of_time(e: exp.Expr) -> bool:
-    return any(isinstance(x, exp.DateDiff | exp.TimestampDiff | exp.Interval) for x in e.walk())
+def _part_of_a_length(e: exp.Expr) -> bool:
+    """EXTRACT(EPOCH FROM b - a): how long a time is, by a part of it."""
+    return isinstance(e, exp.Extract) and isinstance(_open(e.expression), exp.Sub)
+
+
+def _length_of_one(x: Expression) -> int | None:
+    """The seconds one of a number is, where the number is how long a time is in some unit:
+    counted so, or turned from a shorter one (seconds / 60 / 60)."""
+    if x.elapsed is not None:
+        return _LENGTHS[x.elapsed.unit.upper()]
+    if x.op != "/" or x.left is None or x.right is None or x.right.number is None:
+        return None
+    one = _length_of_one(x.left)
+    longer = one * x.right.number if one is not None else None
+    return next((n for n in _LENGTHS.values() if n == longer), None)
 
 
 def _aggregate(e: exp.Expr) -> bool:
