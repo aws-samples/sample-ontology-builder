@@ -1018,6 +1018,10 @@ def test_a_list_or_a_case_that_only_orders_the_rows_is_no_mapping():
         "SELECT grade, CASE grade WHEN 'A' THEN 4 ELSE 3 END AS place FROM t ORDER BY place",
         "SELECT AVG(CASE grade WHEN 'A' THEN 4 ELSE 3 END) FROM t",
         "SELECT v.g FROM (VALUES ('A', 4), ('B', 3)) AS v ORDER BY 1",  # its number unnamed
+        # In a WITH it is not named by the columns of the query around that: shown here as the
+        # first of them, whatever the second is.
+        "SELECT q.mark FROM (WITH v AS (VALUES ('A', 4), ('B', 3)) SELECT v._col1, r.place "
+        "FROM shop.reviews r JOIN v ON r.grade = v._col0) AS q(mark, place) ORDER BY q.place",
     ):
         assert len(sql_mappings(figure)) == 1, figure
 
