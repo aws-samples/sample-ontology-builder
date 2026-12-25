@@ -253,15 +253,17 @@ def test_window_projection_requires_null_axis_in_the_model_gate():
         "answerable": True,
         "sql": "SELECT CAST(load_dt AS DATE) AS day, SUM(amount) AS total, "
         "SUM(SUM(amount)) OVER (ORDER BY CAST(load_dt AS DATE)) AS running "
-        "FROM shop.orders GROUP BY 1 ORDER BY day",
+        "FROM shop.orders GROUP BY 1",
         "time_axis": "day",
     }
     read = prompt_ab.read_answer("direct", inputs.questions[0], _tool(written), inputs, "m")
     assert read["axis_invalid"] == 1 and read["answered"] == 0
-    read = prompt_ab.read_answer(
-        "direct", inputs.questions[0], _tool(written | {"time_axis": None}), inputs, "m"
-    )
-    assert read["axis_invalid"] == 0 and read["answered"] == 1
+    # With no axis, or ordering its rows itself, it asks for no window of the host's.
+    for plain in ({"time_axis": None}, {"sql": written["sql"] + " ORDER BY day"}):
+        read = prompt_ab.read_answer(
+            "direct", inputs.questions[0], _tool(written | plain), inputs, "m"
+        )
+        assert read["axis_invalid"] == 0 and read["answered"] == 1
 
 
 def _native_date_inputs():

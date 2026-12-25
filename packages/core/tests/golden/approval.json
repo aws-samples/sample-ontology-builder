@@ -40001,9 +40001,9 @@
      "code": "period.column_elsewhere",
      "params": {
       "column": "dw.users.signup_on",
-      "column_label": "dw.users.signup_on"
+      "column_label": "signup_on"
      },
-     "text": "기간을 거는 날짜 dw.users.signup_on은(는) 세는 행의 날짜가 아닙니다. 그 날짜로 거르려면 period.column 대신 조건(filters)에, 다른 테이블에 행이 있는지(rows_in)의 날짜면 그 rows_in의 filters에 between으로 적으세요."
+     "text": "기간을 거는 날짜 signup_on은(는) 세는 행의 날짜가 아닙니다. 그 날짜로 거르려면 period.column 대신 조건(filters)에, 다른 테이블에 행이 있는지(rows_in)의 날짜면 그 rows_in의 filters에 between으로 적으세요."
     }
    },
    "features": [
