@@ -26,10 +26,11 @@ _SCALE = {
     "thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12,
     "K": 1e3, "M": 1e6, "B": 1e9,
 }  # fmt: skip
+# A plus sign between a number and its scale says "or more", nothing of either ("100+ million").
 _NUMBER = re.compile(
     r"(?<![A-Za-z0-9_.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?"
-    r"(?:([십十백百천千]?[만万억億조兆]|[백百천千])"
-    r"|\s(thousand|million|billion|trillion)\b|([KMB])(?![A-Za-z0-9]))?"
+    r"(?:\+?(?:([십十백百천千]?[만万억億조兆]|[백百천千])"
+    r"|\s(thousand|million|billion|trillion)\b|([KMB])(?![A-Za-z0-9])))?"
     "(\\s?(?:%|\uff05|퍼센트|パーセント|percent\\b))?"
 )
 # A cell as it is shown: a number, an amount, a share.
