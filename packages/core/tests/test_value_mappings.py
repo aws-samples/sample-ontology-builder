@@ -1054,11 +1054,16 @@ def test_a_star_shows_the_numbers_of_what_it_is_of_alone():
         f"SELECT r.*, v.g {joined} ORDER BY v.place",
         f"WITH w AS ({graded}) SELECT w.* FROM w {ordered}",
         f"SELECT w.* FROM ({graded}) AS w {ordered}",
+        f"WITH w AS ({scored}), x AS (SELECT w.grade FROM w ORDER BY w.place LIMIT 3) "
+        "SELECT x.* FROM x",
         # The table a query is called by the name of, read in that query too.
         f"WITH w AS (SELECT * FROM w) SELECT w.* FROM w {ordered}",
         f"WITH reviews AS ({scored}) SELECT r.* FROM shop.reviews r "
         "JOIN reviews ON r.grade = reviews.grade ORDER BY reviews.place",
         f"SELECT * FROM shop.reviews r ORDER BY (SELECT v.place FROM {listed} WHERE v.g = r.grade)",
+        # Nor what a query within it reads.
+        f"SELECT * FROM shop.reviews r WHERE r.grade IN "
+        f"(SELECT v.g FROM {listed} ORDER BY v.place LIMIT 1)",
     ):
         assert sql_mappings(ordering) == [], ordering
 
