@@ -570,6 +570,18 @@ def test_a_share_of_all_asked_about_is_answered_as_it_was_first_read(question, p
     assert found.rows == [["3", "6", "0.5"]] and len(given) == 1
 
 
+def test_the_days_of_a_share_asked_about_are_said_where_the_next_reading_lists_no_period():
+    """Nothing in it is new, so the one asked about is answered: it lists the period."""
+    question = "전체 회원 중 3월 가입자의 비율은?"
+    first = _spec(["3월"], OF_MARCH, EVERY, RATE)
+    told = _asked(question, first)[0]
+    assert len(_said(told)) == 2
+    for of_march in (OF_MARCH, OF_MARCH | {"table": None}, OF_MARCH | {"label": "가입자"}):
+        found, given = _asked(question, first, _spec([], of_march, EVERY, RATE))
+        assert (found.rows, len(given)) == (told.rows, 2), of_march
+        assert _said(found) == _said(told), of_march
+
+
 def test_a_share_asked_about_with_more_that_it_left_out_is_answered_as_it_is_read_again():
     """Told of a condition it dropped as well, its writer was to write more than the other figure:
     what comes back is its reading, the first no longer."""
@@ -737,7 +749,7 @@ def test_a_reading_is_the_first_again_where_the_one_period_alone_is_said_otherwi
         assert so(_count("3월 가입자", *kept), grade_g, RATE) == "first", kept
     assert so(OF_MARCH | {"label": "가입"}, grade_g, RATE | {"label": "비중"}) == "same"
     for bare in ((OF_MARCH | {"table": None}, grade_g), (OF_MARCH, grade_g | {"table": None})):
-        assert so(*bare, RATE | {"label": "비중"}) == "first", bare
+        assert so(*bare, RATE | {"label": "비중"}) == "same", bare
     told = {
         "reason": "3월로 읽었습니다.",
         "said": [{"kind": "not_filtered", "value": "S", "quote": "3월로 읽었습니다."}],

@@ -1351,15 +1351,15 @@ def _spec_path(
         moved: tuple[str, ...] = ()
         if sides_asked is not None:
             # Asked about those figures alone, its writer was to leave the one of the period
-            # be: held against the reading asked about (read_again). With nothing else new, it
-            # is no reading that left a part of the question out.
+            # be: held against the reading asked about (read_again). With nothing else new,
+            # that one is answered, which lists the period its days are said by; and this is
+            # no reading that left a part of the question out.
             again_read = period_coverage.read_again(
                 state.snapshot, question, sides_asked.spec, authored.spec
             )
-            if again_read.first:
+            if again_read.first or again_read.same:
                 log.info("spec.first_reading_kept figures=%d", len(sides_told))
                 authored = sides_asked
-            if again_read.first or again_read.same:
                 state = replace(state, failed=None, why="", sent="")
             sides_asked, moved = None, again_read.moved
         if state.kept is not None:
