@@ -2099,13 +2099,17 @@ def test_rows_asked_after_are_of_the_question_s_period_where_the_next_reading_li
         assert (found.rows, made) == ([["5.333333", "32.0", "6"]], readings)
     found, made = answered(view, question, first, dropped, data=data)
     assert (found.status, found.rows, made) == ("not_answerable", [], 3)
-    # Told beside it that no date holds the month, the writer lists it no more: it was none.
+    # No date of the first holds the month, and it is told of the rows alone: of the month then,
+    # once. The writer that lists it no more after that says it was none.
+    undated = spec(ref(PER_DONE, "시간", filters=[DONE]), **OF_JULY)
+    found, made = answered(view, question, undated, dropped, of_july, data=data)
+    assert (found.rows, made) == ([["5.333333", "32.0", "6"]], 3)
     issue = {"stated": [{"kind": "period", "quote": "7월"}]}
     named = spec(ref(PER_DONE, "시간", filters=[DONE]), **issue)
     found, made = answered(
         view, "7월호에 실린 완료 수리의 완료 건당 시간은?", named, dropped, data=data
     )
-    assert (found.rows, made) == ([["18.857143", "132.0", "7"]], 2)
+    assert (found.rows, made) == ([["18.857143", "132.0", "7"]], 3)
 
 
 def test_told_of_its_rows_a_reading_is_still_sent_back_for_a_mistake():

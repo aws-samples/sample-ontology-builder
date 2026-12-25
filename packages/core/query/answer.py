@@ -1713,7 +1713,10 @@ def _spec_path(
                 sides_told += rates
                 sides_asked = authored if rates and len(repairs) == 1 else None
                 if rates or held.rows_told is not None:
-                    dated_by = period_coverage.with_periods_held(state.snapshot, question, spec)
+                    dated_by = spec
+                if undated and dated_by is not None:
+                    # Told that no date holds it, a writer that lists it no more says it was none.
+                    dated_by = period_coverage.with_periods_held(state.snapshot, question, dated_by)
                 if len(repairs) == 1 and (rates or held.rows_told is not None):
                     which_spent += 1
                     state = replace(state, readings=state.readings + 1)
