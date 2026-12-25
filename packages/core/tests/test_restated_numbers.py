@@ -458,6 +458,18 @@ def test_a_condition_on_a_column_no_value_is_known_of_is_of_the_rows_said():
     assert figure(world(long), of_two, "그 값은?") == 4.0
 
 
+@pytest.mark.parametrize(
+    ("name", "value", "answer"), [("kind", "tyre", "tyre"), ("late", "true", True)]
+)
+def test_a_column_of_texts_or_of_yes_and_no_is_no_flag(name, value, answer):
+    """The greatest of one, of the rows a condition holds to one value of it: what the data hold
+    there, no number the condition makes one."""
+    held = single({"aggregation": "max", "table": T, "column": name}, "그 값")
+    view = with_late(held, column("late", "boolean", "code"), None)
+    asked = spec(ref(held, filters=[cond(name, "=", value)]))
+    assert told(view, asked, "그 값은?", LATES) == [(answer,)]
+
+
 def test_a_number_not_known_to_be_one_whatever_the_data_hold_is_as_it_is_written():
     """Of 2 hours, and not said whether of a rework: r8 alone, where the knowledge does not say
     that there may be such. Of a term the question does not say, it is asked first; of the same
