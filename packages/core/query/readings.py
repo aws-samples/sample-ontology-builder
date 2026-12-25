@@ -10,8 +10,10 @@ the screen reads a spec's
 measures (web lib/answer-values.measureReadings, now told by this), or of one column added
 up twice so (the amount of one kind of order over every order's); for an answer whose
 SQL another path wrote, a division of two counts of one column, the numerator's rows some
-of the denominator's (ratios.shares). Any other ratio (events per subject, an amount per
-subject) is a number: 3 devices per upload is never 300%.
+of the denominator's (ratios.shares). The average of 1 on some rows and 0 on the others is
+such a part too, written as one number of each row (named_percentages.share_of_rows). Any
+other ratio (events per subject, an amount per subject) is a number: 3 devices per upload is
+never 300%.
 
 But one its writer names as a percentage, as the question or a document gives it
 ("Occupancy (%)": the nights sold over the nights a room could be), is shown as its name
@@ -33,7 +35,7 @@ from collections.abc import Sequence
 from typing import Literal
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-from core.query.named_percentages import fraction, named_percent
+from core.query.named_percentages import fraction, named_percent, share_of_rows
 from core.query.spec import FRACTION_PLACES, Condition, InnerQuery, Measure, QuerySpec
 
 Reading = Literal["percent", "number", ""]
@@ -220,6 +222,8 @@ def _reading(
             return "percent"
         return _reading(snapshot, inner.measures[at], inner, None)
     if named_percent(measure.label) and fraction(snapshot, measure, asked.measures, inner):
+        return "percent"
+    if share_of_rows(measure):
         return "percent"
     parts = _parts(snapshot, measure, asked.measures)
     numerator, denominator = parts if parts is not None else (None, None)

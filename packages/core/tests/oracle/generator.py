@@ -2060,10 +2060,13 @@ def list_example(c: Chooser, kind: str, w: World | None = None) -> Example:
 
 # A figure shown in so many decimal places (definition table measure.decimals): the main
 # grammar's figures each rounded or not; a top n and an order by a figure rounded (ranked by
-# its value before); shares and places read as percentages, two places more; a series cut
-# to its newest buckets; an outer figure over an inner query; and those both refuse: an
-# inner figure's places, a text's, a day's or a time's, a label's.
-DECIMALS_KINDS = ("drawn", "ranked", "share", "series", "over", "inner", "text", "labels")
+# its value before); shares and places read as percentages, two places more, and so the
+# average of ones and zeros; a series cut to its newest buckets; an outer figure over an
+# inner query; and those both refuse: an inner figure's places, a text's, a day's or a
+# time's, a label's.
+DECIMALS_KINDS = (
+    *("drawn", "ranked", "share", "flags", "series", "over", "inner", "text", "labels"),
+)
 
 
 def decimals_example(c: Chooser, kind: str, w: World | None = None) -> Example:
@@ -2077,7 +2080,8 @@ def decimals_example(c: Chooser, kind: str, w: World | None = None) -> Example:
         ]
         spec = ex.spec.model_copy(update={"measures": measures})
         return Example(ex.world, spec, ex.features | {"measure.decimals.drawn"})
-    w = w or world(c)
+    # The platform's values are measured where they are read as numbers.
+    w = w or (expression_world(c) if kind == "flags" else world(c))
     feats = set(w.features) | {f"measure.decimals.{kind}"}
     places = c.pick([0, 1, 2, 3])
     average = Measure(table=PAY, aggregation="avg", column="amt", label="평균", decimals=places)
@@ -2129,6 +2133,42 @@ def decimals_example(c: Chooser, kind: str, w: World | None = None) -> Example:
                 figure,
             ],
             dimensions=[who],
+            period=period,
+        )
+        return Example(w, spec, feats)
+    if kind == "flags":
+        # A row's 1 or 0, by a condition or by its value: their average is a share. Others
+        # of each (a half, a 2, no number, a hundredfold) are averages like any other.
+        most = Expression(number=c.pick([1, 1, 1, 1, 2, 0.5]))
+        rest = c.pick([Expression(number=0), Expression(number=0), Expression(number=1), None])
+        if c.chance(0.6):
+            on = Condition(table=PAY, column="platform", op="=", value=c.pick(["aos", "ios"]))
+            branches = [CaseBranch(when=on, then=most)]
+            if c.chance(0.3):
+                paid = Condition(table=PAY, column="amt", op=">", value=c.pick(["1", "5"]))
+                branches.append(CaseBranch(when=paid, then=Expression(number=c.pick([0, 1]))))
+            number = Expression(case=Case(branches=branches, otherwise=rest))
+        else:
+            values = [MappedNumber(value="aos", number=most.number)]
+            if c.chance(0.5):
+                values.append(MappedNumber(value="ios", number=0))
+            otherwise = None if rest is None else rest.number
+            number = Expression(
+                mapped=Mapped(table=PAY, column="platform", numbers=values, otherwise=otherwise)
+            )
+        if c.chance(0.2):
+            number = Expression(op="*", left=number, right=Expression(number=100))
+        flagged = Measure(
+            table=PAY,
+            aggregation=c.pick(["avg", "avg", "avg", "sum", "max"]),
+            expression=number,
+            label="몫",
+            decimals=places,
+        )
+        spec = QuerySpec(
+            answerable=True,
+            measures=[count, flagged],
+            dimensions=[who] if c.chance(0.8) else [],
             period=period,
         )
         return Example(w, spec, feats)

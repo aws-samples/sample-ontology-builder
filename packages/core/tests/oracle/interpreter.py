@@ -3998,9 +3998,10 @@ def shown_as_percent(
     definition, read here again): a share of a whole, shown as a percentage, is a figure
     deriving one (a share, a rate of change), a place read as a fraction of the rows (a
     percent rank, a cumulative share), a ratio of two counts of one subject whose
-    numerator's rows are some of the denominator's, or, over an inner query, a figure that
-    is one of an inner share's values or lies among them (their average, least, most,
-    median, a percentile, a subject's first or last)."""
+    numerator's rows are some of the denominator's, the average of a number written 1 for
+    some rows and 0 for the others (the ones counted over them all), or, over an inner
+    query, a figure that is one of an inner share's values or lies among them (their
+    average, least, most, median, a percentile, a subject's first or last)."""
     op = m.derive.op if m.derive is not None else None
     if op in ("share", "change_rate", "percent_rank", "cume_dist"):
         return True
@@ -4013,6 +4014,8 @@ def shown_as_percent(
             and at < len(inner.measures)
             and shown_as_percent(snapshot, inner.measures[at], inner)
         )
+    if m.derive is None and m.aggregation == "avg" and _numbers_told(m.expression) == {0, 1}:
+        return True
     measures = spec.measures
     if m.derive is not None:
         if m.derive.op != "ratio" or m.derive.other is None:
@@ -4037,6 +4040,18 @@ def shown_as_percent(
         _metric_subjects(snapshot, below),
         _held_to(spec),
     )
+
+
+def _numbers_told(e: Any) -> set[float | None]:
+    """The numbers a row's is chosen among by a condition or a value, as written (None: one
+    computed). A row of none of them has no number, and an average leaves it out."""
+    if e is not None and e.case is not None:
+        chosen = [*(b.then for b in e.case.branches), e.case.otherwise]
+        return {x.number for x in chosen if x is not None}
+    if e is not None and e.mapped is not None:
+        rest = e.mapped.otherwise
+        return {*(n.number for n in e.mapped.numbers), *([] if rest is None else [rest])}
+    return set()
 
 
 def _subject_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:

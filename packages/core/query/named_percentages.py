@@ -12,9 +12,10 @@ which:
   or one made of more numbers than the amount it is over (a rate weighted by a table's sales,
   over the sales another table adds up): a fraction where the amount's unit is known, and is no
   percentage;
-- a mean of numbers its rows hold (their sum over the count of those rows, or weighted by what
-  is added up below): in the unit of those numbers, a fraction only where each row's is one by
-  itself (1 where a condition holds, else 0; one column over another);
+- a mean of numbers its rows hold (their average, their sum over the count of those rows, or
+  weighted by what is added up below): in the unit of those numbers, a fraction only where each
+  row's is one by itself (1 where a condition holds, else 0; a flag kept as 1 and 0; one column
+  over another);
 - an amount kept in percent over one that is not: the percentage already;
 - anything the spec does not say as one of these: not known, and left as it stands.
 """
@@ -75,12 +76,28 @@ def fraction(
     else:
         metric = _metric(snapshot, measure.metric)
         divided = measure.divide_by or (metric.divide_by if metric is not None else None)
+        if divided is None and measure.aggregation == "avg":
+            mean = _side(snapshot, measure, measures, inner)
+            return mean is not None and all(_alone(snapshot, f) for f in mean.factors)
         over = _metric(snapshot, divided)
         if over is None or over.divide_by:
             return False
         above = _side(snapshot, measure, measures, inner, divided=True)
         below = _of_metric(snapshot, over)
     return above is not None and below is not None and _parts_of_one(snapshot, above, below)
+
+
+def share_of_rows(measure: Measure) -> bool:
+    """Whether a figure is the average of 1 on some rows and 0 on the others: the count of the
+    ones over the count of all, whatever it is named."""
+    number = measure.expression if measure.aggregation == "avg" else None
+    if number is None or (number.case is None and number.mapped is None):
+        return False
+    told = [n.number for n in number.mapped.numbers] if number.mapped is not None else []
+    if number.mapped is not None and number.mapped.otherwise is not None:
+        told.append(number.mapped.otherwise)
+    told += [x.number for x in _under(number)]
+    return {*told} == {0, 1}
 
 
 def _parts_of_one(snapshot: KnowledgeSnapshot, above: _Side, below: _Side) -> bool:
@@ -262,9 +279,12 @@ def _under(e: Expression) -> list[Expression]:
 
 def _alone(snapshot: KnowledgeSnapshot, e: Expression) -> bool:
     """Whether a row's number is a fraction of one by itself: 0 to 1 as written, by a
-    condition or by a value's reading, or one column's number over another's."""
+    condition or by a value's reading, a column of no other value than 1 and 0, or one
+    column's number over another's."""
     if e.number is not None:
         return 0 <= e.number <= 1
+    if e.column is not None:
+        return _flag(snapshot, e.column)
     if e.mapped is not None:
         told = [n.number for n in e.mapped.numbers]
         told += [] if e.mapped.otherwise is None else [e.mapped.otherwise]
@@ -276,3 +296,11 @@ def _alone(snapshot: KnowledgeSnapshot, e: Expression) -> bool:
         above, below = _in_percent(snapshot, e.left), _in_percent(snapshot, e.right)
         return read and bool(above) == bool(below)
     return False
+
+
+def _flag(snapshot: KnowledgeSnapshot, column: ColumnRef) -> bool:
+    """Whether every value the column holds, as listed, is 1 or 0."""
+    table = next((t for t in snapshot.tables if t.id == column.table), None)
+    columns = table.columns if table is not None else []
+    held = next((c.values for c in columns if c.name == column.column), [])
+    return bool(held) and {*held} <= {"0", "1"}

@@ -39,6 +39,8 @@ SHIFT = table(
         column("crates", "double", "measure"),  # nor is its
         column("hours", "double", "measure", unit="hours"),
         column("open_hours", "double", "measure", unit="hours"),
+        column("on_time", "int", "measure", values=["1", "0"]),
+        column("tries", "int", "measure", values=["1", "2", "0"]),
     ],
     key_columns=["shift_id"],
     key_verified=True,
@@ -219,6 +221,73 @@ def test_a_metric_named_so_reads_by_what_it_divides_too(metric, reading):
     )
     mean = Measure(table="over", column="m0", aggregation="avg", label="Mean")
     assert read("Mean", inner, mean) == reading
+
+
+def averaged(number: Expression | str, label: str = "Named (%)", **asked) -> Measure:
+    return total(number, aggregation="avg").model_copy(update={"label": label, **asked})
+
+
+def read(measure: Measure) -> str:
+    spec = QuerySpec(answerable=True, measures=[measure])
+    return spec_readings(KNOWN, spec, [measure.label])[0]
+
+
+FLAGGED = Expression(
+    mapped=Mapped(
+        table="yard.shift",
+        column="state",
+        numbers=[MappedNumber(value="done", number=1), MappedNumber(value="late", number=0)],
+        otherwise=0,
+    )
+)
+
+
+@pytest.mark.parametrize("number", [one_when("done"), FLAGGED], ids=["case", "mapped"])
+def test_the_average_of_ones_and_zeros_is_a_share_whatever_it_is_named(number):
+    """The rate of what was done on time written as each row's 1 or 0 (2026-12-25: 0.93 shown
+    in one place as 0.9 under "(%)", where 93.3 was asked)."""
+    assert read(averaged(number)) == "percent"
+    assert read(averaged(number, "Done on time")) == "percent"
+    # Added up, they are how many: no share, named a percentage or not.
+    assert read(total(number).model_copy(update={"label": "Done (%)"})) == "number"
+
+
+@pytest.mark.parametrize(
+    ("number", "reading"),
+    [
+        ("on_time", "percent"),  # a flag kept as 1 and 0
+        (op("*", one_when("done"), one_when("late")), "percent"),
+        (one_when("done", otherwise=0.5), "percent"),  # half of one, where it is not
+        (op("/", of("hours"), of("open_hours")), "percent"),
+        ("tries", "number"),
+        ("uptime_pct", "number"),
+        ("score", "number"),
+        (one_when("done", otherwise=3), "number"),
+        (op("*", one_when("done"), num(100)), "number"),  # made a hundredfold already
+        (op("*", one_when("done"), of("hours")), "number"),
+    ],
+    ids=str,
+)
+def test_an_average_named_a_percentage_reads_by_what_each_row_holds(number, reading):
+    assert read(averaged(number)) == reading
+    assert read(averaged(number, "Named")) == "number"  # of no ones and zeros by itself
+
+
+def test_the_places_of_a_share_written_as_ones_and_zeros_are_its_percentage_s():
+    from datetime import date
+
+    from test_query_semantics import _plain, _ran, loaded
+
+    from core.query.plan import compile_plan
+
+    shifts = [("s1", "done"), ("s2", "done"), ("s3", "late")]
+    row = [(s, "d1", state, 1.0, 1.0, 1.0, 1.0, 1.0, 1, 1) for s, state in shifts]
+    for number, label in ((one_when("done"), "Done on time"), ("on_time", "On time (%)")):
+        measure = averaged(number, label, decimals=1)
+        spec = QuerySpec(answerable=True, measures=[measure])
+        compiled = compile_plan(KNOWN, spec, today_is=date(2026, 9, 27), question="done")
+        [(value,)] = _ran(loaded(KNOWN, {"yard.shift": row}), compiled.sql)
+        assert _plain(value) == (0.667 if number != "on_time" else 1.0)
 
 
 def test_figures_of_an_inner_query_and_figures_put_together_read_as_what_they_add_up():
