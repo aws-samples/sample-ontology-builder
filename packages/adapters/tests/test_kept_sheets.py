@@ -66,8 +66,9 @@ def from_graph(_function, _event, **_kwargs):
     return {"bindings": [{k: {"value": v} for k, v in row.items()}]}
 
 
-def published(files: InMemoryDocumentFiles, number: int, *said: tuple[str, str, str]) -> Document:
-    """A document stating rules, each of an entity linked to a table: (table, name, rule)."""
+def published(files: InMemoryDocumentFiles, number: int, *said: tuple[str, ...]) -> Document:
+    """A document stating rules, each of an entity linked to a table: (table, name, rule), or
+    of another kind: (table, name, what it says, kind)."""
     document = Document(
         id=f"d{number}",
         project_id="p",
@@ -77,7 +78,7 @@ def published(files: InMemoryDocumentFiles, number: int, *said: tuple[str, str, 
         uploaded_at=NOW,
         analysis_version=1,
     )
-    at = [Evidence(segment=i, start=0, end=len(t), quote=t) for i, (_, _, t) in enumerate(said)]
+    at = [Evidence(segment=i, start=0, end=len(t), quote=t) for i, (_, _, t, *_) in enumerate(said)]
     analysis = DocumentAnalysis(
         project_id="p",
         document_id=document.id,
@@ -87,13 +88,18 @@ def published(files: InMemoryDocumentFiles, number: int, *said: tuple[str, str, 
         prompt_version="test",
         entities=[
             DocumentEntity(id=f"e{i}", name=name, concept="thing", mentions=[at[i]])
-            for i, (_, name, _) in enumerate(said)
+            for i, (_, name, *_) in enumerate(said)
         ],
         statements=[
             DocumentStatement(
-                id=f"s{i}", kind="rule", term=name, text=text, entities=[f"e{i}"], evidence=at[i]
+                id=f"s{i}",
+                kind=(kind or ["rule"])[0],
+                term=name,
+                text=text,
+                entities=[f"e{i}"],
+                evidence=at[i],
             )
-            for i, (_, name, text) in enumerate(said)
+            for i, (_, name, text, *kind) in enumerate(said)
         ],
     )
     links = DocumentLinks(
@@ -112,7 +118,7 @@ def published(files: InMemoryDocumentFiles, number: int, *said: tuple[str, str, 
                 confidence=0.9,
                 status="accepted",
             )
-            for i, (table, _, _) in enumerate(said)
+            for i, (table, *_) in enumerate(said)
         ],
     )
     save_analysis(files, analysis)
@@ -125,6 +131,8 @@ def published(files: InMemoryDocumentFiles, number: int, *said: tuple[str, str, 
 
 VENDOR = ("dw.vendor", "신용등급", "4등급은 재무 검토")
 ORDER = ("dw.orders", "주문", "취소한 주문은 뺀다")
+# Linked to a table the knowledge no longer has: to none a question reads.
+NOTHING = ("dw.gone", "세차", "월요일에 세차한다")
 
 
 def listing(*documents: Document):
@@ -162,6 +170,60 @@ def test_the_documents_of_the_first_statement_found_come_first():
     for tables in (["dw.vendor", "dw.orders"], ["dw.orders", "dw.vendor"]):
         said = [r["says"] for r in rules("p", SNAPSHOT, tables)]
         assert said == [{"dw.vendor": VENDOR, "dw.orders": ORDER}[t][2] for t in tables]
+
+
+def first_and_note(files: InMemoryDocumentFiles) -> list[Document]:
+    """A handbook with more to say of a table than a glance finds, then a note of the same table
+    that says of a word of the handbook's another thing."""
+    handbook = [("dw.vendor", f"항목 {i}", f"{i}번 서식의 칸", "definition") for i in range(10)]
+    counted = ("dw.vendor", "우수 협력사", "1등급과 2등급 협력사", "definition")
+    note = ("dw.vendor", "우수 협력사", "거래가 이어지는 1등급 협력사", "definition")
+    return [published(files, 0, *handbook, counted), published(files, 1, note)]
+
+
+@pytest.mark.parametrize("each_opened", [16, 1])
+def test_every_document_tied_to_the_tables_is_read_not_the_first_one_listed_alone(
+    monkeypatch, each_opened
+):
+    """The first statements found were all the handbook's, and the note, tied to the same table,
+    was read as one of other tables: the question was answered by one definition of two
+    (2026-12-26). In a project of many documents too, each opened for its receipt."""
+    monkeypatch.setattr(evidence, "EVERY_DOCUMENT", each_opened)
+    files = InMemoryDocumentFiles()
+    documents = [*first_and_note(files), published(files, 2, ORDER, NOTHING)]
+    rules = graph_rules("reader", listing(*documents), sheets=KeptSheets(files), call=refused)
+    given = rules("p", SNAPSHOT, ["dw.vendor"], ["우수 협력사는 몇 곳인가요?"])
+    assert len(given) == 12 and {r["document"] for r in given} == {"규정 0.pdf", "규정 1.pdf"}
+    both = {r["says"]: r["also_defined_in"] for r in given if r["about"] == "우수 협력사"}
+    assert both == {
+        "1등급과 2등급 협력사": "규정 1.pdf",
+        "거래가 이어지는 1등급 협력사": "규정 0.pdf",
+    }
+    # Asked in other words, its document is about the question's table all the same; one of
+    # other tables is not, what it says of none among it.
+    said = [r["says"] for r in rules("p", SNAPSHOT, ["dw.vendor"], ["협력사 목록"])]
+    assert "거래가 이어지는 1등급 협력사" in said and not {ORDER[2], NOTHING[2]} & set(said)
+
+
+def test_of_many_documents_one_opened_for_its_receipt_and_tied_to_no_table_asked_is_not_given(
+    monkeypatch,
+):
+    """A document analysed before receipts were kept may be linked to anything: read, it is
+    linked to other tables, or to none."""
+    monkeypatch.setattr(evidence, "EVERY_DOCUMENT", 1)
+    files = InMemoryDocumentFiles()
+    documents = [
+        published(files, 0, VENDOR),
+        published(files, 1, ORDER, NOTHING),
+        published(files, 2, NOTHING),
+    ]
+    before = [d.model_copy(update={"evidence_index": None}) for d in documents]
+    rules = graph_rules("reader", listing(*before), sheets=KeptSheets(files), call=refused)
+    assert [r["says"] for r in rules("p", SNAPSHOT, ["dw.vendor"], ["협력사"])] == [VENDOR[2]]
+    # Of few documents, one nothing ties to any table is given where there is room.
+    monkeypatch.setattr(evidence, "EVERY_DOCUMENT", 3)
+    said = [r["says"] for r in rules("p", SNAPSHOT, ["dw.vendor"], ["협력사"])]
+    assert said == [VENDOR[2], NOTHING[2]]
 
 
 def test_of_many_documents_only_those_that_may_say_something_are_opened(monkeypatch):

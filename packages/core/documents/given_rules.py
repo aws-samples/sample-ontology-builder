@@ -139,6 +139,13 @@ def documents_defining(snapshot: KnowledgeSnapshot, tables: Iterable[str]) -> li
     return list(dict.fromkeys([*said, *(d.document_id for d in held if tables_read(d) & asked)]))
 
 
+def tied_to(snapshot: KnowledgeSnapshot, sheet: Sheet, tables: Iterable[str]) -> bool:
+    """Whether a document names something linked to one of `tables`: it is about them, whatever
+    else it is about."""
+    asked = set(tables)
+    return any(of & asked for of in _places(snapshot, sheet).values())
+
+
 def placed_elsewhere(snapshot: KnowledgeSnapshot, sheet: Sheet) -> bool:
     """Whether what a document says is known to be of some table: of a document that is not
     about the question's, of others."""

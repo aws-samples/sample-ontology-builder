@@ -42,6 +42,7 @@ from core.documents.given_rules import (
     found_sheets,
     given_rules,
     placed_elsewhere,
+    tied_to,
 )
 from core.documents.kept_evidence import Sheet, Wanted, kept_rows, sheet_of
 from core.documents.model import Document
@@ -373,7 +374,7 @@ def graph_rules(
                 read = []
             found = [e for e in read if e.kind in RULE_KINDS][:RULES]
             try:
-                said = around(project_id, snapshot, tables, asked, found, until, out)
+                said = around(project_id, snapshot, tables, items, asked, found, until, out)
             except Exception as error:
                 log.warning("documents of %s unread: %s", project_id, type(error).__name__)
                 about = [About(s) for s in found_sheets(found)]
@@ -387,6 +388,7 @@ def graph_rules(
         project_id: str,
         snapshot: KnowledgeSnapshot,
         tables: list[str],
+        items: tuple[str, ...],
         asked: Sequence[str],
         found: list[DocumentEvidence],
         until: float,
@@ -403,9 +405,20 @@ def graph_rules(
         by_id = {d.id: d for d in available}
         apart = {s.document_id: s for s in found_sheets(found) if s.document_id not in named}
         order = list(dict.fromkeys([*apart, *documents_defining(snapshot, tables)]))
-        about = [by_id[i] for i in order if i in by_id][:KEPT_DOCUMENTS]
-        every = available if len(available) <= EVERY_DOCUMENT else about
-        opened = open_sheets(every, until)
+        many = len(available) > EVERY_DOCUMENT
+        if many:  # those that may be linked to the tables, by their receipts, opened to see
+            linked = [
+                p.document.id for p in parts_of(project_id, available, Asked([], [], [], items))
+            ]
+            ids = dict.fromkeys(i for i in [*order, *linked] if i in by_id)
+            available = [by_id[i] for i in ids][:KEPT_DOCUMENTS]
+        opened = open_sheets(available, until)
+        # The few statements found are of a document or two: each that is tied to the tables is
+        # about them, not the first of the listing alone (2026-12-26: a note of 47 statements
+        # defining what twelve questions named was read as another matter's, and given to none).
+        order += [i for i, s in opened.items() if i not in order and tied_to(snapshot, s, tables)]
+        if many:
+            opened = {i: s for i, s in opened.items() if i in order}
         starts = come_to(snapshot, asked, opened, apart)
         # One nothing ties to these tables, or to any, that says what the question's words
         # come near to is about it too: after those that are tied to them.
@@ -416,7 +429,7 @@ def graph_rules(
                 placed.append(About(opened[i], tuple(starts.get(i, {}).items())))
             elif i in apart:
                 placed.append(About(apart[i]))
-        others = [opened[d.id] for d in every if d.id in opened and d.id not in order]
+        others = [opened[d.id] for d in available if d.id in opened and d.id not in order]
         unplaced = [s for s in others if not placed_elsewhere(snapshot, s)]
         return given_rules(snapshot, tables, placed, unplaced, out)
 
