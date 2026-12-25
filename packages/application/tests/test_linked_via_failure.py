@@ -1,6 +1,8 @@
-"""A linked catalog retry cannot discard a relationship already written in the spec. A
+"""A linked catalog retry cannot discard a relationship already chosen in the spec. A
 relationship still unwritten, with no route to ask, goes on to the later paths once
-(2026-12-05 ruling); none answering, the QuerySpec's refusal is the answer."""
+(2026-12-05 ruling); none answering, the QuerySpec's refusal is the answer. The one way
+there is between two tables is no choice (2026-12-26): a query over it that fails to run
+goes on as any does."""
 
 from datetime import UTC, date, datetime
 
@@ -113,6 +115,13 @@ def unique():
     return known, invalid, fixed
 
 
+def two_ways(known):
+    """The same knowledge with the flight's destination an airport too: a relationship chosen."""
+    [origin] = known.joins
+    other = origin.model_copy(update={"id": "destination", "pairs": [("destination", "id")]})
+    return known.model_copy(update={"joins": [origin, other]})
+
+
 @pytest.fixture
 def large_world():
     known, invalid, fixed = unique()
@@ -167,28 +176,24 @@ def prepared(monkeypatch, model, execute):
     return runner, searches
 
 
-@pytest.mark.parametrize("failure", ["empty_via", "changed_measure", "query_error"])
+@pytest.mark.parametrize("failure", ["empty_via", "changed_measure"])
 def test_failed_selected_via_cannot_start_another_linked_authoring_episode(
     monkeypatch, large_world, failure
 ):
     known, invalid, fixed = large_world
-    candidate = fixed
     if failure == "empty_via":
         candidate = fixed.model_copy(
             update={"dimensions": [fixed.dimensions[0].model_copy(update={"via": []})]}
         )
-    elif failure == "changed_measure":
+    else:
         candidate = fixed.model_copy(
             update={"measures": [fixed.measures[0].model_copy(update={"table": "d.airports"})]}
         )
     model = Model(invalid, candidate)
-    executed, later = [], []
+    later = []
 
     def execute(*_args):
-        executed.append(True)
-        if failure != "query_error":
-            pytest.fail("a rejected repair must execute no SQL")
-        raise QueryFailed("synthetic execution failure")
+        pytest.fail("a rejected repair must execute no SQL")
 
     def alternate(*_args, **_kwargs):
         later.append(True)
@@ -204,20 +209,72 @@ def test_failed_selected_via_cannot_start_another_linked_authoring_episode(
     )
     assert len(searches) == 1
     assert len(model.calls) == 2
-    # A query that failed to run is the plan's; a route it could not write goes on.
-    assert later == ([] if failure == "query_error" else [True, True])
+    assert later == [True, True]  # a route it could not write goes on
     assert found.status == "not_answerable"
-    assert not found.rows
-    if failure == "query_error":
-        assert executed == [True]
-        assert found.spec == fixed
-    else:
-        assert executed == []
-        assert not found.sql
-        assert found.spec == invalid
-        assert found.refusal.code == "path.invalid"
-        assert found.refusal.params["field"] == "dimensions.0"
+    assert not found.rows and not found.sql
+    assert found.spec == invalid
+    assert found.refusal.code == "path.invalid"
+    assert found.refusal.params["field"] == "dimensions.0"
     assert found.tokens["input"] == 27  # one linker call and two authoring calls
+
+
+def test_a_query_over_a_chosen_relationship_that_fails_to_run_is_the_plans(
+    monkeypatch, large_world
+):
+    """One of two ways written: neither a later path nor a wider catalog is asked, as neither
+    would know which was chosen."""
+    known, _invalid, fixed = large_world
+    model, executed, later = Model(fixed), [], []
+
+    def execute(*_args):
+        executed.append(True)
+        raise QueryFailed("synthetic execution failure")
+
+    def alternate(*_args, **_kwargs):
+        later.append(True)
+        return PathAnswer(status="not_answerable", notes=["no answer"])
+
+    runner, searches = prepared(monkeypatch, model, execute)
+    found = runner.ask(
+        "p",
+        "출발 주별 항공편 수",
+        two_ways(known),
+        today=TODAY,
+        later=[AnswerPath("ontop", alternate), AnswerPath("direct", alternate)],
+    )
+    assert executed == [True] and later == []
+    assert len(searches) == len(model.calls) == 1
+    assert found.status == "not_answerable" and not found.rows
+    assert found.spec == fixed
+    assert [f.held_by for f in found.fallthrough] == ["join.via"]
+
+
+def test_a_query_over_the_only_relationship_that_fails_to_run_goes_on_as_any_does(
+    monkeypatch, large_world
+):
+    """The way written is the one there is: nothing was chosen for a later path to lose."""
+    known, _invalid, fixed = large_world
+    model, executed, later = Model(fixed, fixed), [], []
+
+    def execute(*_args):
+        executed.append(True)
+        raise QueryFailed("synthetic execution failure")
+
+    def direct(*_args, **_kwargs):
+        later.append(True)
+        return PathAnswer(
+            status="answered", sql="SELECT 1", columns=["주", "수"], rows=[["CA", "3"]]
+        )
+
+    runner, searches = prepared(monkeypatch, model, execute)
+    found = runner.ask(
+        "p", "출발 주별 항공편 수", known, today=TODAY, later=[AnswerPath("direct", direct)]
+    )
+    assert later == [True]
+    assert found.status == "answered" and found.engine == "direct"
+    assert found.rows == [["CA", "3"]]
+    assert [f.kind for f in found.fallthrough] == ["run"]
+    assert executed and len(searches) == 1
 
 
 def test_role_free_scope_failure_keeps_its_existing_linked_retry(monkeypatch, large_world):

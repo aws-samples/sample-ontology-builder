@@ -65,7 +65,7 @@
       "core.query.context:converse_within": [
         "bedrock-runtime Converse"
       ],
-      "core.query.review:review": [
+      "core.query.review:_asked": [
         "bedrock-runtime Converse"
       ],
       "adapters.persistence.project_graph:DynamoGraphRepository": [
@@ -339,7 +339,7 @@
       "core.query.context:converse_within": [
         "bedrock-runtime Converse"
       ],
-      "core.query.review:review": [
+      "core.query.review:_asked": [
         "bedrock-runtime Converse"
       ],
       "adapters.persistence.change_store:DynamoChangeRepository": [
