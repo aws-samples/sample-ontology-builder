@@ -36,6 +36,7 @@ from oracle.generator import (
     HELD_KINDS,
     NAMED,
     PAY,
+    THINGS,
     RandomChooser,
     calculation_example,
     expression_world,
@@ -43,6 +44,7 @@ from oracle.generator import (
     held_example,
     in_its_numbers,
     named_example,
+    things_example,
 )
 from oracle.interpreter import Answer, Undefined, interpret
 from oracle.said_rows import asks_all
@@ -205,6 +207,99 @@ def test_a_flipped_comparison_keeps_other_rows(one, flipped):
         other = _both(w, spec, _held_on_amount(flipped, value))
         assert told[0] != other[0] and told[1] != other[1], i
     assert ran >= max(30, N // 30) // 2
+
+
+# A document's definition of the many rows of each thing (definition table held.things).
+
+# What the interpreter does not answer, whatever a definition says: rows elsewhere of a row
+# that names no player of its own or no date, one figure asked twice, days before the data.
+APART = {"rows_in.subject", "rows_in.time", "measures.twice", "over.uncovered_period"}
+# Sent back to the writer: a condition beside a calculation that leaves its figure one value,
+# or that may be one its own rows already have (query/restated_rows.py).
+SENT_BACK = {"held.rows_constant", "held.rows_unsettled"}
+
+
+def _in_any_order(spec: QuerySpec) -> QuerySpec:
+    """`spec` with the conditions that all have to hold listed in one order, none in a group of
+    its own: a reference taken out again stands after the others, and asks the same."""
+
+    def apart(items: list) -> list:
+        return [
+            y
+            for x in items
+            for y in (apart(x.all_of) if isinstance(x, ConditionTree) and x.all_of else [x])
+        ]
+
+    def ordered(holder):
+        return holder.model_copy(update={"filters": sorted(apart(holder.filters), key=repr)})
+
+    return ordered(spec.model_copy(update={"measures": [ordered(m) for m in spec.measures]}))
+
+
+@pytest.mark.parametrize("kind", THINGS)
+def test_a_definition_of_each_things_rows_answers_as_the_interpreter_reads_it(kind):
+    """The players a document calls by a word, and a number made of each one's own, as the
+    interpreter writes them in their place by itself (interpreter D51), whatever is asked
+    beside them; and a spec placed is the one written, placed again the same."""
+    kinds: Counter = Counter()
+    codes: Counter = Counter()
+    wrong = []
+    n = max(100, N // 5)
+    calculated = kind == "beside" or kind.startswith("each")
+    for i in range(n):
+        ex, held = things_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        snapshot = ex.world.snapshot
+        out = differ(snapshot, ex.spec, ex.world.rows, held)
+        kinds[out.kind] += 1
+        code = out.undefined or out.refusal.split(":")[0]
+        codes[code] += 1
+        if (
+            out.kind in ("mismatch", "compiled_undefined", "crash")
+            or (out.kind == "uncovered" and code not in APART)
+            or (out.kind == "unsupported" and not (calculated and code in SENT_BACK))
+        ):
+            wrong.append((i, out.kind, code, out.detail[:200]))
+        found = placed(ex.spec, held)
+        if found.undated:
+            assert found.spec == ex.spec and out.undefined == "held.rows_undated", i
+            continue
+        put = found.spec
+        assert referenced(put) == referenced(collapsed(put)), i
+        assert _in_any_order(collapsed(put)) == _in_any_order(ex.spec), i
+        assert placed(put, held).spec == put, i
+    print(kind, dict(kinds), dict(codes))
+    assert not wrong, wrong[:5]
+    assert kinds["match"] >= n // 2, dict(kinds)
+    # A figure of conditions of its own beside its players' rows, by the days of a calendar or
+    # counted again, is a later path's (definition table over.inner_cut).
+    assert kinds["unplanned"] <= n // 10, dict(kinds)
+    if kind == "days":
+        assert codes["held.rows_undated"] >= n // 50, dict(codes)
+
+
+def test_the_things_a_definition_keeps_and_those_it_leaves_out_are_all_of_them():
+    """Of the players, those with the rows a document says and those without: each player is one
+    of the two, whatever the data hold. No interpreter: the count of all is the sum."""
+    ran = 0
+    n = max(100, N // 10)
+    for i in range(n):
+        ex, held = things_example(RandomChooser(SEED * 1_000_003 + i), "others")
+        [d] = held.values()
+        by = ConditionTree(definition=d.id)
+        count = Measure(table=d.table, aggregation="count", label="n")
+        counts = []
+        for conditions in ([], [by], [ConditionTree(none_of=[by])]):
+            spec = QuerySpec(answerable=True, measures=[count], filters=conditions)
+            try:
+                [[found]], *_ = execute(ex.world.snapshot, placed(spec, held).spec, ex.world.rows)
+            except Refused:
+                break  # what a snapshot's days repeat, added up (rows_in.having_days)
+            counts.append(found)
+        else:
+            every, kept, others = counts
+            assert every == kept + others, (i, counts)
+            ran += 1
+    assert ran >= n // 2, ran
 
 
 # A document's calculation over many rows, on the rows its reference says.

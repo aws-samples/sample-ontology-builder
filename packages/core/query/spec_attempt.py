@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from core.analysis.athena import QueryResult
 from core.knowledge.identifiers import canonical_tables
+from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot
 from core.query import period_coverage
 from core.query.age_reference import age_reference
@@ -24,7 +25,7 @@ from core.query.default_filter import (
 )
 from core.query.engines import Authored, SpecEngine, SpecRequest
 from core.query.execution_trace import span
-from core.query.held import held_in
+from core.query.held import HeldDefinition, held_in
 from core.query.intent import SpecFailure
 from core.query.matched_values import (
     RunSpec,
@@ -306,12 +307,14 @@ def read_held(
     except Unsupported as error:
         return HeldReading(spec, unplanned=error)
     not_placed = found.sent_back()
-    if not_placed or found.altered or beside.unsettled:
+    if not_placed or found.altered or found.undated or beside.unsettled:
         if not may_send_back:
             if not_placed:
                 return HeldReading(spec, refused=("held.unknown", {"definition": not_placed[0]}))
             if beside.unsettled and not may_tell_rows:
                 return HeldReading(spec, refused=beside.refused())
+            if found.undated:
+                return HeldReading(spec, refused=_undated(snapshot, held[found.undated[0]]))
             if found.altered:
                 # A document's number computed another way than it says: no figure of a spec,
                 # which refers to it or does not. A later path writes its own query, told its
@@ -331,6 +334,13 @@ def read_held(
         conditions=beside.conditions,
         rows_told=beside.told,
     )
+
+
+def _undated(snapshot: KnowledgeSnapshot, d: HeldDefinition) -> tuple[str, dict[str, Any]]:
+    """Why a question of a period is not counted by a definition decided by the rows of each
+    thing (HeldDefinition.undated): neither says of which days those rows are."""
+    rows = dict.fromkeys(table_label(snapshot, r.table) for r in d.rows_in)
+    return "held.rows_undated", {"term": d.term, "rows": ", ".join(rows)}
 
 
 @dataclass(frozen=True)

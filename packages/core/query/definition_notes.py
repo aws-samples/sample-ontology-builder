@@ -34,7 +34,7 @@ from core.query.notes import Note, note
 from core.query.plan.held import _walk, case_mapping, decimal_of, referenced
 from core.query.ratios import outputs
 from core.query.read import Read
-from core.query.spec import Case, Condition, ConditionTree, QuerySpec
+from core.query.spec import Case, Condition, ConditionTree, QuerySpec, RowsIn
 
 
 def _apart(snapshot: KnowledgeSnapshot) -> list[DefinitionPair]:
@@ -130,8 +130,8 @@ def unseen_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec | None) -> list[No
     said: list[Note] = []
     for d in (held[i] for i in named if i in held):
         unseen: dict[tuple[str, str], dict[str, None]] = {}
-        for part in (d.figure, d.condition, d.labels, *d.measures):
-            for table, column, op, values in _asked_for(part) if part is not None else ():
+        for part in d.each_part():
+            for table, column, op, values in _asked_for(part):
                 known = columns.get((table, column))
                 if known is not None and known.values and not _any_held(known, op, values):
                     unseen.setdefault((table, column), {}).update(dict.fromkeys(values))
@@ -150,13 +150,15 @@ def unseen_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec | None) -> list[No
 def _asked_for(part: BaseModel) -> Iterator[tuple[str, str, str, list[str]]]:
     """The values a part of a definition keeps rows by, each condition's with its column and
     how they are compared: those of a CASE that reads one column's values as numbers together,
-    and none of what it leaves rows out by."""
+    and none of what it leaves rows, or the things with such a row, out by."""
     aside: set[int] = set()
     for _, m in _walk(part):
         if id(m) in aside:
             continue
         if isinstance(m, ConditionTree) and m.none_of:
             aside |= {id(x) for c in m.none_of for _, x in _walk(c)}
+        elif isinstance(m, RowsIn) and not m.present:
+            aside |= {id(x) for c in m.filters for _, x in _walk(c)}
         elif isinstance(m, Case) and (one := case_mapping(m)) is not None:
             aside |= {id(x) for b in m.branches for _, x in _walk(b.when)}
             yield one.table, one.column, "=", [n.value for n in one.numbers]

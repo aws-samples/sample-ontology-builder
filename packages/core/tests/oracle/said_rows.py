@@ -630,7 +630,10 @@ def said_read[Q: (QuerySpec, InnerQuery)](
     asked = {
         i: held[m.definition]
         for i, m in enumerate(query.measures)
-        if m.definition in held and held[m.definition].kind == "measures"
+        # One made of each thing's own number counts what is said for each, as it is written.
+        if m.definition in held
+        and held[m.definition].kind == "measures"
+        and held[m.definition].over is None
     }
     wide = list(asks_all([*query.filters, *getattr(query, "rows_in", [])]))
     beside = {i: list(asks_all([*m.filters, *m.rows_in])) for i, m in enumerate(query.measures)}

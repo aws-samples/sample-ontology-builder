@@ -15,7 +15,12 @@ wrote by hand in their place.
   own left out before: query/restated_rows.py); a field beside it that computes
   another number than the definition's is sent back (`altered`), never left out; the classes
   a definition names (kind classes) written where a breakdown stands, as its labels
-  (`_with_classes`); then each `{"definition": id}` expanded into the definition as it is
+  (`_with_classes`); a condition decided by the many rows of each thing written as rows
+  elsewhere beside the conditions it stands among (`_with_rows`), and a number made of each
+  thing's own as the question over a query of each (`_of_each_thing`): each as a question
+  writes the same by hand, and where a spec has no place for it so (one of several
+  conditions that is enough, another figure beside it) not planned, never counted another
+  way; then each `{"definition": id}` expanded into the definition as it is
   now, tagged `id@digest`; a node tagged before taken out and placed again first
   (`collapsed`), so a kept spec is held to the definition as it is now (a corrected one:
   `held.changed`). An id no definition holds is sent back; a tag whose definition is gone is
@@ -58,6 +63,7 @@ from typing import Any, Literal, cast, get_args
 
 from pydantic import BaseModel, ValidationError
 
+from core.knowledge.days import day_of
 from core.knowledge.identifiers import canonical_tables
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.held import (
@@ -82,6 +88,7 @@ from core.query.spec import (
     Condition,
     ConditionTree,
     Dimension,
+    During,
     Expression,
     InnerQuery,
     LabelBranch,
@@ -91,8 +98,12 @@ from core.query.spec import (
     Moment,
     Narrowed,
     NumbersCompared,
+    Period,
     PlanSpec,
     QuerySpec,
+    RelativePeriod,
+    RowsIn,
+    Window,
     column_leaves,
     condition_columns,
     on_day,
@@ -147,7 +158,8 @@ class Placed:
     """A spec with its held definitions placed, the notes saying each, and what is sent
     back: ids no definition holds, ids written where the other kind stands (a figure's as a
     condition), those of classes written in one breakdown with another (`shared`, a month's),
-    and references written with another number's fields."""
+    references written with another number's fields, and ids of those decided by the rows of
+    each thing with nothing said of which days, where the question has a period (`undated`)."""
 
     spec: QuerySpec
     notes: tuple[Note, ...] = ()
@@ -155,6 +167,7 @@ class Placed:
     misplaced: tuple[str, ...] = ()
     shared: tuple[str, ...] = ()
     altered: tuple[Altered, ...] = ()
+    undated: tuple[str, ...] = ()
 
     def sent_back(self) -> tuple[str, ...]:
         """The ids it was not placed for where they stand, each told by `repair`."""
@@ -166,6 +179,7 @@ class Placed:
             [
                 *([self._unheld(held)] if self.sent_back() else []),
                 *([_altered_said(self.altered)] if self.altered else []),
+                *([_undated_said([held[i] for i in self.undated])] if self.undated else []),
             ]
         )
 
@@ -226,6 +240,18 @@ def _altered_said(altered: Sequence[Altered]) -> str:
         + "\n".join(said)
         + "\n그 정의의 수를 묻는 질문이면 그 필드를 빼세요. 다른 수를 묻는 질문이면 id로 가리키지 "
         f"말고 그 계산을 쓰세요. 셀 행을 좁히는 {'·'.join(_ROWS)}는 id와 함께 써도 됩니다."
+    )
+
+
+def _undated_said(definitions: Sequence[HeldDefinition]) -> str:
+    said = [f'- {{"definition": "{d.id}"}} (\'{d.term}\'): {d.words}' for d in definitions]
+    return (
+        "[held.rows_undated] 대상마다 여러 행을 모아 정하는 조건입니다. 질문이 기간이나 날짜를 "
+        "말하고 있어, 그 행이 어느 날의 것인지에 따라 대상이 달라집니다:\n"
+        + "\n".join(said)
+        + '\n질문이나 위의 말이 정하면 그 id 옆에 "within"을 쓰세요: 질문 기간 안의 행으로 정하면 '
+        '"question", 기간과 상관없이 모든 행으로 정하면 "ever". 어느 쪽인지 말하지 않으면 고르지 '
+        "말고 clarify로 물으세요."
     )
 
 
@@ -291,13 +317,16 @@ _Placed = Expression | ConditionTree | Measure | Dimension
 
 def tagged(spec: BaseModel) -> list[str]:
     """The tags of the nodes the code expanded from held definitions, in order."""
-    return [
-        tag
-        for _, m in _walk(spec)
-        if isinstance(m, _Placed)
-        and (tag := tag_of(m) if isinstance(m, Measure) else m.held) is not None
-        and _FIGURE_OF not in tag
-    ]
+
+    def tag_on(m: BaseModel) -> str | None:
+        if isinstance(m, RowsIn):
+            return m.narrowed.tag if m.narrowed is not None else None
+        if isinstance(m, Measure):
+            return tag_of(m)
+        return m.held if isinstance(m, _Placed) else None
+
+    found = (tag_on(m) for _, m in _walk(spec))
+    return [tag for tag in found if tag is not None and _FIGURE_OF not in tag]
 
 
 def referenced(spec: BaseModel) -> list[str]:
@@ -325,8 +354,18 @@ def collapsed[T: BaseModel](spec: T) -> T:
             return None
         return _reference(node, split_tag(node.held)[0])
 
-    spec = _parts_rewritten(spec, "measures", _without_calculations)
+    spec = _without_figures(spec)
     return cast(T, _rewritten(_parts_rewritten(spec, "dimensions", _without_classes), f))
+
+
+def _without_figures[T: BaseModel](spec: T) -> T:
+    """`spec` with what the code wrote of many rows its references again: a calculation's
+    figures, the query of each thing they are of, then the rows elsewhere that decide of one,
+    those said beside a calculation among them."""
+    spec = _parts_rewritten(spec, "measures", _without_calculations)
+    return (
+        cast(T, _without_rows(_without_each_thing(spec))) if isinstance(spec, QuerySpec) else spec
+    )
 
 
 def unplaced(spec: BaseModel) -> list[str]:
@@ -466,7 +505,7 @@ def _with_calculations(
             if figure.derive is not None:
                 derive = figure.derive.moved(places.__getitem__)
                 figure = figure.model_copy(update={"derive": derive})
-            else:
+            elif d.over is None:  # else they are said of the rows it is made of (_of_each_thing)
                 figure = _counted_on(figure, said, f"{at}[{i}]")
             if k == len(d.measures) - 1:
                 shown = {"label": m.label, "decimals": m.decimals}
@@ -497,6 +536,273 @@ def _with_calculations(
                 )
             places.append(same)
     return out
+
+
+# A condition decided by the many rows of each thing: its reference, and the rows elsewhere it
+# stands for.
+
+
+def _holders_rewritten(
+    spec: QuerySpec, f: Callable[[QuerySpec | Measure, str], QuerySpec | Measure]
+) -> QuerySpec:
+    """`spec` with `f` of each part a reference to a condition may stand in the `filters` of:
+    itself, its measures and its inner query's."""
+
+    def each(measures: list[Measure], at: str) -> list[Measure]:
+        found = [cast(Measure, f(m, f"{at}[{i}].")) for i, m in enumerate(measures)]
+        same = all(a is b for a, b in zip(found, measures, strict=True))
+        return measures if same else found
+
+    spec = cast(QuerySpec, f(spec, ""))
+    if (measures := each(spec.measures, "measures")) is not spec.measures:
+        spec = spec.model_copy(update={"measures": measures})
+    if spec.over is not None:
+        inside = each(spec.over.measures, "over.measures")
+        if inside is not spec.over.measures:
+            spec = spec.model_copy(
+                update={"over": spec.over.model_copy(update={"measures": inside})}
+            )
+    return spec
+
+
+def _says_days(spec: QuerySpec) -> bool:
+    """Whether the question is of some days, or of each: a period, a date a condition names, a
+    window of days, a later period's rows, a breakdown by time."""
+
+    def named(c: Condition) -> bool:
+        values = c.value if isinstance(c.value, list) else [c.value or ""]
+        return any(day_of(v) is not None for v in values)
+
+    return any(
+        isinstance(m, Period | RelativePeriod | Window | During)
+        or (isinstance(m, Dimension) and m.time_grain is not None)
+        or (isinstance(m, Measure) and m.period_shift is not None)
+        or (isinstance(m, RowsIn) and m.date is not None)
+        or (isinstance(m, Condition) and named(m))
+        for _, m in _walk(spec)
+    )
+
+
+def _with_rows(spec: QuerySpec, held: Mapping[str, HeldDefinition], found: _Expanding) -> QuerySpec:
+    """`spec` with each condition decided by the rows of each thing (HeldDefinition.rows_in)
+    written as those rows elsewhere, beside the conditions its reference stood among, and its
+    own condition where it has one in the reference's place. Every condition of a list holds,
+    as those of an `all_of` do, and what is left out by it alone (`none_of`) are the things
+    whose rows do not come to it, those of no row among them. A reference anywhere else is
+    left, and not planned (_expanded). Where the definition does not say of which days the
+    rows are, they are all of them for a question that names none; one that does says which
+    beside the id, else it is sent back (`found.undated`)."""
+    dated = _says_days(spec)
+
+    def by_rows(c: Condition | ConditionTree) -> HeldDefinition | None:
+        d = held.get(c.definition or "") if isinstance(c, ConditionTree) else None
+        return d if d is not None and d.rows_in else None
+
+    def required(d: HeldDefinition, c: ConditionTree, at: str, none: bool) -> list[RowsIn]:
+        found.used.append(d.id)
+        if c.within is not None and not d.undated:
+            found.altered.append(Altered(d.id, at, ("within",)))
+        elif c.within is None and d.undated and dated:
+            found.undated.append(d.id)
+        said = ({"within": c.within} if c.within else {}) | ({"none_of": True} if none else {})
+        mark = Narrowed(tag=d.tag(), said=said)
+        days = c.within or ("question" if dated else "ever")
+        return [
+            r.model_copy(
+                update={
+                    "narrowed": mark,
+                    "present": r.present is not none,
+                    "within": days if r.within == "question" and r.period is None else r.within,
+                }
+            )
+            for r in d.rows_in
+        ]
+
+    def left(
+        c: Condition | ConditionTree, at: str, rows: list[RowsIn]
+    ) -> Condition | ConditionTree | None:
+        """`c` without what of it is rows elsewhere (put in `rows`); None: nothing is left."""
+        if isinstance(c, Condition):
+            return c
+        if (d := by_rows(c)) is not None:
+            rows += required(d, c, at, none=False)
+            own = None if d.condition is None else _expanded(d.condition, held, (d.id,))
+            return None if own is None else _tagged_tree(own, d.tag())
+        if c.all_of:
+            kept = [left(x, f"{at}.all_of[{i}]", rows) for i, x in enumerate(c.all_of)]
+            if all(a is b for a, b in zip(kept, c.all_of, strict=True)):
+                return c
+            some = [x for x in kept if x is not None]
+            return ConditionTree(all_of=some) if some else None
+        inside = c.none_of[0] if len(c.none_of) == 1 else None
+        d = by_rows(inside) if inside is not None else None
+        if d is not None and d.condition is None and len(d.rows_in) == 1:
+            rows += required(d, cast(ConditionTree, inside), f"{at}.none_of[0]", none=True)
+            return None
+        return c
+
+    def f(holder: QuerySpec | Measure, at: str) -> QuerySpec | Measure:
+        rows: list[RowsIn] = []
+        kept = [left(c, f"{at}filters[{i}]", rows) for i, c in enumerate(holder.filters)]
+        if not rows:
+            return holder
+        return holder.model_copy(
+            update={
+                "filters": [c for c in kept if c is not None],
+                "rows_in": [*holder.rows_in, *rows],
+            }
+        )
+
+    return _holders_rewritten(spec, f)
+
+
+def _rows_tags(spec: BaseModel) -> list[str]:
+    """The tags of the rows elsewhere the code required for references."""
+    rows = (m for _, m in _walk(spec) if isinstance(m, RowsIn))
+    return [r.narrowed.tag for r in rows if r.narrowed is not None]
+
+
+def _without_rows(spec: QuerySpec) -> QuerySpec:
+    """`spec` with the rows elsewhere the code required for references their references
+    again: where the definition's own condition was left, else after the other conditions."""
+
+    def f(holder: QuerySpec | Measure, at: str) -> QuerySpec | Measure:
+        marks = [r.narrowed for r in holder.rows_in if r.narrowed is not None]
+        if not marks:
+            return holder
+        filters = holder.filters
+        for i, mark in enumerate(marks):
+            if mark in marks[:i]:
+                continue  # the rows of another table by the same reference
+            said = dict(mark.said)
+            none = said.pop("none_of", False)
+            one = ConditionTree(definition=split_tag(mark.tag)[0], **said)
+            again = ConditionTree(none_of=[one]) if none else one
+            filters = _referred(filters, mark.tag, again)
+        rows = [r for r in holder.rows_in if r.narrowed is None]
+        return holder.model_copy(update={"filters": filters, "rows_in": rows})
+
+    return _holders_rewritten(spec, f)
+
+
+def _referred(
+    items: list[Condition | ConditionTree], tag: str, reference: ConditionTree
+) -> list[Condition | ConditionTree]:
+    """`items` with `reference` in the place of what of its definition is a condition of the
+    thing's own row (tagged `tag`), beside them where it has none."""
+    put = False
+
+    def f(c: Condition | ConditionTree) -> Condition | ConditionTree:
+        nonlocal put
+        if put or isinstance(c, Condition) or (c.held is not None and c.held != tag):
+            return c
+        if c.held == tag:
+            put = True
+            return reference
+        inside = [f(x) for x in c.all_of]
+        return ConditionTree(all_of=inside) if put and inside else c
+
+    found = [f(c) for c in items]
+    return found if put else [*found, reference]
+
+
+# A number made of each thing's own: its reference, and the question over a query of each.
+
+# What a question says of the rows it counts and the groups it counts them in: of a number
+# made of each thing's own, said of the query of each.
+_OF_EACH = ("dimensions", "filters", "windows", "rows_in")
+
+
+def _of_each_thing(spec: QuerySpec, held: Mapping[str, HeldDefinition]) -> QuerySpec:
+    """`spec` asking a number made of each thing's own (HeldDefinition.over) as the question
+    over the query of each: the rows and the groups it asks of are that query's (the average
+    of the machines' totals by site: each machine's total at each site), its order, its first
+    n and its comparisons its own, each naming a figure or a breakdown by the place it had.
+    Not planned beside a figure of the rows themselves, over a query already, or with what
+    such a query does not say."""
+    layer = spec.over
+    for i, m in enumerate(layer.measures if layer is not None else ()):
+        if (d := held.get(m.definition or "")) is not None and d.over is not None:
+            raise Unsupported("plan.unplanned", field=f"over.measures[{i}]")
+    asked = [
+        (i, d)
+        for i, m in enumerate(spec.measures)
+        if (d := held.get(m.definition or "")) is not None and d.over is not None
+    ]
+    if not asked:
+        return spec
+    at, d = asked[0]
+    m, of = spec.measures[at], d.over
+    assert of is not None
+    if other_number(m, d):
+        return spec  # sent back as any other calculation's (_with_calculations)
+    own = ("when_missing", "period_shift")
+    unsaid = [
+        *(["over"] if spec.over is not None else []),
+        *(f"measures[{i}]" for i, x in enumerate(spec.measures) if i != at and x.derive is None),
+        *(f"measures[{at}].{name}" for name in own if getattr(m, name)),
+        *(f"filters[{i}]" for i, c in enumerate(spec.filters) if not _alone_each(c)),
+        *(f"dimensions[{i}]" for i, x in enumerate(spec.dimensions) if x.fill or x.definition),
+    ]
+    if unsaid:
+        raise Unsupported("plan.unplanned", field=unsaid[0])
+    # What is said beside the reference is of the rows it is made of, as what the question asks
+    # of all is: the query's own, a thing of no such row no thing of it. But a tree, which such
+    # a query has none of, is each figure's.
+    said = _rows_said(m)
+    beside = [(c, _alone_each(c)) for c in said.pop("filters", ())]
+    rows_in = [*spec.rows_in, *(r for r in said.pop("rows_in", ()) if r not in spec.rows_in)]
+    windows = [*spec.windows, *([w] if (w := said.pop("window", None)) is not None else [])]
+    said["filters"] = [c for c, each in beside if each is None]
+    filters = list(of.filters)
+    for each in (*(_alone_each(c) for c in spec.filters), *(each for _, each in beside)):
+        filters += [x for x in each or () if x not in filters]
+    inside = list(of.dimensions)
+    groups: list[Dimension] = []
+    for x in spec.dimensions:
+        same = [y.model_copy(update={"label": x.label}) == x for y in inside]
+        place = same.index(True) if True in same else len(inside)
+        if place == len(inside):
+            inside.append(x)
+        groups.append(
+            Dimension(table="over", column=f"d{place}", label=x.label, time_grain=x.time_grain)
+        )
+    written = spec.model_dump(mode="json", exclude_defaults=True, include=set(_OF_EACH))
+    query = of.model_copy(
+        update={
+            "measures": [
+                x if x.derive is not None else _counted_on(x, said, f"measures[{at}]")
+                for x in of.measures
+            ],
+            "dimensions": inside,
+            "filters": filters,
+            "windows": windows,
+            "rows_in": rows_in,
+            "narrowed": Narrowed(tag=d.tag(), said=written),
+        }
+    )
+    return spec.model_copy(
+        update={"over": query, "dimensions": groups, "filters": [], "windows": [], "rows_in": []}
+    )
+
+
+def _alone_each(c: Condition | ConditionTree) -> list[Condition] | None:
+    """The conditions of a column alone that `c` is all of; None where it is anything else."""
+    if isinstance(c, Condition):
+        return [c]
+    each = [_alone_each(x) for x in c.all_of]
+    if not each or None in each:
+        return None
+    return [x for one in each for x in one or ()]
+
+
+def _without_each_thing(spec: QuerySpec) -> QuerySpec:
+    """`spec` with the query of each thing the code wrote for a reference taken out, its rows
+    and its groups the question's again (its number the reference: _without_calculations)."""
+    if spec.over is None or spec.over.narrowed is None:
+        return spec
+    said = QuerySpec.model_validate({"answerable": True} | spec.over.narrowed.said)
+    return spec.model_copy(update={"over": None} | {name: getattr(said, name) for name in _OF_EACH})
 
 
 # The classes a definition names: a breakdown's reference and the labels it stands for.
@@ -555,12 +861,14 @@ def _expansion(
     if d.id in seen:
         raise HeldRefused("held.cycle", term=d.term)
     inside = _expanded(d.figure if d.figure is not None else d.condition, held, (*seen, d.id))
-    tag = d.tag()
     if isinstance(inside, Expression):
-        return Expression.model_validate(inside.model_dump(mode="json") | {"held": tag})
+        return Expression.model_validate(inside.model_dump(mode="json") | {"held": d.tag()})
+    return _tagged_tree(inside, d.tag())
+
+
+def _tagged_tree(inside: Condition | ConditionTree, tag: str) -> ConditionTree:
     if isinstance(inside, Condition):
         return ConditionTree(all_of=[inside], held=tag)
-    assert isinstance(inside, ConditionTree)
     return ConditionTree.model_validate(inside.model_dump(mode="json") | {"held": tag})
 
 
@@ -570,6 +878,7 @@ class _Expanding:
     misplaced: list[str] = field(default_factory=list)
     shared: list[str] = field(default_factory=list)
     altered: list[Altered] = field(default_factory=list)
+    undated: list[str] = field(default_factory=list)
     used: list[str] = field(default_factory=list)
 
 
@@ -593,7 +902,13 @@ def _expanded(
                 raise HeldRefused("held.unknown", definition=node.definition)
             found.misplaced.append(node.definition)
             return node
+        if d.rows_in:
+            # Decided by many rows, it is no condition of one: of several one of which is
+            # enough, or of a branch, a spec has no rows elsewhere (_with_rows).
+            raise Unsupported("plan.unplanned", field=at)
         if found is not None:
+            if isinstance(node, ConditionTree) and node.within is not None:
+                found.altered.append(Altered(d.id, at, ("within",)))
             found.used.append(d.id)
         return _expansion(d, held, seen)
 
@@ -637,10 +952,15 @@ def placed(
     changed: list[str] = []
     gone: list[str] = []
     found = _Expanding()
+    # The tags of the rows elsewhere left as they were placed, and with them the definition's own
+    # condition of the thing's row.
+    by_rows: set[str] = set()
 
     def taken_out(at: str, node: Node, tree: bool) -> Node | None:
         if isinstance(node, Condition) or node.held is None:
             return None
+        if node.held in by_rows:
+            return node
         found, digest = split_tag(node.held)
         d = held.get(found)
         if d is None:
@@ -674,6 +994,20 @@ def placed(
         told(d.held for d in dimensions)
         return _without_classes(dimensions) if held else dimensions
 
+    # By the definitions as they were placed, the rows of each thing and the query of each stay:
+    # what the person picked for them since is their own (as calculations_out). By another
+    # since, they are their references again.
+    of_each = spec.over.narrowed if spec.over is not None else None
+    tags = _rows_tags(spec)
+    named, since = told([*([of_each.tag] if of_each is not None else []), *tags])
+    if held and (since or gone):
+        told(tag_of(m) for _, m in _walk(spec) if isinstance(m, Measure))
+        spec = _without_figures(spec)
+    elif of_each is not None:
+        return Placed(spec)
+    else:
+        found.used.extend(named)
+        by_rows.update(tags)
     spec = _parts_rewritten(spec, "measures", calculations_out)
     spec = _parts_rewritten(spec, "dimensions", classes_out)
     spec = cast(QuerySpec, _rewritten(spec, taken_out))
@@ -681,11 +1015,12 @@ def placed(
         raise HeldRefused("held.gone", definition=gone[0])
     if beside is not None:
         spec = beside(spec)
+    out = _of_each_thing(_with_rows(spec, held, found), held)
     # An outer aggregation can only read the inner result, never a source table.
-    rows = spec.over or spec
+    rows = out.over or out
 
     def bind(measures: list[Measure]) -> list[Measure]:
-        at = "over.measures" if spec.over and measures is spec.over.measures else "measures"
+        at = "over.measures" if out.over and measures is out.over.measures else "measures"
         if measures is rows.measures:
             anchored = [_row_source(m, held) for m in measures]
             if anchored != measures:
@@ -695,15 +1030,16 @@ def placed(
     def divided(dimensions: list[Dimension]) -> list[Dimension]:
         return _with_classes(dimensions, held, found)
 
-    out = _parts_rewritten(_parts_rewritten(spec, "measures", bind), "dimensions", divided)
+    out = _parts_rewritten(_parts_rewritten(out, "measures", bind), "dimensions", divided)
     out = cast(QuerySpec, _expanded(out, held, (), found))
-    if found.unknown or found.misplaced or found.shared or found.altered:
+    if found.unknown or found.misplaced or found.shared or found.altered or found.undated:
         return Placed(
             spec,
             unknown=tuple(dict.fromkeys(found.unknown)),
             misplaced=tuple(dict.fromkeys(found.misplaced)),
             shared=tuple(dict.fromkeys(found.shared)),
             altered=tuple(found.altered),
+            undated=tuple(dict.fromkeys(found.undated)),
         )
     if out is spec and not found.used:
         return Placed(spec)
@@ -769,7 +1105,7 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
         return ("condition", x.table, x.column, tuple(x.via), x.op, value, x.code_set, x.reading)
     if isinstance(x, ConditionTree):
         if x.definition is not None:
-            return ("definition", x.definition)
+            return ("definition", x.definition, *([x.within] if x.within else []))
         if x.compared is not None:
             c = x.compared
             other = canonical(compared_with(c))
@@ -1208,9 +1544,11 @@ class _Held:
 def _held_shapes(held: Mapping[str, HeldDefinition]) -> list[_Held]:
     found = []
     for d in held.values():
-        # A calculation over many rows, and classes with the rows of each, are no figure or
-        # condition a question writes for them: it may well divide its own way.
-        if not d.whole or d.kind in ("measures", "classes") or d.id != definition_of(d.id):
+        # A calculation over many rows, a condition decided by them, and classes with the rows
+        # of each, are no figure or condition of a row a question writes for them: it may well
+        # divide its own way.
+        many = d.kind in ("measures", "classes") or d.rows_in
+        if not d.whole or many or d.id != definition_of(d.id):
             continue
         try:
             whole = expanded(d, held)

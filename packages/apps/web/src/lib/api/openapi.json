@@ -31194,7 +31194,7 @@
      "tag"
     ],
     "title": "Narrowed",
-    "description": "What a measure the code expanded from a reference carries where the reference says which\nof the definition's rows it is counted on (plan/held.py), in place of Measure.held: a\nrelease that knows no such reference reads the measures as they are, the same numbers,\nnever the definition without what was said beside it."
+    "description": "What a part of a spec the code expanded from a reference to a held definition carries\nwhere the reference says which rows it is counted on (plan/held.py), in place of a tag\nalone (Measure.held): a release that knows no such reference reads the parts as they are,\nthe same numbers, never the definition without what was said beside it."
    },
    "Near": {
     "properties": {

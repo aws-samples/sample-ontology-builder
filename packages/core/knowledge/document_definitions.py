@@ -1026,11 +1026,14 @@ def _names_kept(kept: ColumnsKept, d: DocumentDefinition) -> bool:
 
 def read_by(part: Any, table: str = "") -> Iterator[tuple[str, str | None, bool]]:
     """The tables and columns a held calculation reads, each with whether its rows or its
-    values are only counted there."""
+    values are only counted there. The figures of a query of its own (HeldDefinition.over) are
+    no table's: what that query reads is."""
     if isinstance(part, list):
         for each in part:
             yield from read_by(each, table)
     if not isinstance(part, dict):
+        return
+    if part.get("table") == "over":
         return
     if isinstance(part.get("table"), str) and part["table"]:
         table = part["table"]

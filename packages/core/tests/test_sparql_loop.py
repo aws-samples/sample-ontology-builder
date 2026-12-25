@@ -246,7 +246,11 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # a row of the catalog has two dates or times, so no request without them changed.
         # Of twelve turns on four businesses that need one, in three languages: 8 right and
         # none of them by a spec before, 10 right and all of them by a spec with it.
-        == "769d4223f59bf1c61271a75b3254750877e8385907eeb3ce36c4a15677a5a554"
+        # Repinned 2026-12-26: a term whose definition keeps things by the rows each has, and
+        # one whose number is made of each thing's own, are written by their ids alone
+        # (query/intent/held-things); sent only where one is held, so no request without one
+        # changed.
+        == "ab44ffdf7b83a86dbc64fe23d0dce43a2f6f9b4a1c9f4379402cc408e6326866"
     )
 
 

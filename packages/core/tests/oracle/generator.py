@@ -6416,6 +6416,219 @@ def _so_many_times(share: Measure) -> list[Measure]:
     return [Measure(label=share.label, derive=made)]
 
 
+# ======================================================================================
+# A document's definition of the many rows of each thing, held (definition table held.things)
+# ======================================================================================
+
+# A condition on the players by what their rows come to: of the question's players, with one of
+# their own, left out by it, of one figure, beside a calculation over many rows, in a question
+# of days; and a number made of each player's own: in groups, of days, on the rows said beside
+# its id.
+THINGS = (
+    "kept",
+    "own_too",
+    "others",
+    "figure",
+    "beside",
+    "days",
+    "each",
+    "each_days",
+    "each_said",
+)
+
+
+def _held_of_things(name: str, term: str, **parts: Any) -> Any:
+    from core.query.held import HeldDefinition
+
+    return HeldDefinition(id=f"doc:{name}", term=term, words=term, whole=True, **parts)
+
+
+def _rows_of_each(c: Chooser, *besides: str) -> RowsIn:
+    """That a player has, or has none of, the rows of one table (of none of `besides`); or
+    what those come to."""
+    other = c.pick([t for t in (PAY, PAY, PAY, LOGINS, DAILY) if t not in besides])
+    some: list[Condition] = []
+    if other == PAY and c.chance(0.4):
+        some = [_of_column(c, PAY, c.pick(["platform", "status", "tier", "qty"]))]
+    elif other == DAILY and c.chance(0.4):
+        some = [Condition(table=DAILY, column="grade", op="=", value="VIP")]
+    days = c.pick(["question", "question", "question", "ever"])
+    if c.chance(0.25):
+        return RowsIn(table=other, filters=some, present=c.chance(0.5), within=days)
+    aggregation, column = c.pick(HAVING_FIGURES[other])
+    having = RowsHaving(
+        aggregation=aggregation,  # type: ignore[arg-type]
+        column=column,
+        op=c.pick([">=", ">", "<", "<=", "=", "!="]),
+        value=float(c.pick([1, 2, 3, 5, 10])),
+    )
+    return RowsIn(table=other, filters=some, having=having, present=c.chance(0.85), within=days)
+
+
+def _things_kept(c: Chooser, *, alone: bool) -> Any:
+    """The players a document calls by a word, by their rows and maybe a condition of their
+    own (`alone`: by the rows of one table and nothing else)."""
+    rows = [_rows_of_each(c)]
+    own = None
+    if not alone:
+        own = _of_a_row(c, players=True)
+        rows += [_rows_of_each(c, rows[0].table)] if c.chance(0.3) else []
+    return _held_of_things(
+        "5e6f7a8b", "단골", kind="condition", table=PLAYERS, condition=own, rows_in=rows
+    )
+
+
+def _figure_of(c: Chooser, table: str) -> Measure:
+    options: list[tuple[str, str | None]] = [("count", None)]
+    if table == PAY:
+        options += [("sum", "amt"), ("avg", "price"), ("count_distinct", "player_id")]
+        options += [("max", "qty"), ("min", "amt")]
+    aggregation, column = c.pick(options)
+    return Measure(table=table, aggregation=aggregation, column=column, label="수치")
+
+
+def _made_of_each(c: Chooser) -> tuple[Any, str]:
+    """A number made of each player's own, one or two of a player's figures counted again; and
+    the table whose rows those are of."""
+    table = c.pick([PAY, PAY, PAY, LOGINS])
+    figures = [_figure_of(c, table) for _ in range(c.pick([1, 1, 1, 2]))]
+    figures = [m.model_copy(update={"label": f"각 {i}"}) for i, m in enumerate(figures)]
+    if table == PAY and c.chance(0.25):
+        own = [_of_column(c, PAY, c.pick(["status", "platform", "qty"]))]
+        figures = [m.model_copy(update={"filters": own}) for m in figures]
+
+    def again(i: int) -> Measure:
+        how = c.pick(["avg", "sum", "max", "min", "count"])
+        return Measure(table="over", aggregation=how, column=f"m{i}", label=f"다시 {i}")
+
+    measures = [again(0)]
+    if len(figures) > 1 or c.chance(0.3):
+        measures.append(again(len(figures) - 1))
+        op = c.pick(["ratio", "difference", "sum"])
+        measures.append(Measure(label="값", derive=Derived(op=op, of=0, other=1)))
+    whose = Condition(table=table, column="player_id", op="is not null", value="")
+    query = InnerQuery(
+        dimensions=[Dimension(table=table, column="player_id", label="대상")],
+        measures=figures,
+        filters=[whose] if c.chance(0.7) else [],
+    )
+    d = _held_of_things(
+        "9a8b7c6d", "사람마다", kind="measures", table=table, measures=measures, over=query
+    )
+    return d, table
+
+
+def things_example(c: Chooser, kind: str | None = None) -> tuple[Example, dict[str, Any]]:
+    """A question by a document's definition of the many rows of each player (`kind`, of
+    THINGS), and the definitions held."""
+    kind = kind or c.pick(THINGS)
+    w = expression_world(c)
+    feats = set(w.features) | {f"things.{kind}"}
+    if kind.startswith("each"):
+        return _asked_of_each(c, w, kind, feats)
+    d = _things_kept(c, alone=kind == "others" or (kind != "own_too" and c.chance(0.7)))
+    held = {d.id: d}
+    counted = PAY if kind == "beside" else c.pick([PAY, PAY, PLAYERS, LOGINS])
+    figure = _figure_of(c, counted)
+    spec: dict[str, Any] = {}
+    if c.chance(0.4):
+        by = (PAY, "platform") if counted == PAY and c.chance(0.5) else (PLAYERS, "country")
+        spec["dimensions"] = [Dimension(table=by[0], column=by[1], label="기준")]
+    said: dict[str, Any] = {}
+    beside: list[Condition | ConditionTree] = []
+    if kind == "days" or c.chance(0.1):
+        ways = ["period", "period", "month", *([] if kind == "beside" else ["since"])]
+        named = c.pick(ways) if counted != PLAYERS else "since"
+        if named == "period":
+            start, end = c.pick(PERIODS)
+            spec["period"] = Period(start=start, end=end)
+        elif named == "month":
+            on = _time_column(w, counted)
+            month = Dimension(table=counted, column=on, label="달", time_grain="month")
+            spec["dimensions"] = [*spec.get("dimensions", []), month]
+        else:
+            since = c.pick(["2026-01-01", "2025-06-01", "2026-06-15"])
+            beside.append(Condition(table=PLAYERS, column="signup_on", op=">=", value=since))
+        feats.add(f"things.names.{named}")
+        if d.undated and c.chance(0.85):
+            said["within"] = c.pick(["question", "ever"])
+    reference = ConditionTree(definition=d.id, **said)
+    if kind == "others":
+        reference = ConditionTree(none_of=[reference])
+    if c.chance(0.4):
+        beside.append(_of_a_row(c, players=counted != PAY))
+    asked = [*beside, reference]
+    if c.chance(0.4):
+        asked.reverse()
+    if len(asked) > 1 and c.chance(0.3):
+        asked = [ConditionTree(all_of=asked)]
+    if kind == "figure":
+        only = figure.model_copy(update={"filters": asked, "label": "그중"})
+        spec["measures"] = [figure, only] if c.chance(0.7) else [only]
+    elif kind == "beside":
+        figures = _calculation(c, c.pick(["one", "rate", "per"]))
+        of = _held_of_things("1f2e3d4c", "비율", kind="measures", table=PAY, measures=figures)
+        held[of.id] = of
+        spec["measures"] = [Measure(definition=of.id, label="그 값", filters=asked)]
+        if c.chance(0.4):
+            spec["measures"].append(Measure(definition=of.id, label="전체 값"))
+    else:
+        spec |= {"measures": [figure], "filters": asked}
+    return Example(w, QuerySpec(answerable=True, **spec), feats), held
+
+
+def _asked_of_each(
+    c: Chooser, w: World, kind: str, feats: set[str]
+) -> tuple[Example, dict[str, Any]]:
+    """A question asking a number made of each player's own (things_example)."""
+    d, table = _made_of_each(c)
+    held = {d.id: d}
+    columns = [("status", "qty", "platform"), ()][table == LOGINS]
+
+    def on_rows() -> Condition:
+        if not columns or c.chance(0.4):
+            return _of_column(c, PLAYERS, c.pick(["country", "test_yn"]))
+        return _of_column(c, PAY, c.pick(columns))
+
+    said: dict[str, Any] = {}
+    if kind == "each_said":
+        said = {"filters": [on_rows() for _ in range(c.int(1, 2))]}
+        if c.chance(0.4):
+            said["rows_in"] = [_elsewhere(c)]
+    spec: dict[str, Any] = {"measures": [Measure(definition=d.id, label="그 값", **said)]}
+    if c.chance(0.4):
+        spec["filters"] = [on_rows() for _ in range(c.int(1, 2))]
+    if "rows_in" not in said and c.chance(0.2):
+        spec["rows_in"] = [_elsewhere(c)]
+    elif "rows_in" not in said and c.chance(0.25):
+        kept = _things_kept(c, alone=c.chance(0.6))
+        held[kept.id] = kept
+        within = {"within": c.pick(["question", "ever"])} if kept.undated else {}
+        reference = ConditionTree(definition=kept.id, **within)
+        spec["filters"] = [*spec.get("filters", []), reference]
+        feats.add("things.each_of_kept")
+    groups = [(PLAYERS, "country"), (table, "player_id")]
+    groups += [(PAY, "platform")] if table == PAY else []
+    dimensions = [
+        Dimension(table=at, column=column, label=f"기준 {i}")
+        for i, (at, column) in enumerate(c.subset(groups, 0, 2))
+    ]
+    if kind == "each_days":
+        if c.chance(0.6):
+            start, end = c.pick(PERIODS)
+            spec["period"] = Period(start=start, end=end)
+        if "period" not in spec or c.chance(0.4):
+            on, grain = _time_column(w, table), c.pick(["month", "year"])
+            dimensions.append(Dimension(table=table, column=on, label="달", time_grain=grain))
+    spec["dimensions"] = dimensions
+    if dimensions and kind != "each_days" and c.chance(0.3):
+        if c.chance(0.5):
+            spec["top"] = Top(n=c.int(1, 3), measure=0)
+        else:
+            spec["sort"] = Sort(measure=0, lowest=c.chance(0.5))
+    return Example(w, QuerySpec(answerable=True, **spec), feats), held
+
+
 # A concept people defined, by its word: said in the names of calculations and of figures.
 WORD = "우대"
 # The rows it is of, by other words: only the one who asks knows that they are.

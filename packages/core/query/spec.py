@@ -197,6 +197,20 @@ class Gap(BaseModel):
     unit: Literal["day", "hour", "minute"] = "day"
 
 
+class Narrowed(BaseModel):
+    """What a part of a spec the code expanded from a reference to a held definition carries
+    where the reference says which rows it is counted on (plan/held.py), in place of a tag
+    alone (Measure.held): a release that knows no such reference reads the parts as they are,
+    the same numbers, never the definition without what was said beside it."""
+
+    # As Measure.held writes it: "<id>@<digest>" on the definition's number, "#<k>" after it
+    # on the k-th figure it is computed of.
+    tag: str
+    # The reference's own fields as JSON: what it is written back to. No model of the spec's: a
+    # walk over its conditions reads each where it is counted.
+    said: dict[str, Any] = {}
+
+
 class RowsHaving(BaseModel):
     """What a subject's rows in the other table come to, compared with a number (bought
     100 or more over a period, held 500 or more on a day): whom a population keeps
@@ -311,6 +325,11 @@ class RowsIn(BaseModel):
 
     # The concept a person defined whose rows the code required here (Condition.defined).
     defined: SkipJsonSchema[str | None] = None
+    # On rows the code required for a reference to a definition decided by the rows of each
+    # thing (query/held.HeldDefinition.rows_in): its tag, and what the reference said.
+    narrowed: SkipJsonSchema[Narrowed | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class Near(BaseModel):
@@ -867,6 +886,12 @@ class ConditionTree(BaseModel):
     # The rows a condition a person defined in this conversation keeps, by its id
     # (query/held.py): expanded by the code as Expression.definition is.
     definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+    # Beside one decided by the rows of each thing that does not say of which days they are
+    # (HeldDefinition.undated): those of the question's period, or all there are. Shown to the
+    # model only while such a one is.
+    within: SkipJsonSchema[Literal["question", "ever"] | None] = Field(
+        default=None, exclude_if=_unset
+    )
     # "<id>@<digest>" on a tree the code expanded from a held definition (Expression.held);
     # a held condition on one column is that condition alone under all_of.
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
@@ -888,6 +913,8 @@ class ConditionTree(BaseModel):
                 "a condition tree node is one of all_of, any_of, none_of, compared, columns, "
                 "figure, definition",
             )
+        if self.within is not None and self.definition is None:
+            raise PydanticCustomError("condition_within", "within is said beside a definition")
         return self
 
     @property
@@ -1041,20 +1068,6 @@ class Repeats(BaseModel):
     # The column of the measure's table that names the subject.
     subject: str
     count: Literal["once", "each"]
-
-
-class Narrowed(BaseModel):
-    """What a measure the code expanded from a reference carries where the reference says which
-    of the definition's rows it is counted on (plan/held.py), in place of Measure.held: a
-    release that knows no such reference reads the measures as they are, the same numbers,
-    never the definition without what was said beside it."""
-
-    # As Measure.held writes it: "<id>@<digest>" on the definition's number, "#<k>" after it
-    # on the k-th figure it is computed of.
-    tag: str
-    # On the definition's number, the reference's own fields as JSON: what it is written back
-    # to. No model of the spec's: a walk over its conditions reads each where it is counted.
-    said: dict[str, Any] = {}
 
 
 class Measure(BaseModel):
@@ -1580,6 +1593,11 @@ class InnerQuery(BaseModel):
     top: Top | None = Field(
         default=None,
         description="안쪽 측정값 순으로 처음 n개 대상만 바깥 질의가 셀 때 (예: 상위 10명의 평균)",
+    )
+    # On one the code wrote for a reference to a number made of each thing's own
+    # (query/held.HeldDefinition.over): its tag, and the parts of the question that stand in it.
+    narrowed: SkipJsonSchema[Narrowed | None] = Field(
+        default=None, exclude_if=lambda value: value is None
     )
 
 

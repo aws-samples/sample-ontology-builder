@@ -441,6 +441,19 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # they are, refused; as is a date picked among such rows (D23, definition table point.pick).
 JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in the digest
 
+# D51 (definition table held.things) A definition held may be of the many rows each thing has.
+# A condition on the things is that each has, or has not, such rows elsewhere (D8, D29), and
+# the thing's own condition where it has one. Said where all that is said has to hold (of the
+# question, of one figure, in an all_of there), it keeps those things; alone in a none_of,
+# where it is of one such table's rows and nothing else, it keeps the others, those of no row
+# among them. Anywhere else (of several of which one is enough, left out with another, a
+# branch's) a question has no words for it: refused. Which days the rows are of, where the
+# definition leaves it open, is all of them in a question that names no day; in one that does,
+# what it says beside the id (`within`), and refused where it says nothing. A number made of
+# each thing's own is, in each of the question's groups, each thing's own number over the rows
+# the question asks of (its conditions, its days, its rows elsewhere and what is said beside
+# the id) and then the number of those. Beside it stands only what is computed of it.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -3774,7 +3787,7 @@ def _calculated(measures: list[dict[str, Any]], held: Mapping[str, Any]) -> list
         if d is None or d.kind != "measures":
             raise Undefined("held.unknown", str(m["definition"]))
         figures = [f.model_dump(mode="json", exclude_defaults=True) for f in d.measures]
-        rows = {k: m[k] for k in ("filters", "rows_in", "window", "period_shift") if k in m}
+        rows = {k: m[k] for k in _OF_THE_ROWS if k in m}
         shown = {k: m[k] for k in ("label", "decimals", "when_missing") if k in m}
         if other := m.keys() - rows.keys() - shown.keys() - {"definition", "stated"}:
             raise Undefined("held.altered", ", ".join(sorted(other)))
@@ -3805,6 +3818,100 @@ def _calculated(measures: list[dict[str, Any]], held: Mapping[str, Any]) -> list
     return out
 
 
+# What a reference to a calculation may say of the rows it is counted on.
+_OF_THE_ROWS = ("filters", "rows_in", "window", "period_shift")
+
+
+def _names_days(value: Any) -> bool:
+    """D51: whether what is asked (as JSON) names a day, or days, or tells them apart."""
+    if isinstance(value, dict):
+        said = {"period", "period_relative", "time_grain", "period_shift", "date"} & value.keys()
+        apart = {"window", "windows", "during"} & value.keys()
+        return bool(said or apart) or any(map(_names_days, value.values()))
+    if isinstance(value, list):
+        return any(map(_names_days, value))
+    return isinstance(value, str) and re.match(r"\d{4}-?\d{2}-?\d{2}\b", value) is not None
+
+
+def _kept_by_rows(level: dict[str, Any], held: Mapping[str, Any], days: bool) -> None:
+    """D51: each condition of the question or of a figure (`level`, as JSON) that a definition
+    decides by the rows of each thing, written as rows elsewhere of whichever says it."""
+
+    def of_rows(x: dict[str, Any]) -> Any:
+        found = held.get(x.get("definition", ""))
+        return found if found is not None and found.rows_in else None
+
+    def anywhere(x: Any) -> bool:
+        if isinstance(x, dict):
+            return of_rows(x) is not None or any(map(anywhere, x.values()))
+        return isinstance(x, list) and any(map(anywhere, x))
+
+    def apart(x: dict[str, Any]) -> list[dict[str, Any]]:
+        """What has to hold, each, for `x` to."""
+        return [z for y in x["all_of"] for z in apart(y)] if x.keys() == {"all_of"} else [x]
+
+    for holder in (level, *level.get("measures", [])):
+        if not any(map(anywhere, holder.get("filters", []))):
+            continue
+        kept, rows = [], list(holder.get("rows_in", []))
+        for x in (y for c in holder["filters"] for y in apart(c)):
+            others = x.keys() == {"none_of"} and len(x["none_of"]) == 1
+            said = x["none_of"][0] if others else x
+            if (d := of_rows(said)) is None:
+                if anywhere(x):
+                    raise uncovered("held.things_place", str(d))
+                kept.append(x)
+                continue
+            if others and (d.condition is not None or len(d.rows_in) > 1):
+                raise uncovered("held.things_place", "not both of two")
+            if d.condition is not None:
+                kept.append(d.condition.model_dump(mode="json", exclude_defaults=True))
+            open_days = [r for r in d.rows_in if r.within == "question" and r.period is None]
+            if "within" in said and not open_days:
+                raise Undefined("held.altered", "within")
+            if days and open_days and "within" not in said:
+                raise Undefined("held.rows_undated", d.term)
+            for r in d.rows_in:
+                row = r.model_dump(mode="json", exclude_defaults=True)
+                if r in open_days:
+                    row["within"] = said.get("within", "ever")
+                rows.append(row | {"present": r.present != others})
+        holder |= {"filters": kept, "rows_in": rows}
+
+
+def _made_of_each(asked: dict[str, Any], held: Mapping[str, Any]) -> None:
+    """D51: the question (as JSON) asking a number made of each thing's own, over the query of
+    each: its groups told apart there, beside the thing, and named by their place outside."""
+
+    def of_each(m: dict[str, Any]) -> bool:
+        found = held.get(m.get("definition", ""))
+        return found is not None and found.over is not None
+
+    if any(map(of_each, asked.get("over", {}).get("measures", []))):
+        raise uncovered("held.things_place", "inside a query of each")
+    counted = [m for m in asked.get("measures", []) if "derive" not in m]
+    if not any(map(of_each, counted)):
+        return
+    if len(counted) > 1 or "over" in asked or counted[0].keys() & {"when_missing", "period_shift"}:
+        raise uncovered("held.things_place", "beside another number")
+    d = held[counted[0]["definition"]]
+    query = d.over.model_dump(mode="json", exclude_defaults=True)
+    said = {k: counted[0].pop(k) for k in _OF_THE_ROWS if k in counted[0]}
+    said["windows"] = [said.pop("window")] if "window" in said else []
+    for name in ("filters", "rows_in", "windows"):
+        query[name] = [*query.get(name, []), *asked.pop(name, []), *said.get(name, [])]
+    if any(x.keys() & {"any_of", "none_of", "compared", "columns"} for x in query["filters"]):
+        raise uncovered("held.things_place", "a tree of a query of each")
+    first, groups = len(query["dimensions"]), asked.pop("dimensions", [])
+    query["dimensions"] += groups
+    asked["dimensions"] = [
+        {"table": "over", "column": f"d{first + i}", "label": x["label"]}
+        | {k: x[k] for k in ("time_grain", "fill") if k in x}
+        for i, x in enumerate(groups)
+    ]
+    asked["over"] = query
+
+
 def substituted(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -3816,11 +3923,13 @@ def substituted(
     place: a figure's expression where a number stands, a condition where a condition
     stands, one referring to another read through, a calculation over many rows where a
     measure stands (_calculated), on the rows said beside it (said_rows), the labels of the
-    classes it names where a breakdown does. `held`: id -> a held definition (its `kind`,
-    `figure`, `condition`, `measures`, `labels`). `beside`: each with the conditions of its
-    figures beside them, what is said of its rows read by these where `held` writes them in a
-    number. `told`: those the writer was told both readings of. An id held nowhere, a cycle, or
-    a kind written where the other stands: Undefined (the spec asks what no definition says)."""
+    classes it names where a breakdown does; one of the many rows of each thing as those rows
+    elsewhere, or the query of each, that it is (D51). `held`: id -> a held definition (its
+    `kind`, `figure`, `condition`, `rows_in`, `measures`, `over`, `labels`). `beside`: each
+    with the conditions of its figures beside them, what is said of its rows read by these where
+    `held` writes them in a number. `told`: those the writer was told both readings of. An id
+    held nowhere, a cycle, or a kind written where the other stands: Undefined (the spec asks
+    what no definition says)."""
     from oracle.said_rows import said_read, twice_asked
 
     def plain(model: BaseModel) -> dict[str, Any]:
@@ -3857,9 +3966,16 @@ def substituted(
             return [written(v, seen) for v in value]
         return value
 
+    if any(d.rows_in for d in held.values()):
+        asked = plain(spec)
+        days = _names_days(asked)
+        for level in (asked, *([asked["over"]] if "over" in asked else [])):
+            _kept_by_rows(level, held, days)
+        spec = QuerySpec.model_validate(asked)
     layer = said_read(snapshot, spec.over or spec, dict(beside or held), told)
     spec = spec.model_copy(update={"over": layer}) if spec.over else layer
-    dumped = spec.model_dump(mode="json", exclude_defaults=True)
+    dumped = plain(spec)
+    _made_of_each(dumped, held)
     calculated = False
     for level in (dumped, dumped.get("over") or {}):
         if any("definition" in m for m in level.get("measures", [])):
@@ -4730,11 +4846,12 @@ def over_answer(ctx: Context) -> Answer:
         raise uncovered("dimension.bins")
     if spec.period and over.period and spec.period != over.period:
         raise Undefined("over.period", "two periods")
+    counted, of_a_figure = _counted_rows(data, over)
     inner_spec = QuerySpec(
         answerable=True,
         measures=over.measures,
         dimensions=over.dimensions,
-        filters=over.filters,
+        filters=[*over.filters, *of_a_figure],
         period=over.period or spec.period,
         windows=over.windows,
         rows_in=over.rows_in,
@@ -4742,9 +4859,7 @@ def over_answer(ctx: Context) -> Answer:
     )
     if over.top is not None and not 0 <= over.top.measure < len(over.measures):
         raise Undefined("order.index", "an inner figure ranked that is not")
-    inner = interpret(
-        data.snapshot, inner_spec, _counted_rows(data, over), data.readings, shown=False
-    )
+    inner = interpret(data.snapshot, inner_spec, counted, data.readings, shown=False)
     if inner.truncated:
         # D20 counts every inner row; an answer here keeps ROWS_SHOWN of them (D11's rows
         # shown, which an inner query has none of). Not covered beyond (draw 4207: an
@@ -4953,11 +5068,29 @@ def _first_subjects(rows: list[Row], keys: int, top: contract.Top) -> list[Row]:
     return sorted(rows, key=place)[: top.n]
 
 
-def _counted_rows(data: Data, over: contract.InnerQuery) -> dict[str, list[tuple]]:
+def _asked_beside(over: contract.InnerQuery) -> set[str]:
+    """The tables an inner query asks of beside counting rows: those of its rows elsewhere, and
+    those a date is picked among."""
+    rows = [r for x in (over, *over.measures) for r in x.rows_in]
+    rows += [d.rows_in for d in over.dimensions if d.rows_in]
+    windows = [*over.windows, *(m.window for m in over.measures if m.window)]
+    ends = [p for m in over.measures if m.between for p in (m.between.start, m.between.end)]
+    return {
+        *(r.table for r in rows),
+        *(w.anchor.table for w in windows if w.anchor_pick),
+        *(p.table for p in ends if p.pick),
+    }
+
+
+def _counted_rows(
+    data: Data, over: contract.InnerQuery
+) -> tuple[dict[str, list[tuple]], list[contract.ConditionTree]]:
     """D20: the inner query's rows are the subjects its figures count; when each figure
     has conditions of its own (its filters, a metric's), the counted rows are those any
     figure's conditions keep (each figure still counts its own among them). A figure of
-    none counts every row."""
+    none counts every row. The rows, those of no figure left out; or, where the query also asks
+    what a subject has in the table it counts, every row, and what those counted hold: what
+    it has is not what its figures count (D8)."""
     own: list[list[Condition]] = []
     tables = set()
     for m in over.measures:
@@ -4972,18 +5105,24 @@ def _counted_rows(data: Data, over: contract.InnerQuery) -> dict[str, list[tuple
             own.append(list(m.filters))
     rows = _tuples(data)
     if not all(own):
-        return rows
+        return rows, []
     if len(tables) != 1:
         raise uncovered("over.figures_tables", str(sorted(t or "" for t in tables)))
     [table] = tables
     assert table is not None
+    if table in _asked_beside(over):
+        try:
+            each = [contract.ConditionTree(all_of=conditions) for conditions in own]
+            return rows, [contract.ConditionTree(any_of=each)]
+        except ValueError as error:
+            raise uncovered("over.figures_rows_in", "conditions past those a spec holds") from error
     names = [c.name for c in data.table(table).columns]
     kept = [
         tuple(r[n] for n in names)
         for r in data.rows[table]
         if any(all(condition_holds(data, table, r, c) for c in conditions) for conditions in own)
     ]
-    return {**rows, table: kept}
+    return {**rows, table: kept}, []
 
 
 def of_its_group(d) -> bool:

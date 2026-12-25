@@ -239,8 +239,9 @@ def term_from_text(
                 "held": [
                     {"id": d.id, "term": d.term, "kind": d.kind}
                     for d in others.values()
-                    # Its classes and the rows of each are a question's to write, not a word's.
-                    if d.kind != "classes" and d.id == definition_of(d.id)
+                    # Its classes and the rows of each are a question's to write, not a word's,
+                    # as is what the many rows of one thing come to.
+                    if d.kind != "classes" and d.id == definition_of(d.id) and not d.rows_in
                 ]
             }
             if structured and others

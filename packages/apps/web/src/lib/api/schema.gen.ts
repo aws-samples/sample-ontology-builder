@@ -11640,10 +11640,10 @@ export interface components {
         };
         /**
          * Narrowed
-         * @description What a measure the code expanded from a reference carries where the reference says which
-         *     of the definition's rows it is counted on (plan/held.py), in place of Measure.held: a
-         *     release that knows no such reference reads the measures as they are, the same numbers,
-         *     never the definition without what was said beside it.
+         * @description What a part of a spec the code expanded from a reference to a held definition carries
+         *     where the reference says which rows it is counted on (plan/held.py), in place of a tag
+         *     alone (Measure.held): a release that knows no such reference reads the parts as they are,
+         *     the same numbers, never the definition without what was said beside it.
          */
         Narrowed: {
             /** Tag */

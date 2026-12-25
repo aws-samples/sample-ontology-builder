@@ -616,6 +616,12 @@ SPEC = {
         "'{term}'을(를) {conditions}인 행만으로 세면 데이터와 상관없이 늘 같은 값이 되어 답하지 "
         "않았습니다. 정의 그대로 셀지, 다른 조건으로 좁힐지 알려 주세요."
     ),
+    # A definition decided by the many rows of each thing, in a question of a period
+    # (HeldDefinition.undated).
+    "held.rows_undated": (
+        "'{term}'은(는) {rows}의 행을 대상마다 모아 정하는 말인데, 질문 기간 안의 행만 볼지 기간과 "
+        "상관없이 모든 행을 볼지 정해지지 않았습니다. 어느 쪽인지 알려 주세요."
+    ),
     "held.rows_unsettled": (
         "'{term}'을(를) 정의 그대로 셀지, 정의의 모든 수를 {conditions}인 행만으로 셀지 정하지 "
         "못했습니다. 어느 쪽인지 알려 주세요."

@@ -12,6 +12,12 @@ fair") are held as the labels a breakdown is made of (`kind` classes) and referr
 one stands; the rows of each class alone are a condition with an id of its own
 (query/class_rows.py), "how many are poor" asking of one.
 
+A word decided by what the many rows of one thing come to ("a press is overworked when its
+runs add up to more than 1000 hours") is a condition on the things (`rows_in`, beside a
+`condition` of the thing's own row, or without one), and a number made of each thing's own
+("the average of each press's total hours") is measures over a query of each (`over`): the
+structures a question writes for the same, so that they are computed as it is.
+
 A definition is the conversation's alone: it is held by a session term (a conversation's or
 an evaluation's, TermKnowledge.held) and by what a question taught (KnowledgeAdded.held),
 never by a change set a person reviews (question_terms.proposed strips it, knowledge/edit
@@ -43,8 +49,10 @@ from core.query.spec import (
     ConditionTree,
     Expression,
     ExpressionOp,
+    InnerQuery,
     Labels,
     Measure,
+    RowsIn,
 )
 
 # A conversation's definition's id: this prefix and its hash.
@@ -78,10 +86,11 @@ class HeldPart(BaseModel):
 
 class HeldDefinition(BaseModel):
     """A person's definition of a word, held (module doc): a figure computed on each row of
-    `table`, the rows of it a condition keeps, or a document's figures over many rows (its
-    `measures`, `table` the last aggregate's) or named classes of a row (its `labels`);
-    `whole` when every part was bound to the catalog and every number is the person's, else
-    the `parts` that were (only the binding check reads them)."""
+    `table`, the rows of it a condition keeps (`condition`, `rows_in`, both where there are
+    both), or a document's figures over many rows (its `measures`, `table` the last
+    aggregate's) or named classes of a row (its `labels`); `whole` when every part was bound
+    to the catalog and every number is the person's, else the `parts` that were (only the
+    binding check reads them)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -91,8 +100,13 @@ class HeldDefinition(BaseModel):
     table: str
     figure: Expression | None = None
     condition: Condition | ConditionTree | None = None
+    # Of a condition, what the rows of each thing of `table` come to: it holds each of them.
+    rows_in: list[RowsIn] = Field(default=[], exclude_if=lambda value: not value)
     # Its figures in order, each `derive` of those before it, the definition's number last.
     measures: list[Measure] = Field(default=[], exclude_if=lambda value: not value)
+    # Of measures, the query whose rows they are of (the table "over"): one row for each
+    # thing, its only breakdown the column that says which, its conditions those of its rows.
+    over: InnerQuery | None = Field(default=None, exclude_if=lambda value: value is None)
     # Its classes in order, each by the condition of its rows: a row is of the first it holds.
     labels: Labels | None = Field(default=None, exclude_if=lambda value: value is None)
     # The person's words it was minted from (told_parts.reply_of).
@@ -106,9 +120,10 @@ class HeldDefinition(BaseModel):
     def _one_kind(self) -> Self:
         if (
             (self.kind == "figure") != (self.figure is not None)
-            or (self.kind == "condition") != (self.condition is not None)
+            or (self.kind == "condition") != (self.condition is not None or bool(self.rows_in))
             or (self.kind == "measures") != bool(self.measures)
             or (self.kind == "classes") != (self.labels is not None)
+            or (self.over is not None and not self.measures)
         ):
             raise PydanticCustomError("held_kind", "a held definition is the kind it holds")
         session = self.id.startswith(SESSION_PREFIX) and not self.id.startswith(RESERVED_PREFIXES)
@@ -120,15 +135,28 @@ class HeldDefinition(BaseModel):
 
     def structure(self) -> dict[str, Any]:
         """Its figure, condition, measures or classes as JSON, its tags left out."""
+
+        def written(*parts: tuple[str, BaseModel | list[Any] | None]) -> dict[str, Any]:
+            return {name: _as_json(part) for name, part in parts if part}
+
         if self.measures:
-            return {
-                "measures": [
-                    m.model_dump(mode="json", exclude_defaults=True) for m in self.measures
-                ]
-            }
+            return written(("measures", self.measures), ("over", self.over))
+        if self.rows_in:
+            return written(("condition", self.condition), ("rows_in", self.rows_in))
         found = self.figure if self.figure is not None else self.condition or self.labels
         assert found is not None
         return found.model_dump(mode="json", exclude_defaults=True)
+
+    def each_part(self) -> list[BaseModel]:
+        """What it computes, its parts each to be walked."""
+        one = (self.figure, self.condition, self.labels, self.over)
+        return [*(x for x in one if x is not None), *self.rows_in, *self.measures]
+
+    @property
+    def undated(self) -> bool:
+        """Whether it is decided by the rows of each thing and does not say of which days: a
+        question of a period has to."""
+        return any(r.within == "question" and r.period is None for r in self.rows_in)
 
     def digest(self) -> str:
         """Of its structure: a definition corrected keeps its id, not its digest. One class of
@@ -141,6 +169,12 @@ class HeldDefinition(BaseModel):
     def tag(self) -> str:
         """What a node the code expanded from it carries (Expression.held)."""
         return f"{self.id}@{self.digest()}"
+
+
+def _as_json(part: BaseModel | list[Any]) -> Any:
+    if isinstance(part, list):
+        return [_as_json(x) for x in part]
+    return part.model_dump(mode="json", exclude_defaults=True)
 
 
 def held_id(source: str, term: str) -> str:
@@ -271,6 +305,12 @@ def reference(
     """What the writer is shown of a definition it refers to by id, in place of its words;
     of one that names classes, the id of the rows of each too (`every`: held_in)."""
     shown: dict[str, Any] = {"definition": held.id, "reads": held.kind, "table": held.table}
+    if held.rows_in:
+        shown["by_rows_of"] = list(dict.fromkeys(r.table for r in held.rows_in))
+        if held.undated:
+            shown["within"] = ["question", "ever"]
+    if held.over is not None:
+        shown["of_each"] = [f"{d.table}.{d.column}" for d in held.over.dimensions]
     if held.labels is None:
         return shown
     called: dict[str, str] = {}
@@ -333,13 +373,35 @@ def names_classes(shown: Iterable[HeldDefinition]) -> bool:
     return any(d.kind == "classes" for d in shown)
 
 
+def of_each_thing(shown: Iterable[HeldDefinition]) -> bool:
+    """Whether a definition shown is decided by the many rows of each thing, or made of each
+    one's number."""
+    return any(d.rows_in or d.over is not None for d in shown)
+
+
+def undated(shown: Iterable[HeldDefinition]) -> bool:
+    """Whether of a definition shown a question of a period says which rows it is decided by."""
+    return any(d.undated for d in shown)
+
+
+# Beside the reference to a condition decided by the rows of each thing, while one shown does
+# not say of which days they are.
+_WITHIN = {
+    "type": "string",
+    "enum": ["question", "ever"],
+    "description": "definition 옆에만, within이 함께 보인 정의에만: 대상마다 모아 보는 행이 "
+    "질문 기간 안의 것인지(question) 기간과 상관없이 전부인지(ever)",
+}
+
+
 def with_references(
-    schema: dict[str, Any], measures: bool = False, classes: bool = False
+    schema: dict[str, Any], measures: bool = False, classes: bool = False, days: bool = False
 ) -> dict[str, Any]:
     """`schema` with the reference to a held definition added where a figure (Expression)
     and a condition tree (ConditionTree) stand; where a measure does too (`measures`), while
     one shown is a calculation over many rows (over_many_rows), and where a breakdown does
-    (`classes`), while one names classes of the rows (names_classes)."""
+    (`classes`), while one names classes of the rows (names_classes). `days`: with what a
+    question of a period says beside a condition's, while one shown is `undated`."""
     places = _REFERENCE | (_MEASURE_REFERENCE if measures else {})
     for name, description in (places | (_CLASSES_REFERENCE if classes else {})).items():
         found = schema.get("$defs", {}).get(name)
@@ -348,4 +410,6 @@ def with_references(
                 "type": "string",
                 "description": description,
             }
+            if days and name == "ConditionTree":
+                found["properties"]["within"] = dict(_WITHIN)
     return schema

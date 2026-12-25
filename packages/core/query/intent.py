@@ -32,7 +32,9 @@ from core.query.held import (
     is_document,
     is_session,
     names_classes,
+    of_each_thing,
     over_many_rows,
+    undated,
     with_references,
 )
 from core.query.held import reference as held_reference
@@ -71,6 +73,7 @@ def system() -> str:
         "query/intent/held-definitions",
         "query/intent/held-measures",
         "query/intent/held-classes",
+        "query/intent/held-things",
         "query/intent/concepts",
         *DOCUMENT_RULES,
     )
@@ -91,6 +94,7 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
         *([] if (held := shown_held(snapshot)) else ["query/intent/held-definitions"]),
         *([] if over_many_rows(held.values()) else ["query/intent/held-measures"]),
         *([] if names_classes(held.values()) else ["query/intent/held-classes"]),
+        *([] if of_each_thing(held.values()) else ["query/intent/held-things"]),
         *([] if concept_columns(snapshot) else ["query/intent/concepts"]),
         *([] if snapshot._document_rules else DOCUMENT_RULES),
     ]
@@ -586,6 +590,7 @@ def tool_spec(
             schema,
             measures=over_many_rows(held.values()),
             classes=names_classes(held.values()),
+            days=undated(held.values()),
         )
     if snapshot and snapshot.identifier_format == "scoped-v1":
         for model in [schema, *schema.get("$defs", {}).values()]:

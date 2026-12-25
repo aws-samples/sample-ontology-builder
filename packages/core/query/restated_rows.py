@@ -115,6 +115,7 @@ from core.query.document_held import document_id
 from core.query.held import HeldDefinition, held_in, tag_of
 from core.query.join_choice import references
 from core.query.notes import Note, note
+from core.query.over_columns import INNER_NAME
 from core.query.plan.held import canonical, decimal_of, expanded, other_number
 from core.query.plan.resolve_tables import candidate_paths, relationships
 from core.query.row_numbers import ONE, ZERO, numbers
@@ -817,6 +818,10 @@ class _Reader:
             return Group(kind, tuple(self._condition(x, start) for x in c.items))
         d = self.held.get(c.definition or "")
         if d is not None and d.kind == "condition":
+            if d.rows_in:  # decided by the rows of each thing: those, and its own condition
+                own = [] if d.condition is None else [self._condition(d.condition, start)]
+                rows = [self._required(r, start) for r in d.rows_in]
+                return Group("all", (*own, *rows))
             inside = expanded(d, self.held)
             assert isinstance(inside, ConditionTree)
             return self._condition(inside, start)
@@ -970,10 +975,14 @@ class _Reader:
     # Of a definition.
 
     def number(self, d: HeldDefinition, flags: frozenset[_Flag] = frozenset()) -> _Number | _Figure:
-        """The definition's own number, by its figures, each of `flags` read as one."""
-        if (d.id, flags) not in self._numbers:
+        """The definition's own number, by its figures, each of `flags` read as one. One made of
+        each thing's own (HeldDefinition.over) is by the figures of those."""
+
+        def by(
+            measures: Sequence[Measure], figure: Callable[[Measure], _Number | _Figure]
+        ) -> list[_Number | _Figure]:
             made: list[_Number | _Figure] = []
-            for m in d.measures:
+            for m in measures:
                 if m.derive is not None:
                     of = (m.derive.of, m.derive.other)
                     made.append(
@@ -982,7 +991,24 @@ class _Reader:
                         else _Number(m.derive.op, tuple(made[i] for i in of if i is not None))
                     )
                     continue
-                made.append(self.made(m, m.table or d.table, flags))
+                made.append(figure(m))
+            return made
+
+        def counted(m: Measure, *also: Condition) -> _Number | _Figure:
+            m = m.model_copy(update={"filters": [*also, *m.filters]}) if also else m
+            return self.made(m, m.table or d.table, flags)
+
+        each: list[_Number | _Figure] = []
+
+        def of_each(m: Measure) -> _Number | _Figure:
+            place = INNER_NAME.match(m.column or "")
+            assert place is not None and place[1] == "m"  # as the definition is read
+            return _Number(f"{m.aggregation} of each", (each[int(place[2])],))
+
+        if (d.id, flags) not in self._numbers:
+            if (of := d.over) is not None:
+                each = by(of.measures, lambda m: counted(m, *of.filters))
+            made = by(d.measures, counted if of is None else of_each)
             self._numbers[d.id, flags] = made[-1]
             self._tell_apart(_figures(made[-1]))
         return self._numbers[d.id, flags]
