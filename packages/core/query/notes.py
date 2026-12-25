@@ -832,7 +832,7 @@ KO = {
         "문서 근거를 모두 읽지 못해, 함께 보인 문서 근거는 일부이거나 없을 수 있습니다."
     ),
     "answer.truncated": (
-        "결과가 {limit}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요."
+        "결과가 {limit}행에서 잘렸습니다. 조건이나 기간으로 좁혀 물으면 나머지도 볼 수 있습니다."
     ),
     # An identifier the person cut short ("…"), read as the values it begins
     # (query/partial_ids.py).

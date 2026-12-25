@@ -31,6 +31,8 @@ test_trino_conformance.py):
   as the other; DuckDB's does not: json_text.json_read guards both, so either reads alike.)
 - format is Java's printf on Trino (format('%.14e', x), query/exact_numbers.py): DuckDB's
   format is another syntax, its printf the same.
+- MAP_AGG is a map of the pairs whose key is not NULL: DuckDB makes one of a list of pairs, and
+  fails on a key met twice. Not yet pinned by a recorded Athena answer.
 - A text in exponents cast to a DECIMAL rounds as the number it writes on Trino: DuckDB 1.5
   rounds one below a tenth of the last place by its first digit ('6.5e-05' to two places is
   0.01). It is read at the most places the digits before the point leave room for, which
@@ -118,6 +120,10 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         count = f"COUNT({value})"
         rank = f"LEAST(CAST(FLOOR({quantile} * {count}) AS BIGINT), {count} - 1) + 1"
         return sqlglot.parse_one(f"LIST_EXTRACT({kept}, {rank})", read="duckdb")
+    if isinstance(node, exp.Anonymous) and node.name.upper() == "MAP_AGG":
+        key, value = (part.sql("duckdb") for part in node.expressions)
+        pairs = f"LIST(ROW({key}, {value})) FILTER (WHERE {key} IS NOT NULL)"
+        return sqlglot.parse_one(f"MAP_FROM_ENTRIES({pairs})", read="duckdb")
     if isinstance(node, exp.Anonymous) and node.name.upper() == "JSON_ARRAY_LENGTH":
         value = node.expressions[0].sql("duckdb")
         return sqlglot.parse_one(

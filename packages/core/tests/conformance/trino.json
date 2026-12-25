@@ -2811,6 +2811,18 @@
      ]
     ]
    }
+  },
+  {
+   "name": "map_agg.no_key",
+   "sql": "SELECT JSON_FORMAT(CAST(MAP_AGG(k, v) AS JSON)) FROM (VALUES ('a', 1), (NULL, 2), ('b', NULL)) AS t (k, v)",
+   "awaiting": "a map of the pairs a group holds, as a model's own SQL writes one: a pair of no key left out, a key of no value kept",
+   "defined": {
+    "rows": [
+     [
+      "{\"a\":1,\"b\":null}"
+     ]
+    ]
+   }
   }
  ],
  "additional_recordings": [

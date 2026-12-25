@@ -577,7 +577,8 @@ export default {
       "'{{prefix}}…'은(는) 끝이 잘린 값으로 보고 '{{prefix}}'(으)로 시작하는 값으로 찾았습니다.",
     prefix_read_one:
       "'{{prefix}}…'은(는) 끝이 잘린 값으로 보고 '{{prefix}}'(으)로 시작하는 값으로 찾았습니다: 맞은 값은 '{{value}}' 하나입니다.",
-    truncated: '결과가 {{limit}}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요.',
+    truncated:
+      '결과가 {{limit}}행에서 잘렸습니다. 조건이나 기간으로 좁혀 물으면 나머지도 볼 수 있습니다.',
     literal_unlike_values:
       '조건 값의 모양이 컬럼에 저장된 값과 달라 맞는 행이 없었을 수 있습니다: {{columns}}. 0건이 데이터의 답인지는 값의 표기를 맞춰 다시 확인해야 합니다.',
     truncated_newest:

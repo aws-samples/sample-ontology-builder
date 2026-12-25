@@ -598,7 +598,8 @@ export default {
       "'{{prefix}}…' was read as a value cut short: values beginning with '{{prefix}}' were looked for.",
     prefix_read_one:
       "'{{prefix}}…' was read as a value cut short: values beginning with '{{prefix}}' were looked for. One value matched: '{{value}}'.",
-    truncated: 'The result was cut at {{limit}} rows. Ask for all of them to see every row.',
+    truncated:
+      'The result was cut at {{limit}} rows. Narrow the question by a condition or a period to see the rest.',
     literal_unlike_values:
       "A condition's value is written unlike the column's stored values, so no row may have matched: {{columns}}. Whether 0 is the data's answer needs the value written as the data writes it.",
     truncated_newest:

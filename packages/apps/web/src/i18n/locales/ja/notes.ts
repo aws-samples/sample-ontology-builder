@@ -569,7 +569,7 @@ export default {
     prefix_read: '「{{prefix}}…」は末尾が切れた値とみなし、「{{prefix}}」で始まる値を探しました。',
     prefix_read_one:
       '「{{prefix}}…」は末尾が切れた値とみなし、「{{prefix}}」で始まる値を探しました。一致した値は「{{value}}」のひとつです。',
-    truncated: '結果が{{limit}}行で切れました。すべて見るには全部見せてと聞いてください。',
+    truncated: '結果が{{limit}}行で切れました。条件や期間で絞って聞くと、残りも確認できます。',
     literal_unlike_values:
       '条件の値の形式が列に保存された値と異なるため、一致する行がなかった可能性があります: {{columns}}。0件がデータの答えかどうかは、表記を合わせて確認する必要があります。',
     truncated_newest:
