@@ -12,11 +12,11 @@ import pytest
 
 from core.query.plan import answer_rows, compile_plan
 from core.query.spec import Between, Expression, Measure, QuerySpec
-from core.query.written_sql import NotComputed, NotRead, Reader
+from core.query.written_sql import NotComputed, NotRead, Reader, told_as
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_plan_elapsed import BY_JOB, KNOWN, ROWS, T, figure, spec
-from test_query_semantics import _plain, _ran, loaded
+from test_plan_elapsed import BY_JOB, JOBS, KNOWN, ROWS, T, figure, spec
+from test_query_semantics import _plain, _ran, column, loaded, snapshot
 
 FROM = "FROM fix.jobs LEFT JOIN fix.shops ON jobs.shop_id = shops.shop_id"
 
@@ -58,6 +58,7 @@ def kept(sql: str) -> set[str]:
         "DATE_DIFF('day', DATE(jobs.opened_at), DATE(jobs.finished_at))",
         "DATE_DIFF('day', CAST(jobs.opened_at AS DATE), jobs.due_on)",
         "DATE_DIFF('day', DATE_TRUNC('day', jobs.opened_at), jobs.due_on)",
+        "DATE_DIFF('minute', CAST(jobs.promised_at AS TIMESTAMP), jobs.finished_at)",
         "DATE_DIFF('day', jobs.due_on, DATE(jobs.paid_on))",
         "DATE_DIFF('day', DATE(jobs.opened_at), CURRENT_DATE)",
         "DATE_DIFF('day', DATE '2026-07-10', DATE(jobs.opened_at)) * 2 + 1",
@@ -68,6 +69,8 @@ def kept(sql: str) -> set[str]:
         "DATE_DIFF('day', shops.since, DATE(jobs.opened_at))",
         "GREATEST(DATE_DIFF('minute', jobs.promised_at, jobs.finished_at), 0)",
         "COALESCE(DATE_DIFF('minute', jobs.promised_at, jobs.finished_at), 7)",
+        "COALESCE(DATE_DIFF('day', DATE(jobs.opened_at), "
+        "COALESCE(DATE(jobs.redone_at), CURRENT_DATE)), 9)",
         "COALESCE(DATE_DIFF('hour', jobs.opened_at, "
         "COALESCE(jobs.redone_at, jobs.finished_at)), 9)",
         "CASE WHEN DATE_DIFF('hour', jobs.opened_at, jobs.finished_at) >= 24 THEN jobs.fee END",
@@ -80,6 +83,17 @@ def test_how_long_it_is_is_what_the_sql_gives(sql):
     )
     want = dict(raw(f"SELECT jobs.job_id, CAST({sql} AS DOUBLE) {FROM}"))
     assert got == pytest.approx(want)
+
+
+def test_what_a_column_tells_is_a_day_or_a_time_of_one_or_neither():
+    known = {"opened_at": "time", "logged": "time", "due_on": "day", "paid_on": "day",
+             "noted": "day", "fee": None, "job_id": None}  # fmt: skip
+    assert {name: told_as(KNOWN, "fix.jobs", name) for name in known} == known
+    compact = column("logged", "string", "time", values=["20260704090000"])
+    jobs = JOBS.model_copy(update={"columns": [compact]})
+    assert told_as(snapshot([jobs]), "fix.jobs", "logged") == "time"
+    # A text read as a number is no day of it.
+    assert kept("CAST(jobs.paid_on AS BIGINT) > 5") == set()
 
 
 def test_a_day_less_a_day_is_the_days_between():

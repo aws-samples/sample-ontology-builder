@@ -125,6 +125,9 @@ MOMENTS = {
     "later": {"latest_of": BOTH},
     "later_turned": {"latest_of": BOTH[::-1]},
     "earlier": {"earliest_of": BOTH},
+    "extended_due_extended": {"first_of": [*BOTH, BOTH[0]]},
+    "later_known": {"first_of": [{"latest_of": BOTH}, *BOTH]},
+    "earlier_known": {"first_of": [{"earliest_of": BOTH}, *BOTH]},
 }
 
 
@@ -167,12 +170,22 @@ def lasting(said: str) -> ConditionTree:
         ("made_at today day > 30", "made_at today day >= 30", False),
         ("made_at today day > 30", "made_at july_31 day > 30", False),
         ("made_at july_31 day > 30", "made_at july_31 day >= 31", True),
+        ("made_at july_31 day > 30", "made_at july_31 day > 31", False),
         # Which moment: the first that has a value, the later, the earlier.
         ("done_at extended_else_due second >= 0", "done_at due_at second >= 0", False),
         ("done_at extended_else_due second >= 0", "done_at due_else_extended second >= 0", False),
         ("done_at extended_else_due second >= 0", "done_at later second >= 0", False),
         ("done_at later second >= 0", "done_at earlier second >= 0", False),
         ("done_at later second >= 0", "done_at later_turned second >= 0", True),
+        # Where one has no value: the first is the next, the later and the earlier are none.
+        ("done_at extended_else_due second >= 0", "done_at extended_to second >= 0", False),
+        (
+            "done_at extended_else_due second >= 0",
+            "done_at extended_due_extended second >= 0",
+            True,
+        ),
+        ("done_at later second >= 0", "done_at later_known second >= 0", False),
+        ("done_at earlier second >= 0", "done_at earlier_known second >= 0", False),
     ],
 )
 def test_rows_kept_by_how_long_it_is_from_one_time_to_another(one, other, alike):
@@ -202,7 +215,19 @@ def test_two_days_side_by_side_are_the_days_between_them():
     assert not conditions_alike(late, side_by_side("done_at", ">", "due_at"), DAYS)
     late = lasting("due_at done_at second > 0")
     assert conditions_alike(late, side_by_side("done_at", ">", "due_at"), DAYS)
+    day_late = lasting("due_on done_at day > 0")
+    assert conditions_alike(day_late, side_by_side("due_on", "<", "done_at"), DAYS)
+    assert not conditions_alike(day_late, lasting("due_on done_at day > 1"), DAYS)
+    # Two numbers side by side are no times: a part of one is between them.
+    less = {"op": "-", "left": when("fee"), "right": when("cost")}
+    assert conditions_alike(side_by_side("fee", "<", "cost"), so_long(less, "<", 0))
     # What a time is held against is a time wherever it is read, and what that is.
+    done = lasting("due_at done_at second > 0")
+    for op in ("<", "<="):
+        held = [side_by_side("a_at", op, "b_at"), side_by_side("b_at", "<=", "due_at"), done]
+        least = [side_by_side("a_at", "<=", "b_at"), *held[1:]]
+        read = [ConditionTree(all_of=x) for x in (held, least)]
+        assert conditions_alike(*read) is (op == "<=")
     chain = {"all_of": [
         side_by_side("a_at", "<=", "b_at"), side_by_side("b_at", "<=", "due_at"),
         lasting("due_at done_at second > 0"),
@@ -225,7 +250,9 @@ def test_a_day_a_condition_names_is_held_against_the_day_of_a_time():
     assert not conditions_alike(since, april)
     assert not conditions_alike(april, both("between", ["2026-04-01", "2026-04-29"]))
     # Written another way it is another's to compute: the same as one written the same.
-    for op, value in ((">=", "2026-04-01 09:00:00"), ("like", "2026-04%")):
+    written = ((">=", "2026-04-01 09:00:00"), ("like", "2026-04%"), ("like", "2026-04-01"),
+               ("=", "soon"))  # fmt: skip
+    for op, value in written:
         assert conditions_alike(both(op, value), both(op, value))
         assert not conditions_alike(both(op, value), since)
 
@@ -242,6 +269,19 @@ def test_a_time_held_against_a_number_of_the_row():
     assert not conditions_alike(late(">"), late(">="))
     assert not conditions_alike(late(">"), late(">", "hour"))
     assert not conditions_alike(late(">", "hour"), late(">=", "hour"))
+
+
+def test_two_times_between_held_against_each_other():
+    def quicker(op: str) -> ConditionTree:
+        made, asked = (between(x, "done_at", "minute") for x in ("made_at", "asked_at"))
+        return ConditionTree.model_validate(
+            {"compared": {"expression": made, "op": op, "other": asked}}
+        )
+
+    assert conditions_alike(quicker("<"), quicker("<"))
+    assert not conditions_alike(quicker("<"), quicker("<="))
+    # The quicker of two that end together began the later.
+    assert not conditions_alike(quicker("<"), quicker(">"))
 
 
 def test_a_number_of_the_row_and_a_figure_of_many_of_the_time_between():
