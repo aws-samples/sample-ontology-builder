@@ -385,27 +385,31 @@ class Calculation:
         self._sums = [m.aggregation == "sum" for m in counted]
 
     @staticmethod
-    def _one_of(snapshot: KnowledgeSnapshot, m: Measure, said: list[Said]) -> int | None:
-        """Which condition said holds the column a figure adds up, or takes the average or the
-        most of, to one number, where the knowledge lists none of its own but 0."""
+    def held_to(
+        snapshot: KnowledgeSnapshot, m: Measure, said: list[Said]
+    ) -> Iterator[tuple[int, Decimal]]:
+        """The conditions said that each hold the column a figure adds up, or takes the average
+        or the most of, to one number, and that number, where the knowledge lists none of its
+        own but 0."""
         if m.aggregation in ("count", "count_distinct") or m.column is None:
-            return None
+            return
         column = next(c for c in snapshot.table(m.table).columns if c.name == m.column)
         if any(Decimal(v) for v in column.values):
-            return None
-        return next(
-            (
-                i
-                for i, one in enumerate(said)
-                for x in _leaves(one)
-                if isinstance(x, Condition)
-                and (x.table, x.column, x.op in ("=", "in")) == (m.table, m.column, True)
-                and len(_written(x)) == 1
-                and Decimal(_written(x)[0])
-                and _always(one, x)
-            ),
-            None,
-        )
+            return
+        for i, one in enumerate(said):
+            for x in _leaves(one):
+                if (
+                    isinstance(x, Condition)
+                    and (x.table, x.column, x.op in ("=", "in")) == (m.table, m.column, True)
+                    and len(_written(x)) == 1
+                    and (number := Decimal(_written(x)[0]))
+                    and _always(one, x)
+                ):
+                    yield i, number
+
+    @classmethod
+    def _one_of(cls, snapshot: KnowledgeSnapshot, m: Measure, said: list[Said]) -> int | None:
+        return next((i for i, _ in cls.held_to(snapshot, m, said)), None)
 
     @property
     def share(self) -> bool:
@@ -530,6 +534,27 @@ def _either(found: list[tuple[bool | None, list[int]]]) -> tuple[bool | None, li
     return False, []
 
 
+def _of_a_flag(
+    snapshot: KnowledgeSnapshot, d: HeldDefinition, said: list[Said], beside: int
+) -> bool:
+    """Whether one of the first `beside` of `said` holds a column that a figure adds up to 1,
+    and no value of the column is listed: were it a flag, the figure would be the count of its
+    1s, and this the condition of that figure alone."""
+    ones: set[int] = set()
+    measures = []
+    for m in d.measures:
+        held = () if m.derive is not None else Calculation.held_to(snapshot, m, said)
+        its = {i for i, number in held if number == 1}
+        ones |= {i for i in its if i < beside}
+        flag = Condition(table=m.table or d.table, column=m.column or "", op="=", value="1")
+        count = {"aggregation": "count", "column": None, "filters": [*m.filters, flag]}
+        measures.append(m.model_copy(update=count) if its else m)
+    if not ones:
+        return False
+    it = Calculation(snapshot, d.model_copy(update={"measures": measures}), said)
+    return it.one_figures(sorted(ones), [i for i in it.said if i not in ones])
+
+
 def _said_again(
     snapshot: KnowledgeSnapshot,
     d: HeldDefinition,
@@ -573,6 +598,8 @@ def _said_again(
 
     unread = why([], []) or why(apart, [i for i in apart if i < len(beside)])
     if not unread:
+        if not told and _of_a_flag(snapshot, d, [*beside, *wide], len(beside)):
+            raise Undefined("held.rows_unsettled", d.term)
         return []
     if it.share:
         for n in range(1, len(apart) + 1):
