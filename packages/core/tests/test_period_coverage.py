@@ -1153,6 +1153,12 @@ def test_a_rate_a_document_defines_is_asked_once_of_a_period_its_name_does_not_s
     assert len(_asked(question, of_every_row, known=known)[1]) == 1
     known = _defined(*figures, synonyms=["올해 첫 분기 비중"])
     assert len(_asked(question, first, known=known)[1]) == 1
+    # What another definition is called says nothing of this one.
+    known, called = _defined(*figures), "올해 가입 비중"
+    (this,) = known.terms
+    other = this.held | {"id": "doc:e2e2e2e2", "term": called}
+    known.terms.append(this.model_copy(update={"term": called, "held": other}))
+    assert len(_asked(question, first, known=known)[1]) == 2
 
 
 def test_what_is_told_of_a_definition_s_figure_is_told_apart_from_one_made_of_two():
