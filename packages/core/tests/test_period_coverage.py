@@ -1193,6 +1193,58 @@ def test_a_period_dropped_with_its_list_is_looked_for_in_every_reading_after():
     assert (found.rows, len(given)) == ([["1", "5", "0.2"]], 3)
 
 
+def test_a_period_that_names_none_is_looked_for_no_more_once_it_is_listed_no_more():
+    """A plan or a coupon called by a month: told that no date holds it, or read again for a number
+    it left out, the writer lists it no more. Only of a rate asked about, whose figure of the
+    period holds it, is the period the question's whatever the next reading lists."""
+    fifty = {"kind": "number", "quote": "50 이상", "value": 50, "op": ">="}
+    coupon = {"kind": "period", "quote": "3월"}
+    in_march = _on("ordered_on", "between", ["2026-03-01", "2026-03-31"], ORDERS)
+    of_fifty = _on("amount", ">=", "50", ORDERS)
+    april = _count("4월 가입", APRIL), _count("전체"), RATE
+    for question, first, again, rows in (
+        # Told of it alone.
+        (
+            "3월 개편안 기준으로 G등급 회원 수는?",
+            _spec(["3월"], _count("회원 수", G)),
+            _spec([], _count("회원 수", G)),
+            ["3"],
+        ),
+        # Beside a rate asked about.
+        (
+            "3월 개편안 기준으로 전체 회원 중 4월 가입자의 비율은?",
+            _spec(["3월", "4월"], *april),
+            _spec([], *april),
+            ["1", "5", "0.2"],
+        ),
+        # Told of the number alone, the first having taken the coupon's name for a month.
+        (
+            "3월 쿠폰으로 50 이상 산 주문 수는?",
+            _spec([], _count("주문 수", in_march, of=ORDERS), stated=[coupon, fifty]),
+            _spec([], _count("주문 수", of_fifty, of=ORDERS), stated=[fifty]),
+            ["2"],
+        ),
+    ):
+        found, given = _asked(question, first, again)
+        assert (found.rows, len(given)) == ([rows], 2), question
+
+
+def test_a_mistake_after_a_period_no_date_held_has_no_reading_left():
+    """One that asks which of two numbers was meant leaves the reading a mistake takes; one that
+    tells of a mistake is that reading."""
+    no_grade = _on("no_such", "=", "G")
+    of_march = _spec(["3월"], _count("가입자 수", MARCH))
+    wrong = _spec(["3월"], _count("가입자 수", MARCH, no_grade))
+    found, given = _asked("3월 가입자 수는?", _spec(["3월"], _count("가입자 수")), wrong, of_march)
+    assert not found.rows and len(given) == 2
+    question = "전체 회원 중 3월에 가입한 G등급의 비율은?"
+    share, wrong = (
+        _spec(["3월"], _count("3월 G등급", MARCH, of), _count("전체"), RATE) for of in (G, no_grade)
+    )
+    found, given = _asked(question, share, wrong, share)
+    assert (found.rows, len(given)) == ([["1", "5", "0.2"]], 3)
+
+
 def test_the_periods_a_reading_lists_are_added_to_what_the_one_after_it_states():
     """Its periods alone, beside what the later one states; nothing where that one lists any."""
     month, year = {"quote": "3월", "kind": "period"}, {"quote": "올해", "kind": "period"}

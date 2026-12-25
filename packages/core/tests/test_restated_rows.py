@@ -655,6 +655,50 @@ def test_a_condition_left_out_leaves_out_its_relationship_and_no_other():
         assert (found.refusal.code, readings) == ("spec.relationship_unkept", 2)
 
 
+OF_JULY = {"stated": [{"kind": "period", "quote": "2026년 7월"}], "time_sense": "period"}
+JULY = [cond("day", "between", ["2026-07-01", "2026-07-31"])]
+JUNE = ("r9", "m1", "N", "oil", "done", 100.0, date(2026, 6, 30), "m1")
+MOVED_SINCE_JUNE = {**MOVED_ROWS, "plant.repairs": [*MOVED_ROWS["plant.repairs"], JUNE]}
+
+
+def test_a_condition_left_out_stays_out_of_the_reading_sent_back_after_it():
+    """Told of its rows the writer leaves a condition out, and is then told of the month no date
+    of it holds. The next reading keeps the relationship the one before it chose, and says
+    nothing of the one left out: said again, or another in its place, it is not run."""
+    view, now = of_two_ways(MOVED), count("l1", of_l1("now"))
+
+    def moved(*beside, line=now, on=JULY):
+        return spec(ref(MOVED, "이동비율", filters=[*beside]), line, **OF_JULY, filters=on)
+
+    def then(third):
+        question = "2026년 7월의 이동비율과 지금 일라인의 수리 건수는?"
+        first, second = moved(of_l1("old"), on=[]), moved(on=[])
+        return answered(view, question, first, second, third, data=MOVED_SINCE_JUNE)
+
+    found, readings = then(moved())
+    assert (found.status, readings, found.rows[0]) == ("answered", 3, ["1.25", "5", "4"])
+    for third in (moved(of_l1("old")), moved(line=count("l1", of_l1("old")))):
+        found, readings = then(third)
+        assert (found.refusal.code, readings) == ("spec.relationship_unkept", 3)
+
+
+def test_a_relationship_is_first_chosen_by_no_reading_sent_back():
+    """The first refers to a definition of two relationships and is told of the month; the next to
+    one of none, and is told of its rows. A third that chooses one of the two is another question's:
+    not run, as it is not on the reading right after the first."""
+    view = of_two_ways(MOVED, RATE)
+
+    def of_rework(*beside):
+        return spec(ref(RATE, "재작업률", filters=[*beside]), **OF_JULY, filters=JULY)
+
+    first, second = spec(ref(MOVED, "이동비율"), **OF_JULY), of_rework(cond("rework", "!=", "N"))
+    for third, end in ((of_rework(), "answered"), (of_rework(of_l1("now")), "not_answerable")):
+        question, data = "2026년 7월의 재작업률은?", MOVED_SINCE_JUNE
+        found, readings = answered(view, question, first, second, third, data=data)
+        assert (found.status, readings) == (end, 3)
+    assert found.refusal.code == "spec.relationship_unkept"
+
+
 # Definitions of other shapes.
 
 
