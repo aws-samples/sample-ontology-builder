@@ -55,6 +55,7 @@ from core.knowledge.definition_structure import (
     measurable,
     measured,
     measurement,
+    one_is_enough,
     rivals,
     said_among,
     says,
@@ -2085,17 +2086,18 @@ def counted_with(
 
 def computed(d: DocumentDefinition) -> bool:
     """Whether a definition's words say what a calculation is read from: a number (figured), or
-    rows its structure does not hold whole (partial), by another definition's figure, by one of
-    several conditions that is enough, or as one of several classes. Said of a column alone,
-    what it says of the column's numbers ("below 3 is poor") is classes too. Not where all a
-    reading left out is a remark: it computes nothing."""
+    rows its structure does not hold whole (partial, or held against a metric so), by another
+    definition's figure, by one of several conditions that is enough, or as one of several
+    classes. Said of a column alone, what it says of the column's numbers ("below 3 is poor")
+    is classes too. Not where all a reading left out is a remark: it computes nothing."""
     if figured(d):
         return True
     if not d.word or d.members:
         return False
-    if d.partial is not None:
-        return any(x.get("what") != "remark" for x in d.partial.get("left_out", []))
     read = d.structure or {}
+    if part := d.partial or (read if read.get("mapped") is False else None):
+        told = StructuredDefinition.model_validate({"mapped": False, **part})
+        return one_is_enough(told) or any(p.what != "remark" for p in told.left_out)
     counts = ("aggregation", "conditions", "comparisons", "related_rows", "code_labels")
     if not read.get("column") or any(read.get(key) for key in counts):
         return False

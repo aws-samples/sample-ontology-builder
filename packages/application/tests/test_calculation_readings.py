@@ -175,6 +175,14 @@ def left(*each: str) -> dict[str, Any]:
     return {"table": "dw.moves", "left_out": [{"words": "-", "what": what} for what in each]}
 
 
+def one_of(*limits: int, **read: Any) -> dict[str, Any]:
+    """What was read of "over 5 far, or over 30 far with a load": each limit a condition, one of
+    which is enough. Whether another is needed beside one of them it does not say."""
+    where = {"table": "dw.moves", "column": "distance", "op": ">"}
+    each = [{**where, "value": str(limit)} for limit in limits]
+    return {"mapped": False, "table": "dw.moves", "joined": "any", "conditions": each, **read}
+
+
 @pytest.mark.parametrize(
     ("d", "is_read"),
     [
@@ -184,6 +192,15 @@ def left(*each: str) -> dict[str, Any]:
         (said("Far", partial=left("condition")), True),
         (said("Far", partial=left("remark", "other_class")), True),
         (said("Far", partial=left("remark")), False),
+        # One of several conditions is enough: no other part is left out, or a remark is.
+        (said("Far", partial=one_of(5, 30)), True),
+        (said("Far", partial=one_of(5, 30, left_out=left("remark")["left_out"])), True),
+        (said("Far", partial=one_of(5, left_out=left("remark")["left_out"])), False),
+        # Held against a metric of its word: what was read of it stands as its structure.
+        (said("Far", structure=one_of(5, 30), pending=["m1"]), True),
+        (said("Far", structure={"mapped": False, **left("condition")}, pending=["m1"]), True),
+        (said("Far", structure={"mapped": False, **left("remark")}, pending=["m1"]), False),
+        (said("Far", structure={"mapped": True, **left("remark")}, metrics=["m1"]), False),
         # What a column's numbers are called, by its words alone.
         (said("Far", "Below 3 is near, 3 to 6 far.", structure={"column": "distance"}), True),
         (said("Far", "How far it went.", structure={"column": "distance"}), False),

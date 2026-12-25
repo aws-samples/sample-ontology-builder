@@ -678,13 +678,19 @@ def settled(
         # The class a rule of no word puts its rows in. A definition's is the word itself.
         read = read.model_copy(update={"assigns": ""})
     apart = [p.words for p in read.left_out if _tells_apart(snapshot, word, read, p)]
-    several = len(read.conditions) + len(read.comparisons) + len(read.related_rows) > 1
-    if read.joined == "any" and several:
+    if one_is_enough(read):
         apart.append("하나만 맞아도 되는 조건들")
     says = read.table is not None or bool(read.code_labels) or bool(read.reads)
     return StructuredDefinition.model_validate(
         read.model_dump() | {"mapped": says and not apart, "unmapped": apart}
     )
+
+
+def one_is_enough(read: StructuredDefinition) -> bool:
+    """Whether one of its several conditions is enough: a structure holds them as all needed,
+    so none is the whole of it."""
+    several = len(read.conditions) + len(read.comparisons) + len(read.related_rows) > 1
+    return read.joined == "any" and several
 
 
 def _amounts_unnamed(snapshot: KnowledgeSnapshot, read: RecordedDefinition) -> RecordedDefinition:
