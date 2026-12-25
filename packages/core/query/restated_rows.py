@@ -73,7 +73,10 @@ read as what is said beside is, but
   it; where of one figure nothing says whether it is of the term, it is sent back, never lost
   of it unsaid;
 - a number of its own it gives ("the hours per repair, of the reworked") is as it is written,
-  and so is one on a column nothing is known of.
+  and so is one on a column nothing is known of. Not one that may be the definition's own but
+  for its relationship, which it names none of while two are named beside it ("of the machines
+  once of site A, the share of L1", and L1 again): they reach one row, so nobody is asked which
+  it is by, and it is sent back as beside the definition (2026-12-25: L1 of L1, 1).
 """
 
 import itertools
@@ -841,14 +844,28 @@ class _Reader:
         ways = candidate_paths(self.snapshot, start, table)
         if len(ways) != 1:
             return None
-        [group] = relationships(self.snapshot, start, table)
-        named = self._named.intersection(tuple(j.id for j in chain) for chain in group)
+        named = self._roles(start, table)
         return next(iter(named or ways)) if len(named) < 2 else None
+
+    def _roles(self, start: str, table: str) -> set[tuple[str, ...]]:
+        """Of the relationships from `start` to `table`, where they are one, those that what is
+        read beside each other names."""
+        groups = relationships(self.snapshot, start, table)
+        ways = groups[0] if len(groups) == 1 else ()
+        return self._named.intersection(tuple(j.id for j in chain) for chain in ways)
 
     @cached_property
     def _named(self) -> set[tuple[str, ...]]:
         """The relationships that what is read beside each other names."""
         return {tuple(ref.via) for x in self._about for _, ref in references(x) if ref.via}
+
+    def of_neither(self, said: _Said, start: str) -> bool:
+        """Whether `said` names no relationship to a table of which two are named beside it. They
+        are one to the plan, which asks nothing then and would read it by either."""
+        return any(
+            way is None and len(self._roles(start, table)) > 1
+            for table, _, way in _columns(self.every([said], start))
+        )
 
     def _of(self, table: str, column: str) -> _Values:
         if (table, column) not in self._values:
@@ -1395,8 +1412,11 @@ def _beside(
     rest = [x for x in (*beside, *wide) if x not in apart]
 
     def known(by: list[_Said]) -> bool:
-        # Of the whole question, on a column nothing is known of, it is as it is written.
-        return any(x in beside for x in by) or any(
+        # Of the whole question, on a column nothing is known of, it is as it is written; not
+        # where what is not known is which of two relationships said beside it is its own.
+        if any(x in beside or any(reader.of_neither(x, f.start) for f in figures) for x in by):
+            return True
+        return any(
             reader.always(lambda kind, kept=kept: not _keep_all(kept, kind), (), kept) is False
             for kept in (reader.every(by, f.start) for f in figures)
         )

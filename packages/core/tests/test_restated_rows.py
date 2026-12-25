@@ -11,6 +11,7 @@ code of what the writer is told in place of them; `kept` those of the same writt
 
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from itertools import product
 
 import pytest
 from test_query_semantics import (
@@ -674,6 +675,31 @@ def test_where_both_of_them_are_named_one_that_is_not_is_of_neither(mine, other)
     asked = spec(ref(share, filters=[site, L1]))
     assert told(view, asked, "일라인비중은?", SAME_MACHINE) == UNSETTLED
     assert told(view, spec(ref(share, filters=[site])), "?", SAME_MACHINE) == [(0.5, 3, 6)]
+
+
+@pytest.mark.parametrize("mine", [None, "now", "old"])
+def test_nor_is_one_of_the_whole_question_where_both_are_named(mine):
+    """2026-12-25: said of the question, and not of the figure, it was taken as written: the plan
+    read it by the definition's relationship, L1 of L1, and the share was 1."""
+    share = definition("16", "일라인비중", count("l1", of_l1(mine) if mine else L1), count("n"))
+    as_one, apart = of_ways_read_as_one(share), of_two_ways(share)
+    for site, beside in product((None, "now", "old"), repeat=2):
+        on_a = [on_machine("site", "=", "A", via=[site])] if site else []
+        of_it = [count("beside", of_l1(beside))] if beside else []
+        named = {way for way in (mine, site, beside) if way}
+        for said in (
+            spec(ref(share), *of_it, filters=[L1, *on_a]),
+            spec(ref(share), *of_it, filters=[{"all_of": [*on_a, L1]}]),
+            spec(ref(share, filters=[L1]), *of_it, filters=on_a),
+        ):
+            found = told(as_one, said, "일라인비중은?", SAME_MACHINE)
+            if mine and len(named) > 1:
+                assert found == UNSETTLED
+            else:  # one that names none is what the definition's own is, that names none too
+                assert found[0][0] == (0.5 if site else 0.625)
+        # No analysis read the two as one: which it is by is asked of the person, as before.
+        said = spec(ref(share), *of_it, filters=[L1, *on_a])
+        assert told(apart, said, "일라인비중은?", SAME_MACHINE) in ("path.ambiguous", UNSETTLED)
 
 
 @pytest.mark.parametrize(
