@@ -15,8 +15,8 @@ from core.knowledge.model import KnowledgeSnapshot
 RULES_UNHELD_FIELD = (
     "묻는 수치를 정하는 document_rules의 조건·한도·계산 가운데 이 질의가 담지 못했거나 비슷하게만 "
     "담은 것: 문서의 그 말 그대로 하나씩(원문의 언어로). 모두 담았으면 []. 행마다 끝수를 처리한 뒤 "
-    "더하라는 것은 계산의 단계라 적고, 보이는 자릿수나 보이는 방법은 적지 않는다. reason에만 적고 "
-    "답하지 않는다"
+    "더하라는 것도 계산의 단계라 담지 못했으면 적고, 보이는 자릿수나 보이는 방법은 적지 않는다. "
+    "reason에만 적고 답하지 않는다"
 )
 # The code such a query is passed on by, and the shape it is counted under: never the
 # document's words.
