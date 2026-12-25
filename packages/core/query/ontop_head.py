@@ -315,7 +315,8 @@ def _condition(term: Term, read: Head) -> exp.Expression:
     if name == "IS_NOT_NULL" and len(a) == 1:
         return exp.Not(this=exp.Is(this=_value(a[0], read), expression=exp.Null()))
     if name == "IS_TRUE" and len(a) == 1:
-        return exp.Is(this=_condition(a[0], read), expression=exp.true())
+        # Trino's IS TRUE: written so, a NOT of it keeps the rows the condition is unknown of.
+        return exp.NullSafeEQ(this=exp.paren(_condition(a[0], read)), expression=exp.true())
     if name == "NOT" and len(a) == 1:
         return exp.Not(this=exp.Paren(this=_condition(a[0], read)))
     if re.fullmatch(r"AND\d+", name) and a:

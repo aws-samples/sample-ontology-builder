@@ -182,6 +182,7 @@ from core.query.told_parts import (
 )
 from core.query.tooluse import decoded
 from core.query.trim import FINDINGS, TARGET_TOKENS, TRIM_ORDER, Fitted, fit
+from core.query.truth_tests import truth_tests
 from core.query.untold_values import UNTOLD_SAID, Given, given, sql_conditions, untold_in
 from core.query.untold_values import repair as untold_repair
 from core.query.untold_values import sent_notes as untold_notes
@@ -1289,7 +1290,7 @@ def _answer_once(
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
             )
-        sql = written.sql.strip().rstrip(";")
+        sql = truth_tests(written.sql.strip().rstrip(";"))
         from core.query.fixed_char_list import displayed as display_fixed_char_ids
 
         sql = display_fixed_char_ids(sql, question, snapshot)
