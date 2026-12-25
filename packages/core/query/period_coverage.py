@@ -422,6 +422,18 @@ def read_again(
     return ReadAgain(same=left and how == {"same"}, first="gone" in how)
 
 
+def with_its_periods(question: str | None, first: QuerySpec, again: QuerySpec) -> QuerySpec:
+    """A reading after one asked about figures made of two (read_again), with the periods the
+    first listed where it lists none. They are the question's whichever reading lists them, and
+    the first's figures hold each. With none, no date is looked for: a reading that dropped the
+    period is answered, and a rate a document defines of a table with no time of its own is
+    refused as one of no time (a model asked so, 2026-12-25: 3 of 9 right rates were)."""
+    if periods_said(question, again):
+        return again
+    listed = [x for x in first.stated if x.kind == "period"]
+    return again.model_copy(update={"stated": [*again.stated, *listed]})
+
+
 def _made(
     snapshot: KnowledgeSnapshot, measures: Sequence[Measure]
 ) -> list[tuple[str, tuple[int, ...]]]:

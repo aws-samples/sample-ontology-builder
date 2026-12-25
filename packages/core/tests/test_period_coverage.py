@@ -1161,6 +1161,37 @@ def test_a_rate_a_document_defines_is_asked_once_of_a_period_its_name_does_not_s
     assert len(_asked(question, first, known=known)[1]) == 2
 
 
+def test_a_rate_asked_about_is_of_the_question_s_period_where_the_next_reading_lists_none():
+    """Its writer says that the rate is right as it is, or whose rows it is of, and lists no period:
+    the question has one still. A table of no time of its own is counted by the dates the rate
+    says, not refused as one that has none."""
+    known = _defined(_count("1분기", FIRST_QUARTER), _count("회원"), RATE)
+    question, sense = "올해 1분기 가입 비중은?", {"time_sense": "period"}
+    first = _spec(["올해 1분기"], SHARE_OF_FIRST, **sense)
+    named = {"used_terms": ["1분기 가입 비중"]}
+    of_this_year = SHARE_OF_FIRST | {"filters": [THIS_YEAR]}
+    for again, rows in (
+        (_spec([], SHARE_OF_FIRST, **sense, **named), ["0.4", "2", "5"]),
+        (_spec([], of_this_year, **sense, **named), ["0.5", "2", "4"]),
+    ):
+        found, given = _asked(question, first, again, known=known)
+        assert (found.rows, len(given)) == ([rows], 2)
+        assert _said(found)[0].startswith("1분기")
+
+
+def test_a_period_dropped_with_its_list_is_looked_for_in_every_reading_after():
+    """3 of grade G of 5, for the one of March: told of the period, its writer lists none again."""
+    question = "전체 회원 중 3월에 가입한 G등급의 비율은?"
+    first = _spec(["3월"], _count("3월 G등급", MARCH, G), _count("전체"), RATE)
+    dropped = _spec([], _count("G등급", G), _count("전체"), RATE)
+    assert _asked(question, dropped)[0].rows == [["3", "5", "0.6"]]
+    found, given = _asked(question, first, dropped)
+    assert not found.rows and len(given) == 3
+    # Mended then, it is answered.
+    found, given = _asked(question, first, dropped, first)
+    assert (found.rows, len(given)) == ([["1", "5", "0.2"]], 3)
+
+
 def test_what_is_told_of_a_definition_s_figure_is_told_apart_from_one_made_of_two():
     of_all = OneSided("비율", ("3월",), "전체", True, 0)
     defined = OneSided("해지율", ("올해", "1월"), "구독", True, 0, "defined")

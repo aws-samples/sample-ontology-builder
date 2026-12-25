@@ -1260,6 +1260,7 @@ def _spec_path(
     periods_sent = False
     sides_told: list[period_coverage.OneSided] = []
     sides_asked: Authored | None = None
+    dated_by: QuerySpec | None = None  # the one whose periods the readings after it are of
     which_spent = 0
     # Whether a reading was sent back for a formula the question says that it does not
     # compute (the formula gate, _what_it_asks): once, in the readings' own turns.
@@ -1363,6 +1364,9 @@ def _spec_path(
                 authored = sides_asked
                 state = replace(state, failed=None, why="", sent="")
             sides_asked, moved = None, again_read.moved
+        if dated_by is not None:
+            listed = period_coverage.with_its_periods(question, dated_by, authored.spec)
+            authored = replace(authored, spec=listed)
         if state.kept is not None:
             # Read again to mend one part of a reading whose roles are locked (AttemptState.
             # mend): it runs only if it keeps the relationships that reading selected; a
@@ -1689,6 +1693,8 @@ def _spec_path(
                 periods_sent = periods_sent or bool(undated)
                 sides_told += rates
                 sides_asked = authored if rates and len(repairs) == 1 else None
+                if rates and not undated:
+                    dated_by = authored.spec
                 if len(repairs) == 1 and (rates or held.rows_told is not None):
                     which_spent += 1
                     state = replace(state, readings=state.readings + 1)
