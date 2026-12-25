@@ -5,7 +5,8 @@ no aggregation of its own beside it.
 A spec engine writes the revenue of a table as its published metric one time and as
 sum(amount) over the table the next; both say the same, yet the metric carries what the
 analysis decided about it (its time column, its caveats). Settled here, every run
-computes it the same way.
+computes it the same way. One counted by a date the metric is not (jobs by the day they
+were delivered, where the metric's is the day they were received) is not that metric.
 """
 
 import os
@@ -21,7 +22,7 @@ from core.knowledge.model import (
 )
 from core.knowledge.semantics import _norm, namesakes
 from core.knowledge.sql import table_cover
-from core.knowledge.time_sense import last_activity
+from core.knowledge.time_sense import last_activity, record_keeping
 from core.query.asked_words import READER
 from core.query.notes import Note, note
 from core.query.period_coverage import periods_said, unheld
@@ -119,8 +120,34 @@ def _named_metric(
     return metric
 
 
+def _dates_named(spec: QuerySpec, table_id: str | None) -> set[str]:
+    """The dates of a table's own rows the spec counts them by, as it names them: the one its
+    period is on, else those it is broken down by (the plan's time of a figure of no metric:
+    plan/resolve_fields.time_of)."""
+    asked = spec.period or spec.period_relative
+    on = asked.column if asked is not None else None
+    if on is not None and on.table == table_id and on.column and not on.via:
+        return {on.column}
+    return {
+        d.column
+        for d in spec.dimensions
+        if d.time_grain and d.table == table_id and d.column and not d.via
+    }
+
+
+def _counted_by(table: TableKnowledge | None, metric: MetricKnowledge, dates: set[str]) -> bool:
+    """Whether a figure of rows counted by `dates` is a metric's: one of another date of its
+    own is another figure (the jobs delivered in March are no metric of the jobs received in
+    it), of the same column and the same aggregation or not."""
+    own = metric.time_column
+    if own is None or not dates or table is None or record_keeping(table, own):
+        return True
+    return dates == {own}
+
+
 def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     published = [m for m in snapshot.metrics if m.status == "valid"]
+    tables = {t.id: t for t in snapshot.tables}
     measures = []
     for measure in spec.measures:
         if (named := _named_metric(snapshot, published, measure, spec)) is not None:
@@ -139,6 +166,7 @@ def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
                 and m.target_column == measure.column
                 and not m.filters
                 and not m.divide_by
+                and _counted_by(tables.get(m.table), m, _dates_named(spec, m.table))
             ]
             if len(same) == 1:
                 measure = Measure(metric=same[0].id, label=measure.label)
