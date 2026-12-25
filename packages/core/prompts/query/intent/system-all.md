@@ -51,6 +51,7 @@ missing: a confident guess becomes a wrong number a person trusts.
   rows out, or to read them as a number, is not this one.
 - Conditions for one measure only (the rows a numerator counts) are that measure's
   `filters`; QuerySpec.filters hold for every measure.
+{{> query/semantics/one-figure}}
 - A number the question compares a metric's own column with ("15분 이상", "[N]분 넘게",
   "at least [N] minutes", "[열] [N] 초과") is listed once in `stated` (kind number, below)
   and that measure's `stated` holds its place in that list (from 0). The code picks the

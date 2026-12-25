@@ -22,6 +22,7 @@ Rules:
 {{> query/semantics/reading}}
 {{> query/sparql/lifecycle}}{{> query/semantics/per-bucket}}
 {{> query/semantics/population}}
+{{> query/semantics/one-figure}}
 {{> query/semantics/rates}}
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
   Event tables: a period filters the event's time column and the partition. Snapshot

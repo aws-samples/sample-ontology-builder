@@ -262,7 +262,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-25: of each word read by a guess the writer says whether someone
         # has to set what counts and what else of the catalog it could be (assumed_words): a
         # name that could be nothing else is read and said with the answer, never asked.
-        == "a9ab591b207ab9e368b8573ccb9a2464ac256c30d3d841a8b80c530ebe2a2746"
+        # Repinned 2026-12-25: what the question says of one figure is no condition of the
+        # others (semantics/one-figure), told to all three writers.
+        == "c612b775f212fa79ee2634da942200c98752c52da96fc6ff4324889d3a7df971"
     )
 
 

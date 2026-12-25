@@ -146,10 +146,12 @@ PLAIN = snapshot(
 # Repinned 2026-12-25 for intent: `sort` orders the rows by several things in turn.
 # Repinned 2026-12-25 for intent: of each word read by a guess, whether it needs a rule and
 # what else it could be (`needs_rule`, `could_be`).
+# Repinned 2026-12-25 for all three: what the question says of one figure is no condition of
+# the others (semantics/one-figure).
 BEFORE = {
-    intent: "cb1d8780fa14559915d72f08d6817eaeae98ba6850caef8c095faf2a5c5c1cad",
-    sparql: "bd7099d1d7c31b00690c41276e1f59387e1300a5f303ccb01eba6c0ca3ebda00",
-    direct: "6b9996b14aaad7212937a8db142aaac5913269e869816474a29cd16898399499",
+    intent: "0aa3fbf69736f51298baf98ab97faf96908c84ab29c50cefa29254746f2b9297",
+    sparql: "508a0845efdfc624c3c4b585993317dee2d6584a0d7c0f217c6e88e5d763df30",
+    direct: "e48d605ec1e710964e65ee762c33fb429eaebf5d3195561494cee3936b727657",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
