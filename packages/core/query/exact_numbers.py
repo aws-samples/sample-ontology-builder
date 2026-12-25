@@ -699,6 +699,14 @@ def _at_double_digits(node: exp.Expr | None) -> bool:
     return isinstance(bare, exp.TryCast) and isinstance(_bare(bare.this), exp.Format)
 
 
+def at_double_digits(node: exp.Expr) -> exp.Expr | None:
+    """What double_digits wrote at its 15 significant digits (the value its format reads);
+    None for any other node."""
+    written = _bare(node.this) if isinstance(node, exp.TryCast) else None
+    read = written.expressions if isinstance(written, exp.Format) else []
+    return read[0] if len(read) == 1 else None
+
+
 def _exact_key(value: exp.Expr | None, kinds: NumberKinds) -> exp.Expr | None:
     """A value a reader compares, orders or partitions by, as it keeps the ties its exact
     numbers make: a sum of exact numbers cast to DOUBLE or REAL without the casts (the

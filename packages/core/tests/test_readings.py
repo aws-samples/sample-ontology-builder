@@ -15,6 +15,7 @@ from core.analysis.athena import QueryResult
 from core.analysis.interpret import Filter
 from core.documents.evidence import GivenRule
 from core.query.answer import answer
+from core.query.exact_numbers import exact_numbers_of
 from core.query.readings import as_shown, percent_text, spec_readings, sql_readings
 from core.query.spec import Derived, Dimension, Expression, InnerQuery, Measure, QuerySpec
 
@@ -28,6 +29,7 @@ ROWS = metric("d.gadget", "rows", "행 수", aggregation="count").model_copy(
 PER = metric("d.gadget", "per", "기기당 행 수", aggregation="count").model_copy(
     update={"target_column": None, "divide_by": "d.gadget.all"}
 )
+GADGETS = {"d.gadget": {"gadget_id": "varchar", "state": "varchar"}}
 
 
 def test_a_share_reads_as_a_percent_and_a_ratio_of_other_things_as_a_number():
@@ -170,6 +172,10 @@ def test_a_share_in_sql_another_path_wrote_reads_as_a_percent():
     # Already a percentage (100 *), or rows per gadget: not a fraction of a whole.
     scaled = shared.replace("SELECT CAST", "SELECT 100.0 * CAST")
     assert sql_readings(scaled, 1) == [""]
+    # The same as the SQL runs, each at a double's 15 significant digits (exact_numbers).
+    exact = [exact_numbers_of(sql, GADGETS) for sql in (shared, scaled)]
+    assert all("FORMAT(" in sql for sql in exact)
+    assert [sql_readings(sql, 1) for sql in exact] == [["percent"], [""]]
     per = 'SELECT COUNT(*) / COUNT(DISTINCT t0."gadget_id") AS per FROM "d"."gadget" AS t0'
     assert sql_readings(per, 1) == [""]
     assert percent_text("0.3949") == "39.49%" and percent_text("0.000123") == "0.0123%"
