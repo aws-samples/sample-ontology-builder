@@ -42,6 +42,7 @@ from oracle.generator import (
     SAME_ROWS_KINDS,
     SENSE_KINDS,
     SHAPES,
+    TIED_ROWS_KINDS,
     TOP_SHARE_KINDS,
     WHEN_MISSING_KINDS,
     RandomChooser,
@@ -74,6 +75,7 @@ from oracle.generator import (
     same_rows_example,
     sense_example,
     shaped_example,
+    tied_rows_example,
     top_share_example,
     typed_world,
     unsupported_ratio_example,
@@ -82,7 +84,14 @@ from oracle.generator import (
 from oracle.interpreter import Undefined, interpret
 from oracle.known import known
 from oracle.plan_survey import survey_subset
-from oracle.test_role_generator import names_each_code, says_what_it_followed, told_so
+from oracle.test_role_generator import (
+    TIED,
+    names_each_code,
+    says_what_it_followed,
+    says_whose_rows,
+    tied_or_refused,
+    told_so,
+)
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
@@ -225,6 +234,33 @@ def test_every_thing_reached_by_two_relationships_that_are_one_answers_as_the_in
     print("every thing by either:", dict(kinds))
     assert not wrong, wrong[:5]
     assert kinds["match"] >= n * 2 // 5 and kinds["named"] >= n // 20
+
+
+def test_rows_elsewhere_of_a_subject_named_twice_answer_as_the_interpreter_ties_them():
+    """Definition tables rows_in.tie and path.same_rows: by the one the question names of the
+    relationships that are one, else by one of them; refused where whose rows they are is not
+    known."""
+    kinds: Counter = Counter()
+    features: Counter = Counter()
+    wrong = []
+    n = max(len(TIED_ROWS_KINDS) * 30, N // 5)
+    for i in range(n):
+        kind = TIED_ROWS_KINDS[i % len(TIED_ROWS_KINDS)] if i % 2 else TIED[i // 2 % len(TIED)]
+        ex = tied_rows_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[f"{kind}: {out.kind}"] += 1
+        if not tied_or_refused(kind, out):
+            wrong.append((i, kind, out.kind, out.refusal[:80], out.detail[:200]))
+        elif not says_whose_rows(ex):
+            wrong.append((i, kind, "not said", "", ""))
+        elif out.kind == "match":
+            features.update(f for f in ex.features if f.startswith("rows_in.tied."))
+    print("rows elsewhere tied by one of two:", dict(sorted(kinds.items())))
+    print("  of them answered:", dict(sorted(features.items())))
+    assert not wrong, wrong[:5]
+    uses = ("rows", "measure", "breakdown", "over", "two_tables", "both_sides")
+    of = ("of.routes", "of.locations", "of.visits")
+    assert all(features[f"rows_in.tied.{f}"] >= n // 40 for f in (*uses, *of)), dict(features)
 
 
 def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():

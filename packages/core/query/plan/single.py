@@ -774,6 +774,7 @@ def semi_join(
         span=r.span,
         period=r.period,
         having=r.having,
+        followed=r.followed,
         source=frozenset({r.source}),
     )
 

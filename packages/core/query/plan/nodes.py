@@ -47,6 +47,7 @@ from core.query.plan.bound import (
     BoundTree,
     FigureOperand,
     Grain,
+    OneOf,
     OwnRule,
     ParentRule,
     Shift,
@@ -346,6 +347,8 @@ class SemiJoin(Part):
     period: BoundPeriod | None = None
     # Definition table rows_in.having: the subjects whose other rows come to so much.
     having: BoundHaving | None = None
+    # The relationships `mine` and `theirs` are read by, where each is one of several (OneOf).
+    followed: tuple[OneOf, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.mine or len(self.mine) != len(self.theirs):

@@ -430,6 +430,12 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # it is ambiguous, whatever the rows hold. What it is read by never says which was meant, so
 # where a definition asks whether two references follow one relationship (D45), one that names
 # none follows each of them.
+# Rows elsewhere (D8, definition table rows_in.tie): where several joins of a table hold their
+# subject's own key, its rows are tied by the one of them the question names, wherever a `via`
+# of it starts so, else by any of them (here the last), where they are all one relationship and
+# every row the fact was read over reached its subject: one that did not is still of whom its
+# key says, and the fact says nothing of the keys of rows that reach none. Not so, or two of
+# them named: whose rows are asked about is not known, refused.
 JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in the digest
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
@@ -2603,6 +2609,18 @@ class During:
         return [{**r, _DURING: {self.during.table: p}} for r in rows for p in self._inside(r)]
 
 
+def _first_joins(asked: Any) -> Iterator[str]:
+    """The joins the relationships a question names start by, wherever it names one (a `via`)."""
+    if isinstance(asked, list | tuple):
+        for one in asked:
+            yield from _first_joins(one)
+    elif isinstance(asked, BaseModel):
+        if via := getattr(asked, "via", None):
+            yield via[0]
+        for name in type(asked).model_fields:
+            yield from _first_joins(getattr(asked, name))
+
+
 class Presence:
     """rows_in (D8): whether a counted row's subject has rows in another table."""
 
@@ -2611,6 +2629,7 @@ class Presence:
         self.data, self.counted, self.rows_in = data, counted, rows_in
         self.spec = ctx.spec
         other = rows_in.table
+        self.ends = (counted, other)
         data.table(other)
         subject = rows_in.subject or self._subject(counted, other)
         self.subject = subject
@@ -2846,6 +2865,9 @@ class Presence:
         data = self.data
         if table_id == subject:
             joins = [j for j in data.joins if j.parent_table == subject]
+            if (elsewhere := next((t for t in self.ends if t != subject), None)) is not None:
+                # The subject itself, by the columns the other table's rows hold of it.
+                joins = [self._joined(elsewhere, subject)]
             own = self._own_key(table_id)
             if not joins and own is not None:
                 return lambda r: (r.get(own),)
@@ -2856,15 +2878,34 @@ class Presence:
                 return lambda r: (who_is(ident, r, counted),)
             if not joins:
                 raise uncovered("rows_in.tie", subject)
-            columns = [p for _, p in joins[0].pairs]
+            columns = sorted(p for _, p in joins[0].pairs)
             mine = data.table(table_id)
             return lambda r: tuple(who_is(row_identity(mine, c), r, c) for c in columns)
-        found = joins_to(data, table_id, subject)
-        if len(found) != 1:
-            raise uncovered("rows_in.tie", f"{table_id} -> {subject}")
-        pairs = sorted(found[0].pairs, key=lambda p: p[1])
+        pairs = sorted(self._joined(table_id, subject).pairs, key=lambda p: p[1])
         here = data.table(table_id)
         return lambda r: tuple(who_is(row_identity(here, c), r, c) for c, _ in pairs)
+
+    def _joined(self, table_id: str, subject: str) -> JoinKnowledge:
+        """The join a table's rows name their subject by: the one there is, or the one to its
+        own key (joins_to), or of several to that one of them (D50)."""
+        data = self.data
+        found = joins_to(data, table_id, subject)
+        own = self._own_key(subject)
+        keyed = [j for j in found if [p for _, p in j.pairs] == [own]]
+        if len(found) > 1 and len(keyed) > 1:
+            paths = {(j.id,) for j in keyed}
+            told = [f for f in data.snapshot.same_rows if len(paths & {*map(tuple, f.paths)}) > 1]
+            named = [j for j in keyed if j.id in set(_first_joins(self.spec))]
+            if (
+                not data.one_relationship([[j] for j in keyed])
+                or any(f.met < f.rows for f in told)
+                or len(named) > 1
+            ):
+                raise Undefined("rows_in.tie", f"{table_id} -> {subject}: {sorted(paths)}")
+            found = (named or keyed)[-1:]
+        if len(found) != 1:
+            raise uncovered("rows_in.tie", f"{table_id} -> {subject}")
+        return found[0]
 
     def _target_rows(self, ctx: Context, other: str) -> list[dict]:
         """within='ever': every row of every day. 'question': the question's period on the

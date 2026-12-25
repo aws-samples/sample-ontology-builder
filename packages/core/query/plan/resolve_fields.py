@@ -116,11 +116,13 @@ from core.query.plan.resolve_tables import (
     bound_column,
     bound_table,
     join_path,
+    read_by,
     relationships,
     table_rules,
 )
 from core.query.plan.roster import bound_roster
 from core.query.plan.row_pick import picked_rows
+from core.query.plan.same_rows import standing_for, together, told_of
 from core.query.requested_entity import document_name_permitted, requested_in_words
 from core.query.spec import (
     RANK_OPS,
@@ -1311,6 +1313,9 @@ def _during(
         "during",
         reading,
     )
+    if rows.followed:
+        # Which of several relationships its periods are met by is not said of them yet.
+        raise ResolveError("rows_in.tie", table=periods.id, subject=rows.subject.id)
     inside = BoundInside(
         own=_reached(
             snapshot, counted, asked.column.table, asked.column.column, via=asked.column.via
@@ -1494,13 +1499,44 @@ def _tied(
     if len(found) > 1:
         # Of two ways to the subject, the one to its own key (D8): another (a member's
         # highest character) points at one of its attributes, not at who it is.
-        key = own_key(snapshot.table(subject))
-        keyed = [j for j in found if key is not None and [p for _, p in j.pairs] == [key]]
+        keyed = _by_own_key(snapshot, table_id, subject)
         found = keyed if len(keyed) == 1 else found
     if len(found) != 1:
         raise ResolveError("rows_in.tie", table=table_id, subject=subject)
     pairs = sorted(found[0].pairs, key=lambda p: p[1])
     return [c for c, _ in pairs], [p for _, p in pairs]
+
+
+def _by_own_key(snapshot: KnowledgeSnapshot, table_id: str, subject: str) -> list[JoinKnowledge]:
+    """A table's joins to the subject that hold its own key."""
+    key = own_key(snapshot.table(subject))
+    joins = _joins_n1(snapshot, table_id)
+    return [j for j in joins if j.parent_table == subject and [p for _, p in j.pairs] == [key]]
+
+
+def _one_of_several(
+    snapshot: KnowledgeSnapshot, asked: QuerySpec, table_id: str, subject: str
+) -> BoundJoin | None:
+    """The relationship a table's rows are tied to their subject by, where several hold its
+    own key and the analysis read every one of them to reach one row of it (same_rows.py):
+    the one the question (`asked`) names of them anywhere, else the one followed for them
+    all. None where it names two of them, which are two roles; and where some row was read to
+    reach no subject: a row is of whom its key says, found or not, and what two keys that
+    find no one hold was not compared (one may be empty, which is no one's)."""
+    from core.query.join_choice import references  # it reads the tables this one ties
+
+    keyed = _by_own_key(snapshot, table_id, subject) if table_id != subject else []
+    groups = together(snapshot, [(j,) for j in keyed])
+    if len(keyed) < 2 or len(groups) != 1:
+        return None
+    [group] = groups
+    facts, _ = told_of(snapshot, group)
+    said = {ref.via[0] for _, ref in references(asked) if ref.via}
+    named = [chain for chain in group if chain[0].id in said]
+    if len(named) > 1 or any(fact.met < fact.rows for fact in facts):
+        return None
+    [join] = read_by(snapshot, group, *(named or [standing_for(snapshot, group)]))
+    return join
 
 
 def _rows_time(table: TableKnowledge) -> str | None:
@@ -1567,19 +1603,32 @@ def rows_in(
     asks = dated or r.period is not None or r.having is not None
     if own_rows_ask_nothing(counted, other.id, subject_id, asks):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
+    followed: list[OneOf] = []
+
+    def tied(table_id: str, parents: list[str] | None = None) -> tuple[list[str], list[str]]:
+        asked = reading[0] if reading else spec
+        join = _one_of_several(snapshot, asked, table_id, subject_id)
+        if join is None or join.evidence.one_of is None:
+            return _tied(snapshot, table_id, subject_id, parents)
+        followed.append(join.evidence.one_of)
+        [(own, key)] = join.pairs
+        return [own], [key]
+
     if counted == subject_id == other.id:
         # Its own rows of a later period (a retention): tied by its own key, else by the
         # one identifier the question counts it by (definition table rows_in.own, D8).
         own = own_key(other) or counted_identifier(other, named)
         if own is None:
             raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
-        mine = theirs = [own]
+        mine = theirs = keys = its = [own]
     elif counted == subject_id:
-        theirs, keys = _tied(snapshot, other.id, subject_id, None)
-        mine, _ = _tied(snapshot, counted, subject_id, keys)
+        theirs, keys = tied(other.id)
+        mine, its = tied(counted, keys)
     else:
-        mine, keys = _tied(snapshot, counted, subject_id, None)
-        theirs, _ = _tied(snapshot, other.id, subject_id, keys)
+        mine, keys = tied(counted)
+        theirs, its = tied(other.id, keys)
+    if followed and its != keys:  # one of the two names the subject by another column of it
+        raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     counted_table = _table(snapshot, counted)
     later = span = None
     ranged = r.start_days is not None or r.end_days is not None
@@ -1625,6 +1674,7 @@ def rows_in(
         series=series,
         period=own_period,
         having=having,
+        followed=tuple(dict.fromkeys(followed)),
     )
 
 

@@ -15,10 +15,13 @@ from oracle.generator import (
     REGIONS,
     ROUTES,
     SAME_ROWS_KINDS,
+    TIED_ROWS_KINDS,
+    VISITS,
     RandomChooser,
     role_example,
     rostered_role_example,
     same_rows_example,
+    tied_rows_example,
 )
 
 
@@ -159,3 +162,51 @@ def test_a_fact_not_true_of_the_rows_makes_the_two_differ():
         assert fact.paths == [[ORIGIN], [DESTINATION]]
     # A match where every reference names its own; a refusal, of a window (told_so).
     assert kinds >= {"match", "mismatch"} and "crash" not in kinds
+
+
+# Whose rows elsewhere are known: by one relationship, or by one of two that are one.
+TIED = ("one", "named", "other_column")
+
+
+def tied_or_refused(kind, out):
+    """Whether rows elsewhere were counted as the interpreter ties them where it is known whose
+    they are, and refused where it is not."""
+    if kind in TIED:
+        return out.kind == "match"
+    return out.kind == "refused_both" and out.refusal.startswith("rows_in.tie")
+
+
+def says_whose_rows(ex):
+    """Whether the plan says, of each table whose rows two relationships tie to a location, that
+    one was followed for both; and says of a table nothing twice."""
+    try:
+        planned = compile_plan(ex.world.snapshot, ex.spec)
+    except PlanRefusal:
+        return True
+    twice = {ROUTES} if "rows_in.tied.other_column" not in ex.features else set()
+    if "rows_in.tied.both_sides" in ex.features and "rows_in.tied.of.locations" not in ex.features:
+        twice.add(VISITS)  # of the locations the routes alone are asked: no visit is read
+    told = [n.params["relationship"] for n in planned.notes if n.code == "join.same_rows"]
+    return twice <= {t.split(" ")[0] for t in told} and len(set(told)) == len(told)
+
+
+@pytest.mark.parametrize("kind", TIED_ROWS_KINDS)
+def test_rows_elsewhere_are_tied_by_one_of_two_relationships_that_are_one_or_refused(kind):
+    seen = set()
+    for seed in range(16):
+        ex = tied_rows_example(RandomChooser(seed), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        assert tied_or_refused(kind, out), (seed, out.kind, out.detail, out.refusal, out.sql)
+        assert says_whose_rows(ex), (seed, out.sql)
+        seen |= ex.features
+    assert {f"rows_in.tied.{use}" for use in ("rows", "measure", "breakdown", "over")} <= seen
+
+
+def test_a_fact_of_rows_elsewhere_not_true_of_the_rows_makes_the_two_differ():
+    """Two that are not one, told to be: the interpreter ties by another than the plan does."""
+    kinds = set()
+    for seed in range(12):
+        ex = tied_rows_example(RandomChooser(seed), "one")
+        ex.world.rows[ROUTES] += [(f"odd{i}", "e", "d", 1000 + i, "a") for i in range(3)]
+        kinds.add(differ(ex.world.snapshot, ex.spec, ex.world.rows).kind)
+    assert kinds == {"match", "mismatch"}

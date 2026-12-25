@@ -531,6 +531,9 @@ class BoundRowsIn:
     period: BoundPeriod | None = None
     # Definition table rows_in.having: the subjects whose other rows come to so much.
     having: BoundHaving | None = None
+    # Of the counted rows and of the other table's, those that several relationships tie to
+    # the subject, one followed for them (path.same_rows).
+    followed: tuple[OneOf, ...] = ()
 
     @property
     def every_row(self) -> bool:

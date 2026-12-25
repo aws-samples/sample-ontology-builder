@@ -1068,6 +1068,195 @@ def rostered_role_example(c: Chooser) -> Example:
     return ex
 
 
+TIED_ROWS_KINDS = ("one", "named", "other_column", "unread", "unmet", "third", "two_named")
+VISITS = "o.visits"
+PLACE, SPOT, STOP = "visits.place", "visits.spot", "routes.stop"
+
+
+def tied_rows_example(c: Chooser, kind: str | None = None) -> Example:
+    """Rows elsewhere (rows_in) of a location that a table's rows name twice, by its own key
+    (definition table rows_in.tie): the routes by their origin and their destination, and at
+    times the visits too, each asked of the other's or of the locations'; of the rows counted,
+    of a figure, as a breakdown, under an outer question or beside another table's figure.
+    `kind`: every one of them read to reach one row ("one"); the question names one, by which
+    rows that came since are of another location than by the other ("named"); the second is by
+    the location's name, not its key ("other_column"). Refused: nothing read ("unread"), read
+    with a row that found no location ("unmet"), a third not read to be one with them
+    ("third"), two named ("two_named")."""
+    kind = kind or c.pick(TIED_ROWS_KINDS)
+    if kind not in TIED_ROWS_KINDS:
+        raise ValueError(kind)
+    ex = role_example(c, "both")
+    snapshot, rows = ex.world.snapshot, ex.world.rows
+    rows[LOCATIONS] += [
+        ("d", "east", "r2", date(2026, 7, 6)),
+        ("e", "far", c.pick(["r1", None]), date(2026, 7, 8)),
+    ]
+    called = {ident: name for ident, name, *_ in rows[LOCATIONS]}
+    second = called.get if kind == "other_column" else lambda place: place
+    went = [c.pick("abcd") for _ in range(c.int(4, 12))]
+    rows[ROUTES] = [
+        (f"r{i}", place, second(place), c.int(1, 20), c.pick("abcde"))
+        for i, place in enumerate(went)
+    ]
+    if kind == "unmet":
+        lost = [("lost", "missing", c.pick(["missing", "gone", None]), 7, "a")]
+        rows[ROUTES] += c.pick([lost, [("lost", None, "gone", 7, "b")]])
+    met = sum(origin in called for _, origin, *_ in rows[ROUTES])
+    visited = [c.pick("abce") for _ in range(c.int(2, 9))]
+    rows[VISITS] = [(f"v{i}", place, place, c.int(1, 9)) for i, place in enumerate(visited)]
+    joins = {j.id: j for j in snapshot.joins}
+    if kind == "other_column":
+        joins[DESTINATION] = joins[DESTINATION].model_copy(
+            update={"pairs": [("destination", "name")]}
+        )
+
+    def beside(ident: str, table: str, column: str) -> JoinKnowledge:
+        joined = _join(table, LOCATIONS, [(column, "id")], True)
+        return joined.model_copy(update={"id": ident, "coverage": 1.0, "parent_unique": True})
+
+    joins[PLACE] = beside(PLACE, VISITS, "place")
+    twice = c.chance(0.5)
+    if twice:
+        joins[SPOT] = beside(SPOT, VISITS, "spot")
+    if kind == "third":
+        joins[STOP] = beside(STOP, ROUTES, "stop")
+
+    def fact(table: str, first: str, other: str, held: int) -> SameRows:
+        read = [reads([joins[i]]) for i in (first, other)]
+        paths = [[first], [other]]
+        return SameRows(
+            table=table, other_table=LOCATIONS, paths=paths, read=read,
+            rows=len(rows[table]), met=held,
+        )  # fmt: skip
+
+    facts = [] if kind == "unread" else [fact(ROUTES, ORIGIN, DESTINATION, met)]
+    if twice:
+        facts.append(fact(VISITS, PLACE, SPOT, len(rows[VISITS])))
+    if kind == "named":
+        # Rows since, whose two are of two locations, of none or of one there is not.
+        there = ["a", "b", "c", "e", "missing", None]
+        rows[ROUTES] += [
+            (f"s{i}", c.pick(there), c.pick(there), c.int(1, 20), "a") for i in range(c.int(1, 5))
+        ]
+    role, another = c.subset([ORIGIN, DESTINATION], 2, 2)
+    feats = {f"rows_in.tied.{kind}", *({"rows_in.tied.both_sides"} if twice else ())}
+    # A reference names one of the two, or none where they are of one row.
+    either = [[], [role]] if kind in ("one", "other_column", "unmet") else [[role]]
+
+    def of_place(table: str, column: str, target: str, label: str) -> Dimension:
+        way = c.pick({ROUTES: either, VISITS: [[], [PLACE]], LOCATIONS: [[]]}[table])
+        onward = [REGION] if way and target == REGIONS else []
+        return Dimension(table=target, column=column, label=label, via=[*way, *onward])
+
+    def kept(way: str) -> Condition:
+        return Condition(table=LOCATIONS, column="name", op="!=", value="west", via=[way])
+
+    def breakdown(table: str) -> Dimension:
+        column, target = c.pick([("name", LOCATIONS), ("region", LOCATIONS), ("name", REGIONS)])
+        return of_place(table, column, target, "where")
+
+    def elsewhere(table: str) -> RowsIn:
+        number = {ROUTES: "amount", VISITS: "minutes"}[table]
+        having = None
+        if c.chance(0.5):
+            how = c.pick(["count", "sum", "max", "count_distinct"])
+            having = RowsHaving(
+                aggregation=how,
+                column=None if how == "count" else number,
+                op=c.pick([">=", "<", "=", "!="]),
+                value=c.int(1, 3) if how.startswith("count") else c.int(3, 20),
+            )
+        some = Condition(table=table, column=number, op=c.pick([">", "<="]), value=str(c.int(2, 8)))
+        return RowsIn(
+            table=table,
+            present=c.chance(0.6),
+            filters=[some] if c.chance(0.4) else [],
+            having=having,
+            subject=LOCATIONS if c.chance(0.3) else None,
+            within=c.pick(["question", "ever"]),
+        )
+
+    # The routes alone name one of the two, and a figure of theirs beside another's.
+    names = kind in ("named", "two_named")
+    counted = ROUTES if names else c.pick([ROUTES, ROUTES, LOCATIONS, VISITS])
+    number = {ROUTES: "amount", VISITS: "minutes"}
+    other = VISITS if counted == ROUTES else ROUTES
+
+    def figure(table: str) -> Measure:
+        how = c.pick(["count", "sum"]) if table in number else "count"
+        column = number[table] if how == "sum" else None
+        return Measure(table=table, aggregation=how, column=column, label=f"of {table}")
+
+    use = c.pick(["rows", "rows", "measure", "breakdown", "over", "two_tables"])
+    if use == "two_tables" and (counted == LOCATIONS or kind == "two_named"):
+        use = "rows"
+    feats |= {f"rows_in.tied.{use}", f"rows_in.tied.of.{counted.split('.')[1]}"}
+    asked = elsewhere(other)
+    dims = [breakdown(counted)] if kind == "two_named" or c.chance(0.6) else []
+    filters: list[Any] = []
+    if counted == ROUTES and (names or c.chance(0.3)):
+        filters = [kept(another if kind == "two_named" else role)]
+    spec: dict[str, Any] = {"measures": [figure(counted)], "dimensions": dims, "filters": filters}
+    if use == "rows":
+        spec["rows_in"] = [asked]
+    elif use == "measure":
+        one = figure(counted).model_copy(update={"rows_in": [asked], "label": "of those"})
+        spec["measures"].append(one)
+    elif use == "breakdown":
+        split = asked.model_copy(update={"present": True})
+        spec["dimensions"] = [
+            *dims, Dimension(table=counted, column="", label="with or without", rows_in=split),
+        ]  # fmt: skip
+    elif use == "over":
+        by = {ROUTES: "amount", LOCATIONS: "region", VISITS: "minutes"}[counted]
+        inner = [*dims, Dimension(table=counted, column=by, label="each")]
+        spec = {
+            "over": InnerQuery(
+                measures=spec["measures"], dimensions=inner, filters=filters, rows_in=[asked]
+            ),
+            "measures": [Measure(table="over", aggregation="count", label="n")],
+        }
+    else:
+        # The figures of the routes and of the visits, by the location both name, each of its
+        # own rows elsewhere.
+        both = [figure(t).model_copy(update={"rows_in": [r]}) for t, r in (
+            (ROUTES, elsewhere(VISITS)), (VISITS, elsewhere(ROUTES)),
+        )]  # fmt: skip
+        if filters:
+            both[0] = both[0].model_copy(update={"filters": filters})
+        spec = {"measures": both, "dimensions": []}
+        if kind in ("one", "other_column") and c.chance(0.5):
+            spec["dimensions"] = [Dimension(table=LOCATIONS, column="name", label="where")]
+    tables = [
+        t if t.id != ROUTES else t.model_copy(
+            update={"columns": [*t.columns, _col("stop", "string", "identifier")]}
+        )
+        for t in snapshot.tables
+    ]  # fmt: skip
+    visits = _table(
+        VISITS,
+        [
+            _col("id", "string", "identifier"),
+            _col("place", "string", "identifier"),
+            _col("spot", "string", "identifier"),
+            _col("minutes", "bigint", "measure"),
+        ],
+        key_columns=["id"],
+        key_verified=True,
+    )
+    ex.world.snapshot = snapshot.model_copy(
+        update={
+            "tables": [*tables, visits],
+            "joins": c.subset(list(joins.values()), len(joins), len(joins)),
+            "same_rows": facts,
+        }
+    )
+    ex.spec = QuerySpec(answerable=True, **spec)
+    ex.features = feats
+    return ex
+
+
 def _cond(c: Chooser, table: str, column: str, kind: str) -> Condition:
     """A row condition on a column: its op drawn over the whole §2.3 table."""
     if kind == "number":

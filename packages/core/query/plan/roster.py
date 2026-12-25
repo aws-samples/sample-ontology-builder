@@ -140,7 +140,7 @@ def bound_roster(
         own = read(column)
         return own if own is not None and (apart or not held.isdisjoint(_reads(own))) else None
 
-    if any(of_things(c) for p in tied for c in p.mine) or (tied and not apart):
+    if any(of_things(c) for p in tied for c in _whose(p)) or (tied and not apart):
         raise unplanned  # the things another table's rows keep: not said by their own rows
     own, things = [], table.knowledge
     for path, condition in kept:
@@ -204,6 +204,17 @@ def _source(
     if not (made or _plain(d)):
         return None
     return d.name if found[2] else d.column
+
+
+def _whose(r: BoundRowsIn) -> Iterator[BoundColumn]:
+    """The columns of a counted row that say whose rows elsewhere are asked of: those it is
+    tied by, and those of each relationship it is followed for."""
+    yield from r.mine
+    counted = r.mine[0].table
+    joins = {j for one_of in r.followed for way in one_of.ways for j in way}
+    for join in joins:
+        if join.child == counted.id:
+            yield from (bound_column(counted.knowledge, child) for child, _ in join.pairs)
 
 
 def _reads(column: BoundColumn) -> set[tuple[str, tuple[BoundJoin, ...]]]:

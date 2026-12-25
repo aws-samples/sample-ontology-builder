@@ -700,7 +700,8 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
     else:
         said.add(node, note("groups.elsewhere", label=s.label, other=named))
     population = _population_notes(s) if s.period is not None or s.having is not None else []
-    for told in [*population, *_read_elsewhere(s, period)]:
+    followed = [_followed_note(subject, one_of) for one_of in s.followed]
+    for told in [*population, *_read_elsewhere(s, period), *followed]:
         said.add(node, told)
     for n in walk(s.other):
         if (
