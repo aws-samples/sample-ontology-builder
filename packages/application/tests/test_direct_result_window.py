@@ -418,3 +418,44 @@ def test_explicit_axis_matches_queryspec_grain_for_the_same_1100_date_groups(
     assert direct.rows == [
         [(start + timedelta(days=i)).isoformat(), str(1100 - i)] for i in range(first, first + 1000)
     ]
+
+
+def test_sql_written_again_for_a_doubt_is_shown_as_it_ran_too(database, monkeypatch):
+    database.executemany(
+        "INSERT INTO dw.sales VALUES (?, ?, ?, ?)",
+        [(date(2020, 1, 1), "a", amount, "N") for amount in (7, 0)],
+    )
+    executed = []
+    # Rows with no order of their own: the cap is the runner's alone.
+    sqls = [f"SELECT amount FROM dw.sales WHERE amount {of} 0" for of in (">=", ">")]
+
+    def write(*_args, **_kwargs):
+        return WrittenSql(answerable=True, sql=sqls.pop(0)), {}
+
+    def query_factory(*_args, **_options):
+        def execute(text):
+            executed.append(text)
+            result = database.execute(sqlglot.transpile(text, read="trino", write="duckdb")[0])
+            return QueryResult(
+                columns=[column[0] for column in result.description],
+                rows=[[str(value) for value in row] for row in result.fetchall()],
+                scanned_bytes=17,
+            )
+
+        return execute
+
+    monkeypatch.setattr("core.query.direct.write_sql", write)
+    runner = QuestionRunner(
+        questions=None, knowledge=None, artifacts=None,
+        sources=SimpleNamespace(get=lambda *_: SimpleNamespace(id=TABLE.source_id)),
+        verified=SimpleNamespace(list=lambda *_: []), model_id="synthetic",
+        model_client=lambda: None, query_factory=query_factory, direct=True, translate=None,
+    )  # fmt: skip
+    [path] = runner.later("p", EVERYTHING, today=date(2026, 1, 1))
+    first = path.run("The amounts sold", KNOWN, ())
+    again = first._again("It lists what sold for nothing.")
+    assert [sorted(got.rows) for got in (first, again)] == [[["0"], ["7"]], [["7"]]]
+    # Each is shown as it ran, with the cap of one row beyond those an answer shows.
+    for got, ran in zip((first, again), executed, strict=True):
+        assert "LIMIT 1001" in got.sql
+        assert sqlglot.parse_one(got.sql, "trino").sql() == sqlglot.parse_one(ran, "trino").sql()

@@ -2244,18 +2244,21 @@ class QuestionRunner(TermLearning, NewestData):
         def shown(run: PathRun) -> PathRun:
             """The path, its answer showing the SQL as it ran: capped."""
 
+            def capped(got: PathAnswer) -> PathAnswer:
+                if not got.sql:
+                    return got
+                # The runner applied this same row cap; it changes no output columns.
+                kept = got.model_copy(
+                    update={"sql": later_sql(got.sql), "column_schema": got.column_schema}
+                )
+                if (again := got._again) is not None:
+                    kept._again = lambda doubt: capped(again(doubt))
+                return kept
+
             def answered(
                 text: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
             ) -> PathAnswer:
-                got = run(text, snapshot, periods)
-                # The runner applied this same row cap; it changes no output columns.
-                return (
-                    got.model_copy(
-                        update={"sql": later_sql(got.sql), "column_schema": got.column_schema}
-                    )
-                    if got.sql
-                    else got
-                )
+                return capped(run(text, snapshot, periods))
 
             return answered
 

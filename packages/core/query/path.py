@@ -6,7 +6,14 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    PrivateAttr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
 
 from core.knowledge.model import KnowledgeSnapshot, TermRef
@@ -94,8 +101,12 @@ class Undefined(BaseModel):
     )
 
 
+# What a path asked again for a doubt of its answer says when its writer keeps its SQL.
+UNCHANGED = "unchanged"
+
+
 class PathAnswer(BaseModel):
-    status: str  # answered | not_answerable | failed
+    status: str  # answered | not_answerable | failed | unchanged (asked again: UNCHANGED)
     sql: str = ""
     # What the path wrote before the SQL, when it is not the SQL (Ontop's SPARQL).
     source: str = ""
@@ -137,6 +148,11 @@ class PathAnswer(BaseModel):
     result_window: SkipJsonSchema[ResultWindow | None] = Field(
         default=None, exclude=True, repr=False
     )
+    # In-process only, as the window is. The SQL as its writer wrote it, never the row rules
+    # the host adds to what runs: what its writer is told back. And its writer asked once
+    # more, told what the review doubts of the answer; None: a path that has no such writer.
+    _authored: str = PrivateAttr(default="")
+    _again: Callable[[str], PathAnswer] | None = PrivateAttr(default=None)
 
     @field_validator("column_schema", mode="before")
     @classmethod

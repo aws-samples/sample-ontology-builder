@@ -13,6 +13,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
@@ -119,7 +120,14 @@ from core.query.like_named import sql_misread
 from core.query.log_base import base_notes
 from core.query.notes import Note, note, plain, texts
 from core.query.observation_order import writer_system
-from core.query.path import UNDEFINED_FIELD, PathAnswer, StatedPeriod, Undefined, types_for
+from core.query.path import (
+    UNCHANGED,
+    UNDEFINED_FIELD,
+    PathAnswer,
+    StatedPeriod,
+    Undefined,
+    types_for,
+)
 from core.query.previous_answer import (
     Change,
     Late,
@@ -155,10 +163,12 @@ from core.query.result_window import (
     TIME_AXIS_UNPROVED,
     ResultWindow,
     TimeAxisUnproved,
+    WindowMismatch,
     WindowUnsupported,
     apply_window,
     authored_slice,
     authored_window,
+    canonical_sql_hash,
     ordered_window,
     unproved_cut,
 )
@@ -690,7 +700,8 @@ def write_sql(
 ) -> tuple[WrittenSql, dict[str, int]]:
     """`failed`: SQL written before for this question, and why it did not run, or what
     it left out of a definition in hand (told_parts) or of what the question asked to be
-    shown (asked_outputs), said as it is. `fitted`: the catalog, fitted already
+    shown (asked_outputs), or what the review doubts of its answer (doubted_back), said as
+    it is. `fitted`: the catalog, fitted already
     (fitted_catalog). `periods`: the question's relative periods with the days code found
     (path.StatedPeriod). `explorer`: how it may look at the data first (explore.py), the
     conversation of its earlier writings kept in it; None: it writes at once. `lean`: it
@@ -778,6 +789,7 @@ def write_sql(
             if error.startswith(
                 (
                     TOLD_UNHELD,
+                    DOUBTED_SAID,
                     UNSHOWN_SAID,
                     UNASKED_SAID,
                     UNTOLD_SAID,
@@ -1048,6 +1060,30 @@ def _given(
     return given(snapshot, question, [json.dumps(beside, ensure_ascii=False, default=str)])
 
 
+# What its writer is told of an answer the review would refuse.
+DOUBTED_SAID = (
+    "이 SQL은 실행됐지만, 그 답을 질문과 대조한 검토는 질문과 다른 것을 계산했다고 봅니다:"
+)
+
+
+def doubted_back(problem: str) -> str:
+    """The review's doubt of an answer as the writer of its SQL is told it: the doubt may be
+    the review's own mistake, and its writer, who read the catalog, may say so by keeping
+    the SQL."""
+    return (
+        f"{DOUBTED_SAID} {problem.strip()}\n질문, 사용자가 알려 준 답, document_rules에 비추어 "
+        "맞는 지적이면 질문이 묻는 계산으로 고쳐 다시 답하세요. 맞지 않으면 같은 SQL을 그대로 "
+        "다시 답하세요."
+    )
+
+
+def _same_sql(one: str, other: str) -> bool:
+    try:
+        return canonical_sql_hash(one) == canonical_sql_hash(other)
+    except sqlglot.errors.SqlglotError, WindowMismatch:
+        return one.strip() == other.strip()
+
+
 @dataclass
 class _Shown:
     """Of an answer whose result does not show what was asked (in its form, once run),
@@ -1078,7 +1114,9 @@ def answer_directly(
     for (the writer's own record of them, asked_outputs) is sent back once, both said in
     one turn, before it runs; a result that shows an asked output in another form than
     asked, never sent back yet, is written again once, told which. The answer that shows
-    more of it is kept, the rest said (PathAnswer.unshown). `explore`: its writer may look
+    more of it is kept, the rest said (PathAnswer.unshown). An answer can be asked again
+    (PathAnswer._again): its writer, told what the review doubts of it, writes once more,
+    held to all the first was, or keeps its SQL (UNCHANGED). `explore`: its writer may look
     at the data before it writes, and open tables its prompt leaves out (explore.py); what
     it looked at is kept with its answer, or with its having none. `lean`: it records why
     it refuses by kind, and SQL the engine fails for a new reason is written a third time
@@ -1117,17 +1155,23 @@ def answer_directly(
         kept = got.explored or explorer.explored()
         return got if kept is None else got.model_copy(update={"explored": kept})
 
-    first = once(None)
-    if first.status != "answered" or not first.unshown or not asked.sql:
-        return looked(first)
-    again = once((asked.sql, asked.back))
-    spent = {
-        k: first.tokens.get(k, 0) + again.tokens.get(k, 0) for k in {*first.tokens, *again.tokens}
-    }
-    scanned = first.scanned_bytes + again.scanned_bytes
-    better = again.status == "answered" and len(again.unshown) <= len(first.unshown)
-    kept = again if better else first
-    return looked(kept.model_copy(update={"tokens": spent, "scanned_bytes": scanned}))
+    def written(back: tuple[str, str] | None) -> PathAnswer:
+        first = once(back)
+        if first.status != "answered" or not first.unshown or not asked.sql:
+            return looked(first)
+        again = once((asked.sql, asked.back))
+        spent = _added(first.tokens, again.tokens)
+        scanned = first.scanned_bytes + again.scanned_bytes
+        better = again.status == "answered" and len(again.unshown) <= len(first.unshown)
+        kept = again if better else first
+        return looked(kept.model_copy(update={"tokens": spent, "scanned_bytes": scanned}))
+
+    got = written(None)
+    if got.status == "answered":
+        # Asked in the context it was written in: the records it has to keep, what stops it.
+        within, sql = copy_context(), got._authored
+        got._again = lambda problem: within.run(written, (sql, doubted_back(problem)))
+    return got
 
 
 def _answer_once(
@@ -1151,7 +1195,9 @@ def _answer_once(
     """answer_directly's SQL, written and run, written again once when it fails, sent
     back once before it runs when it leaves out a told part or an asked output; `back`:
     SQL that ran and what its result did not show as asked, said first (then nothing is
-    sent back again). `asked` hears what a result did not show as asked, unsent.
+    sent back again), or what the review doubts of its answer (doubted_back: then it is a
+    first writing again, unless its writer keeps the SQL). `asked` hears what a result did
+    not show as asked, unsent.
     `explorer`: what its SQL rests on is checked through it; `looks`: whether its writer
     may look at the data through it too."""
     from core.query.data_availability import DataUnavailable, ensure_sql_available
@@ -1208,12 +1254,13 @@ def _answer_once(
     # grain (entity_grain), all in one turn: one more writing,
     # the retry for a SQL that does not run kept. Said back already (`back`): not again.
     failed = back
-    may_send = back is None
+    doubted = back is not None and back[1].startswith(DOUBTED_SAID)
+    may_send = back is None or doubted
     told_sent = False
     premise_told = False
     # What its first writing was sent back for (untold, restricting, the previous answer):
-    # said on the answer it gives, coded.
-    sent: list[Note] = []
+    # said on the answer it gives, coded; and that the answer before it was doubted.
+    sent: list[Note] = [note("answer.retried_doubted")] if doubted else []
     # What a value its conditions keep rows by may be said by (untold_values), and the
     # question's restricting words held to them (restricting_words): read once.
     was_given = _given(snapshot, question, told, periods, history)
@@ -1293,7 +1340,10 @@ def _answer_once(
         sql = truth_tests(written.sql.strip().rstrip(";"))
         from core.query.fixed_char_list import displayed as display_fixed_char_ids
 
-        sql = display_fixed_char_ids(sql, question, snapshot)
+        sql = authored = display_fixed_char_ids(sql, question, snapshot)
+        if doubted and back is not None and sql and _same_sql(sql, back[0]):
+            # Told the doubt, its writer keeps the SQL: nothing new to run, or to review.
+            return PathAnswer(status=UNCHANGED, sql=sql, tokens=tokens, scanned_bytes=scanned_bytes)
         if (
             failed is not None
             and sql == failed[0]
@@ -1395,6 +1445,7 @@ def _answer_once(
                     *([grain_repair(grains)] if grains else []),
                 ]
                 sent = [
+                    *sent,
                     *(mapping_sent(u) for u in missing if u.kind == "mapping"),
                     *previous_notes(lost, late),
                     *untold_notes(untold),
@@ -1557,7 +1608,7 @@ def _answer_once(
                         last_error += f"\n그 앞에 쓴 SQL은 이렇게 실패했습니다: {before}"
         else:
             pretty = sqlglot.parse_one(sql, dialect="trino").sql(dialect="trino", pretty=True)
-            return PathAnswer(
+            got = PathAnswer(
                 status="answered",
                 sql=pretty,
                 columns=found.columns,
@@ -1587,6 +1638,8 @@ def _answer_once(
                 # It says nothing of rules as a fact (unkept_rules reads names in the SQL).
                 read=answer_read(snapshot, sql, None, source_id=snapshot.table(base).source_id),
             )
+            got._authored = authored
+            return got
         failed = (repair_sql, last_error)
         failed_axis = written.time_axis
     return PathAnswer(

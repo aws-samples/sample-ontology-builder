@@ -101,6 +101,7 @@ from core.query.outside_default import Copy, Outside
 from core.query.part_unmet import unmet_note, without_figures
 from core.query.partial_ids import prefix_reading
 from core.query.path import (
+    UNCHANGED,
     Fallthrough,
     Path,
     PathAnswer,
@@ -4903,9 +4904,10 @@ def _cascade(
     later path's review (the path itself reads and runs in one step). `check`: an answer
     is read once more against the question; a QuerySpec answer found to compute another
     thing is written again once with that doubt, and goes on like the others only if
-    doubted again. `start_by` (time.monotonic()): a
-    later path not started by then is not started (question.out_of_time), so the question
-    ends inside the worker's time with the reasons it has. A question asking independent
+    doubted again. So is the SQL path's, where its doubt would have it refused: its writer
+    is told, once, and may keep its SQL. `start_by` (time.monotonic()): a later path not
+    started by then is not started (question.out_of_time), nor one written again, so the
+    question ends inside the worker's time with the reasons it has. A question asking independent
     computations is split (status split, `parts`), each asked on its own by the runner;
     `split` false (a part being answered) does not split it again. `fresh`: the
     knowledge with the newest data refreshed for its execution (_by_spec): every
@@ -5009,6 +5011,9 @@ def _cascade(
         passed += unasked
     tokens = dict(first.tokens)
     elapsed = dict(first.elapsed_ms)
+    # The paths asked, in turn: the later ones, then the last again where its writer can be
+    # told the doubt its answer would be refused for (PathAnswer._again).
+    asking = [*later]
     kept: tuple[Path, PathAnswer, list[Note]] | None = None
     kept_doubt: Fallthrough | None = None
     data_refusal: Refusal | None = None
@@ -5108,15 +5113,20 @@ def _cascade(
         clarified_outputs(question, first.spec),
         _Begun(later, question, seen, periods, start_by, lean=lean) as begun,
     ):
-        for i, path in enumerate(later):
+        for i, path in enumerate(asking):
             check_stopped(stopped)
+            once_more = i >= len(later)
             if start_by is not None and time.monotonic() > start_by:
-                reason = "질문에 쓸 수 있는 시간이 지나 이 경로는 묻지 않았습니다."
-                passed.append(Fallthrough(engine=path.engine, kind=OUT_OF_TIME, reason=reason))
+                if not once_more:
+                    reason = "질문에 쓸 수 있는 시간이 지나 이 경로는 묻지 않았습니다."
+                    passed.append(Fallthrough(engine=path.engine, kind=OUT_OF_TIME, reason=reason))
                 break
-            if on_path:
+            if once_more:
+                step("retry")
+            elif on_path:
                 on_path(path.engine)
-            got, refused, elapsed[path.engine] = begun.read(i)
+            got, refused, took = begun.read(i)
+            elapsed[path.engine] = took + (elapsed[path.engine] if once_more else 0)
             tried.extend(got.said)
             if got.status == "not_answerable":
                 undefined += got.undefined
@@ -5124,6 +5134,8 @@ def _cascade(
             # Legacy paths still keep their first rows under the existing cap.
             got, cut = _later_window(got)
             tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
+            if got.status == UNCHANGED:
+                continue  # told the doubt, its writer keeps the SQL: the doubt stands
             # A fallback cannot silently replace an explicit record population.
             if got.status == "answered" and population is not None:
                 from core.query.record_source import (
@@ -5206,7 +5218,7 @@ def _cascade(
                 # one other than the column stated passes to the next path, kept, said, when
                 # none answers (the due date held to a quarter of order dates).
                 got, differs = _period_column_read(snapshot, got, first.spec.period, stated)
-                if differs is not None and path is not later[-1]:
+                if differs is not None and path is not asking[-1]:
                     passed.append(
                         Fallthrough(
                             engine=path.engine, kind=PERIOD_COLUMN, reason=differs, sql=got.sql
@@ -5215,7 +5227,7 @@ def _cascade(
                     if kept is None:
                         kept, kept_doubt = (path, got, cut), None
                     continue
-            if got.status == "answered" and got.unshown and path is not later[-1]:
+            if got.status == "answered" and got.unshown and path is not asking[-1]:
                 # Its result does not show what the question asked, sent back once
                 # already: the next path is asked; this answer kept should none answer.
                 passed.append(
@@ -5257,6 +5269,11 @@ def _cascade(
                 # Kept for want of a better one: better than none when no path after answers.
                 if kept is None:
                     kept, kept_doubt = (path, got, cut), doubt
+                if got._again and refused_by_doubt(doubt, got.read) is not None:
+                    # As it is it would be refused: its writer is told why, once.
+                    again = partial(got._again, doubt.reason)
+                    asking.append(Path(path.engine, lambda *_, again=again: again()))
+                    begun.add(asking[-1])
                 continue
             if got.status == "answered" and (unmet := _unmet_read(snapshot, question, got, used)):
                 # Empty along a join measured to meet none of the rows it read (dead_joins): the
@@ -5857,6 +5874,7 @@ class _Begun:
             with heeding(answered) if lean else nullcontext():
                 return run(path)
 
+        self._run = run
         in_time = start_by is None or time.monotonic() <= start_by
         if len(later) < 2 or not in_time:
             self._runs = [partial(run, path) for path in later]
@@ -5866,6 +5884,11 @@ class _Begun:
             self._begun[i] = pool.submit(copy_context().run, beside, path)
         pool.shutdown(wait=False)
         self._runs = [partial(ahead, later[0]), *(f.result for f in self._begun.values())]
+
+    def add(self, path: Path) -> None:
+        """A path asked after these, for what one of them said: run when it is read."""
+        self._engines.append(path.engine)
+        self._runs.append(partial(self._run, path))
 
     def __len__(self) -> int:
         return len(self._runs)
