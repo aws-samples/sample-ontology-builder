@@ -34,7 +34,7 @@ import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from core.documents.evidence import of_tables
+from core.documents.evidence import of_tables, prepared
 from core.documents.given_rules import DEFINES
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 
@@ -84,6 +84,8 @@ class Statement:
     here: bool = True
     # Read to decide something: it defines a word, or bears on what one is computed by.
     decides: bool = True
+    # What it says in the project's other languages, as they were prepared.
+    prepared: str = ""
 
     @property
     def whole(self) -> str:
@@ -98,6 +100,7 @@ def statements(snapshot: KnowledgeSnapshot) -> tuple[Statement, ...]:
             "\n".join(of for key in ("about", "bears_on") if (of := rule.get(key))),
             of_tables(rule),
             rule.get("kind") in DEFINES or bool(rule.get("bears_on")),
+            prepared(rule),
         )
         for rule in snapshot._document_rules
     )

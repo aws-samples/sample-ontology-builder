@@ -357,9 +357,13 @@ never force a question into fields that do not mean it.
   guess a value or a cut-off for it, and never leave it out: ask it back (clarify kind
   "term", reads_as "condition", section 9). The code holds each one to the spec's
   conditions.
-- When you tie a word to the catalog by your own reading, not through `terms` or an
-  exact label or synonym, answer and list it in `assumed_terms`: the user confirms it
-  once, and it becomes a term.
+- When you tie a word of the question to the catalog by your own reading, not through
+  `terms` or a label or synonym that says it, answer and list it in `assumed_terms`: the
+  user confirms it once, and it becomes a term. A label says it in whatever language or
+  form the question writes the same thing ("일시 정지된" of a code labelled "suspended
+  for a time"); one that says something near to it, wider or narrower, does not. A date
+  the catalog says a thing was done on says by being empty that it is not done yet. A word
+  the question does not say (what a document's rule keeps or leaves out) is never listed.
 - A word that chooses which figures to show ("[회사]의 핵심지표", "주요 지표", KPI,
   "[부서] 성과 지표", "key metrics") names the company's own selection, not something
   the catalog says. Never choose the figures for it yourself, however plausible: unless

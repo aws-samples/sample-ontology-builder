@@ -9,8 +9,10 @@ the knowledge names (a term or its synonym, a metric's name, label or synonym, a
 definition), in any of the project's languages or spelled otherwise, is the knowledge's to
 define, never asked here. Nor is a word of a document's own statement the person never said:
 "settlement date", in the rule a figure is computed by, asked back of someone who asked for
-that figure, asks what they cannot know. The column it was read as is shown with the answer,
-as every guess is.
+that figure, asks what they cannot know. It is the document's in each language its statement
+was prepared in: a handbook that leaves out "the company's own accounts" had a reader of
+Korean asked what 자사 계정 means, who had asked for a month's jobs (2026-12-25). The column it
+was read as is shown with the answer, as every guess is.
 
 Over four BIRD-Interact full runs (2026-12-06/07) the QuerySpec's answers resting on such a
 reading were right 21 times of 92, its other answers 172 of 368; of first turns, 10 of 64.
@@ -18,6 +20,7 @@ The 2026-10-08 ruling: a definition the knowledge does not hold is asked at ques
 the person's answer offered to be kept as knowledge.
 """
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
@@ -28,6 +31,10 @@ from core.query.asked_words import asked, quoted_words
 from core.query.document_statements import said, statements
 from core.query.held import class_names, held_in
 from core.query.spec import AlsoAsked, AssumedTerm, Clarification, QuerySpec
+
+# What the writer adds in brackets beside a word: the column or the code it read it as.
+_OPENS, _CLOSES = r"(\[\uff08\uff3b\u3010", r")\]\uff09\uff3d\u3011"
+_ASIDE = re.compile(rf"\s*[{_OPENS}][^{_OPENS}{_CLOSES}]*[{_CLOSES}]\s*")
 
 
 def _declared_output(snapshot: KnowledgeSnapshot, spec: QuerySpec, word: AssumedTerm) -> bool:
@@ -126,9 +133,12 @@ def person_said(
 
 
 def _a_document_s_own(snapshot: KnowledgeSnapshot, word: str, person: Sequence[str]) -> bool:
-    """A word a document's statement given with the question writes and the person did not, in
-    this spelling or another (said_at): one they wrote is theirs, however the writer lists it."""
-    given = [s.whole for s in statements(snapshot)]
+    """A word a document's statement given with the question writes, in its own language or one
+    it was prepared in, and the person did not, in this spelling or another (said_at): one
+    they wrote is theirs, however the writer lists it. What the writer adds beside it in
+    brackets ("settlement date (stl_dt)") is no part of it."""
+    word = _ASIDE.sub(" ", word).strip() or word
+    given = [text for s in statements(snapshot) for text in (s.whole, s.prepared) if text]
     if not given or not said(word, given) or said(word, person):
         return False
     return all(said_at(snapshot, word, text, names={}) is None for text in person)

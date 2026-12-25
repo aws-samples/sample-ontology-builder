@@ -139,8 +139,10 @@ PLAIN = snapshot(
 # Repinned 2026-12-25 for sparql: the rows left out of the graph are the ones a table's
 # `left_out` names, and nothing else is: told only that excluded rows were not in the graph,
 # the writer took the rows a document's rule excludes for gone already and counted them.
+# Repinned 2026-12-25 for intent: a word is assumed only when the question says it and no
+# label says it in any language or form (`assumed_terms`).
 BEFORE = {
-    intent: "be37144c411b25e092bf04c095fbc2a84d06dbbc1c16869ec009ed479e85624e",
+    intent: "9d93afb6f0fd1f924153da0bd2289c703b6a1836777b3248dda53e671715b67a",
     sparql: "bd7099d1d7c31b00690c41276e1f59387e1300a5f303ccb01eba6c0ca3ebda00",
     direct: "6b9996b14aaad7212937a8db142aaac5913269e869816474a29cd16898399499",
 }

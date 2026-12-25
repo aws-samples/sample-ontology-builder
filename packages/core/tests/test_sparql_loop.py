@@ -234,7 +234,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # document names divides an answer by its id, and one class's own id keeps its rows
         # (query/intent/held-classes); sent only where one is held, so no request without
         # one changed.
-        == "40a7d32d1747bf0824d5c5b2717fa047037c67a4766ba54ed314347b5eba76f3"
+        # Repinned 2026-12-25: a word is assumed only when the question says it and no label
+        # says it in any language or form (`assumed_terms`).
+        == "4763990b1e074918f5cbf972cae2725f7dabcbc1585d2563e6bed8937674b89c"
     )
 
 

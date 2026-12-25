@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from core.documents import given_rules as module
-from core.documents.evidence import GivenRule, of_tables
+from core.documents.evidence import GivenRule, of_tables, prepared
 from core.documents.given_rules import (
     EVERYTHING_DEFINED,
     About,
@@ -102,6 +102,14 @@ def test_a_short_document_about_the_tables_is_given_whole_in_its_order():
         "says": "A loan is returned on its first accepted scan.",
     }
     assert given[1]["about"] == "On-time" and given[3]["kind"] == "fact"
+
+
+def test_a_statement_carries_its_other_languages_beside_what_the_writer_reads():
+    told = said("Own accounts are never counted.")._replace(texts="ko:자사 계정")
+    [given] = given_rules(snapshot(), ["dw.loans"], [About(sheet("d", told))])
+    assert prepared(given) == "ko:자사 계정"
+    assert "자사" not in json.dumps(given, ensure_ascii=False)
+    assert prepared({"says": "A rule given by hand."}) == ""
 
 
 def test_a_statement_known_to_be_of_other_tables_alone_is_left_out():

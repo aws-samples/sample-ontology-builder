@@ -69,6 +69,15 @@ class GivenRule(dict[str, str]):
     # Whether it is known to be of the question's tables: of what an entity linked to one is
     # about, of a word whose definition reads one, or bearing on one of these.
     of_tables: bool = True
+    # Its words in the project's other languages, as they were prepared
+    # (kept_evidence.Said.texts): for the code to tell a word of the document's by, never
+    # among what the writer reads.
+    prepared: str = ""
+
+
+def prepared(rule: dict[str, str]) -> str:
+    """A statement given in the languages it was prepared in, beside its own."""
+    return getattr(rule, "prepared", "")
 
 
 def of_tables(rule: dict[str, str]) -> bool:

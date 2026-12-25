@@ -595,6 +595,7 @@ def _as_given(sheet: Sheet, places: Sequence[int], out: set[int]) -> dict[int, G
                 "says": said.text,
             }
         )
+        given[i].prepared = said.texts
     return given
 
 

@@ -3,10 +3,12 @@ answer rests on it (query/assumed_words.py): what each such word means, in one q
 back; once the person answered it in this conversation, or where the knowledge names it,
 it is read as given. Synthetic knowledge; the model is a fake."""
 
+import json
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from core.documents.evidence import GivenRule
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import TermKnowledge, TermRef, TextForm
 from core.query.answer import answer
@@ -122,6 +124,48 @@ def test_a_word_of_the_document_s_own_statement_is_not_asked_of_who_never_said_i
     # A word neither wrote is the writer's own: asked, as before.
     assert unasked(given, guessed("closing day"), None, asked_for) != []
     assert unasked(SNAPSHOT, spec, None, asked_for) != []
+
+
+def test_a_column_named_in_brackets_beside_a_document_s_word_is_no_part_of_it():
+    given = SNAPSHOT.model_copy()
+    says = "Handling time runs from the notice date to the settlement date."
+    given._document_rules = [{"kind": "metric", "about": "Handling time", "says": says}]
+    asked_for = person_said("Handling time by country in May?", None, None)
+    for beside in (
+        "(stl_dt)",
+        " (stl_dt)",
+        " [stl_dt]",
+        "\uff08stl_dt\uff09",
+        "\u3010stl_dt\u3011",
+    ):
+        word = f"settlement date{beside}"
+        assert unasked(given, guessed(word), None, asked_for) == [], word
+        # The person's own word is theirs, whatever the writer adds to it.
+        theirs = person_said("By settlement date, then?", None, None)
+        assert [w.term for w in unasked(given, guessed(word), None, theirs)] == [word]
+    # Of a word the document does not say, or brackets alone, nothing is the document's.
+    for word in ("closing day (stl_dt)", "(stl_dt)"):
+        assert unasked(given, guessed(word), None, asked_for), word
+
+
+def test_a_document_s_word_is_its_own_in_each_language_its_statement_was_prepared_in():
+    """The handbook is English and the question Korean: the writer names what a rule leaves
+    out in the reader's language, which the person never said (2026-12-25)."""
+    rule = GivenRule(
+        kind="rule", bears_on="Jobs", says="Work on our own accounts is never counted."
+    )
+    rule.prepared = "ja:自社アカウントの作業は数えない。␟ko:자사 계정의 작업은 세지 않는다."
+    given = SNAPSHOT.model_copy()
+    given._document_rules = [rule]
+    for word in ("자사 계정", "自社アカウント", "own accounts"):
+        assert unasked(given, guessed(word), None, person_said("3월 작업 수는?", None, None)) == []
+        # Theirs to say once they write it.
+        assert unasked(given, guessed(word), None, person_said(f"{word}?", None, None)), word
+    # One it does not say in any of them is the writer's own.
+    asked_for = person_said("3월 작업 수는?", None, None)
+    assert unasked(given, guessed("직접 고객"), None, asked_for)
+    # The writer reads the statement alone.
+    assert json.dumps(rule, ensure_ascii=False).count("계정") == 0
 
 
 def test_a_person_s_own_word_is_asked_however_the_writer_spells_it():
