@@ -311,16 +311,63 @@ def test_a_word_someone_has_to_set_a_rule_for_is_asked_whatever_it_is_read_as():
     assert [w.term for w in unasked(SNAPSHOT, guessed("큰 시장"), None)] == ["큰 시장"]
 
 
+def read_as_no_column(word: str, *refers: TermRef, could_be: tuple[TermRef, ...] = ()) -> QuerySpec:
+    guess = named(word, *could_be).assumed_terms[0].model_copy(update={"refers": [*refers]})
+    return by_country(assumed_terms=[guess])
+
+
 def test_a_name_read_as_nothing_the_catalog_holds_is_asked():
     for refers in (
-        [],
-        [TermRef(table="dw.sales")],
-        [TermRef(table="dw.sales", column="no_such_column")],
-        [TermRef(table="dw.nowhere", column="amt")],
+        TermRef(table="dw.sales", column="no_such_column"),
+        TermRef(table="dw.nowhere", column="amt"),
+        TermRef(table="dw.nowhere"),
     ):
-        guess = named("거래액").assumed_terms[0].model_copy(update={"refers": refers})
-        spec = by_country(assumed_terms=[guess])
+        spec = read_as_no_column("거래액", refers)
         assert [w.term for w in unasked(SNAPSHOT, spec, None, ASKED_FOR)] == ["거래액"], refers
+
+
+@pytest.mark.parametrize("refers", [(), (TermRef(table="dw.sales"),)])
+def test_a_name_no_one_column_holds_is_read_where_its_writer_saw_nothing_else_it_could_be(refers):
+    """A figure a document computes, the rows of one kind, a table's own rows: the person can
+    only say the word again."""
+    spec = read_as_no_column("거래액", *refers)
+    assert unasked(SNAPSHOT, spec, None, ASKED_FOR) == []
+    [said] = read_as(SNAPSHOT, spec, None, ASKED_FOR)
+    assert said.params == {"word": "거래액", "meaning": "거래액: read so"}
+    # One it could be instead, by its writer's word or a column's own label, is asked.
+    other = read_as_no_column("거래액", *refers, could_be=(AMOUNT,))
+    assert [w.term for w in unasked(SNAPSHOT, other, None, ASKED_FOR)] == ["거래액"]
+    known = labelled(sales_amt="거래액")
+    assert [w.term for w in unasked(known, spec, None, ASKED_FOR)] == ["거래액"]
+    # So is one that needs a rule, or whose writer was never asked.
+    for needs_rule in (True, None):
+        guess = spec.assumed_terms[0].model_copy(update={"needs_rule": needs_rule})
+        assert unasked(SNAPSHOT, by_country(assumed_terms=[guess]), None, ASKED_FOR)
+
+
+def test_a_table_read_is_known_by_its_key_wherever_that_is_written():
+    """The servers, read as their table: the code a sale names its server by is no other one."""
+
+    def keyed(**labels: str):
+        known = labelled(**labels)
+        key = {"key_columns": ["game_id", "server_cd"]}
+        tables = [t.model_copy(update=key if t.id == "meta.server" else {}) for t in known.tables]
+        return known.model_copy(update={"tables": tables})
+
+    said = person_said("서버는 국가별로 몇 대인가요?", None, None)
+    servers = read_as_no_column("서버", TermRef(table="meta.server"))
+    codes = {"sales_server_cd": "서버", "server_server_cd": "서버"}
+    assert unasked(keyed(**codes), servers, None, said) == []
+    # Nor is it where the name of a server is said beside the table.
+    name = TermRef(table="meta.server", column="server_nm")
+    named_too = read_as_no_column("서버", TermRef(table="meta.server"), name)
+    assert unasked(keyed(**codes), named_too, None, said) == []
+    alone = read_as_no_column("서버", name)
+    assert [w.term for w in unasked(keyed(**codes), alone, None, said)] == ["서버"]
+    # Another column of it, or of a table it is joined to by nothing, is another thing.
+    for other in ({"server_server_nm": "서버"}, {"sales_user_type_cd": "서버"}):
+        known = keyed(**codes, **other)
+        assert [w.term for w in unasked(known, servers, None, said)] == ["서버"], other
 
 
 @pytest.mark.parametrize(

@@ -28,6 +28,12 @@ be (`could_be`). One that needs a rule is asked. One that names something is ask
 could name something else too, by the writer's word or by another column's own label, and is
 otherwise read as it was read, the reading shown with the answer. So is one the answer before
 this one read the same way, which the person saw and went on from.
+
+A name read as what no one column holds ("automated bots" as the accounts of one category, a
+score as the one a document computes) comes with no column named. It was asked for that alone,
+though its writer saw no rule to set and nothing else it could be: of the 78 guesses of a full
+BIRD-Interact run asked again with those two marks (2026-12-25), all 5 of this kind were right.
+It is read as any other name is.
 """
 
 import re
@@ -37,7 +43,7 @@ from typing import Any, Literal
 
 from core.knowledge.document_definitions import called, said_at
 from core.knowledge.labels import labelled, table_label
-from core.knowledge.model import KnowledgeSnapshot, TermRef
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermRef
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked, quoted_words
 from core.query.document_statements import said, statements
@@ -191,19 +197,21 @@ def _read_before(snapshot: KnowledgeSnapshot, spec: QuerySpec, word: AssumedTerm
 
 def others(snapshot: KnowledgeSnapshot, word: AssumedTerm) -> list[TermRef]:
     """What else of the catalog a word could name than what it was read as: what its writer
-    says it could, and, of a word read as a column, every other whose own label says it
-    whole ("status" of a review, where a payment has one too), but the other end of a
-    relationship of the one read, which holds the same."""
+    says it could, and, of a word read as one column, as a table or as no one column, every
+    other column whose own label says it whole ("status" of a review, where a payment has one
+    too), but the other end of a relationship of the one read, which holds the same."""
     read = {_ref(snapshot, r) for r in word.refers}
     found = {k: r for r in word.could_be if (k := _ref(snapshot, r)) is not None and k not in read}
     columns = columns_of(snapshot, word.refers)
-    if len(columns) == 1 and not any(r.values for r in word.refers):
-        [(table, column)] = columns
-        same = {(table, column)}
+    if len(columns) <= 1 and not any(r.values for r in word.refers):
+        # A table read is known by its key, wherever that is written.
+        keys = {(t.id, k) for t in _tables_read(snapshot, word) for k in t.key_columns}
+        read_here = columns | keys
+        same = set(read_here)
         for j in snapshot.joins:
             for child, parent in j.pairs:
                 ends = {(j.child_table, child), (j.parent_table, parent)}
-                same |= ends if (table, column) in ends else set()
+                same |= ends if ends & read_here else set()
         for t in snapshot.tables:
             for c in t.columns:
                 names = [n for n in (c.label, *c.synonyms) if n.strip()]
@@ -212,6 +220,12 @@ def others(snapshot: KnowledgeSnapshot, word: AssumedTerm) -> list[TermRef]:
                 ):
                     found.setdefault((t.id, c.name, ()), TermRef(table=t.id, column=c.name))
     return list(found.values())
+
+
+def _tables_read(snapshot: KnowledgeSnapshot, word: AssumedTerm) -> list[TableKnowledge]:
+    """The tables of the catalog a word was read as, no column of them named."""
+    named = {r.table for r in word.refers if not r.column}
+    return [t for t in snapshot.tables if t.id in named or f"{t.database}.{t.name}" in named]
 
 
 def _ref(snapshot: KnowledgeSnapshot, ref: TermRef) -> tuple[str, str, tuple[str, ...]] | None:
@@ -229,7 +243,10 @@ def _plain(
     of it, or one the person never wrote: read as it was read, and said with the answer."""
     if _read_before(snapshot, spec, word):
         return True
-    if word.needs_rule is not False or not columns_of(snapshot, word.refers):
+    if word.needs_rule is not False:
+        return False
+    # Read as something the catalog does not hold: no reading at all.
+    if word.refers and not (columns_of(snapshot, word.refers) or _tables_read(snapshot, word)):
         return False
     return (person is not None and not _said_by(person, snapshot, _bare(word))) or not others(
         snapshot, word
