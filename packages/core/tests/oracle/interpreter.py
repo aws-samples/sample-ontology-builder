@@ -6596,6 +6596,25 @@ def _normalised(table: str, conditions: list[Condition]) -> tuple[str, frozenset
     return table, frozenset(out)
 
 
+def known_apart(data: Data, one: tuple[str, str], other: tuple[str, str]) -> bool:
+    """D7 (definition table funnel.subject): two columns, each known alone to name the rows of
+    one table, that name them by different columns of it and by none alike: a code of a
+    customer's is never an id of theirs. Not where the two were measured to hold the same."""
+    names: list[set[tuple[str, str]]] = [set(), set()]
+    for j in data.snapshot.joins:
+        for at, (table, column) in enumerate((one, other)):
+            if j.child_table == table and not j.parent_conditions and len(j.pairs) == 1:
+                [(child, parent)] = j.pairs
+                if child == column:
+                    names[at].add((j.parent_table, parent))
+    if one == other or names[0] & names[1]:
+        return False
+    for d in data.snapshot.shared_domains:
+        if {(d.table, d.column), (d.other_table, d.other_column)} == {one, other}:
+            return False
+    return bool({t for t, _ in names[0]} & {t for t, _ in names[1]})
+
+
 def funnel_answer(ctx: Context) -> Answer:
     """Per subject, step by step: the first row matching the step after the row that
     reached the step before (§5.1, D7). Rules first; the period keeps the steps' rows."""
@@ -6620,6 +6639,11 @@ def funnel_answer(ctx: Context) -> Answer:
             if not data.reaches(table, c.table, c.via):
                 raise Undefined("funnel.step_filter", c.table)
         read.append((table, subject, time))
+    for n, (table, subject, _) in enumerate(read):
+        for before, other, _ in read[:n]:
+            if known_apart(data, (before, other), (table, subject)):
+                said = f"{before}.{other}, {table}.{subject}"
+                raise Undefined("funnel.step_subject", said)
     # D7: a question's condition narrows the rows of its step table; elsewhere it asks
     # nothing a funnel reads.
     tables = {t for t, _, _ in read}

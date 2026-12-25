@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
-from core.knowledge.labels import table_label
+from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import (
     ColumnKnowledge,
     ConceptBinding,
@@ -101,6 +101,7 @@ from core.query.spec import (
     on_day,
 )
 from core.query.sticky import problems as reading_problems
+from core.query.subjects import named_apart
 
 # The fields a derived figure does not take: they are its base measure's (D17).
 _NOT_DERIVED = (
@@ -406,6 +407,28 @@ def _written(table: str, conditions: Sequence[Condition]) -> tuple[str, frozense
     return table, frozenset(found)
 
 
+def _one_subject(snapshot: KnowledgeSnapshot, before: BoundStep, step: BoundStep) -> None:
+    """Definition table funnel.subject: whoever reached a step is looked for in a later one by
+    the value the two steps' columns hold, so a code of a customer's is not one step's and an
+    id of theirs another's: nobody would go on."""
+    apart = named_apart(
+        snapshot,
+        (before.table.id, before.subject.name),
+        (step.table.id, step.subject.name),
+    )
+    if apart is None:
+        return
+    parent, theirs, its = apart
+    raise ResolveError(
+        "funnel.step_subject",
+        step=step.label,
+        other=before.label,
+        table_label=table_label(snapshot, parent),
+        column_label=labelled(snapshot, parent, its),
+        other_label=labelled(snapshot, parent, theirs),
+    )
+
+
 def _funnel(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date, question: str | None
 ) -> BoundSpec:
@@ -450,6 +473,8 @@ def _funnel(
                 source=f"funnel.steps[{i}]",
             )
         )
+        for before in steps[:i]:
+            _one_subject(snapshot, before, steps[i])
     tables = list(dict.fromkeys(s.table.id for s in steps))
     conditions = columns_written(spec.filters, "filters")
     for c in conditions:

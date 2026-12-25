@@ -766,9 +766,20 @@ def _funnel_refusals() -> set[str]:
         )
 
     plain = Step(label="a")
+    # The logs hold their user's guild where the orders hold the user.
+    by_guild = [
+        j.model_copy(update={"pairs": [("user_id", "guild_id")]})
+        if j.child_table == "dw.logs"
+        else j
+        for j in SHOP.joins
+    ]
     return {
         _refusal(funnel(plain, plain, measures=[amount()])),
         _refusal(funnel(plain, Step(label="b", table="dw.logs"))),
+        _refusal(
+            funnel(plain, Step(label="b", table="dw.logs", time="event_dt")),
+            SHOP.model_copy(update={"joins": by_guild}),
+        ),
         _refusal(
             funnel(
                 plain,

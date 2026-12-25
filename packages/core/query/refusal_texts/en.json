@@ -89,6 +89,7 @@
   "funnel.fields": "Do not use {{fields}} together with a funnel.",
   "funnel.filter_table": "Funnel conditions can only filter columns on a step table: {{table}}.",
   "funnel.step_filter": "{{step}}: Apply step conditions to columns in that step's table ({{table}}).",
+  "funnel.step_subject": "{{step}}: this step identifies its subjects by {{column_label}} of {{table_label}} and the earlier step {{other}} by {{other_label}}, so whether the same subject went on cannot be counted. Both steps have to use a column that refers to the same column of {{table_label}}.",
   "funnel.step_time": "{{step}}: a step on another table requires that table's time column (time).",
   "gap.between": "{{measure}}: a gap and the time between two dates cannot be counted as one value, so it was not calculated.",
   "gap.column": "{{measure}}: the gap to count could not be set up, so it was not calculated.",

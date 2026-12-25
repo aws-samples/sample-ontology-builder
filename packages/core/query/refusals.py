@@ -246,6 +246,11 @@ PLAN = {
     "funnel.fields": "퍼널에는 {fields}을(를) 함께 쓰지 않습니다.",
     "funnel.filter_table": "퍼널의 조건은 단계 테이블의 컬럼에만 겁니다: {table}.",
     "funnel.step_filter": "{step}: 단계의 조건은 그 단계 테이블({table})의 컬럼에 겁니다.",
+    "funnel.step_subject": (
+        "{step}: 이 단계는 대상을 {table_label}의 {column_label}(으)로, 앞 단계 {other}은(는) "
+        "{other_label}(으)로 가리켜 같은 대상이 이어 갔는지 셀 수 없습니다. 두 단계 모두 "
+        "{table_label}의 같은 컬럼을 가리키는 컬럼으로 대상을 셉니다."
+    ),
     "funnel.step_time": "{step}: 다른 테이블의 단계에는 그 테이블의 시간 컬럼(time)이 필요합니다.",
     "gap.between": "{measure}: 간격(gap)과 사이(between)는 한 측정값에 하나만 씁니다.",
     "gap.column": "{measure}: 간격(gap)을 세는 측정값에는 column을 비웁니다(간격이 값입니다).",

@@ -241,7 +241,8 @@ def named_by_one_or_two(kind, seeds):
 
 
 def its_tie(kind):
-    return "point.tie" if kind in ("between", "window") else "rows_in.tie"
+    apart = {"between": "point.tie", "window": "point.tie", "funnel": "funnel.step_subject"}
+    return apart.get(kind, "rows_in.tie")
 
 
 @pytest.mark.parametrize("kind", APART_KINDS)

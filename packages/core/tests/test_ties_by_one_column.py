@@ -9,21 +9,36 @@ from itertools import permutations
 
 import pytest
 from test_query_semantics import _plain, _ran, column, snapshot
-from test_same_rows import BUYER, CODE, CUSTOMER, INVOICE, filled, ident, joined, table, world
+from test_same_rows import (
+    BUYER,
+    CODE,
+    CUSTOMER,
+    INVOICE,
+    PAYER,
+    filled,
+    ident,
+    joined,
+    table,
+    world,
+)
 from test_same_rows_alike import AMOUNT, READ_ON
 
+from core.knowledge.model import SharedAxis
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.spec import (
     Between,
     ColumnRef,
+    Condition,
     DatePoint,
     Dimension,
     During,
+    Funnel,
     InnerQuery,
     Measure,
     QuerySpec,
     RowsHaving,
     RowsIn,
+    Step,
     Window,
 )
 
@@ -321,3 +336,133 @@ def test_a_subject_of_two_columns_named_by_one_of_them_is_not_tied():
     known, rows = units(("site", "site"))
     assert answered(known, rows, CHECKED) == "rows_in.tie"
     assert answered(known, rows, SINCE_A_CHECK) == "point.tie"
+
+
+# ---- the steps of a funnel ----------------------------------------------------------------
+
+HOLDS = {"id": "buyer", "code": "buyer_code"}
+
+
+def step(label, table_=STAY, subject="customer", time="came"):
+    return Step(label=label, table=table_, subject=subject, time=time)
+
+
+def funnel(*steps):
+    first = steps[0]
+    return QuerySpec(
+        answerable=True,
+        funnel=Funnel(table=first.table, subject=first.subject, time=first.time, steps=list(steps)),
+    )
+
+
+def invoiced(by, label="invoiced"):
+    return step(label, INVOICE, HOLDS[by], "issued_on")
+
+
+STAYED = step("stayed")
+
+
+def reached(known, rows, spec):
+    """How many got to each step, or the code the question is refused by."""
+    found = answered(known, rows, spec)
+    return found if isinstance(found, str) else [many for _, _, many, _ in found]
+
+
+@pytest.mark.parametrize(("invoices", "stays"), APART)
+def test_steps_that_name_their_customer_by_a_code_and_by_an_id_are_of_no_one_customer(
+    invoices, stays
+):
+    """None of those who stayed was ever invoiced after."""
+    known, rows = shop(invoices, stays)
+    for spec in (funnel(STAYED, invoiced(invoices)), funnel(invoiced(invoices), STAYED)):
+        assert reached(known, rows, spec) == "funnel.step_subject"
+
+
+@pytest.mark.parametrize(("invoices", "stays"), SAME)
+def test_steps_that_name_their_customer_by_one_column_are_followed_whichever_it_is(invoices, stays):
+    known, rows = shop(invoices, stays)
+    assert reached(known, rows, funnel(STAYED, invoiced(invoices))) == [20, 20]
+    # Of those invoiced, who stayed on that day or after it.
+    late = {i % 30 for i in range(60) if i % 30 < 10 and i % 5 <= 1}
+    assert reached(known, rows, funnel(invoiced(invoices), STAYED)) == [30, len(late)]
+
+
+def test_a_step_is_held_to_every_one_before_it():
+    known, rows = shop("id", "id")
+    both = known.model_copy(
+        update={"joins": [*known.joins, joined(CODE, INVOICE, CUSTOMER, ("buyer_code", "code"))]}
+    )
+    again = funnel(STAYED, invoiced("id"), invoiced("code", "invoiced again"))
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(both, again)
+    assert error.value.code == "funnel.step_subject"
+    assert error.value.params == {
+        "step": "invoiced again",
+        "other": "stayed",
+        "table_label": "customer",
+        "column_label": "code",
+        "other_label": "id",
+    }
+    # Of one table's rows too: the same invoice's code and id are of one customer.
+    assert reached(both, rows, funnel(invoiced("id"), invoiced("code"))) == "funnel.step_subject"
+    # Nothing is known of the first step's: the second and the third are apart.
+    unknown = both.model_copy(update={"joins": [j for j in both.joins if j.id != "stayed"]})
+    assert reached(unknown, rows, again) == "funnel.step_subject"
+    assert reached(both, rows, funnel(STAYED, invoiced("id"), invoiced("id", "again"))) == [
+        20,
+        20,
+        0,
+    ]
+
+
+def test_two_columns_of_one_table_that_hold_one_column_s_values_are_followed():
+    known, rows = shop("id", "id")
+    paid = joined(PAYER, INVOICE, CUSTOMER, ("payer", "id"))
+    known = known.model_copy(update={"joins": [*known.joins, paid]})
+    # Its second invoice, of the same day.
+    later = Condition(table=INVOICE, column="amount", op=">=", value="30")
+    then = step("paid", INVOICE, "payer", "issued_on").model_copy(update={"filters": [later]})
+    assert reached(known, rows, funnel(invoiced("id"), then)) == [30, 30]
+
+
+def test_steps_not_known_to_name_a_customer_by_two_columns_are_counted_as_they_are():
+    known, rows = shop("code", "id")
+    spec = funnel(STAYED, invoiced("code"))
+
+    def stay_joins(*joins):
+        kept = [j for j in known.joins if j.id != "stayed"]
+        return known.model_copy(update={"joins": [*kept, *joins]})
+
+    by_id = joined("stayed", STAY, CUSTOMER, ("customer", "id"))
+    # Nothing is known of what the stays name.
+    assert reached(stay_joins(), rows, spec) == [20, 0]
+    # Another parent's column: whether one is the other is not known.
+    elsewhere = joined("stayed", STAY, "d.region", ("customer", "id"))
+    assert reached(stay_joins(elsewhere), rows, spec) == [20, 0]
+    # A pair of columns together, neither naming a customer alone.
+    paired = joined("stayed", STAY, CUSTOMER, ("customer", "id"), ("id", "region"))
+    assert reached(stay_joins(paired), rows, spec) == [20, 0]
+    # One of a dictionary's groups: its code names a row there only among the group's.
+    grouped = joined(
+        "stayed", STAY, CUSTOMER, ("customer", "id"), parent_conditions=[("region", "r1")]
+    )
+    assert reached(stay_joins(grouped), rows, spec) == [20, 0]
+    # The rows that hold a customer's id hold its code there too: one column names both.
+    also = joined("stayed_code", STAY, CUSTOMER, ("customer", "code"))
+    assert reached(stay_joins(by_id, also), rows, spec) == [20, 0]
+
+
+def test_steps_measured_to_hold_the_same_values_are_followed():
+    """The customers' codes are their ids: the analysis found the two columns' values alike."""
+    known, rows = shop("code", "id")
+    rows[CUSTOMER] = [(who, who, *rest) for who, _, *rest in rows[CUSTOMER]]
+    rows[INVOICE] = [(i, b, p, b, *rest) for i, b, p, _, *rest in rows[INVOICE]]
+    pair = {
+        "table": INVOICE,
+        "column": "buyer_code",
+        "other_table": STAY,
+        "other_column": "customer",
+    }
+    alike = SharedAxis(id="alike", shared=20, overlap=1.0, **pair)
+    known = known.model_copy(update={"shared_domains": [alike]})
+    assert reached(known, rows, funnel(STAYED, invoiced("code"))) == [20, 20]

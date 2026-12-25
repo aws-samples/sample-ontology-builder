@@ -64,6 +64,31 @@ def same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> se
     return found
 
 
+def named_apart(
+    snapshot: KnowledgeSnapshot, one: tuple[str, str], other: tuple[str, str]
+) -> tuple[str, str, str] | None:
+    """(a parent, the column of it that `one` holds, the one that `other` does), of two
+    (table, column)s each known to name that parent's rows and never by the same column: one
+    holds a customer's code and the other its id, never one value whoever they are of. None
+    where they name some parent by one column, or were measured to hold the same values; and
+    where of either no parent is known, or no one of both, which says nothing of them."""
+
+    def named(table_id: str, column: str) -> set[tuple[str, str]]:
+        return {
+            (j.parent_table, j.pairs[0][1])
+            for j in snapshot.joins
+            if j.child_table == table_id
+            and [child for child, _ in j.pairs] == [column]
+            and not j.parent_conditions
+        }
+
+    mine, theirs = named(*one), named(*other)
+    if mine & theirs or (one[1], other[1]) in same_subject(snapshot, one[0], other[0]):
+        return None
+    apart = [(parent, key, its) for parent, key in mine for p, its in theirs if p == parent]
+    return min(apart, default=None)
+
+
 def untied_hint(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> str:
     """What a refusal of no tie between the counted rows and another table's says more
     ("" when nothing): the pairs of shared values the analysis left unconfirmed between

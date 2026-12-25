@@ -1257,13 +1257,14 @@ def tied_rows_example(c: Chooser, kind: str | None = None) -> Example:
     return ex
 
 
-APART_KINDS = ("rows_in.range", "rows_in.having", "during", "between", "window")
+APART_KINDS = ("rows_in.range", "rows_in.having", "during", "between", "window", "funnel")
 NUMBER = "player_no"
 
 
 def apart_example(c: Chooser, kind: str | None = None, apart: bool | None = None) -> Example:
-    """Rows elsewhere, periods or dates picked among another table's rows (definition tables
-    rows_in.tie, point.pick), drawn as their own kind is, the players known by a number too:
+    """Rows elsewhere, periods, dates picked among another table's rows or a funnel's steps
+    (definition tables rows_in.tie, point.pick, funnel.subject), drawn as their own kind is, the
+    players known by a number too:
     their column each table names them by is drawn, and one's number is never another's id.
     `apart`: of the tables a figure counts and reads elsewhere, one names them by each;
     else both by the number, which ties them as their key would."""
@@ -1275,6 +1276,8 @@ def apart_example(c: Chooser, kind: str | None = None, apart: bool | None = None
         ex = population_example(c)
     elif kind == "during":
         ex = during_example(c)
+    elif kind == "funnel":
+        ex = _two_table_funnel(c)
     else:
         ex = shaped_example(c, kind)
     w = ex.world
@@ -1305,6 +1308,21 @@ def apart_example(c: Chooser, kind: str | None = None, apart: bool | None = None
     w.snapshot = w.snapshot.model_copy(update={"tables": tables, "joins": joins})
     ex.features = {*ex.features, f"tie.{'apart' if apart else 'number'}.{kind}"}
     return ex
+
+
+def _two_table_funnel(c: Chooser) -> Example:
+    """A funnel of one table's rows with a step of the other's of the same player."""
+    w = world(c)
+    feats = set(w.features) | {"funnel.two_tables"}
+    table = c.pick([PAY, LOGINS])
+    other = LOGINS if table == PAY else PAY
+    asked = _funnel(c, w, feats, table)
+    assert asked.funnel is not None
+    steps = list(asked.funnel.steps)
+    at = c.int(0, len(steps))
+    steps.insert(at, Step(label="there", table=other, time=_time_column(w, other)))
+    funnel = asked.funnel.model_copy(update={"steps": steps})
+    return Example(w, asked.model_copy(update={"funnel": funnel}), feats)
 
 
 def _cond(c: Chooser, table: str, column: str, kind: str) -> Condition:

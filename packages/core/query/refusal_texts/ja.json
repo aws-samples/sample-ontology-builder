@@ -89,6 +89,7 @@
   "funnel.fields": "ファネルには{{fields}}を併用できません。",
   "funnel.filter_table": "ファネルの条件は、ステップのテーブルの列にのみ適用できます：{{table}}。",
   "funnel.step_filter": "{{step}}: ステップの条件は、そのステップのテーブル({{table}})の列に指定してください。",
+  "funnel.step_subject": "{{step}}：このステップは対象を{{table_label}}の{{column_label}}で、前のステップ{{other}}は{{other_label}}で示しているため、同じ対象が進んだかどうかを数えられません。両方のステップで、{{table_label}}の同じ列を参照する列を使ってください。",
   "funnel.step_time": "{{step}}：別のテーブルのステップには、そのテーブルの時刻列（time）が必要です。",
   "gap.between": "{{measure}}: 間隔と二つの日付の間の時間を一つの値として同時に数えられないため、計算しませんでした。",
   "gap.column": "{{measure}}: 間隔を数える形にできず、計算しませんでした。",
