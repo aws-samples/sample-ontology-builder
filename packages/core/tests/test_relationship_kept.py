@@ -22,7 +22,7 @@ from test_query_semantics import column, join, on_duck, snapshot, table
 from core.knowledge.model import TermKnowledge
 from core.query.answer import RELATIONSHIP_UNKEPT, Answer, _held, answer
 from core.query.path import Path
-from core.query.plan_only import left_out_alone, relationship
+from core.query.plan_only import left_out_alone, relationship, with_paths_of
 from core.query.refusals import SAID
 from core.query.restated_rows import RowsTold
 from core.query.spec import Condition, Dimension, Measure, QuerySpec
@@ -272,6 +272,19 @@ class Model:
         }
 
 
+def _without_paths(spec: QuerySpec, *kept: str) -> QuerySpec:
+    """`spec` as a writer mending another part of it may write it again: no path named, but
+    for the columns `kept`."""
+
+    def bare(value):
+        if isinstance(value, dict):
+            named = value.get("column") in kept
+            return {k: [] if k == "via" and not named else bare(v) for k, v in value.items()}
+        return [bare(v) for v in value] if isinstance(value, list) else value
+
+    return QuerySpec.model_validate(bare(spec.model_dump(mode="json")))
+
+
 def forbidden(*_args, **_kwargs):
     pytest.fail("A chosen relationship is never read by a later path")
 
@@ -353,6 +366,101 @@ def test_a_reading_again_that_mends_a_label_and_a_condition_keeps_the_relationsh
     assert found.status == "answered" and len(model.calls) == 2
     assert "Structural safety factor" in found.columns
     assert by_label(found, "Equipment") == ["E1", "E2", "E3", "E5"]
+
+
+@pytest.mark.parametrize("kept", [(), ("heater",)], ids=["none written", "one written"])
+@pytest.mark.parametrize("via", ["home", "backup"])
+def test_a_reading_again_that_leaves_out_the_path_it_was_not_told_of_keeps_it(via, kept):
+    """What was sent back was a number: a path not written again is no other relationship."""
+    again = _without_paths(readiness(via=via), *kept)
+    model = Model(readiness(via=via), again)
+    found = ask(FIRST, model)
+    assert found.status == "answered", found.message
+    assert len(model.calls) == 2
+    assert [d.via for d in found.spec.dimensions[1:4]] == [[via]] * 3
+    assert found.rows == ask(FIRST, Model(readiness(via=via), readiness(via=via))).rows
+    [said] = [n for n in found.notes if n.code == "join.selected"]
+    assert ("backup cabin" in said.params["relationship"]) is (via == "backup")
+
+
+def test_a_reading_again_reads_a_column_by_the_one_path_the_reading_before_it_did():
+    def reading(**fields) -> QuerySpec:
+        counted = {"table": EQUIPMENT.id, "aggregation": "count", "label": "Equipment"}
+        return QuerySpec.model_validate({"answerable": True, "measures": [counted], **fields})
+
+    heater, light = _on("heater"), _on("emergency_light")
+    bare = {k: v for k, v in heater.items() if k != "via"}
+    off = {"op": "=", "value": "Off"}
+    before = reading(dimensions=[{**heater, "label": "Heater"}])
+
+    def again(*dimensions: dict, before: QuerySpec = before, **fields) -> list[list[str]]:
+        written = reading(dimensions=[{"label": "x", **d} for d in dimensions], **fields)
+        read = with_paths_of(before, written, KNOWN)
+        reads = [*read.dimensions, *read.filters]
+        assert read.model_dump(exclude={"dimensions", "filters"}) == written.model_dump(
+            exclude={"dimensions", "filters"}
+        )
+        return [r.via for r in reads]
+
+    # The same column, wherever it is read again.
+    assert again(bare) == [["home"]]
+    assert again(filters=[{**bare, **off}]) == [["home"]]
+    # A path written is its own; a column not read before is as it was written.
+    assert again(_on("heater", "backup")) == [["backup"]]
+    assert again({**light, "via": []}, bare) == [[], ["home"]]
+    assert again({"table": EQUIPMENT.id, "column": "equip_id"}) == [[]]
+    # Read before by two paths, or once by none: which it is, is not known.
+    two = reading(dimensions=[{**heater, "label": "a"}, {**_on("heater", "backup"), "label": "b"}])
+    assert again(bare, before=two) == [[]]
+    once_bare = reading(dimensions=[{**heater, "label": "a"}], filters=[{**bare, **off}])
+    assert again(bare, before=once_bare) == [[]]
+    # Nothing left out: the reading itself.
+    whole = reading(dimensions=[{**heater, "label": "x"}])
+    assert with_paths_of(before, whole, KNOWN) is whole
+
+
+def test_a_column_read_as_numbers_is_read_again_by_its_path_and_a_table_by_its_other_name():
+    numbers = [{"value": "Low", "number": 1}, {"value": "On", "number": 2}]
+    mapped = {"table": CABINS.id, "column": "heater", "via": ["home"], "numbers": numbers}
+
+    def reading(mapped: dict) -> QuerySpec:
+        figure = {"table": EQUIPMENT.id, "aggregation": "sum", "label": "Heat"}
+        return QuerySpec.model_validate(
+            {"answerable": True, "measures": [{**figure, "expression": {"mapped": mapped}}]}
+        )
+
+    before, left_out = reading(mapped), reading({**mapped, "via": []})
+    assert with_paths_of(before, left_out, KNOWN) == before
+    named = KNOWN.model_copy(update={"table_aliases": {"cabins": CABINS.id}})
+    assert with_paths_of(before, reading({**mapped, "table": "cabins", "via": []}), named) == before
+    assert left_out.measures[0].expression.mapped.via == []  # the reading given is untouched
+
+
+def test_a_class_or_a_ratio_of_the_figures_beside_it_selects_no_relationship():
+    """BIRD-Interact m1 disaster_1: a class no one asked for, written once and taken out when
+    the reading was mended, was refused as another relationship."""
+    kept = readiness()
+    high = {"when": {"figure": {"measure": 0, "op": ">", "value": 0.7}}, "label": "High"}
+    classed = Measure.model_validate(
+        {"label": "Margin class", "labels": {"branches": [high], "otherwise": "Low"}}
+    )
+    share = Measure.model_validate(
+        {"label": "Of itself", "derive": {"op": "ratio", "of": 0, "other": 0}}
+    )
+    for beside in ([classed], [share], [classed, share]):
+        wider = kept.model_copy(update={"measures": [*kept.measures, *beside]})
+        assert relationship(wider, KNOWN) == relationship(kept, KNOWN)
+    # A document's calculation is a figure of its own: it is one of what the reading counts.
+    defined = Measure.model_validate({"label": "Defined", "definition": "doc:0a1b2c3d"})
+    wider = kept.model_copy(update={"measures": [*kept.measures, defined]})
+    assert relationship(wider, KNOWN) != relationship(kept, KNOWN)
+    model = Model(
+        kept.model_copy(update={"measures": [*kept.measures, classed]}),
+        kept,
+    )
+    found = ask(FIRST, model)
+    assert found.status == "answered", found.message
+    assert "Margin class" not in found.columns
 
 
 @pytest.mark.parametrize(

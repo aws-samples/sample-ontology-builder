@@ -17,7 +17,15 @@ from pydantic import BaseModel
 
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
 from core.query.membership_intent import protected as membership_present
-from core.query.spec import ColumnRef, Condition, Dimension, Measure, Membership, QuerySpec
+from core.query.spec import (
+    ColumnRef,
+    Condition,
+    Dimension,
+    Mapped,
+    Measure,
+    Membership,
+    QuerySpec,
+)
 
 
 @dataclass(frozen=True)
@@ -80,9 +88,12 @@ def relationship(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
     that is a choice (_chosen), with the table its reference reads (so the path's start,
     end and role); each membership it groups by; and what its figures and its record list
     count (each figure's metric or table, the column a distinct count counts; the table
-    a list lists). A reading read again to mend another part of it holds them as they
-    were (answer._spec_path): a number told, a label, an output mended leave them so; a
-    path, a membership or a population counted changed do not, nor one dropped or added."""
+    a list lists). A figure said of the figures beside it (a class of one, a ratio of two)
+    counts nothing of its own. A reading read again to mend another part of it holds them as
+    they were (answer._spec_path): a number told, a label, an output mended leave them so,
+    and so does a class it adds or leaves out (BIRD-Interact m1 disaster_1: a column no one
+    asked for, taken out again); a path, a membership or a population counted changed do
+    not, nor one dropped or added."""
     from core.knowledge.identifiers import canonical_tables
 
     read = canonical_tables(spec, snapshot.table_aliases)
@@ -92,7 +103,11 @@ def relationship(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
     )
     memberships = sorted({m.model_dump_json() for m in _models(read) if isinstance(m, Membership)})
     measures = [*read.measures, *(read.over.measures if read.over is not None else [])]
-    counted = {(m.metric or "", m.table or "", _distinct(m)) for m in measures}
+    counted = {
+        figure
+        for m in measures
+        if any(figure := (m.metric or "", m.table or "", _distinct(m))) or m.definition
+    }
     if read.records_from is not None:
         counted.add(("", read.records_from.table, ""))
     return json.dumps([paths, memberships, sorted(counted)], ensure_ascii=False)
@@ -112,6 +127,33 @@ def left_out_alone(again: str, kept: str, least: str) -> bool:
         and memberships == as_before
         and all(figure in counted for figure in figures if any(figure))
     )
+
+
+def with_paths_of(before: QuerySpec, again: QuerySpec, snapshot: KnowledgeSnapshot) -> QuerySpec:
+    """`again`, a reading read again to mend another part of `before`, each column it names no
+    relationship path for read by the path `before` read that column by, when it was one path
+    throughout. What it was told to mend was not the path, so one left out is no other choice
+    (BIRD-Interact m1 gaming_5: the numbers mended, the paths not written again). A path it
+    wrote is its own; a column `before` read by several, or by none in one place, or did not
+    read stays as it wrote it."""
+    from core.knowledge.identifiers import canonical_tables
+
+    went: dict[tuple[str, str], set[tuple[str, ...]]] = {}
+    for read in _columns_read(canonical_tables(before, snapshot.table_aliases)):
+        went.setdefault((read.table, read.column), set()).add(tuple(read.via))
+    kept = canonical_tables(again, snapshot.table_aliases).model_copy(deep=True)
+    left_out = False
+    for read in _columns_read(kept):
+        paths = went.get((read.table, read.column), set())
+        if not read.via and len(paths) == 1 and (path := next(iter(paths))):
+            read.via, left_out = list(path), True
+    return kept if left_out else again
+
+
+def _columns_read(value: object) -> Iterator[Condition | Dimension | ColumnRef | Mapped]:
+    """Every column `value` reads where a path to its table may be named."""
+    read = (m for m in _models(value) if isinstance(m, Condition | Dimension | ColumnRef | Mapped))
+    return (m for m in read if m.column)
 
 
 def _distinct(measure: Measure) -> str:

@@ -116,7 +116,7 @@ from core.query.plan import binding
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
-from core.query.plan_only import chooses_a_role, plan_only
+from core.query.plan_only import chooses_a_role, plan_only, with_paths_of
 from core.query.previous_answer import FOLLOWS_ELSEWHERE
 from core.query.proposals import (
     SPEC_ASK_UNASKED,
@@ -1392,6 +1392,9 @@ def _spec_path(
             # a chosen join was refused with no reason, its repair never read).
             if (grounded := _grounded_asked(authored.spec)) is not None:
                 return _asked_back(result, state.snapshot, grounded)
+            if state.written is not None:
+                kept_paths = with_paths_of(state.written, authored.spec, state.snapshot)
+                authored = replace(authored, spec=kept_paths)
             if not state.keeps(authored.spec):
                 return state.doubted or _relationship_unkept(result, state)
             if state.may_leave:
