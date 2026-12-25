@@ -81,6 +81,7 @@ An answer from Ontop or the SQL path is passed on, not served, when:
 
 - a default filter of the knowledge (a condition applied when the question names no value for it) is missing from its SQL (`scope.default_filter_unapplied`);
 - the question lists records, and its SQL is not proved to read them from the base table the spec declared (`records.population_unverified`);
+- the model wrote beside its SPARQL (`rules_unheld`) what a project document says of the figure and the SPARQL does not hold (`document.rule_unheld`): Ontop is not asked;
 - an Ontop answer's SPARQL compares no two variables though the question asks for a figure that relates rows to each other (a running total, a rank, the top n in each group), or answers a breakdown in one row (`sparql.construct_missing`);
 - its SQL holds the period to another date column than the one stated to it (`period.column_differs`), while another path is left to try;
 - the result does not show what the question asked to be shown (`answer.asked_unshown`), while another path is left to try;

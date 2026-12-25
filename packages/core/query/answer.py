@@ -161,6 +161,7 @@ from core.query.review import (
 )
 from core.query.row_cap import at_most, count_of, counting, limit_of
 from core.query.row_keys import with_row_keys
+from core.query.rules_unheld import RULE_SHAPE, RULE_UNHELD
 from core.query.said import Said, without_sentences
 from core.query.said import quoted as quoted_in
 from core.query.scan_estimate import (
@@ -2519,10 +2520,6 @@ def _asks_through_self_join(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> boo
 # A reading still reading a column's values as numbers no one gave, after it was told
 # (value_mappings): not computed; a later path, held to the same, tries.
 MAPPING_UNSOURCED = "told.mapping_unsourced"
-# A document's rule of the figure asked that a spec's writer says it does not hold
-# (QuerySpec.rules_unheld), and the shape it is counted under: never the document's words.
-RULE_UNHELD = "document.rule_unheld"
-RULE_SHAPE = "a document's rule"
 
 
 def _left_unasked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[AskedOutput]:

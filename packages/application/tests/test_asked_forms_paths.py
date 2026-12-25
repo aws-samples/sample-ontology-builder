@@ -8,6 +8,7 @@ from datetime import date
 
 from application.questions.paths import UNWRITTEN_FORM, sparql_path
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.rules_unheld import RULE_UNHELD
 
 KEYED = "SELECT ?d (SUM(?a) AS ?s) WHERE { ?r <urn:x:d> ?d . ?r <urn:x:a> ?a } GROUP BY ?d"
 SNAPSHOT = KnowledgeSnapshot(
@@ -23,10 +24,10 @@ SNAPSHOT = KnowledgeSnapshot(
 )
 
 
-def _path(outputs, ran, translated):
+def _path(outputs, ran, translated, **said):
     class Model:
         def converse(self, **_):
-            written = {"answerable": True, "outputs": outputs, "sparql": KEYED}
+            written = {"answerable": True, "outputs": outputs, "sparql": KEYED, **said}
             return {
                 "output": {"message": {"content": [{"toolUse": {"input": written}}]}},
                 "usage": {"inputTokens": 1, "outputTokens": 1},
@@ -91,3 +92,21 @@ def test_a_figure_left_out_that_no_one_was_asked_for_is_passed_on_to_be_asked():
     assert (got.status, translated, ran) == ("not_answerable", [], [])
     [asking] = got.undefined
     assert (asking.term, asking.reads_as) == ("amount score", "computed")
+
+
+def test_sparql_its_writer_says_leaves_a_document_s_rule_out_is_passed_on():
+    """Another figure than the one asked: the SQL the model writes may hold the rule."""
+    ran: list[str] = []
+    translated: list[str] = []
+    rule = "An amount of a cancelled order is not counted."
+    known = SNAPSHOT.model_copy(deep=True)
+    known._document_rules = [{"kind": "rule", "about": "Amount", "says": rule}]
+    asked = [{"asked": "day", "column": "d"}, {"asked": "amount of each day", "column": "s"}]
+    got = _path(asked, ran, translated, rules_unheld=[rule])("amount of each day", known)
+    assert (got.status, got.failure_code, translated, ran) == (
+        "not_answerable",
+        RULE_UNHELD,
+        [],
+        [],
+    )
+    assert rule in got.message and got.source == KEYED

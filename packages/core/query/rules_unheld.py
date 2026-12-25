@@ -1,0 +1,37 @@
+"""A document's rule of the figure asked that the query written does not hold, by its own
+writer's word (QuerySpec.rules_unheld, SparqlAnswer.rules_unheld): another figure, never
+answered as the one asked. The question is passed on to a path that writes its own query and
+may hold it; the last of them, SQL, holds whatever a rule says.
+
+The writer says it: whether a query holds "a trip is counted once however many tickets it was
+sold with" is a reading of the query, and the one who wrote it knows what it left out. It says
+so once asked: told of the omission in `reason` alone, the figure was answered without the rule.
+"""
+
+from typing import Any
+
+from core.knowledge.model import KnowledgeSnapshot
+
+RULES_UNHELD_FIELD = (
+    "묻는 수치를 정하는 document_rules의 조건·한도·계산 가운데 이 질의가 담지 못했거나 비슷하게만 "
+    "담은 것: 문서의 그 말 그대로 하나씩(원문의 언어로). 모두 담았으면 []. 행마다 끝수를 처리한 뒤 "
+    "더하라는 것은 계산의 단계라 적고, 보이는 자릿수나 보이는 방법은 적지 않는다. reason에만 적고 "
+    "답하지 않는다"
+)
+# The code such a query is passed on by, and the shape it is counted under: never the
+# document's words.
+RULE_UNHELD = "document.rule_unheld"
+RULE_SHAPE = "a document's rule"
+
+
+def asked_of(snapshot: KnowledgeSnapshot | None) -> bool:
+    """Whether a query's writer is asked for them: where a document's statements are given."""
+    return snapshot is not None and bool(snapshot._document_rules)
+
+
+def as_listed(call: dict[str, Any]) -> dict[str, Any]:
+    """What a writer's call holds, one rule written alone read as the list of it, and an empty
+    text as none."""
+    if not isinstance(rule := call.get("rules_unheld"), str):
+        return call
+    return call | {"rules_unheld": [rule] if rule.strip() else []}

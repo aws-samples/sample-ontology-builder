@@ -12,6 +12,7 @@
   do not, every limit (cancelled within fourteen days of joining), what is counted once,
   each step of the calculation. One your spec does not hold, or holds only nearly (the
   same week for "within ten days"), is written in `rules_unheld` in the document's own
-  words: another path then answers. A figure with one left out is another figure, never
-  answered with the omission said in `reason` alone. One of another figure, or of how a
-  figure is rounded or laid out, is not listed.
+  words: another path then answers, never this one with the omission said in `reason`
+  alone. Rounding each row's amount before they are added up is such a step. One of
+  another figure, of the places a figure is shown to or of how it is laid out is not
+  listed.

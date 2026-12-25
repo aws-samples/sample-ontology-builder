@@ -41,6 +41,8 @@ from core.query.held import reference as held_reference
 from core.query.held import shown as shown_held
 from core.query.observation_order import writer_system
 from core.query.prompt_knowledge import description_shown, source_says
+from core.query.rules_unheld import as_listed
+from core.query.rules_unheld import asked_of as asks_rules_unheld
 from core.query.spec import AlsoAsked, QuerySpec
 from core.query.spec_edit import SpecEdit, edit_of
 from core.query.trim import Fitted, fit
@@ -577,7 +579,7 @@ def tool_spec(
     # The authoring tool always asks for the nullable declaration. Stored legacy
     # QuerySpecs still default to None; only fresh record lists require a table.
     schema["required"] = list(dict.fromkeys([*schema.get("required", []), "records_from"]))
-    if snapshot is not None and snapshot._document_rules:
+    if asks_rules_unheld(snapshot):
         # Asked each time a document's statements are given, never left to be thought of.
         schema["required"].append("rules_unheld")
     else:
@@ -710,10 +712,7 @@ def _lists_as_written(answer: dict[str, Any]) -> dict[str, Any]:
     """`answer` with "" written for a list read as none of it, and one rule of a document
     written alone as the list of it: a figure right in every other field was read again, or
     lost, for the shape of an empty list."""
-    read = {name: value for name, value in answer.items() if value != "" or name not in _LISTS}
-    if isinstance(rule := read.get("rules_unheld"), str):
-        read["rules_unheld"] = [rule]
-    return read
+    return as_listed({n: v for n, v in answer.items() if v != "" or n not in _LISTS})
 
 
 # The names the question is sent to the model with (question_payload): the model may write

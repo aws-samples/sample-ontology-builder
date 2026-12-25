@@ -4,8 +4,10 @@ the output limit is never asked again. A text-date partition bounded with typed 
 the common first wrong, now and then twice."""
 
 import hashlib
+import json
 from datetime import date
 
+import pytest
 from test_query_semantics import column, snapshot, table
 
 from core.knowledge.rdf import column_property, table_class
@@ -252,7 +254,12 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # changed.
         # Repinned 2026-12-25: `sort` orders the rows by several things in turn, a breakdown
         # or a figure each, and those tied for the last place of `top` by what follows it.
-        == "4ea2a15b461c6e7072e7b91de94e8697af88452bf1636f87ef0d4763752d6c65"
+        # Repinned 2026-12-25: what a document says of the figure asked is part of it, though
+        # the question does not repeat it (query/semantics/document-rules). One sentence told
+        # the writer never to add a document's condition the question does not ask for, and
+        # the other to hold every one of them: "the question names no cancelled or own
+        # account" left out the two its document takes off.
+        == "e40f284fdae9d4efa4f7ebbef68b68cf68bbd946f8a492f242f30f6901b678f2"
     )
 
 
@@ -279,6 +286,45 @@ def test_a_plain_refusal_is_taken_at_once():
     assert _ask(model).reason == "매핑에 없는 테이블입니다" and len(model.sent) == 1
 
 
+RULE = "A sale of a staff member is no sale."
+
+
+def _with_a_rule():
+    known = SNAPSHOT.model_copy(deep=True)
+    known._document_rules = [{"kind": "rule", "about": "Sales", "says": RULE}]
+    return known
+
+
+def test_what_the_sparql_does_not_hold_is_asked_only_where_a_document_says_something():
+    """2026-12-25: of 7 answers of this path on three businesses read for the first time, 4
+    were wrong, three of them without what a document says of the figure."""
+
+    def schema(known):
+        return sparql.tool_spec(known)["toolSpec"]["inputSchema"]["json"]
+
+    assert schema(None) == schema(SNAPSHOT)
+    assert "rules_unheld" not in json.dumps(schema(SNAPSHOT))
+    shown = schema(_with_a_rule())
+    assert "rules_unheld" in shown["required"]
+    shown["properties"].pop("rules_unheld")
+    shown["required"].remove("rules_unheld")
+    assert shown == schema(SNAPSHOT)
+
+
+@pytest.mark.parametrize(
+    ("said", "read"), [([RULE], [RULE]), (RULE, [RULE]), ("", []), (" ", []), ([], [])]
+)
+def test_sparql_without_a_document_s_rule_is_never_repaired(said, read):
+    """It is another figure whatever its other faults: SPARQL holding every rule is."""
+    model = Model(
+        {"answerable": True, "sparql": TYPED, "rules_unheld": said},
+        {"answerable": True, "sparql": PLAIN, "rules_unheld": []},
+    )
+    written, _ = to_sparql("7월 매출", _with_a_rule(), model, "m", date(2026, 7, 30))
+    assert written.answerable and written.rules_unheld == read
+    assert (len(model.sent), written.sparql) == ((1, TYPED) if read else (2, PLAIN))
+
+
 def test_the_reason_is_asked_before_the_verdict():
     # What the question asks the result to show is recorded before the SPARQL showing it
     # (query/asked_outputs.py), and the words narrowing its rows before the SPARQL keeping
@@ -289,6 +335,8 @@ def test_the_reason_is_asked_before_the_verdict():
         "outputs",
         "restricting",
         "sparql",
+        # What a document says of the figure that the SPARQL does not hold: once written.
+        "rules_unheld",
         "undefined",
         "time_axis",
         # What the reason claims, quoted (said.py): after the verdict, which stays the

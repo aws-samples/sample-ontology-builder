@@ -20,6 +20,7 @@ from core.knowledge.identifiers import TABLE_ID, column_parts
 from core.knowledge.model import TermRef
 from core.query.asked_outputs import OUTPUTS_FIELD, AskedOutput
 from core.query.restricting_words import RESTRICTING_FIELD, Restricting
+from core.query.rules_unheld import RULES_UNHELD_FIELD
 from core.query.said import SAID_FIELD, Said
 
 _VIA = (
@@ -1815,9 +1816,7 @@ class QuerySpec(BaseModel):
     rules_unheld: list[str] = Field(
         default=[],
         exclude_if=lambda v: not v,
-        description="묻는 수치를 정하는 document_rules의 조건·한도·계산 가운데 이 스펙이 담지 "
-        "못했거나 비슷하게만 담은 것: 문서의 그 말 그대로 하나씩(원문의 언어로). 모두 "
-        "담았으면 []. 반올림이나 보이는 방법은 아님. reason에만 적고 답하지 않는다",
+        description=RULES_UNHELD_FIELD,
     )
     # What the question asks the answer to show, recorded as the other paths' writers
     # record it (asked_outputs): the result is held to it (answer._spec_path), its column

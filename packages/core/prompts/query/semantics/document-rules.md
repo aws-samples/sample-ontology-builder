@@ -15,10 +15,16 @@
   definitions would give different rows or numbers and nothing given says which holds for
   this question (from which day, for which use), ask back which is meant, naming both
   documents; never choose one yourself.
+- What a statement says of the figure asked is part of that figure, though the question
+  does not repeat it: the rows it leaves out, its limits, the day that places a row in a
+  period, what is counted once, how each row's amount is rounded before it is added up.
+  Hold every one of them: with one left out because the question did not mention it, the
+  answer is another figure. The question's own words about it (the cancelled ones too)
+  come before the statement's. What is said of another figure, or of one report alone, is
+  no condition of this one, and a statement never defines a word the catalog's terms or
+  metrics already define.
 - How a document groups a figure and which groups it shows (by region, every registered
   one listed) is of an answer broken down by them: a question of one figure over all of
   them (a total, across all regions) is answered with that one figure, never broken down
   because a document groups it. Where a statement says those tied with the last place are
-  shown too, the first n are every one placed n or better, never cut to n rows. Never add
-  a document's condition the question does not ask for, and never take a statement as the
-  definition of a word the catalog's terms or metrics already define.
+  shown too, the first n are every one placed n or better, never cut to n rows.

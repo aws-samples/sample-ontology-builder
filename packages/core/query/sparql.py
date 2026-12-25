@@ -68,6 +68,8 @@ from core.query.notes import Note, note, texts
 from core.query.path import UNDEFINED_FIELD, StatedPeriod, Undefined
 from core.query.prompt_knowledge import description_shown
 from core.query.restricting_words import RESTRICTING_FIELD, Restricting
+from core.query.rules_unheld import RULES_UNHELD_FIELD, as_listed
+from core.query.rules_unheld import asked_of as asks_rules_unheld
 from core.query.said import SAID_FIELD, Said
 from core.query.tooluse import decoded
 from core.query.trim import TRIM_ORDER, Fitted, fit
@@ -129,7 +131,10 @@ class SparqlAnswer(BaseModel):
     outputs: list[AskedOutput] = Field(default=[], description=OUTPUTS_FIELD)
     # The question's words narrowing its rows, and what keeps them (restricting_words).
     restricting: list[Restricting] = Field(default=[], description=RESTRICTING_FIELD)
+    # What a document says of the figure asked that the SPARQL does not hold (rules_unheld),
+    # after it is written: in the tool's schema only where a document's statements are given.
     sparql: str = Field(default="", description="SPARQL 1.1 SELECT 하나")
+    rules_unheld: list[str] = Field(default=[], description=RULES_UNHELD_FIELD)
     undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
     time_axis: str | None = Field(
         default=None,
@@ -403,9 +408,15 @@ def same_query_structure(left: str, right: str) -> bool:
         return False
 
 
-def tool_spec() -> dict[str, Any]:
+def tool_spec(snapshot: KnowledgeSnapshot | None = None) -> dict[str, Any]:
+    """`rules_unheld` is asked, each time, of knowledge whose documents state something of the
+    question; a request without one is as it was."""
     schema = SparqlAnswer.model_json_schema()
     schema.pop("title", None)
+    if asks_rules_unheld(snapshot):
+        schema["required"].append("rules_unheld")
+    else:
+        schema["properties"].pop("rules_unheld")
     return {
         "toolSpec": {
             "name": "record_sparql",
@@ -421,7 +432,7 @@ def fitted_vocabulary(snapshot: KnowledgeSnapshot) -> Fitted:
         "sparql",
         snapshot,
         lambda shown, taken: "VOCABULARY " + json.dumps(vocabulary(shown), ensure_ascii=False),
-        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(snapshot), ensure_ascii=False),
         kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
     )
 
@@ -534,7 +545,7 @@ def to_sparql(
             mark("path.yielded", path="ontop")
             return _failed(ANSWERED_AFTER, ANSWERED_AFTER_SAID), tokens
         written, used, cut = _write(
-            shown, system_for(snapshot), client, model_id, messages, lean=lean
+            shown, system_for(snapshot), tool_spec(snapshot), client, model_id, messages, lean=lean
         )
         written._sent_back = list(sent)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
@@ -542,6 +553,8 @@ def to_sparql(
             return _failed(CUT_OFF, "모델의 답이 출력 한도에서 잘렸습니다."), tokens
         if not written.answerable and not written.sparql.strip():
             return written, tokens
+        if written.answerable and written.rules_unheld:
+            return written, tokens  # another path's to answer: nothing here to repair
         if not written.answerable:
             if said == _CONTRADICTORY:
                 why = f": {written.reason}" if written.reason.strip() else ""
@@ -637,6 +650,7 @@ def _repeated(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
 def _write(
     fitted: Fitted,
     system: str,
+    tool: dict[str, Any],
     client: Any,
     model_id: str,
     messages: list[dict[str, Any]],
@@ -658,7 +672,7 @@ def _write(
             # varies).
             "inferenceConfig": {"maxTokens": READING_ANSWER_TOKENS},
         },
-        with_refused_fields(tool_spec()) if lean else tool_spec(),
+        with_refused_fields(tool) if lean else tool,
         told=lean,
         holds=_in_form,
     )
@@ -675,6 +689,7 @@ def _write(
 
 def _read(given: Any) -> SparqlAnswer:
     """The answer a call's input holds; a list it wrote as JSON text is that list."""
+    given = as_listed(given) if isinstance(given, dict) else given
     try:
         return SparqlAnswer.model_validate(given)
     except ValidationError:

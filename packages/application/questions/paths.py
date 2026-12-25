@@ -29,7 +29,7 @@ from core.query.asked_outputs import (
     unwritten_said,
 )
 from core.query.asked_outputs import said as unshown_said
-from core.query.asked_words import asked
+from core.query.asked_words import asked as asked_sentence
 from core.query.column_schema import unknown_schema
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
@@ -69,6 +69,7 @@ from core.query.result_window import (
     ordered_window,
     unproved_cut,
 )
+from core.query.rules_unheld import RULE_UNHELD
 from core.query.shown_values import shown_with_schema
 from core.query.sparql import (
     ANSWERED_AFTER,
@@ -250,7 +251,7 @@ def sparql_path(
             return PathAnswer(
                 status="not_answerable",
                 source=kept.source,
-                message=asked("mapping_unsaid", options="", word=invented[0].term),
+                message=asked_sentence("mapping_unsaid", options="", word=invented[0].term),
                 failure_code=MAPPING_UNSOURCED,
                 tokens=spent,
             )
@@ -293,6 +294,18 @@ def sparql_path(
                 undefined=written.undefined,
                 refused_for=written.refused_for,
                 lacks=written.lacks,
+                said=written.said,
+                tokens=tokens,
+            )
+        if written.rules_unheld:
+            # What a document says of the figure asked that the SPARQL, by its writer's own
+            # word, does not hold: another figure (rules_unheld), passed on to the SQL the
+            # model writes, which may hold it.
+            return PathAnswer(
+                status="not_answerable",
+                source=written.sparql,
+                message=asked_sentence("rule_unheld", options="", word=written.rules_unheld[0]),
+                failure_code=RULE_UNHELD,
                 said=written.said,
                 tokens=tokens,
             )
