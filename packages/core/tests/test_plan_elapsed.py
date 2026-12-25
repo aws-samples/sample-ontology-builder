@@ -22,15 +22,17 @@ from core.query.class_rows import each_class, number_places
 from core.query.firewall import DataScope, Refused, guard_sql, source_columns, visible
 from core.query.held import HeldDefinition, class_id
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
+from core.query.plan.binding import misbound
 from core.query.plan.bound import BoundChosen, BoundDay, BoundElapsed
 from core.query.plan.errors import Unsupported
 from core.query.plan.expression import bound_expression, columns_of, kind_of
-from core.query.plan.held import canonical, placed
+from core.query.plan.held import canonical, minted, placed
 from core.query.plan.render import formula_text
 from core.query.row_scope import RowScope, restricted_sql, restrictions
 from core.query.spec import (
     MOMENT_DEPTH,
     MOMENTS,
+    ConditionTree,
     Expression,
     Moment,
     QuerySpec,
@@ -303,6 +305,7 @@ def test_only_the_rows_so_long():
     planned, got = answered(spec(JOBS_COUNTED, filters=[long]))
     assert got == [(2,)]
     said = {n.code: n.text for n in planned.notes}
+    assert said["filter.tree"] == "[1] >= 12인 행만 셌습니다."
     assert said["filter.elapsed"] == (
         "[1]은(는) jobs.opened_at부터 jobs.finished_at까지 시간 수입니다."
     )
@@ -345,6 +348,30 @@ def test_a_class_is_of_the_rows_left_of_its_band():
     # The rows of the second are said by the two limits left, of one number.
     slow = held[class_id(of.id, "slow")].condition
     assert [(c.compared.op, c.compared.value) for c in slow.all_of] == [(">", 26), ("<=", 36)]
+
+
+def test_a_limit_told_of_one_time_and_written_of_another_is_said():
+    """A definition held in parts (its words write a number more than it uses), its hours
+    written between two other moments."""
+
+    def rush(end: str) -> dict:
+        return compared(between(when("opened_at"), when(end), "hour"), "<=", 24)
+
+    told = minted(
+        KNOWN,
+        term="Rush",
+        source="document:guide",
+        words="finished no more than 24 hours after it was opened (form 7)",
+        table="fix.jobs",
+        figure=None,
+        condition=ConditionTree.model_validate(rush("finished_at")),
+        others={},
+    )
+    assert told is not None and not told.whole and told.parts
+    assert misbound(spec(JOBS_COUNTED, filters=[rush("finished_at")]), [told]) == []
+    [found] = misbound(spec(JOBS_COUNTED, filters=[rush("promised_at")]), [told])
+    assert found.told() == "hours(opened_at, finished_at) <= 24"
+    assert found.written == "hours(opened_at, promised_at) <= 24"
 
 
 # ---- what a person may not read --------------------------------------------------------
@@ -419,7 +446,7 @@ def test_the_answer_says_from_which_to_which_in_what():
     done = {"first_of": [when("redone_at"), when("finished_at"), {"today": True}]}
     planned, _ = answered(spec(figure(between(when("opened_at"), done, "day"), "avg", "waits")))
     said = {n.code: n.text for n in planned.notes}
-    assert said["measure.expression"].endswith("[1]") or "[1]" in said["measure.expression"]
+    assert said["measure.expression"] == "waits: 행마다 [1]을(를) 계산해 집계했습니다."
     assert said["expression.elapsed"] == (
         "waits: [1]은(는) jobs.opened_at부터 jobs.redone_at, jobs.finished_at, 2026-07-31 중 "
         "값이 있는 첫 번째까지 일 수입니다."
@@ -481,6 +508,38 @@ def test_a_refusal_calls_a_column_by_its_label():
             compile_plan(named, s, today_is=T)
         said.append(refused.value.params["column_label"])
     assert said == ["Fee charged", "Day due"]
+    # One of none, by its name.
+    bare = [c.model_copy(update={"label": ""}) for c in JOBS.columns]
+    nameless = snapshot([JOBS.model_copy(update={"columns": bare}), SHOPS], KNOWN.joins)
+    for (s, _), name in zip(elapsed_refused()[:2], ("fee", "due_on"), strict=True):
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(nameless, s, today_is=T)
+        assert refused.value.params["column_label"] == name
+
+
+def test_a_moment_reached_two_ways_is_refused_at_its_place():
+    """A shop the job came from beside its own: which of the two, the join named says."""
+    moved = JOBS.model_copy(
+        update={"columns": [*JOBS.columns, column("from_id", "string", "identifier")]}
+    )
+    came = join("fix.jobs", "fix.shops", ("from_id", "shop_id"))
+    known = snapshot([moved, SHOPS], [*KNOWN.joins, came.model_copy(update={"id": "came_from"})])
+    since = when("since", "fix.shops")
+    inner = {"latest_of": [LATE[1], {"earliest_of": [since, LATE[0]]}]}
+    for start, end, at_ in (
+        (since, LATE[1], "start"),
+        (LATE[0], {"first_of": [LATE[1], since]}, "end.first_of.1"),
+        (LATE[0], inner, "end.latest_of.1.earliest_of.0"),
+    ):
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(known, spec(figure(between(start, end, "day"))), today_is=T)
+        assert refused.value.code == "path.ambiguous"
+        assert refused.value.params["field"] == f"measures[0].expression.elapsed.{at_}"
+    # The first job was opened on 1 July, nineteen days before the shop it came from.
+    since["column"]["via"] = ["came_from"]
+    asked = spec(figure(between(since, when("opened_at"), "day")), dimensions=BY_JOB)
+    rows = {**ROWS, "fix.jobs": [(*r, "s2") for r in ROWS["fix.jobs"]]}
+    assert dict(answered(asked, known, rows)[1])["j1"] == -19
 
 
 @pytest.mark.parametrize("unit", ["hour", "minute", "second"])
