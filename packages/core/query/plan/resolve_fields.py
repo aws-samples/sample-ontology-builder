@@ -86,6 +86,7 @@ from core.query.plan.expression import (
     exact,
     kind_of,
 )
+from core.query.plan.last_row import one_row_each
 from core.query.plan.near import bound_near
 from core.query.plan.periods import (
     bucket_start,
@@ -1170,6 +1171,7 @@ def _one(
                 period = replace(period, column=bound_column(counted[0], time))
     ranked, shown_in = ranking(spec)
     dimensions, picked = picked_rows(spec, counted[0], dimensions, measures)
+    one_row_each(measures, dimensions, [bound for _, bound in filters])
     # Of a question over an inner query, read through it (resolve._over).
     roster = None
     if counted_ids != ["over"]:

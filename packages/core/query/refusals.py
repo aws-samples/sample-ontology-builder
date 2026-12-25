@@ -286,6 +286,12 @@ PLAN = {
     "measure.by": (
         "{measure}: {aggregation}에는 값의 컬럼(column)과 순서의 컬럼(by)이 필요합니다."
     ),
+    "measure.by_shared": (
+        "{measure}: {by_label}({by})이(가) 같은 행이 {whom_label}({whom})마다 하나씩 있어, "
+        "이 값은 그중 아무 하나의 것이고 전체의 값이 아닙니다. over의 안쪽에서 {whom}(으)로 "
+        "나눠 각각의 값을 낸 뒤 바깥에서 물은 대로 모으거나(합, 평균, 개수), {whom}(으)로 나눠 "
+        "보이거나, 조건으로 하나만 고르세요."
+    ),
     "measure.duplicate": (
         "이름만 다르고 계산이 같은 측정값이 있습니다. 조건은 질문 전체에 걸리니, 대상을 "
         "나눠 비교하려면 측정값이 아니라 기준(dimension)으로 나누세요."
@@ -717,6 +723,7 @@ PERSON = frozenset(
         "labels.figure_on_row",
         "labels.row_on_group",
         "measure.by",
+        "measure.by_shared",
         "measure.duplicate",
         "measure.incomplete",
         "measure.needs_column",

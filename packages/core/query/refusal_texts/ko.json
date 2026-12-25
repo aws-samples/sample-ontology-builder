@@ -102,6 +102,7 @@
   "labels.figure_on_row": "{{dimension}}: 행마다 붙이는 이름표는 그룹의 수치로 고를 수 없어 계산하지 않았습니다.",
   "labels.row_on_group": "{{measure}}: 그룹마다 붙이는 이름표는 행 하나의 값으로 고를 수 없어 계산하지 않았습니다.",
   "measure.by": "{{measure}}: {{aggregation}}에 필요한 값과 순서의 기준을 정하지 못해 계산하지 않았습니다.",
+  "measure.by_shared": "{{measure}}: {{by_label}}이(가) 같은 행이 {{whom_label}}마다 하나씩 있어 값이 하나로 정해지지 않으므로 계산하지 않았습니다.",
   "measure.duplicate": "이름만 다르고 계산이 같은 값이 두 번 들어가 계산하지 않았습니다. 대상을 나눠 비교하려면 무엇으로 나눌지 질문에 적어 주세요.",
   "measure.incomplete": "{{measure}}: 무엇을 어떻게 셀지 정하지 못해 계산하지 않았습니다.{{hint}}",
   "measure.needs_column": "{{measure}}: {{aggregation}}에 쓸 값을 정하지 못해 계산하지 않았습니다.",

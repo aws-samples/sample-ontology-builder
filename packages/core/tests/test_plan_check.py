@@ -1125,6 +1125,20 @@ def plan_refusals() -> set[str]:
         measured_at=datetime.now(UTC),
     )
     return {
+        # The newest day has a row of every user: a last value over them all is one user's.
+        _refusal(
+            spec(
+                measures=[
+                    Measure(
+                        table="dw.daily",
+                        aggregation="last",
+                        column="user_id",
+                        by="base_dt",
+                        label="마지막",
+                    )
+                ]
+            )
+        ),
         _refusal(
             membership_spec(member=membership(time_basis="event_time")),
             membership_world(),

@@ -102,6 +102,7 @@
   "labels.figure_on_row": "{{dimension}}: a label given to each row cannot be chosen by a group's figures, so it was not calculated.",
   "labels.row_on_group": "{{measure}}: a label given to each group cannot be chosen by one row's values, so it was not calculated.",
   "measure.by": "{{measure}}: the value and the order that {{aggregation}} needs could not be decided, so it was not calculated.",
+  "measure.by_shared": "{{measure}}: there is one row for each {{whom_label}} at the same {{by_label}}, so no single value could be decided and it was not calculated.",
   "measure.duplicate": "The same calculation appeared twice under different names, so it was not calculated. To compare groups, please say in the question what to split them by.",
   "measure.incomplete": "{{measure}}: what to count and how could not be decided, so it was not calculated.{{hint}}",
   "measure.needs_column": "{{measure}}: the value for {{aggregation}} could not be decided, so it was not calculated.",

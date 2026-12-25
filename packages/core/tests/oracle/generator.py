@@ -1901,6 +1901,84 @@ def first_value_over_example(c: Chooser, w: World | None = None) -> Example:
     return Example(w, spec, feats)
 
 
+# A first or last value on a day that several have a row of (definition table agg.first_last,
+# D49), the daily table's own: each one's (by the player, or their row's), one picked by a
+# condition, each one's then added over an inner query, a group nothing measured says is of
+# several, and those both refuse: everyone's, a day's or a month's, a grade's or a country's of
+# fewer values than there are players, and such a group's under an inner query.
+LAST_ROW_KINDS = ("each", "picked", "inner", "unsaid", "shared", "inner_shared")
+
+
+def last_row_example(c: Chooser, kind: str, w: World | None = None) -> Example:
+    """A first or last level of the daily table, by its day. Drawn apart, so the numbered
+    examples stay as they were."""
+    w = w or world(c)
+    feats = set(w.features) | {"shape.first_last", f"last_row.{kind}"}
+    # The players' ids listed, and the values fewer of them share; `unsaid`: neither.
+    listed = {
+        (DAILY, "player_id"): PLAYER_IDS,
+        (DAILY, "grade"): ["VIP", "STD"],
+        (PLAYERS, "player_id"): PLAYER_IDS,
+        (PLAYERS, "country"): ["KR", "JP"],
+    }
+    tables = []
+    for t in w.snapshot.tables:
+        columns = [
+            x.model_copy(update={"values": list(listed[t.id, x.name])})
+            if kind != "unsaid" and (t.id, x.name) in listed
+            else x
+            for x in t.columns
+        ]
+        keyed = {"key_columns": ["base_dt", "player_id"]} if t.id == DAILY else {}
+        tables.append(t.model_copy(update={"columns": columns, **keyed}))
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    figure = Measure(
+        table=DAILY,
+        aggregation=c.pick(["first", "last"]),
+        column=c.pick(["level", "grade"]) if kind not in ("inner", "inner_shared") else "level",
+        by="base_dt",
+        label="마지막",
+    )
+    who = c.pick(
+        [
+            Dimension(table=DAILY, column="player_id", label="대상"),
+            Dimension(table=PLAYERS, column="player_id", label="대상"),
+        ]
+    )
+    grade = Dimension(table=DAILY, column="grade", label="등급")
+    country = Dimension(table=PLAYERS, column="country", label="국가")
+    days = Dimension(table=DAILY, column="base_dt", label="날", time_grain="day")
+    several = c.pick([[], [grade], [country], [days], [grade, country]])
+    dims = {"each": [who, *c.pick([[], [grade], [country]])], "inner": [who]}.get(kind, several)
+    if kind == "unsaid":
+        dims = [c.pick([grade, country])]
+    if kind == "picked":
+        dims = c.pick([[], [grade]])
+    period = Period(start=date(2026, 7, 1), end=date(2026, 7, 31)) if c.chance(0.6) else None
+    one = Condition(table=DAILY, column="player_id", op="=", value=c.pick(PLAYER_IDS))
+    if kind in ("inner", "inner_shared"):
+        spec = QuerySpec(
+            answerable=True,
+            over=InnerQuery(measures=[figure], dimensions=dims, period=period),
+            measures=[
+                Measure(table="over", aggregation="sum", column="m0", label="합"),
+                Measure(table="over", aggregation="count", label="건수"),
+            ],
+        )
+        return Example(w, spec, feats | {"over"})
+    # A text figure is never an order key; a count ranks the rows (D11).
+    beside = Measure(table=DAILY, aggregation="count", label="건수")
+    own = kind == "picked" and c.chance(0.5)
+    spec = QuerySpec(
+        answerable=True,
+        measures=[beside, figure.model_copy(update={"filters": [one]}) if own else figure],
+        dimensions=dims,
+        filters=[one] if kind == "picked" and not own else [],
+        period=period,
+    )
+    return Example(w, spec, feats)
+
+
 # The values joined in one text (definition table agg.list): each group's own (in the
 # value's order, or a column's), the first n subjects of an inner query joined in their
 # ranking's order, and those both refuse or leave unplanned (no column; a fraction's text;

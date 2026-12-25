@@ -28,6 +28,7 @@ from oracle.generator import (
     FORMULA_KINDS,
     INNER_KINDS,
     JOIN_DAY_KINDS,
+    LAST_ROW_KINDS,
     LIST_KINDS,
     OVER_CONDITION_KINDS,
     OVERALL_KINDS,
@@ -55,6 +56,7 @@ from oracle.generator import (
     identity_example,
     inner_example,
     joined_day_example,
+    last_row_example,
     list_example,
     over_condition_example,
     over_example,
@@ -443,6 +445,31 @@ def test_subjects_counted_by_a_first_text_value_answer_as_the_interpreter_counts
             wrong.append((i, out.kind, out.detail[:200]))
     print("first_last over:", dict(kinds))
     assert kinds["match"] >= n // 3, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", LAST_ROW_KINDS)
+def test_a_first_or_last_value_several_share_a_day_of_answers_as_the_interpreter_counts(kind):
+    """Definition table agg.first_last (D49): each one's own, one's picked and each one's then
+    added answer as the interpreter counts, and so does a group nothing says is of several;
+    everyone's, or a group's the values listed say is of several, is refused by both, by the
+    same code."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = last_row_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+        elif out.kind == "refused_both" and "measure.by_shared" not in out.refusal[:20]:
+            wrong.append((i, "refused_apart", f"{out.refusal[:80]} != {out.undefined}"))
+    print("last_row", kind, dict(kinds))
+    if kind in ("shared", "inner_shared"):
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= n // 2, dict(kinds)
     assert not wrong, wrong[:5]
 
 

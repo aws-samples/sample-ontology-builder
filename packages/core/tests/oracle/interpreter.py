@@ -405,6 +405,13 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # value at either end, no number. Refused: a column that is no date and no time, a unit under a
 # day of what holds no time of day (a DATE, a day), and one moment as both ends.
 
+# D49 (definition table agg.first_last) A first or last value is one row's. Where the order is
+# part of the table's counted key, every row alike in it differs in the rest of the key: a group
+# holding several of those (who the rows are of, a time beside the order left out of it) has no
+# one value, refused. A group holds one of them where what it is alike in is it: a breakdown by
+# it, a condition picking one, its row read N:1, or a name of it. What nothing says divides
+# them, or not, is read as any value there (D22's ties).
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -1834,6 +1841,8 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         if not m.by or not column:
             raise Undefined("measure.by", f"{agg} needs a column and by")
         data.column(table, m.by)
+        if whom := _whom_apart(data, spec, m, table, conditions):
+            raise Undefined("measure.by_shared", f"{agg} by {table}.{m.by}: {whom}")
     if agg == "list":
         # Definition table agg.list: each row's value of one column, joined as text.
         if not column:
@@ -3142,6 +3151,65 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
 def _order_value(v: Any) -> Any:
     moment = instant(v)
     return moment if moment is not None else v
+
+
+def _whom_apart(
+    data: Data, spec: QuerySpec, m: Measure, table: str, conditions: Sequence[Written]
+) -> list[str]:
+    """D49: the rest of the table's key a group of the figure holds several of."""
+    t = data.table(table)
+    if not t.key_verified or m.by not in t.key_columns:
+        return []
+    kinds = {c.name: c.role for c in t.columns}
+    kept = m.overall.within if m.overall is not None else range(len(spec.dimensions))
+    alike: list[tuple[str, str, list[str]]] = []
+    for i in kept:
+        d = spec.dimensions[i]
+        if d.labels is not None:
+            alike += [c for b in d.labels.branches for c in _condition_columns(b.when)]
+        elif not (d.time_grain or d.bins or d.rows_in):
+            alike.append((d.table, d.column, list(d.via)))
+    for c in [*spec.filters, *conditions]:
+        one = isinstance(c, Condition) and (
+            c.op in ("=", "like") or (c.op == "in" and len(c.value) == 1)
+        )
+        if one:
+            alike.append((c.table, c.column, list(c.via)))
+    found = []
+    for key in t.key_columns:
+        if key == m.by or kinds[key] == "time" or len(data.column(table, key).values) == 1:
+            continue
+        if not any(_names_one(data, table, key, *a) for a in alike):
+            found.append(key)
+    return found
+
+
+def _names_one(data: Data, table: str, key: str, at: str, column: str, via: Iterable[str]) -> bool:
+    """D49: whether rows alike in a column (`at`'s) are of one `key` of the table, or nothing
+    says they are not."""
+    if data.column(at, column).role in ("time", "measure"):
+        return False
+    names = {column}
+    if chain := data.path(table, at, via) or []:
+        [own] = data.table(at).key_columns
+        if own != column:
+            return _as_many(data, at, column, own)
+        if any(j.cardinality == "N:1" for j in chain[1:]):
+            return False  # several rows of the table before it each
+        names = {mine for mine, _ in chain[0].pairs}
+    if key in names:
+        return True
+    if names <= set(data.table(table).key_columns):
+        return False
+    [name] = names
+    return _as_many(data, table, name, key)
+
+
+def _as_many(data: Data, table: str, column: str, key: str) -> bool:
+    """D49: whether the column may hold a value for each `key`: its values are not listed, or
+    are no fewer than the key's."""
+    few, many = data.column(table, column).values, data.column(table, key).values
+    return not few or bool(many and len(few) >= len(many))
 
 
 def _first_last(f: Figure, counted: list[Counted]) -> Any:
