@@ -135,6 +135,7 @@ def test_a_column_named_in_brackets_beside_a_document_s_word_is_no_part_of_it():
         "(stl_dt)",
         " (stl_dt)",
         " [stl_dt]",
+        " (TAX_DT)",
         "\uff08stl_dt\uff09",
         "\u3010stl_dt\u3011",
     ):
