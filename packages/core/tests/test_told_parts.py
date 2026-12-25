@@ -393,6 +393,14 @@ def test_sql_leaving_out_a_told_part_is_written_again_once_told_exactly_what_is_
     assert "amt > 500" in got.sql
 
 
+def test_a_part_the_writer_says_it_cannot_apply_is_not_asked_of_it_again():
+    quote = "show the average amount as its own column"
+    model = _writer(HELD, parts=[[{"quote": quote, "applied": False, "why_not": "no such"}]])
+    got = _direct(model)
+    assert got.status == "answered" and len(model.calls) == 1
+    assert [(p.applied, p.why_not) for p in got.told] == [(False, "no such")]
+
+
 def test_sql_still_leaving_it_out_is_answered_once_more_written_and_the_parts_kept():
     parts = [{"quote": "show the average amount as its own column", "applied": True}]
     model = _writer(UNFILTERED, UNFILTERED, parts=[parts, parts])
