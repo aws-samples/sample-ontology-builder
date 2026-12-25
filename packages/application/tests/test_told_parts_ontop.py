@@ -197,7 +197,7 @@ def ruled():
 
 
 def test_a_number_a_document_says_in_words_is_read_and_no_sparql_is_sent_back(database):
-    model = Reads({"id": "N0", "text": "T1", "words": "counts double", "number": 2})
+    model = Reads({"id": "N0", "text": "T1", "words": "counts double", "numbers": [2]})
     with told_with([], ["weighted total"]):
         result = ontop(model, [WEIGHTED], database)("weighted total", ruled())
     assert (result.status, result.rows) == ("answered", [["1900"]]), result.message
@@ -208,7 +208,7 @@ def test_a_number_a_document_says_in_words_is_read_and_no_sparql_is_sent_back(da
 
 
 def test_a_number_no_text_says_sends_the_sparql_back_and_is_never_answered(database):
-    model = Reads({"id": "N0", "text": "", "words": "", "number": None})
+    model = Reads({"id": "N0", "text": "", "words": "", "numbers": []})
     with told_with([], ["weighted total"]):
         result = ontop(model, [WEIGHTED, WEIGHTED], database)("weighted total", ruled())
     assert result.status != "answered" and result.rows == []

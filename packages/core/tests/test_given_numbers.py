@@ -33,8 +33,8 @@ class Model:
         return json.loads(self.sent[-1]["messages"][0]["content"][0]["text"])
 
 
-def said(words: str, number: float, *, id_: str = "N0", text: str = "T1") -> dict:
-    return {"id": id_, "text": text, "words": words, "number": number}
+def said(words: str, *numbers: float, id_: str = "N0", text: str = "T1") -> dict:
+    return {"id": id_, "text": text, "words": words, "numbers": [*numbers]}
 
 
 def read(model: Model, unsourced, texts):
@@ -61,9 +61,10 @@ def test_the_model_is_asked_of_each_reading_the_text_the_words_and_their_number(
             "type": "string",
             "description": 'The words of that text which do, as written, or ""',
         },
-        "number": {
-            "type": ["number", "null"],
-            "description": "The number those words give the value, or null",
+        "numbers": {
+            "type": "array",
+            "items": {"type": "number"},
+            "description": "The number those words give the value, or each of several",
         },
     }
     given = {"type": "object", "properties": fields, "required": [*fields]}
@@ -139,4 +140,21 @@ def test_an_answer_of_another_shape_gives_nothing():
         == set()
     )
     # Words it does not give are none, whatever the text holds.
-    assert found(used({"given": [{"id": "N0", "text": "T0", "number": 2.0}]}), ["xx"]) == set()
+    assert found(used({"given": [{"id": "N0", "text": "T0", "numbers": [2.0]}]}), ["xx"]) == set()
+    # Nor is a reading whose words give it no number, one told as no list being the one it is.
+    assert found(used({"given": [said("double")]})) == set()
+    assert found(used({"given": [held | {"numbers": 2.0}]})) == {0}
+    assert found(used({"given": [held | {"numbers": None}]})) == set()
+
+
+def test_a_value_a_text_gives_several_numbers_is_given_each_of_them():
+    """A flag that counts as 1 and multiplies by 1.5 has both numbers, and no other."""
+    texts = ["On counts as 1 and off as 0. So one with it is multiplied by 1.5, one without by 1."]
+    on = said("On counts as 1", 1.0, 1.5, text="T0")
+
+    def given(number: float, one: dict = on) -> bool:
+        body = {"toolUse": {"name": "record_given", "input": {"given": [one]}}}
+        return given_in({"output": {"message": {"content": [body]}}}, [number], texts) == {0}
+
+    assert [given(n) for n in (1.0, 1.5, 0.0, 2.0)] == [True, True, False, False]
+    assert not given(1.5, on | {"numbers": [1.0, True, "1.5", None]})

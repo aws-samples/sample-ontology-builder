@@ -14,9 +14,12 @@ value and its number (Unsourced.missing) it names the text that gives the value 
 copies the words that do, and says which number they give. The code believes no number the
 model finds reasonable: a reading is given only by words found in the very text named, as they
 stand, and only where the number read out of them is the query's ("half-day" beside "at two
-thirds of the day rate" gives no 0.5). An order of the values (low, medium, high read as 1, 5,
-10) is given by no text, and is asked as before. Each reading is asked about once a question
-(told_parts), on whichever path; a request that fails gives none.
+thirds of the day rate" gives no 0.5). A text may give one value a number for each of its uses
+("on counts as 1, off as 0, so one with it is multiplied by 1.5 and one without by 1"): the
+model says them all, never which one the query must have meant (a person's own answer, held to
+the first of the two alone, was taken for a number no one gave). An order of the values (low,
+medium, high read as 1, 5, 10) is given by no text, and is asked as before. Each reading is
+asked about once a question (told_parts), on whichever path; a request that fails gives none.
 """
 
 import json
@@ -101,12 +104,13 @@ def request(
             "id": words | {"description": "The reading's id"},
             "text": words | {"description": 'The id of the text that gives it a number, or ""'},
             "words": words | {"description": 'The words of that text which do, as written, or ""'},
-            "number": {
-                "type": ["number", "null"],
-                "description": "The number those words give the value, or null",
+            "numbers": {
+                "type": "array",
+                "items": {"type": "number"},
+                "description": "The number those words give the value, or each of several",
             },
         },
-        "required": ["id", "text", "words", "number"],
+        "required": ["id", "text", "words", "numbers"],
     }
     return dict(
         modelId=model_id,
@@ -139,7 +143,8 @@ def given_in(
 ) -> set[int]:
     """The places of the readings (each one's number in `numbers`) a model's answer finds
     given: named with a text listed, words that text holds as they stand, and the reading's
-    own number as what they give. Anything else gives none."""
+    own number as what they give, or as one of several they do ("a member counts as 1, so
+    their fee is multiplied by 0.8"). Anything else gives none."""
     blocks = response.get("output", {}).get("message", {}).get("content", [])
     uses = [b["toolUse"] for b in blocks if isinstance(b, dict) and "toolUse" in b]
     if len(uses) != 1 or not isinstance(uses[0], dict) or uses[0].get("name") != TOOL:
@@ -155,10 +160,21 @@ def given_in(
         and (place := ids.get(str(one.get("id")))) is not None
         and (said := " ".join(str(one.get("words", "")).split()).casefold())
         and said in held.get(str(one.get("text")), "")
-        and isinstance(read := one.get("number"), int | float)
-        and not isinstance(read, bool)
-        and math.isclose(read, numbers[place], rel_tol=_NEAR, abs_tol=_NEAR)
+        and any(_is(read, numbers[place]) for read in _listed(one.get("numbers")))
     }
+
+
+def _listed(value: object) -> list[object]:
+    return value if isinstance(value, list) else [value]
+
+
+def _is(read: object, number: float) -> bool:
+    """Whether what was read out of the words is the query's number."""
+    return (
+        isinstance(read, int | float)
+        and not isinstance(read, bool)
+        and math.isclose(read, number, rel_tol=_NEAR, abs_tol=_NEAR)
+    )
 
 
 def reader(

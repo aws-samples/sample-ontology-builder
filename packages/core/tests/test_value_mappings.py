@@ -1281,7 +1281,7 @@ def _ruled(*says: str):
 
 def _says(*words: str, text: str = "T1", numbers=(2, 1)) -> list[dict]:
     return [
-        {"id": f"N{i}", "text": text, "words": w, "number": n}
+        {"id": f"N{i}", "text": text, "words": w, "numbers": [n]}
         for i, (w, n) in enumerate(zip(words, numbers, strict=False))
     ]
 
@@ -1376,7 +1376,7 @@ def test_words_a_text_does_not_hold_or_no_words_give_nothing():
     assert read(*_says("counts double", numbers=(True,))) == set()
     assert read(*_says("counts twice")) == read(*_says("")) == set()  # none of its words
     assert read(*_says("counts double", text="T0")) == set()  # another text's
-    none_asked = {"id": "N9", "text": "T1", "words": "double", "number": 2}
+    none_asked = {"id": "N9", "text": "T1", "words": "double", "numbers": [2]}
     assert read(none_asked, "x") == set()
     assert read(*held, name="record_query") == set()
     assert given_in({}, [2.0, 1.0], texts) == set()
