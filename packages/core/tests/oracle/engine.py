@@ -222,7 +222,7 @@ def differ(
         undefined = None
     except Undefined as error:
         expected, undefined = None, error
-    named: list[tuple] = []
+    beside: list[tuple] = []
     try:
         compiled = as_placed(snapshot, spec, held, question, told) if held else spec
         actual, sql, notes, names = _executed(snapshot, compiled, rows)
@@ -230,7 +230,7 @@ def differ(
         # The interpreter answers a code alone, but where it answers its name itself (a
         # membership's category).
         if expected is not None and actual and len(actual[0]) > len(expected.labels):
-            named = [(r[code], r[name]) for r in actual for name, code in names.items()]
+            beside = [(r[code], r[name]) for r in actual for name, code in names.items()]
             actual = [tuple(v for i, v in enumerate(r) if i not in names) for r in actual]
     except Unplanned as error:
         return Outcome("unplanned", str(error), undefined=undefined.code if undefined else "")
@@ -276,7 +276,7 @@ def differ(
         actual=actual,
         sql=sql,
         notes=notes,
-        named=named,
+        named=beside,
     )
 
 
