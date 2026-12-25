@@ -354,6 +354,20 @@ def test_a_term_whose_condition_is_written_too_is_not_asked_of():
     assert told(world(rate), asked, "재작업 지표는?") == CONSTANT
 
 
+def test_a_term_and_its_condition_do_not_settle_each_other_by_a_figure_called_so():
+    """The question says the word in two names, the definition's and a figure's beside it. Both of
+    what the spec writes say those rows, and each was the reason that the other was not asked of:
+    the 17 hours of the 6 done were answered at once, for the 32 of all."""
+    view, question = world(PER_DONE), "완료 건당 시간과 완료 건수는?"
+    beside, said = count("완료 건수", DONE), {"used_terms": ["완료"]}
+    asked = spec(ref(PER_DONE, "시간", filters=[DONE]), beside, **said)
+    assert told(view, asked, question) == UNSETTLED
+    assert kept(view, asked, question)[0][0] == pytest.approx(17 / 6, abs=5e-4)
+    # Of the rows it asks about, the question says it: of the definition's too.
+    alone = spec(ref(PER_DONE, "시간", filters=[DONE]), **said)
+    assert figure(view, alone, "완료된 것만 완료 건당 시간은?") == pytest.approx(17 / 6, abs=5e-4)
+
+
 def test_a_term_the_question_says_of_no_rows_does_not_settle_its_own_condition():
     """Asked after another, the hours per repair done: the term of the whole question and its
     condition beside the id say one thing twice, and either alone is asked of. Said of the rows,

@@ -1613,6 +1613,20 @@ def rows_read(
         whole question."""
         return [x for x in (*wide, *_said_by(layer.measures[i])) if not _is_term(x)]
 
+    def held_to(i: int, x: _Said) -> bool:
+        """Whether the conditions written keep a calculation to the rows of a term."""
+        return all(reader._within(x, _figures(reader.number(asked[i])), written(i)))
+
+    def of_another(i: int, x: _Said, term: TermKnowledge) -> bool:
+        """Whether what the question says beside a calculation's name, a term of it, may be of a
+        figure beside: one called so, or of it already."""
+        near = [layer.measures[j] for j in others if j != i]
+        return (
+            x.field == "used_terms"
+            and names.holds(asked[i], term)
+            and any(names.labelled(m.label, term) or reader.of_already(m, x) for m in near)
+        )
+
     # 1. A term of a definition's name, or that the question says nowhere else.
     def in_name(i: int, x: _Said) -> _Part | None:
         """What a term is of the calculation; None where it is read as any condition is."""
@@ -1626,20 +1640,13 @@ def rows_read(
         part = reader.part(d, x, written(i))
         if part != "some":
             return doubt if part == "either" else part
-        # Said beside the name too, it is of the rows, but where a figure beside is of it.
-        near = [layer.measures[j] for j in others if j != i]
-        if (
-            outside
-            and names.says(d)
-            and not any(names.labelled(m.label, term) or reader.of_already(m, x) for m in near)
-        ):
-            return None
+        if outside and names.says(d) and not of_another(i, x, term):
+            return None  # said beside the name too, it is of the rows
         # What it is a share of is its own. Of any other the words do not tell: they may say the
         # rows by others than the term's. Its condition written too says them.
         if reader.its_own(d, x, [y for y in (*wide, *beside[i]) if y.item != x.item]):
             return part
-        held_to_it = all(reader._within(x, _figures(reader.number(d)), written(i)))
-        return None if held_to_it else doubt
+        return None if held_to(i, x) else doubt
 
     # What of these may be the definition's own or the rows it is counted on.
     doubted: dict[int, list[_Said]] = {i: [] for i in asked}
@@ -1654,9 +1661,10 @@ def rows_read(
             beside[i] = changed[i] = [y for y in beside[i] if y != x]
     kept = list(wide)
     # Those a definition counts by already, where a figure beside it takes none of its own; and
-    # those the question says of no rows, which are said of a definition as beside its id.
+    # those said of a definition as beside its id: the question says them of no rows, or maybe of
+    # a figure beside, and the condition of theirs that is written may be the definition's own.
     fixed: dict[int, list[_Said]] = {i: [] for i in asked}
-    unsaid: list[_Said] = []
+    as_beside: dict[int, list[_Said]] = {i: [] for i in asked}
     for x in wide:
         if (term := reader.term(x)) is None:
             continue
@@ -1668,8 +1676,9 @@ def rows_read(
             continue
         owners = [i for i, part in parts.items() if part == "some"]
         if not owners:
-            if not names.beside(term):
-                unsaid.append(x)
+            for i in asked:
+                if not names.beside(term) or (of_another(i, x, term) and held_to(i, x)):
+                    as_beside[i].append(x)
             continue  # every figure is held to it, as it is written
         # The other figures: held to it where the label, or a definition's name, says it, or
         # of it already; of any other it is not known.
@@ -1703,9 +1712,9 @@ def rows_read(
                 beside[i] = changed[i]
     # 2 and 3. By the rows.
     own: dict[int, list[_Said]] = {}
-    of_all = [x for x in kept if x not in unsaid]
     for i, d in asked.items():
-        read = _beside(reader, d, [*beside[i], *unsaid], of_all, d.id in told)
+        of_all = [x for x in kept if x not in as_beside[i]]
+        read = _beside(reader, d, [*beside[i], *as_beside[i]], of_all, d.id in told)
         own[i] = [x for x in read.again if x in kept]
         if own[i] and not moves:
             read = _Read(unsettled=own[i], constant=True)  # held to it, it is one number
