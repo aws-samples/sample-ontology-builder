@@ -98,6 +98,22 @@ def relationship(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
     return json.dumps([paths, memberships, sorted(counted)], ensure_ascii=False)
 
 
+def left_out_alone(again: str, kept: str, least: str) -> bool:
+    """Whether a reading told it may leave out what it said of a definition's rows, or write
+    another number in that definition's place (query/restated_rows.py), selects else what the
+    one before it did (`relationship` of each; `least`: of that one with all of it left out):
+    no path that one did not name, and each it named elsewhere; its memberships, and what each
+    of its figures counts but the definition's, which names no table."""
+    paths, memberships, counted = json.loads(again)
+    before, as_before, figures = json.loads(kept)
+    return (
+        all(path in before for path in paths)
+        and all(path in paths for path in json.loads(least)[0])
+        and memberships == as_before
+        and all(figure in counted for figure in figures if any(figure))
+    )
+
+
 def _distinct(measure: Measure) -> str:
     """The column whose distinct values a figure counts: what it counts, its population."""
     return (measure.column or "") if measure.aggregation == "count_distinct" else ""

@@ -109,7 +109,7 @@ from core.query.plan import binding
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
-from core.query.plan_only import chooses_a_role, plan_only, relationship
+from core.query.plan_only import chooses_a_role, plan_only
 from core.query.previous_answer import FOLLOWS_ELSEWHERE
 from core.query.proposals import (
     SPEC_ASK_UNASKED,
@@ -1356,8 +1356,10 @@ def _spec_path(
             # a chosen join was refused with no reason, its repair never read).
             if (grounded := _grounded_asked(authored.spec)) is not None:
                 return _asked_back(result, state.snapshot, grounded)
-            if relationship(authored.spec, state.snapshot) != state.kept:
+            if not state.keeps(authored.spec):
                 return state.doubted or _relationship_unkept(result, state)
+            if state.may_leave:
+                state = replace(state, kept=None)  # what it selects now is its own to keep
         # A word read as a computed figure is asked how it is computed (computed_terms).
         # A word read by the writer's own guess, no knowledge or person defining it, is asked
         # back before any answer rests on it (assumed_words); a route a person picked is
@@ -1420,7 +1422,11 @@ def _spec_path(
             spec,
             question,
             may_send_back=held_checked,
+            may_tell_rows=state.rows_told is None
+            and not authored.replayed
+            and state.via_repair is None,
             replayed=authored.replayed,
+            rows_told=state.rows_told,
         )
         if held.refused is not None:
             code, params = held.refused
@@ -1528,7 +1534,8 @@ def _spec_path(
             if looked and not sides_told
             else []
         )
-        if (checked or quotes_lost or undated or rates) and state.via_repair is None:
+        sent = quotes_lost or undated or rates or held.correction
+        if (checked or sent) and state.via_repair is None:
             # A condition the question states by a number that the spec holds nowhere, or
             # a number of the person's answer to what it asked back (told_parts): read once
             # more, told which. Read so again, it goes on as read: a number the spec says
@@ -1561,11 +1568,11 @@ def _spec_path(
                 if checked
                 else ([], [])
             )
-            # A held definition written by hand otherwise, or by an id held nowhere, and a
-            # number of one held in parts written elsewhere than it applies (read_held).
-            held_repair, misbound = (
-                (held.correction, list(held.misbound)) if checked else (None, [])
-            )
+            # A held definition written by hand otherwise, or by an id held nowhere, what is
+            # said beside one that may be its own, and a number of one held in parts written
+            # elsewhere than it applies (read_held).
+            held_repair = held.correction
+            misbound = list(held.misbound) if checked else []
             # A follow-up's edit of the spec shown before it that no longer holds a part of
             # it and does not list it as changed (spec_edit).
             edit_lost = (
@@ -1654,12 +1661,14 @@ def _spec_path(
                     ),
                     "",
                 )
-                state = state.mend(attempt, spec, "\n".join(repairs), SENT_BACK, cause)
+                state = state.mend(
+                    attempt, spec, "\n".join(repairs), SENT_BACK, cause, held.rows_told
+                )
                 quotes_sent = quotes_sent or bool(quotes_lost)
                 periods_sent = periods_sent or bool(undated)
                 sides_told += rates
                 sides_asked = authored if rates and len(repairs) == 1 else None
-                if quotes_lost or undated or rates:
+                if sent:
                     # Sent back on a reading after the first: one reading more for it.
                     state = replace(state, readings=max(state.readings, attempt + 2))
                 if (

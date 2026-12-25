@@ -7,7 +7,7 @@ import itertools
 import math
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -35,7 +35,7 @@ from oracle.interpreter import (
     interpret,
     within_place,
 )
-from oracle.said_rows import Named, said_as_named
+from oracle.said_rows import Named
 
 TODAY = date(2026, 9, 27)
 
@@ -162,14 +162,15 @@ def as_placed(
     spec: QuerySpec,
     held: Mapping[str, HeldDefinition],
     question: str = "",
+    told: Collection[str] = (),
 ) -> QuerySpec:
     """The spec as the answer path compiles it: what its references to calculations say of
-    their rows read (restated_rows), then every definition placed, and the concepts people
-    defined counted as defined (defined_concepts). One the reading sends back is a refusal
-    (Refused)."""
+    their rows read (restated_rows; `told`: the calculations the writer was told both readings
+    of), then every definition placed, and the concepts people defined counted as defined
+    (defined_concepts). One the reading sends back is a refusal (Refused)."""
 
     def beside(written: QuerySpec) -> QuerySpec:
-        found = rows_read(snapshot, written, held, question)
+        found = rows_read(snapshot, written, held, question, told)
         if found.unsettled:
             raise Refused(f"{found.unsettled[0].code}: {found.unsettled[0].said}")
         return found.spec
@@ -190,21 +191,28 @@ def differ(
     held: Mapping[str, HeldDefinition] | None = None,
     question: str = "",
     named: Named | None = None,
+    told: Collection[str] = (),
 ) -> Outcome:
     """§5.2 item 2: a coded refusal, or interpreter == DuckDB. `held`: the definitions the
     spec refers to by id, the interpreter's own substitution of them against the compiled
-    spec they are placed in (as_placed). `named`: the concept its term is, read by the
-    question's words (said_rows.said_as_named) before."""
+    spec they are placed in (as_placed); `told`: those the writer was told both readings of.
+    `named`: what the one who asks means, the compiled spec held to that and not to what it
+    says itself."""
     try:
-        written = said_as_named(snapshot, spec, dict(held or {}), named) if named else spec
-        expected: Answer | None = interpret(
-            snapshot, written, rows, held=held, beside=named.beside if named else None
-        )
+        expected: Answer | None
+        if named:
+            expected, *others = (
+                interpret(snapshot, meant, rows, held=held, beside=named.beside, told=held or ())
+                for meant in named.meant
+            )
+            expected = replace(expected, either=[*expected.either, *others])
+        else:
+            expected = interpret(snapshot, spec, rows, held=held, told=told)
         undefined = None
     except Undefined as error:
         expected, undefined = None, error
     try:
-        compiled = as_placed(snapshot, spec, held, question) if held else spec
+        compiled = as_placed(snapshot, spec, held, question, told) if held else spec
         actual, sql, notes = execute(snapshot, compiled, rows)
         refusal = None
     except Unplanned as error:

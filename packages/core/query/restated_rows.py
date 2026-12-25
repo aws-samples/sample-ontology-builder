@@ -16,33 +16,27 @@ The rows a figure counts are those its own conditions keep and those its number 
 average of 1 where reworked, else 0, is the count of the reworked over the count of all
 (`_Reader.made`, row_numbers.py). It is read so:
 
-1. A term (`used_terms`) that is a word of the definition's name ("재작업" in "재작업률은?") is
-   read by what the calculation counts of its rows (`_Reader.part`). Where a figure counts rows
-   of the term alone, and another does not, it is the definition's own: the name says what the
-   document defined, not a second condition. Where every figure does, it takes nothing away,
-   and stays. Where none does, the document and the person may mean two things by one word
-   ("신규 고객 비율", by the day they joined and by a flag), and both conditions together would
-   give the number of neither. It narrows, as any condition does, only where these are the
-   person's own number (the rows the document counts are all of one condition, and the person's
-   some of them: "신규 고객 수" with the test accounts, and without), or where what the
-   calculation counts over (of a ratio, what it is divided by; of any other number, each of its
-   figures) is all there are, by no condition, of what the term calls:
-   - by the knowledge: a row of the table, or what is counted once each, is an instance of the
-     concept that goes by the term, as the rows the person's are some of are ("고객", no test
-     account, of "고객 이탈률" over the rows of the customers, and of "고객당 반품액");
-   - by the document: a count of the rows the person's are some of, or of their keys, is called
-     so ("전체 고객 수"). One whose label only speaks of it is not ("전체 건수(신규 고객
-     포함)"), nor is a sum.
-   Else it is sent back, unless a condition written beside it holds the figures to its rows. A
-   condition the document counts over by may be what it means by the word ("총 고객 수", of
-   those who bought), or may not ("VIP 고객 수"): that is the writer's to read. So it is where
-   any figure so chosen is called by the term alone.
-   All by the names a definition, a concept and a term go by, in any language, and no other
-   words. Said outside of the name too, a term is of the figure beside that is called by it, or
-   held to it ("the rework rate, and the hours of a rework"), and the definition reads it by
-   its name still. Where no figure is, it is read as any condition is, but one the calculation
-   does not say is sent back here too; and one it counts by already is its own in a question
-   that names no definition (a follow-up: "and the share of reworks by line?").
+1. A term (`used_terms`, `excluded_terms`) that is a word of the definition's name ("재작업" in
+   "재작업률은?"), or that the question says nowhere but in the names of its definitions, may be
+   what the document defined or the rows the question is about, and its words do not tell which.
+   It is read by what the calculation counts of its rows (`_Reader.part`). Where every figure
+   counts rows of the term alone, it takes nothing away, and stays. Where a figure does and
+   another does not, it is the definition's own, the question saying the definition's name: that
+   says what the document defined, not a second condition. Else it is sent back: where no
+   figure does, the document and the person may mean two things by one word ("신규 고객 비율",
+   by the day they joined and by a flag), and both conditions together would give the number of
+   neither. What a figure is called, or whose instances its rows are, was once taken to say
+   that the person's rows are to be counted: of each such sign a name was found that says the
+   other (docs/engineering/query-compiler.md), and asking the writer costs one call. A
+   condition written beside it that holds the figures to its rows says it: then it narrows, as
+   any condition does, and is read with it as one (2), the term of the whole question too where
+   it says it of no rows.
+   Said outside of the name too, a term is of the figure beside that is called by it, or held
+   to it ("the rework rate, and the hours of a rework"), and the definition reads it by its
+   name still. Where no figure is, it is read as any condition is. In a question that says no
+   name of the definition, it may be asked by other words ("and how much of it is reworked, by
+   line?"), or of those rows alone ("and of the reworked only?"): it is the definition's own
+   only of a share it would leave 1 whatever the data hold.
 2. A condition that reads a column the figures are told apart by is compared by the kinds of
    rows the knowledge says there may be (`_Reader.always`): each value of each column the
    conditions tell apart. Where the definition is a share (the ratio of one count, or sum, on
@@ -60,9 +54,13 @@ average of 1 where reworked, else 0, is the count of the reworked over the count
 What the values do not tell is not guessed: "!= N" keeps the rows of no value and of a value
 not listed, which "= Y" does not, and "like Y%" those of a text beginning so, and the knowledge
 says neither that there are such rows nor that there is none; so of a condition that reads such
-a column it is sent back, and of any other column nothing is lost by narrowing. What is sent
-back is written once more, told both readings; written so again it is refused, the person told
-what to settle.
+a column it is sent back, and of any other column nothing is lost by narrowing.
+
+What is sent back is written once more, the writer told what each writing of it answers: left
+out, the definition as it is defined; written so again, every figure of it on those rows alone.
+So it is read then (`rows_read`, `told`), and in no third way. One whose number would then be
+one whatever the data hold is told as that at first, and refused where it is written again, the
+person told what to settle.
 
 What the whole question says holds every figure of it to its rows, the definition's too: it is
 read as what is said beside is, but
@@ -87,10 +85,9 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any, Literal, get_args
 
 from core.analysis.interpret import Aggregation
-from core.knowledge.document_definitions import called, concept_names, named, said_at, stem
+from core.knowledge.document_definitions import called, concept_names, said_at
 from core.knowledge.labels import labelled, note_names
 from core.knowledge.model import (
-    Concept,
     DefinitionCondition,
     KnowledgeSnapshot,
     TableKnowledge,
@@ -142,17 +139,17 @@ _MOST_WORDS, _FEW_WORDS = 4, 8
 _Field = Literal["filters", "used_terms", "excluded_terms", "rows_in"]
 _FIELDS: tuple[_Field, ...] = ("filters", "used_terms", "excluded_terms", "rows_in")
 
-# What is told, and what a person is told where it is written so again.
+# What is told, and what a person is told where the writer was not, or writes it so again.
 UNSETTLED, CONSTANT = "held.rows_unsettled", "held.rows_constant"
-NAME, BESIDE = "held.name_unsettled", "held.beside_unsettled"
+BESIDE = "held.beside_unsettled"
 
 
 @dataclass(frozen=True)
 class Unsettled:
     """What is said beside a reference (`at`) to a definition that is not read: the
     conditions (`said`), and why (`code`): they ask for either of two numbers, or leave the
-    definition one whatever the data hold, or are a word of its name its calculation does not
-    count by, or its own and may be of the figures `beside` it too, by their labels."""
+    definition one whatever the data hold, or are its own and may be of the figures `beside`
+    it too, by their labels."""
 
     definition: HeldDefinition
     at: str
@@ -171,16 +168,26 @@ class Unsettled:
 
 
 @dataclass(frozen=True)
+class RowsTold:
+    """What the writer is told of rows: the definitions (their ids) it is told both readings
+    of, and the spec it wrote `without` what it said of their rows, as it may write it."""
+
+    definitions: frozenset[str]
+    without: QuerySpec
+
+
+@dataclass(frozen=True)
 class RowsRead:
     """A spec with what its references say of their rows read (module doc): the conditions of
-    a definition's own left out, the notes saying each, what is sent back, the terms left
-    out, by the names the spec wrote (`restated`: said of the question's words, as used), and
-    the whole question's conditions left out of it (`conditions`: held to its other figures,
-    and still what the question says)."""
+    a definition's own left out, the notes saying each, what is sent back and what the writer
+    is told of it, the terms left out, by the names the spec wrote (`restated`: said of the
+    question's words, as used), and the whole question's conditions left out of it
+    (`conditions`: held to its other figures, and still what the question says)."""
 
     spec: QuerySpec
     notes: tuple[Note, ...] = ()
     unsettled: tuple[Unsettled, ...] = ()
+    told: RowsTold | None = None
     restated: tuple[str, ...] = ()
     conditions: tuple[Condition | ConditionTree, ...] = ()
 
@@ -194,36 +201,30 @@ class RowsRead:
     def refused(self) -> tuple[str, dict[str, Any]]:
         """What the person is told of the first, written so again."""
         first = self.unsettled[0]
-        said = {"said" if first.code in (NAME, BESIDE) else "conditions": first.said}
         if first.code == BESIDE:
-            said["measures"] = first.beside
+            said = {"said": first.said, "measures": first.beside}
+        else:
+            said = {"conditions": first.said}
         return first.code, {"term": first.definition.term, **said}
 
 
-_BOTH_READINGS = (
-    "\n정의 그대로의 수를 묻는 질문이면 그 조건을 빼세요. 그 조건인 행만으로 정의의 모든 수를 센 "
-    "값을 묻는 질문이면 id로 가리키지 말고, 정의의 수치들과 그 계산(derive)을 measures에 직접 쓰고 "
-    "수치마다 그 조건을 함께 거세요. 질문이 어느 쪽인지 말하지 않으면 clarify로 물어보세요."
-)
 _TOLD = {
     UNSETTLED: (
-        f"[{UNSETTLED}] 자료가 정한 계산을 id로 가리키면서, 그 계산의 일부 수에만 이미 든 조건과 "
-        "겹치는 조건을 함께 썼습니다. 정의의 조건을 다시 말한 것인지, 정의의 모든 수를 그 행만으로 "
-        "세라는 것인지 정할 수 없습니다:\n{said}" + _BOTH_READINGS
+        f"[{UNSETTLED}] 자료가 정한 계산을 id로 가리키면서 함께 쓴 조건이나 용어가, 정의가 이미 "
+        "정한 것을 다시 말한 것인지 그 행만 골라 세라는 것인지 정할 수 없습니다:\n{said}\n"
+        "그것을 빼고 다시 쓰면 정의 그대로의 수를, 그대로 두고 다시 쓰면 정의의 모든 수(분자와 "
+        "분모 모두)를 그 행에서만 센 수를 답합니다. 질문이 묻는 쪽으로 다시 쓰세요. 질문이 "
+        "정의의 이름을 말했거나 같은 뜻을 다른 말로 풀어 물었을 뿐이면 빼는 것이 맞고, 그것과 "
+        "따로 어떤 행만 보라고 말했으면 두는 것이 맞습니다. 옆에 쓴 다른 수치만의 조건이면 "
+        "질문 전체에서 빼고 그 수치에 쓰세요. 질문이 어느 쪽인지 말하지 않으면 clarify로 "
+        "물어보세요."
     ),
     CONSTANT: (
         f"[{CONSTANT}] 자료가 정한 계산을 id로 가리키면서 함께 쓴 조건의 행만 세면, 그 계산은 "
-        "데이터와 상관없이 늘 같은 값이 됩니다(분자와 분모가 같은 행을 세거나 한쪽에 셀 행이 "
-        "없습니다):\n{said}" + _BOTH_READINGS
-    ),
-    NAME: (
-        f"[{NAME}] 자료가 정한 계산의 이름에 든 용어를 그 계산에 걸었는데, 정의의 계산에는 이 "
-        "조건이 없고, 세는 대상이 그 용어라는 근거도 없습니다. 정의의 이름일 뿐인지, 그 조건인 "
-        "행만 세라는 것인지 정할 수 없습니다:\n{said}\n정의 그대로의 수를 묻는 질문이면 그 용어를 "
-        "빼세요. "
-        "질문 전체에 쓴 용어이면 거기서 빼고, 그 용어의 행만 세는 옆 수치의 used_terms에 쓰세요. "
-        "그 조건인 행만 세는 질문이면 용어를 그대로 두고 그 조건을 filters에도 쓰세요. 질문이 "
-        "어느 쪽인지 말하지 않으면 clarify로 물어보세요."
+        "데이터와 상관없이 늘 같은 값이 됩니다(정의의 두 수가 같은 행을 세거나 한쪽에 셀 행이 "
+        "없습니다):\n{said}\n정의 그대로의 수를 묻는 질문이면 그 조건을 빼세요. 다른 수를 묻는 "
+        "질문이면 id로 가리키지 말고 그 수를 measures에 쓰세요. 질문이 어느 쪽인지 말하지 않으면 "
+        "clarify로 물어보세요."
     ),
     BESIDE: (
         f"[{BESIDE}] 질문 전체에 쓴 용어 가운데, 자료가 정한 계산이 이미 셈에 넣은 말이 있습니다. "
@@ -598,19 +599,14 @@ type _Part = Literal["all", "some", "none", "either"]
 class _Figure:
     """A figure of a definition: the table whose rows it counts, what it counts or adds up of
     them, the conditions it counts them on, and how many times each (`times`, of the first
-    rows it is of; None: by a number of its own). `every`: whether that is all there are, by
-    no condition. `apart`: those of its conditions not every figure of the definition has.
-    `label`: what the definition calls it, a figure of its own. `thing`: the column whose values
-    it counts once each (None: those of an expression)."""
+    rows it is of; None: by a number of its own). `apart`: those of its conditions not every
+    figure of the definition has."""
 
     start: str
     counts: tuple[Hashable, str]
     own: tuple[Rows, ...]
     times: tuple[tuple[Rows, Decimal | None], ...]
-    every: bool = False
     apart: tuple[Rows, ...] = ()
-    label: str = ""
-    thing: tuple[str, str | None] | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -700,23 +696,6 @@ def _figures(number: _Number | _Figure) -> list[_Figure]:
     return list(dict.fromkeys(f for x in number.of for f in _figures(x)))
 
 
-def _above(number: _Number | _Figure) -> list[_Figure]:
-    """The figures above the line of a number."""
-    if isinstance(number, _Figure):
-        return [number]
-    of = number.of[:1] if number.op == "ratio" else number.of
-    return [f for x in of for f in _above(x)]
-
-
-def _over(number: _Number | _Figure) -> list[_Figure]:
-    """The figures a number is counted over: those a ratio is divided by, every one of a number
-    divided by none ("the hours of rework, less those of repair")."""
-    if isinstance(number, _Figure):
-        return [number]
-    below = [f for x in number.of[1:] for f in _above(x)] if number.op == "ratio" else []
-    return below or [f for x in number.of for f in _over(x)]
-
-
 def _counted(f: _Figure, kind: Kind) -> Decimal | None:
     """How many times a figure counts a row (0: not at all), or None: by its own number."""
     if not _keep_all(f.own, kind):
@@ -749,10 +728,8 @@ class _Reader:
         return self._rows[said, start]
 
     def term(self, said: _Said) -> TermKnowledge | None:
-        """The concept `said` counts within, where it is one people defined."""
-        if said.field != "used_terms":
-            return None
-        return _listed(self.snapshot, self._terms, said.item)
+        """The concept `said` counts within, or outside of, where it is one people defined."""
+        return _listed(self.snapshot, self._terms, said.item) if _is_term(said) else None
 
     def of_rows(self, said: _Said) -> bool:
         """Whether `said` is of rows at all: not a name of no concept people defined, as the
@@ -920,10 +897,7 @@ class _Reader:
                         else _Number(m.derive.op, tuple(made[i] for i in of if i is not None))
                     )
                     continue
-                one = self.made(m, m.table or d.table, flags)
-                if isinstance(one, _Figure):
-                    one.label = m.label  # of one made of two, neither's
-                made.append(one)
+                made.append(self.made(m, m.table or d.table, flags))
             self._numbers[d.id, flags] = made[-1]
             self._tell_apart(_figures(made[-1]))
         return self._numbers[d.id, flags]
@@ -975,8 +949,7 @@ class _Reader:
             conditions: Sequence[Rows] = (),
             times: Sequence[tuple[Rows, Decimal | None]] = ((_EVERY, ONE),),
         ) -> _Figure:
-            every = not (own or conditions) and len(times) == 1
-            return _Figure(start, (counts, rest), (*own, *conditions), tuple(times), every)
+            return _Figure(start, (counts, rest), (*own, *conditions), tuple(times))
 
         table = self._tables.get(start)
         if m.aggregation in ("count", "count_distinct"):
@@ -986,13 +959,9 @@ class _Reader:
                 return figure(_ROWS)
             if m.aggregation == "count":  # of a column, the rows it has a value on
                 valued = Condition(table=start, column=m.column, op="is not null")
-                of_column = figure(_ROWS, [self._condition(valued, start)])
-                of_column.every = not own
-                return of_column
+                return figure(_ROWS, [self._condition(valued, start)])
         text = "" if e is None else e.model_dump_json(exclude_none=True)
         as_written = figure((m.aggregation, text, m.denominator_scope))
-        if m.aggregation == "count_distinct":
-            as_written.thing = (start, m.column)
         if e is None or m.aggregation not in _OF_NUMBERS:
             return as_written
 
@@ -1075,77 +1044,20 @@ class _Reader:
             return False
         return all(self._within(said, _figures(self.made(m, m.table)), beside))
 
-    def part(
-        self,
-        d: HeldDefinition,
-        term: TermKnowledge,
-        names: NamesSaid,
-        beside: Collection[_Said] = (),
-    ) -> _Part:
-        """What a concept the definition's name says is of its calculation, held to what else
-        is said `beside` it."""
-        said, figures = _Said("used_terms", term.term), _figures(self.number(d))
-        within = self._within(said, figures)
+    def part(self, d: HeldDefinition, x: _Said, beside: Collection[_Said] = ()) -> _Part:
+        """What the rows of a term (`x`) are of a calculation, held to what else is said
+        `beside` it: of which of its figures they are the rows already."""
+        figures = _figures(self.number(d))
+        within = self._within(x, figures)
         if any(within):
             return "all" if all(within) else "some"
-        if all(self._within(said, figures, beside)):
-            return "none"
-        # The table whose rows the person's are some of.
-        its = whole_of(self.snapshot, term).table
-        # Of the rows of it the document counts, all by one condition, those the person means
-        # alone are the person's number.
-        if not any(f.apart for f in figures) and all(
-            f.start == its and self._narrower(said, f) for f in figures
-        ):
-            return "none"
-        # Rows it chooses and calls by the concept alone are what the document means by it.
-        another = any(not f.every and names.is_of(f.label, term) for f in figures)
-        return "none" if not another and self._counted_over(d, term, its, names) else "either"
+        return "none" if all(self._within(x, figures, beside)) else "either"
 
-    def _narrower(self, said: _Said, f: _Figure) -> bool:
-        """Whether every row of `said` is one the figure counts, each as many times, by a
-        condition of its own; or by none, of a count: what a sum, or an average, of all there
-        are is of, it does not say."""
-        if len(f.times) > 1 or (f.every and f.counts[0] != _ROWS and f.thing is None):
-            return False
-        rows = self.every([said], f.start)
-        return bool(
-            self.always(
-                lambda kind: not _keep_all(rows, kind) or _keep_all(f.own, kind), f.own, rows
-            )
-        )
-
-    def _counted_over(
-        self, d: HeldDefinition, term: TermKnowledge, its: str | None, names: NamesSaid
-    ) -> bool:
-        """Whether the knowledge, or the document, says that what the calculation counts over
-        is all there are of what the term, some of the rows of `its`, calls (module doc, 1)."""
-        number = self.number(d)
-        whole = isinstance(number, _Figure)
-        bindings = [
-            b
-            for c in names.concepts(term)
-            if any(b.identity and b.table == its for b in c.bindings)
-            for b in c.bindings
-        ]
-        instances = {b.table for b in bindings if b.identity}
-        named = {(b.table, b.columns[0]) for b in bindings if len(b.columns) == 1}
-        keys = {
-            (j.child_table, j.pairs[0][0])
-            for j in self.snapshot.joins
-            if j.parent_table == its and len(j.pairs) == 1
-        }
-
-        def called(f: _Figure) -> bool:
-            """Whether a figure is of all there are, by no condition, of what the term calls."""
-            counted = f.start == its if f.counts[0] == _ROWS else f.thing in keys
-            return f.every and (
-                f.start in instances
-                or f.thing in named
-                or (counted and names.calls(f.label, term, d, whole))
-            )
-
-        return all(map(called, _over(number)))
+    def its_own(self, d: HeldDefinition, x: _Said, rest: list[_Said]) -> bool:
+        """Whether a calculation held to `x`, with the `rest`, is a share of one set of rows
+        over itself: said of it, it is what the share is of."""
+        share = _share(self.number(d))
+        return share is not None and _said_again(self, share, [x], rest)
 
     # In words.
 
@@ -1375,9 +1287,12 @@ def _in(two: tuple[_Figure, _Figure], times: Decimal, by: Decimal) -> Callable[[
     return holds
 
 
-def _beside(reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[_Said]) -> _Read:
+def _beside(
+    reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[_Said], meant: bool
+) -> _Read:
     """What is said beside a reference (`beside`) and of the whole question (`wide`), read
-    against the definition (module doc, 2 and 3)."""
+    against the definition (module doc, 2 and 3). `meant`: the writer was told of it, so
+    what would be sent back as either of two readings narrows."""
     if not beside and not wide:
         return _Read()
     number = reader.number(d)
@@ -1403,11 +1318,13 @@ def _beside(reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[
         # Why the definition held to `said`, and the rest, is no number of those rows: None
         # where it is. `own`: those of them no figure of it may have already.
         others = [*rest, *(x for x in said if x not in own)]
-        if own and _of_one_figure(reader, figures, own, others):
+        if own and not meant and _of_one_figure(reader, figures, own, others):
             return _Read(unsettled=own)
         (one, by), (_, alone) = _left(reader, number, [*said, *rest])
-        if one or (one is None and any(x in by for x in said) and known(by)):
-            return _Read(unsettled=by, constant=bool(one))
+        if one or meant:
+            return _Read(unsettled=by, constant=True) if one else None
+        if one is None and any(x in by for x in said) and known(by):
+            return _Read(unsettled=by)
         # Of a sum or a difference one figure left no row leaves the other's number: what a
         # question of those rows asks, and beside the definition's id either of the two.
         return _Read(unsettled=alone) if any(x in alone for x in own) else None
@@ -1434,16 +1351,15 @@ def _beside(reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[
 # The definitions' names in the question.
 
 
-def _says(text: str, words: Iterable[str], *, last: bool = False) -> bool:
-    """Whether `text` holds one of `words` (`last`: ends with it), spaces and hyphens aside: one
-    of Latin letters where a word of the text begins ("rework" in "reworked", "CR" not in
-    "increase"), any other anywhere (a name follows any word in a language written without
-    spaces)."""
+def _says(text: str, words: Iterable[str]) -> bool:
+    """Whether `text` holds one of `words`, spaces and hyphens aside: one of Latin letters
+    where a word of the text begins ("rework" in "reworked", "CR" not in "increase"), any other
+    anywhere (a name follows any word in a language written without spaces)."""
     said = _norm(text)
     for word in words:
         letters = r"[\s\-]*".join(re.escape(c) for c in _norm(word) if c.isalnum())
         pattern = (r"(?<![a-z0-9])" if word.isascii() else "") + letters
-        if letters and re.search(pattern + (r"\s*$" if last else ""), said):
+        if letters and re.search(pattern, said):
             return True
     return False
 
@@ -1522,30 +1438,10 @@ class NamesSaid:
         """Whether the question says a name of `d`."""
         return d.id in self._named
 
-    def concepts(self, term: TermKnowledge) -> list[Concept]:
-        """The concepts of the knowledge that go by `term`, by a name no other one has."""
-        return [
-            c
-            for c in self._snapshot.concepts
-            if any(named(word, name) for word in _words(term) for name in self._concepts[c.name])
-        ]
-
     def holds(self, d: HeldDefinition, term: TermKnowledge) -> bool:
         """Whether a name of `d` says `term`, said by the question or not."""
         names = [*self._names[d.id], *self._named.get(d.id, ())]
         return any(_says(name, _words(term)) for name in names)
-
-    def is_of(self, label: str, term: TermKnowledge) -> bool:
-        """Whether a figure's label is `term` itself, with no more than a count's ending."""
-        return any(named(word, form) for word in _words(term) for form in word_forms(label))
-
-    def calls(self, label: str, term: TermKnowledge, d: HeldDefinition, whole: bool) -> bool:
-        """Whether a figure of `d` is called by `term` or by a word more before it: its label
-        ends with the term, or with it and a count's ending ("전체 고객 수"). What a bracket adds
-        is not what it is called, nor is the definition's name, but of its one figure (`whole`)."""
-        _, rest = self._cut({d.id: self._names[d.id]}, [label], exact=True)
-        texts = [_norm(x).partition("(")[0] for x in (*rest, *(self._names[d.id] if whole else ()))]
-        return any(_says(x, _words(term), last=True) for t in texts for x in (t, stem(t.strip())))
 
     def labelled(self, label: str, term: TermKnowledge) -> bool:
         """Whether the label of a figure of the spec says `term`, outside of the definitions'
@@ -1569,7 +1465,8 @@ def names_own(
         for term in terms
         if not names.beside(term)
         and any(
-            names.within(term, d) and reader.part(d, term, names) in ("all", "some")
+            names.within(term, d)
+            and reader.part(d, _Said("used_terms", term.term)) in ("all", "some")
             for d in definitions
         )
     ]
@@ -1621,9 +1518,12 @@ def rows_read(
     spec: QuerySpec,
     held: Mapping[str, HeldDefinition],
     question: str,
+    told: Collection[str] = (),
 ) -> RowsRead:
     """`spec`, its references to calculations over many rows not written in their place yet,
-    with what is said of their rows read (module doc)."""
+    with what is said of their rows read (module doc). `told`: the definitions the writer was
+    told of before it wrote this (RowsTold): what would be sent back as either of two readings
+    is as it is written, a condition of every figure, and the rest is read as before."""
     layer = spec.over or spec
     asked = {
         i: d
@@ -1641,9 +1541,11 @@ def rows_read(
     wide = _said_by(layer) + ([x for x in _said_by(spec) if _is_term(x)] if spec.over else [])
     others = [i for i, m in enumerate(layer.measures) if m.derive is None and m.labels is None]
     moves = _as_its_own(snapshot, spec, layer.measures, [i for i in others if i not in asked])
+    first = dict(beside)
     changed: dict[int, list[_Said]] = {}
     again: dict[str, list[_Said]] = {}
     unsettled: list[Unsettled] = []
+    doubts: list[_Said] = []
 
     def left_out(d: HeldDefinition, said: Iterable[_Said]) -> None:
         again.setdefault(d.id, []).extend(said)
@@ -1651,53 +1553,84 @@ def rows_read(
     def not_read(i: int, said: Sequence[_Said], code: str, by: str = "") -> None:
         at = f"{'over.' if spec.over else ''}measures[{i}]"
         unsettled.append(Unsettled(asked[i], at, reader.words(said), code, by))
+        doubts.extend(said)
+
+    def saying(of: Mapping[int, Sequence[_Said]], whole: Sequence[_Said]) -> QuerySpec:
+        """The spec, each figure of these saying this of its rows, and the whole question."""
+        measures = [_with(m, of[i]) if i in of else m for i, m in enumerate(layer.measures)]
+        found = layer.model_copy(update={"measures": measures})
+        if whole != wide:
+            found = _with(found, whole)
+        if spec.over is None:
+            assert isinstance(found, QuerySpec)
+            return found
+        terms = {
+            name: [x.item for x in whole if x.field == name]
+            for name in ("used_terms", "excluded_terms")
+        }
+        return spec.model_copy(update={"over": found} | (terms if whole != wide else {}))
 
     def written(i: int) -> list[_Said]:
         """The conditions a figure is held to as they are written, its own and those of the
         whole question."""
         return [x for x in (*wide, *_said_by(layer.measures[i])) if not _is_term(x)]
 
-    # 1. A term that is a word of a definition's name.
+    # 1. A term of a definition's name, or that the question says nowhere else.
     def in_name(i: int, x: _Said) -> _Part | None:
-        """What a term is of the calculation it is a word of the name of; None where it is
-        read as any condition is."""
+        """What a term is of the calculation; None where it is read as any condition is."""
         d, term = asked[i], reader.term(x)
-        if term is None or not names.holds(d, term):
+        if term is None:
             return None
-        part, outside = reader.part(d, term, names, written(i)), names.beside(term)
-        # Asked of by no name, what the definition counts by already is what it is asked by.
-        if part == "either" or (part == "some" and outside and not names.says(d)):
-            return part
+        outside = names.beside(term)
+        if outside and (x.field == "excluded_terms" or not names.holds(d, term)):
+            return None
+        doubt: _Part = "none" if d.id in told else "either"
+        part = reader.part(d, x, written(i))
+        if part != "some":
+            return doubt if part == "either" else part
+        if not names.says(d):
+            # Asked by other words, or of those rows alone: only what it is a share of is its
+            # own. Its condition written too says the rows.
+            if reader.its_own(d, x, [y for y in (*wide, *beside[i]) if y.item != x.item]):
+                return part
+            held_to_it = all(reader._within(x, _figures(reader.number(d)), written(i)))
+            return None if held_to_it else doubt
         # Said beside the name too, it is said of a figure beside that is of it.
         near = [layer.measures[j] for j in others if j != i]
         alone = not outside or any(
             names.labelled(m.label, term) or reader.of_already(m, x) for m in near
         )
-        return part if alone and names.within(term, d) else None
+        return part if alone else None
 
+    # What of these may be the definition's own or the rows it is counted on.
+    doubted: dict[int, list[_Said]] = {i: [] for i in asked}
     for i, d in asked.items():
         for x, part in [(x, in_name(i, x)) for x in beside[i]]:
             if part == "some":
                 left_out(d, [x])
             elif part == "either":
-                not_read(i, [x], NAME)
+                doubted[i].append(x)
             else:
                 continue
             beside[i] = changed[i] = [y for y in beside[i] if y != x]
     kept = list(wide)
-    # Those a definition counts by already, where a figure beside it takes none of its own.
+    # Those a definition counts by already, where a figure beside it takes none of its own; and
+    # those the question says of no rows, which are said of a definition as beside its id.
     fixed: dict[int, list[_Said]] = {i: [] for i in asked}
+    unsaid: list[_Said] = []
     for x in wide:
         if (term := reader.term(x)) is None:
             continue
         parts = {i: in_name(i, x) for i in asked}
-        if untold := [i for i, part in parts.items() if part == "either"]:
+        if either := [i for i, part in parts.items() if part == "either"]:
             kept.remove(x)
-            for i in untold:
-                not_read(i, [x], NAME)
+            for i in either:
+                doubted[i].append(x)
             continue
         owners = [i for i, part in parts.items() if part == "some"]
         if not owners:
+            if not names.beside(term):
+                unsaid.append(x)
             continue  # every figure is held to it, as it is written
         # The other figures: held to it where the label, or a definition's name, says it, or
         # of it already; of any other it is not known.
@@ -1723,26 +1656,36 @@ def rows_read(
             continue
         left_out(asked[owners[0]], [x])
         for i in its:
-            changed[i] = [*changed.get(i, _said_by(layer.measures[i])), x]
+            said = changed.get(i, _said_by(layer.measures[i]))
+            if (x.field, x.item) in ((y.field, y.item) for y in said):
+                continue  # it says so itself
+            changed[i] = [*said, x]
             if i in asked:
                 beside[i] = changed[i]
     # 2 and 3. By the rows.
     own: dict[int, list[_Said]] = {}
+    of_all = [x for x in kept if x not in unsaid]
     for i, d in asked.items():
-        read = _beside(reader, d, beside[i], kept)
+        read = _beside(reader, d, [*beside[i], *unsaid], of_all, d.id in told)
         own[i] = [x for x in read.again if x in kept]
         if own[i] and not moves:
             read = _Read(unsettled=own[i], constant=True)  # held to it, it is one number
-        elif fixed[i] and not read.unsettled:
+        elif fixed[i] and not read.unsettled and d.id not in told:
             read = _Read(unsettled=fixed[i])
-        if read.unsettled:
-            not_read(i, read.unsettled, CONSTANT if read.constant else UNSETTLED)
+        if of_it := [*doubted[i], *read.unsettled]:
+            # Told as what it is where the writer says these are the rows it is counted on.
+            narrowed = _beside(reader, d, [*beside[i], *doubted[i]], kept, meant=True)
+            constant = read.constant or narrowed.constant
+            not_read(i, of_it, CONSTANT if constant else UNSETTLED)
             continue
         left_out(d, read.again)
         if any(x in beside[i] for x in read.again):
             beside[i] = changed[i] = [x for x in beside[i] if x not in read.again]
     if unsettled:
-        return RowsRead(spec, unsettled=tuple(unsettled))
+        left = {i: [x for x in said if x not in doubts] for i, said in first.items()}
+        without = saying(left, [x for x in wide if x not in doubts])
+        both = frozenset(u.definition.id for u in unsettled if u.code != BESIDE)
+        return RowsRead(spec, unsettled=tuple(unsettled), told=RowsTold(both, without))
     # What the whole question says that is a definition's own stays with the other figures.
     moved = [x for x in kept if any(x in said for said in own.values())]
     for i in others if moved else ():
@@ -1751,21 +1694,8 @@ def rows_read(
     kept = [x for x in kept if x not in moved]
     if not changed and kept == wide:
         return RowsRead(spec)
-    measures = [_with(m, changed[i]) if i in changed else m for i, m in enumerate(layer.measures)]
-    layer = layer.model_copy(update={"measures": measures})
-    if kept != wide:
-        layer = _with(layer, kept)
-        if spec.over:
-            spec = spec.model_copy(
-                update={
-                    name: [x.item for x in kept if x.field == name]
-                    for name in ("used_terms", "excluded_terms")
-                }
-            )
-    found = spec.model_copy(update={"over": layer}) if spec.over else layer
-    assert isinstance(found, QuerySpec)
     return RowsRead(
-        found,
+        saying(changed, kept),
         tuple(
             note("held.restated", term=held[of].term, said=reader.words(said))
             for of, said in again.items()

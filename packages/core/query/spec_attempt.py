@@ -49,7 +49,7 @@ from core.query.plan.held import (
     tagged,
     unplaced,
 )
-from core.query.plan_only import relationship
+from core.query.plan_only import left_out_alone, relationship
 from core.query.relative_days import as_written, resolved
 from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
 from core.query.service_choice import person_words
@@ -62,6 +62,7 @@ from core.query.via_repair import ViaRepair
 if TYPE_CHECKING:
     from core.query.answer import Answer, Refusal
     from core.query.defined_concepts import Refused
+    from core.query.restated_rows import RowsTold
 
 type Outcome = tuple[Answer, Fallthrough | None]
 
@@ -98,6 +99,12 @@ class AttemptState:
     # runs only if it keeps them (answer._spec_path).
     mended: int | None = None
     kept: str | None = None
+    # What the writer was told of the rows of definitions, for what it said beside them
+    # (query/restated_rows.py): said so again, it is as it is written. None: nothing said of
+    # rows was sent back yet, which is done once. The reading right after may leave out what
+    # it said of them (`may_leave`), and the relationships it said it by.
+    rows_told: RowsTold | None = None
+    may_leave: bool = False
 
     def can_read(self, attempt: int) -> bool:
         return not (
@@ -116,17 +123,41 @@ class AttemptState:
         )
 
     def mend(
-        self, attempt: int, spec: QuerySpec, diagnostic: str, why: str, code: str = ""
+        self,
+        attempt: int,
+        spec: QuerySpec,
+        diagnostic: str,
+        why: str,
+        code: str = "",
+        rows_told: RowsTold | None = None,
     ) -> AttemptState:
         """This reading read once more to mend one part of it (`why`, told `diagnostic`):
         a number told, a condition, a value, the days, an output's label, never its
-        relationships. Of one whose roles are locked, those it selects are kept."""
+        relationships. Of one whose roles are locked, those it selects are kept, but for what
+        it is told it may leave out (`rows_told`)."""
         kept = self.kept
         if kept is None and self.roles_locked and self.written is not None:
             kept = relationship(self.written, self.snapshot)
         return replace(
-            self, failed=(spec, diagnostic), why=why, sent=code, mended=attempt, kept=kept
+            self,
+            failed=(spec, diagnostic),
+            why=why,
+            sent=code,
+            mended=attempt,
+            kept=kept,
+            rows_told=rows_told or self.rows_told,
+            may_leave=rows_told is not None,
         )
+
+    def keeps(self, again: QuerySpec) -> bool:
+        """Whether a reading read again to mend one part of the one before it selects the
+        relationships that one did (`kept`), or, told what it may leave out, those left."""
+        assert self.kept is not None
+        now = relationship(again, self.snapshot)
+        if now == self.kept or not self.may_leave or self.rows_told is None:
+            return now == self.kept
+        least = relationship(self.rows_told.without, self.snapshot)
+        return left_out_alone(now, self.kept, least)
 
     def correction(self) -> SpecFailure | None:
         if self.failed is not None and self.failed[0] is not None and self.written is not None:
@@ -208,6 +239,8 @@ class HeldReading:
     # conditions so left out, the spec's as a follow-up's edit is compared (spec_edit).
     restated: tuple[str, ...] = ()
     conditions: tuple[Condition | ConditionTree, ...] = ()
+    # What `correction` tells of rows (AttemptState.rows_told).
+    rows_told: RowsTold | None = None
 
 
 def read_held(
@@ -216,7 +249,9 @@ def read_held(
     question: str,
     *,
     may_send_back: bool,
+    may_tell_rows: bool = False,
     replayed: bool = False,
+    rows_told: RowsTold | None = None,
 ) -> HeldReading:
     """`spec` as the model wrote it, its held definitions placed right after: a reference
     expanded and tagged, a figure or a condition written by hand as a definition is that
@@ -224,7 +259,9 @@ def read_held(
     when it is one definition in one place, else refused. A replayed spec is not compared
     by hand (it is no new writing): placed as it was stored. With nothing held and nothing
     referred to, `spec` as it is. What is said of the rows of a document's calculation is read
-    before it is placed (query/restated_rows.py): what cannot be is sent back once too."""
+    before it is placed (query/restated_rows.py): what cannot be is sent back once too, on
+    whichever reading says it first (`may_tell_rows`), and read by what the writer was told
+    then (`rows_told`). A replayed spec was settled when it was kept."""
     from core.query.restated_rows import RowsRead, rows_read
 
     held = held_in(snapshot)
@@ -252,7 +289,8 @@ def read_held(
 
         def rows(written: QuerySpec) -> QuerySpec:
             nonlocal beside
-            beside = rows_read(snapshot, written, held, question)
+            settled = held if replayed else rows_told.definitions if rows_told else ()
+            beside = rows_read(snapshot, written, held, question, settled)
             return beside.spec
 
         found = placed(spec, held, rows)
@@ -265,13 +303,15 @@ def read_held(
         if not may_send_back:
             if not_placed:
                 return HeldReading(spec, refused=("held.unknown", {"definition": not_placed[0]}))
-            if beside.unsettled:
+            if beside.unsettled and not may_tell_rows:
                 return HeldReading(spec, refused=beside.refused())
-            # A document's number computed another way than it says: no figure of a spec, which
-            # refers to it or does not. A later path writes its own query, told its words.
-            other = found.altered[0]
-            field = f"{other.at}.{other.fields[0]}"
-            return HeldReading(spec, unplanned=Unsupported("plan.unplanned", field=field))
+            if found.altered:
+                # A document's number computed another way than it says: no figure of a spec,
+                # which refers to it or does not. A later path writes its own query, told its
+                # words.
+                other = found.altered[0]
+                field = f"{other.at}.{other.fields[0]}"
+                return HeldReading(spec, unplanned=Unsupported("plan.unplanned", field=field))
         repairs += [told for told in (found.repair(held), beside.repair()) if told]
         if beside.unsettled:
             found = Placed(spec)  # as it was written, to be written again
@@ -282,6 +322,7 @@ def read_held(
         misbound=tuple(misbound(found.spec, held.values())),
         restated=beside.restated,
         conditions=beside.conditions,
+        rows_told=beside.told,
     )
 
 

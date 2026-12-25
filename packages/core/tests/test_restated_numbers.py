@@ -25,6 +25,7 @@ from test_restated_rows import (
     definition,
     figure,
     hours,
+    kept,
     noted,
     ref,
     spec,
@@ -36,7 +37,6 @@ from test_restated_rows import (
 from core.query.held import HeldDefinition
 from core.query.spec import Measure
 
-NAME = "held.name_unsettled"
 T = "plant.repairs"
 HOURS = {"column": {"table": T, "column": "hours"}}
 
@@ -132,9 +132,10 @@ def test_the_condition_a_rate_chooses_its_number_by_is_its_own(written):
         asked = spec(count("건수"), ref(rate), **said)
         assert told(view, asked, "재작업 건수와 재작업률은?")[0][:2] == (2, one)
     # Any other condition narrows both sides of it, alone and with its own.
+    of_line = "일라인 재작업 건의 재작업률은?"
     for said in ({"filters": [L1]}, {"filters": [L1, REWORK]}, {"used_terms": ["일라인"]}):
-        assert figure(view, spec(ref(rate, **said)), OF_THEM) == 0.4 * k
-        assert figure(view, spec(ref(rate), **said), OF_THEM) == 0.4 * k
+        assert figure(view, spec(ref(rate, **said)), of_line) == 0.4 * k
+        assert figure(view, spec(ref(rate), **said), of_line) == 0.4 * k
     assert figure(view, spec(ref(rate, filters=[DONE])), "?") == pytest.approx(k / 3, abs=5e-4)
     # Of no rework, or of both conditions at once, it is one number whatever the data hold.
     for said in ({"excluded_terms": ["재작업"]}, {"used_terms": ["완료재작업"]}):
@@ -204,7 +205,7 @@ PASSED = {"case": {"branches": [{"when": TYRE, "then": n(1)}, {"when": OIL, "the
         *((single(of(op, SCORE)), [OIL], CONSTANT) for op in ("max", "min", "median", "p90")),
         (single(of("max", SCORE)), [DONE], 3.0),
         (single(of("max", SCORE)), [cond("hours", "=", "1")], 1.0),
-        (single(of("max", ONE)), [REWORK], UNSETTLED),
+        (single(of("max", ONE)), [REWORK], CONSTANT),
         (per(of("sum", SCORE)), [], 2.0),
         (per(of("sum", SCORE)), [OIL], CONSTANT),
         (per(of("sum", SCORE)), [DONE], 2.0),
@@ -404,15 +405,15 @@ def test_a_column_of_0_and_1_is_counted_by_its_1(held, rows):
 )
 def test_a_column_no_value_is_known_of_is_one_number_where_it_is_held_to_one(held, known, rows):
     """It may be a flag, 1 where late, and that the calculation's own condition: held to it, it
-    is 1 whatever the data hold. The term is no more known to be of what it counts over."""
+    is 1 whatever the data hold, by the condition or by the term of it."""
     unknown = LATE.model_copy(update={"values": [], **known})
     view = with_late(held, unknown, rows, concept("지각", cond("late", "=", "1")))
     for given in ([cond("late", "=", "1")], [L1, cond("late", "=", "1")]):
         for asked in (spec(ref(held, filters=given)), spec(ref(held), filters=given)):
             assert figure(view, asked, "지각률은?", LATES) == CONSTANT
     for asked in (spec(ref(held, used_terms=["지각"])), spec(ref(held), used_terms=["지각"])):
-        assert figure(view, asked, "지각률은?", LATES) == NAME
-        assert figure(view, asked, "그 값은?", LATES) == NAME
+        assert figure(view, asked, "지각률은?", LATES) == CONSTANT
+        assert figure(view, asked, "그 값은?", LATES) == CONSTANT
     # Of more than one number of it, what is left is as the data hold.
     some = spec(ref(held, filters=[cond("late", "in", ["1", "2"]), L1]))
     assert figure(view, some, "지각률은?", LATES) == 1
@@ -431,14 +432,19 @@ def test_a_sum_of_a_column_no_value_is_known_of_is_counted_on_the_rows_said():
 
 def test_a_number_not_known_to_be_one_whatever_the_data_hold_is_as_it_is_written():
     """Of 2 hours, and not said whether of a rework: r8 alone, where the knowledge does not say
-    that there may be such."""
-    brief = concept("짧은 수리", cond("hours", "=", "2"), cond("rework", "is null", ""))
+    that there may be such. Of a term the question does not say, it is asked first; of the same
+    conditions it is not."""
+    told_of_none = [cond("hours", "=", "2"), cond("rework", "is null", "")]
+    brief = concept("짧은 수리", *told_of_none)
     data = {**ROWS, T: [(*r[:2], None if r[0] == "r8" else r[2], *r[3:]) for r in ROWS[T]]}
     each = definition("95", "장비당 시간", hours("h"), distinct("machine_id"))
     for held in (single(hours("h"), "시간"), each):
         view, said = world(held, terms=[brief]), {"used_terms": ["짧은 수리"]}
         for asked in (spec(ref(held, **said)), spec(ref(held), **said)):
-            assert figure(view, asked, "그 값은?", data) == 2.0
+            assert told(view, asked, "그 값은?", data) == UNSETTLED
+            assert kept(view, asked, "그 값은?", data)[0][0] == 2.0
+        whole = spec(ref(held), filters=told_of_none)
+        assert figure(view, whole, "그 값은?", data) == 2.0
 
 
 @pytest.mark.parametrize("held", LATE_RATES)

@@ -30,7 +30,7 @@ import math
 import re
 import struct
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
@@ -3465,6 +3465,7 @@ def substituted(
     spec: QuerySpec,
     held: Mapping[str, Any],
     beside: Mapping[str, Any] | None = None,
+    told: Collection[str] = (),
 ) -> QuerySpec:
     """`spec` with each held definition it refers to (`{"definition": id}`) written in its
     place: a figure's expression where a number stands, a condition where a condition
@@ -3473,8 +3474,8 @@ def substituted(
     classes it names where a breakdown does. `held`: id -> a held definition (its `kind`,
     `figure`, `condition`, `measures`, `labels`). `beside`: each with the conditions of its
     figures beside them, what is said of its rows read by these where `held` writes them in a
-    number. An id held nowhere, a cycle, or a kind written where the other stands: Undefined
-    (the spec asks what no definition says)."""
+    number. `told`: those the writer was told both readings of. An id held nowhere, a cycle, or
+    a kind written where the other stands: Undefined (the spec asks what no definition says)."""
     from oracle.said_rows import said_read, twice_asked
 
     def plain(model: BaseModel) -> dict[str, Any]:
@@ -3511,7 +3512,7 @@ def substituted(
             return [written(v, seen) for v in value]
         return value
 
-    layer = said_read(snapshot, spec.over or spec, dict(beside or held))
+    layer = said_read(snapshot, spec.over or spec, dict(beside or held), told)
     spec = spec.model_copy(update={"over": layer}) if spec.over else layer
     dumped = spec.model_dump(mode="json", exclude_defaults=True)
     calculated = False
@@ -3537,14 +3538,15 @@ def interpret(
     shown: bool = True,
     held: Mapping[str, Any] | None = None,
     beside: Mapping[str, Any] | None = None,
+    told: Collection[str] = (),
 ) -> Answer:
     """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
     A gap over rows of one subject at one moment is read in both orders: either answer.
     `shown`: as the answer shows it (D22's keys in two columns), not as rows read on.
     `held`: the definitions its references name, substituted first (`substituted`, by
-    `beside`)."""
+    `beside` and `told`)."""
     if held:
-        spec = substituted(snapshot, spec, held, beside)
+        spec = substituted(snapshot, spec, held, beside, told)
     snapshot, rows = _with_json_fields(snapshot, rows)
     if any(
         dimension.membership is not None

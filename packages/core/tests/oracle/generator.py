@@ -5553,9 +5553,11 @@ NAMED = (
     "named.in_its_number",  # its conditions are in what it adds up
     "named.average",  # a share is the average of one number
     "named.counted",  # its name is these alone, and it is one figure
-    "named.outside",  # the word is said outside of the names too
-    "named.beside",  # and is in the label of a figure beside it
-    "named.follow_up",  # the question names no calculation
+    "named.by_name",  # the question says the word in the names alone
+    "named.beside",  # or in the label of a figure beside too
+    "named.of_the_rows",  # or of the rows, apart from the names
+    "named.after",  # it names no calculation
+    "named.written_out",  # the concept's condition is written beside its word
 )
 
 
@@ -5564,11 +5566,12 @@ def _own(m: Measure) -> list[Any]:
 
 
 def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
-    """A question that says a concept in the name of a document's calculation, and maybe
-    outside of it, of a figure beside or of all, or one asked after it, naming none; the term
-    said beside the id, of a figure beside or of the whole question: the example, the
-    definitions held, their figures' conditions beside these or in their numbers, what is said
-    by the concept's word, and the question's words."""
+    """A question that says a concept by its word in the name of a document's calculation, of a
+    figure beside it, or of the rows it asks about, or one asked after another, that names no
+    calculation: and what the one who asks means by it, by how a person says each, or either
+    where the words do not tell. The spec writes the concept beside the calculation, of a figure
+    beside or of the whole question, whichever is meant. The example, the definitions held, what
+    is meant (said_rows.Named), and the question's words."""
     from core.knowledge.model import (
         Concept,
         ConceptBinding,
@@ -5576,7 +5579,7 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
         DefinitionStructure,
         TermKnowledge,
     )
-    from oracle.said_rows import Named
+    from oracle.said_rows import Named, counted_of, no_row, one_whatever, written_on
 
     kinds = [k for k in CALCULATIONS if k != "apart"]
     while True:
@@ -5651,37 +5654,108 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
             at = (x.table, x.column) if x is not None else c.pick(_TOLD_BY)
             x = _of_column(c, *at)
         said.append(x)
-    asked: dict[str, Any] = {}
-    at = next(i for i, m in enumerate(measures) if m.definition == d.id)
-    if c.chance(0.4):
-        measures[at] = measures[at].model_copy(update={"used_terms": [WORD]})
-    else:
-        asked["used_terms"] = [WORD]
-    for i, m in enumerate(measures):  # of the term by its name, or by its conditions
-        if i != at and c.chance(0.4):
-            of = {"used_terms": [WORD]} if c.chance(0.7) else {"filters": [*m.filters, *said]}
-            measures[i] = m.model_copy(update=of)
-    if c.chance(0.25):  # its conditions written out too, beside the id or of the whole question
-        if c.chance(0.5):
-            asked["filters"] = [*ex.spec.filters, *said]
-        else:
-            filters = [*measures[at].filters, *said]
-            measures[at] = measures[at].model_copy(update={"filters": filters})
+    if no_row(w.snapshot, beside[d.id], [*said]):
+        said = said[:1]  # a concept is of some rows
+    # Its conditions are one thing said, never a part of them alone.
+    every = ConditionTree(all_of=said)
+    concept = ConditionTree(any_of=[every, every])
 
-    outside = c.chance(0.4)
-    naming = [] if c.chance(0.25) else [x for x in held.values() if c.chance(0.9)]
-    words = [*([f"{WORD} 건의"] if outside else []), *(x.term for x in naming)]
-    question = " ".join(words if naming else [*words, "그 값은"])
-    if not naming:
-        feats.add("named.follow_up")
-    # One said by its name without the count it ends with: no word beside the names then.
-    short = [x for x in held.values() if x.term == counted and x not in naming]
-    if outside and short:
-        naming, outside = [*naming, *short], False
-    if outside:
-        feats.add("named.outside")
-        if any(WORD in m.label for i, m in enumerate(measures) if i != at and not m.definition):
-            feats.add("named.beside")
+    def counted_so(i: int) -> str:
+        """How many figures of a measure count the concept's rows alone by what it says itself:
+        "all", "some" or "none"."""
+        m = measures[i]
+        of = beside[m.definition] if m.definition else d.model_copy(update={"measures": [m]})
+        return counted_of(w.snapshot, of, concept)
+
+    # Where the spec writes the word: at the calculation or of the whole question, and of a
+    # figure beside; and its condition, instead of the word there, or with it.
+    at = next(i for i, m in enumerate(measures) if m.definition == d.id)
+    every_one = {*range(len(measures))}
+    whole = c.chance(0.6)
+    words = {i for i in every_one if (not whole if i == at else c.chance(0.3))}
+    out = {i for i in every_one - words if not measures[i].definition and c.chance(0.3)}
+    everywhere = False
+    if len(said) == 1 and c.chance(0.4):
+        feats.add("named.written_out")
+        everywhere = c.chance(0.5)
+        out |= set() if everywhere else {at}
+    reached = every_one if whole or everywhere else words | out
+
+    # How the question says it: of the rows it asks about, where no figure beside is called by
+    # it (which of the two is meant so, the words do not tell).
+    called_so = [
+        i
+        for i in every_one
+        if WORD in measures[i].label and measures[i].label not in {x.term for x in held.values()}
+    ]
+    front = c.chance(0.4) and not any(
+        i in called_so or i in words | out or counted_so(i) == "all" for i in every_one - {at}
+    )
+    naming = [] if c.chance(0.3) else [x for x in held.values() if c.chance(0.9)]
+    spoken = [i for i in called_so if not measures[i].definition and c.chance(0.7)]
+    names = [x.term for x in naming] + [measures[i].label for i in spoken]
+    question = " ".join([*([f"{WORD} 건의"] if front else []), *names, "그 값은?"])
+    if front or spoken:
+        # One said by its name without the count it ends with: the word is that name then.
+        short = [x for x in held.values() if x.term == counted and x not in naming]
+        naming, front, spoken = [*naming, *short], front and not short, [] if short else spoken
+    aside = front or bool(spoken)
+
+    # What is meant.
+    def of_the_rows(i: int) -> bool:
+        """Whether a calculation is asked on the concept's rows, as a person says it: of the
+        rows the question asks about, and not by its own name, or by a figure's beside. Never
+        where it would be one number whatever the data hold: that is no question."""
+        of = held[measures[i].definition]
+        if counted_so(i) == "all":
+            return True  # of its rows as defined
+        meant = front or (aside and WORD not in of.term) or (of not in naming and c.chance(0.5))
+        if i in out or everywhere:
+            written = written_on(
+                w.snapshot, beside[of.id], *((said, []) if i in out else ([], said))
+            )
+            meant = meant if written is None else written
+        return meant and not one_whatever(w.snapshot, beside[of.id], [concept])
+
+    # What the spec says of the whole question is of a figure beside as it is written: or either,
+    # where it may be said for a calculation's name alone, and the figure is not called so.
+    unsure = not (front or everywhere) and any(
+        (WORD in held[measures[i].definition].term or not aside)
+        and i not in out
+        and counted_so(i) != "all"
+        for i in reached
+        if measures[i].definition
+    )
+    rows = {
+        i
+        for i in reached
+        if (
+            of_the_rows(i)
+            if measures[i].definition
+            else not unsure or i in {*words, *out, *called_so} or c.chance(0.5)
+        )
+    }
+
+    def saying(holds: dict[int, dict[str, Any]], **of_all: Any) -> QuerySpec:
+        """The question's spec, each of its figures with what is said of its rows, and all."""
+        said_of = [m.model_copy(update=holds.get(i, {})) for i, m in enumerate(measures)]
+        return ex.spec.model_copy(update={"measures": said_of, **of_all})
+
+    term_said, filters = {"used_terms": [WORD]}, ex.spec.filters
+    first = saying(
+        {
+            i: (term_said if i in words else {})
+            | ({"filters": [*measures[i].filters, *said]} if i in out else {})
+            for i in every_one
+        },
+        **(term_said if whole else {}),
+        filters=[*filters, *(said if everywhere else [])],
+    )
+    # Told, the writer writes what is meant: as it wrote it, where that is all it wrote.
+    told = first if rows == reached else saying(dict.fromkeys(rows, term_said))
+    meant = [saying({i: {"filters": [*measures[i].filters, concept]} for i in rows})]
+    if rows == every_one and (whole or everywhere):
+        meant.insert(0, saying({}, filters=[*filters, concept]))
     of = PLAYERS if all(x.table == PLAYERS for x in said) and c.chance(0.7) else PAY
     structure = DefinitionStructure(
         table=of,
@@ -5699,21 +5773,23 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
         structure=structure,
     )
     # What the knowledge calls by the word: a purchase, or a player, and a purchase's player.
-    rows, keys, concepts = set(), set(), []
+    concepts = []
     if c.chance(0.5):
         table, key = c.pick([(of, None), (PAY, "pay_id"), (PLAYERS, None)])
-        rows, key = {table}, key or ("pay_id" if table == PAY else "player_id")
-        keys = {(PAY, "player_id")} if table == PLAYERS and c.chance(0.7) else set()
+        key = key or ("pay_id" if table == PAY else "player_id")
         bindings = [ConceptBinding(table=table, columns=[key], identity=True)]
-        bindings += [ConceptBinding(table=t, columns=[x]) for t, x in keys]
+        if table == PLAYERS and c.chance(0.7):
+            bindings.append(ConceptBinding(table=PAY, columns=["player_id"]))
         concepts = [Concept(name="favoured", label=WORD, bindings=bindings)]
-        feats.add("named.conceived" if of in rows else "named.of_others")
+        feats.add("named.conceived" if of == table else "named.of_others")
     w.snapshot = w.snapshot.model_copy(update={"terms": [term], "concepts": concepts})
-    spec = ex.spec.model_copy(update={"measures": measures, **asked})
-    asks = frozenset(x.id for x in naming)
-    called_so = {"rows": frozenset(rows), "keys": frozenset(keys)}
-    named = Named(WORD, of, tuple(said), outside, asks, beside, **called_so)
-    return replace(ex, spec=spec, features=feats), held, named, f"{question}?"
+    if not naming:
+        feats.add("named.after")
+    elif not aside:
+        feats.add("named.by_name")
+    if aside:
+        feats.add("named.of_the_rows" if front else "named.beside")
+    return replace(ex, spec=first, features=feats), held, Named(meant, told, beside), question
 
 
 _TOLD_BY = [

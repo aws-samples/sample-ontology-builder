@@ -18,7 +18,7 @@ from collections import Counter
 import pytest
 
 from core.query.plan.held import collapsed, placed, referenced
-from core.query.restated_rows import CONSTANT, UNSETTLED, rows_read
+from core.query.restated_rows import BESIDE, CONSTANT, UNSETTLED, rows_read
 from core.query.spec import (
     ColumnRef,
     Condition,
@@ -47,7 +47,6 @@ from oracle.generator import (
 from oracle.interpreter import Answer, Undefined, interpret
 from oracle.said_rows import asks_all
 
-NAME, BESIDE = "held.name_unsettled", "held.beside_unsettled"
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
 SEED = int(os.environ.get("KNORIA_ORACLE_SEED", "0"))
@@ -416,35 +415,63 @@ def test_a_condition_in_a_figures_number_is_read_as_one_beside_the_figure():
         assert readings[reading] >= n // 50, dict(readings)
 
 
-def test_a_term_said_in_a_calculations_name_is_read_by_the_rows_it_counts():
-    """The definition's own where some of what it counts is of the term, kept where all is. Where
-    none is, a condition as any if the person's rows are some of those of one condition it
-    counts, or if what it counts over is all there are of what the knowledge or the document
-    calls so, else asked. Off the whole question, kept by the figures called by it, or asked;
-    said outside of the name, of the figure beside that is of it (said_rows.said_as_named)."""
+def test_what_is_told_is_read_as_it_is_written_again():
+    """What was sent back once: written so again, every figure on the rows of all that is said,
+    or refused where it is one number so; and left out, as what is left says."""
     kinds: Counter = Counter()
-    codes: Counter = Counter()
+    wrong = []
+    n = max(300, N // 4)
+    for i in range(n):
+        c = RandomChooser(SEED * 1_000_003 + i)
+        ex, held = calculation_example(c, None, c.pick(["again", "asked"]))
+        snapshot = ex.world.snapshot
+        first = rows_read(snapshot, ex.spec, held, "")
+        if first.told is None:
+            continue
+        assert first.told.without != ex.spec, i
+        for how, spec in (("again", ex.spec), ("left out", first.told.without)):
+            told = first.told.definitions
+            out = differ(snapshot, spec, ex.world.rows, held, told=told)
+            kinds[how, out.undefined or out.kind] += 1
+            if out.kind not in ("match", "refused_both", "uncovered", "unplanned"):
+                wrong.append((i, how, out.kind, out.detail[:200]))
+            for again in rows_read(snapshot, spec, held, "", told).unsettled:
+                assert again.code == CONSTANT or again.definition.id not in told, (i, how)
+    print(dict(kinds))
+    assert not wrong, wrong[:5]
+    assert kinds["again", "match"] >= n // 10 and kinds["left out", "match"] >= n // 10
+    assert kinds["again", CONSTANT] >= n // 50
+
+
+def test_a_concept_said_beside_a_calculation_is_answered_as_it_is_meant():
+    """Never by the number the one who asks does not mean (generator.named_example): at once by
+    the one meant, or once the writer is told both and writes the one meant, or not at all."""
+    kinds: Counter = Counter()
     shapes: Counter = Counter()
+    codes: Counter = Counter()
     wrong = []
     n = max(600, N // 2)
     for i in range(n):
         ex, held, named, question = named_example(RandomChooser(SEED * 1_000_003 + i))
-        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, held, question, named)
-        told = out.refusal.partition(":")[0]
-        if told == "spec.contradiction":
+        snapshot = ex.world.snapshot
+        first = rows_read(snapshot, ex.spec, held, question)
+        codes.update({u.code for u in first.unsettled})
+        spec, told = (named.told, first.told.definitions) if first.told else (ex.spec, ())
+        out = differ(snapshot, spec, ex.world.rows, held, question, named, told)
+        if out.refusal.startswith("spec.contradiction"):
             continue  # a term and a condition no row is of both of: no number, however it is read
-        kinds[out.kind] += 1
-        codes[out.undefined] += 1
-        shapes.update((shape, out.kind) for shape in NAMED if shape in ex.features)
-        if out.kind in ("mismatch", "compiled_undefined", "crash", "unsupported") or (
-            out.kind == "refused_both" and told != out.undefined
-        ):
-            wrong.append((i, out.kind, out.detail[:200], told, out.undefined))
+        when = "told" if first.told else "at once"
+        answered = {"match": when, "unsupported": "asked"}.get(out.kind, out.kind)
+        kinds[answered] += 1
+        shapes.update((shape, answered) for shape in NAMED if shape in ex.features)
+        if answered not in ("at once", "told", "asked", "refused_both", "uncovered", "unplanned"):
+            wrong.append((i, when, out.kind, out.detail[:200]))
     print(dict(kinds), dict(codes), dict(shapes))
     assert not wrong, wrong[:5]
-    assert kinds["match"] >= n // 3, dict(kinds)
-    for code in (NAME, BESIDE, UNSETTLED, CONSTANT):
+    assert kinds["at once"] >= n // 4 and kinds["told"] >= n // 4, dict(kinds)
+    assert kinds["asked"] <= n // 20, dict(kinds)
+    for code in (BESIDE, UNSETTLED):
         assert codes[code] >= n // 200, dict(codes)
-    for shape in NAMED:  # each answered of some, and sent back of others
-        for kind in ("match", "refused_both"):
-            assert shapes[shape, kind] >= n // 200, dict(shapes)
+    for shape in NAMED:  # each answered at once of some, and of others told
+        for when in ("at once", "told"):
+            assert shapes[shape, when] >= n // 200, dict(shapes)

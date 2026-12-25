@@ -25,6 +25,7 @@ from test_restated_rows import (
     count,
     figure,
     hours,
+    kept,
     ref,
     spec,
     told,
@@ -32,8 +33,6 @@ from test_restated_rows import (
 )
 
 from core.query.held import HeldDefinition
-
-NAME = "held.name_unsettled"
 
 
 def by(op, left, right):
@@ -122,28 +121,26 @@ def test_a_rate_times_100_is_read_as_the_rate_is(formula):
 @pytest.mark.parametrize(
     ("formula", "answer"),
     [
-        # What a number is counted over is what it is divided by, times 100 or not, of 1 less it
-        # and of what is added to it: all the repairs, of which the person's 6 are done.
         (SHARE, 2 / 6),
         (by("*", SHARE, 100), 200 / 6),
         (by("-", 1, SHARE), 4 / 6),
         (by("/", A, by("+", 1, B)), 2 / 7),
         (by("/", A, by("/", B, A)), 4 / 6),
         (by("+", SHARE, by("/", 1, B)), 3 / 6),
-        # The repairs per rework, and one figure less the other, are over the reworks too.
-        (by("/", B, A), NAME),
-        (by("/", 1, SHARE), NAME),
-        (by("-", B, A), NAME),
-        (by("+", SHARE, A), NAME),
-        (by("/", A, by("/", 1, B)), NAME),
+        (by("/", B, A), 3.0),
+        (by("/", 1, SHARE), 3.0),
+        (by("-", B, A), 4.0),
+        (by("+", SHARE, A), 2 / 6 + 2),
+        (by("/", A, by("/", 1, B)), 12.0),
     ],
 )
-def test_a_term_the_calculation_does_not_say_is_read_by_what_it_is_counted_over(formula, answer):
+def test_a_term_the_calculation_does_not_say_is_asked_of_and_narrows_every_figure(formula, answer):
+    """Of the person's 6 repairs, those done, both reworks are some."""
     held = computed("e", "수리 지표", formula, count("재작업", REWORK), count("전체 수리 건수"))
     view = world(held, terms=[concept("수리", DONE)])
     for asked in (spec(ref(held), used_terms=["수리"]), spec(ref(held, used_terms=["수리"]))):
-        found = figure(view, asked, "수리 지표는?")
-        assert found == (answer if answer == NAME else pytest.approx(answer, abs=1e-3))
+        assert told(view, asked, "수리 지표는?") == UNSETTLED
+        assert kept(view, asked, "수리 지표는?")[0][0] == pytest.approx(answer, abs=1e-3)
 
 
 KEPT = percent(by("-", 1, SHARE), "정상률")
@@ -172,11 +169,11 @@ HALF_DONE = computed(  # the hours of tyres, and those of oil done with, by repa
     [
         (KEPT, {}, 0.75),
         (KEPT, {"filters": [L1]}, 0.6),
-        (KEPT, {"filters": [REWORK]}, UNSETTLED),
+        (KEPT, {"filters": [REWORK]}, CONSTANT),
         (KEPT, {"filters": [cond("rework", "=", "N")]}, CONSTANT),
         (OVER, {}, 4.0),
         (OVER, {"filters": [L1]}, 2.5),
-        (OVER, {"filters": [REWORK]}, UNSETTLED),
+        (OVER, {"filters": [REWORK]}, CONSTANT),
         (MEAN, {}, 0.5 * 2 / 8 + 0.5 * 3 / 8),
         (MEAN, {"filters": [L1]}, 0.5 * 2 / 5 + 0.5 * 1 / 5),
         # The rows of the first rate, or of the second: not the document's number, nor told.

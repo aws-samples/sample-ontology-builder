@@ -11,7 +11,9 @@ refused with no reason: a told "Round the result to 2 decimals" sent back under 
 join, its repair never read); the data is made up, two cabins related to each unit."""
 
 import importlib
+import json
 from datetime import UTC, date, datetime
+from functools import partial
 
 import pytest
 from test_join_choices import world
@@ -20,7 +22,7 @@ from test_query_semantics import column, join, on_duck, snapshot, table
 from core.knowledge.model import TermKnowledge
 from core.query.answer import RELATIONSHIP_UNKEPT, Answer, _held, answer
 from core.query.path import Path
-from core.query.plan_only import relationship
+from core.query.plan_only import left_out_alone, relationship
 from core.query.refusals import SAID
 from core.query.spec import Condition, Dimension, Measure, QuerySpec
 from core.query.spec_attempt import SENT_BACK, AttemptState
@@ -480,3 +482,23 @@ def test_a_relationship_is_the_paths_chosen_the_memberships_and_what_is_counted(
     # not, the same relationship.
     one = known.model_copy(update={"joins": [j for j in known.joins if j.id == "origin"]})
     assert relationship(origin, one) == relationship(spec, one)
+
+
+def test_a_reading_told_it_may_leave_out_a_condition_leaves_out_its_relationship_alone():
+    a, b, c = ["d.airports", "a"], ["d.airports", "b"], ["d.airports", "c"]
+    flights, definition, members = ["", "d.flights", ""], ["", "", ""], '{"concept": "x"}'
+
+    def of(paths, counted, memberships=()):
+        return json.dumps([sorted(paths), sorted(memberships), sorted(counted)])
+
+    kept, least = of([a, b], [flights, definition]), of([a], [flights, definition])
+    may = partial(left_out_alone, kept=kept, least=least)
+    assert may(kept) and may(least)
+    # In the definition's place, a number of its own: what it counts is new.
+    assert may(of([a], [flights, ["", "d.legs", ""]]))
+    # Another figure's relationship or one named nowhere, another population, a membership.
+    assert not may(of([b], [flights, definition]))
+    assert not may(of([], [flights, definition]))
+    assert not may(of([a, c], [flights, definition]))
+    assert not may(of([a], [definition]))
+    assert not may(of([a], [flights, definition], [members]))
