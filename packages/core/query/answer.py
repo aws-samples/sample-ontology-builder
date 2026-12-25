@@ -4976,6 +4976,13 @@ def _cascade(
     # no path answered within the default).
     held_empty: tuple[Path, PathAnswer, list[Note]] | None = None
     held_at = 0
+    # Whether the spec's own answer is given should none after it answer: not where it found
+    # nothing by a query its review doubts (unresolved_empty_answer).
+    stands = unresolved_empty_answer(first.model_copy(update={"fallthrough": passed}))
+    given_first = stands.status == "answered"
+    # The SQL path's answer that found nothing by conditions its review could not confirm to
+    # be the question's.
+    unconfirmed: tuple[Path, PathAnswer, list[Note]] | None = None
     # What the later paths said they could not answer for want of (Undefined).
     undefined: list[Undefined] = []
     # What the words of the paths asked so far claim (said.py): an attempt's reason is
@@ -5216,13 +5223,13 @@ def _cascade(
                 break
             if held_empty is None and got.status == "answered":
                 scope = sql_scope(seen, question, _logical_reads(seen, got.sql), got.sql, used)
-                confirmed = bool(scope)
+                confirmed = bool(scope) and first.status != "answered"
                 if (
                     not confirmed
-                    and first.status != "answered"
+                    and not given_first
                     and check
                     and path.engine == "direct"
-                    and _filtered_empty_rows(got)
+                    and _none_met(got)
                 ):
                     verdict, spent = review(
                         question,
@@ -5230,7 +5237,7 @@ def _cascade(
                         got.sql,
                         [*texts([Note.model_validate(n) for n in got.notes]), *texts(cut)],
                         got.columns,
-                        [],
+                        got.rows,
                         client=client,
                         model_id=model_id,
                         told=answered,
@@ -5238,6 +5245,10 @@ def _cascade(
                     )
                     tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
                     confirmed = verdict.answers
+                    if not confirmed and verdict.problem.strip():
+                        passed.append(_doubted(path.engine, verdict, got.sql))
+                        unconfirmed = path, got.model_copy(update={"rows": []}), cut
+                        continue
                 if confirmed:
                     held_empty, held_at = (path, got, cut), len(passed)
             kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(
@@ -5261,9 +5272,10 @@ def _cascade(
             # unless its doubt refuses it. So over a QuerySpec answer refused for leaving
             # out an output the question asks (_spec_unshown): never served, whatever after.
             return begun.settled(_gated(by(*kept), kept_doubt))
-        if held_empty is not None and first.status != "answered":
+        if held_empty is not None and not given_first:
             # Held to the default and empty: that answer, said scoped (the default's note,
-            # _answer), and asked back when rows lie outside it (_outside_asked).
+            # _answer), and asked back when rows lie outside it (_outside_asked). Or empty
+            # and confirmed to hold what was asked: there is none, and that is the answer.
             del passed[held_at]  # the answer itself, not a path before it
             return begun.settled(by(*held_empty))
         if scope_refused and first.status != "answered":
@@ -5325,6 +5337,10 @@ def _cascade(
                     }
                 )
             )
+        if unconfirmed is not None and first.status != "answered":
+            # It ran and found nothing: said so, with what could not be told of it, never as
+            # a question that could not be computed.
+            return begun.settled(unresolved_empty_answer(by(*unconfirmed)))
         said = _said_by_a_later_path(first, passed)
         return begun.settled(
             _gated(
@@ -5669,19 +5685,26 @@ def _period_column_read(
     return got, f"기간을 {label} 대신 {used}에 걸었습니다."
 
 
-def _filtered_empty_rows(result: PathAnswer) -> bool:
-    """Whether a single-table filtered query finished with a known, empty row set."""
+def _none_met(result: PathAnswer) -> bool:
+    """Whether a query found no row, or the one row of a figure over none, by conditions of
+    its own: what it read is known whole, each join one the catalog holds. Whether those
+    conditions are the question's is the review's to confirm."""
     read = result.read
+    nothing = not result.rows or (
+        len(result.rows) == 1 and all(value is None for value in result.rows[0])
+    )
     return bool(
-        result.sql
+        nothing
+        and result.sql
         and result.columns
-        and not result.rows
         and not result.unshown
         and read
-        and len(read.tables) == 1
+        and read.tables
         and read.joins_complete
-        and not read.joins
-        and read.filters
+        and all(j.join or j.child == j.parent for j in read.joins)
+        and sqlglot.parse_one(result.sql, dialect="trino").find(
+            sqlglot.exp.Where, sqlglot.exp.Having, sqlglot.exp.Qualify
+        )
     )
 
 
