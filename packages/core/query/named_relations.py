@@ -12,6 +12,11 @@ it is of, where that leads to another table by itself (the copy's own store_id: 
 of the copy). Two relations named to one table are two things, and say nothing of what names none.
 Nor does one by which the question would say once what it says of two things: broken down by the
 store, and by the copy's store.
+
+What a figure's own words name is that figure's alone: "the rentals of store 1, and those of a
+copy in city 2" says nothing of whose store 1 is (2026-12-26: it was the copy's, 10 rentals of 60).
+It is the question's where every figure's do. What the question's own conditions and breakdowns
+name is each figure's. A number a document defines is one figure with all it is computed of.
 """
 
 from collections import defaultdict
@@ -21,10 +26,17 @@ from typing import Any, cast
 from pydantic import BaseModel
 
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
+from core.query.held import tag_of
 from core.query.join_choice import Reference, references
 from core.query.plan.resolve_tables import relationships
 from core.query.plan.same_rows import Chain, standing_for
-from core.query.spec import ColumnsCompared, InnerQuery, QuerySpec, condition_leaves
+from core.query.spec import (
+    ColumnsCompared,
+    InnerQuery,
+    Measure,
+    QuerySpec,
+    condition_leaves,
+)
 
 # What says something of the rows it counts, and of tables they lead to.
 type Asked = QuerySpec | InnerQuery
@@ -60,21 +72,25 @@ def references_of(parts: Iterable[BaseModel | None]) -> list[Reference]:
     return [r for at, r in found if "rows_in" not in at.split(".")]
 
 
-def said_of_rows(asked: Asked) -> list[BaseModel | None]:
-    """What a question says of the rows it counts or lists."""
-    figures = [part for m in asked.measures for part in (*m.filters, m.expression)]
-    return [*asked.filters, *asked.dimensions, *figures]
+def asked_for[Q: Asked](asked: Q, figure: Measure | None) -> Q:
+    """The question as it is asked for one of its figures alone; for all of them, None."""
+    if figure is None:
+        return asked
+    return cast(Q, asked.model_copy(update={"measures": [figure]}))
 
 
-def with_references[Q: Asked](asked: Q, read: Callable[[Any], Any]) -> Q:
-    """The question with each reference of what it says of its rows as `read` has it."""
-    figures = [
-        m.model_copy(
-            update={"filters": _each(m.filters, read), "expression": _each(m.expression, read)}
-        )
-        for m in asked.measures
-    ]
-    said = {"filters": _each(asked.filters, read), "dimensions": _each(asked.dimensions, read)}
+def with_references[Q: Asked](
+    asked: Q, read: Callable[[Measure | None], Callable[[Any], Any]]
+) -> Q:
+    """The question with each reference of what it says of its rows as `read` has it: of what one
+    of its figures says, or of what it says of them all (None)."""
+    figures = []
+    for m in asked.measures:
+        by = read(m)
+        own = {"filters": _each(m.filters, by), "expression": _each(m.expression, by)}
+        figures.append(m.model_copy(update=own))
+    by = read(None)
+    said = {"filters": _each(asked.filters, by), "dimensions": _each(asked.dimensions, by)}
     return cast(Q, asked.model_copy(update={**said, "measures": figures}))
 
 
@@ -109,22 +125,70 @@ def named_by(
     return named
 
 
-def ways_beside(snapshot: KnowledgeSnapshot, asked: Asked) -> dict[str, Way]:
-    """The relation a question names, by each table it says something of that names none."""
+def figures_asked(asked: Asked, of: Measure | None = None) -> list[list[Measure]]:
+    """The figures a question asks for, each with those it is made of: all of them, or those `of`
+    is one of. What a document's calculation is computed of (Measure.held) is its number's, and
+    no figure asked for."""
+    measures = asked.measures
+
+    def made_of(place: int, seen: frozenset[int]) -> Iterator[Measure]:
+        yield measures[place]
+        derive = measures[place].derive
+        for i in derive.reads() if derive is not None else ():
+            if 0 <= i < len(measures) and i not in seen:
+                yield from made_of(i, seen | {i})
+
+    each = [
+        list(made_of(i, frozenset({i})))
+        for i, m in enumerate(measures)
+        if "#" not in (tag_of(m) or "")
+    ]
+    return [figure for figure in each if of is None or any(m is of for m in figure)]
+
+
+def named_in(
+    snapshot: KnowledgeSnapshot,
+    rows: str,
+    asked: Asked,
+    figures: Iterable[Sequence[Measure]],
+    of: Callable[[Reference], bool] = lambda ref: True,
+) -> dict[str, set[Way]]:
+    """The relations from `rows` that a question names for what it says of `figures`, by the table
+    each leads to: in its own conditions and breakdowns, or in every one of those. `of`: which of
+    its references are heard."""
+
+    def named(parts: Iterable[BaseModel | None]) -> dict[str, set[Way]]:
+        return named_by(snapshot, rows, filter(of, references_of(parts)))
+
+    found = named([*asked.filters, *asked.dimensions])
+    each = [named([x for m in figure for x in (*m.filters, m.expression)]) for figure in figures]
+    for table in set[str]().union(*each):
+        ways = set.intersection(*(one.get(table, set()) for one in each))
+        found[table] = found.get(table, set()) | ways
+    return found
+
+
+def ways_beside(
+    snapshot: KnowledgeSnapshot, asked: Asked, figure: Measure | None = None
+) -> dict[str, Way]:
+    """The relation a question names, by each table it says something of that names none: of all
+    its figures, or of `figure` alone."""
     rows = _rows_of(snapshot, asked)
     if rows is None or not snapshot.same_rows:
         return {}
-    refs = references_of(said_of_rows(asked))
-    named = named_by(snapshot, rows, refs)
+    said = asked_for(asked, figure)
+    named = named_in(snapshot, rows, asked, figures_asked(asked, figure))
+    figures = [part for m in said.measures for part in (*m.filters, m.expression)]
+    refs = references_of([*said.filters, *said.dimensions, *figures])
     found = {}
     for table in dict.fromkeys(r.table for r in refs if not r.via):
         way = _left(snapshot, rows, table, named)
-        if way is not None and not _once(snapshot, rows, asked, {table: way}):
+        if way is not None and not _once(snapshot, rows, asked, figure, {table: way}):
             found[table] = way
     return found
 
 
-def read_by[Q: Asked](asked: Q, ways: Mapping[str, Way]) -> Q:
+def _read_by[Q: Asked](asked: Q, ways: Mapping[str, Way]) -> Q:
     """The question with each reference to one of these tables that names no relation by the
     one it is given."""
 
@@ -132,7 +196,7 @@ def read_by[Q: Asked](asked: Q, ways: Mapping[str, Way]) -> Q:
         way = ways.get(ref.table)
         return ref if ref.via or way is None else ref.model_copy(update={"via": [*way]})
 
-    return with_references(asked, read)
+    return with_references(asked, lambda _: read)
 
 
 def _rows_of(snapshot: KnowledgeSnapshot, asked: Asked) -> str | None:
@@ -171,14 +235,21 @@ def _left(
     return tuple(j.id for j in standing_for(snapshot, left))
 
 
-def _once(snapshot: KnowledgeSnapshot, rows: str, asked: Asked, ways: Mapping[str, Way]) -> bool:
-    """Whether the question read by `ways` says once what it says of two things: it would break
-    down by one twice, count one figure twice, compare one with itself, or hold a row to what
-    none is."""
+def _once(
+    snapshot: KnowledgeSnapshot,
+    rows: str,
+    asked: Asked,
+    figure: Measure | None,
+    ways: Mapping[str, Way],
+) -> bool:
+    """Whether the question, asked for `figure` alone or for them all, says once by `ways` what
+    it says of two things: it would break down by one twice, count one figure twice, compare one
+    with itself, or hold a row to what none is."""
     from core.query.restated_rows import none_left  # it reads the plan, which reads the rules
 
     joins = {j.id: j for j in snapshot.joins}
-    one = read_by(asked, ways)
+    figures = _read_by(asked, ways).measures
+    one = _read_by(asked_for(asked, figure), ways)
 
     def held(ref: Any) -> Any:
         way = way_of(snapshot, rows, ref)
@@ -187,16 +258,19 @@ def _once(snapshot: KnowledgeSnapshot, rows: str, asked: Asked, ways: Mapping[st
         table, column, via = held_at(joins, ref.table, ref.column, way)
         return ref.model_copy(update={"table": table, "column": column, "via": [*via]})
 
-    def told_apart(q: Asked) -> Iterator[int]:
+    def told_apart(q: Asked, figures: Sequence[Measure]) -> Iterator[int]:
         """How many things it says, of each of the parts that say them beside each other."""
         conditions = (*q.filters, *(c for m in q.measures for c in m.filters))
         leaves = [x for c in conditions for x in condition_leaves(c)]
         compared = [(x.column, x.other) for x in leaves if isinstance(x, ColumnsCompared)]
-        said: list[Sequence[BaseModel]] = [q.dimensions, q.measures, *compared]
+        said: list[Sequence[BaseModel]] = [q.dimensions, figures, *compared]
         for parts in said:
             yield len({_each(x, held).model_dump_json(exclude={"label"}) for x in parts})
 
-    if any(now < was for was, now in zip(told_apart(asked), told_apart(one), strict=True)):
+    apart = told_apart(asked_for(asked, figure), asked.measures)
+    if any(now < was for was, now in zip(apart, told_apart(one, figures), strict=True)):
         return True
-    figures = [m.filters for m in one.measures] or [[]]
-    return any(none_left(snapshot, rows, [*one.filters, *own]) for own in figures)
+    # Of one column wherever they read one value, the copy's own store_id and the copy's store.
+    each = [m.filters for m in one.measures] or [[]]
+    kept = [[_each(c, held) for c in (*one.filters, *own)] for own in each]
+    return any(none_left(snapshot, rows, conditions) for conditions in kept)

@@ -16,9 +16,13 @@ asked about, as one of no rule is: the rule is what a document says, approved by
 is read through the rule's where nothing is asked, the analysis having read every one of them
 to reach one row (plan/same_rows.py): the rows may part tomorrow, and are counted then as the
 document says. So is what the plan follows for them, wherever a reference names none (settled).
-One that names another relation is left as it names it, and so is what names none beside it: "the
-rentals of the copy's store 2, by store" are by the copy's store (named_relations.py; 2026-12-25:
-they were by the staff's, 50 of store 1's and 10 of store 2's).
+One that names another relation is left as it names it, and so is what else the question says of
+that store: "the rentals of the copy's store 2, by store" are by the copy's store (2026-12-25:
+they were by the staff's, 50 of store 1's and 10 of store 2's). What it names for another thing
+there is no word for the store: "the rentals of store 1, and those of a copy in city 2" are of the
+staff's store 1 (2026-12-26: of the copy's, 10 rentals of 60). Nor is what one figure names for
+another figure (named_relations.py). What is read so is read the same again: the question after
+it starts from it.
 
 A question may say the store of those rows more than once, one by the rule's column and one by
 the copy's: it is one store still, each read as the rule says ("the rentals by store", then "and
@@ -52,9 +56,9 @@ of those.
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, partial
 from typing import Any
 
 from pydantic import BaseModel
@@ -71,11 +75,10 @@ from core.query.join_choice import Reference
 from core.query.named_relations import (
     Held,
     Way,
+    figures_asked,
     held_at,
-    named_by,
-    read_by,
+    named_in,
     references_of,
-    said_of_rows,
     way_of,
     ways_beside,
     with_references,
@@ -86,6 +89,7 @@ from core.query.spec import (
     Condition,
     ConditionTree,
     Dimension,
+    InnerQuery,
     Measure,
     QuerySpec,
     condition_leaves,
@@ -216,12 +220,6 @@ class _Asked:
     def __init__(self, snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
         self.snapshot, self.spec = snapshot, spec
         self.joins = {j.id: j for j in snapshot.joins}
-        self.concepts = {
-            (b.table, b.columns[0]): c.name
-            for c in snapshot.concepts
-            for b in c.bindings
-            if b.aligned and len(b.columns) == 1
-        }
         self.metrics = {m.id: m for m in snapshot.metrics}
         # Its figures by the table whose rows they count.
         self.figures: dict[str, list[Measure]] = defaultdict(list)
@@ -229,11 +227,22 @@ class _Asked:
             metric = self.metrics.get(m.metric or "")
             if table := m.table or (metric.table if metric is not None else ""):
                 self.figures[table].append(m)
+        self.rules = [r for r in routes(snapshot) if r.rows in self.figures]
+        bound = [
+            ((b.table, b.columns[0]), c.name)
+            for c in snapshot.concepts
+            for b in c.bindings
+            if b.aligned and len(b.columns) == 1
+        ]
+        # A column of two concepts is, where a rule reads one of them from it, of that one: what
+        # the rule has read is not read by the other's again.
+        own = [((r.table, r.column), r.concept) for r in self.rules]
+        self.concepts = dict([*bound, *(x for x in own if x in bound)])
 
     @cached_property
     def rulings(self) -> list[_Ruling]:
         """The documents' rules of the rows its figures count."""
-        return [_Ruling(self, r) for r in routes(self.snapshot) if r.rows in self.figures]
+        return [_Ruling(self, r) for r in self.rules]
 
     def counted(self, m: Measure, rows: str) -> Iterator[list[QuerySpec | Measure | Condition]]:
         """All that is known to hold the rows of `rows` a figure counts, and then those it is
@@ -293,29 +302,31 @@ class _Ruling:
             return False
         return True if found == {True} and not self.rule.unread else None
 
-    def by_it[R: (Condition, Dimension)](self, ref: R) -> R | None:
-        """A reference to the rule's concept as the rule reads it. None where it is left as it is:
-        the rule's own column by another relation it names, or by none where others lead there
-        that are not known to reach the same row; one of two things the question means; and one
-        that names none beside another the question names (named_relations.py)."""
-        rule = self.rule
-        if not self._two and self._as_named(ref):
-            return None
-        if (ref.table, ref.column) == (rule.table, rule.column):
-            if tuple(ref.via) != rule.via and (ref.via or not self._unasked):
-                return None
-        elif self._read(ref) != self.own and (self._two or self._thing(ref) in self._named):
-            return None
-        return self._ruled(ref)
+    def by_it[R: (Condition, Dimension)](self, ref: R, of: Measure | None) -> R | None:
+        """A reference to the rule's concept, said of `of` (one of the question's figures, or all
+        of them: None), as the rule reads it. None where it is left as it is."""
+        return None if self._left(ref, of, self._two) else self._ruled(ref)
 
-    def moves(self, ref: Condition | Dimension) -> bool:
+    def _left(self, ref: Reference, of: Measure | None, two: bool) -> bool:
+        """Whether the rule leaves a reference as it is, of a question of `two` things or of one:
+        the rule's own column by another relation it names, or by none where others lead there that
+        are not known to reach the same row; one of two things; and one the question names another
+        relation for (_named)."""
+        rule = self.rule
+        if (ref.table, ref.column) != (rule.table, rule.column):
+            two = two and not self._of_its_own(ref)
+            return self._read(ref) != self.own and (two or self._named(ref, of))
+        if tuple(ref.via) == rule.via:
+            return False
+        return bool(ref.via) or not self._unasked or (not two and self._named(ref, of))
+
+    def moves[R: (Condition, Dimension)](self, ref: R, of: Measure | None) -> bool:
         """Whether the rule would read a reference to its concept by another relation than it is
         read by, one of two things the question means among them: no rule moves it, and a rule
         passed over is still to be said of it. Not one the question names a relation for."""
         if self._read(ref) == self.own:
             return False
-        named = self._as_named(ref) or self._thing(ref) in self._named
-        return self.by_it(ref) is not None or (self._two and not named)
+        return self.by_it(ref, of) is not None or (self._two and not self._named(ref, of))
 
     @cached_property
     def _unasked(self) -> bool:
@@ -325,6 +336,15 @@ class _Ruling:
         rule = self.rule
         alone = set(self.asked.figures) == {rule.rows}
         return alone and _one_of_several(self.asked.snapshot, rule.rows, rule.table, rule.via)
+
+    def _of_its_own(self, ref: Reference) -> bool:
+        """Whether a reference on another column names none of several relations that are read as
+        one, and reads what the rule does by one of them (the store's own id, where the rule reads
+        the staff's store_id): of two things, it is of the rule's (_thing)."""
+        rows, joins = self.rule.rows, self.asked.joins
+        groups = [] if ref.via else relationships(self.asked.snapshot, rows, ref.table)
+        ways = [tuple(j.id for j in chain) for chain in groups[0]] if len(groups) == 1 else []
+        return any(held_at(joins, ref.table, ref.column, way) == self.own for way in ways)
 
     def _read(self, ref: Reference) -> Held | None:
         return _read_from(self.asked.snapshot, self.asked.joins, self.rule.rows, ref)
@@ -340,46 +360,51 @@ class _Ruling:
         found = map(self._thing, references_of(parts))
         return frozenset(thing for thing in found if thing is not None)
 
-    @cached_property
-    def _beside(self) -> dict[str, set[Way]]:
-        """The relations the question names, by the table each leads to, for what the rules leave
-        as it is: what is of no concept of theirs, and a rule's own column."""
-        asked = self.asked
-
-        def left(ref: Reference) -> bool:
-            at = (ref.table, ref.column)
-            concept = asked.concepts.get(at)
-            of_it = [r for r in asked.rulings if r.rule.concept == concept]
-            applied = [r.rule for r in of_it if concept == self.rule.concept or r.of_them]
-            return all((r.table, r.column) == at for r in applied)
-
-        question = asked.spec.model_copy(update={"measures": self.figures})
-        said = filter(left, references_of(said_of_rows(question)))
-        return named_by(asked.snapshot, self.rule.rows, said)
-
-    @cached_property
-    def _named(self) -> set[Held]:
-        """What of the rule's concept those relations lead to, other than what the rule reads: the
-        question's own word for that, which is kept wherever it reads the same."""
+    def _named(self, ref: Reference, of: Measure | None) -> bool:
+        """Whether the question names another relation than the rule's for what a reference to the
+        rule's concept says of `of`: by the rule's own column, whatever else of it goes that way
+        (the copy's store named for the store, and the copy's own store_id). What it names for
+        another thing there is no word for this one: the city of the copy's store does not say
+        whose store a rental's is. But where the rule's own column names none of several that are
+        read as one, it goes by the one named for anything there (named_relations.py)."""
         rule, joins = self.rule, self.asked.joins
-        keys = {(t, c) for concept, t, c in _keys(self.asked.snapshot) if concept == rule.concept}
-        return {
-            held_at(joins, table, column, way)
-            for table, column in {*keys, (rule.table, rule.column)}
-            for way in self._beside.get(table, ())
-        } - {self.own}
-
-    def _as_named(self, ref: Reference) -> bool:
-        """Whether a reference to a table several relations lead to goes by one of them that the
-        question names beside it and the rule does not: by its own word, or as it names none."""
-        named = self._beside.get(ref.table, set())
-        groups = relationships(self.asked.snapshot, self.rule.rows, ref.table) if named else []
+        own = (rule.table, rule.column)
+        its_own = (ref.table, ref.column) == own
+        named = self._ways(of, self._left_as_is if its_own else self._apart)
+        if not its_own:
+            concepts = _keys(self.asked.snapshot)
+            keys = {(t, c) for concept, t, c in concepts if concept == rule.concept}
+            held = {held_at(joins, t, c, way) for t, c in {*keys, own} for way in named.get(t, ())}
+            if self._thing(ref) in held:
+                return True
+        by_table = named.get(ref.table, set())
+        groups = relationships(self.asked.snapshot, rule.rows, ref.table) if by_table else []
         ways = {tuple(j.id for j in chain) for group in groups for chain in group}
         if len(ways) < 2:
             return False
-        of_it = named & ({tuple(ref.via)} if ref.via else ways)
-        at = [held_at(self.asked.joins, ref.table, ref.column, way) for way in of_it]
-        return any(held != self.own for held in at)
+        of_it = by_table & ({tuple(ref.via)} if ref.via else ways)
+        return any(held_at(joins, ref.table, ref.column, way) != self.own for way in of_it)
+
+    def _ways(self, of: Measure | None, said: Callable[[Reference], bool]) -> dict[str, set[Way]]:
+        """The relations that references which are `said` name from the rule's rows, in what the
+        question says of `of`, by the table each leads to."""
+        spec, snapshot = self.asked.spec, self.asked.snapshot
+        counted = [[m for m in f if m in self.figures] for f in figures_asked(spec, of)]
+        return named_in(snapshot, self.rule.rows, spec, filter(None, counted), said)
+
+    def _apart(self, ref: Reference) -> bool:
+        """Whether a reference reads the rule's own column by another relation than the rule."""
+        own = (self.rule.table, self.rule.column)
+        return (ref.table, ref.column) == own and self._read(ref) not in (None, self.own)
+
+    def _left_as_is(self, ref: Reference) -> bool:
+        """Whether the rules leave a reference as it is: one of no concept of theirs, or of a
+        rule's own column."""
+        at = (ref.table, ref.column)
+        concept = self.asked.concepts.get(at)
+        of_it = [r for r in self.asked.rulings if r.rule.concept == concept]
+        applied = [r.rule for r in of_it if concept == self.rule.concept or r.of_them]
+        return all((r.table, r.column) == at for r in applied)
 
     @cached_property
     def _two(self) -> bool:
@@ -457,12 +482,12 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
     def quoted(of: Iterable[_Ruling]) -> str:
         return ", ".join(f"'{d}'" for d in sorted({r.rule.document for r in of}))
 
-    def read[R: (Condition, Dimension)](ref: R) -> R:
+    def read[R: (Condition, Dimension)](ref: R, of: Measure | None = None) -> R:
         concept = asked.concepts.get((ref.table, ref.column))
         of_it = [r for r in rulings if r.rule.concept == concept]
         applied = [r for r in of_it if r.of_them]
         if not applied:
-            if passed := [r for r in of_it if r.moves(ref)]:
+            if passed := [r for r in of_it if r.moves(ref, of)]:
                 said("document.route_partial", ref, documents=quoted(passed))
             return ref
         # Each way the rules read this concept of the rows counted, once however many
@@ -471,7 +496,7 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
         if len({(r.rule.table, r.rule.column, r.rule.via) for r in bearing}) > 1:
             said("document.route_conflict", ref, documents=quoted(bearing))
             return ref
-        if (by_it := applied[0].by_it(ref)) is None:
+        if (by_it := applied[0].by_it(ref, of)) is None:
             return ref
         # Said of one written as the rule reads it already too: it is the document's rule that
         # it is read so, and the answer's review reads why this relation (2026-12-02: unsaid,
@@ -487,27 +512,35 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
             "filters": [with_leaves(f, read) for f in spec.filters],
             "dimensions": [read(d) for d in spec.dimensions],
             "measures": [
-                m.model_copy(update={"filters": [with_leaves(f, read) for f in m.filters]})
+                m.model_copy(
+                    update={"filters": [with_leaves(f, partial(read, of=m)) for f in m.filters]}
+                )
                 for m in spec.measures
             ],
         }
     )
-    beside = ways_beside(snapshot, changed)
-    onward = {
-        table: (way, documents)
-        for table, (way, documents) in _onward(asked).items()
-        if beside.get(table, way) == way
-    }
+    onward = _onward(asked)
 
-    def on(ref: Reference) -> Reference:
-        if ref.via or ref.table not in onward:
-            return ref
-        way, documents = onward[ref.table]
-        said("document.route", ref, document=documents)
-        return ref.model_copy(update={"via": [*way]})
+    def filled[Q: (QuerySpec, InnerQuery)](question: Q, by: Mapping[str, tuple[Way, str]]) -> Q:
+        def read(of: Measure | None) -> Callable[[Any], Any]:
+            beside = ways_beside(snapshot, question, of)
 
-    changed = read_by(with_references(changed, on), beside)
+            def on(ref: Any) -> Any:
+                if ref.via:
+                    return ref
+                way, told = beside.get(ref.table), by.get(ref.table)
+                if told is not None and way in (None, told[0]):
+                    said("document.route", ref, document=told[1])
+                    way = told[0]
+                return ref if way is None else ref.model_copy(update={"via": list(way)})
+
+            return on
+
+        # One read so names the relation as far as each table on its way, for what is said there.
+        now = with_references(question, read)
+        return now if now == question else filled(now, by)
+
+    changed = filled(changed, onward)
     if changed.over is not None:
-        inner = read_by(changed.over, ways_beside(snapshot, changed.over))
-        changed = changed.model_copy(update={"over": inner})
+        changed = changed.model_copy(update={"over": filled(changed.over, {})})
     return (changed, notes) if notes or changed != spec else (spec, [])

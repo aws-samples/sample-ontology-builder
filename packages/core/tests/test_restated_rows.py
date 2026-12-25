@@ -702,6 +702,27 @@ def test_nor_is_one_of_the_whole_question_where_both_are_named(mine):
         assert told(apart, said, "일라인비중은?", SAME_MACHINE) == "path.ambiguous"
 
 
+@pytest.mark.parametrize("beside", [None, "none", "old"])
+@pytest.mark.parametrize("mine", ["now", "old"])
+def test_a_number_a_document_defines_is_one_figure_with_all_it_is_computed_of(mine, beside):
+    """ "Of the repairs at site A, the share of L1": the definition's L1 is of the machine then,
+    and so is the site, which names neither. What the share is over names none, and is a part of
+    it: no figure asked for beside it. One that is, and names none or the other, leaves the site
+    to be read as where the question names neither."""
+    share = definition("16", "일라인비중", count("l1", of_l1(mine)), count("n"))
+    more = {"none": [count("수리")], "old": [count("전에 일라인", of_l1("old"))]}.get(beside, [])
+    asked = spec(ref(share), *more, filters=[on_machine("site", "=", "A")])
+    found, _ = answered(of_ways_read_as_one(share), "?", asked, data=MOVED_ROWS)
+    lines = {m[0]: m[1] for m in ROWS["plant.machines"]}
+    sites = {m[0]: m[2] for m in ROWS["plant.machines"]}
+    machine = {"now": lambda r: r[1], "old": lambda r: r[-1]}
+    # The one the plan follows where the question names none is the machine now.
+    of = machine[mine if beside in (None, mine) else "now"]
+    kept = [r for r in MOVED_ROWS["plant.repairs"] if sites[of(r)] == "A"]
+    share_of = sum(lines[machine[mine](r)] == "L1" for r in kept) / len(kept)
+    assert float(found.rows[0][0]) == pytest.approx(share_of, abs=5e-4)
+
+
 @pytest.mark.parametrize(
     ("said", "kept", "found"),
     [

@@ -914,21 +914,29 @@ def test_a_store_of_no_relation_named_and_the_copys_are_one_where_each_reaches_o
         assert answered(known, tables, spec) == ([(1, 60)], {"document.route"})
 
 
-def test_the_condition_beside_a_relation_a_person_picks_is_the_rules_by_then():
-    """No analysis read the two as one: which the store is by is asked, and the staff's is
-    picked. The spec kept to be answered by it has the rule's condition."""
+def picked(spec, field):
+    """What a question answers where no analysis read the relations as one: which the store of
+    `field` is by is asked, and the staff's is picked for the spec kept to be answered."""
     _, parted, tables = rented()
     known = ruled(parted, BY_THE_STAFF["the store's"])
-    asked = by_store(dimensions=[by_the_store()], filters=[of(OF_COPY, 1)])
-    kept, _ = routed(known, asked)
+    kept, _ = routed(known, spec)
     with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
         compile_plan(known, kept)
-    picked = JoinPathChoice(
-        field="dimensions.0", start="dw.rental", table="dw.store", via=TO_STORE,
+    choice = JoinPathChoice(
+        field=field, start="dw.rental", table="dw.store", via=TO_STORE,
         signature=signature(known, TO_STORE),
     )  # fmt: skip
-    planned = compile_plan(known, apply(known, kept, picked))
-    assert _ran(tables, planned.sql) == [(1, 60)]
+    return _ran(tables, compile_plan(known, apply(known, kept, choice)).sql)
+
+
+def test_the_condition_beside_a_relation_a_person_picks_is_the_rules_by_then():
+    asked = by_store(dimensions=[by_the_store()], filters=[of(OF_COPY, 1)])
+    assert picked(asked, "dimensions.0") == [(1, 60)]
+
+
+def test_a_store_no_row_can_be_of_beside_the_one_asked_about_is_kept_as_written():
+    """Store 1's rentals of the copies of store 2: of two things, whichever the first is by."""
+    assert picked(by_store(filters=[STORE_1, of(OF_COPY, 2)]), "filters.0") == [(50,)]
 
 
 def test_what_other_rows_are_required_by_is_no_second_thing_of_these():
@@ -1468,15 +1476,18 @@ def test_a_rule_passed_over_is_said_where_a_question_tells_two_things_apart_too(
         assert answered(known, tables, spec) == (expected, set() if own else PASSED)
 
 
-def test_a_relation_the_question_names_is_not_said_to_have_passed_a_rule_over():
-    """By the staff's store and by the copy's, and by the city, said to be that of the copy's."""
+def test_a_rule_passed_over_is_said_of_a_store_beside_the_city_of_the_copys():
+    """By the staff's store and by the copy's, and by the city, said to be that of the copy's. The
+    city was heard as the question's word for the store too, and the rule passed over was not said
+    of it: since 2026-12-26 a city names no store (test_named_relations.py). What names the store
+    itself still is, in the test above."""
     _, parted, _ = rented()
     city = CITY.model_copy(update={"via": BY_COPY})
-    for part in ({"unmapped": ["2024년 3월 시행"]}, {"conditions": [ONLINE]}, {}):
-        known = ruled(parted, STAFFS, **part)
-        spec = by_store(filters=[], dimensions=[BY_STAFF, BY_THE_COPY, city])
-        read, notes = routed(known, spec)
-        assert read == spec and {n.code for n in notes} <= {"document.route"}
+    spec = by_store(filters=[], dimensions=[BY_STAFF, BY_THE_COPY, city])
+    for part in ({"unmapped": ["2024년 3월 시행"]}, {"conditions": [ONLINE]}):
+        read, notes = routed(ruled(parted, STAFFS, **part), spec)
+        assert read == spec and {n.code for n in notes} == PASSED
+    assert routed(ruled(parted, STAFFS), spec)[0] == spec
 
 
 def followed(known, start, goal):
