@@ -964,7 +964,15 @@ def held_to_words(
         *_uncounted(
             view, "`definition`", [own_words(p) for p in told], answered, (d, *named), reading
         ),
-        *_uncounted(view, "`rules`", [r.words() for r in rules], use, (d, *named), reading),
+        *_uncounted(
+            view,
+            "`rules`",
+            [r.words() for r in rules],
+            use,
+            (d, *named),
+            reading,
+            own=[r.quote for r in rules],
+        ),
         *([] if same is not False else [_FORMULA_APART]),
         *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
         *_numbers(d, named, reading, same is True, rules, done, named_codes, meant),
@@ -1233,11 +1241,14 @@ def _uncounted(
     use: dict[int, str],
     defined: Sequence[DocumentDefinition],
     reading: Reading,
+    own: Sequence[str] = (),
 ) -> list[Fault]:
     """The rules (or statements) said to be carried out that name a code as the documents
     call it, where the calculation reads no column holding a code of that name: "those
     called off are left out" is not done by one that never looks whether a stay was. What a
-    word `defined` says is the word ("Repair cost" names no code called repair)."""
+    word `defined` says is the word ("Repair cost" names no code called repair). `own`: the
+    document's own words of each, where `given` holds the analysis's beside them: a name
+    those do not say is in the clause left out that says it, however the analysis words it."""
     from core.query.definition_choice import definitions_said
 
     read_ = {column for p in reading.parts() for column in _read_columns(p)}
@@ -1251,12 +1262,21 @@ def _uncounted(
     said = definitions_said(view, unread, as_written=True)
     aside = [*(o.word for o in defined), *(x.quote for x in reading.record.left_out)]
 
-    def named(words: str) -> list[str]:
+    def left(words: str) -> str:
         for of in sorted(aside, key=len, reverse=True):
             words = words.replace(of, " ")
-        return said(words)
+        return words
 
-    found = {n: named(words) for n, words in enumerate(given, 1) if use[n] == "computed"}
+    in_passing = {*said("\n".join(x.quote for x in reading.record.left_out))}
+
+    def named(words: str, theirs: str) -> list[str]:
+        found, rest = said(left(words)), left(theirs)
+        if not in_passing or not re.search(r"\w", rest):
+            return found  # the whole rule left out is not carried out
+        return [n for n in found if n not in in_passing or n in said(rest)]
+
+    each = zip(given, own or given, strict=True)
+    found = {n: named(*words) for n, words in enumerate(each, 1) if use[n] == "computed"}
     told = "; ".join(f"{n} of {where}: {', '.join(names)}" for n, names in found.items() if names)
     if not told:
         return []

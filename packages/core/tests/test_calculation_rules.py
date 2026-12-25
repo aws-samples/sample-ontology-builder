@@ -304,6 +304,46 @@ def test_a_rule_said_to_be_carried_out_is_where_the_codes_it_names_are_looked_at
     assert isinstance(found, ReadCalculation) and found.held, found
 
 
+@pytest.mark.parametrize(
+    ("words", "says", "quote", "clause"),
+    [
+        (
+            "Takings are what the stays paid: up to 90 is a small one (called off or not).",
+            "Takings up to 90 are small (called off or not).",
+            "Takings are what the stays paid: up to 90 is a small one",
+            "up to 90 is a small one (called off or not)",
+        ),
+        (
+            "Takings는 숙박이 낸 돈이다. 90까지는 소액이다(called off 포함).",
+            "Takings가 90까지면 소액(called off 포함).",
+            "90까지는 소액이다",
+            "90까지는 소액이다(called off 포함)",
+        ),
+        (
+            "Takingsは宿泊の支払額である。90までは少額とする(called offを含む)。",
+            "Takingsが90までなら少額(called offを含む)。",
+            "90までは少額とする",
+            "90までは少額とする(called offを含む)",
+        ),
+    ],
+)
+def test_a_code_named_in_a_clause_left_out_is_named_in_passing_however_the_analysis_words_it(
+    words: str, says: str, quote: str, clause: str
+):
+    """2026-12-25: "0.2 to 0.5 is moderate (occasional comments)" was refused for a code called
+    Occasional of another column, and again with that clause left out as it was told to."""
+    takings = definition("Takings", words)
+    total = over("sum", "takings", column="price")
+    small = measures(total, rules=uses("computed"))
+    assert "rule_uncounted" in faults(takings, small, Rule(says, quote))
+    aside = small | {"left_out": [{"quote": clause, "why": "note"}]}
+    assert "rule_uncounted" not in faults(takings, aside, Rule(says, quote))
+    # Where the document's own words of the rule still say it, or the rule is left out whole.
+    still = Rule(says, f"{quote}. A stay called off pays nothing.")
+    assert "rule_uncounted" in faults(takings, aside, still)
+    assert "rule_uncounted" in faults(takings, aside, Rule("One called off is out.", clause))
+
+
 def test_a_rule_that_changes_the_number_and_is_not_written_leaves_it_its_words():
     dropped = measures(over("sum", "Takings", column="price"), rules=uses("unwritten"))
     found = read_as(TAKINGS, dropped, OFF)
