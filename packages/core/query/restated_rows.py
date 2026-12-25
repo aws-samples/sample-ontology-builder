@@ -1179,6 +1179,16 @@ def kept_among(
     return None
 
 
+def none_left(
+    snapshot: KnowledgeSnapshot, start: str, said: Iterable[Condition | ConditionTree]
+) -> bool:
+    """Whether no row of `start` is one all of `said` keep, whatever rows there may be."""
+    said = [*said]
+    reader = _Reader(snapshot, {}, said)
+    rows = [reader._condition(c, start) for c in said]
+    return reader.always(lambda kind: not _keep_all(rows, kind), (), rows) is True
+
+
 def _so_long(value: float, unit: str) -> str:
     """A length of time in the longest unit it is whole in (86,400 s are 24 h); days are of two
     dates, and no hours."""

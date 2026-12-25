@@ -4,6 +4,7 @@ attribute's concept (the rented copy's store) through the rule's relation."""
 
 import sys
 from functools import cache
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -653,6 +654,7 @@ OF_STORE_1 = [of(OF_STAFF, 1)]
 OF_THE_COPYS_1 = COUNT.model_copy(update={"filters": [of(OF_COPY, 1)]})
 OF_THE_STAFFS_1 = COUNT.model_copy(update={"filters": OF_STORE_1, "label": "직원 매장의 대여"})
 APART = ColumnsCompared(column=ColumnRef(**OF_COPY), op="!=", other=ColumnRef(**OF_STAFF))
+BY_APP = Condition(table="dw.rental", column="channel", op="=", value="app")  # none is
 STAFF_1_COPIES = [(1, 1, 10), (1, 2, 50)]
 # What each asks by the staff's store and by the copy's, and its answer after the rows part.
 TWO_THINGS = {
@@ -666,22 +668,17 @@ TWO_THINGS = {
         STAFF_1_COPIES,
     ),
     "one within the other": (by_store(filters=[*OF_STORE_1, of(OF_COPY, 2)]), [(50,)]),
-    "one within the other, of the same": (by_store(filters=[*OF_STORE_1, of(OF_COPY, 1)]), [(10,)]),
-    "one within the other, of some of the same": (
-        by_store(filters=[of(OF_STAFF, 1, 2), of(OF_COPY, 2, 3)]),
-        [(60,)],
+    "one within the other, written as one condition": (
+        by_store(filters=[ConditionTree(all_of=[*OF_STORE_1, of(OF_COPY, 2)])]),
+        [(50,)],
     ),
-    "one within the other, a figure of each": (
-        by_store(filters=OF_STORE_1, measures=[COUNT, OF_THE_COPYS_1]),
-        [(60, 10)],
+    "one within the other, of three": (
+        by_store(filters=[of(OF_STAFF, 1, 2), of(OF_COPY, 2, 3), of(OF_STAFF, 1, 3)]),
+        [(50,)],
     ),
-    "either within one": (
-        by_store(filters=[of(OF_STAFF, 1, 2), ConditionTree(any_of=[of(OF_COPY, 1)])]),
-        [(10,)],
-    ),
-    "either": (
-        by_store(filters=[ConditionTree(any_of=[of(OF_STAFF, 2), of(OF_COPY, 2)])]),
-        [(60,)],
+    "one but the other": (
+        by_store(filters=[*OF_STORE_1, Condition(**OF_COPY, op="!=", value="1")]),
+        [(50,)],
     ),
     "a figure of each": (
         by_store(filters=[], measures=[OF_THE_STAFFS_1, OF_THE_COPYS_1]),
@@ -689,6 +686,13 @@ TWO_THINGS = {
     ),
     "where they differ": (
         by_store(filters=[ConditionTree(columns=APART)], dimensions=[BY_THE_COPY]),
+        [(2, 50)],
+    ),
+    "where they differ, or of a channel": (
+        by_store(
+            filters=[ConditionTree(any_of=[ConditionTree(columns=APART), BY_APP])],
+            dimensions=[BY_THE_COPY],
+        ),
         [(2, 50)],
     ),
 }
@@ -706,10 +710,106 @@ def test_two_things_a_question_tells_apart_are_never_made_one_by_the_rule(asked,
         assert rows == expected and said <= {"document.route"}
 
 
+BY_NET = Condition(table="dw.rental", column="channel", op="=", value="online")
+ONE_STORE = {
+    # Added to what the rule had read of the question before: "and store 1 too".
+    "store 2 or online, or store 1": (
+        by_store(filters=[ConditionTree(any_of=[of(OF_STAFF, 2), BY_NET, of(OF_COPY, 1)])]),
+        [(260,)],
+    ),
+    "store 2 or store 3, or store 1": (
+        by_store(
+            filters=[ConditionTree(any_of=[of(OF_STAFF, 2), of(OF_STAFF, 3), of(OF_COPY, 1)])]
+        ),
+        [(80,)],
+    ),
+    "store 2 or store 1, by store": (
+        by_store(
+            filters=[ConditionTree(any_of=[of(OF_STAFF, 2), of(OF_COPY, 1)])],
+            dimensions=[BY_STAFF],
+        ),
+        [(1, 60), (2, 10)],
+    ),
+    # Said by both on purpose, or once by each: a spec does not say which.
+    "of the same": (by_store(filters=[*OF_STORE_1, of(OF_COPY, 1)]), [(60,)]),
+    "of some of the same": (
+        by_store(filters=[of(OF_STAFF, 1, 2), of(OF_COPY, 2, 3)]),
+        [(10,)],
+    ),
+    "a figure of each": (
+        by_store(filters=OF_STORE_1, measures=[COUNT, OF_THE_COPYS_1]),
+        [(60, 60)],
+    ),
+    "either within one": (
+        by_store(filters=[of(OF_STAFF, 1, 2), ConditionTree(any_of=[of(OF_COPY, 1)])]),
+        [(60,)],
+    ),
+    "either": (
+        by_store(filters=[ConditionTree(any_of=[of(OF_STAFF, 2), of(OF_COPY, 2)])]),
+        [(10,)],
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+@pytest.mark.parametrize("asked", ONE_STORE)
+def test_two_conditions_one_store_can_meet_are_of_one_and_read_by_the_rule(asked, rule):
+    """The last five were held to be two stores, each read as written (10, 60, (60, 10), 10 and
+    60), and so was the one store of a question and of the next: "of stores 1 and 2", then "not
+    of 2", counted 10 of store 1's 60 (2026-12-25, THEN below). A spec says no more of the one
+    than of the other. Read as one, a question that did mean both says one store twice, and is
+    answered as before relations were read as one; it is read as two where no store could be
+    both."""
+    told, parted, tables = rented()
+    spec, expected = ONE_STORE[asked]
+    for known in (told, parted):
+        answer = answered(ruled(known, BY_THE_STAFF[rule]), tables, spec)
+        assert answer == (expected, {"document.route"})
+
+
+# A condition on a store, and the stores it keeps: none is a store's with no number, which what
+# says it is not one keeps.
+HOLDS = [
+    ({"op": "=", "value": "1"}, lambda s: s == 1),
+    ({"op": "=", "value": "2"}, lambda s: s == 2),
+    ({"op": "in", "value": ["1", "2"]}, lambda s: s in (1, 2)),
+    ({"op": "in", "value": ["1", "3"]}, lambda s: s in (1, 3)),
+    ({"op": "!=", "value": "1"}, lambda s: s != 1),
+    ({"op": "!=", "value": "2"}, lambda s: s != 2),
+    ({"op": "not in", "value": ["3", "4"]}, lambda s: s not in (3, 4)),
+    ({"op": ">=", "value": "2"}, lambda s: s is not None and s >= 2),
+    ({"op": "<", "value": "2"}, lambda s: s is not None and s < 2),
+    ({"op": "between", "value": ["1", "9"]}, lambda s: s is not None and 1 <= s <= 9),
+    ({"op": "is not null"}, lambda s: s is not None),
+    ({"op": "is null"}, lambda s: s is None),
+]
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+def test_conditions_on_one_row_are_of_two_stores_only_where_no_store_meets_both(rule):
+    """Each condition beside each other, one written on the staff's store and one on the copy's.
+    2026-12-25: they were of one only where one kept all the other did, and of the questions
+    answered by the rule before 85 of 653 were not."""
+    known = ruled(knowledge(rule=False), BY_THE_STAFF[rule])
+    for (one, keeps), (other, keeps_too) in product(HOLDS, repeat=2):
+        met = any(keeps(s) and keeps_too(s) for s in (None, *range(-1, 12)))
+        conditions = [Condition(**OF_STAFF, **one), Condition(**OF_COPY, **other)]
+        for filters in (conditions, conditions[::-1]):
+            spec, _ = routed(known, by_store(filters=filters))
+            read = {(c.table, *c.via) for c in spec.filters}
+            assert (("dw.inventory",) not in read) is met, (one, other)
+
+
 # ---- one thing a question says by two columns that hold it ---------------------------------
 
 OF_THE_COPYS_2 = COUNT.model_copy(update={"filters": [of(OF_COPY, 2)]})
 OF_STORES_1_AND_2 = by_store(filters=[of(OF_COPY, 1, 2)])
+
+
+def but(*stores):
+    return of(OF_COPY, *stores).model_copy(update={"op": "not in"})
+
+
 # A question, what the next one adds to it, and what that counts by the staff's store. The writer
 # writes the copy's own store each time; the rule has read the first by then.
 THEN = {
@@ -733,6 +833,34 @@ THEN = {
         OF_STORES_1_AND_2,
         {"measures": [OF_THE_COPYS_2]},
         [(70, 10)],
+    ),
+    # Conditions that only overlap: some stores of the one, and some of the other alone.
+    "stores 1 and 2, then not 2": (OF_STORES_1_AND_2, {"filters": [but(2)]}, [(60,)]),
+    "stores 1 and 2 by store, then not 2": (
+        by_store(filters=[of(OF_COPY, 1, 2)], dimensions=[BY_THE_COPY]),
+        {"filters": [but(2)]},
+        [(1, 60)],
+    ),
+    "all but store 2, then not 1": (by_store(filters=[but(2)]), {"filters": [but(1)]}, [(380,)]),
+    "stores 1, 2 and 3, then neither 2 nor 3": (
+        by_store(filters=[of(OF_COPY, 1, 2, 3)]),
+        {"filters": [but(2, 3)]},
+        [(60,)],
+    ),
+    "stores 1 and 2, then what is of 2 and 3": (
+        OF_STORES_1_AND_2,
+        {"filters": [of(OF_COPY, 2, 3)]},
+        [(10,)],
+    ),
+    "store 1 or online, then not 2": (
+        by_store(filters=[ConditionTree(any_of=[of(OF_COPY, 1), BY_NET])]),
+        {"filters": [but(2)]},
+        [(250,)],
+    ),
+    "store 1's, then store 1's online": (
+        by_store(filters=[of(OF_COPY, 1)]),
+        {"filters": [of(OF_COPY, 1), BY_NET]},
+        [(20,)],
     ),
 }
 

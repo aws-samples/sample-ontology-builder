@@ -21,12 +21,15 @@ One that names another relation is left as it names it.
 A question may say the store of those rows more than once, one by the rule's column and one by
 the copy's: it is one store still, each read as the rule says ("the rentals by store", then "and
 of store 1 alone", its condition written on the copy's again; 2026-12-25: read half by the rule,
-it was 10 rentals of 60). It is two things only where, read as one, the question would say one
-thing twice: broken down by both, one row held to both (unless one only narrows the other: of
-stores 1 and 2, those of 2), or two figures alike but for it. Those are each read as written.
-What other rows are required by is none of theirs ("paid at store 2": the payment's own store,
-rows_in). One that reads it by one other thing alone is read as the rule says, whatever its words
-mean by it ("the rentals of the customers who belong to store 1"): they are not read here.
+it was 10 rentals of 60). However its conditions lie to each other: "of stores 1 and 2", then "not
+of 2", or "of store 2 or online", then "or of store 1". It is two things only where it cannot be
+one: broken down by both, two figures alike but for it, the two compared with each other, or one
+row held to what no one store is (the staff's store 1, and the copy's store 2). Those are each
+read as written. One that asks for both of a store each could be ("the staff's store 1, and the
+copy's too") says the same as one store said twice, and is read so. What other rows are required
+by is none of theirs ("paid at store 2": the payment's own store, rows_in). One that reads it by
+one other thing alone is read as the rule says, whatever its words mean by it ("the rentals of
+the customers who belong to store 1"): they are not read here.
 
 A rule the document says of some of its rows ("온라인 대여의 지점은 …") is applied where every
 row the question's figures count is one of them ("the online rentals at store 1"), told by its
@@ -46,7 +49,6 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
-from itertools import combinations
 from typing import Any
 
 from pydantic import BaseModel
@@ -61,7 +63,15 @@ from core.knowledge.model import (
 from core.query.join_choice import Reference, references
 from core.query.notes import Note, note
 from core.query.plan.resolve_tables import relationships
-from core.query.spec import Condition, ConditionTree, Dimension, Measure, QuerySpec, with_leaves
+from core.query.spec import (
+    Condition,
+    ConditionTree,
+    Dimension,
+    Measure,
+    QuerySpec,
+    condition_leaves,
+    with_leaves,
+)
 
 
 @dataclass(frozen=True, eq=False)
@@ -296,8 +306,8 @@ class _Ruling:
 
     @cached_property
     def _two(self) -> bool:
-        """Whether the question means two things by the rule's concept: read as one, it would
-        say one thing twice."""
+        """Whether the question means two things by the rule's concept, for it cannot mean one:
+        it would break down by one twice, count one figure twice, or hold a row to no value."""
         spec = self.asked.spec
         if len(self._things(spec.dimensions)) > 1:
             return True
@@ -311,22 +321,17 @@ class _Ruling:
         return any(len(things) > 1 for things in alike.values())
 
     def _two_of_a_row(self, conditions: Sequence[Condition | ConditionTree]) -> bool:
-        """Whether conditions on one row hold it to two things: one of them to both, or two of
-        them, neither of which, read as one, only narrows the other."""
-        read = [(c, things) for c in conditions if (things := self._things([c]))]
-        return any(len(things) > 1 for _, things in read) or any(
-            one != other and not self._narrows(a, b)
-            for (a, one), (b, other) in combinations(read, 2)
+        """Whether conditions on one row hold it to two things: one compares the two, or no row
+        is left where all of them are of one."""
+        from core.query.restated_rows import none_left  # as of_them does
+
+        of_it = [c for c in conditions if self._things([c])]
+        if any(len(self._things([x])) > 1 for c in of_it for x in condition_leaves(c)):
+            return True
+        as_one = [with_leaves(c, self._ruled) for c in of_it]
+        return len(self._things(of_it)) > 1 and none_left(
+            self.asked.snapshot, self.rule.rows, as_one
         )
-
-    def _narrows(self, a: Condition | ConditionTree, b: Condition | ConditionTree) -> bool:
-        from core.query.restated_rows import kept_among  # as of_them does
-
-        if not (isinstance(a, Condition) and isinstance(b, Condition)):
-            return False
-        pair, rows = (self._ruled(a), self._ruled(b)), self.rule.rows
-        within = (kept_among(self.asked.snapshot, rows, [x], [y]) for x, y in (pair, pair[::-1]))
-        return [w is True for w in within].count(True) == 1
 
     def _ruled[R: (Condition, Dimension)](self, ref: R) -> R:
         if self._thing(ref) is None:
