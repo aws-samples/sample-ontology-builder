@@ -1677,7 +1677,7 @@ def rows_read(
         owners = [i for i, part in parts.items() if part == "some"]
         if not owners:
             for i in asked:
-                if not names.beside(term) or (of_another(i, x, term) and held_to(i, x)):
+                if not names.beside(term) or of_another(i, x, term):
                     as_beside[i].append(x)
             continue  # every figure is held to it, as it is written
         # The other figures: held to it where the label, or a definition's name, says it, or
