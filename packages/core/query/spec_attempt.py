@@ -256,7 +256,8 @@ def read_held(
     """`spec` as the model wrote it, its held definitions placed right after: a reference
     expanded and tagged, a figure or a condition written by hand as a definition is that
     definition, one written otherwise sent back once (`may_send_back`), then applied over
-    when it is one definition in one place, else refused. A replayed spec is not compared
+    when it is one definition in one place, else refused, but for one that may be a part of
+    another number (plan/held.Unequal.more), which is its writer's. A replayed spec is not compared
     by hand (it is no new writing): placed as it was stored. With nothing held and nothing
     referred to, `spec` as it is. What is said of the rows of a document's calculation is read
     before it is placed (query/restated_rows.py): what cannot be is sent back once too, on
@@ -272,14 +273,16 @@ def read_held(
     repairs: list[str] = []
     hand = hand_written(spec, held, question) if not replayed else HandWritten(spec)
     spec = hand.spec
-    if hand.unequal:
+    # Written again where it may be a part of another number, it is that number's.
+    unequal = [u for u in hand.unequal if may_send_back or not u.more]
+    if unequal:
         if may_send_back:
             repairs.append(hand.repair(held))
-        elif one_pairing(hand.unequal):
-            spec = applied_over(spec, hand.unequal)
-            notes.append(note("held.applied_over", term=hand.unequal[0].term))
+        elif one_pairing(unequal):
+            spec = applied_over(spec, unequal)
+            notes.append(note("held.applied_over", term=unequal[0].term))
         else:
-            return HeldReading(spec, refused=("held.unapplied", {"term": hand.unequal[0].term}))
+            return HeldReading(spec, refused=("held.unapplied", {"term": unequal[0].term}))
     try:
         if snapshot._document_definitions:
             from core.query.document_pairs import paired_request

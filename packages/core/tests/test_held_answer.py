@@ -14,6 +14,7 @@ from test_plan_held import (
     SOURCE,
     SWAPPED,
     avg_of,
+    col,
     high,
     score,
 )
@@ -122,6 +123,32 @@ def test_written_otherwise_twice_in_two_places_it_is_refused():
     }
     found = asked(Writes([two]), d)
     assert found.status == "not_answerable" and found.refusal.code == "held.unapplied"
+
+
+def test_a_part_of_a_wider_figure_written_again_is_its_writer_s_own_number():
+    """BIRD-Interact m1 disaster_1: a ratio over the columns a definition reads, and one more,
+    was to be the definition or refused; asked which it is, its writer keeps it."""
+    d = score()
+    part = {"op": "/", "left": col("behaviour"), "right": col("relation")}
+    wider = by_customer({"op": "*", "left": part, "right": col("overdue_ratio")})
+    engine = Writes([wider])
+    found = asked(engine, d)
+    assert found.status == "answered" and len(engine.asked) == 2
+    assert "그대로 두세요" in str(engine.asked[1].failed[1])
+    assert "held.applied_over" not in [n.code for n in found.notes]
+    assert found.spec.measures[0].expression.op == "*"
+    # In two places as well: neither is refused for the other.
+    turned = {"op": "/", "left": col("relation"), "right": col("behaviour")}
+    second = avg_of({"op": "*", "left": turned, "right": col("overdue_ratio")}, "again")
+    two = {**wider, "measures": [*wider["measures"], second]}
+    assert asked(Writes([two]), d).status == "answered"
+    # Beside one that is the definition written otherwise, that one alone is applied over.
+    mixed = {**wider, "measures": [*wider["measures"], avg_of(SWAPPED, "score")]}
+    over = asked(Writes([mixed]), d)
+    assert over.status == "answered"
+    assert [n.params["term"] for n in over.notes if n.code == "held.applied_over"] == [d.term]
+    assert over.spec.measures[0].expression.held is None
+    assert over.spec.measures[1].expression.held == d.tag()
 
 
 def test_written_as_defined_by_hand_it_is_the_definition_unsent():

@@ -846,6 +846,53 @@ def test_a_figure_sharing_no_column_and_number_is_no_attempt():
     assert other.unequal == ()
 
 
+def test_a_figure_reading_a_column_more_than_the_definition_beside_it_is_another_number():
+    """BIRD-Interact m1 disaster_1: a utilization ratio over the storage a definition takes the
+    share of, beside that definition, was sent back as the definition written otherwise."""
+    d = score()
+    held = {d.id: d}
+    wider = times(times(col("overdue_ratio"), col("behaviour")), col("relation"))
+    more = avg_of(wider, "another")
+    beside = hand_written(spec(measures=[avg_of({"definition": d.id}), more]), held, "q")
+    assert beside.unequal == ()
+    assert beside.spec.measures[1].expression == Expression.model_validate(wider)
+    # No reference to the definition, or to another alone: it may be an attempt at this one.
+    other = d.model_copy(update={"id": "d00000009", "term": "another score"})
+    for others in ([], [avg_of({"definition": other.id})]):
+        alone = hand_written(spec(measures=[*others, more]), {**held, other.id: other}, "q")
+        at = f"measures[{len(others)}].expression"
+        assert Unequal(d.id, "risk score", at, more=True) in alone.unequal
+    # Beside a reference, one of the definition's own columns alone is an attempt still.
+    swapped = [avg_of({"definition": d.id}), avg_of(SWAPPED, "again")]
+    [found] = hand_written(spec(measures=swapped), held, "q").unequal
+    assert found == Unequal(d.id, "risk score", "measures[1].expression")
+
+
+def test_a_part_of_a_wider_figure_may_be_another_number_and_its_writer_is_asked_which():
+    d = score()
+    held = {d.id: d}
+    part = {"op": "/", "left": col("behaviour"), "right": col("relation")}
+    wider = times(part, col("overdue_ratio"))
+    for beside in ([], [avg_of({"definition": d.id})]):
+        out = hand_written(spec(measures=[*beside, avg_of(wider, "another")]), held, "q")
+        at = f"measures[{len(beside)}].expression"
+        # Beside the definition, the figure itself is another; its part may be a writing of it.
+        assert out.unequal == (Unequal(d.id, "risk score", f"{at}.left" if beside else at, True),)
+        told = out.repair(held)
+        assert f'그 자리에 {{"definition": "{d.id}"}}를 쓰고, 다른 수치의 식이면 그대로' in told
+    # A column read by a condition of the figure is one it reads too.
+    kept = {"branches": [{"when": SEGMENT_A, "then": SWAPPED}], "otherwise": num(0)}
+    [found] = hand_written(spec(measures=[avg_of({"case": kept})]), held, "q").unequal
+    assert found.more
+    # The next figure is read by its own columns, not by those of the one before it.
+    after = hand_written(spec(measures=[avg_of(wider), avg_of(SWAPPED, "again")]), held, "q")
+    assert [u.more for u in after.unequal] == [True, False]
+    # On the definition's columns alone, wherever it is written: that definition, told so.
+    scaled = hand_written(spec(measures=[avg_of(times(SWAPPED, num(100)))]), held, "q")
+    assert not any(u.more for u in scaled.unequal)
+    assert "그대로 두세요" not in scaled.repair(held)
+
+
 def test_a_threshold_written_by_hand_otherwise_is_an_attempt_unless_the_question_writes_it():
     h = high()
     held = {h.id: h}

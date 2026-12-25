@@ -26,7 +26,10 @@ wrote by hand in their place.
 - `hand_written`: a figure or a condition the model wrote where a definition is held,
   compared by structure (`canonical`): equal, it is that definition (placed, said);
   different, it is sent back once, then applied over when the pairing is one definition
-  and one node, else refused (`held.unapplied`). Never silent.
+  and one node, else refused (`held.unapplied`). Never silent. In a figure that reads a
+  column the definition does not (`Unequal.more`), it may be a part of another number: its
+  writer is asked which, and what it writes again is its own. Where the spec refers to that
+  definition elsewhere, a node that reads the column more is not asked of at all.
 
 `canonical` is structure only: + and * chains flattened and sorted, numbers exact, columns
 as (table, column, via), all_of and any_of as sets (one of a single condition, written once
@@ -1125,11 +1128,14 @@ def parts_of(structure: BaseModel) -> list[HeldPart]:
 
 @dataclass(frozen=True)
 class Unequal:
-    """A node the model wrote where a held definition is, other than it."""
+    """A node the model wrote where a held definition is, other than it. `more`: the figure it
+    is written in, itself or around it, reads a column the definition does not, so it may
+    compute another number of the same columns."""
 
     definition: str
     term: str
     at: str
+    more: bool = False
 
 
 @dataclass(frozen=True)
@@ -1141,10 +1147,16 @@ class HandWritten:
     unequal: tuple[Unequal, ...] = ()
 
     def repair(self, held: Mapping[str, HeldDefinition]) -> str:
-        """What the writer is told: each node, and the definition to refer to instead."""
+        """What the writer is told: each node, and the definition to refer to instead, or to
+        leave as it is where it may be another number (`more`)."""
         said = [
-            f"- {u.at}: '{u.term}'의 정의와 다르게 직접 썼습니다. 그 자리에 "
-            f'{{"definition": "{u.definition}"}}를 쓰세요'
+            f"- {u.at}: '{u.term}'의 정의와 다르게 직접 썼습니다. "
+            + (
+                f"'{u.term}'을(를) 계산한 것이면 그 자리에 "
+                f'{{"definition": "{u.definition}"}}를 쓰고, 다른 수치의 식이면 그대로 두세요'
+                if u.more
+                else f'그 자리에 {{"definition": "{u.definition}"}}를 쓰세요'
+            )
             for u in self.unequal
         ]
         return (
@@ -1228,7 +1240,8 @@ def _held_shapes(held: Mapping[str, HeldDefinition]) -> list[_Held]:
 def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: str) -> HandWritten:
     """`spec`'s hand-written figures and conditions held to the definitions held whole
     (module doc). A figure attempts a definition when it reads every column the definition
-    reads, or shares a column and a number with it; a condition's leaf when it writes a
+    reads, or shares a column and a number with it, but one that reads a column more where
+    the spec refers to the definition itself; a condition's leaf when it writes a
     number of the definition that the question does not itself write, or shares the
     definition's operand and one of its numbers. The code's own nodes (tagged) and the
     references are not read."""
@@ -1238,7 +1251,10 @@ def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: 
     figures = [h for h in shapes if h.d.kind == "figure"]
     conditions = [h for h in shapes if h.d.kind == "condition"]
     asked = written_numbers(question)
+    referred = set(referenced(spec))
     unequal: list[Unequal] = []
+    # The outermost figure being read, by its place, and the columns it reads.
+    figure: tuple[str, set[tuple[str, str, tuple[str, ...]]]] = ("", set())
 
     def holds_equal(x: Any, among: list[_Held]) -> bool:
         for _, m in _walk(x):
@@ -1251,9 +1267,12 @@ def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: 
         return False
 
     def f(at: str, node: Node, tree: bool) -> Node | None:
+        nonlocal figure
         if not isinstance(node, Condition) and (node.held is not None or node.definition):
             return node  # the code's, or a reference: not walked into
         if isinstance(node, Expression):
+            if not at.startswith(f"{figure[0]}."):
+                figure = (at, _columns_in(node))
             shape = canonical(node)
             for h in figures:
                 if shape == h.shape:
@@ -1262,8 +1281,14 @@ def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: 
                 return None
             for h in figures:
                 columns, written = _columns_in(node), _numbers_in(node)
+                if h.d.id in referred and columns - h.columns:
+                    # A ratio of the columns a definition reads and one more, beside that
+                    # definition (BIRD-Interact m1 disaster_1: a utilization ratio over the
+                    # storage whose share is defined): no writing of it.
+                    continue
                 if h.columns <= columns or (columns & h.columns and written & h.numbers):
-                    unequal.append(Unequal(h.d.id, h.d.term, at))
+                    more = bool(figure[1] - h.columns)
+                    unequal.append(Unequal(h.d.id, h.d.term, at, more))
                     return node
             return None
         if not tree:
