@@ -1953,6 +1953,18 @@ def test_rows_first_said_on_a_later_reading_are_told_then_and_once():
         assert float(found.rows[0][0]) == pytest.approx(per_done, abs=1e-3)
 
 
+def test_told_of_its_rows_a_reading_is_still_sent_back_for_a_mistake():
+    """Which of the two is meant is no mistake: the one reading a mistake has is not spent."""
+    view, question = world(PER_DONE), "완료된 수리의 완료 건당 시간은?"
+    asked = spec(ref(PER_DONE, "시간", filters=[DONE]))
+    mistaken = spec(ref(PER_DONE, "시간", filters=[cond("state", "=", "done")]))
+    found, readings = answered(view, question, asked, mistaken, asked)
+    assert (found.status, readings) == ("answered", 3)
+    assert float(found.rows[0][0]) == pytest.approx(17 / 6, abs=1e-3)
+    found, readings = answered(view, question, asked, mistaken)
+    assert (found.status, readings) == ("not_answerable", 3)
+
+
 def test_one_number_for_every_data_is_not_answered():
     asked = spec(ref(RATE, "비율", excluded_terms=["재작업"]))
     found, readings = answered(world(RATE), "재작업을 뺀 재작업률은?", asked)
