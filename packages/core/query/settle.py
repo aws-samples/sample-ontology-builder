@@ -639,7 +639,11 @@ def _over_inner(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     if reading.refused:
         return reading
     asked = spec.model_copy(
-        update={"over": over.model_copy(update={"measures": reading.spec.measures})}
+        update={
+            "over": over.model_copy(update={"measures": reading.spec.measures}),
+            # Settled there (a state of figures of no time: their rows as they are now).
+            "time_sense": reading.spec.time_sense,
+        }
     )
     return SenseReading(asked, reading.notes, read=reading.read)
 

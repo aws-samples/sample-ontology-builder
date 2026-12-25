@@ -21,7 +21,7 @@ from core.knowledge.model import (
 from core.query.answer import answer
 from core.query.path import Path, PathAnswer
 from core.query.service_choice import asked_by_person, service_choice, service_gate
-from core.query.spec import Condition, Dimension, Measure, QuerySpec, StatedScope
+from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec, StatedScope
 from core.query.stated_scopes import reading
 
 sys.path.insert(0, str(FilePath(__file__).parent))
@@ -992,6 +992,28 @@ def test_a_day_s_state_of_a_table_of_no_time_is_its_current_rows():
         today=date(2026, 7, 30),
     )  # fmt: skip
     assert refused.status == "not_answerable" and "기간을 읽을 시간이 없습니다" in refused.message
+
+
+def test_a_day_s_state_of_inner_rows_of_no_time_is_their_current_rows():
+    """The sense settled on the inner figures is the question's: left on the outer one, nothing
+    of the plan read it and the question ended there (bug.unconsumed time_sense)."""
+    counted = counting("bravo")
+    spec = QuerySpec(
+        answerable=True,
+        over=InnerQuery(
+            measures=counted.measures,
+            dimensions=[Dimension(table="dw.bravo_devices", column="id", label="단말")],
+        ),
+        measures=[Measure(table="over", column="m0", aggregation="sum", label="단말 수")],
+        time_sense="day_state",
+    )
+    found = answer(
+        "Bravo 현재 단말 수", knowing(), client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["4"]], 0),
+        today=date(2026, 7, 30),
+    )  # fmt: skip
+    assert (found.status, found.engine, found.rows) == ("answered", "queryspec", [["4"]])
+    assert "sense.current_rows" in {n.code for n in found.notes}
 
 
 def test_a_service_the_id_could_not_be_checked_in_is_said_or_asked():
