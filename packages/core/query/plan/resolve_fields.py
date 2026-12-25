@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from core.knowledge.counted import counts_rows
 from core.knowledge.days import earliest_day, newest_day
 from core.knowledge.forms import unknown_words
+from core.knowledge.labels import labelled
 from core.knowledge.model import (
     JoinKnowledge,
     KnowledgeSnapshot,
@@ -984,7 +985,7 @@ def _named_column(
         raise ResolveError(
             "period.column_elsewhere",
             column=f"{ref.table}.{ref.column}",
-            column_label=f"{ref.table}.{ref.column}",
+            column_label=labelled(snapshot, ref.table, ref.column),
         )
     known = next((c for c in table.columns if c.name == ref.column), None)
     if known is None:

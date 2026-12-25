@@ -21,6 +21,8 @@ from core.query.given_numbers import TOOL, given_in
 from core.query.path import Path
 from core.query.proposals import asked_before, left_unasked, options_of, proposed_before
 from core.query.spec import QuerySpec
+from core.query.told_parts import column_said, spec_unsourced
+from core.query.told_parts import unsourced as told_unsourced
 from core.query.value_mappings import (
     Mapping,
     paired,
@@ -374,6 +376,41 @@ def test_spec_still_inventing_after_it_was_told_is_never_computed():
     assert found.status == "not_answerable"
     assert "grade" in found.message and found.fallthrough
     assert found.fallthrough[0].kind == "told.mapping_unsourced"
+
+
+def _labelled(of, label: str, **changed):
+    """A table whose grade column is labelled `label`."""
+    columns = [
+        c.model_copy(update={"label": label}) if c.name == "grade" else c for c in of.columns
+    ]
+    return of.model_copy(update={"columns": columns, **changed})
+
+
+def test_the_column_no_one_gave_numbers_for_is_named_as_the_catalog_labels_it():
+    """Asked back, or refused, by the name a person knows it by, never by a table's id."""
+    known = snapshot([_labelled(REVIEWS, "Review grade")])
+    asked = _directly(ASKED, _writer(_sql(SCORED)), known=known).clarification
+    assert asked is not None and "'Review grade'" in asked.question
+    found, _ = _by_spec(ASKED, _mapped_spec(GRADED), known=known)
+    assert found.status == "not_answerable" and "'Review grade'" in found.message
+    assert "shop.reviews" not in found.message
+
+
+@pytest.mark.parametrize(
+    ("other", "named"),
+    [
+        ("Review grade", "Review grade"),
+        ("Old grade", "grade"),  # two labels between them: the name they share
+    ],
+)
+def test_a_column_two_tables_have_is_named_by_the_label_they_share(other, named):
+    old = _labelled(REVIEWS, other, id="shop.old", name="old")
+    known = snapshot([_labelled(REVIEWS, "Review grade"), old])
+    [of_a_query] = told_unsourced([], SCORED, known)
+    assert column_said(of_a_query, known) == named
+    # A spec names its table too: that table's label alone.
+    [of_a_spec] = spec_unsourced(known, QuerySpec.model_validate(_mapped_spec(GRADED)))
+    assert column_said(of_a_spec, known) == "Review grade"
 
 
 def test_spec_left_to_knoria_is_no_agreement():

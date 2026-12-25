@@ -1737,7 +1737,8 @@ def _spec_path(
         if not authored.replayed and (still := no_ones(spec)):
             # Read again and still reading values as numbers no one gave: never computed so.
             # A later path, writing its own query, is held to the same (told_parts).
-            said = asked_sentence("mapping_unsaid", options="", word=still[0].term)
+            column = told_parts.column_said(still[0], state.snapshot)
+            said = asked_sentence("mapping_unsaid", options="", word=column)
             refused = result.model_copy(
                 update={"status": "not_answerable", "message": said, "spec": spec}
             )

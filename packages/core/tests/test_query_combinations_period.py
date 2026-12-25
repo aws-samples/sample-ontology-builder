@@ -282,6 +282,23 @@ def test_a_period_named_on_a_parent_s_date_is_refused_for_a_condition_on_it():
         compiled(snap, named)
     assert refused.value.code == "period.column_elsewhere"
     assert refused.value.params["column"] == "dw.users.signup_on"
+    # The person is told it by its label, never by a table's id.
+    assert refused.value.params["column_label"] == "signup_on"
+    labelled = snap.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "columns": [c.model_copy(update={"label": "가입일"}) for c in t.columns]
+                    }
+                )
+                for t in snap.tables
+            ]
+        }
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(labelled, named)
+    assert refused.value.params["column_label"] == "가입일"
     # What it asks, as the condition the refusal names: u1's orders, o1 + o3.
     signed_up = QuerySpec(
         answerable=True,

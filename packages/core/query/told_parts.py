@@ -63,6 +63,7 @@ from sqlglot import exp
 from sqlglot.tokenizer_core import TokenType
 
 from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.labels import labelled
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
 from core.knowledge.written_formula import _TIMES, checked, formula_said, numbers_of
 from core.query import value_mappings
@@ -1290,6 +1291,20 @@ def spec_mapping_repair(missing: Sequence[Unheld]) -> str:
 def mapping_sent(unsourced_: Unheld) -> Note:
     """The answer's note of a mapping no one gave that its first writing was sent back for."""
     return note("sent_back.mapping_unsourced", column=unsourced_.term, mapping=unsourced_.words)
+
+
+def column_said(mapping: Unheld, snapshot: KnowledgeSnapshot) -> str:
+    """The column of a mapping no one gave, as the person asked about it is told it: its label,
+    where the catalog's columns of that name have one between them, never a table's id."""
+    table, _, column = mapping.term.rpartition(".")
+    called = {
+        labelled(snapshot, t.id, c.name)
+        for t in snapshot.tables
+        if table in ("", t.id)
+        for c in t.columns
+        if c.name.casefold() == column.casefold()
+    }
+    return called.pop() if len(called) == 1 else column
 
 
 def _unsourced_held(found: Sequence[value_mappings.Unsourced]) -> list[Unheld]:

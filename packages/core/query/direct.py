@@ -172,6 +172,7 @@ from core.query.told_parts import (
     TOLD_UNHELD,
     Told,
     ToldPart,
+    column_said,
     formulas_asked,
     in_hand,
     mapping_sent,
@@ -1317,7 +1318,7 @@ def _answer_once(
         ):
             # Told already, and still reading a column's values as numbers no one gave:
             # never run so. Asked back, openly, when no path answers (answer._asked_undefined).
-            column = still[0].term
+            column = column_said(still[0], snapshot)
             return PathAnswer(
                 status="not_answerable",
                 message=asked_sentence("mapping_unsaid", options="", word=column),
