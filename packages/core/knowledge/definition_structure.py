@@ -680,6 +680,8 @@ def settled(
     apart = [p.words for p in read.left_out if _tells_apart(snapshot, word, read, p)]
     if one_is_enough(read):
         apart.append("하나만 맞아도 되는 조건들")
+    if names_a_size(read):
+        apart.append("컬럼 값의 크기에 붙인 이름")
     says = read.table is not None or bool(read.code_labels) or bool(read.reads)
     return StructuredDefinition.model_validate(
         read.model_dump() | {"mapped": says and not apart, "unmapped": apart}
@@ -691,6 +693,21 @@ def one_is_enough(read: StructuredDefinition) -> bool:
     so none is the whole of it."""
     several = len(read.conditions) + len(read.comparisons) + len(read.related_rows) > 1
     return read.joined == "any" and several
+
+
+# How a condition limits the size of a number.
+_LIMITS = frozenset({"<", "<=", ">", ">=", "between"})
+
+
+def names_a_size(read: StructuredDefinition) -> bool:
+    """Whether the word was read as a column, and its conditions as limits of that very column:
+    they say what its sizes are called ("2 to 8 is safe"), never which rows the word means."""
+    beside = read.aggregation or read.comparisons or read.related_rows or read.code_labels
+    own = [
+        (c.table, c.column) == (read.table, read.column) and c.op in _LIMITS
+        for c in read.conditions
+    ]
+    return read.column is not None and not beside and bool(own) and all(own)
 
 
 def _amounts_unnamed(snapshot: KnowledgeSnapshot, read: RecordedDefinition) -> RecordedDefinition:

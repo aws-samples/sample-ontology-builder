@@ -114,11 +114,15 @@ class CalculationReader:
     ) -> list[DocumentDefinition]:
         """Keep original order and candidate identity. No question-time model calls."""
         self.left = 0
-        targets = [d for d in definitions if computed(d)]
-        if not targets or not snapshot.tables:
+        if not definitions or not snapshot.tables:
             return definitions
         project = snapshot.project_id
-        document = targets[0].document_id
+        # What a definition says is computed may be told in its passage alone.
+        passages = Passages(self.files, self.documents, project)
+        passages.place(definitions)
+        if not any(computed(d) for d in definitions):
+            return definitions
+        document = definitions[0].document_id
         blocked = Blocked(blocked_keys(records, project))
         own = f"document:{document}"
 
@@ -174,9 +178,7 @@ class CalculationReader:
         labelled._document_definitions = others
         known = with_document_labels(labelled)
 
-        passages = Passages(self.files, self.documents, project)
         analysed = passages.analysis
-        passages.place(stands)
 
         def named_by(
             d: DocumentDefinition, related: list[DocumentDefinition]

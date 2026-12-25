@@ -55,6 +55,7 @@ from core.knowledge.definition_structure import (
     measurable,
     measured,
     measurement,
+    names_a_size,
     one_is_enough,
     rivals,
     said_among,
@@ -2068,7 +2069,7 @@ def counted_with(
 
     every = [d for _, found in _rows(records, document.project_id, PENDING) for d in found]
     ours = [f"{d.word}\n{own_words(d)}" for d in every if d.document_id == document.id]
-    figures = [d for d in every if d.document_id != document.id and computed(d)]
+    figures = [d for d in every if d.document_id != document.id and (computed(d) or d.calculation)]
     if not ours or not figures:
         return []
     said = definitions_said(current, [d.word for d in every])
@@ -2089,7 +2090,8 @@ def computed(d: DocumentDefinition) -> bool:
     rows its structure does not hold whole (partial, or held against a metric so), by another
     definition's figure, by one of several conditions that is enough, or as one of several
     classes. Said of a column alone, what it says of the column's numbers ("below 3 is poor")
-    is classes too. Not where all a reading left out is a remark: it computes nothing."""
+    is classes too, and so are the numbers of its passage that nothing read of it says. Not
+    where all a reading left out is a remark: it computes nothing."""
     if figured(d):
         return True
     if not d.word or d.members:
@@ -2097,11 +2099,18 @@ def computed(d: DocumentDefinition) -> bool:
     read = d.structure or {}
     if part := d.partial or (read if read.get("mapped") is False else None):
         told = StructuredDefinition.model_validate({"mapped": False, **part})
-        return one_is_enough(told) or any(p.what != "remark" for p in told.left_out)
+        if one_is_enough(told) or names_a_size(told):
+            return True
+        if any(p.what != "remark" for p in told.left_out):
+            return True
+        read = part
     counts = ("aggregation", "conditions", "comparisons", "related_rows", "code_labels")
-    if not read.get("column") or any(read.get(key) for key in counts):
+    if any(read.get(key) for key in counts):
         return False
-    return bool(written_numbers("\n".join([*d.quotes, d.meaning])))
+    said = written_numbers("\n".join([*d.quotes, d.meaning]))
+    if written_numbers(d._passage or "") - said:
+        return True
+    return bool(said and (d.structure or {}).get("column"))
 
 
 def _rows(

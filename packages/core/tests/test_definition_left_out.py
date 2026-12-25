@@ -263,6 +263,30 @@ def test_conditions_one_of_which_is_enough_are_not_read_as_every_one_of_them():
     assert whole("Sea view room", SEA | {"joined": "any"}).mapped
 
 
+def test_what_the_sizes_of_a_column_are_called_is_no_condition_on_its_rows():
+    """2026-12-25: "the guests' score; 8 to 10 is a fine room" was held as the column of the rooms
+    of 8 to 10 alone, and an average of the score left the others out."""
+    score = {"table": ROOMS, "column": "score"}
+    fine = [of("score", ["8", "10"], "between")]
+    for limits in (fine, [of("score", "8", ">="), of("score", "10", "<=")]):
+        read = whole("Guest score", {**score, "conditions": limits})
+        assert not read.mapped and read.unmapped
+        assert definition_structure.names_a_size(read)
+    # The rows a word means, a figure of them, another column's limit, and a value it is.
+    for wrote in (
+        {**COUNTED, "conditions": fine},
+        {**score, "aggregation": "avg", "conditions": fine},
+        {"table": ROOMS, "conditions": fine},
+        {**score, "conditions": [*fine, of("view", "Sea")]},
+        {**score, "conditions": [of("stays_a_year", "5", ">=")]},
+        {**score, "conditions": [of("score", "8")]},
+        score,
+    ):
+        read = whole("Fine room", wrote)
+        assert read.mapped, wrote
+        assert not definition_structure.names_a_size(read)
+
+
 def test_a_reading_that_says_nothing_is_not_whole():
     assert not whole("Room", {}).mapped
 

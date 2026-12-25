@@ -183,6 +183,9 @@ def one_of(*limits: int, **read: Any) -> dict[str, Any]:
     return {"mapped": False, "table": "dw.moves", "joined": "any", "conditions": each, **read}
 
 
+OVER_3 = {k: v for k, v in one_of(3).items() if k in ("table", "conditions")}
+
+
 @pytest.mark.parametrize(
     ("d", "is_read"),
     [
@@ -208,12 +211,42 @@ def one_of(*limits: int, **read: Any) -> dict[str, Any]:
             said("Far", "Far is above 3.", structure={"column": "distance", "conditions": ["-"]}),
             False,
         ),
+        # Read as the column, and its limits as conditions of it: what a size of it is called.
+        (said("Far", partial={"mapped": False, "column": "distance", **OVER_3}), True),
+        (said("Far", partial={"mapped": False, "column": "load", **OVER_3}), False),
+        (said("Far", partial={"mapped": False, **OVER_3}), False),
         (said("Far", "Far is above 3."), False),
         (said("", partial=left("condition")), False),
         (said("Key figures", partial=left("condition"), members=[{"word": "Reach"}]), False),
     ],
 )
 def test_a_calculation_is_read_of_a_number_and_of_rows_no_structure_holds_whole(d, is_read):
+    assert computed(d) is is_read
+
+
+BANDS = "Reach\nHow far it went, in miles.\nBelow 3 is near, 3 to 6 is far."
+
+
+@pytest.mark.parametrize(
+    ("passage", "more", "is_read"),
+    [
+        (BANDS, {"structure": {"column": "distance"}}, True),
+        # Read to nothing but a remark, and to nothing at all.
+        (BANDS, {"partial": left("remark")}, True),
+        (BANDS, {}, True),
+        ("Reach\nHow far it went, in miles.", {"structure": {"column": "distance"}}, False),
+        ("", {"structure": {"column": "distance"}}, False),
+        # What was read of it says the rows it means, or what its codes are.
+        (BANDS, {"structure": {"table": "dw.moves", "aggregation": "count"}}, False),
+        (BANDS, {"structure": {"column": "distance", "code_labels": ["-"]}}, False),
+    ],
+)
+def test_the_numbers_of_its_passage_that_nothing_read_of_it_says_are_read(passage, more, is_read):
+    """2026-12-25: a dictionary's first sentence was quoted ("how far it went"), and the bands
+    after it, of its paragraph alone, were never given to a reading."""
+    d = said("Reach", "How far it went, in miles.", **more)
+    assert not computed(d)
+    d._passage = passage
     assert computed(d) is is_read
 
 
