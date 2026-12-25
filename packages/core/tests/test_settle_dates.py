@@ -17,7 +17,7 @@ from core.analysis.athena import QueryResult
 from core.knowledge.model import MetricKnowledge
 from core.query.answer import answer
 from core.query.settle import settle
-from core.query.spec import ColumnRef, Dimension, Measure, Period, QuerySpec
+from core.query.spec import ColumnRef, Dimension, Measure, Period, QuerySpec, RelativePeriod
 
 PARCELS = table(
     "p.parcels",
@@ -101,6 +101,60 @@ def test_a_metric_of_no_date_is_the_figure_whatever_date_is_named():
 def test_a_figure_with_no_period_broken_down_by_another_date_is_not_the_metric():
     assert read_as(known("got_on"), spec(by="out_on", period=None)) is None
     assert read_as(known("got_on"), spec(by="got_on", period=None)) == "p.parcels.by_got_on"
+
+
+VAN = {"table": "p.vans", "column": "out_on"}
+OF_THE_FIRST = {"table": "p.parcels", "column": "out_on", "via": ["p.parcels.first_id"]}
+
+
+@pytest.mark.parametrize("named", [VAN, OF_THE_FIRST])
+def test_a_date_of_other_rows_is_none_the_figure_is_counted_by(named):
+    """The van that took it, the first parcel of its order: the parcels are the metric's still,
+    kept or broken down by such a date."""
+    metric = "p.parcels.by_got_on"
+    kept = MARCH.model_copy(update={"column": ColumnRef(**named)})
+    assert read_as(known("got_on"), spec().model_copy(update={"period": kept})) == metric
+    by = Dimension(**named, time_grain="month", label="Month")
+    assert read_as(known("got_on"), spec().model_copy(update={"dimensions": [by]})) == metric
+
+
+def test_a_period_naming_no_column_is_by_the_metric_s_date():
+    unnamed = MARCH.model_copy(update={"column": ColumnRef(table="p.parcels", column="")})
+    asked = spec().model_copy(update={"period": unnamed})
+    assert read_as(known("got_on"), asked) == "p.parcels.by_got_on"
+
+
+def test_what_a_figure_is_broken_down_by_that_is_no_date_of_its_own_names_none():
+    for by in (
+        Dimension(table="p.parcels", column="kind", label="Kind"),
+        Dimension(table="p.parcels", time_grain="month", label="Month"),  # by the figure's date
+    ):
+        asked = spec().model_copy(update={"dimensions": [by]})
+        assert read_as(known("got_on"), asked) == "p.parcels.by_got_on"
+
+
+def test_a_period_relative_to_today_names_its_date_too():
+    last = RelativePeriod(
+        relative="last_month", column=ColumnRef(table="p.parcels", column="out_on")
+    )
+    asked = spec(period=None).model_copy(update={"period_relative": last})
+    assert read_as(known("got_on"), asked) is None
+    assert read_as(known("got_on", "out_on"), asked) == "p.parcels.by_out_on"
+
+
+def test_the_time_a_row_was_loaded_is_no_date_to_tell_a_figure_by():
+    """A metric counted by its rows' own bookkeeping clock is the figure by any date, as it was;
+    so is one of a table the catalog does not hold."""
+    columns = [
+        c.model_copy(update={"time_sense": "record_keeping"}) if c.name == "loaded_at" else c
+        for c in PARCELS.columns
+    ]
+    kept = PARCELS.model_copy(update={"columns": columns})
+    loaded = known("loaded_at")
+    assert read_as(loaded, spec("out_on")) is None
+    for tables in ([kept], []):
+        view = loaded.model_copy(update={"tables": tables})
+        assert read_as(view, spec("out_on")) == "p.parcels.by_loaded_at"
 
 
 def test_the_figure_of_another_date_is_answered_by_that_date():
