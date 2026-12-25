@@ -991,7 +991,7 @@ def held_to_words(
         return faults
     result = ReadCalculation(
         held=held.model_dump(mode="json"),
-        left_out=[x.quote for x in record.left_out],
+        left_out=_left_out(reading),
         grounds=_grounds(view, d, named, reading, shortened),
         written_with=written_with,
     )
@@ -1451,6 +1451,33 @@ _UNIT = re.compile(
 )
 
 
+# How a list numbers what it names, each mark before its own words: "(1)", "1)" after a stop or
+# at the start of a line, "1." there alone. A number after what it is of is that one's ("Low
+# (1), High (2)").
+_ITEM = r"(?=\s*[^\s,;.:)\]\u3001\u3002\uff0c\uff1b\uff1a\uff09])"
+_MARKS = [
+    (re.compile(mark + _ITEM, re.MULTILINE), re.compile(mark, re.MULTILINE))
+    for mark in (
+        r"(?<![A-Za-z0-9_])[(\uff08](\d{1,2})[)\uff09]",
+        r"(?:^[ \t]*|[:;,.\u3001\u3002\uff1a\uff1b\uff0c]\s*)(\d{1,2})[)\uff09]",
+        r"^[ \t]*(\d{1,2})\.(?=\s)",
+    )
+]
+
+
+def _unlisted(asked: str, own: str) -> str:
+    """`asked`, what is left of the words `own`, without the marks these number a list by, in
+    order from the first ("either (1) at a loss of 5% or (2) after 30 days"): no number of what
+    is computed, and none to quote."""
+    for item, mark in _MARKS:
+        last = 0
+        for m in item.finditer(own):
+            last += int(m[1]) == last + 1
+        if last > 1:
+            asked = mark.sub(lambda m, to=last: " " if int(m[1]) <= to else m[0], asked)
+    return asked
+
+
 def _powers(words: str) -> str:
     return _POWER.sub(lambda m: f" {Decimal(m[1]) ** int(m[2]):f} ", words)
 
@@ -1571,6 +1598,7 @@ def _numbers(
     }
     for name in sorted(names, key=len, reverse=True):
         asked = asked.replace(name, " ")
+    asked = _unlisted(asked, own)
     asked = _off_units(_without_written(_in_digits(_powers(asked)), reading, written))
     percent = {Decimal(n): Decimal(n) / 100 for n in _SHARE.findall(asked)}
     unused = sorted(
@@ -1601,6 +1629,20 @@ def _needed(reading: Reading, meant: Set[Code]) -> set[Decimal]:
     """The numbers a reading writes that words have to say."""
     needed = {n for p in reading.parts() for _, m in _walk(p) for n in _uncoded(m, meant)}
     return (needed - _structural(reading) - reading.free) | reading.lengths
+
+
+def _left_out(reading: Reading) -> list[str]:
+    """The clauses a reading leaves out, as an answer says them: none that says a class it holds,
+    the name with every number of it ("0.2 to 0.5 shows fair wear (a little dust)"), which it
+    quotes for what the clause says beside."""
+    classes = [] if reading.labels is None else reading.labels.branches
+
+    def is_held(clause: str) -> bool:
+        words, said = _flat(clause), written_numbers(clause)
+        limits = {n for b in classes if _written_in(b.label, words) for n in literals(b.when)}
+        return bool(said) and all(limits & {n, -n, n / 100} for n in said)
+
+    return [x.quote for x in reading.record.left_out if not is_held(x.quote)]
 
 
 def _uncoded(m: BaseModel, meant: Set[Code]) -> Iterator[Decimal]:

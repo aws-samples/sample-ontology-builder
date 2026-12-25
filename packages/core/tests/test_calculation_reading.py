@@ -445,6 +445,49 @@ def test_the_rows_a_word_means_are_held_by_another_definitions_figure_and_by_eit
     assert faults(risky, alone, wear) == ["number_unused"]
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        "A check is due when either (1) heat passes 90 or (2) noise passes 5, whichever is first.",
+        "점검은 (1) 열이 90을 넘거나 (2) 소음이 5를 넘으면 필요하다.",
+        "点検は\uff081\uff09熱が90を超えるか\uff082\uff09騒音が5を超えると必要である。",
+        "A check is due when: 1) heat passes 90, 2) noise passes 5.",
+        "A check is due when one of these holds.\n1. Heat passes 90.\n2. Noise passes 5.",
+    ],
+)
+def test_the_marks_a_list_is_numbered_by_are_no_numbers_of_it(words):
+    """Told that "(1)" and "(2)" were left unsaid, a reading quoted them as left out, and an
+    answer said the definition was used without them (2026-12-25)."""
+    due = definition("Due check", words)
+    either = {"any_of": [rows("heat", ">", "90"), rows("noise", ">", "5")]}
+    found = read_as(due, {"kind": "condition", "condition": either})
+    assert isinstance(found, ReadCalculation) and found.held and found.left_out == []
+    # What is listed is still to be written, each of it.
+    alone = {"kind": "condition", "condition": rows("heat", ">", "90")}
+    assert faults(due, alone) == ["number_unused"]
+    # One item quoted with its mark, that of the other is none all the same.
+    first = words[
+        words.index("1") - (words[words.index("1") - 1] in "(\uff08") : words.index("90") + 2
+    ]
+    noise = {"kind": "condition", "condition": rows("noise", ">", "5")}
+    assert held(due, noise | {"left_out": [left_out(first)]}).condition.column == "noise"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        # A score after what it is of, two numbers in no order, and one mark alone.
+        "Wear is heat, at Low (1), High (2).",
+        "Wear is heat, seen (2) at noon and (1) at night.",
+        "Wear is heat, taken (1) at noon.",
+    ],
+)
+def test_a_number_that_lists_nothing_is_still_one_of_the_words(words):
+    assert faults(definition("Wear", words), figure(op("+", col("heat"), col("noise")))) == [
+        "number_unused"
+    ]
+
+
 def test_a_text_that_has_only_to_contain_the_words_is_theirs():
     logged = definition("Storm line", "A machine of a storm line has a line that contains Storm.")
     of = "plant.machines"
@@ -481,6 +524,43 @@ def test_the_classes_the_words_name_are_held_each_by_its_rows():
         ("heavy wear", 3),
         ("light wear", 1),
     ]
+
+
+@pytest.mark.parametrize(
+    ("words", "clause", "names"),
+    [
+        (
+            "0-30: light wear. 30-60: fair wear (some dust). Above 60 a belt is rarely kept.",
+            "30-60: fair wear (some dust)",
+            ("light wear", "fair wear"),
+        ),
+        (
+            "0~30은 가벼운 마모, 30~60은 보통 마모(먼지 조금)이다. 60을 넘는 벨트는 드물다.",
+            "30~60은 보통 마모(먼지 조금)이다.",
+            ("가벼운 마모", "보통 마모"),
+        ),
+        (
+            "熱が0~30は軽い摩耗、30~60は普通の摩耗(少しの埃)である。60を超えるベルトは少ない。",
+            "30~60は普通の摩耗(少しの埃)である。",
+            ("軽い摩耗", "普通の摩耗"),
+        ),
+    ],
+)
+def test_a_clause_that_says_a_class_it_holds_is_not_said_to_be_left_out(words, clause, names):
+    """Quoted for what it says beside the class, it told a question's reader that the class
+    was not applied (2026-12-25)."""
+    grade = definition("Wear grade", words)
+    each = [(names[0], rows("heat", "between", ["0", "30"])), (names[1], FAIR[1])]
+    last = words[words.rindex("60", 0, len(words)) - (6 if words.isascii() else 0) :]
+    told = [left_out(clause), left_out(last)]
+    found = read_as(grade, classes(*each, left_out=told))
+    assert isinstance(found, ReadCalculation) and found.held
+    assert found.left_out == [last]
+    # Of another number than the class's rows, or of no number, it is what it says.
+    other = definition("Wear grade", f"{words} {names[1]} 45.")
+    more = [*told, left_out(f"{names[1]} 45.")]
+    found = read_as(other, classes(*each, left_out=more))
+    assert isinstance(found, ReadCalculation) and found.left_out == [last, f"{names[1]} 45."]
 
 
 def test_a_class_is_called_what_the_words_call_it():
