@@ -147,8 +147,9 @@ class OneSided:
 @dataclass(frozen=True)
 class ReadAgain:
     """What the reading after one asked about figures made of two is (read_again): that one with
-    nothing new but how their period is said, by the same days (`same`) or with its days gone, so
-    that the `first` is what was asked; or one of other days (`moved`, the periods of them)."""
+    nothing new but how their period is said, by the same days (`same`) or with its days gone or a
+    figure's table, so that the `first` is what was asked; or one of other days (`moved`, the
+    periods of them)."""
 
     same: bool = False
     first: bool = False
@@ -341,7 +342,8 @@ def read_again(
     writer was told to leave the figure of the period be, so the days of that one, with those that
     keep every row (a year may be said there now), are held against what they were:
 
-    - the same days, however they are written: the next reading's, whatever else is new;
+    - the same days, however they are written: the next reading's, whatever else is new, or the
+      first's where nothing is and the next leaves a figure's table out (1 of 72 such replies);
     - its days gone, the month or the quarter of every year left of them, and nothing else new: the
       first's (asked so of a model, 2026-12-25: 12 of 36 right shares of all came back with their
       March read as every year's);
@@ -417,7 +419,9 @@ def read_again(
     how = {found for _, found in days}
     if "other" in how or ("gone" in how and not (left and how <= {"same", "gone"})):
         return ReadAgain(moved=next(o.periods for o, found in days if found in ("other", "gone")))
-    return ReadAgain(same=left and how == {"same"}, first="gone" in how)
+    same = left and how == {"same"}
+    bare = any(was.table and not written.table for was, written in zip(were, now, strict=False))
+    return ReadAgain(same=same and not bare, first="gone" in how or (same and bare))
 
 
 def _made(
