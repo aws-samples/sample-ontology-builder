@@ -7,7 +7,10 @@ weight on the wrong column would pass.
 The rows (`_Rows`) hold, for each column either calculation reads, the values that tell its
 readings apart: on both sides of every number it is compared with, each value a condition or
 a mapping names and one none does, text on each side of what a pattern says, and numbers spread
-over sizes; some the same in two columns compared with each other. A date is the minutes to it.
+over sizes; some the same in two columns compared with each other. The times of a row are near
+one another: about each day a calculation names, as far apart as it holds two of them to be,
+and a minute more or less. They are told to the minute, so ten minutes counted whole are ten
+counted by the second; 24 hours counted whole are up to 59 minutes more than 1,440 minutes.
 A row holds a value in every column but one a calculation asks of whether it holds any: what a
 figure is where a value is missing the words seldom say, and where neither does it is not
 decided here; where one does, some rows hold none (a rule that a stay of no head count is left
@@ -18,10 +21,12 @@ only as one written the same (core.query.plan.held.canonical).
 import math
 import random
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence, Set
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
+from core.knowledge.days import day_of
 from core.query.plan.held import _walk, canonical
 from core.query.spec import (
     Between,
@@ -29,14 +34,17 @@ from core.query.spec import (
     Condition,
     ConditionTree,
     DatePoint,
+    ElapsedTime,
     Expression,
     FigureFormula,
     Labels,
     Mapped,
     Measure,
+    Moment,
     NumbersCompared,
 )
 
+# A column: its table and its name.
 Key = tuple[str, str]
 Value = float | str | None
 Row = dict[Key, Value]
@@ -45,34 +53,56 @@ Row = dict[Key, Value]
 # a different number for each table, so a count of one is never a count of another.
 _SETS = 6
 _ROWS = 40
+# The rows more for each length of time two times are held apart by: a few just that long.
+_FOR_EACH = 12
 # Sizes a number is taken from, beside those around the numbers it is compared with.
 _SIZES = (0.05, 0.4, 0.9, 1.3, 2.5, 7.0, 11.0, 26.0, 70.0, 130.0, 480.0, 1900.0, 26000.0)
 _NONE_NAMED = "\x00none of those named"
 # Of a column asked of whether it holds a value, the share of rows that hold none.
 _MISSING = 0.2
-# The minutes of a unit a time is told in.
-_MINUTES = {"minute": 1.0, "hour": 60.0, "day": 1440.0}
+# The minutes of a day, and the seconds of each unit a length of time is told in.
+_DAY = 1_440
+_SECONDS = {"second": 1, "minute": 60, "hour": 3_600, "day": 86_400}
+# Of two times a calculation holds no number against, how far apart they may be.
+_APART = 3_000
+# The day a question is asked of, on the line of all days: past any a document names.
+_TODAY = date(2222, 2, 2)
+
+
+class _Time(int):
+    """A time a row holds, as the minutes to it."""
+
+
+class _Day(_Time):
+    """One whose column holds days alone: the minutes to its start."""
 
 
 class Uncomputed(Exception):
     """A part these rows do not compute (a percentile, a set of codes, a figure of groups)."""
 
 
-def figures_alike(a: Expression, b: Expression) -> bool:
+# (`days`, below: the columns that hold days alone, of the times the two read.)
+
+
+def figures_alike(a: Expression, b: Expression, days: Set[Key] = frozenset()) -> bool:
     """Two numbers of a row are one on every row."""
-    return _alike([a], [b], lambda x, row: _number(x, row))
+    return _alike(a, b, _number, days)
 
 
-def conditions_alike(a: Condition | ConditionTree, b: Condition | ConditionTree) -> bool:
+def conditions_alike(
+    a: Condition | ConditionTree, b: Condition | ConditionTree, days: Set[Key] = frozenset()
+) -> bool:
     """Two conditions keep the same rows."""
-    return _alike([a], [b], lambda x, row: _holds(x, row))
+    return _alike(a, b, _holds, days)
 
 
-def measures_alike(a: Sequence[Measure], b: Sequence[Measure]) -> bool:
+def measures_alike(
+    a: Sequence[Measure], b: Sequence[Measure], days: Set[Key] = frozenset()
+) -> bool:
     """The last of each, a figure of many rows, is one figure."""
     try:
         for seed in range(_SETS):
-            rows = _Rows([*a, *b], seed)
+            rows = _Rows([*a, *b], seed, days)
             if not _near(_figure(a, len(a) - 1, rows), _figure(b, len(b) - 1, rows)):
                 return False
         return True
@@ -80,7 +110,7 @@ def measures_alike(a: Sequence[Measure], b: Sequence[Measure]) -> bool:
         return [_shape(m) for m in a] == [_shape(m) for m in b]
 
 
-def classes_alike(a: Labels, b: Labels) -> bool:
+def classes_alike(a: Labels, b: Labels, days: Set[Key] = frozenset()) -> bool:
     """Two ways of naming a row's class put the same rows together, class for class, each pair
     called alike: one's name is the other's, or holds it ("good", "good standing"). High and
     low the other way round are two readings: told by the rows of each, not by its names
@@ -89,7 +119,8 @@ def classes_alike(a: Labels, b: Labels) -> bool:
     met: set[tuple[str, str]] = set()
     try:
         for seed in range(_SETS):
-            met |= {(_class(a, row), _class(b, row)) for row in _Rows([a, b], seed).of("")}
+            rows = _Rows([a, b], seed, days).of("")
+            met |= {(_class(a, row), _class(b, row)) for row in rows}
     except Uncomputed:
         met = set()
     met.discard(("", ""))
@@ -132,15 +163,15 @@ def _shape(m: Measure) -> Any:
     return m.model_copy(update={"label": ""}).model_dump(mode="json", exclude_defaults=True)
 
 
-def _alike(a: Sequence[Any], b: Sequence[Any], read: Callable[[Any, Row], Any]) -> bool:
+def _alike(a: Any, b: Any, read: Callable[[Any, Row], Any], days: Set[Key]) -> bool:
     try:
         for seed in range(_SETS):
-            for row in _Rows([*a, *b], seed).of(""):
-                if not _near(read(a[0], row), read(b[0], row)):
+            for row in _Rows([a, b], seed, days).of(""):
+                if not _near(read(a, row), read(b, row)):
                     return False
         return True
     except Uncomputed:
-        return canonical(a[0]) == canonical(b[0])
+        return bool(canonical(a) == canonical(b))
 
 
 def _near(a: Any, b: Any) -> bool:
@@ -151,11 +182,15 @@ def _near(a: Any, b: Any) -> bool:
 
 @dataclass
 class _Column:
-    """What a column is taken to hold: numbers unless words are named of it."""
+    """What a column is taken to hold: numbers unless words are named of it, or a time is read
+    from it."""
 
     near: set[float] = field(default_factory=set)
     words: set[str] = field(default_factory=set)
     number: bool = False
+    time: bool = False
+    # The days a condition names of it.
+    days: set[date] = field(default_factory=set)
     # Counted by its different values, or compared with another column: some rows hold the
     # same one, of the column or of the two.
     repeats: bool = False
@@ -167,12 +202,21 @@ class _Rows:
     """Rows for the columns `read` reads: one table's for a figure of a row, each table's own
     for figures of many."""
 
-    def __init__(self, read: Iterable[Any], seed: int):
-        self._seed = seed
+    def __init__(self, read: Iterable[Any], seed: int, days: Set[Key]):
+        self._seed, self._days = seed, days
         self._columns: dict[Key, _Column] = {}
+        # The days the times of a row are about, and the minutes two of them are held apart by.
+        self._about: set[date] = set()
+        self._apart = {0}
+        self._together: list[tuple[_Column, _Column]] = []
         for x in read:
             for _, m in _walk(x):
                 self._see(m)
+        for _ in self._together:  # what a time is compared with is one, and what that is with
+            for one, other in self._together:
+                one.time = other.time = one.time or other.time
+        self._timed = any(c.time for c in self._columns.values())
+        self._about |= {d for c in self._columns.values() if c.time for d in c.days}
         self._made: dict[str, list[Row]] = {}
 
     def _at(self, table: str | None, column: str) -> _Column:
@@ -184,12 +228,16 @@ class _Rows:
         elif isinstance(m, Mapped):
             self._at(m.table, m.column).words |= {str(n.value) for n in m.numbers}
         elif isinstance(m, DatePoint):
-            self._at(m.table, m.column).number = True
+            self._at(m.table, m.column).time = True
+        elif isinstance(m, Moment):
+            self._see_moment(m)
         elif isinstance(m, Condition) and m.op in ("is null", "is not null"):
             self._at(m.table, m.column).missing = True
         elif isinstance(m, Condition):
             at = self._at(m.table, m.column)
             for v in m.value if isinstance(m.value, list) else [m.value]:
+                if (day := day_of(v)) is not None:
+                    at.days.add(day)
                 if m.op in ("like", "not like"):
                     at.words |= _around(v)
                 elif (n := _as_number(v)) is not None:
@@ -197,12 +245,14 @@ class _Rows:
                 elif v:
                     at.words |= {v}
         elif isinstance(m, ColumnsCompared):
-            for ref in (m.column, m.other):
-                self._at(ref.table, ref.column).repeats = True
+            one, other = (self._at(ref.table, ref.column) for ref in (m.column, m.other))
+            one.repeats = other.repeats = True
+            self._together.append((one, other))
         elif isinstance(m, NumbersCompared):
             for side in (m.expression, m.other):
                 if side is not None and m.value is not None and side.column is not None:
                     self._at(side.column.table, side.column.column).near |= {m.value}
+            self._see_length(m)
         elif isinstance(m, Measure):
             for c in (m.column, m.by):
                 if c is not None:
@@ -212,6 +262,33 @@ class _Rows:
             elif m.column is not None and m.aggregation != "count":
                 self._at(m.table, m.column).number = True
 
+    def _see_moment(self, m: Moment) -> None:
+        if m.column is not None:
+            self._at(m.column.table, m.column.column).time = True
+        elif m.day is not None or m.today:
+            self._about.add(m.day or _TODAY)
+        # The first that has a value is the second where the first has none.
+        for x in m.first_of[:-1]:
+            for table, column in x.columns():
+                self._at(table, column).missing = True
+
+    def _see_length(self, m: NumbersCompared) -> None:
+        """How far apart two times are held to be. A number made of the time between them
+        ("minutes / 60") may be told in any unit; one held against a column is, at times, just
+        what that holds."""
+        for side, against in ((m.expression, m.other), (m.other, m.expression)):
+            read = [side] if side is not None else []
+            timed = [x for s in read for _, x in _walk(s) if isinstance(x, ElapsedTime)]
+            if not timed:
+                continue
+            told = [abs(m.value)] if m.value is not None else []
+            if against is not None and against.column is not None:
+                told = [1.0, 2.0]
+                self._at(against.column.table, against.column.column).near |= set(told)
+            alone = side is not None and side.elapsed is not None
+            units = {x.unit for x in timed} if alone else set(_SECONDS)
+            self._apart |= {round(n * _SECONDS[unit] / 60) for n in told for unit in units}
+
     def of(self, table: str) -> list[Row]:
         """The rows of `table`: every column named in the calculations is on each (one of
         another table is read through its join, one value for the row)."""
@@ -219,14 +296,27 @@ class _Rows:
             order = sorted(self._columns)
             at = random.Random(f"{self._seed}|{table}")
             count = _ROWS + 7 * sorted({t for t, _ in order} | {table}).index(table)
-            self._made[table] = [
-                {key: self._value(self._columns[key], at) for key in order} for _ in range(count)
-            ]
+            count += _FOR_EACH * (len(self._apart) - 1)
+            self._made[table] = [self._row(order, at) for _ in range(count)]
         return self._made[table]
 
-    def _value(self, column: _Column, at: random.Random) -> Value:
+    def _row(self, order: Sequence[Key], at: random.Random) -> Row:
+        times: list[int] = []
+        if self._timed:
+            day = at.choice(sorted(self._about) or [_TODAY])
+            times.append(day.toordinal() * _DAY + at.randrange(_DAY))
+        return {key: self._value(key, at, times) for key in order}
+
+    def _value(self, key: Key, at: random.Random, times: list[int]) -> Value:
+        """What a row holds in a column. `times`: its own moment, and the times it holds."""
+        column = self._columns[key]
         if column.missing and at.random() < _MISSING:
             return None
+        if column.time:
+            held = at.choice([1, -1]) * at.choice(sorted(self._apart))
+            some = at.choice([-1, 0, 1, at.randrange(-_APART, _APART)])
+            times.append(at.choice(times) + held + some)
+            return _Day(times[-1] // _DAY * _DAY) if key in self._days else _Time(times[-1])
         if column.words and not column.number:
             return at.choice([*sorted(column.words), *map(str, sorted(column.near)), _NONE_NAMED])
         near = [n + d for n in sorted(column.near) for d in (-1.0, -0.01, 0.0, 0.01, 1.0)]
@@ -255,6 +345,9 @@ def _number(e: Expression, row: Row) -> float | None:
         found = next((n.number for n in e.mapped.numbers if str(n.value) == held), None)
         found = e.mapped.otherwise if found is None else found
         return None if found is None else float(found)
+    if e.elapsed is not None:
+        start, end = (_moment(m, row) for m in (e.elapsed.start, e.elapsed.end))
+        return _lasted(start, end, e.elapsed.unit)
     if e.sqrt is not None:
         x = _number(e.sqrt, row)
         return math.sqrt(x) if x is not None and x >= 0 else None
@@ -287,15 +380,41 @@ _COMPARED: dict[str, Callable[[Any, Any], bool]] = {
 }
 
 
-def _lasted(between: Between, row: Row) -> float | None:
+def _between(between: Between, row: Row) -> float | None:
     """The time between two dates of a row; not one picked among other rows."""
     ends = (between.start, between.end)
     if any(p.pick or p.filters or p.per for p in ends):
         raise Uncomputed("picked date")
-    start, end = (_as_number(row[p.table, p.column]) for p in ends)
+    start, end = (_at_time(row[p.table, p.column]) for p in ends)
+    return _lasted(start, end, between.unit)
+
+
+def _moment(m: Moment, row: Row) -> int | None:
+    """The minutes to a moment of the row (definition table expression.elapsed)."""
+    if m.column is not None:
+        return _at_time(row[m.column.table, m.column.column])
+    if not m.among:
+        return (m.day or _TODAY).toordinal() * _DAY
+    each = [_moment(x, row) for x in m.among]
+    held = [x for x in each if x is not None]
+    if m.first_of:
+        return held[0] if held else None
+    if len(held) < len(each):
+        return None
+    return max(held) if m.latest_of else min(held)
+
+
+def _at_time(held: Value) -> int | None:
+    return held if isinstance(held, _Time) else None
+
+
+def _lasted(start: int | None, end: int | None, unit: str) -> float | None:
+    """The whole units from one time to another, toward zero; days by their dates."""
     if start is None or end is None:
         return None
-    return (end - start) / _MINUTES[between.unit]
+    if unit == "day":
+        return float(end // _DAY - start // _DAY)
+    return float(math.trunc((end - start) * 60 / _SECONDS[unit]))
 
 
 def _holds(c: Condition | ConditionTree, row: Row) -> bool:
@@ -313,6 +432,9 @@ def _holds(c: Condition | ConditionTree, row: Row) -> bool:
         return a is not None and b is not None and _COMPARED[c.compared.op](a, b)
     if c.columns is not None:
         one, two = (row[x.table, x.column] for x in (c.columns.column, c.columns.other))
+        if isinstance(one, _Time) and isinstance(two, _Time):
+            by = _DAY if isinstance(one, _Day) or isinstance(two, _Day) else 1
+            return _COMPARED[c.columns.op](one // by, two // by)
         # (One of them compared with a day holds words where the other holds numbers.)
         return one is not None and two is not None and _COMPARED[c.columns.op](*_paired(one, two))
     raise Uncomputed("condition")
@@ -328,9 +450,12 @@ def _condition(c: Condition, held: Value) -> bool:
     if held is None:  # in no comparison's rows, in a complement's
         return c.op in ("!=", "not in", "not like")
     values = c.value if isinstance(c.value, list) else [c.value]
-    if c.op in ("like", "not like"):
+    if isinstance(held, _Time):
+        pairs = [(held // _DAY, _the_day(c.op, v)) for v in values]
+    elif c.op in ("like", "not like"):
         return any(_like(v, str(held)) for v in values) == (c.op == "like")
-    pairs = [_paired(held, v) for v in values]
+    else:
+        pairs = [_paired(held, v) for v in values]
     if c.op == "in":
         return any(a == b for a, b in pairs)
     if c.op == "not in":
@@ -338,6 +463,14 @@ def _condition(c: Condition, held: Value) -> bool:
     if c.op == "between":
         return pairs[0][0] >= pairs[0][1] and pairs[1][0] <= pairs[1][1]
     return _COMPARED[c.op](*pairs[0])
+
+
+def _the_day(op: str, value: str) -> int:
+    """The day a condition holds a time against; a time of day, or a pattern, is another's."""
+    day = day_of(value)
+    if day is None or len(value) > 10 or op in ("like", "not like"):
+        raise Uncomputed("a time as it is written")
+    return day.toordinal()
 
 
 def _like(pattern: str, held: str) -> bool:
@@ -406,7 +539,7 @@ def _figure(measures: Sequence[Measure], at: int, rows: _Rows) -> float | None:
     if m.aggregation == "count_distinct" and m.column is not None:
         return float(len({r[m.table, m.column] for r in kept} - {None}))
     if m.between is not None:
-        values = [_lasted(m.between, r) for r in kept]
+        values = [_between(m.between, r) for r in kept]
     elif m.expression is not None:
         values = [_number(m.expression, r) for r in kept]
     elif m.column is not None:

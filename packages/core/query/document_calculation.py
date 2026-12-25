@@ -116,19 +116,23 @@ from core.query.same_figures import (
 from core.query.spec import (
     CASE_BRANCHES,
     Case,
+    ColumnRef,
     Condition,
     ConditionTree,
+    DatePoint,
     Dimension,
     Expression,
     LabelBranch,
     Labels,
     Mapped,
     Measure,
+    Moment,
+    NumbersCompared,
     QuerySpec,
 )
 from core.query.text_figures import numbers as figures_said
 from core.query.tooluse import decoded
-from core.query.written_sql import NotComputed, NotRead, Reader, Through, yes_or_no
+from core.query.written_sql import NotComputed, NotRead, Reader, Through, told_as, yes_or_no
 from core.untrusted import BLOCK
 
 # ======================================================================================
@@ -474,6 +478,8 @@ class Reading:
     measures: tuple[Measure, ...] = ()
     numbers: frozenset[Decimal] = frozenset()
     free: frozenset[Decimal] = frozenset()
+    # The numbers of its lengths of time as it wrote them (the 24 of INTERVAL '24' HOUR).
+    lengths: frozenset[Decimal] = frozenset()
 
     def parts(self) -> list[BaseModel]:
         """What it computes, to be walked."""
@@ -505,6 +511,7 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
         tuple(measures),
         frozenset(reader.numbers),
         frozenset(reader.free),
+        frozenset(reader.lengths),
     )
 
 
@@ -633,16 +640,29 @@ def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool
     """Two readings of one definition compute one thing (core.query.same_figures)."""
     if a.kind != b.kind:
         return False
+    days = _of_days(view, a, b)
     if a.measures:
-        return measures_alike(*([_rows_counted(view, m) for m in x.measures] for x in (a, b)))
+        counted = ([_rows_counted(view, m) for m in x.measures] for x in (a, b))
+        return measures_alike(*counted, days)
     if a.table != b.table:
         return False
     if a.labels is not None and b.labels is not None:
-        return classes_alike(a.labels, b.labels)
+        return classes_alike(a.labels, b.labels, days)
     if a.figure is not None and b.figure is not None:
-        return figures_alike(a.figure, b.figure)
+        return figures_alike(a.figure, b.figure, days)
     assert a.condition is not None and b.condition is not None
-    return conditions_alike(a.condition, b.condition)
+    return conditions_alike(a.condition, b.condition, days)
+
+
+def _of_days(view: KnowledgeSnapshot, *read: HeldDefinition) -> set[tuple[str, str]]:
+    """The columns read that hold days, with no time of day."""
+    columns = {
+        (m.table, m.column)
+        for x in read
+        for _, m in _walk(x)
+        if isinstance(m, ColumnRef | DatePoint)
+    }
+    return {(t, c) for t, c in columns if told_as(view, t, c) == "day"}
 
 
 def _rows_counted(view: KnowledgeSnapshot, m: Measure) -> Measure:
@@ -1131,10 +1151,12 @@ def _quoted(statement: DocumentDefinition, headings: Mapping[str, str]) -> str:
 
 
 def _counted_by(reading: Reading) -> set[date]:
-    """The days a condition of the reading is on, and those beside them: until the 31st is
-    before the 1st."""
-    conditions = [m for p in reading.parts() for _, m in _walk(p) if isinstance(m, Condition)]
+    """The days a condition of the reading is on, or a time is counted from or to, and those
+    beside them: until the 31st is before the 1st."""
+    within = [m for p in reading.parts() for _, m in _walk(p)]
+    conditions = [m for m in within if isinstance(m, Condition)]
     on = {day for m in conditions for v in _each(m.value) if (day := day_of(v))}
+    on |= {m.day for m in within if isinstance(m, Moment) and m.day is not None}
     return {day + timedelta(days=n) for day in on for n in (-1, 0, 1)}
 
 
@@ -1445,8 +1467,9 @@ def _numbers(
     said |= {Decimal(n) / 100 for n in _SHARE.findall(every)} | _of_scale(as_said)
     written = {n for p in reading.parts() for n in literals(p)} | reading.numbers
     needed = {n for p in reading.parts() for _, m in _walk(p) for n in _uncoded(m, meant)}
+    needed = (needed - _structural(reading) - reading.free) | reading.lengths
     faults = []
-    if invented := sorted(needed - said - _structural(reading) - reading.free):
+    if invented := sorted(needed - said):
         told = f"numbers the words do not write: {_listed(invented)}"
         if any(_is_number(v) and Decimal(v) in invented for _, _, v in named_codes):
             told += f". {_QUOTE_IT}"
@@ -1517,7 +1540,8 @@ def _structural(reading: Reading) -> set[Decimal]:
     """The numbers a structure needs that no words write: 1 and 0 where a condition is
     counted (one branch), 0 and -1 where a sign is taken off, the 1 a share is taken from
     ("less the rebate": x * (1 - rebate) is x - x * rebate) or a written one is put on
-    ("3% on top of it": x * (1 + 0.03))."""
+    ("3% on top of it": x * (1 + 0.03)); the 0 that says which of two times is first, and the 1
+    of a unit the words write alone ("within a day")."""
     free: set[Decimal] = set()
     for p in reading.parts():
         for _, m in _walk(p):
@@ -1527,6 +1551,8 @@ def _structural(reading: Reading) -> set[Decimal]:
                 sides = sorted(n for n in (m.left.number, m.right.number) if n is not None)
                 if len(sides) == 2 and 0 < sides[0] < 1 == sides[1]:
                     free |= {_ONE}
+            if isinstance(m, NumbersCompared) and m.expression.elapsed is not None:
+                free |= {_ZERO, _ONE}
             if not isinstance(m, Case):
                 continue
             [first, *more] = m.branches
@@ -1767,6 +1793,9 @@ def _values(
                     ]
             elif isinstance(m, Condition) and (m.table, m.column) not in flags:
                 values = [x for v in _each(m.value) if not _is_number(v) for x in _pieces(m, v)]
+            elif isinstance(m, Moment) and m.day is not None and m.day not in days:
+                unsaid.append(m.day.isoformat())
+                continue
             else:
                 continue
             unsaid += [

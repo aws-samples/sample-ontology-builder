@@ -1133,6 +1133,17 @@ _NOW = (exp.CurrentTimestamp, exp.Localtimestamp)
 type _Length = tuple[Decimal, Decimal]
 
 
+def told_as(view: KnowledgeSnapshot, table: str, column: str) -> Literal["day", "time"] | None:
+    """What a column's values tell: a day, or a time of one, as the compiler reads them (a text
+    whose form was not measured is of days); None: neither."""
+    of = next(t for t in view.tables if t.id == table)
+    known = next(c for c in of.columns if c.name == column)
+    kind, form = value_kind(known.type), date_form(of, known)
+    if kind == "timestamp" or form in ("iso_time", "compact_time"):
+        return "time"
+    return "day" if kind == "date" or form is not None else None
+
+
 @dataclass(frozen=True)
 class _When:
     """A moment as SQL writes it: which one of the row's, or a day; whether it is told by its
@@ -1191,14 +1202,7 @@ class _Times:
         return column is not None and self._told_as(column) == "time"
 
     def _told_as(self, column: ColumnRef) -> Literal["day", "time"] | None:
-        """What a column's values tell: a day, or a time of one, as the compiler reads them (a
-        text whose form was not measured is of days); None: neither."""
-        known = self.reader.known(column)
-        kind = value_kind(known.type)
-        form = date_form(next(t for t in self.reader.view.tables if t.id == column.table), known)
-        if kind == "timestamp" or form in ("iso_time", "compact_time"):
-            return "time"
-        return "day" if kind == "date" or form is not None else None
+        return told_as(self.reader.view, column.table, column.column)
 
     def _day(self, of: exp.Expr, e: exp.Expr) -> _When:
         """A moment by its date alone (`e` writes the date of `of`)."""

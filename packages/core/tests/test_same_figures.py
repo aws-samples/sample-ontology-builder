@@ -1,10 +1,16 @@
 """Two readings of a document's words compared by what they compute (core.query.
-same_figures): a pattern by the texts it keeps, the classes of a row by the rows of each."""
+same_figures): a pattern by the texts it keeps, the classes of a row by the rows of each, a time
+by how long it is from another."""
 
 import pytest
 
-from core.query.same_figures import classes_alike, conditions_alike
-from core.query.spec import Condition, Labels
+from core.query.same_figures import (
+    classes_alike,
+    conditions_alike,
+    figures_alike,
+    measures_alike,
+)
+from core.query.spec import Condition, ConditionTree, Expression, Labels, Measure
 
 
 def rows(column: str, op: str, value: str | list[str] | None = None) -> dict:
@@ -81,3 +87,194 @@ def test_a_class_no_row_made_is_of_is_compared_as_it_is_written():
     listed, other = (("listed", coded | {"code_set": c}) for c in ("c1", "c2"))
     assert classes_alike(classes(listed, rest="no"), classes(listed, rest="no"))
     assert not classes_alike(classes(listed, rest="no"), classes(other, rest="no"))
+
+
+# ---- times ---------------------------------------------------------------------------
+
+
+def when(name: str) -> dict:
+    return {"column": {"table": "t.a", "column": name}}
+
+
+def between(start: dict | str, end: dict | str, unit: str) -> dict:
+    ends = [when(x) if isinstance(x, str) else x for x in (start, end)]
+    return {"elapsed": {"start": ends[0], "end": ends[1], "unit": unit}}
+
+
+def so_long(e: dict, op: str, value: float) -> ConditionTree:
+    return ConditionTree.model_validate({"compared": {"expression": e, "op": op, "value": value}})
+
+
+def side_by_side(one: str, op: str, other: str) -> ConditionTree:
+    ends = {"column": when(one)["column"], "op": op, "other": when(other)["column"]}
+    return ConditionTree.model_validate({"columns": ends})
+
+
+def whole(e: dict, by: float) -> dict:
+    return {"op": "/", "left": e, "right": {"number": by}}
+
+
+# The columns of these that hold days alone.
+DAYS = frozenset({("t.a", "due_on"), ("t.a", "paid_on")})
+BOTH = [when("extended_to"), when("due_at")]
+MOMENTS = {
+    "today": {"today": True},
+    "july_31": {"day": "2026-07-31"},
+    "extended_else_due": {"first_of": BOTH},
+    "due_else_extended": {"first_of": BOTH[::-1]},
+    "later": {"latest_of": BOTH},
+    "later_turned": {"latest_of": BOTH[::-1]},
+    "earlier": {"earliest_of": BOTH},
+}
+
+
+def lasting(said: str) -> ConditionTree:
+    """Rows kept by how long it is from one moment to another: "made_at due_at hour <= 24"."""
+    start, end, unit, op, value = said.split()
+    ends = [MOMENTS.get(x, x) for x in (start, end)]
+    return so_long(between(*ends, unit), op, float(value))
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "alike"),
+    [
+        # Ten minutes by the minute, by the second, and the way back.
+        ("due_at done_at minute <= 10", "due_at done_at second <= 600", True),
+        ("due_at done_at minute <= 10", "done_at due_at minute >= -10", True),
+        ("due_at done_at minute <= 10", "due_at done_at minute < 10", False),
+        ("due_at done_at minute <= 10", "due_at done_at minute <= 9", False),
+        ("due_at done_at minute <= 10", "done_at due_at minute <= 10", False),
+        ("due_at done_at minute <= 10", "made_at done_at minute <= 10", False),
+        # 24 hours counted whole are more than 1440 minutes; under 24 of either is the same.
+        ("made_at due_at hour <= 24", "made_at due_at minute <= 1440", False),
+        ("made_at due_at hour < 24", "made_at due_at minute < 1440", True),
+        ("made_at due_at hour <= 24", "made_at due_at hour < 24", False),
+        # A day by the calendar is no 24 hours.
+        ("made_at due_at day <= 1", "made_at due_at minute <= 1440", False),
+        ("made_at due_at day <= 1", "made_at due_at day <= 2", False),
+        ("made_at due_at day < 2", "made_at due_at day <= 1", True),
+        ("made_at today day > 30", "made_at today day >= 30", False),
+        ("made_at today day > 30", "made_at july_31 day > 30", False),
+        ("made_at july_31 day > 30", "made_at july_31 day >= 31", True),
+        # Which moment: the first that has a value, the later, the earlier.
+        ("done_at extended_else_due second >= 0", "done_at due_at second >= 0", False),
+        ("done_at extended_else_due second >= 0", "done_at due_else_extended second >= 0", False),
+        ("done_at extended_else_due second >= 0", "done_at later second >= 0", False),
+        ("done_at later second >= 0", "done_at earlier second >= 0", False),
+        ("done_at later second >= 0", "done_at later_turned second >= 0", True),
+    ],
+)
+def test_rows_kept_by_how_long_it_is_from_one_time_to_another(one, other, alike):
+    a, b = lasting(one), lasting(other)
+    assert conditions_alike(a, b) is alike and conditions_alike(b, a) is alike
+    assert conditions_alike(a, a) and conditions_alike(b, b)
+
+
+def test_hours_made_of_minutes_are_held_against_their_own_number():
+    minutes = between("made_at", "due_at", "minute")
+    day_long = lasting("made_at due_at second <= 86400")
+    assert conditions_alike(so_long(whole(minutes, 60), "<=", 24), day_long)
+    assert not conditions_alike(so_long(whole(minutes, 60), "<", 24), day_long)
+    assert not conditions_alike(so_long(whole(minutes, 60), "<=", 25), day_long)
+
+
+def test_two_days_side_by_side_are_the_days_between_them():
+    days = lasting("due_on paid_on day <= 0")
+    beside = side_by_side("paid_on", "<=", "due_on")
+    assert conditions_alike(days, beside, DAYS) and conditions_alike(beside, days, DAYS)
+    assert not conditions_alike(days, side_by_side("paid_on", "<", "due_on"), DAYS)
+    # Of a time and a day, the day the time falls on; of two times, the times themselves.
+    late = lasting("due_on done_at day > 0")
+    assert conditions_alike(late, side_by_side("done_at", ">", "due_on"), DAYS)
+    late = lasting("due_at done_at day > 0")
+    assert not conditions_alike(late, side_by_side("done_at", ">", "due_at"), DAYS)
+    late = lasting("due_at done_at second > 0")
+    assert conditions_alike(late, side_by_side("done_at", ">", "due_at"), DAYS)
+    # What a time is held against is a time wherever it is read, and what that is.
+    chain = {"all_of": [
+        side_by_side("a_at", "<=", "b_at"), side_by_side("b_at", "<=", "due_at"),
+        lasting("due_at done_at second > 0"),
+    ]}  # fmt: skip
+    turned = {"all_of": [*chain["all_of"][:2], lasting("a_at b_at second >= 0")]}
+    one, other = (ConditionTree.model_validate(x) for x in (chain, turned))
+    assert conditions_alike(one, one) and not conditions_alike(one, other)
+
+
+def test_a_day_a_condition_names_is_held_against_the_day_of_a_time():
+    asked = lasting("made_at done_at minute <= 10")
+    both = lambda op, value: ConditionTree(  # noqa: E731
+        all_of=[asked, Condition.model_validate(rows("made_at", op, value))]
+    )
+    since = both(">=", "2026-04-01")
+    assert conditions_alike(since, both(">", "2026-03-31"))
+    assert not conditions_alike(since, both(">", "2026-04-01"))
+    assert not conditions_alike(since, both(">=", "2026-04-02"))
+    april = both("between", ["2026-04-01", "2026-04-30"])
+    assert not conditions_alike(since, april)
+    assert not conditions_alike(april, both("between", ["2026-04-01", "2026-04-29"]))
+    # Written another way it is another's to compute: the same as one written the same.
+    for op, value in ((">=", "2026-04-01 09:00:00"), ("like", "2026-04%")):
+        assert conditions_alike(both(op, value), both(op, value))
+        assert not conditions_alike(both(op, value), since)
+
+
+def test_a_time_held_against_a_number_of_the_row():
+    def late(op: str, unit: str = "day") -> ConditionTree:
+        agreed = {"column": {"table": "t.a", "column": "agreed"}}
+        e = between("made_at", "done_at", unit)
+        return ConditionTree.model_validate(
+            {"compared": {"expression": e, "op": op, "other": agreed}}
+        )
+
+    assert conditions_alike(late(">"), late(">"))
+    assert not conditions_alike(late(">"), late(">="))
+    assert not conditions_alike(late(">"), late(">", "hour"))
+    assert not conditions_alike(late(">", "hour"), late(">=", "hour"))
+
+
+def test_a_number_of_the_row_and_a_figure_of_many_of_the_time_between():
+    def e(*x) -> Expression:
+        return Expression.model_validate(between(*x))
+
+    hours = e("made_at", "done_at", "hour")
+    assert figures_alike(hours, hours) and not figures_alike(hours, e("made_at", "due_at", "hour"))
+    assert not figures_alike(hours, e("done_at", "made_at", "hour"))
+    # A part of an hour is dropped of one and not of the other.
+    minutes = Expression.model_validate(whole(between("made_at", "done_at", "minute"), 60))
+    assert not figures_alike(hours, minutes)
+
+    def mean(**of) -> list[Measure]:
+        return [Measure.model_validate({"table": "t.a", "aggregation": "avg", "label": "x", **of})]
+
+    ends = {
+        "start": {"table": "t.a", "column": "made_at"},
+        "end": {"table": "t.a", "column": "done_at"},
+    }
+    for unit in ("day", "hour", "minute"):
+        lasted = mean(between=ends | {"unit": unit})
+        assert measures_alike(lasted, mean(expression=e("made_at", "done_at", unit)))
+        assert not measures_alike(lasted, mean(expression=e("due_at", "done_at", unit)))
+    by_day, by_hour = (mean(between=ends | {"unit": unit}) for unit in ("day", "hour"))
+    assert not measures_alike(by_day, by_hour)
+
+
+@pytest.mark.parametrize("unit", ["minute", "hour", "day"])
+def test_each_class_of_a_time_is_told_by_its_own_limit(unit):
+    limits = (10, 30, 60, 120, 240)
+    time = between("made_at", "done_at", unit)
+
+    def bands(edges: tuple[int, ...], turned: int | None = None) -> Labels:
+        each = [(f"up to {n}", "<" if i == turned else "<=", n) for i, n in enumerate(edges)]
+        named = [
+            (name, so_long(time, op, n).model_dump(exclude_defaults=True)) for name, op, n in each
+        ]
+        return classes(*named, rest="longer")
+
+    told = bands(limits)
+    assert classes_alike(told, told)
+    for i, n in enumerate(limits):
+        assert not classes_alike(told, bands(limits, turned=i))
+        moved = (*limits[:i], n + 1, *limits[i + 1 :])
+        named = bands(moved).model_dump()
+        named["branches"][i]["label"] = f"up to {n}"
+        assert not classes_alike(told, Labels.model_validate(named))
