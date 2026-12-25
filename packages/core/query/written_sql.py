@@ -179,6 +179,15 @@ def yes_or_no(column: ColumnKnowledge) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class Each:
+    """A number of each thing by itself, made of its own rows: `by`, the column whose value
+    says which thing a row is of, and its figures, the last of them the number."""
+
+    by: ColumnRef
+    measures: tuple[Measure, ...]
+
+
 @dataclass
 class Reader:
     """Reads what is written over one catalog (`view`: its JSON fields as columns). `through`:
@@ -186,13 +195,14 @@ class Reader:
     `numbers`, every number of it; `free`, those a structure needs that SQL does not write
     (the 0 a sign is taken off by, the 1 and 0 of whether something holds, the 14 days of
     INTERVAL '2' WEEK); `lengths`, those of the lengths of time, which a structure may hold in
-    another unit than they are written in (that 2)."""
+    another unit than they are written in (that 2). `each`: the numbers of each thing read."""
 
     view: KnowledgeSnapshot
     through: Sequence[Through] = ()
     numbers: set[Decimal] = field(default_factory=set)
     free: set[Decimal] = field(default_factory=set)
     lengths: set[Decimal] = field(default_factory=set)
+    each: list[Each] = field(default_factory=list)
     _paths: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -390,7 +400,26 @@ class Reader:
             return self._but(e)
         if isinstance(e, exp.Boolean) or self._is_condition(e):
             return self._holding(e)
+        if (each := self._each(e)) is not None:
+            self.each.append(each)
+            raise NotComputed(self._written(e))  # read, and no definition holds one yet
         raise self._not_a_number(e)
+
+    def _each(self, e: exp.Expr) -> Each | None:
+        """`EACH(runs.belt_id, AVG(runs.heat))`: a number of each thing, made of its rows."""
+        if not isinstance(e, exp.Anonymous) or str(e.this).upper() != "EACH":
+            return None
+        if len(e.expressions) != 2:
+            raise NotRead(
+                "EACH takes two things: the column whose value says which thing a row is of, "
+                "and one aggregate of the rows of each"
+            )
+        key, made = e.expressions
+        by = self._column(_open(key))
+        if by is None:
+            raise NotRead(f"EACH begins with a column, and {self._written(key)} is none")
+        figures = _Figures(self).read([("each", self._named(made.sql(dialect="trino")))])
+        return Each(by=by, measures=tuple(figures))
 
     def _not_a_number(self, e: exp.Expr) -> Exception:
         if isinstance(e, exp.Literal):

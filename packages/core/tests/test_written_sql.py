@@ -546,6 +546,36 @@ def test_a_json_number_cast_to_a_whole_one_is_itself_only_where_its_values_are_w
         assert of is not None and of.column == "load.kilos"
 
 
+def test_a_number_of_each_thing_is_read_with_the_column_that_says_which_thing():
+    def each(sql: str, how: str = "number"):
+        reader = Reader(PLANT)
+        with pytest.raises(NotComputed, match="EACH"):  # no definition holds one yet
+            reader.figures([("n", sql)]) if how == "figures" else getattr(reader, how)(sql)
+        [found] = reader.each
+        return found
+
+    heat = each("EACH(checks.machine_id, AVG(checks.heat)) > 80", "rows")
+    assert (heat.by.table, heat.by.column) == ("plant.checks", "machine_id")
+    [average] = heat.measures
+    assert (average.aggregation, average.column) == ("avg", "heat")
+    # Counted again once for each, of some of its rows, and made of two aggregates.
+    again = each("AVG(EACH(checks.machine_id, MAX(checks.heat)))", "figures")
+    assert again.measures[-1].aggregation == "max"
+    some = each(
+        "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE checks.heat > 9)) >= 2", "rows"
+    )
+    assert some.measures[-1].filters
+    share = each("EACH(checks.machine_id, SUM(checks.heat) / COUNT(checks.*))")
+    assert share.measures[-1].derive is not None
+    for wrong, told in (
+        ("EACH(checks.machine_id)", "two things"),
+        ("EACH(AVG(checks.heat), checks.machine_id)", "begins with a column"),
+        ("EACH(checks.machine_id, checks.heat)", "of one row"),
+    ):
+        with pytest.raises(NotRead, match=told):
+            Reader(PLANT).number(wrong)
+
+
 # ---- there and back ------------------------------------------------------------------
 
 
