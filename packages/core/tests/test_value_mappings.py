@@ -1028,6 +1028,41 @@ def test_a_list_or_a_case_that_only_orders_the_rows_is_no_mapping():
         assert len(sql_mappings(figure)) == 1, figure
 
 
+def test_a_star_shows_the_numbers_of_what_it_is_of_alone():
+    """One that names its source is of that source's columns, through as many selects and stars
+    as they pass. A table's are the catalog's: what orders its rows from beside is not shown."""
+    listed = "(VALUES ('A', 4), ('B', 3)) AS v(g, place)"
+    joined = f"FROM shop.reviews r JOIN {listed} ON r.grade = v.g"
+    graded = "SELECT grade FROM shop.reviews"
+    scored = "SELECT grade, CASE grade WHEN 'A' THEN 4 ELSE 3 END AS place FROM shop.reviews"
+    for figure in (
+        f"SELECT v.* {joined} ORDER BY v.place",
+        f"WITH w AS ({scored}) SELECT w.* FROM w ORDER BY place",
+        f"WITH w AS ({scored}) SELECT 1 AS one, X.* FROM W AS x ORDER BY place",
+        f"SELECT w.* FROM ({scored}) AS w ORDER BY w.place",
+        "WITH v(g, place) AS (VALUES ('A', 4), ('B', 3)) SELECT v.* FROM v",
+        # Under another name, of the second of two sets, and through a star of a star.
+        f"WITH w AS (SELECT v.g, v.place AS nth {joined}) SELECT w.* FROM w ORDER BY nth",
+        f"WITH w AS (SELECT grade, 1 FROM shop.reviews UNION ALL {scored}) SELECT w.* FROM w",
+        f"WITH w AS ({scored}), x AS (SELECT * FROM w) SELECT x.* FROM x ORDER BY place",
+        f"WITH w AS ({scored}), x AS (SELECT w.* FROM w) SELECT x.* FROM x ORDER BY place",
+        f"WITH w AS ({scored}) {graded} UNION ALL SELECT w.* FROM w",
+    ):
+        assert len(sql_mappings(figure)) == 1, figure
+    ordered = f"JOIN {listed} ON w.grade = v.g ORDER BY v.place"
+    for ordering in (
+        f"SELECT r.*, v.g {joined} ORDER BY v.place",
+        f"WITH w AS ({graded}) SELECT w.* FROM w {ordered}",
+        f"SELECT w.* FROM ({graded}) AS w {ordered}",
+        # The table a query is called by the name of, read in that query too.
+        f"WITH w AS (SELECT * FROM w) SELECT w.* FROM w {ordered}",
+        f"WITH reviews AS ({scored}) SELECT r.* FROM shop.reviews r "
+        "JOIN reviews ON r.grade = reviews.grade ORDER BY reviews.place",
+        f"SELECT * FROM shop.reviews r ORDER BY (SELECT v.place FROM {listed} WHERE v.g = r.grade)",
+    ):
+        assert sql_mappings(ordering) == [], ordering
+
+
 def test_a_percentage_says_its_hundredth_and_a_value_s_own_number_is_its_own():
     shares = Mapping("grade", "", (("A", 0.3), ("B", 0.125)), None)
     for given in ("A counts 30% and B 12.5%.", "A 30 %, B 12.5 %", "A 30\uff05、B 12.5\uff05"):

@@ -37,6 +37,7 @@ concrete proposals, or answer the rest and name the figure left out).
 
 import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from itertools import chain, combinations
@@ -300,6 +301,33 @@ def _named_number(node: exp.Case | exp.Values) -> str:
     return ""
 
 
+def _starred(tree: exp.Expr, names: AbstractSet[str]) -> bool:
+    """Whether a star of a query's result shows a column by one of `names`. It shows each of the
+    source it names, or of all it reads: those a list or a select written here gives, by a star
+    of its own in turn. A table's are the catalog's."""
+    named = {w.alias.casefold(): w for w in tree.find_all(exp.CTE)}
+    stars = [(s, e) for s in _results(tree) for e in s.expressions if e.is_star]
+    read: set[int] = set()
+    while stars:
+        select, star = stars.pop()
+        of = star.table.casefold() if isinstance(star, exp.Column) else ""
+        for at in select.find_all(exp.Table, exp.Subquery, exp.Values):
+            if at.parent_select is not select or of not in ("", at.alias_or_name.casefold()):
+                continue
+            source: exp.Expr | None = at
+            if isinstance(at, exp.Table):
+                source = None if at.db else named.get(at.name.casefold())
+            if source is None or id(source) in read:
+                continue
+            read.add(id(source))
+            shown = [(s, e) for s in _results(source.this) for e in s.expressions]
+            called = [*source.alias_column_names, *(e.alias_or_name for _, e in shown)]
+            if any(name.casefold() in names for name in called):
+                return True
+            stars += [(s, e) for s, e in shown if e.is_star]
+    return False
+
+
 def _orders_only(tree: exp.Expr, node: exp.Case | exp.Values) -> bool:
     """Whether the numbers of `node` do no more than order the rows: named (_named_number),
     and by that name, or one a select on the way gives it, only ordered or grouped by, or
@@ -309,8 +337,6 @@ def _orders_only(tree: exp.Expr, node: exp.Case | exp.Values) -> bool:
     if not name:
         return False
     results = {id(s) for s in _results(tree)}
-    if any(isinstance(e, exp.Star) for s in _results(tree) for e in s.expressions):
-        return False
     if isinstance(node, exp.Case) and id(node.parent_select) in results:
         return False
     names = {name}
@@ -328,7 +354,7 @@ def _orders_only(tree: exp.Expr, node: exp.Case | exp.Values) -> bool:
             if isinstance(at, exp.Alias):
                 passed.add(at.alias.casefold())
         if passed <= names:
-            return True
+            return not _starred(tree, names)
         names |= passed
 
 
