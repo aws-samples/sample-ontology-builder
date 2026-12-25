@@ -27,6 +27,7 @@ from core.query.period_coverage import (
     said,
     still_unheld,
     unheld,
+    with_its_periods,
 )
 from core.query.spec import QuerySpec
 
@@ -1190,6 +1191,42 @@ def test_a_period_dropped_with_its_list_is_looked_for_in_every_reading_after():
     # Mended then, it is answered.
     found, given = _asked(question, first, dropped, first)
     assert (found.rows, len(given)) == ([["1", "5", "0.2"]], 3)
+
+
+def test_the_periods_a_reading_lists_are_added_to_what_the_one_after_it_states():
+    """Its periods alone, beside what the later one states; nothing where that one lists any."""
+    month, year = {"quote": "3월", "kind": "period"}, {"quote": "올해", "kind": "period"}
+    number, age = {"quote": "5번 이상", "kind": "number"}, {"quote": "65세 이상", "kind": "age"}
+    question = "올해 3월에 가입한 65세 이상 가운데 5번 이상 산 비율은?"
+
+    def of(*stated: dict) -> QuerySpec:
+        return QuerySpec.model_validate({"answerable": True, "stated": list(stated)})
+
+    first = of(month, number)
+    assert with_its_periods(question, first, of(age)) == of(age, month)
+    assert with_its_periods(question, first, of(age, year)) == of(age, year)
+
+
+def test_a_rate_is_asked_of_its_rows_and_then_of_its_period_once_each():
+    """The share a document defines of the first quarter's members of grade G, beside a pattern of
+    that grade: whether it is of those rows alone, then of which year the others are, is asked on
+    a reading of its own. What was told of its rows holds after the other is asked, and a mistake
+    in the reading after both is still sent back."""
+    known = _defined(_count("1분기 G등급", FIRST_QUARTER, G), _count("회원"), RATE)
+    like, no_date = _on("grade", "like", "G%"), _on("signup_on", "between", ["2026-01-01", "x"])
+
+    def of(*filters: dict) -> QuerySpec:
+        named = {"used_terms": [SHARE_OF_FIRST["label"]], "time_sense": "period"}
+        return _spec(["올해"], SHARE_OF_FIRST | {"filters": [*filters]}, **named)
+
+    for readings, rows in (
+        ((of(like), of(like), of(like)), ["0.333333", "1", "3"]),
+        ((of(like), of(), of()), ["0.2", "1", "5"]),
+        ((of(like), of(), of(THIS_YEAR)), ["0.25", "1", "4"]),
+        ((of(like), of(like), of(no_date), of(like)), ["0.333333", "1", "3"]),
+    ):
+        found, given = _asked("올해 G등급 회원의 1분기 가입 비중은?", *readings, known=known)
+        assert (found.rows, len(given)) == ([rows], len(readings))
 
 
 def test_what_is_told_of_a_definition_s_figure_is_told_apart_from_one_made_of_two():

@@ -24,6 +24,7 @@ from core.query.answer import RELATIONSHIP_UNKEPT, Answer, _held, answer
 from core.query.path import Path
 from core.query.plan_only import left_out_alone, relationship
 from core.query.refusals import SAID
+from core.query.restated_rows import RowsTold
 from core.query.spec import Condition, Dimension, Measure, QuerySpec
 from core.query.spec_attempt import SENT_BACK, AttemptState
 
@@ -502,3 +503,25 @@ def test_a_reading_told_it_may_leave_out_a_condition_leaves_out_its_relationship
     assert not may(of([a, c], [flights, definition]))
     assert not may(of([a], [definition]))
     assert not may(of([a], [flights, definition], [members]))
+    # Each path the others name is kept, and each figure: not one of them alone.
+    legs, two = ["", "d.legs", ""], partial(left_out_alone, least=of([a, c], [flights]))
+    assert two(of([a, c], [flights, legs]), of([a, b, c], [flights, legs]))
+    assert not two(of([a], [flights, legs]), of([a, b, c], [flights, legs]))
+    assert not two(of([a, c], [flights]), of([a, b, c], [flights, legs]))
+
+
+def test_a_relationship_may_be_left_out_on_the_reading_right_after_it_was_told_so():
+    """One read again after that for another mistake keeps what the reading before it selected."""
+    known, spec, _ = world()
+    one, other = (
+        spec.model_copy(update={"dimensions": [spec.dimensions[0].model_copy(update={"via": [j]})]})
+        for j in ("origin", "destination")
+    )
+    without = spec.model_copy(update={"dimensions": []})
+    told = RowsTold(frozenset({"doc:1"}), without)
+    state = AttemptState(known, written=one, roles_locked=True)
+    right_after = state.mend(0, one, "", SENT_BACK, rows_told=told)
+    assert right_after.keeps(one) and right_after.keeps(without) and not right_after.keeps(other)
+    later = right_after.mend(1, one, "", SENT_BACK)
+    assert later.rows_told == told
+    assert later.keeps(one) and not later.keeps(without)

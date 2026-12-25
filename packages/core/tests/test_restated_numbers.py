@@ -440,12 +440,22 @@ def test_a_column_no_value_is_known_of_may_be_the_condition_of_the_figure_that_a
             assert figure(view, whole, "그 값은?", LATES) == of_those
 
 
-def test_a_sum_alone_of_a_column_no_value_is_known_of_is_of_the_rows_said():
-    """3 late either way: no other figure is left on other rows."""
+def test_a_condition_on_a_column_no_value_is_known_of_is_of_the_rows_said():
+    """3 late of the one status there is of them, where no other figure is left on other rows, or
+    the whole question says its rows are these. 4 hours of the two repairs of 2, of one status: a
+    flag is 1, and an amount of 2 is none."""
     late, unknown = {**hours("l"), "column": "late"}, LATE.model_copy(update={"values": []})
-    held = single(late, "지각 건수")
-    said = spec(ref(held, filters=[cond("late", "=", "1")]))
-    assert figure(with_late(held, unknown, None), said, "그 값은?", LATES) == 3
+    of_it, alone = [cond("late", "=", "1")], single(late, "지각 건수")
+    each = definition("95", "상태당 지각", late, distinct("status"))
+    for asked in (
+        spec(ref(alone, filters=of_it)),
+        spec(ref(each, filters=of_it), filters=of_it),
+    ):
+        held = alone if asked.measures[0].definition == alone.id else each
+        assert figure(with_late(held, unknown, None), asked, "그 값은?", LATES) == 3
+    long = definition("96", "상태당 시간", hours("h"), distinct("status"))
+    of_two = spec(ref(long, filters=[cond("hours", "=", "2")]))
+    assert figure(world(long), of_two, "그 값은?") == 4.0
 
 
 def test_a_number_not_known_to_be_one_whatever_the_data_hold_is_as_it_is_written():
