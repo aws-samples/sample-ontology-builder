@@ -51,7 +51,9 @@ class Passages:
             analysis = self.analysis(p.document_id)
             if analysis is not None and not p._passage:
                 segment = self._segments[p.document_id, s.evidence.segment]
-                p._passage = own_passage(p.word, s, analysis.statements, segment)
+                read = p.structure or {}
+                column = "" if read.get("aggregation") else read.get("column") or ""
+                p._passage = own_passage(p.word, s, analysis.statements, segment, column)
         return bool(new)
 
     def _index(self, document_id: str) -> None:

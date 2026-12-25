@@ -41,10 +41,12 @@ def own_passage(
     statement: DocumentStatement,
     stated: Sequence[DocumentStatement],
     segment: Segment | None,
+    column: str = "",
 ) -> str:
     """The paragraph `statement` says `word` in, where it is of that word alone (module doc);
     "" elsewhere. A rule names its word in its sentence ("counted as ARV") and has no term of
-    its own. `stated`: the statements of its analysis."""
+    its own. `stated`: the statements of its analysis. `column`: the column the word was read
+    as, whose name a dictionary of the data heads its paragraph by."""
     names = _names(word)
     if statement.term.strip():
         its_own = _names(statement.term)
@@ -56,7 +58,10 @@ def own_passage(
     page, quote = segment.text, statement.evidence.quote
     places = [found.start() for found in re.finditer(re.escape(quote), page)] if quote else []
     spans = dict.fromkeys(paragraph(page, at, at + len(quote)) for at in places)
-    headed = [span for span in spans if span and names & _names(_lines(page[slice(*span)])[0])]
+    heads = {span: _lines(page[slice(*span)])[0] for span in spans if span}
+    headed = [
+        span for span, head in heads.items() if names & _names(head) or _is_column(head, column)
+    ]
     # Written in several places, it is the one its word heads.
     span = headed[0] if len(headed) == 1 else next(iter(spans)) if len(places) == 1 else None
     if span is None or span[1] - span[0] > _LONGEST:
@@ -80,6 +85,12 @@ def own_passage(
 
 def _lines(text: str) -> list[str]:
     return [line.strip(_MARKS) for line in text.splitlines() if line.strip(_MARKS)] or [""]
+
+
+def _is_column(head: str, column: str) -> bool:
+    """Whether a heading is a column's name as the data has it, alone or under its table's."""
+    name, said = column.strip().casefold(), head.casefold()
+    return bool(name) and (said == name or said.endswith(f".{name}"))
 
 
 def _names(term: str) -> set[str]:

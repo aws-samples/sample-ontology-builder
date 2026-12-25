@@ -101,6 +101,28 @@ def test_the_other_names_a_statement_gives_its_word_are_its_word_s():
     assert read("Net load", page, own.model_copy(update={"shape": None}), rule) == ""
 
 
+@pytest.mark.parametrize(
+    ("heading", "column", "its_own"),
+    [
+        ("sites.netload", "netload", True),
+        ("## netload", "netload", True),
+        ("dw.sites.day.netload", "day.netload", True),
+        # Another column's paragraph, one whose name only ends so, and no column read.
+        ("sites.grossload", "netload", False),
+        ("sites.subnetload", "netload", False),
+        ("sites.netload", "", False),
+    ],
+)
+def test_a_paragraph_headed_by_the_column_the_word_was_read_as_is_its_own(heading, column, its_own):
+    """A dictionary of the data heads its paragraphs by the columns' names; what one of them
+    says of another word ("above 7 is a strained site") takes nothing from it."""
+    page = f"{heading}\nHow hard a site works.\nBelow 3 is idle. Above 7 is a strained site."
+    own = stated(page, "How hard a site works.", "Net load")
+    strained = stated(page, "Above 7 is a strained site.", "Strained site")
+    found = own_passage("Net load", own, [own, strained], segment(page), column)
+    assert found == (page if its_own else "")
+
+
 def test_a_rule_says_the_word_its_paragraph_is_headed_by():
     """A rule states its word in its sentence and has no term: "counted as NL"."""
     page = "Net load (NL)\nWhat a site moves.\nA site is counted as NL above 7."
