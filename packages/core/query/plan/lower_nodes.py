@@ -1045,6 +1045,14 @@ def _rank(ctx: _Lowering, node: Rank) -> _Rel:
     below = _relation(ctx, node.input)
     order = [
         exp.Ordered(this=col(None, node.by), desc=True, nulls_first=False),
+        *(
+            exp.Ordered(
+                this=_placed(col(None, k.output), k.among) if k.among else col(None, k.output),
+                desc=k.desc,
+                nulls_first=k.nulls_first,
+            )
+            for k in node.ties
+        ),
         *(exp.Ordered(this=col(None, g)) for g in node.grain),
     ]
     number_of = exp.Window(
@@ -1114,13 +1122,16 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
         if isinstance(layer, Sort):
             among = any(k.among for k in layer.keys.keys)
             if rounded and layer is outermost:
-                # Ordered by its source's columns: an output's name would be the rounded one.
+                # Ordered by its source's columns, as an output's name would be the rounded one:
+                # what a key compared as shown is, by its place.
                 over = ctx.names("r")
                 query = _rounded(ctx, query, node, over).order_by(
                     *(
                         exp.Ordered(
                             this=_placed(col(over, k.output), k.among)
                             if k.among
+                            else number(positions[k.output])
+                            if k.as_shown and k.output in rounded
                             else col(over, k.output),
                             desc=k.desc,
                             nulls_first=k.nulls_first,

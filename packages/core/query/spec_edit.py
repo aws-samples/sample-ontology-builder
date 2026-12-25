@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 
 from core.query.held import HeldDefinition, split_tag
 from core.query.plan.held import canonical, collapsed, referenced, tagged
-from core.query.spec import Condition, ConditionTree, Measure, QuerySpec, required
+from core.query.spec import Condition, ConditionTree, Measure, OrderKey, QuerySpec, required
 
 PARTS = ("period", "subject", "grain", "measures", "definition", "order", "limit")
 
@@ -119,19 +119,16 @@ def _said_period(spec: QuerySpec) -> str:
 
 
 def _order(spec: QuerySpec) -> Hashable:
-    """The measure its rows are ranked by and which way: its sort's, else its top's."""
+    """What its rows are put in order by and which way: its sort's, else its top's measure."""
     if spec.dimension_order is not None:
         order = spec.dimension_order
         if order.dimension < len(spec.dimensions):
-            return (
-                "dimension",
-                _key(spec.dimensions[order.dimension], leave={"label"}),
-                order.descending,
-            )
+            return (_dimension(spec, order.dimension), order.descending)
     if spec.newest_period_first:
         return ("calendar", "newest_first")
     if spec.sort is not None:
-        return (_ranked(spec, spec.sort.measure), spec.sort.lowest)
+        keys = [(_ordered(spec, k), k.turned) for k in spec.sort.by]
+        return keys[0] if len(keys) == 1 else tuple(keys)
     if spec.top is not None:
         return (_ranked(spec, spec.top.measure), spec.top.lowest)
     return None
@@ -144,6 +141,18 @@ def _top(spec: QuerySpec) -> int | None:
 def _conditions(filters: Sequence[Condition | ConditionTree]) -> dict[Hashable, Condition]:
     # A condition the code placed (a defined concept's) is the code's to place again.
     return {canonical(c): c for c in required(filters) if c.defined is None}
+
+
+def _ordered(spec: QuerySpec, key: OrderKey) -> Hashable:
+    if key.measure is not None:
+        return _ranked(spec, key.measure)
+    return _dimension(spec, key.dimension or 0)
+
+
+def _dimension(spec: QuerySpec, index: int) -> Hashable:
+    if index >= len(spec.dimensions):
+        return ("dimension", index)
+    return ("dimension", _key(spec.dimensions[index], leave={"label"}))
 
 
 def _ranked(spec: QuerySpec, index: int) -> Hashable:

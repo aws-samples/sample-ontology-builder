@@ -1042,6 +1042,7 @@ def _derived_refusals() -> set[str]:
         _refusal(spec(top_per_group=TopPerGroup(dimension=3, n=1))),
         # A rank or an order by a measure the spec does not have (definition table order.asked).
         _refusal(spec(top=Top(n=3, measure=4))),
+        _refusal(spec(sort={"dimension": 4})),
         _refusal(spec(compare=[MeasureCompare(measure=4, op=">", value=1)])),
         _refusal(spec(compare=[MeasureCompare(measure=0, op=">")])),
         _refusal(

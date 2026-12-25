@@ -43,7 +43,7 @@ def _ordering_column(spec: QuerySpec, columns: list[str]) -> int | None:
     if len(extra) != 1 or len(wanted) + 1 != len(labels):
         return None
     index = extra[0]
-    if not ((spec.sort and spec.sort.measure == index) or (spec.top and spec.top.measure == index)):
+    if index not in spec.ordering_measures:
         return None
     measure = spec.measures[index]
     if measure.aggregation not in {"min", "max"} or not measure.table or not measure.column:

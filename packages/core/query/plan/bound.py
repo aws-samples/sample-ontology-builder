@@ -678,12 +678,14 @@ class BoundTopPerGroup:
 
 
 @dataclass(frozen=True)
-class BoundSort:
-    """The order the question asks its rows shown in (spec `sort`): by a measure, the
-    highest first or the lowest (definition table order.asked)."""
+class BoundOrder:
+    """One of what the question asks its rows in order by (spec `sort`, definition table
+    order.asked), the other None: a measure, the highest first, or a dimension, in its values'
+    own order; `turned`, the other way."""
 
-    measure: int
-    lowest: bool
+    measure: int | None
+    dimension: int | None
+    turned: bool
 
 
 @dataclass(frozen=True)
@@ -900,7 +902,7 @@ class BoundSpec:
     # the question ranks by another), and the order it asks them shown in (definition
     # table order.asked).
     ranked: int = 0
-    sort: BoundSort | None = None
+    sort: tuple[BoundOrder, ...] = ()
     dimension_order: DimensionOrder | None = None
     newest_period_first: bool = False
     # Figures made from the aggregated ones, groups kept after (M2).

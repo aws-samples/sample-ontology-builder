@@ -284,9 +284,15 @@ never force a question into fields that do not mean it.
 - The measures are in the order the question lists its columns; the figure it ranks or
   sorts by is named apart, never moved first for it: `top.measure` is the position of
   the figure the first or last n are ranked by, when it is not the first (a computed
-  or derived figure is ranked as itself, never as a stored column of a similar name);
-  `sort` is the figure and direction the question asks every row shown in, with or
-  without `top`. Leave both out when the question asks no order.
+  or derived figure is ranked as itself, never as a stored column of a similar name).
+- `sort` is the order the question asks the rows shown in, with or without `top`: what
+  orders them first, and in `then` each next thing, for the rows alike in those before
+  ("by branch, the largest sales first in each", "점수 높은 순, 같으면 이름순", "日付順、
+  同じ日は売上の多い順"). Each is a measure's position (highest first, or `lowest`) or a
+  dimension's (the earliest day, the smallest number, the first of the alphabet first,
+  or `descending`). A breakdown the question asks for ("sales by branch") is not an order
+  by it. Rows tied for the last place of `top` are taken by what `sort` names after that
+  figure. Leave `top` and `sort` out when the question asks no order.
 - `outputs`: each thing the question asks the result to show (and what a `terms`
   meaning of its words asks too), in their words and order, each shown by the dimension
   or measure whose `label` is in `column`. Record one these fields cannot show (a value

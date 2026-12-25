@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
+from itertools import takewhile
 from typing import Any, Literal
 
 from core.knowledge.row_identity import row_identity_of
@@ -94,6 +95,7 @@ from core.query.plan.nodes import (
     Scan,
     SemiJoin,
     Sort,
+    SortKey,
     TimedAgg,
     TimelessAgg,
     TimeSpine,
@@ -1132,18 +1134,28 @@ def _keys_of(roster: Roster) -> tuple[GrainKey, ...]:
 def _row_pick_notes(said: Said, plan: Plan, spec: BoundSpec) -> None:
     """Definition table top.rows (D41): the cut picked rows of the counted table, its ties told
     apart by the key (else by every column it shows, rows alike in them one), in the
-    ranking's direction."""
+    ranking's direction; those alike in what the question orders them by after the figure
+    too, where it does (order.asked), a key it orders by itself in that direction."""
     rows = spec.rows
     cut = next((n for n in walk(plan) if isinstance(n, Limit) and n.source), None)
-    if rows is None or cut is None:
+    if rows is None or cut is None or not isinstance(cut.input, Sort):
         return
-    labels = {d.index: d.label for d in spec.dimensions}
-    by = ", ".join(labels[i] for i in rows.keys)
+    labels = {f"d{d.index}": d.label for d in spec.dimensions}
+    shown = {**_output_labels(plan), **labels}
+    order = cut.input.keys.keys
+    first = next(i for i, k in enumerate(order) if k.output in {f"d{i}" for i in rows.keys})
+    alike = ", ".join(shown.get(k.output, "") for k in order[:first])
+    down = order[first].desc
+    apart = [
+        k.output
+        for k in takewhile(lambda k: k.desc is down, order[first:])
+        if k.output in {f"d{i}" for i in rows.keys}
+    ]
     kind = "key" if rows.keyed else "columns"
-    code = f"top.ties_{kind}" + ("_low" if spec.lowest else "")
-    measure = _output_labels(plan).get(f"m{spec.ranked}", "")
+    code = f"top.ties_{kind}" + ("" if down else "_low")
     table = rows.table.label or rows.table.name
-    said.add(cut, note(code, table=table, measure=measure, **{kind: by}))
+    by = ", ".join(labels[o] for o in apart)
+    said.add(cut, note(code, table=table, measure=alike, **{kind: by}))
 
 
 def _one_newest_day(said: Said) -> None:
@@ -1490,6 +1502,13 @@ def _agg(m: TimedAgg | TimelessAgg) -> dict[str, Any]:
     return out
 
 
+def _key_text(k: SortKey) -> str:
+    # A key by place among ranges or labels says them (dim.bins, dim.labels).
+    among = f" among ({', '.join(k.among)})" if k.among else ""
+    way = f"{'desc' if k.desc else 'asc'} nulls {'first' if k.nulls_first else 'last'}"
+    return f"{k.output}{among} {way}{', as shown' if k.as_shown else ''}"
+
+
 def describe(node: Part) -> dict[str, Any]:
     """The plan as the web draws it: each node, what it reads, why, and from which field."""
     out: dict[str, Any] = {"node": type(node).__name__, "source": sorted(node.source)}
@@ -1577,12 +1596,7 @@ def describe(node: Part) -> dict[str, Any]:
         )
     elif isinstance(node, Sort):
         out.update(
-            keys=[
-                # A key by place among ranges or labels says them (dim.bins, dim.labels).
-                f"{k.output}{f' among ({", ".join(k.among)})' if k.among else ''}"
-                f" {'desc' if k.desc else 'asc'} nulls {'first' if k.nulls_first else 'last'}"
-                for k in node.keys.keys
-            ],
+            keys=[_key_text(k) for k in node.keys.keys],
             **({"first": "the row read beyond those shown"} if node.beyond_first else {}),
         )
     elif isinstance(node, Limit):
@@ -1624,7 +1638,12 @@ def describe(node: Part) -> dict[str, Any]:
             ]
         )
     elif isinstance(node, Rank):
-        out.update(by=f"{node.by} desc", per=node.per, n=node.n)
+        out.update(
+            by=f"{node.by} desc",
+            per=node.per,
+            n=node.n,
+            **({"ties": [_key_text(k) for k in node.ties]} if node.ties else {}),
+        )
     elif isinstance(node, InnerRows) and node.shares is not None:
         # Definition table over.top_share: each percent's rows, and whose top share each is in.
         shares = node.shares

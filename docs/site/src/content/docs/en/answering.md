@@ -326,10 +326,12 @@ An editor can confirm an answer that has SQL with **This is right · keep as a c
 
 The QuerySpec path orders rows in the plan:
 
-1. A sort the question asks (`sort`) is the shown order.
-2. With `top`, the first n by the ranked measure are kept.
+1. A sort the question asks (`sort`) is the shown order. It is by a figure (highest first, or lowest) or by a breakdown (its values ascending, or descending), and then, for rows alike in it, by each thing the question names next ("by branch, the largest sales first in each"). Rows with no value come last. A figure another thing follows is compared as the answer shows it, after rounding.
+2. With `top`, the first n by the ranked measure are kept. Rows tied for the last place are taken in the order the sort names after that measure.
 3. Otherwise a result with a time bucket is shown in time order, and when cut it keeps the newest buckets.
 4. Otherwise bins and labels keep their defined order, and other rows are ordered by the first measure, highest first (by a ratio or difference made of two measures, when the answer has one).
+
+With `offset` and no `top`, the rows skipped are the first n of the order asked or, when none is asked, of the first figure above.
 
 Every order ends in the whole set of group columns, so equal figures never make the rows differ from one run to the next.
 

@@ -143,8 +143,9 @@ PLAIN = snapshot(
 # label says it in any language or form (`assumed_terms`).
 # Repinned 2026-12-25 for intent: rows of another table within days of this row's own date
 # are `rows_in` with `start_days` and `end_days`.
+# Repinned 2026-12-25 for intent: `sort` orders the rows by several things in turn.
 BEFORE = {
-    intent: "d6e6a4a831cae8ec206d9b8f6ca3140a82ea8fdc20ed22d21ca8357f622bc615",
+    intent: "7fa0f1275712a1e48d8f11ed44a8ff1e1c37d71cd136418faf9b62b3ffc7011d",
     sparql: "bd7099d1d7c31b00690c41276e1f59387e1300a5f303ccb01eba6c0ca3ebda00",
     direct: "6b9996b14aaad7212937a8db142aaac5913269e869816474a29cd16898399499",
 }

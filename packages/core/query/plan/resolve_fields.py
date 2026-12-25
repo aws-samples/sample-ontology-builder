@@ -54,13 +54,13 @@ from core.query.plan.bound import (
     BoundLater,
     BoundMeasure,
     BoundNumber,
+    BoundOrder,
     BoundOverall,
     BoundPeriod,
     BoundPoint,
     BoundPredicate,
     BoundRowsIn,
     BoundRule,
-    BoundSort,
     BoundSpan,
     BoundSpec,
     BoundTopPerGroup,
@@ -2037,8 +2037,7 @@ def overall_checked(spec: QuerySpec) -> None:
         if m.gap is not None or m.ranked_by is not None or spec.top_share is not None:
             raise Unsupported("plan.unplanned", field=f"measures[{i}].overall")
     ranks = [
-        *([spec.top.measure] if spec.top else []),
-        *([spec.sort.measure] if spec.sort else []),
+        *spec.ordering_measures,
         *([spec.top_per_group.measure] if spec.top_per_group else []),
     ]
     for ref in ranks:
@@ -2055,22 +2054,26 @@ def overall_checked(spec: QuerySpec) -> None:
             raise Unsupported("overall.along", measure=m.label)
 
 
-def ranking(spec: QuerySpec) -> tuple[int, BoundSort | None]:
+def ranking(spec: QuerySpec) -> tuple[int, tuple[BoundOrder, ...]]:
     """The measure the rows are ranked by for top and offset (top.measure, else the first
     not counted over every row: definition table measure.overall) and the order the
-    question asks them shown in (sort), each a measure of the spec (definition table
-    order.asked)."""
+    question asks them shown in (sort), each a measure or a dimension of the spec (definition
+    table order.asked)."""
     first = next(
         (i for i, m in enumerate(spec.measures) if m.overall is None and m.labels is None), 0
     )
     ranked = spec.top.measure if spec.top else first
-    asked = spec.sort
-    for measure in (ranked, *([asked.measure] if asked else [])):
+    asked = spec.sort.by if spec.sort else []
+    by_measure = spec.sort.by_measures if spec.sort else []
+    for measure in (ranked, *by_measure):
         if spec.measures and not 0 <= measure < len(spec.measures):
             raise ResolveError("order.index", measure=measure)
-    if asked is not None and not spec.measures:
+    if by_measure and not spec.measures:
         raise ResolveError("top.no_measure")
-    return ranked, BoundSort(asked.measure, asked.lowest) if asked else None
+    for key in asked:
+        if key.dimension is not None and not 0 <= key.dimension < len(spec.dimensions):
+            raise ResolveError("order.dimension", dimension=key.dimension)
+    return ranked, tuple(BoundOrder(k.measure, k.dimension, k.turned) for k in asked)
 
 
 def _top_per_group(spec: QuerySpec) -> BoundTopPerGroup | None:

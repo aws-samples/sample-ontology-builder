@@ -764,6 +764,9 @@ class SortKey:
     nulls_first: bool = False
     # Ordered by these values' places, not by the value (a breakdown's ranges).
     among: tuple[str, ...] = ()
+    # Compared as the answer shows it, a figure rounded to its decimals as rounded: rows showing
+    # one value are in the next key's order (definition table order.asked).
+    as_shown: bool = False
 
 
 @dataclass(frozen=True)
@@ -1201,7 +1204,8 @@ class Derive(Part):
 @dataclass(frozen=True, kw_only=True)
 class Rank(Part):
     """The first n rows by `by` (highest first, no value last) within each `per`, ties
-    broken by the whole grain: every row has one place (I4)."""
+    broken by what the question orders them by next (`ties`), then by the whole grain: every
+    row has one place (I4)."""
 
     input: Relation
     by: str
@@ -1210,6 +1214,7 @@ class Rank(Part):
     grain: tuple[str, ...]
     # Definition table id.per_group: which identifier `per` is, a group of its own with it.
     per_kind: str | None = None
+    ties: tuple[SortKey, ...] = ()
 
     def __post_init__(self) -> None:
         _answers_only(self.input, self)

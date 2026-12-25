@@ -457,6 +457,18 @@ JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in
 # the question asks of (its conditions, its days, its rows elsewhere and what is said beside
 # the id) and then the number of those. Beside it stands only what is computed of it.
 
+# D55 (definition table order.asked) A question may order its rows by several things: by the
+# first; those alike in it by the next; those alike in every one of them as the breakdown's keys
+# put them (D11). A measure is highest first (`lowest`: the other way); a dimension by its values
+# as SQL orders their type, the ranges and labels of a breakdown by their places (D21, D38)
+# (`descending`: the other way). No value is last either way. A place counted within a breakdown
+# is asked after that breakdown (D11) unless the question orders by the breakdown itself, before
+# or after it. A figure another follows is compared as the answer shows it (D44): of rows showing
+# one value the next decides; the last is compared by its value before it is rounded. The first n
+# (top, offset, n per group) are the ones of the ranked figure's values before; the rows it finds
+# tied are taken as the question orders them after that figure, where it orders by it the same
+# way, and only then as D11 and D41 say.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -506,6 +518,17 @@ class Row:
     required: bool = True
 
 
+@dataclass(frozen=True)
+class Asked:
+    """D55: one of what the question orders its rows by: a column of the answer, and its way."""
+
+    column: int
+    descending: bool
+    figure: bool = False
+    among: tuple[str, ...] = ()  # a breakdown of labels: their order (D38)
+    bins: bool = False  # a breakdown of ranges: theirs (D21)
+
+
 @dataclass
 class Answer:
     labels: list[str]
@@ -524,6 +547,8 @@ class Answer:
     within: tuple[int, ...] = ()
     within_among: tuple[str, ...] = ()  # a breakdown of labels: their order (D38)
     within_bins: bool = False  # a breakdown of ranges: theirs (D21)
+    # D55: what an "asked" order is by, the first first.
+    asked: tuple[Asked, ...] = ()
     # A top/offset/per-group cut falls inside tied values: several row sets are right.
     tied_cut: bool = False
     # The ranked values the cut kept, and every row it chose among (for a tied cut).
@@ -1534,7 +1559,7 @@ def _with_trees(spec: QuerySpec) -> QuerySpec:
             raise Undefined("labels.fields", f"{m.label}: {taken}")
     used = [
         *([spec.top.measure] if spec.top else []),
-        *([spec.sort.measure] if spec.sort else []),
+        *(k.measure for k in (spec.sort.by if spec.sort else []) if k.measure is not None),
         *([spec.top_per_group.measure] if spec.top_per_group else []),
         *(x for c in spec.compare for x in (c.measure, c.other) if x is not None),
         *(x for m in spec.measures if m.derive for x in _derived_from(m.derive)),
@@ -4228,6 +4253,7 @@ def _unshown(answer: Answer, asked: int) -> Answer:
         keys=asked,
         rows=[own(r) for r in answer.rows],
         candidates=[own(r) for r in answer.candidates],
+        asked=tuple(replace(x, column=x.column - added) if x.figure else x for x in answer.asked),
     )
 
 
@@ -5254,7 +5280,7 @@ def _refuse_overall(spec: QuerySpec) -> None:
             raise uncovered("overall.unplanned", m.label)
     for ref in [
         *([spec.top.measure] if spec.top else []),
-        *([spec.sort.measure] if spec.sort else []),
+        *(k.measure for k in (spec.sort.by if spec.sort else []) if k.measure is not None),
         *([spec.top_per_group.measure] if spec.top_per_group else []),
     ]:
         if ref in beside:
@@ -6495,7 +6521,7 @@ def within_place(answer: Answer, values: Sequence[Any]) -> tuple:
 def _ordered_within(answer: Answer, spec: QuerySpec, dims: list[DimRead]) -> None:
     """D11, definition table order.asked: a sort asked by a place counted within a
     breakdown (derive.within) orders the rows by that breakdown first (Answer.within)."""
-    assert spec.sort is not None
+    assert spec.sort is not None and spec.sort.measure is not None
     if not 0 <= spec.sort.measure < len(spec.measures):
         return
     d = spec.measures[spec.sort.measure].derive
@@ -6503,11 +6529,74 @@ def _ordered_within(answer: Answer, spec: QuerySpec, dims: list[DimRead]) -> Non
         return
     dim = dims[d.within].dim
     answer.within = (d.within,)
-    if dim.labels is not None:
-        written = [b.label for b in dim.labels.branches]
-        written += [dim.labels.otherwise] if dim.labels.otherwise is not None else []
-        answer.within_among = tuple(dict.fromkeys(written))
+    answer.within_among = _labels_written(dim)
     answer.within_bins = dim.bins is not None
+
+
+def _labels_written(dim: Dimension) -> tuple[str, ...]:
+    """D38: a breakdown's labels in the order written, `otherwise` last, each once."""
+    if dim.labels is None:
+        return ()
+    written = [b.label for b in dim.labels.branches]
+    written += [dim.labels.otherwise] if dim.labels.otherwise is not None else []
+    return tuple(dict.fromkeys(written))
+
+
+def _asked_order(spec: QuerySpec, dims: list[DimRead], k: int) -> list[Asked]:
+    """D55: what the rows are ordered by, each once, its first place kept."""
+
+    def breakdown(i: int, descending: bool) -> Asked:
+        dim = dims[i].dim
+        return Asked(i, descending, among=_labels_written(dim), bins=dim.bins is not None)
+
+    assert spec.sort is not None
+    itself = {key.dimension for key in spec.sort.by}
+    found: list[Asked] = []
+    for key in spec.sort.by:
+        if key.dimension is not None:
+            found.append(breakdown(key.dimension, key.descending))
+            continue
+        assert key.measure is not None
+        d = spec.measures[key.measure].derive
+        if (
+            d is not None
+            and d.op in RANK_OPS
+            and d.within is not None
+            and 0 <= d.within < len(dims)
+            and d.within not in itself
+        ):
+            found.append(breakdown(d.within, False))
+        found.append(Asked(k + key.measure, not key.lowest, figure=True))
+    once: dict[int, Asked] = {}
+    for asked in found:
+        once.setdefault(asked.column, asked)
+    return list(once.values())
+
+
+def asked_place(asked: Asked, value: Any) -> tuple:
+    """D55: a value's place in one of what the rows are ordered by, no value last."""
+    if asked.figure:
+        return _rank_key(value, asked.descending)
+    if asked.among or asked.bins:
+        if asked.bins:
+            unknown, at = bin_rank(value)
+        else:
+            unknown = value not in asked.among
+            at = 0 if unknown else asked.among.index(value)
+        return (1, 0) if unknown else (0, -at if asked.descending else at)
+    return _tie_key(value.value if isinstance(value, Who) else value, asked.descending)
+
+
+def _asked_places(order: Sequence[Asked], row: Row) -> tuple:
+    return tuple(asked_place(asked, row.values[asked.column]) for asked in order)
+
+
+def _asked_after(order: Sequence[Asked], column: int, descending: bool) -> Sequence[Asked]:
+    """D55: what the question orders by after the figure in `column`, ordered that way."""
+    for i, asked in enumerate(order):
+        if asked.figure and (asked.column, asked.descending) == (column, descending):
+            return order[i + 1 :]
+    return ()
 
 
 def _cut(
@@ -6533,6 +6622,16 @@ def _cut(
                 kept.append(Row(r.values, False))
         rows = kept
     answer.candidates = list(rows)
+    order: Sequence[Asked] = ()
+    if spec.sort is not None and (spec.sort.then or spec.sort.dimension is not None):
+        for key in spec.sort.by:
+            if key.measure is not None and not spec.measures:
+                raise Undefined("top.no_measure")
+            if key.measure is not None and not 0 <= key.measure < len(spec.measures):
+                raise Undefined("order.index")
+            if key.dimension is not None and not 0 <= key.dimension < len(dims):
+                raise Undefined("order.dimension")
+        order = _asked_order(spec, dims, k)
     loose = False
     lo = hi = None
     if spec.top_per_group is not None:
@@ -6544,66 +6643,74 @@ def _cut(
             groups.setdefault(r.values[tpg.dimension], []).append(r)
         kept: list[Row] = []
         lo = hi = 0
+        after = _asked_after(order, k + tpg.measure, True)
+
+        def place(r: Row) -> tuple:
+            return (_rank_key(r.values[k + tpg.measure], True), *_asked_places(after, r))
+
         for members in groups.values():
-            if any(isinstance(r.values[k + tpg.measure], Loose) for r in members):
+            read = [k + tpg.measure, *(asked.column for asked in after)]
+            if any(isinstance(r.values[i], Loose) for r in members for i in read):
                 loose = True  # a value read two ways (D6) ranks two ways
-            req = sorted(
-                (r for r in members if r.required),
-                key=lambda r: _rank_key(r.values[k + tpg.measure], True),
-            )
+            req = sorted((r for r in members if r.required), key=place)
             kept += req[: tpg.n]
             if len(req) < tpg.n:
                 # The group's optional rows (D6) may fill the places its rows leave.
                 kept += [r for r in members if not r.required]
             lo += min(tpg.n, len(req))
             hi += min(tpg.n, len(members))
-            if len(req) > tpg.n and _rank_key(req[tpg.n - 1].values[k + tpg.measure], True) == (
-                _rank_key(req[tpg.n].values[k + tpg.measure], True)
-            ):
+            if len(req) > tpg.n and place(req[tpg.n - 1]) == place(req[tpg.n]):
                 loose = True
             if len(members) > len(req) and len(req) < tpg.n:
                 loose = True
         rows = kept
         answer.candidates = [r for r in answer.candidates]
-    # D11, definition table order.asked: top and offset rank by top.measure (the first
-    # unless named); a sort asked shows the rows by its measure, and ranks them where no
-    # top cuts them.
-    named = [spec.top.measure if spec.top else 0, *([spec.sort.measure] if spec.sort else [])]
+    # D11, definition table order.asked: top ranks by top.measure; a sort asked shows the
+    # rows by its measure, and ranks them where no top cuts them: the rows after the first n
+    # (offset, no top) are after the first n of the order asked, else of the one shown.
+    single = spec.sort is not None and not order
+    named = [spec.top.measure if spec.top else 0, *([spec.sort.measure] if single else [])]
     if any(spec.measures and not 0 <= m < len(spec.measures) for m in named):
         raise Undefined("order.index")
-    if spec.sort is not None and not spec.measures:
+    if single and not spec.measures:
         raise Undefined("top.no_measure")
-    cutting = bool(spec.top or spec.offset)
     by = k + (spec.top.measure if spec.top else _made_ranks(spec))
     descending = not (spec.top and spec.top.lowest)
-    if spec.sort is not None and not cutting:
+    if single and spec.top is None:
         by, descending = k + spec.sort.measure, not spec.sort.lowest
     answer.descending = descending
-    ranked = sorted(
-        [r for r in rows if r.required], key=lambda r: _rank_key(r.values[by], descending)
-    )
+    placed = bool(order) and spec.top is None  # every row has its place in the order asked
+    after = order if placed else _asked_after(order, by, descending)
+
+    def picked(r: Row) -> tuple:
+        """What the first n are taken by (every row's place, where no top cuts them)."""
+        first = () if placed else (_rank_key(r.values[by], descending),)
+        return (*first, *_asked_places(after, r))
+
+    ranked = sorted([r for r in rows if r.required], key=picked)
     optional = [r for r in rows if not r.required]
     limit = spec.limit if spec.top else contract.ROWS_SHOWN
-    if any(isinstance(r.values[by], Loose) for r in ranked) and (
+    ranks = [*([] if placed else [by]), *(asked.column for asked in after)]
+    if any(isinstance(r.values[i], Loose) for r in ranked for i in ranks) and (
         spec.top or spec.offset or len(ranked) > limit
     ):
         loose = True  # a value read two ways (D6) ranks two ways
     if spec.top or spec.offset:
         start, stop = spec.offset, spec.offset + limit
+        if placed:
+            _refuse_shown_cut(order, spec)
         if ties is not None:
             rest = [i for i in range(k) if i not in ties]
             ranked.sort(
                 key=lambda r: (
-                    _rank_key(r.values[by], descending),
+                    *picked(r),
                     *(_tie_key(r.values[i], descending) for i in ties),
                     *(_tie_key(r.values[i], False) for i in rest),
                 )
             )
         chosen = ranked[start:stop]
         for edge in (start, stop) if ties is None else ():
-            if 0 < edge < len(ranked) and _rank_key(ranked[edge - 1].values[by], descending) == (
-                _rank_key(ranked[edge].values[by], descending)
-            ):
+            if 0 < edge < len(ranked) and picked(ranked[edge - 1]) == picked(ranked[edge]):
                 loose = True
         if optional:
             loose = True
@@ -6630,10 +6737,9 @@ def _cut(
             )
             rows = by_time[:limit]
         else:
+            _refuse_shown_cut(order, spec)
             rows = ranked[:limit]
-            if _rank_key(ranked[limit - 1].values[by], descending) == _rank_key(
-                ranked[limit].values[by], descending
-            ):
+            if picked(ranked[limit - 1]) == picked(ranked[limit]):
                 loose = True
         lo = hi = len(rows)
     else:
@@ -6645,7 +6751,9 @@ def _cut(
     answer.tied_cut = loose
     answer.count_bounds = (lo, hi) if lo is not None else None
     binned = next((i for i, dr in enumerate(dims) if dr.kind in ("bins", "labels")), None)
-    if spec.sort is not None:
+    if order:
+        answer.order, answer.asked = "asked", tuple(order)
+    elif spec.sort is not None:
         # Shown in the order asked: by its measure, whatever the cut ranked by.
         answer.order, answer.ranked = "rank", spec.sort.measure
         answer.descending = not spec.sort.lowest
@@ -6670,6 +6778,14 @@ def _cut(
         answer.order, answer.ranked = "rank", by - k
     answer.rows = rows
     return answer
+
+
+def _refuse_shown_cut(order: Sequence[Asked], spec: QuerySpec) -> None:
+    """D55: rows cut in an order that compares a figure as the answer shows it are not said
+    here, where the values are the ones before they are rounded (D44)."""
+    followed = any(asked.figure for asked in order[:-1])
+    if followed and any(m.decimals is not None for m in spec.measures):
+        raise uncovered("order.shown_cut", "cut by a figure as it is shown")
 
 
 def _made_ranks(spec: QuerySpec) -> int:

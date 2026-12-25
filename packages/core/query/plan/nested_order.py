@@ -36,8 +36,10 @@ def supported(spec: QuerySpec, question: str | None) -> bool:
         return False
     if not spec.dimensions:
         return not (spec.windows or spec.funnel or spec.during or spec.top_share)
+    if spec.sort and (spec.sort.measure is None or spec.sort.then):
+        return False
     order = spec.sort or spec.top
-    if order is None or not 0 <= order.measure < len(spec.measures):
+    if order is None or order.measure is None or not 0 <= order.measure < len(spec.measures):
         return False
     if spec.top and (spec.top.lowest != order.lowest or spec.top.measure != order.measure):
         return False

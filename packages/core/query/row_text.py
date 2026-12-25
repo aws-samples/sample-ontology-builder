@@ -409,7 +409,7 @@ def _internal_columns(
             and not m.model_dump(
                 exclude_defaults=True, exclude={"label", "table", "column", "aggregation"}
             )
-            and any(order and order.measure == i for order in (spec.sort, spec.top))
+            and i in spec.ordering_measures
             and any(
                 d.label in ids
                 and (d.table, d.column) == (m.table, m.column)

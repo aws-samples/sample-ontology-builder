@@ -250,7 +250,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # one whose number is made of each thing's own, are written by their ids alone
         # (query/intent/held-things); sent only where one is held, so no request without one
         # changed.
-        == "ab44ffdf7b83a86dbc64fe23d0dce43a2f6f9b4a1c9f4379402cc408e6326866"
+        # Repinned 2026-12-25: `sort` orders the rows by several things in turn, a breakdown
+        # or a figure each, and those tied for the last place of `top` by what follows it.
+        == "4ea2a15b461c6e7072e7b91de94e8697af88452bf1636f87ef0d4763752d6c65"
     )
 
 

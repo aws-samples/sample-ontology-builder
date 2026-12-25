@@ -92,6 +92,19 @@ def _named(measure: Measure, metrics: dict[str, MetricKnowledge]) -> str:
     )
 
 
+def _asked_order(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
+    """What the rows shown are in order by, the first first, in words."""
+    said = []
+    for key in spec.sort.by if spec.sort else []:
+        if key.measure is not None and key.measure < len(spec.measures):
+            way = "낮은 순" if key.turned else "높은 순"
+            said.append(f"{_named(spec.measures[key.measure], metrics)} {way}")
+        elif key.dimension is not None and key.dimension < len(spec.dimensions):
+            way = "내림차순" if key.turned else "오름차순"
+            said.append(f"{spec.dimensions[key.dimension].label} {way}")
+    return "보이는 순서: " + ", ".join(said)
+
+
 def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
     """The ranked rows the answer keeps, in words, from the rules that cut them: the
     ranks of the whole answer (ranks.rank_window) and the first n of each group."""
@@ -100,6 +113,8 @@ def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
     if order is not None and order.dimension < len(spec.dimensions):
         direction = "내림차순" if order.descending else "오름차순"
         said.append(f"{spec.dimensions[order.dimension].label} {direction}")
+    if spec.sort and (spec.sort.then or spec.sort.dimension is not None):
+        said.append(_asked_order(spec, metrics))
     window = rank_window(spec)
     ranked = spec.top.measure if spec.top else 0
     if window and 0 <= ranked < len(spec.measures):

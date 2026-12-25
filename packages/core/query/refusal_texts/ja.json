@@ -119,6 +119,7 @@
   "near.filter_table": "近い行の条件はそのテーブル（{{other}}）の列にだけかけます：{{table}}。",
   "near.no_coordinates": "{{table}}には座標の列（緯度・経度）がないため距離を測れません。",
   "near.table": "近いかどうかは数えるテーブル（{{counted}}）の行でだけ見ます：{{table}}の行で定義した関係です。",
+  "order.dimension": "並び順を決める基準({{dimension}})がありません。",
   "order.index": "順位または並び順を決める測定値({{measure}})がありません。",
   "over.aggregation": "{{measure}}: 段階ごとの結果を再び集める方法を決められず、計算しませんでした。",
   "over.measures": "段階に分けて計算する質問の対象ごとの段階には、対象ごとに数える値が必要です。",

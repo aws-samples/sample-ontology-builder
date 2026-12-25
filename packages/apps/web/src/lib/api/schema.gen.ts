@@ -11864,6 +11864,34 @@ export interface components {
             join_path?: components["schemas"]["JoinPathChoice"] | null;
         };
         /**
+         * OrderKey
+         * @description One of what the rows are put in order by: a measure, or a dimension. Exactly one.
+         */
+        OrderKey: {
+            /**
+             * Measure
+             * @description 정렬할 measures의 순서(0부터, 파생 측정값도 된다). 높은 값부터이고, 낮은 값부터면 lowest
+             */
+            measure?: number | null;
+            /**
+             * Lowest
+             * @description measure를 낮은 값부터
+             * @default false
+             */
+            lowest: boolean;
+            /**
+             * Dimension
+             * @description 측정값이 아니라 기준으로 정렬할 때 dimensions의 순서(0부터). 이른 날짜, 작은 값, 가나다순부터이고, 거꾸로면 descending
+             */
+            dimension?: number | null;
+            /**
+             * Descending
+             * @description dimension을 거꾸로: 늦은 날짜, 큰 값부터
+             * @default false
+             */
+            descending: boolean;
+        };
+        /**
          * Outcomes
          * @description One operation's outcome values on a column: which values mark its success and which
          *     its failure, as the model read the values and their labels.
@@ -13008,7 +13036,7 @@ export interface components {
             top?: components["schemas"]["Top"] | null;
             /** @description Display groups by this dimension after any top selection by measure. */
             dimension_order?: components["schemas"]["DimensionOrder"] | null;
-            /** @description 질문이 행을 보일 순서를 한 측정값으로 정할 때만 (예: 'X 순으로 정렬', 'X가 높은 순으로'): 그 측정값과 방향. top이 있으면 top의 n개를 고른 뒤 이 순서로 보인다. 상위·하위 n개를 고를 순위는 top.measure */
+            /** @description 질문이 행을 보일 순서를 정할 때만 (예: 'X 순으로 정렬', 'X가 높은 순으로', '날짜순, 같은 날은 이름순'): 첫 기준과 방향, 그다음 기준은 then에. top이 있으면 top의 n개를 고른 뒤 이 순서로 보인다. 상위·하위 n개를 고를 순위는 top.measure이고, 그 순위가 같은 행은 여기서 그 측정값 뒤에 적은 기준으로 고른다 */
             sort?: components["schemas"]["Sort"] | null;
             /**
              * Newest Period First
@@ -15013,22 +15041,39 @@ export interface components {
         };
         /**
          * Sort
-         * @description The order the question asks the rows shown in, by one measure, the highest first or
-         *     the lowest: every row, or the top n once they are picked (definition table
-         *     order.asked).
+         * @description The order the question asks the rows shown in, by a measure or a dimension, then by
+         *     each of `then` among the rows alike in those before: every row, or the top n once they
+         *     are picked (definition table order.asked).
          */
         Sort: {
             /**
              * Measure
-             * @description 정렬할 measures의 순서(0부터, 파생 측정값도 된다)
+             * @description 정렬할 measures의 순서(0부터, 파생 측정값도 된다). 높은 값부터이고, 낮은 값부터면 lowest
              */
-            measure: number;
+            measure?: number | null;
             /**
              * Lowest
-             * @description true: 낮은 값부터
+             * @description measure를 낮은 값부터
              * @default false
              */
             lowest: boolean;
+            /**
+             * Dimension
+             * @description 측정값이 아니라 기준으로 정렬할 때 dimensions의 순서(0부터). 이른 날짜, 작은 값, 가나다순부터이고, 거꾸로면 descending
+             */
+            dimension?: number | null;
+            /**
+             * Descending
+             * @description dimension을 거꾸로: 늦은 날짜, 큰 값부터
+             * @default false
+             */
+            descending: boolean;
+            /**
+             * Then
+             * @description 앞의 것이 같은 행을 차례로 가르는 다음 기준 (예: '지점별로, 그 안에서 매출이 큰 순' → 지점 dimension, then 매출 measure)
+             * @default []
+             */
+            then: components["schemas"]["OrderKey"][];
         };
         /** Source */
         Source: {

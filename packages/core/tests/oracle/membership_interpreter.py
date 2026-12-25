@@ -350,6 +350,8 @@ def evaluate(
     if unclassified and not chosen:
         groups[None] = unclassified
     lowest = bool(spec.top and spec.top.lowest)
+    if spec.sort is not None and (spec.sort.then or spec.sort.measure is None):
+        raise Undefined("order.asked", "categories by more than the count", strict=False)
     if spec.sort is not None and spec.top is None:
         lowest = spec.sort.lowest  # no cut: every category by the count, as asked
     ordered = sorted(

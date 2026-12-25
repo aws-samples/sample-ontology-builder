@@ -14,6 +14,7 @@ shown. What the rows are read over is decided here once:
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from itertools import pairwise
@@ -1145,11 +1146,59 @@ def within_keys(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
     return (f"d{dimension.index}",)
 
 
+def asked_order(spec: BoundSpec, keys: list[GrainKey]) -> list[SortKey]:
+    """Definition table order.asked: what the question asks the rows in order by, the first
+    first, each once and no value last. A breakdown is ordered by its values, one of ranges or
+    labels by their places. A figure another key follows is compared as it is shown, so that
+    rows showing one value are in the next key's order."""
+    named = {k.name: k for k in keys}
+    breakdowns = {f"d{k.dimension}" for k in spec.sort if k.dimension is not None}
+    found: dict[str, SortKey] = {}
+    for i, asked in enumerate(spec.sort, start=1):
+        if asked.measure is not None:
+            firsts = [
+                k for k in _within_first(spec, keys, asked.measure) if k.output not in breakdowns
+            ]
+            by = SortKey(
+                f"m{asked.measure}",
+                desc=not asked.turned,
+                as_shown=i < len(spec.sort),
+            )
+        else:
+            key = named.get(f"d{asked.dimension}")
+            if key is None:
+                raise Unsupported("plan.unplanned", field="sort")
+            firsts = []
+            by = SortKey(
+                key.name,
+                desc=asked.turned,
+                among=among(key) if key.bins or key.labels else (),
+            )
+        for k in (*firsts, by):
+            found.setdefault(k.output, k)
+    return list(found.values())
+
+
+def asked_ties(
+    spec: BoundSpec, keys: list[GrainKey], measure: int, lowest: bool
+) -> tuple[SortKey, ...]:
+    """Definition table order.asked: what orders the rows tied where the first n by a figure
+    are picked: what the question asks them in order by after that figure, the same way; nothing
+    where it does not. By the values themselves: none is shown yet."""
+    order = asked_order(spec, keys)
+    at = next(
+        (i for i, k in enumerate(order) if k.output == f"m{measure}" and k.desc is not lowest),
+        len(order),
+    )
+    return tuple(replace(k, as_shown=False) for k in order[at + 1 :])
+
+
 def _within_first(spec: BoundSpec, keys: list[GrainKey], measure: int) -> tuple[SortKey, ...]:
     """Definition table order.asked: rows asked in the order of a place counted within a
     breakdown (derive.rank within) are in that breakdown's order first, each group's places
     together as they were counted; by the places alone the groups interleave (every group's
-    first, then every group's second). A breakdown of ranges or labels in their order."""
+    first, then every group's second), which is what a question naming the breakdown after the
+    place asks (asked_order). A breakdown of ranges or labels in their order."""
     place = next((d for d in spec.derived if d.index == measure and d.ranks), None)
     if place is None:
         return ()
@@ -1162,36 +1211,29 @@ def _within_first(spec: BoundSpec, keys: list[GrainKey], measure: int) -> tuple[
 
 
 def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
-    """§D11 (T3): the first n asked are the first n by the ranked measure (top.measure,
-    else the first), shown in the order asked (sort), else in time order when the rows
-    have a time bucket; without them the rows are in the order asked, else a series keeps
-    its newest rows, anything else its first by the figure the others make (unranked), else
-    by the first measure; ROWS_SHOWN at most, one row more read so that the answer knows it
-    was cut (definition table order.asked)."""
+    """§D11 (T3): the first n asked are the first n by the ranked measure (top.measure),
+    shown in the order asked (sort), else in time order when the rows have a time bucket;
+    without them the rows are in the order asked, else a series keeps its newest rows,
+    anything else its first by the figure the others make (unranked), else by the first
+    measure. Rows after the first n (offset, no top) are after the first n of that order, a
+    series' after its first n by the measure. ROWS_SHOWN at most, one row more read so that
+    the answer knows it was cut (definition table order.asked)."""
     shown = _keys_unshown(spec, shown, keys)
     grain = tuple(k.name for k in keys)
     ordered_by = next((k for k in keys if k.grain), None)
     rest = [k.name for k in keys if k is not ordered_by]
     read = ROWS_SHOWN + 1
-    rank = (
-        SortKey(f"m{spec.ranked}", desc=not spec.lowest, nulls_first=False)
-        if spec.measures
-        else None
-    )
+    made = unranked(spec)
+    ranked = made if spec.top is None and made is not None else spec.ranked
+    rank = SortKey(f"m{ranked}", desc=not spec.lowest, nulls_first=False) if spec.measures else None
+    order = asked_order(spec, keys)
     asked = (
         Sort(
             input=shown,
-            keys=TotalOrder(
-                (
-                    *_within_first(spec, keys, spec.sort.measure),
-                    SortKey(f"m{spec.sort.measure}", desc=not spec.sort.lowest, nulls_first=False),
-                    *(SortKey(n) for n in grain),
-                ),
-                grain,
-            ),
+            keys=TotalOrder((*order, *_rest_of(grain, order)), grain),
             source=frozenset({"sort"}),
         )
-        if spec.sort is not None
+        if order
         else None
     )
     if spec.dimension_order is not None:
@@ -1211,6 +1253,8 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
             source=frozenset({"dimension_order"}),
         )
     cut_source = frozenset({*(["top"] if spec.top else []), *(["offset"] if spec.offset else [])})
+    if asked is not None and spec.top is None and spec.offset:
+        return Limit(input=asked, n=read, offset=spec.offset, source=cut_source)
     if spec.top or spec.offset:
         assert rank is not None
         by_rank = Sort(input=shown, keys=TotalOrder((rank, *tie_breaks(spec, keys)), grain))
@@ -1266,9 +1310,7 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
             ),
             n=read,
         )
-    made = unranked(spec)
-    by = SortKey(f"m{made}", desc=True, nulls_first=False) if made is not None else rank
-    first = (by,) if by is not None else ()
+    first = (rank,) if rank is not None else ()
     return Limit(
         input=Sort(input=shown, keys=TotalOrder((*first, *(SortKey(n) for n in grain)), grain)),
         n=read,
@@ -1295,20 +1337,25 @@ def _keys_unshown(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Proj
     )
 
 
+def _rest_of(grain: tuple[str, ...], order: Sequence[SortKey]) -> tuple[SortKey, ...]:
+    """The keys of the grain `order` does not name, ascending: with them it is total."""
+    named = {k.output for k in order}
+    return tuple(SortKey(n) for n in grain if n not in named)
+
+
 def tie_breaks(spec: BoundSpec, keys: list[GrainKey]) -> tuple[SortKey, ...]:
-    """What orders the groups a top or an offset finds tied on the ranked figure (D11): the
-    whole grain ascending; when they are rows (definition table top.rows, D41), what makes each
-    one row first, in the ranking's direction (the latest of rows at one time is the one of
-    the highest key), no value last."""
-    grain = [k.name for k in keys]
-    if spec.rows is None:
-        return tuple(SortKey(n) for n in grain)
-    first = [f"d{i}" for i in spec.rows.keys]
-    down = not spec.lowest
-    return (
-        *(SortKey(n, desc=down, nulls_first=False) for n in first),
-        *(SortKey(n) for n in grain if n not in first),
-    )
+    """What orders the groups a top or an offset finds tied on the ranked figure (D11): what
+    the question orders them by next (asked_ties), then the whole grain ascending; when they are
+    rows (definition table top.rows, D41), what makes each one row before the rest of it, in the
+    ranking's direction (the latest of rows at one time is the one of the highest key), no value
+    last."""
+    grain = tuple(k.name for k in keys)
+    order = list(asked_ties(spec, keys, spec.ranked, spec.lowest))
+    if spec.rows is not None:
+        named = {k.output for k in order}
+        down = not spec.lowest
+        order += [SortKey(f"d{i}", desc=down) for i in spec.rows.keys if f"d{i}" not in named]
+    return (*order, *_rest_of(grain, order))
 
 
 def unranked(spec: BoundSpec) -> int | None:

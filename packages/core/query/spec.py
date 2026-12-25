@@ -1601,13 +1601,75 @@ class InnerQuery(BaseModel):
     )
 
 
-class Sort(BaseModel):
-    """The order the question asks the rows shown in, by one measure, the highest first or
-    the lowest: every row, or the top n once they are picked (definition table
-    order.asked)."""
+# The most a question's rows are put in order by.
+ORDER_KEYS = 8
 
-    measure: int = Field(ge=0, description="정렬할 measures의 순서(0부터, 파생 측정값도 된다)")
-    lowest: bool = Field(default=False, description="true: 낮은 값부터")
+
+class OrderKey(BaseModel):
+    """One of what the rows are put in order by: a measure, or a dimension. Exactly one."""
+
+    measure: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=_unset,
+        description="정렬할 measures의 순서(0부터, 파생 측정값도 된다). 높은 값부터이고, 낮은 "
+        "값부터면 lowest",
+    )
+    lowest: bool = Field(default=False, description="measure를 낮은 값부터")
+    dimension: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=_unset,
+        description="측정값이 아니라 기준으로 정렬할 때 dimensions의 순서(0부터). 이른 날짜, 작은 "
+        "값, 가나다순부터이고, 거꾸로면 descending",
+    )
+    descending: bool = Field(
+        default=False,
+        exclude_if=_empty,
+        description="dimension을 거꾸로: 늦은 날짜, 큰 값부터",
+    )
+
+    @model_validator(mode="after")
+    def _one_way(self) -> Self:
+        if (self.measure is None) == (self.dimension is None):
+            raise PydanticCustomError(
+                "order_key", "the rows are ordered by a measure or by a dimension, one of the two"
+            )
+        if self.lowest and self.descending:
+            raise PydanticCustomError(
+                "order_direction", "lowest is a measure's direction, descending a dimension's"
+            )
+        return self
+
+    @property
+    def turned(self) -> bool:
+        """The other way than the one it has of itself: a measure's lowest first, a
+        dimension's last first."""
+        return self.lowest if self.measure is not None else self.descending
+
+
+class Sort(OrderKey):
+    """The order the question asks the rows shown in, by a measure or a dimension, then by
+    each of `then` among the rows alike in those before: every row, or the top n once they
+    are picked (definition table order.asked)."""
+
+    then: list[OrderKey] = Field(
+        default=[],
+        max_length=ORDER_KEYS - 1,
+        exclude_if=_empty,
+        description="앞의 것이 같은 행을 차례로 가르는 다음 기준 (예: '지점별로, 그 안에서 매출이 "
+        "큰 순' → 지점 dimension, then 매출 measure)",
+    )
+
+    @property
+    def by(self) -> list[OrderKey]:
+        """What the rows are ordered by, the first first."""
+        return [self, *self.then]
+
+    @property
+    def by_measures(self) -> list[int]:
+        """The measures among them."""
+        return [k.measure for k in self.by if k.measure is not None]
 
 
 class DimensionOrder(BaseModel):
@@ -1889,9 +1951,10 @@ class QuerySpec(BaseModel):
     )
     sort: Sort | None = Field(
         default=None,
-        description="질문이 행을 보일 순서를 한 측정값으로 정할 때만 (예: 'X 순으로 정렬', "
-        "'X가 높은 순으로'): 그 측정값과 방향. top이 있으면 top의 n개를 고른 뒤 이 순서로 "
-        "보인다. 상위·하위 n개를 고를 순위는 top.measure",
+        description="질문이 행을 보일 순서를 정할 때만 (예: 'X 순으로 정렬', 'X가 높은 순으로', "
+        "'날짜순, 같은 날은 이름순'): 첫 기준과 방향, 그다음 기준은 then에. top이 있으면 top의 "
+        "n개를 고른 뒤 이 순서로 보인다. 상위·하위 n개를 고를 순위는 top.measure이고, 그 순위가 "
+        "같은 행은 여기서 그 측정값 뒤에 적은 기준으로 고른다",
     )
     newest_period_first: bool = Field(
         default=False,
@@ -1962,6 +2025,12 @@ class QuerySpec(BaseModel):
     def order(self) -> Literal["desc", "asc"]:
         """The direction the rows are ranked in by the ranked measure (top.measure)."""
         return "asc" if self.top and self.top.lowest else "desc"
+
+    @property
+    def ordering_measures(self) -> list[int]:
+        """The measures the rows are picked or put in order by: the top's, then the sort's."""
+        picked = [self.top.measure] if self.top else []
+        return picked + (self.sort.by_measures if self.sort else [])
 
 
 class PlanSpec(QuerySpec):

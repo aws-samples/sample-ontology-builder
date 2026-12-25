@@ -1078,10 +1078,17 @@ def written(
             and not any(c.part in ("order", "grain") for c in edit.changed)
             else None
         )
+        if spec.newest_period_first and spec.sort is not None and spec.sort.dimension == 0:
+            # Said twice: the order asked stands, with what follows it, but the other way round.
+            turned = spec.sort.descending
+            spec = spec.model_copy(
+                update={"newest_period_first": False} if turned else {"sort": None}
+            )
         order = requested_dimension_order(question, spec, prior)
         if spec.dimension_order is not None and spec.dimension_order != order:
             raise IntentError("A dimension order must be grounded in the current request.")
-        if order:
+        # The writer's own order by that dimension says what follows it too.
+        if order and not (spec.sort and spec.sort.dimension == order.dimension):
             spec = spec.model_copy(update={"dimension_order": order, "sort": None})
         return spec, tokens, edit
     except ValidationError as error:

@@ -101,6 +101,7 @@ from core.query.plan.periods import (
 )
 from core.query.plan.roster import roster_columns
 from core.query.plan.single import (
+    asked_ties,
     axis_of,
     beside_parts,
     ordered,
@@ -902,6 +903,7 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
             per_kind=f"d{top.dimension}_kind" if f"d{top.dimension}_kind" in grain else None,
             n=top.n,
             grain=grain,
+            ties=asked_ties(spec, keys, top.measure, lowest=False),
             source=frozenset({"top_per_group"}),
         )
     derived = {d.index: d for d in spec.derived}

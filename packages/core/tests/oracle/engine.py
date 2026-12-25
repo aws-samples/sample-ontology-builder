@@ -32,6 +32,7 @@ from oracle.interpreter import (
     Loose,
     Row,
     Undefined,
+    asked_place,
     bin_rank,
     interpret,
     within_place,
@@ -359,12 +360,29 @@ def _tied(expected: Answer, actual: list[tuple], required: list[tuple], k: int) 
     return _ordered(expected, actual)
 
 
+def _out_of_place(expected: Answer, before: tuple, after: tuple) -> bool:
+    """D55: whether one row shown before another belongs after it."""
+    for asked in expected.asked:
+        a, b = before[asked.column], after[asked.column]
+        floats = isinstance(a, float) and isinstance(b, float)
+        if floats and a != b and math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9):
+            return False  # one value but for its last bits: either may be first
+        first, second = asked_place(asked, a), asked_place(asked, b)
+        if first != second:
+            return second < first
+    return False
+
+
 def _ordered(expected: Answer, actual: list[tuple]) -> str | None:
     k = expected.keys
     if expected.order == "time" and expected.time_key is not None:
         seen = [r[expected.time_key] for r in actual if r[expected.time_key] is not None]
         if seen != sorted(seen, reverse=expected.descending):
             return "order: not in time order"
+    if expected.order == "asked" and any(
+        _out_of_place(expected, a, b) for a, b in itertools.pairwise(actual)
+    ):
+        return "order: not as asked"
     by = k + expected.ranked  # the measure the order is by (definition table order.asked)
     if expected.order == "rank" and by < len(expected.labels):
         # A place counted within a breakdown: each group's rows together, the groups in the

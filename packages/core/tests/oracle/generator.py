@@ -65,6 +65,7 @@ from core.query.spec import (
     MeasureCompare,
     Moment,
     NumbersCompared,
+    OrderKey,
     Overall,
     Period,
     QuerySpec,
@@ -1667,6 +1668,13 @@ def example(c: Chooser, w: World | None = None) -> Example:
         else:
             spec["sort"] = Sort(measure=asked, lowest=c.chance(0.3))
             feats.add("sort")
+    if dims and c.chance(0.15):
+        first = None
+        if "top" in spec and c.chance(0.6):
+            first = OrderKey(measure=spec["top"].measure, lowest=spec["top"].lowest)
+        elif "top_per_group" in spec and c.chance(0.6):
+            first = OrderKey(measure=spec["top_per_group"].measure)
+        spec["sort"] = _asked(c, len(measures), len(dims), feats, first)
     if dims:
         feats.add("dimensions")
         for d in dims:
@@ -1675,6 +1683,23 @@ def example(c: Chooser, w: World | None = None) -> Example:
     feats.add(f"measures.{len(measures)}")
     q = QuerySpec(answerable=True, measures=measures, dimensions=dims, period=period, **spec)
     return Example(w, q, feats)
+
+
+def _asked(
+    c: Chooser, measures: int, dimensions: int, feats: set[str], first: OrderKey | None = None
+) -> Sort:
+    """An order by several things (order.asked, D55): a figure or a dimension, then others;
+    `first`: the figure a cut ranks by, whose ties the others then break."""
+
+    def key() -> OrderKey:
+        if dimensions and c.chance(0.5):
+            return OrderKey(dimension=c.int(0, dimensions - 1), descending=c.chance(0.4))
+        return OrderKey(measure=c.int(0, measures - 1), lowest=c.chance(0.4))
+
+    head = first or key()
+    then = [key() for _ in range(c.int(0 if head.dimension is not None else 1, 2))]
+    feats.add("sort.keys")
+    return Sort(**head.model_dump(), then=then)
 
 
 def _lookback(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
@@ -2600,7 +2625,11 @@ def decimals_example(c: Chooser, kind: str, w: World | None = None) -> Example:
             dimensions=[Dimension(table=PAY, column="player_id", label="대상")],
             period=period,
             top=Top(n=c.int(1, 2), lowest=c.chance(0.3), measure=ranked) if c.chance(0.9) else None,
-            sort=Sort(measure=c.pick([0, 1]), lowest=c.chance(0.5)) if c.chance(0.4) else None,
+            sort=_asked(c, 2, 1, feats)
+            if c.chance(0.4)
+            else Sort(measure=c.pick([0, 1]), lowest=c.chance(0.5))
+            if c.chance(0.4)
+            else None,
         )
         return Example(w, spec, feats)
     if kind == "share":
@@ -3642,6 +3671,8 @@ def condition_example(c: Chooser, kind: str | None = None) -> Example:
         extra["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
     if "sort" not in extra and c.chance(0.3):
         extra["sort"] = Sort(measure=0, lowest=c.chance(0.5))
+    elif "sort" not in extra and dimensions and c.chance(0.3):
+        extra["sort"] = _asked(c, len(measures), len(dimensions), feats)
     spec = QuerySpec(
         answerable=True, measures=measures, filters=filters, dimensions=dimensions, **extra
     )
@@ -5451,6 +5482,9 @@ def row_pick_example(c: Chooser, kind: str | None = None) -> Example:
         spec["filters"] = [Condition(table=QUOTES, column="side", op="!=", value="bid")]
     if c.chance(0.2):
         spec["sort"] = Sort(measure=0, lowest=c.chance(0.5))
+    elif dims and c.chance(0.3):
+        first = OrderKey(measure=ranked, lowest=lowest) if c.chance(0.7) else None
+        spec["sort"] = _asked(c, 2, len(dims), feats, first)
     if c.chance(0.25):
         # Groups kept after aggregating (plan/derived.py): the rows cut among them alike.
         spec["compare"] = [MeasureCompare(measure=0, op=">", value=c.pick([0.0, 2.0]))]
@@ -5541,6 +5575,8 @@ def rank_example(c: Chooser, kind: str | None = None) -> Example:
         spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3), measure=c.int(0, 1))
         if c.chance(0.5):
             spec["sort"] = Sort(measure=1, lowest=c.chance(0.5))
+        elif c.chance(0.5):
+            spec["sort"] = _asked(c, 2, len(dims), feats)
     elif kind == "labels":
         line = _place_line(c, 1, op)
         measures.append(

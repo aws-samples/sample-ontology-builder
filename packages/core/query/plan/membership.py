@@ -394,7 +394,7 @@ def check_read_scope(snapshot: KnowledgeSnapshot, bound: BoundSpec, read: frozen
 
 def population(spec: BoundSpec) -> tuple[Plan, Aggregate]:
     """The same complete single-measure row population used by an inner query."""
-    own = replace(spec, dimensions=(), membership=None, top=None, sort=None, offset=0)
+    own = replace(spec, dimensions=(), membership=None, top=None, sort=(), offset=0)
     shown, _ = part(own, inner=True)
     assert isinstance(shown.input, Aggregate)
     return shown.input.input, shown.input
