@@ -611,9 +611,10 @@ def test_a_share_asked_about_alone_leaves_the_reading_that_mends_a_mistake():
     asked = _spec(["3월"], OF_MARCH, _count("G등급", G), RATE)
     found, given = _asked(question, asked, unread, right)
     assert found.rows == [["1", "3", "0.333333"]] and len(given) == 3
-    # That one more is one: a mistake made again is a later path's.
-    found, given = _asked(question, asked, unread)
-    assert not found.rows and len(given) == 3
+    # That one more is one: a mistake made again is a later path's, as with nothing asked.
+    for written, readings in (([asked, unread], 3), ([unread], 2)):
+        found, given = _asked(question, *written)
+        assert not found.rows and len(given) == readings
     # Once: written so yet again, a later path tries.
     found, given = _asked(question, first)
     assert not found.rows and len(given) == 3
