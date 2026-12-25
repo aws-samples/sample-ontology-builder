@@ -82,18 +82,23 @@ def test_a_term_all_it_counts_is_of_stays_with_every_figure():
         assert figure(view, spec(ref(WORKS, **SAID)), question) == 2
 
 
-def test_a_term_wider_than_the_figure_it_counts_is_its_own():
+def test_a_term_wider_than_the_figure_it_counts_may_be_the_rows():
     """The document counts one of the two kinds the person's term names: of all, and of the
-    done, whichever of the name's two terms is said first."""
+    done, whichever of the name's two terms is said first. Of the rows of both kinds it is a
+    number of its own, here of no row of the other: the writer is told of that term alone."""
     view = world(RATE, DONE_RATE, terms=[*of_term(WIDER), concept("완료", DONE)])
     for asked in (spec(ref(RATE), **SAID), spec(ref(RATE, **SAID))):
-        assert figure(view, asked, ALONE) == 0.25
+        assert told(view, asked, ALONE) == UNSETTLED
+        assert kept(view, asked, ALONE)[0][:3] == (1.0, 2, 2)
     for said in (["완료", "재작업"], ["재작업", "완료"]):
         for asked in (
             spec(ref(DONE_RATE), used_terms=said),
             spec(ref(DONE_RATE, used_terms=said)),
         ):
-            assert figure(view, asked, "완료재작업률은?") == 1 / 3
+            sent = read_held(view, asked, "완료재작업률은?", may_send_back=True)
+            assert "')와 재작업\n" in sent.correction
+            assert kept(view, asked, "완료재작업률은?")[0][:3] == (1.0, 2, 2)
+            assert figure(view, sent.rows_told.without, "완료재작업률은?") == 1 / 3
 
 
 def test_nor_does_it_narrow_the_rate_where_a_figure_beside_takes_no_condition():
@@ -184,18 +189,26 @@ def test_a_name_the_question_says_by_another_word_of_its_concept_says_the_term()
         assert told(view, asked, "정비 재작업률은?") == UNSETTLED
 
 
-@pytest.mark.parametrize("said", [["수리"], ["재작업", "수리"], ["수리", "재작업"]])
-def test_what_is_the_definitions_own_stays_so_where_another_term_is_asked_of(said):
-    """The hours of rework for each repair: 3 over the document's 8, or over the 6 done. The
-    term of the reworked is the hours' own all the while: the writer is not told of it."""
+@pytest.mark.parametrize(
+    ("said", "of_both"), [(["수리"], 0.5), (["재작업", "수리"], 1.5), (["수리", "재작업"], 1.5)]
+)
+def test_the_writer_is_told_of_each_term_of_the_name_and_may_keep_one(said, of_both):
+    """The hours of rework for each repair: 3 over the document's 8, over the 6 done, or over
+    the 2 of these reworked."""
     per = definition("a5", "수리당 재작업 시간", hours("재작업 시간", REWORK), count("수리 건수"))
     view = world(per, terms=[*of_term(DONE, name="수리"), REWORKED])
     question = "수리당 재작업 시간은?"
-    for asked in (spec(ref(per), used_terms=said), spec(ref(per, used_terms=said))):
-        sent = read_held(view, asked, question, may_send_back=True).correction
-        assert "')와 수리\n" in sent
-        assert kept(view, asked, question)[0][0] == 0.5
-    by_line = kept(view, spec(ref(per), dimensions=LINES, used_terms=said), question)
+    for asked, one in (
+        (spec(ref(per), used_terms=said), spec(ref(per), used_terms=["수리"])),
+        (spec(ref(per, used_terms=said)), spec(ref(per, used_terms=["수리"]))),
+    ):
+        read = read_held(view, asked, question, may_send_back=True)
+        assert f"')와 {', '.join(said)}\n" in read.correction
+        assert kept(view, asked, question)[0][0] == of_both
+        assert figure(view, read.rows_told.without, question) == 3 / 8
+        again = read_held(view, one, question, may_send_back=False, rows_told=read.rows_told)
+        assert counted(view, again, question)[0][0] == 0.5
+    by_line = kept(view, spec(ref(per), dimensions=LINES, used_terms=["수리"]), question)
     assert [row[:2] for row in by_line] == [("L1", 0.75), ("L2", 0.0)]
 
 
@@ -491,19 +504,19 @@ OF_REWORK = AVERAGE | {"label": "재작업의 평균 시간"}
         spec(ref(RATE), AVERAGE, **SAID),
     ],
 )
-def test_said_of_a_figure_beside_it_is_still_a_word_of_the_name(asked):
-    """The document's rework rate, 0.25, and the average hours of the person's reworks, 31 over 7:
-    not the rate of these, 1 of 7."""
+def test_said_of_a_figure_beside_it_is_asked_of_but_of_a_share(asked):
+    """The document's rework rate, 0.25, and the average hours of the person's reworks, 31 over 7,
+    or the rate of these too, 1 of 7."""
     question = "재작업률과 재작업의 평균 시간, 전체 건수는?"
     view = world(RATE, terms=of_term(LONG))
     assert told(view, asked, question) == UNSETTLED
     again = spec(ref(RATE, "재작업률"), OF_REWORK | SAID)
     found, readings = answered(view, question, asked, again)
     assert ([float(x) for x in found.rows[0][:2]], readings) == ([0.25, pytest.approx(31 / 7)], 2)
-    # Where the calculation counts some rows of it, that is its own.
+    # What the rate is a share of is its own; of rows of another kind too, it is asked of.
     if "재작업의 평균 시간" in [m.label for m in asked.measures]:
-        [row] = told(world(RATE, terms=of_term(WIDER)), asked, question)
-        assert row[:2] == (0.25, 1.5)
+        assert told(world(RATE), asked, question)[0][:2] == (0.25, 1.5)
+        assert told(world(RATE, terms=of_term(WIDER)), asked, question) == UNSETTLED
 
 
 def test_said_of_a_figure_beside_what_is_counted_so_is_of_the_term_too():
@@ -551,7 +564,6 @@ def test_asked_after_it_by_other_words_what_it_is_a_share_of_is_its_own(question
     view = world(RATE, terms=of_term(WIDER))
     assert told(view, spec(ref(RATE), **SAID), question) == UNSETTLED
     assert kept(view, spec(ref(RATE, **SAID)), question)[0][0] == 1.0
-    assert figure(view, spec(ref(RATE), **SAID), "재작업률은?") == 0.25
     view = world(RATE)
     for asked in (spec(ref(RATE), **SAID), spec(ref(RATE, **SAID))):
         by_line = asked.model_copy(
@@ -563,24 +575,49 @@ def test_asked_after_it_by_other_words_what_it_is_a_share_of_is_its_own(question
     assert told(view, spec(ref(RATE), count("건수"), **SAID), question) == BESIDE
 
 
-def test_a_term_is_the_definitions_own_by_where_the_question_says_it():
-    """2 less 8, where the term is said in the name alone, or beside it of a figure that is of
-    it. Of the rows it would be 2 less 2: told so, where they are said to be, and where the
-    question says no name of the definition."""
+def test_a_term_that_leaves_a_difference_of_nothing_is_told_so_wherever_it_is_said():
+    """2 less 8, and of the rows of the term 2 less 2: told so where these are said to be, in
+    the name alone, beside it of a figure that is of the term, and where no name is said."""
     less = definition("b3", "재작업 차이", count("a", REWORK), count("b"), op="difference")
     # A name that no text is of says nothing.
     view = world(less, terms=[concept("재작업", REWORK, synonyms=["(%)"])])
     beside = [hours("재작업 시간"), AVERAGE]
-    for question, others, answer in (
-        ("재작업 차이는?", [], -6),
-        ("재작업 건의 재작업 차이는?", [], CONSTANT),
-        ("재작업 차이와 재작업 건의 시간과 평균 시간은?", beside, -6),
-        ("재작업 건의 재작업 차이와 평균 시간은?", beside[1:], CONSTANT),
-        ("재작업이 얼마나 다른지?", [], CONSTANT),
-        ("그 값은?", [], CONSTANT),
+    for question, others in (
+        ("재작업 차이는?", []),
+        ("재작업 건의 재작업 차이는?", []),
+        ("재작업 차이와 재작업 건의 시간과 평균 시간은?", beside),
+        ("재작업 건의 재작업 차이와 평균 시간은?", beside[1:]),
+        ("재작업이 얼마나 다른지?", []),
+        ("그 값은?", []),
     ):
-        found = told(view, spec(ref(less, **SAID), *others), question)
-        assert (found if answer == CONSTANT else found[0][0]) == answer, question
+        for asked in (spec(ref(less, **SAID), *others), spec(ref(less), *others, **SAID)):
+            assert told(view, asked, question) == CONSTANT, question
+        assert figure(view, spec(ref(less), *others), question) == -6
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "다시 손본 것만 놓고 재작업 건당 시간과 재작업 건수는?",
+        "재작업한 것만 놓고 재작업 건당 시간과 재작업 건수는?",
+        "재작업 건당 시간과 재작업 건수는?",
+    ],
+)
+def test_a_figure_beside_of_the_term_does_not_say_which_the_definition_is_asked_of(question):
+    """The document's 32 hours for the 2 reworks, or the 3 hours of these; beside, the 2 reworks
+    either way. The rows may be said by other words, by the term's or not at all, and a figure
+    called by the term, or held to it, once left the definition on every row unasked."""
+    per = definition("b4", "재작업 건당 시간", hours("시간"), count("재작업 건수", REWORK))
+    view = world(per)
+    for beside in (count("재작업 건수"), count("재작업 건수", REWORK)):
+        for asked in (
+            spec(ref(per), beside, **SAID),
+            spec(ref(per, **SAID), beside),
+            spec(ref(per, **SAID), beside | SAID),
+        ):
+            assert told(view, asked, question) == UNSETTLED
+            assert kept(view, asked, question)[0][0] == 1.5
+        assert told(view, spec(ref(per), beside | SAID), question)[0][:2] == (16.0, 2)
 
 
 def test_one_figure_of_several_not_known_is_enough_to_ask():

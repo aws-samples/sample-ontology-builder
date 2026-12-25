@@ -20,23 +20,23 @@ average of 1 where reworked, else 0, is the count of the reworked over the count
    "재작업률은?"), or that the question says nowhere but in the names of its definitions, may be
    what the document defined or the rows the question is about, and its words do not tell which.
    It is read by what the calculation counts of its rows (`_Reader.part`). Where every figure
-   counts rows of the term alone, it takes nothing away, and stays. Where a figure does and
-   another does not, it is the definition's own, the question saying the definition's name: that
-   says what the document defined, not a second condition. Else it is sent back: where no
-   figure does, the document and the person may mean two things by one word ("신규 고객 비율",
-   by the day they joined and by a flag), and both conditions together would give the number of
+   counts rows of the term alone, it takes nothing away, and stays. What a share is of is its
+   own: held to the reworked, the rework rate is 1 whatever the data hold. Else it is sent back,
+   whether a figure counts by it or none. That one does, and that the question says the name,
+   was once taken to say that the definition is asked as it is: "of what was sent back alone,
+   the refund per customer?" says those rows by other words than the term's ("returns"), or by a
+   form of them it is not found by, and the document's number was given for them, unasked. Where
+   none does, the document and the person may mean two things by one word ("신규 고객 비율", by
+   the day they joined and by a flag), and both conditions together would give the number of
    neither. What a figure is called, or whose instances its rows are, was once taken to say
    that the person's rows are to be counted: of each such sign a name was found that says the
    other (docs/engineering/query-compiler.md), and asking the writer costs one call. A
    condition written beside it that holds the figures to its rows says it: then it narrows, as
    any condition does, and is read with it as one (2), the term of the whole question too where
    it says it of no rows.
-   Said outside of the name too, a term is of the figure beside that is called by it, or held
-   to it ("the rework rate, and the hours of a rework"), and the definition reads it by its
-   name still. Where no figure is, it is read as any condition is. In a question that says no
-   name of the definition, it may be asked by other words ("and how much of it is reworked, by
-   line?"), or of those rows alone ("and of the reworked only?"): it is the definition's own
-   only of a share it would leave 1 whatever the data hold.
+   Said outside of the name too, it is read as any condition is, but where a figure beside is
+   called by it, or held to it ("the hours per rework, and the reworks"): the words may be that
+   figure's alone, and do not tell of which rows the definition is asked.
 2. A condition that reads a column the figures are told apart by is compared by the kinds of
    rows the knowledge says there may be (`_Reader.always`): each value of each column the
    conditions tell apart. Where the definition is a share (the ratio of one count, or sum, on
@@ -1626,19 +1626,20 @@ def rows_read(
         part = reader.part(d, x, written(i))
         if part != "some":
             return doubt if part == "either" else part
-        if not names.says(d):
-            # Asked by other words, or of those rows alone: only what it is a share of is its
-            # own. Its condition written too says the rows.
-            if reader.its_own(d, x, [y for y in (*wide, *beside[i]) if y.item != x.item]):
-                return part
-            held_to_it = all(reader._within(x, _figures(reader.number(d)), written(i)))
-            return None if held_to_it else doubt
-        # Said beside the name too, it is said of a figure beside that is of it.
+        # Said beside the name too, it is of the rows, but where a figure beside is of it.
         near = [layer.measures[j] for j in others if j != i]
-        alone = not outside or any(
-            names.labelled(m.label, term) or reader.of_already(m, x) for m in near
-        )
-        return part if alone else None
+        if (
+            outside
+            and names.says(d)
+            and not any(names.labelled(m.label, term) or reader.of_already(m, x) for m in near)
+        ):
+            return None
+        # What it is a share of is its own. Of any other the words do not tell: they may say the
+        # rows by others than the term's. Its condition written too says them.
+        if reader.its_own(d, x, [y for y in (*wide, *beside[i]) if y.item != x.item]):
+            return part
+        held_to_it = all(reader._within(x, _figures(reader.number(d)), written(i)))
+        return None if held_to_it else doubt
 
     # What of these may be the definition's own or the rows it is counted on.
     doubted: dict[int, list[_Said]] = {i: [] for i in asked}

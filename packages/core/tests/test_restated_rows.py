@@ -41,7 +41,7 @@ from core.knowledge.model import (
 from core.query.answer import answer
 from core.query.defined_concepts import with_definitions
 from core.query.document_held import document_id
-from core.query.engines import Authored, SpecRequest
+from core.query.engines import Authored, ReplayEngine, SpecRequest
 from core.query.held import HeldDefinition, class_id
 from core.query.path import Path, PathAnswer
 from core.query.plan import PlanRefusal, answer_rows
@@ -171,7 +171,7 @@ def definition(name, word, *figures, op="ratio", table_="plant.repairs"):
 REWORK, DONE = cond("rework", "=", "Y"), cond("status", "=", "done")
 TYRE, OIL = cond("kind", "=", "tyre"), cond("kind", "=", "oil")
 L1, L2 = on_machine("line", "=", "L1"), on_machine("line", "=", "L2")
-LONG_ENOUGH = cond("hours", ">=", "5")
+LONG_ENOUGH, LONG_HOURS = cond("hours", ">=", "5"), cond("hours", ">=", "2")
 
 RATE = definition("a", "재작업률", count("rework", REWORK), count("repairs"))  # 2/8
 LONG = definition("c", "장시간비율", count("long", LONG_ENOUGH), count("repairs"))  # 3/8
@@ -1031,23 +1031,40 @@ def test_the_key_counted_is_the_rows_counted():
 # Where the question says the term: as a part of the definition's name, or beside it.
 
 
+ONLY_DONE = 17 / 6  # what the hours per repair done are of these alone
+
+
 @pytest.mark.parametrize(
-    ("question", "answer"),
+    ("question", "whole"),
     [
-        ("완료 건당 시간은?", 32 / 6),
-        ("라인별이 아니라 전체의 완료건당시간은?", 32 / 6),
-        ("완료된 수리 중 완료 건당 시간은?", UNSETTLED),
-        ("2026완료 중 완료 건당 시간은?", UNSETTLED),
+        # The term is said in the definition's name alone.
+        ("완료 건당 시간은?", UNSETTLED),
+        ("라인별이 아니라 전체의 완료건당시간은?", UNSETTLED),
+        # So it is where the rows are said by other words, or by a form of the word it is not
+        # found by.
+        ("다 고친 수리만 놓고 완료 건당 시간은?", UNSETTLED),
+        ("완료 건당 시간은 끝낸 것만 보면 얼마야?", UNSETTLED),
+        ("그럼 그 값은?", UNSETTLED),  # nor is the definition named
+        # Said outside of the name, it is of the rows.
+        ("완료된 수리 중 완료 건당 시간은?", ONLY_DONE),
+        ("2026완료 중 완료 건당 시간은?", ONLY_DONE),
         # Said twice, and beside each: before the first, between them.
-        ("완료 수리의 완료 건당 시간, 라인별 완료 건당 시간은?", UNSETTLED),
-        ("완료 건당 시간, 완료 수리의 완료 건당 시간은?", UNSETTLED),
-        ("완료 건당 시간은, 완료 수리만 보면?", UNSETTLED),
-        ("그럼 그 값은?", UNSETTLED),  # the definition is not named: its rule is by the values
+        ("완료 수리의 완료 건당 시간, 라인별 완료 건당 시간은?", ONLY_DONE),
+        ("완료 건당 시간, 완료 수리의 완료 건당 시간은?", ONLY_DONE),
+        ("완료 건당 시간은, 완료 수리만 보면?", ONLY_DONE),
     ],
 )
-def test_a_term_said_only_in_the_definitions_name_is_a_part_of_it(question, answer):
-    view = world(PER_DONE)
-    assert figure(view, spec(ref(PER_DONE, used_terms=["완료"])), question) == answer
+def test_a_term_not_said_outside_of_the_definitions_name_is_asked_of(question, whole):
+    """The document's 32 hours over the 6 done, or the 17 hours of these over them: that the
+    question says the name does not tell that it asks of no rows. Beside the id it is asked of
+    however it is said."""
+    view, done = world(PER_DONE), {"used_terms": ["완료"]}
+    assert figure(view, spec(ref(PER_DONE), **done), question) == whole
+    assert told(view, spec(ref(PER_DONE, **done)), question) == UNSETTLED
+    for asked in (spec(ref(PER_DONE), **done), spec(ref(PER_DONE, **done))):
+        if told(view, asked, question) == UNSETTLED:
+            assert kept(view, asked, question)[0][0] == pytest.approx(ONLY_DONE, abs=5e-4)
+    assert figure(view, spec(ref(PER_DONE)), question) == 32 / 6
 
 
 PER_REPAIR = definition("67", "건당 시간", hours("h"), count("n"))  # 32/8
@@ -1058,21 +1075,26 @@ PER_REPAIR = definition("67", "건당 시간", hours("h"), count("n"))  # 32/8
 )
 def test_of_two_names_the_longer_is_read_first(question):
     """The one's name is a part of the other's: "완료" is said in the longer alone."""
-    of_done, of_all = ref(PER_DONE, used_terms=["완료"]), ref(PER_REPAIR, "y")
-    view, both = world(PER_DONE, PER_REPAIR), pytest.approx((32 / 6, 4.0), abs=5e-4)
-    assert told(view, spec(of_done, of_all), question)[0][:2] == both
-    assert told(view, spec(of_all, of_done), question)[0][1::-1] == both
+    view, done = world(PER_DONE, PER_REPAIR), {"used_terms": ["완료"]}
+    for figures in ((ref(PER_DONE), ref(PER_REPAIR, "y")), (ref(PER_REPAIR, "y"), ref(PER_DONE))):
+        assert told(view, spec(*figures, **done), question) == UNSETTLED
 
 
 def test_what_is_said_before_two_names_is_said_beside_them():
-    asked = spec(ref(PER_DONE, used_terms=["완료"]), ref(PER_REPAIR, "y"))
+    view, done = world(PER_DONE, PER_REPAIR), {"used_terms": ["완료"]}
     question = "완료 수리의 완료 건당 시간과 건당 시간은?"
-    assert told(world(PER_DONE, PER_REPAIR), asked, question) == UNSETTLED
+    assert told(view, spec(ref(PER_DONE, **done), ref(PER_REPAIR, "y")), question) == UNSETTLED
+    [row] = told(view, spec(ref(PER_DONE), ref(PER_REPAIR, "y"), **done), question)
+    assert row[:2] == pytest.approx((ONLY_DONE, ONLY_DONE), abs=5e-4)
 
 
-def test_a_term_of_the_name_goes_and_a_condition_beside_it_narrows():
+def test_a_condition_beside_a_term_of_the_name_narrows_whichever_the_term_is():
+    """15 hours of L1 over its 4 done, or 9 of these."""
+    view, question = world(PER_DONE), "L1의 완료 건당 시간은?"
     asked = spec(ref(PER_DONE), filters=[L1], used_terms=["완료"])
-    assert figure(world(PER_DONE), asked, "L1의 완료 건당 시간은?") == 15 / 4
+    assert told(view, asked, question) == UNSETTLED
+    assert kept(view, asked, question)[0][0] == 9 / 4
+    assert figure(view, asked.model_copy(update={"used_terms": []}), question) == 15 / 4
 
 
 def test_a_condition_written_as_a_filter_has_no_word_to_find():
@@ -1083,11 +1105,14 @@ def test_a_condition_written_as_a_filter_has_no_word_to_find():
 @pytest.mark.parametrize(
     ("question", "answer"),
     [
-        ("What are the hours per completed repair?", 32 / 6),
-        ("What are the hours per completed repair, completed ones only?", UNSETTLED),
-        ("Of the repairs completed, what are the hours-per-completed repair?", UNSETTLED),
-        # In no name of the term's, and the question says the definition's alone.
-        ("完了1件あたりの時間は?", 32 / 6),
+        ("What are the hours per completed repair?", UNSETTLED),
+        ("Counting only the ones that are fixed, the hours per completed repair?", UNSETTLED),
+        ("What are the hours per completed repair, completed ones only?", ONLY_DONE),
+        ("Of the repairs completed, what are the hours-per-completed repair?", ONLY_DONE),
+        # In no name of the term's, and the question says the definition's alone, or the rows.
+        ("完了1件あたりの時間は?", UNSETTLED),
+        ("直し終えた修理だけを見ると、完了1件あたりの時間は?", UNSETTLED),
+        ("修好的那些里每件完工工时是多少?", UNSETTLED),
     ],
 )
 def test_the_name_and_the_term_in_another_language(question, answer):
@@ -1107,21 +1132,22 @@ def test_the_name_and_the_term_in_another_language(question, answer):
         i18n={
             "en": named("hours per completed repair"),
             "ja": named("完了1件あたりの時間"),
+            "zh": named("每件完工工时"),
         },
     )
     held = PER_DONE.model_copy(update={"id": document_id("guide", PER_DONE.term)})
     view = view.model_copy(update={"terms": [of_document(held), *view.terms[1:]]})
     view._document_definitions = [said]
-    assert figure(view, spec(ref(held, used_terms=["완료"])), question) == answer
+    assert figure(view, spec(ref(held), used_terms=["완료"]), question) == answer
 
 
 def test_a_short_name_inside_another_word_is_not_the_term_said():
     """ "CR" is no word of "increase": the term is said in the definition's name alone."""
     per = definition("27", "time per CR", hours("h"), count("d", DONE))
     view = world(per, terms=[concept("CR", DONE)])
-    asked = spec(ref(per, used_terms=["CR"]))
-    assert figure(view, asked, "What is the time per CR after the increase?") == 32 / 6
-    assert told(view, asked, "Of CRs, what is the time per CR?") == UNSETTLED
+    asked = spec(ref(per), used_terms=["CR"])
+    assert told(view, asked, "What is the time per CR after the increase?") == UNSETTLED
+    assert figure(view, asked, "Of CRs, what is the time per CR?") == ONLY_DONE
 
 
 # What the whole question says, where a figure beside the definition's is counted too.
@@ -1891,14 +1917,22 @@ def test_a_stored_spec_is_read_by_the_definition_as_it_is_now():
 
 
 def test_a_stored_spec_the_writer_was_told_of_is_what_it_was_told():
-    view, question = world(PER_DONE), "완료 수리의 완료 건당 시간은?"
-    for asked in (spec(ref(PER_DONE, filters=[DONE])), spec(ref(PER_DONE), used_terms=["완료"])):
-        again = read_held(view, asked, question, may_send_back=False, replayed=True)
-        assert counted(view, again, question)[0][0] == pytest.approx(17 / 6, abs=5e-4)
-    # What was left out unasked stays so: the term of the name.
-    asked, question = spec(ref(PER_DONE, used_terms=["완료"], filters=[L1])), "완료 건당 시간은?"
+    """On the rows it says, whatever the question's words. The term beside the id is of a spec
+    written by hand: no release keeps one so. The one before left such a term out before it
+    kept the spec, and this one keeps it in the figures it narrows; it is written beside the id
+    again only where the definition is another since, and was of those rows (below)."""
+    view = world(PER_DONE)
+    for question in ("완료 수리의 완료 건당 시간은?", "완료 건당 시간은?"):
+        for asked in (
+            spec(ref(PER_DONE, filters=[DONE])),
+            spec(ref(PER_DONE), used_terms=["완료"]),
+            spec(ref(PER_DONE, used_terms=["완료"])),
+        ):
+            again = read_held(view, asked, question, may_send_back=False, replayed=True)
+            assert counted(view, again, question)[0][0] == pytest.approx(17 / 6, abs=5e-4)
+    asked = spec(ref(PER_DONE, used_terms=["완료"], filters=[L1]))
     again = read_held(view, asked, question, may_send_back=False, replayed=True)
-    assert counted(view, again, question)[0][0] == 15 / 4
+    assert counted(view, again, question)[0][0] == 9 / 4
     constant = spec(ref(RATE, excluded_terms=["재작업"]))
     again = read_held(world(RATE), constant, OF_THEM, may_send_back=False, replayed=True)
     assert again.refused is not None and again.refused[0] == CONSTANT
@@ -1948,6 +1982,51 @@ def answered(view, question, *specs, before=None, data=ROWS, later=()):
 
 def codes(found):
     return [n.code for n in found.notes]
+
+
+def replayed(view, question, stored):
+    """The answer of a stored spec, given again as it was kept."""
+    return answer(
+        question,
+        view,
+        client=NoModel(),
+        model_id="m",
+        engine=ReplayEngine(stored),
+        run_sql=on_duck(view, ROWS),
+        today=TODAY,
+        check=False,
+    )
+
+
+OF_THE_DONE = "'시간'은(는) 정의의 모든 수를 {}인 행만으로 셌습니다."
+THE_DONE = "'완료'은(는) 정의대로 status = done인 것만 셌습니다."
+
+
+@pytest.mark.parametrize(
+    ("asked", "said"),
+    [
+        (
+            spec(ref(PER_DONE, "시간", used_terms=["완료"])),
+            {OF_THE_DONE.format("완료"), THE_DONE},
+        ),
+        (spec(ref(PER_DONE, "시간"), used_terms=["완료"]), {THE_DONE}),
+        (spec(ref(PER_DONE, "시간", filters=[DONE])), {OF_THE_DONE.format("status = done")}),
+    ],
+)
+def test_an_answer_of_those_rows_is_of_them_by_a_definition_corrected_since(asked, said):
+    """The writer, told, kept the rows: 17 hours over the 6 done. The owner counts the hours of
+    2 or more alone since: 16 of them over the 6, not the 31 of every repair. It is said that
+    the definition changed and which rows it is counted on, never that they are not narrowed."""
+    view, question = world(PER_DONE), "다 고친 수리만 놓고 완료 건당 시간은?"
+    shown, readings = answered(view, question, asked)
+    assert (shown.rows, readings) == ([["2.833333", "17.0", "6"]], 2)
+    again = replayed(view, question, shown.spec)
+    assert (again.rows, {n.text for n in again.notes}) == (shown.rows, said)
+    since = definition("21", PER_DONE.term, hours("hours", LONG_HOURS), count("done", DONE))
+    now = replayed(world(since), question, shown.spec)
+    changed = "'완료 건당 시간'의 정의가 바뀌어, 바뀐 정의로 다시 계산했습니다."
+    assert now.rows == [["2.666667", "16.0", "6"]]
+    assert {n.text for n in now.notes} == {changed, *said}
 
 
 def test_a_term_said_again_is_answered_on_the_first_reading():
