@@ -793,7 +793,8 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
         return ("number", exact(x.number))
     if x.elapsed is not None:
         e = x.elapsed
-        return ("elapsed", _canonical_moment(e.start), _canonical_moment(e.end), e.unit)
+        ends = (_canonical_moment(e.start), _canonical_moment(e.end))
+        return ("elapsed", *ends, e.unit, e.whole or e.unit == "day")
     if x.mapped is not None:
         m = x.mapped
         return (

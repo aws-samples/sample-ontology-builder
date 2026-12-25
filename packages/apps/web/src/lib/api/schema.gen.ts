@@ -8273,9 +8273,11 @@ export interface components {
         };
         /**
          * ElapsedTime
-         * @description How long it is from one moment of a row to another, in whole `unit`s toward zero (days
-         *     counted by their dates), below zero where the end is before the start, and no number
-         *     where either has no value (definition table expression.elapsed).
+         * @description How long it is from one moment of a row to another (definition table
+         *     expression.elapsed), below zero where the end is before the start, and no number where
+         *     either has no value: in days, between the two dates, whatever the hours; in hours,
+         *     minutes or seconds, by the clock, with the part of one left over (90 minutes are 1.5
+         *     hours).
          */
         ElapsedTime: {
             start: components["schemas"]["Moment"];
@@ -8285,6 +8287,12 @@ export interface components {
              * @enum {string}
              */
             unit: "day" | "hour" | "minute" | "second";
+            /**
+             * Whole
+             * @description whole hours, minutes or seconds alone, the part left over dropped
+             * @default false
+             */
+            whole: boolean;
         };
         /**
          * EmptyMeaning

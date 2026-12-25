@@ -393,7 +393,8 @@ def formula_text(e: BoundExpression, top: bool = True, cases: list[Apart] | None
         cases.append(e)
         return f"[{len(cases)}]"
     if isinstance(e, BoundElapsed):
-        return f"{e.unit}s({_moment_text(e.start)} -> {_moment_text(e.end)})"
+        whole = "whole " if e.whole and e.unit != "day" else ""
+        return f"{whole}{e.unit}s({_moment_text(e.start)} -> {_moment_text(e.end)})"
     if isinstance(e, BoundCase):
         branches = [f"{_condition_text(c)} -> {formula_text(x)}" for c, x in e.branches]
         otherwise = formula_text(e.otherwise) if e.otherwise is not None else "null"

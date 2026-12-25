@@ -96,9 +96,9 @@ def when(name: str) -> dict:
     return {"column": {"table": "t.a", "column": name}}
 
 
-def between(start: dict | str, end: dict | str, unit: str) -> dict:
+def between(start: dict | str, end: dict | str, unit: str, whole: bool = False) -> dict:
     ends = [when(x) if isinstance(x, str) else x for x in (start, end)]
-    return {"elapsed": {"start": ends[0], "end": ends[1], "unit": unit}}
+    return {"elapsed": {"start": ends[0], "end": ends[1], "unit": unit, "whole": whole}}
 
 
 def so_long(e: dict, op: str, value: float) -> ConditionTree:
@@ -110,7 +110,7 @@ def side_by_side(one: str, op: str, other: str) -> ConditionTree:
     return ConditionTree.model_validate({"columns": ends})
 
 
-def whole(e: dict, by: float) -> dict:
+def over(e: dict, by: float) -> dict:
     return {"op": "/", "left": e, "right": {"number": by}}
 
 
@@ -129,10 +129,11 @@ MOMENTS = {
 
 
 def lasting(said: str) -> ConditionTree:
-    """Rows kept by how long it is from one moment to another: "made_at due_at hour <= 24"."""
-    start, end, unit, op, value = said.split()
+    """Rows kept by how long it is from one moment to another: "made_at due_at hour <= 24",
+    "whole hour" where the part of one left over is dropped."""
+    start, end, *whole, unit, op, value = said.split()
     ends = [MOMENTS.get(x, x) for x in (start, end)]
-    return so_long(between(*ends, unit), op, float(value))
+    return so_long(between(*ends, unit, whole=bool(whole)), op, float(value))
 
 
 @pytest.mark.parametrize(
@@ -143,14 +144,24 @@ def lasting(said: str) -> ConditionTree:
         ("due_at done_at minute <= 10", "done_at due_at minute >= -10", True),
         ("due_at done_at minute <= 10", "due_at done_at minute < 10", False),
         ("due_at done_at minute <= 10", "due_at done_at minute <= 9", False),
+        ("due_at done_at minute <= 10", "due_at done_at minute < 11", False),
+        ("due_at done_at whole minute <= 10", "due_at done_at minute < 11", True),
         ("due_at done_at minute <= 10", "done_at due_at minute <= 10", False),
         ("due_at done_at minute <= 10", "made_at done_at minute <= 10", False),
-        # 24 hours counted whole are more than 1440 minutes; under 24 of either is the same.
-        ("made_at due_at hour <= 24", "made_at due_at minute <= 1440", False),
-        ("made_at due_at hour < 24", "made_at due_at minute < 1440", True),
+        # 24 hours are 1440 minutes. Counted whole they let in the hour that has begun, as
+        # the first hour after is none; under 24 of either is the same.
+        ("made_at due_at hour <= 24", "made_at due_at minute <= 1440", True),
+        ("made_at due_at hour <= 1.5", "made_at due_at minute <= 90", True),
+        ("made_at due_at whole hour <= 24", "made_at due_at minute <= 1440", False),
+        ("made_at due_at whole hour <= 24", "made_at due_at hour <= 24", False),
+        ("made_at due_at whole hour <= 24", "made_at due_at hour < 25", True),
+        ("made_at due_at whole hour < 24", "made_at due_at minute < 1440", True),
+        ("made_at due_at whole hour > 0", "made_at due_at hour > 0", False),
+        ("made_at due_at whole hour > 0", "made_at due_at hour >= 1", True),
         ("made_at due_at hour <= 24", "made_at due_at hour < 24", False),
-        # A day by the calendar is no 24 hours.
+        # A day by the calendar is no 24 hours, and is whole however it is told.
         ("made_at due_at day <= 1", "made_at due_at minute <= 1440", False),
+        ("made_at due_at day <= 1", "made_at due_at whole day <= 1", True),
         ("made_at due_at day <= 1", "made_at due_at day <= 2", False),
         ("made_at due_at day < 2", "made_at due_at day <= 1", True),
         ("made_at today day > 30", "made_at today day >= 30", False),
@@ -172,10 +183,11 @@ def test_rows_kept_by_how_long_it_is_from_one_time_to_another(one, other, alike)
 
 def test_hours_made_of_minutes_are_held_against_their_own_number():
     minutes = between("made_at", "due_at", "minute")
-    day_long = lasting("made_at due_at second <= 86400")
-    assert conditions_alike(so_long(whole(minutes, 60), "<=", 24), day_long)
-    assert not conditions_alike(so_long(whole(minutes, 60), "<", 24), day_long)
-    assert not conditions_alike(so_long(whole(minutes, 60), "<=", 25), day_long)
+    for said in ("second <= 86400", "hour <= 24"):
+        day_long = lasting(f"made_at due_at {said}")
+        assert conditions_alike(so_long(over(minutes, 60), "<=", 24), day_long)
+        assert not conditions_alike(so_long(over(minutes, 60), "<", 24), day_long)
+        assert not conditions_alike(so_long(over(minutes, 60), "<=", 25), day_long)
 
 
 def test_two_days_side_by_side_are_the_days_between_them():
@@ -233,15 +245,19 @@ def test_a_time_held_against_a_number_of_the_row():
 
 
 def test_a_number_of_the_row_and_a_figure_of_many_of_the_time_between():
-    def e(*x) -> Expression:
-        return Expression.model_validate(between(*x))
+    def e(*x, **of) -> Expression:
+        return Expression.model_validate(between(*x, **of))
 
     hours = e("made_at", "done_at", "hour")
     assert figures_alike(hours, hours) and not figures_alike(hours, e("made_at", "due_at", "hour"))
     assert not figures_alike(hours, e("done_at", "made_at", "hour"))
-    # A part of an hour is dropped of one and not of the other.
-    minutes = Expression.model_validate(whole(between("made_at", "done_at", "minute"), 60))
-    assert not figures_alike(hours, minutes)
+    # Sixty minutes are an hour, but where the part of one is dropped of the one and not of
+    # the other.
+    minutes = Expression.model_validate(over(between("made_at", "done_at", "minute"), 60))
+    assert figures_alike(hours, minutes)
+    whole_hours = e("made_at", "done_at", "hour", whole=True)
+    assert figures_alike(whole_hours, whole_hours)
+    assert not figures_alike(whole_hours, hours) and not figures_alike(whole_hours, minutes)
 
     def mean(**of) -> list[Measure]:
         return [Measure.model_validate({"table": "t.a", "aggregation": "avg", "label": "x", **of})]
@@ -252,8 +268,10 @@ def test_a_number_of_the_row_and_a_figure_of_many_of_the_time_between():
     }
     for unit in ("day", "hour", "minute"):
         lasted = mean(between=ends | {"unit": unit})
-        assert measures_alike(lasted, mean(expression=e("made_at", "done_at", unit)))
-        assert not measures_alike(lasted, mean(expression=e("due_at", "done_at", unit)))
+        assert measures_alike(lasted, mean(expression=e("made_at", "done_at", unit, whole=True)))
+        assert not measures_alike(lasted, mean(expression=e("due_at", "done_at", unit, whole=True)))
+        by_part = mean(expression=e("made_at", "done_at", unit))
+        assert measures_alike(lasted, by_part) is (unit == "day")
     by_day, by_hour = (mean(between=ends | {"unit": unit}) for unit in ("day", "hour"))
     assert not measures_alike(by_day, by_hour)
 

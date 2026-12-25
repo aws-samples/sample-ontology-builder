@@ -1,14 +1,15 @@
-"""The time from one moment of a row to another (definition table expression.elapsed): whole
-units toward zero, days counted by their dates, below zero where the end is first, no number
-where either has no value; each end a column's, a day, the day the question is asked of, or
-one of several (the first that has a value, the latest, the earliest). It is a number of the
+"""The time from one moment of a row to another (definition table expression.elapsed): days
+counted by their dates, hours, minutes and seconds by the clock, with the part of one left over
+(or `whole` ones alone, toward zero), below zero where the end is first, no number where either
+has no value; each end a column's, a day, the day the question is asked of, or one of several
+(the first that has a value, the latest, the earliest). It is a number of the
 row as any other: summed, averaged, compared, chosen by. Written by the code for a definition
 that says one; the model is not shown it. Compiled and run on DuckDB as Trino runs it.
 Synthetic data."""
 
 import json
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -92,8 +93,8 @@ def when(name: str, table_id: str = "fix.jobs") -> dict:
     return {"column": {"table": table_id, "column": name}}
 
 
-def between(start: dict, end: dict, unit: str = "minute") -> dict:
-    return {"elapsed": {"start": start, "end": end, "unit": unit}}
+def between(start: dict, end: dict, unit: str = "minute", **extra) -> dict:
+    return {"elapsed": {"start": start, "end": end, "unit": unit, **extra}}
 
 
 def spec(*measures: dict, **extra) -> QuerySpec:
@@ -130,12 +131,58 @@ LATE = (when("promised_at"), when("finished_at"))
 # ---- what it counts ------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(("unit", "seconds"), [("second", 1), ("minute", 60), ("hour", 3600)])
+def test_by_the_clock_with_the_part_of_one_left_over(unit, seconds):
+    """Half an hour late is half an hour late: not none, and not one. None where an end has no
+    value."""
+    late = {"j1": 630, "j2": -90, "j3": None, "j4": 7201}
+    assert of_each(between(*LATE, unit)) == {
+        job: None if n is None else pytest.approx(n / seconds, abs=1e-12) for job, n in late.items()
+    }
+
+
+def test_a_part_of_a_second_is_counted():
+    """A time is kept to its thousandths: half a second after is within one second, and not
+    within none."""
+    start = at(5, 9)
+    rows = [
+        (name, "s1", start, start + timedelta(milliseconds=ms), *[None] * 7)
+        for name, ms in (("j1", 500), ("j2", -1500), ("j3", 90_000))
+    ]
+    known = {"known": KNOWN, "rows": {**ROWS, "fix.jobs": rows}}
+    for unit, by in (("second", 1), ("minute", 60)):
+        told = spec(figure(between(when("opened_at"), LATE[0], unit)), dimensions=BY_JOB)
+        got = dict(answered(told, **known)[1])
+        assert got == pytest.approx({"j1": 0.5 / by, "j2": -1.5 / by, "j3": 90 / by})
+    late = compared(between(when("opened_at"), LATE[0], "second"), ">", 0)
+    assert answered(spec(JOBS_COUNTED, filters=[late]), **known)[1] == [(2,)]
+
+
 @pytest.mark.parametrize(
     ("unit", "j1", "j2", "j4"),
     [("second", 630, -90, 7201), ("minute", 10, -1, 120), ("hour", 0, 0, 2), ("day", 0, 0, 0)],
 )
-def test_whole_units_toward_zero_and_none_where_an_end_has_no_value(unit, j1, j2, j4):
-    assert of_each(between(*LATE, unit)) == {"j1": j1, "j2": j2, "j3": None, "j4": j4}
+def test_whole_units_alone_are_toward_zero(unit, j1, j2, j4):
+    """As DATE_DIFF counts them; a day is one either way."""
+    counted = of_each(between(*LATE, unit, whole=True))
+    assert counted == {"j1": j1, "j2": j2, "j3": None, "j4": j4}
+    if unit == "day":
+        assert counted == of_each(between(*LATE, unit))
+
+
+def test_a_limit_is_met_to_the_moment():
+    """Within ten minutes is ten minutes and no second more: j1 was 10 minutes 30 late."""
+    [within, whole] = [
+        {**JOBS_COUNTED, "label": label, "filters": [compared(late, "<=", 10)]}
+        for label, late in (("within", between(*LATE)), ("whole", between(*LATE, whole=True)))
+    ]
+    assert answered(spec(within, whole))[1] == [(1, 2)]
+    # Two hours and a second is more than two hours, 7,201 seconds are not more than 7,201.
+    over = [
+        {**JOBS_COUNTED, "label": label, "filters": [compared(between(*LATE, unit), ">", most)]}
+        for label, unit, most in (("hours", "hour", 2), ("seconds", "second", 7201))
+    ]
+    assert answered(spec(*over))[1] == [(1, 0)]
 
 
 def test_days_are_counted_by_their_dates_however_each_is_written():
@@ -163,8 +210,8 @@ def test_the_first_moment_that_has_a_value():
     }  # fmt: skip
     # Among three, a time and dates: the first of them each row has.
     any_of = {"first_of": [when("redone_at"), when("finished_at"), when("opened_at")]}
-    assert of_each(between(when("opened_at"), any_of, "hour")) == {
-        "j1": 10, "j2": 248, "j3": 0, "j4": 48,
+    assert of_each(between(when("opened_at"), any_of, "minute")) == {
+        "j1": 620.5, "j2": 14_930, "j3": 0, "j4": 2_880,
     }  # fmt: skip
 
 
@@ -224,10 +271,10 @@ JOBS_COUNTED = {"table": "fix.jobs", "aggregation": "count", "label": "jobs"}
 
 
 def test_a_share_by_the_time_between():
-    # j1 (10 whole minutes) and j2 (early) of four: the job not finished is none of them.
-    assert answered(spec(figure(in_time(10), "avg", "in time")))[1] == [(0.5,)]
-    assert answered(spec(figure(in_time(9), "avg", "in time")))[1] == [(0.25,)]
-    counted = [figure(in_time(10), "sum", "in time"), JOBS_COUNTED]
+    # j1 (10 minutes and a half) and j2 (early) of four: the job not finished is none of them.
+    assert answered(spec(figure(in_time(10.5), "avg", "in time")))[1] == [(0.5,)]
+    assert answered(spec(figure(in_time(10), "avg", "in time")))[1] == [(0.25,)]
+    counted = [figure(in_time(11), "sum", "in time"), JOBS_COUNTED]
     assert answered(spec(*counted))[1] == [(2, 4)]
 
 
@@ -237,8 +284,9 @@ def test_an_average_and_a_formula_of_it():
     # 1, 10 and 2 days; the job not finished has none.
     assert answered(spec(figure(days, "avg")))[1] == [(13 / 3,)]
     hours = {"op": "/", "left": between(*LATE, "second"), "right": {"number": 3600}}
-    _, got = answered(spec(figure(hours, "sum", "hours")))
-    assert got == [(pytest.approx((630 - 90 + 7201) / 3600),)]
+    for told in (hours, between(*LATE, "hour")):
+        _, got = answered(spec(figure(told, "sum", "hours")))
+        assert got == [(pytest.approx((630 - 90 + 7201) / 3600),)]
     fee = {"op": "*", "left": days, "right": when("fee")}
     assert answered(spec(figure(fee, "sum", "fee")))[1] == [(10.0 + 200.0 + 80.0,)]
 
@@ -427,21 +475,26 @@ def test_moments_alike_in_another_order():
     assert of({"latest_of": [a, b]}) != of({"earliest_of": [a, b]})
     assert of({"first_of": [a, b]}) != of({"first_of": [b, a]})
     assert of(a) != of(a, "hour") and of(a) != of(b)
+    whole = [
+        canonical(Expression.model_validate(between(when("opened_at"), a, unit, whole=True)))
+        for unit in ("hour", "day")
+    ]
+    assert whole[0] != of(a, "hour") and whole[1] == of(a)
     assert of({"today": True}) != of({"day": "2026-07-31"}) != of({"day": "2026-07-30"})
 
 
-def test_its_number_is_a_whole_one():
-    bound = bound_expression(
-        KNOWN, "fix.jobs", Expression.model_validate(between(*LATE, "hour")), "x", "x"
-    )
-    assert isinstance(bound, BoundElapsed) and kind_of(bound, "x") == ("integer", 0)
+def test_the_kind_of_its_number():
+    for whole, kind, words in ((False, "double", "hours("), (True, "integer", "whole hours(")):
+        told = Expression.model_validate(between(*LATE, "hour", whole=whole))
+        bound = bound_expression(KNOWN, "fix.jobs", told, "x", "x")
+        assert isinstance(bound, BoundElapsed) and kind_of(bound, "x") == (kind, 0)
+        assert formula_text(bound).startswith(words)
     due = {"earliest_of": [when("due_on"), {"day": "2026-07-10"}]}
     paid = Expression.model_validate(between(due, when("paid_on"), "day"))
     day = bound_expression(KNOWN, "fix.jobs", paid, "x", "x")
     assert isinstance(day, BoundElapsed) and isinstance(day.start, BoundChosen)
     assert day.start.among[1] == BoundDay(date(2026, 7, 10))
-    planned = compile_plan(KNOWN, spec(figure(between(*LATE, "hour"), "sum")), today_is=T)
-    assert "DOUBLE) / 3600" in planned.sql
+    assert kind_of(day, "x") == ("integer", 0) and formula_text(day).startswith("days(")
     planned = compile_plan(KNOWN, spec(figure(between(*LATE, "day"), "sum")), today_is=T)
     assert "DATE_DIFF('DAY', CAST(" in planned.sql  # of the two days, never a time's hours
 

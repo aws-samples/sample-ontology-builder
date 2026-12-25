@@ -257,11 +257,11 @@ def test_a_time_no_spec_computes_is_said_as_it_is_written(sql):
 @pytest.mark.parametrize(
     ("sql", "numbers", "free", "lengths"),
     [
-        ("jobs.finished_at <= jobs.promised_at + INTERVAL '10' MINUTE", {10}, {600}, {10}),
+        ("jobs.finished_at <= jobs.promised_at + INTERVAL '10' MINUTE", {10}, {10}, {10}),
         ("DATE(jobs.finished_at) <= jobs.due_on - INTERVAL '2' WEEK", {2}, {14}, {2}),
         # One of a unit is said by the unit alone: "within an hour".
-        ("jobs.finished_at <= jobs.promised_at + INTERVAL '1' HOUR", {1}, {3600}, set()),
-        ("jobs.finished_at <= jobs.promised_at + INTERVAL '1.5' HOUR", {1.5}, {5400}, {1.5}),
+        ("jobs.finished_at <= jobs.promised_at + INTERVAL '1' HOUR", {1}, {1}, set()),
+        ("jobs.finished_at <= jobs.promised_at + INTERVAL '1.5' HOUR", {1.5}, {90}, {1.5}),
         ("DATE_DIFF('minute', jobs.promised_at, jobs.finished_at) <= 10", {10}, set(), set()),
         ("DATE_DIFF('second', jobs.promised_at, jobs.finished_at) / 3600.0 <= 10", {10, 3600},
          {3600}, set()),

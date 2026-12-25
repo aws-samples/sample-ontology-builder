@@ -396,8 +396,9 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # number (D20).
 
 # D48 (definition table expression.elapsed) The time from one moment of the row to another is
-# a number of the row (D33) in whole units, the rest of one dropped either side of 0, below 0
-# where the end is first; days are of the two dates, whatever the hours. A moment is a
+# a number of the row (D33), below 0 where the end is first: a whole number of days, of the two
+# dates, whatever the hours; hours, minutes or seconds by the clock with the part of one left
+# over (90 minutes are 1.5 hours), or `whole`, that part dropped either side of 0. A moment is a
 # column's (the row's own, or a parent's it reaches N:1), one day, the day the question is
 # asked of (TODAY here, the same for every row), or one of several: the first in their order
 # that has a value, the latest or the earliest, which is none where one of them has none. No
@@ -1998,7 +1999,7 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
         return "double", 0
     if e.elapsed is not None:
         _elapsed_checked(data, table, e)
-        return "integer", 0
+        return "integer" if e.elapsed.whole or e.elapsed.unit == "day" else "double", 0
     assert e.left is not None and e.right is not None
     left, right = _expression_type(data, table, e.left), _expression_type(data, table, e.right)
     if e.op == "/" or "double" in (left[0], right[0]):
@@ -2059,13 +2060,15 @@ _UNITS = {
 }
 
 
-def _elapsed(data: Data, table: str, row: dict, e: contract.ElapsedTime) -> int | None:
-    """D48: the whole units from the start to the end."""
+def _elapsed(data: Data, table: str, row: dict, e: contract.ElapsedTime) -> int | float | None:
+    """D48: the units from the start to the end."""
     read = day if e.unit == "day" else instant
     start, end = (_moment(data, table, row, m, read) for m in (e.start, e.end))
     if start is None or end is None:
         return None
     apart = end - start
+    if e.unit != "day" and not e.whole:
+        return apart / _UNITS[e.unit]
     return apart // _UNITS[e.unit] if apart >= timedelta(0) else -(-apart // _UNITS[e.unit])
 
 

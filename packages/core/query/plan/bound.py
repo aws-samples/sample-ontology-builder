@@ -241,12 +241,14 @@ BoundMoment = BoundColumn | BoundDay | BoundChosen
 @dataclass(frozen=True)
 class BoundElapsed:
     """How long it is from one moment of a row to another (definition table
-    expression.elapsed): whole units toward zero, days by their dates; NULL where either
-    has no value."""
+    expression.elapsed): days by their dates; a shorter unit by the clock, with the part of
+    one left over, or `whole` units toward zero (days always are); NULL where either has no
+    value."""
 
     start: BoundMoment
     end: BoundMoment
     unit: ElapsedUnit
+    whole: bool
 
 
 @dataclass(frozen=True)

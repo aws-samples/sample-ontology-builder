@@ -9,8 +9,8 @@ readings apart: on both sides of every number it is compared with, each value a 
 a mapping names and one none does, text on each side of what a pattern says, and numbers spread
 over sizes; some the same in two columns compared with each other. The times of a row are near
 one another: about each day a calculation names, as far apart as it holds two of them to be,
-and a minute more or less. They are told to the minute, so ten minutes counted whole are ten
-counted by the second; 24 hours counted whole are up to 59 minutes more than 1,440 minutes.
+and a second more or less. They are told to the second, so 24 hours counted whole, which are up
+to an hour more, are told from 24 hours by the clock; a second counted whole is a second.
 A row holds a value in every column but one a calculation asks of whether it holds any: what a
 figure is where a value is missing the words seldom say, and where neither does it is not
 decided here; where one does, some rows hold none (a rule that a stay of no head count is left
@@ -60,21 +60,21 @@ _SIZES = (0.05, 0.4, 0.9, 1.3, 2.5, 7.0, 11.0, 26.0, 70.0, 130.0, 480.0, 1900.0,
 _NONE_NAMED = "\x00none of those named"
 # Of a column asked of whether it holds a value, the share of rows that hold none.
 _MISSING = 0.2
-# The minutes of a day, and the seconds of each unit a length of time is told in.
-_DAY = 1_440
-_SECONDS = {"second": 1, "minute": 60, "hour": 3_600, "day": 86_400}
-# Of two times a calculation holds no number against, how far apart they may be.
-_APART = 3_000
+# The seconds of each unit a length of time is told in.
+_DAY = 86_400
+_SECONDS = {"second": 1, "minute": 60, "hour": 3_600, "day": _DAY}
+# Of two times a calculation holds no number against, how far apart they may be: two days.
+_APART = 2 * _DAY
 # The day a question is asked of, on the line of all days: past any a document names.
 _TODAY = date(2222, 2, 2)
 
 
 class _Time(int):
-    """A time a row holds, as the minutes to it."""
+    """A time a row holds, as the seconds to it."""
 
 
 class _Day(_Time):
-    """One whose column holds days alone: the minutes to its start."""
+    """One whose column holds days alone: the seconds to its start."""
 
 
 class Uncomputed(Exception):
@@ -205,7 +205,7 @@ class _Rows:
     def __init__(self, read: Iterable[Any], seed: int, days: Set[Key]):
         self._seed, self._days = seed, days
         self._columns: dict[Key, _Column] = {}
-        # The days the times of a row are about, and the minutes two of them are held apart by.
+        # The days the times of a row are about, and the seconds two of them are held apart by.
         self._about: set[date] = set()
         self._apart = {0}
         self._together: list[tuple[_Column, _Column]] = []
@@ -287,7 +287,7 @@ class _Rows:
                 self._at(against.column.table, against.column.column).near |= set(told)
             alone = side is not None and side.elapsed is not None
             units = {x.unit for x in timed} if alone else set(_SECONDS)
-            self._apart |= {round(n * _SECONDS[unit] / 60) for n in told for unit in units}
+            self._apart |= {round(n * _SECONDS[unit]) for n in told for unit in units}
 
     def of(self, table: str) -> list[Row]:
         """The rows of `table`: every column named in the calculations is on each (one of
@@ -347,7 +347,7 @@ def _number(e: Expression, row: Row) -> float | None:
         return None if found is None else float(found)
     if e.elapsed is not None:
         start, end = (_moment(m, row) for m in (e.elapsed.start, e.elapsed.end))
-        return _lasted(start, end, e.elapsed.unit)
+        return _lasted(start, end, e.elapsed.unit, e.elapsed.whole)
     if e.sqrt is not None:
         x = _number(e.sqrt, row)
         return math.sqrt(x) if x is not None and x >= 0 else None
@@ -386,11 +386,11 @@ def _between(between: Between, row: Row) -> float | None:
     if any(p.pick or p.filters or p.per for p in ends):
         raise Uncomputed("picked date")
     start, end = (_at_time(row[p.table, p.column]) for p in ends)
-    return _lasted(start, end, between.unit)
+    return _lasted(start, end, between.unit, whole=True)
 
 
 def _moment(m: Moment, row: Row) -> int | None:
-    """The minutes to a moment of the row (definition table expression.elapsed)."""
+    """The seconds to a moment of the row (definition table expression.elapsed)."""
     if m.column is not None:
         return _at_time(row[m.column.table, m.column.column])
     if not m.among:
@@ -408,13 +408,14 @@ def _at_time(held: Value) -> int | None:
     return held if isinstance(held, _Time) else None
 
 
-def _lasted(start: int | None, end: int | None, unit: str) -> float | None:
-    """The whole units from one time to another, toward zero; days by their dates."""
+def _lasted(start: int | None, end: int | None, unit: str, whole: bool) -> float | None:
+    """How long it is from one time to another; days by their dates, `whole` units toward 0."""
     if start is None or end is None:
         return None
     if unit == "day":
         return float(end // _DAY - start // _DAY)
-    return float(math.trunc((end - start) * 60 / _SECONDS[unit]))
+    apart = (end - start) / _SECONDS[unit]
+    return float(math.trunc(apart)) if whole else apart
 
 
 def _holds(c: Condition | ConditionTree, row: Row) -> bool:

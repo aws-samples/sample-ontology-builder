@@ -1,6 +1,6 @@
 """A definition that is a time between two moments of a row, or rows kept by one, read onto the
 catalog as a calculation (core.query.document_calculation): the number of an INTERVAL is held
-to the document's words and the seconds it comes to are not, a day counted from is one the
+to the document's words, and written in the unit it is told in; a day counted from is one the
 document writes, and two readings are one where they keep the same rows. Synthetic data (the
 jobs of test_plan_elapsed); the model's records are written here."""
 
@@ -53,7 +53,7 @@ def number_of(asked: QuerySpec) -> list[tuple]:
 # ---- its numbers -----------------------------------------------------------------------
 
 
-def test_the_length_written_is_the_words_and_its_seconds_are_not_asked_for():
+def test_a_limit_is_the_number_and_the_unit_the_words_write():
     rush = jobs("jobs.promised_at <= jobs.opened_at + INTERVAL '24' HOUR")
     assert rush.condition.model_dump(exclude_defaults=True) == {
         "compared": {
@@ -61,21 +61,23 @@ def test_the_length_written_is_the_words_and_its_seconds_are_not_asked_for():
                 "elapsed": {
                     "start": {"column": {"table": "fix.jobs", "column": "opened_at"}},
                     "end": {"column": {"table": "fix.jobs", "column": "promised_at"}},
-                    "unit": "second",
+                    "unit": "hour",
                 }
             },
             "op": "<=",
-            "value": 86_400.0,
+            "value": 24.0,
         }
     }
     # Promised 10 hours and 10 minutes, 1 day 11 hours 50, 24 hours, 24 hours after.
     assert number_of(dc.alone(rush)) == [(3,)]
-    # Another length is one no words write, and theirs is left unread.
+    # Another length is one no words write.
     for said in ("INTERVAL '48' HOUR", "INTERVAL '1440' MINUTE", "INTERVAL '2' DAY"):
         condition = f"jobs.promised_at <= jobs.opened_at + {said}"
         found = faults(RUSH, kind="condition", condition=condition)
         if "DAY" in said:  # a day of two times is by their dates or by the clock: say which
             assert found == ["sql"]
+        elif "1440" in said:  # as long, and told in a number the words do not write
+            assert found == ["number_invented"]
         else:
             assert found == ["number_invented", "number_unused"]
 
@@ -111,6 +113,18 @@ def test_a_day_counted_from_is_one_the_words_write():
     assert "number_unused" in faults(plain, kind="figure", figure="jobs.fee")
 
 
+def test_an_hour_and_a_half_is_written_in_minutes_and_held_to_its_own_words():
+    said = "A slow job is one finished more than 1.5 hours after the time promised."
+    slow = jobs("jobs.finished_at > jobs.promised_at + INTERVAL '1.5' HOUR", said)
+    told = slow.condition.compared
+    assert (told.expression.elapsed.unit, told.op, told.value) == ("minute", ">", 90)
+    assert number_of(dc.alone(slow)) == [(1,)]
+    # Ninety minutes are as long, and a number the words do not write.
+    condition = "jobs.finished_at > jobs.promised_at + INTERVAL '90' MINUTE"
+    found = faults(said, kind="condition", condition=condition)
+    assert found == ["number_invented", "number_unused"]
+
+
 def test_the_day_asked_of_moves_with_the_question():
     open_still = "An old job is one opened more than 20 days ago."
     old = jobs("DATE_DIFF('day', DATE(jobs.opened_at), CURRENT_DATE) > 20", open_still)
@@ -140,6 +154,11 @@ def test_a_class_by_how_long_it_took():
         (
             "jobs.promised_at <= jobs.opened_at + INTERVAL '24' HOUR",
             "jobs.promised_at - INTERVAL '24' HOUR <= jobs.opened_at",
+            True,
+        ),
+        (
+            "jobs.promised_at <= jobs.opened_at + INTERVAL '24' HOUR",
+            "DATE_DIFF('second', jobs.opened_at, jobs.promised_at) / 3600.0 <= 24",
             True,
         ),
         # Hours counted whole are 24 up to the 25th; the day it falls on is another thing.

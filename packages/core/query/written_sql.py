@@ -178,9 +178,9 @@ class Reader:
     """Reads what is written over one catalog (`view`: its JSON fields as columns). `through`:
     the tables the writer names a relation of. What it wrote is kept as it is read:
     `numbers`, every number of it; `free`, those a structure needs that SQL does not write
-    (the 0 a sign is taken off by, the 1 and 0 of whether something holds, the 600 seconds of
-    INTERVAL '10' MINUTE); `lengths`, those of the lengths of time, which no structure holds
-    as they are written (that 10)."""
+    (the 0 a sign is taken off by, the 1 and 0 of whether something holds, the 14 days of
+    INTERVAL '2' WEEK); `lengths`, those of the lengths of time, which a structure may hold in
+    another unit than they are written in (that 2)."""
 
     view: KnowledgeSnapshot
     through: Sequence[Through] = ()
@@ -1334,7 +1334,7 @@ class _Times:
             raise NotRead(f"{self.reader._written(e)}: {_DATES_OR_CLOCK}")
         if unit != "day":
             self._by_clock(start, end, e)
-        return ElapsedTime(start=start.moment, end=end.moment, unit=unit)
+        return ElapsedTime(start=start.moment, end=end.moment, unit=unit, whole=unit != "day")
 
     def _end(self, e: exp.Expr) -> _When:
         if (found := self.when(e)) is None:
@@ -1419,7 +1419,9 @@ class _Times:
         if days:
             raise NotRead(f"{self.reader._written(e)}: {_DATES_OR_CLOCK}")
         self._by_clock(one, other, e)
-        return self._longer(one.moment, op, other.moment, "second", clock, e)
+        # In the unit a length is said in: 24 hours, not 86,400 seconds; 90 minutes for 1.5 hours.
+        unit = next((u for u in ("HOUR", "MINUTE") if clock and clock % _LENGTHS[u] == 0), "SECOND")
+        return self._longer(one.moment, op, other.moment, _UNITS[unit], clock / _LENGTHS[unit], e)
 
     def _as_columns(self, one: Moment, op: CompareOp, other: Moment) -> Rows | None:
         """Two days compared as a spec compares them already: a column with a day written out,

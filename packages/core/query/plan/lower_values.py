@@ -301,7 +301,7 @@ def _text_instants(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
 
 _DAY_OPS = ("between", "=", "in", "<=", ">")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-_UNIT_SECONDS = {"day": 86400, "hour": 3600, "minute": 60}
+_UNIT_SECONDS = {"day": 86400, "hour": 3600, "minute": 60, "second": 1}
 
 
 def _moment(column: BoundColumn, ref: exp.Expr) -> exp.Expr:
@@ -346,12 +346,19 @@ def _moment_sql(ref: Callable[[BoundColumn], exp.Expr], m: BoundMoment, by_day: 
 
 
 def _elapsed_sql(ref: Callable[[BoundColumn], exp.Expr], e: BoundElapsed) -> exp.Expr:
-    """Definition table expression.elapsed: the days between two dates, or the whole hours,
-    minutes or seconds between two times, toward zero."""
+    """Definition table expression.elapsed: the days between two dates, or the hours, minutes
+    or seconds between two times, with the part of one left over or toward zero."""
     by_day = e.unit == "day"
     start, end = _moment_sql(ref, e.start, by_day), _moment_sql(ref, e.end, by_day)
     if by_day:
         return fragment("date_diff('day', :s, :e)", s=start, e=end)
+    if not e.whole:
+        return fragment(
+            "CAST(date_diff('millisecond', :s, :e) AS DOUBLE) / :u",
+            s=start,
+            e=end,
+            u=number(1_000 * _UNIT_SECONDS[e.unit]),
+        )
     if e.unit == "second":
         return fragment("date_diff('second', :s, :e)", s=start, e=end)
     return fragment(
@@ -377,7 +384,7 @@ def expression_sql(
     COALESCEd to FALSE: a choice of the row's number, never a figure's own condition on its
     rows (contradiction.py reads those), and its numbers each cast to the type they have
     together (expression.case_kind), a decimal never a DOUBLE. The time between two moments
-    (expression.elapsed) is a whole number of its unit."""
+    (expression.elapsed) is a whole number of its unit, or a DOUBLE with a part of one."""
     if isinstance(e, BoundColumn):
         value = ref(e)
         kind = e.type.lower()

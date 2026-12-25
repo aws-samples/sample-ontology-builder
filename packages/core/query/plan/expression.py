@@ -337,7 +337,7 @@ def _elapsed(
     start, end = bound(e.start, f"{field}.elapsed.start"), bound(e.end, f"{field}.elapsed.end")
     if start == end:
         raise ResolveError("elapsed.same", measure=measure)
-    return BoundElapsed(start, end, e.unit)
+    return BoundElapsed(start, end, e.unit, whole=e.whole or e.unit == "day")
 
 
 def _measurable(c: BoundColumn, e: ElapsedTime, measure: str) -> None:
@@ -529,7 +529,7 @@ def kind_of(e: BoundExpression, measure: str) -> tuple[Kind, int]:
         kind_of(e.value, measure)
         return "double", 0
     if isinstance(e, BoundElapsed):
-        return "integer", 0
+        return "integer" if e.whole else "double", 0
     if isinstance(e, BoundCase):
         return case_kind(e, measure)
     if e.op == "/":

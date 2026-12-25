@@ -2586,14 +2586,14 @@ def _elapsed_time(c: Chooser, kind: str) -> ElapsedTime:
     if ends[0] == ends[1]:
         ends[1] = _when("ordered_at" if ends[0] != _when("ordered_at") else "sent_at")
     start, end = ends if c.chance(0.5) else reversed(ends)
-    return ElapsedTime(start=start, end=end, unit=unit)
+    return ElapsedTime(start=start, end=end, unit=unit, whole=c.chance(0.4))
 
 
 # A length told from the one beside it, in each unit.
 _LENGTHS = {
     "second": (0, 59, 60, 3600),
-    "minute": (0, 1, 10, 60),
-    "hour": (0, 1, 12),
+    "minute": (0, 1, 1.5, 10, 60),
+    "hour": (0, 0.5, 1, 12),
     "day": (0, 1, 2),
 }
 
@@ -2631,7 +2631,7 @@ def elapsed_example(c: Chooser, kind: str | None = None) -> Example:
         ends = c.pick([("m0", "m1"), ("m1", "m0"), ("m0", "m2"), ("d1", "m0"), ("m2", "d1")])
         unit = c.pick(["hour", "minute", "day"]) if set(ends) == {"m0", "m1"} else "day"
         start, end = (_when(x, "over") for x in ends)
-        between = ElapsedTime(start=start, end=end, unit=unit)
+        between = ElapsedTime(start=start, end=end, unit=unit, whole=c.chance(0.4))
         again = figure(Expression(elapsed=between)).model_copy(update={"table": "over"})
         over: dict[str, Any] = {"over": inner, "measures": [again]}
         if c.chance(0.4):
