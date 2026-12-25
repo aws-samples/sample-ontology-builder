@@ -93,6 +93,10 @@ def test_a_day_of_the_words_and_which_of_two_times_is_first_need_no_number():
     # Two of a unit are a number the words write or nobody does.
     assert faults(within, kind="condition", condition=f"{by_date} <= 2") == ["number_invented"]
     assert faults(IN_TIME, kind="condition", condition=f"{late} <= 5") == ["number_invented"]
+    # So is a 1 a number of the row that is no time is held against.
+    dear = "A dear job is one whose fee, times itself, is high."
+    of_fee = "jobs.fee * jobs.fee > 1"
+    assert faults(dear, kind="condition", condition=of_fee) == ["number_invented"]
 
 
 def test_hours_told_from_minutes_need_no_sixty_and_a_number_of_them_does():

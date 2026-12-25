@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from core.query.plan import answer_rows, compile_plan
+from core.query.plan import ResolveError, answer_rows, compile_plan
 from core.query.spec import Between, Expression, Measure, QuerySpec
 from core.query.written_sql import NotComputed, NotRead, Reader, told_as
 
@@ -137,6 +137,10 @@ def test_a_day_less_a_day_is_the_days_between():
         "DATE(jobs.opened_at) BETWEEN DATE '2026-07-02' AND DATE '2026-07-05'",
         "DATE(jobs.opened_at) IN (DATE '2026-07-01', DATE '2026-07-20')",
         "DATE(COALESCE(jobs.redone_at, jobs.finished_at)) >= DATE '2026-07-12'",
+        "CAST(jobs.finished_at AS DATE) = CAST(jobs.promised_at AS DATE)",
+        # A day written as a text, on either side of one.
+        "DATE(jobs.opened_at) <= '2026-07-02'",
+        "'2026-07-05' <= DATE(jobs.opened_at)",
         # A time against a day's first instant, where that is what its date says too.
         "jobs.opened_at >= CURRENT_DATE - INTERVAL '29' DAY",
         "jobs.opened_at < CURRENT_DATE - INTERVAL '29' DAY",
@@ -149,6 +153,11 @@ def test_a_day_less_a_day_is_the_days_between():
         "COALESCE(jobs.redone_at, jobs.finished_at) IS NOT NULL",
         "GREATEST(jobs.redone_at, jobs.finished_at) IS NULL",
         "DATE_DIFF('minute', jobs.promised_at, jobs.finished_at) IS NULL",
+        "CAST(jobs.finished_at AS TIMESTAMP) <= CAST(jobs.promised_at AS TIMESTAMP)",
+        # Numbers chosen among are no times.
+        "COALESCE(jobs.fee, 0) > 20",
+        "CASE WHEN jobs.fee > 20 THEN 1 END = 1",
+        "IF(jobs.fee > 20, 1, 0) = 1",
     ],
 )
 def test_the_rows_kept_by_a_time_are_those_the_sql_keeps(sql):
@@ -179,6 +188,24 @@ def test_a_time_less_a_time_is_held_against_an_interval():
             "DATE_DIFF('day', jobs.due_on, CURRENT_DATE) > 30",
         ),
         ("jobs.due_on < CURRENT_DATE", "DATE_DIFF('day', jobs.due_on, CURRENT_DATE) > 0"),
+        ("jobs.due_on < DATE(NOW())", "jobs.due_on < CURRENT_DATE"),
+        (
+            "INTERVAL '10' MINUTES + jobs.promised_at >= jobs.finished_at",
+            "jobs.finished_at <= jobs.promised_at + INTERVAL '10' MINUTE",
+        ),
+        (
+            "DATE_DIFF('hours', jobs.opened_at, jobs.finished_at) > 2",
+            "DATE_DIFF('hour', jobs.opened_at, jobs.finished_at) > 2",
+        ),
+        # The way round it is not below zero, or as it is written where neither is.
+        (
+            "DATE(jobs.finished_at) <= DATE(jobs.opened_at)",
+            "DATE_DIFF('day', DATE(jobs.finished_at), DATE(jobs.opened_at)) >= 0",
+        ),
+        (
+            "DATE(jobs.finished_at) >= DATE(jobs.opened_at)",
+            "DATE_DIFF('day', DATE(jobs.opened_at), DATE(jobs.finished_at)) >= 0",
+        ),
         # As two columns are compared already, and a column with a day written out.
         ("DATE(jobs.finished_at) <= jobs.due_on", "jobs.finished_at <= jobs.due_on"),
         ("DATE(jobs.opened_at) >= DATE '2026-07-05'", "jobs.opened_at >= DATE '2026-07-05'"),
@@ -198,6 +225,16 @@ def test_one_thing_written_two_ways_is_read_as_one(sql, same):
         ("DATE_DIFF('day', jobs.opened_at, jobs.finished_at) <= 2", "by the clock, in hours"),
         ("jobs.finished_at <= jobs.opened_at + INTERVAL '2' DAY", "by the clock, in hours"),
         ("jobs.finished_at - jobs.opened_at > INTERVAL '2' DAY", "by the clock, in hours"),
+        # A day and a time of one: counted neither way until the writer says which.
+        ("DATE_DIFF('day', DATE(jobs.opened_at), jobs.finished_at) <= 2", "by the clock, in hours"),
+        ("DATE_DIFF('day', jobs.opened_at, jobs.due_on) <= 2", "by the clock, in hours"),
+        (
+            "DATE_DIFF('day', COALESCE(jobs.due_on, jobs.finished_at), CURRENT_DATE) > 2",
+            "by the clock, in hours",
+        ),
+        ("jobs.due_on - jobs.opened_at > 2", "is DATE_DIFF('minute', start, end)"),
+        ("jobs.opened_at - jobs.due_on > 2", "is DATE_DIFF('minute', start, end)"),
+        ("CAST(jobs.opened_at AS DATE) < jobs.finished_at", "Write DATE(x) of the time"),
         ("jobs.opened_at <= CURRENT_DATE", "Write DATE(x) of the time"),
         ("jobs.opened_at = CURRENT_DATE", "Write DATE(x) of the time"),
         ("jobs.finished_at - jobs.opened_at > 2", "is DATE_DIFF('minute', start, end)"),
@@ -217,6 +254,15 @@ def test_one_thing_written_two_ways_is_read_as_one(sql, same):
         ("jobs.fee + INTERVAL '1' DAY > jobs.due_on", "is no date or time to put a length on"),
         ("COALESCE(jobs.finished_at, jobs.opened_at) > 5", "is no date or time, and one is held"),
         ("jobs.fee > INTERVAL '1' DAY", "is held against an INTERVAL"),
+        ("jobs.finished_at - jobs.fee > INTERVAL '5' MINUTE", "is held against an INTERVAL"),
+        ("jobs.fee - jobs.finished_at > INTERVAL '5' MINUTE", "is held against an INTERVAL"),
+        (
+            "INTERVAL '5' MINUTE - jobs.promised_at < jobs.finished_at",
+            "is no date or time, and one",
+        ),
+        # The date of a time in another zone is not its own date.
+        ("DATE(jobs.opened_at, 'Asia/Seoul') = DATE '2026-07-20'", "is no date or time, and one"),
+        ("DATE(2026, 7, 20) = DATE(jobs.opened_at)", "is no date or time, and one is held"),
         ("DATE_DIFF('minute', jobs.opened_at, jobs.finished_at) > INTERVAL '5' MINUTE", "INTERVAL"),
         ("GREATEST(jobs.finished_at, jobs.fee) > jobs.promised_at", "among times and what is no"),
         (
@@ -229,7 +275,21 @@ def test_one_thing_written_two_ways_is_read_as_one(sql, same):
             "COALESCE(a, b)",
         ),
         (
+            "DATE_DIFF('minute', CASE WHEN jobs.fee > 5 THEN jobs.opened_at END, "
+            "jobs.finished_at) > 5",
+            "COALESCE(a, b)",
+        ),
+        (
+            "DATE_DIFF('minute', CASE WHEN jobs.fee > 5 THEN NULL ELSE jobs.opened_at END, "
+            "jobs.finished_at) > 5",
+            "COALESCE(a, b)",
+        ),
+        (
             "DATE_DIFF('minute', jobs.promised_at + INTERVAL '5' MINUTE, jobs.finished_at) > 0",
+            "beside what is counted",
+        ),
+        (
+            "DATE_DIFF('day', DATE(jobs.opened_at) + INTERVAL '1' DAY, DATE(jobs.finished_at)) > 0",
             "beside what is counted",
         ),
         ("EXTRACT(EPOCH FROM jobs.finished_at - jobs.opened_at) > 60", "DATE_DIFF('minute', start"),
@@ -256,13 +316,32 @@ def test_what_may_be_read_two_ways_or_none_is_told_back(sql, told):
         "jobs.opened_at < CURRENT_DATE - INTERVAL '5' HOUR",
         "DATE(jobs.opened_at + INTERVAL '5' HOUR) = jobs.due_on",
         "COALESCE(jobs.redone_at, jobs.finished_at + INTERVAL '5' HOUR) > jobs.promised_at",
+        "COALESCE(DATE(jobs.redone_at), DATE(jobs.finished_at) + INTERVAL '1' DAY) > jobs.due_on",
+        "DATE(SUBSTR(jobs.paid_on, 1, 10)) < CURRENT_DATE",
         "DATE(jobs.finished_at) <= DATE(jobs.opened_at) + INTERVAL '1.5' DAY",
+        "jobs.finished_at <= jobs.promised_at + INTERVAL '10'",
+        # A number less another in it is no length of a time.
+        "MOD(jobs.fee, jobs.fee - 5) > 1",
         "EXTRACT(HOUR FROM jobs.opened_at) < 9",
     ],
 )
 def test_a_time_no_spec_computes_is_said_as_it_is_written(sql):
     with pytest.raises(NotComputed):
         Reader(KNOWN).rows(sql)
+
+
+@pytest.mark.parametrize(
+    ("sql", "code"),
+    [
+        ("DATE(jobs.fee) < CURRENT_DATE", "elapsed.not_time"),
+        ("jobs.due_on - 1 > 5", "expression.not_number"),
+        ("10 - jobs.due_on > 5", "expression.not_number"),
+    ],
+)
+def test_what_is_no_time_or_no_number_is_refused_where_it_is_compiled(sql, code):
+    with pytest.raises(ResolveError) as refused:
+        kept(sql)
+    assert refused.value.code == code
 
 
 # ---- the numbers it is written with --------------------------------------------------
@@ -284,6 +363,10 @@ def test_a_time_no_spec_computes_is_said_as_it_is_written(sql):
         # Of no unit, a number as any other.
         ("DATE_DIFF('minute', jobs.promised_at, jobs.finished_at) / 50 <= 10", {10, 50}, set(),
          set()),
+        ("DATE_DIFF('second', jobs.promised_at, jobs.finished_at) * 60 <= 10", {10, 60}, set(),
+         set()),
+        ("DATE_DIFF('second', jobs.promised_at, jobs.finished_at) / jobs.fee / 60 <= 10", {10, 60},
+         set(), set()),
         ("jobs.fee / 60 <= 10", {10, 60}, set(), set()),
     ],
 )  # fmt: skip
