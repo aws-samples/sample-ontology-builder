@@ -224,6 +224,11 @@ class _Asked:
             if table := m.table or metrics.get(m.metric or "", ""):
                 self.figures[table].append(m)
 
+    @cached_property
+    def rulings(self) -> list[_Ruling]:
+        """The documents' rules of the rows its figures count."""
+        return [_Ruling(self, r) for r in routes(self.snapshot) if r.rows in self.figures]
+
 
 class _Ruling:
     """A document's rule beside a question that counts rows of the table it is of."""
@@ -295,14 +300,20 @@ class _Ruling:
 
     @cached_property
     def _beside(self) -> dict[str, set[Way]]:
-        """The relations the question names, by the table each leads to, for what the rule leaves
-        as it is: anything but its concept, and its own column."""
-        spec, rule = self.asked.spec, self.rule
-        refs = references_of(said_of_rows(spec.model_copy(update={"measures": self.figures})))
-        own = (rule.table, rule.column)
-        columns = [(r, (r.table, r.column)) for r in refs]
-        left = [r for r, at in columns if at == own or self.asked.concepts.get(at) != rule.concept]
-        return named_by(self.asked.snapshot, rule.rows, left)
+        """The relations the question names, by the table each leads to, for what the rules leave
+        as it is: what is of no concept of theirs, and a rule's own column."""
+        asked = self.asked
+
+        def left(ref: Reference) -> bool:
+            at = (ref.table, ref.column)
+            concept = asked.concepts.get(at)
+            of_it = [r for r in asked.rulings if r.rule.concept == concept]
+            applied = [r.rule for r in of_it if concept == self.rule.concept or r.of_them]
+            return all((r.table, r.column) == at for r in applied)
+
+        question = asked.spec.model_copy(update={"measures": self.figures})
+        said = filter(left, references_of(said_of_rows(question)))
+        return named_by(asked.snapshot, self.rule.rows, said)
 
     @cached_property
     def _named(self) -> set[Held]:
@@ -317,14 +328,15 @@ class _Ruling:
         } - {self.own}
 
     def _as_named(self, ref: Reference) -> bool:
-        """Whether a reference names none of several relations to its table, beside one of them
-        that the question names and the rule does not."""
-        named = self._beside.get(ref.table)
-        if not named or self._read(ref) is not None:
-            return False
-        groups = relationships(self.asked.snapshot, self.rule.rows, ref.table)
+        """Whether a reference to a table several relations lead to goes by one of them that the
+        question names beside it and the rule does not: by its own word, or as it names none."""
+        named = self._beside.get(ref.table, set())
+        groups = relationships(self.asked.snapshot, self.rule.rows, ref.table) if named else []
         ways = {tuple(j.id for j in chain) for group in groups for chain in group}
-        at = [held_at(self.asked.joins, ref.table, ref.column, way) for way in ways & named]
+        if len(ways) < 2:
+            return False
+        of_it = named & ({tuple(ref.via)} if ref.via else ways)
+        at = [held_at(self.asked.joins, ref.table, ref.column, way) for way in of_it]
         return any(held != self.own for held in at)
 
     @cached_property
@@ -364,14 +376,14 @@ class _Ruling:
         return ref.model_copy(update=way)
 
 
-def _onward(asked: _Asked, rulings: Sequence[_Ruling]) -> dict[str, tuple[Way, str]]:
+def _onward(asked: _Asked) -> dict[str, tuple[Way, str]]:
     """The tables the rules applied lead the question's rows to by one of several relations that
     reach one row, where the plan does not know which they say (settled: of all of the rows): by
     each, the relation and the documents. Any column of them that names none is read by it, as
     the rule's own is."""
     if len(asked.figures) != 1:
         return {}
-    by = {r.rule: r.of_them for r in rulings}
+    by = {r.rule: r.of_them for r in asked.rulings}
     said, found = settled(asked.snapshot), {}
     for ends, ways in _led(asked.snapshot, [r for r in by if by[r] is not False]).items():
         [(way, rules), *others] = ways.items()
@@ -386,11 +398,12 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
     """`spec` with each condition and breakdown on another column of a rule's concept, of
     rows the rule is of, read through the rule's column and relation; and what was so. What it
     names no relation for beside one it names is read by that one (named_relations.py)."""
-    rules = routes(snapshot)
-    if not spec.answerable or not (rules or snapshot.same_rows):
+    if not spec.answerable:
         return spec, []
     asked = _Asked(snapshot, spec)
-    rulings = [_Ruling(asked, r) for r in rules if r.rows in asked.figures]
+    rulings = asked.rulings
+    if not rulings and not snapshot.same_rows:
+        return spec, []
     notes: list[Note] = []
 
     def said(code: str, ref: Reference, **params: str) -> None:
@@ -440,7 +453,7 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
     beside = ways_beside(snapshot, changed)
     onward = {
         table: (way, documents)
-        for table, (way, documents) in _onward(asked, rulings).items()
+        for table, (way, documents) in _onward(asked).items()
         if beside.get(table, way) == way
     }
 

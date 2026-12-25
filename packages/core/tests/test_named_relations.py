@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from core.knowledge.model import Concept, ConceptBinding
 from core.query.named_relations import ways_beside
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.route_rules import routed
@@ -34,6 +35,7 @@ from test_route_rules import (
     COPYS,
     COUNT,
     ONLINE,
+    STAFFS,
     TO_STAFF,
     TO_STORE,
     by_the_store,
@@ -223,6 +225,49 @@ def test_a_relation_named_to_a_table_on_the_way_is_gone_by_on_from_there_and_as_
             assert ways_beside(known, spec) == {beside.table: expected}
             read_, _ = routed(known, spec)
             assert read_.dimensions[0].via == [*expected]
+
+
+@pytest.mark.parametrize("named", WAYS)
+def test_a_relation_another_rule_gives_no_way_to_is_not_what_the_question_names(named):
+    """A document says a rental's store is the staff's, and its region that store's. The writer
+    wrote the region by either, and the store by the copy's own column or by none: each is read
+    as the document says."""
+    known, (_, lies) = of_the_rental(None)
+    bound = [
+        ConceptBinding(table="dw.region", columns=["region_id"], identity=True),
+        ConceptBinding(table="dw.store", columns=["region_id"]),
+    ]
+    known.concepts = [*known.concepts, Concept(name="region", label="지역", bindings=bound)]
+    regions = {
+        "rows": "dw.rental", "table": "dw.store", "column": "region_id", "name": "대여의 지역",
+        "via": TO_STORE, "concept": "region",
+    }  # fmt: skip
+    way, _, _, _ = WAYS[named]
+    written = Condition(table="dw.region", column="region_id", op="=", value="1", via=[*way, lies])
+    for store in (by_the_store(), Dimension(table="dw.inventory", column="store_id", label="지점")):
+        for rules in ([STAFFS, regions], [regions, STAFFS], [RULES[1], regions]):
+            spec, _ = routed(ruled(known, *rules), asked([store], [written]))
+            [region] = spec.filters
+            assert (region.table, region.via) == ("dw.store", TO_STORE)
+            assert spec.dimensions[0].via[:1] == [TO_STAFF.id]
+
+
+def test_a_column_of_the_concept_that_is_no_key_goes_by_the_relation_named_beside_it_too():
+    """The store that the copy's store answers to, by its own word and by none, beside the city of
+    the copy's store: the question's, whichever of them it wrote."""
+    told, _, _ = rented()
+    known = ruled(told, STAFFS)
+    [concept] = known.concepts
+    head = ConceptBinding(table="dw.store", columns=["head_id"])
+    known.concepts = [concept.model_copy(update={"bindings": [*concept.bindings, head]})]
+    by_head = Dimension(table="dw.store", column="head_id", label="본점")
+    read = [by_head.model_copy(update={"via": BY_COPY})]
+    beside = [city_is("city 2", *BY_COPY)]
+    for dimensions in ([by_head], read):
+        spec, notes = routed(known, asked(dimensions, beside))
+        assert (spec.dimensions, spec.filters, notes) == (read, beside, [])
+    # Beside none it is the document's to say.
+    assert routed(known, asked(read))[0].dimensions[0].via == [TO_STAFF.id]
 
 
 def test_what_names_no_relation_beside_two_named_is_the_documents_to_say():
