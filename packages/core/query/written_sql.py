@@ -36,6 +36,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from core.knowledge.days import day_of
+from core.knowledge.json_columns import FieldColumn
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.knowledge.sql import date_form
 from core.query.plan.expression import EXPRESSION_AGGREGATIONS, exact, value_kind
@@ -483,6 +484,11 @@ class Reader:
             raise NotComputed(self._written(e))
         inside = self._number(e.this)
         if _whole_number(e) and not self._is_whole(inside):
+            if inside.column is not None and isinstance(self.known(inside.column), FieldColumn):
+                raise NotRead(
+                    f"{inside.column.column} is a number already: write it with no cast where "
+                    "the words only read it as one, and ask in missing where they drop a fraction"
+                )
             raise NotComputed(self._written(e))
         return inside
 

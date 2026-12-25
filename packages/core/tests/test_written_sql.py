@@ -7,6 +7,8 @@ from figure_sql import Written
 from pydantic import TypeAdapter
 from test_query_semantics import _plain, _ran, column, join, loaded, run, snapshot, table
 
+from core.analysis.json_text import JsonField
+from core.knowledge.json_columns import with_field_columns
 from core.query.spec import ColumnRef, Condition, ConditionTree, Dimension, Measure, QuerySpec
 from core.query.written_sql import NotComputed, NotRead, Reader, Through
 
@@ -509,6 +511,23 @@ def test_an_operation_no_spec_computes_is_said_as_it_is_written(kind, sql):
     with pytest.raises(NotComputed) as lacking:
         read(kind, sql)
     assert lacking.value.operation
+
+
+def test_a_number_of_a_json_field_cast_to_a_whole_one_is_sent_back_to_be_written_plain():
+    """2026-12-25: a document's `(profile->>'followers')::int` was written as a cast, and what
+    only reads the field's text as a number was asked of a person as an operation."""
+    load = column("load", "string", "attribute").model_copy(
+        update={"json_fields": [JsonField(path=["kilos"], kind="number", seen=2)]}
+    )
+    key = column("move_id", "string", "identifier")
+    view = with_field_columns(snapshot([table("yard.moves", [key, load])]))
+    for sql in ("CAST(moves.load ->> 'kilos' AS INTEGER)", "moves.load.kilos::int / 2"):
+        with pytest.raises(NotRead, match=r"load\.kilos is a number already"):
+            Reader(view).number(sql)
+    # As it is, and as a number with its fraction, it is the field.
+    for sql in ("moves.load ->> 'kilos'", "CAST(moves.load ->> 'kilos' AS DOUBLE)"):
+        of = Reader(view).number(sql).column
+        assert of is not None and of.column == "load.kilos"
 
 
 # ---- there and back ------------------------------------------------------------------
