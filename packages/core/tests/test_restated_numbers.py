@@ -419,15 +419,33 @@ def test_a_column_no_value_is_known_of_is_one_number_where_it_is_held_to_one(hel
     assert figure(view, some, "지각률은?", LATES) == 1
 
 
-def test_a_sum_of_a_column_no_value_is_known_of_is_counted_on_the_rows_said():
-    """3 late, all of them done: 3 for each status there is of them, not 3 for the two there
-    are of all. A number that moves with the data."""
+def test_a_column_no_value_is_known_of_may_be_the_condition_of_the_figure_that_adds_it_up():
+    """3 late, all of them done: 1.5 for each of the two statuses there are, and 3 for the one
+    there is of the late; their 8 hours over the 8 repairs, and over the 3. Where late is a flag,
+    "= 1" is of the one figure alone, as it is where its values are known."""
     late, unknown = {**hours("l"), "column": "late"}, LATE.model_copy(update={"values": []})
-    alone = single(late, "지각 건수")
     each = definition("95", "상태당 지각", late, distinct("status"))
-    for held, answer in ((alone, 3), (each, 3)):
-        said = spec(ref(held, filters=[cond("late", "=", "1")]))
-        assert figure(with_late(held, unknown, None), said, "그 값은?", LATES) == answer
+    mean = single(of("avg", by(OF_LATE, HOURS)), "지각 시간")
+    of_it = [cond("late", "=", "1")]
+    for held, defined, of_those in ((each, 3 / 2, 3), (mean, 8 / 8, 8 / 3)):
+        for known in (unknown, LATE):
+            view = with_late(held, known, None)
+            assert figure(view, spec(ref(held)), "그 값은?", LATES) == defined
+            for said in (of_it, [*of_it, L1]):
+                assert told(view, spec(ref(held, filters=said)), "그 값은?", LATES) == UNSETTLED
+            found = kept(view, spec(ref(held, filters=of_it)), "그 값은?", LATES)
+            assert float(found[0][0]) == pytest.approx(of_those)
+            # Of the whole question it is the rows the question is about.
+            whole = spec(ref(held), filters=of_it)
+            assert figure(view, whole, "그 값은?", LATES) == of_those
+
+
+def test_a_sum_alone_of_a_column_no_value_is_known_of_is_of_the_rows_said():
+    """3 late either way: no other figure is left on other rows."""
+    late, unknown = {**hours("l"), "column": "late"}, LATE.model_copy(update={"values": []})
+    held = single(late, "지각 건수")
+    said = spec(ref(held, filters=[cond("late", "=", "1")]))
+    assert figure(with_late(held, unknown, None), said, "그 값은?", LATES) == 3
 
 
 def test_a_number_not_known_to_be_one_whatever_the_data_hold_is_as_it_is_written():

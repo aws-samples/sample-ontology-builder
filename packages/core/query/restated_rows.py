@@ -47,9 +47,10 @@ average of 1 where reworked, else 0, is the count of the reworked over the count
    difference), the same words ask for either number: it is sent back.
 3. Any other narrows. Not to nothing: where no row of a figure could be left, or both
    figures of a share would count the same rows, or one number of several is left to average,
-   the number is one whatever the data hold (always 0, always 1), and it is sent back. So it is
-   of the average of a column no value is listed of, held to one number ("= 1"): where it is a
-   flag, that is the definition's own condition.
+   the number is one whatever the data hold (always 0, always 1), and it is sent back. A column
+   no value is listed of, held to one number ("= 1"), may be a flag, and that the condition of
+   the figure that adds it up: it is read so too, and sent back where it is (the average of the
+   flag is always 1 then; its sum, over the sum of another column, is of either rows).
 
 What the values do not tell is not guessed: "!= N" keeps the rows of no value and of a value
 not listed, which "= Y" does not, and "like Y%" those of a text beginning so, and the knowledge
@@ -1331,8 +1332,16 @@ def _beside(
 
     why = not_narrowing([], []) or not_narrowing(apart, [x for x in apart if x in beside])
     if why is None and (flags := reader.flags(d, [*beside, *wide])):
-        (one, by), _ = _left(reader, reader.number(d, flags), [*beside, *wide])
-        return _Read(unsettled=by, constant=True) if one else _Read()
+        flagged = reader.number(d, flags)
+        (one, by), _ = _left(reader, flagged, [*beside, *wide])
+        if one:
+            return _Read(unsettled=by, constant=True)
+        of = _figures(flagged)
+        own = [x for x in beside if reader.tells_apart(x, of)]
+        others = [x for x in (*beside, *wide) if x not in own]
+        if own and not meant and _of_one_figure(reader, of, own, others):
+            return _Read(unsettled=own)
+        return _Read()
     share = _share(number)
     if why is None or share is None or len(apart) > _MOST_CONDITIONS:
         return why or _Read()
