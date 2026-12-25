@@ -8865,6 +8865,7 @@ export interface components {
             sqrt?: components["schemas"]["Expression"] | null;
             /** @description 조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다) */
             case?: components["schemas"]["Case"] | null;
+            /** @description 행의 한 시점부터 다른 시점까지 걸린 시간 (날 수, 또는 시간·분·초) */
             elapsed?: components["schemas"]["ElapsedTime"] | null;
         };
         /**

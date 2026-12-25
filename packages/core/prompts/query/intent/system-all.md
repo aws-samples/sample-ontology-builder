@@ -238,7 +238,7 @@ never force a question into fields that do not mean it.
   measure with `between` and an aggregation (median, avg, p90): `table` is the table
   with one row per subject, each date a column it joins to or one picked from another
   table (`pick`). Subjects without the second date are left out; say so in `reason`.
-- How many subjects reach each step of an ordered sequence (a funnel) is `funnel`: the
+{{> query/intent/times}}- How many subjects reach each step of an ordered sequence (a funnel) is `funnel`: the
   table, its subject and time columns, and each step's conditions; no measures or
   dimensions then.
 - A figure over figures computed per subject first (the median of each subject's total,

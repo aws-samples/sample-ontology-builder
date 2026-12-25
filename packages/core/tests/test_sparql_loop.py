@@ -240,7 +240,13 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # `rows_in` with `start_days` and `end_days`; and what a document says of the figure
         # and the spec does not hold is `rules_unheld`, so another path answers (said in
         # `reason` alone before, and the figure answered without it).
-        == "bc96484a8d2d3f4d48f8175611d8c247ed2cc5fbb85cc0915f7de9eed47ecc4a"
+        # Repinned 2026-12-25: how long it is from one moment of a row to another is a number
+        # of that row, the expression `elapsed` (query/intent/times): a limit of hours was
+        # written as the same day, or left to a path that writes its own SQL. Sent only where
+        # a row of the catalog has two dates or times, so no request without them changed.
+        # Of twelve turns on four businesses that need one, in three languages: 8 right and
+        # none of them by a spec before, 10 right and all of them by a spec with it.
+        == "769d4223f59bf1c61271a75b3254750877e8385907eeb3ce36c4a15677a5a554"
     )
 
 

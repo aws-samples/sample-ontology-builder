@@ -3,9 +3,8 @@ counted by their dates, hours, minutes and seconds by the clock, with the part o
 (or `whole` ones alone, toward zero), below zero where the end is first, no number where either
 has no value; each end a column's, a day, the day the question is asked of, or one of several
 (the first that has a value, the latest, the earliest). It is a number of the
-row as any other: summed, averaged, compared, chosen by. Written by the code for a definition
-that says one; the model is not shown it. Compiled and run on DuckDB as Trino runs it.
-Synthetic data."""
+row as any other: summed, averaged, compared, chosen by. The writer is shown it where a row
+has two times. Compiled and run on DuckDB as Trino runs it. Synthetic data."""
 
 import json
 import sys
@@ -15,7 +14,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from core.query.intent import tool_spec
+from core.knowledge.model import TableKnowledge
+from core.prompts import text
+from core.query import intent
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.bound import BoundChosen, BoundDay, BoundElapsed
 from core.query.plan.errors import Unsupported
@@ -499,7 +500,41 @@ def test_the_kind_of_its_number():
     assert "DATE_DIFF('DAY', CAST(" in planned.sql  # of the two days, never a time's hours
 
 
-def test_the_writer_is_not_shown_it_and_a_reader_of_the_api_is():
-    shown = json.dumps([tool_spec(), tool_spec(membership=True)])
-    assert "elapsed" not in shown and "Moment" not in shown
-    assert {"ElapsedTime", "Moment"} <= set(QuerySpec.model_json_schema()["$defs"])
+@pytest.mark.parametrize("membership", [False, True])
+def test_the_writer_is_shown_it_where_a_row_has_two_times(membership):
+    told = text("query/intent/times")
+
+    def shown(known) -> bool:
+        """Whether it is said how to write one, and the tool takes one."""
+        schema = intent.tool_spec(known, membership=membership)["toolSpec"]["inputSchema"]["json"]
+        takes = "elapsed" in schema["$defs"]["Expression"]["properties"]
+        assert takes == ("Moment" in schema["$defs"]) == (told in intent.system_for(known))
+        if takes:  # but never the whole units a DATE_DIFF counts
+            assert set(schema["$defs"]["ElapsedTime"]["properties"]) == {"start", "end", "unit"}
+        else:  # a request as it was before there was one
+            assert (
+                schema == intent.tool_spec(membership=membership)["toolSpec"]["inputSchema"]["json"]
+            )
+            assert intent.system_for(known) == intent.system()
+        return takes
+
+    def seen(name: str, *kinds: str, parent: str = "") -> TableKnowledge:
+        times = [column(f"at_{i}", kind, "time") for i, kind in enumerate(kinds)]
+        keys = [column(k, "string", "identifier") for k in (f"{name}_id", parent) if k]
+        return table(f"fix.{name}", [*keys, *times], key_columns=[f"{name}_id"], key_verified=True)
+
+    alone = seen("visit", "timestamp", parent="site_id")
+    tied = [join("fix.visit", "fix.site", ("site_id", "site_id"))]
+    assert not shown(snapshot([alone, seen("site")], tied))
+    assert shown(snapshot([seen("visit", "timestamp", "date")]))
+    # A text column of the days of a visit is one too.
+    assert shown(snapshot([seen("visit", "timestamp", "string")]))
+    # One of the row's and one of the thing it is tied to; not where nothing ties them.
+    assert shown(snapshot([alone, seen("site", "date")], tied))
+    assert not shown(snapshot([alone, seen("site", "date")]))
+
+
+def test_a_reader_of_the_api_is_shown_all_of_it():
+    known = QuerySpec.model_json_schema()["$defs"]
+    assert {"ElapsedTime", "Moment"} <= set(known)
+    assert "whole" in known["ElapsedTime"]["properties"]

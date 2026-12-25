@@ -24754,7 +24754,8 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "description": "행의 한 시점부터 다른 시점까지 걸린 시간 (날 수, 또는 시간·분·초)"
      }
     },
     "additionalProperties": false,

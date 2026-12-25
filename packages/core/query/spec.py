@@ -663,9 +663,12 @@ class Expression(BaseModel):
         description="조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 "
         "맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다)",
     )
-    # The time from one of the row's moments to another, written by the code for a definition
-    # that says one. The model is not shown it (intent.tool_spec).
-    elapsed: ElapsedTime | None = Field(default=None, exclude_if=_unset)
+    # The model is shown it only where a row has two times (intent.times_in_a_row).
+    elapsed: ElapsedTime | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="행의 한 시점부터 다른 시점까지 걸린 시간 (날 수, 또는 시간·분·초)",
+    )
     # A figure a person defined in this conversation, by its id (query/held.py): expanded
     # by the code into its definition before anything reads the spec (plan/held.placed),
     # never compiled as written. Its schema is the model's only while one is held

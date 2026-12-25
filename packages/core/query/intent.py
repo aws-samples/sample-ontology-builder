@@ -18,6 +18,7 @@ from core.knowledge.semantics import (
     dynamics_shown,
     shows_dynamics,
 )
+from core.knowledge.sql import is_time
 from core.prompts import text, without
 from core.query.catalog_blocks import compact_catalog_blocks
 from core.query.context import converse_within
@@ -64,6 +65,7 @@ def system() -> str:
     return without(
         "query/intent/system-all",
         "query/intent/lifecycle",
+        "query/intent/times",
         "query/intent/code-sets",
         "query/intent/defined-terms",
         "query/intent/held-definitions",
@@ -76,12 +78,14 @@ def system() -> str:
 
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
-    column shows `dynamics`, the code sets' only where its catalog lists some, the defined
+    column shows `dynamics`, that of how long it is from one time to another only where a
+    row has two (times_in_a_row), the code sets' only where its catalog lists some, the defined
     concepts' only where a person defined one (defined_concepts), the held definitions' only
     where this conversation holds one whole (core.query.held), the concepts' only where a
     column is of one (concept_columns)."""
     left_out = [
         *([] if shows_dynamics(snapshot) else ["query/intent/lifecycle"]),
+        *([] if times_in_a_row(snapshot) else ["query/intent/times"]),
         *([] if code_set_list(snapshot) else ["query/intent/code-sets"]),
         *([] if any(t.structure for t in snapshot.terms) else ["query/intent/defined-terms"]),
         *([] if (held := shown_held(snapshot)) else ["query/intent/held-definitions"]),
@@ -94,6 +98,16 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
     if snapshot.identifier_format == "scoped-v1":
         sent += text("query/intent/scoped-ids")
     return sent
+
+
+def times_in_a_row(snapshot: KnowledgeSnapshot) -> bool:
+    """Whether a row of some table has two dates or times, or one and another of the row it
+    refers to: how long it is from the one to the other is then a number of that row
+    (Expression.elapsed), which the writer is told of only then."""
+    times = {t.id: sum(is_time(c) for c in t.columns) for t in snapshot.tables}
+    return any(n > 1 for n in times.values()) or any(
+        times.get(j.child_table) and times.get(j.parent_table) for j in snapshot.joins
+    )
 
 
 def _newest_data(snapshot: KnowledgeSnapshot) -> str:
@@ -511,14 +525,18 @@ def tool_spec(
     if not period_order:
         schema["properties"].pop("newest_period_first", None)
     # API readers need the server's relationship-choice metadata, and the formula of figures
-    # and the time between two moments a held definition is computed by; the model cannot
-    # author any of them and must not see it as part of the record_query tool's contract.
+    # a held definition is computed by; the model cannot author either and must not see it as
+    # part of the record_query tool's contract.
     definitions = schema.get("$defs", {})
     if not square_root:
         definitions["Expression"]["properties"].pop("sqrt", None)
-    definitions["Expression"]["properties"].pop("elapsed")
-    definitions.pop("ElapsedTime")
-    definitions.pop("Moment")
+    if snapshot is not None and times_in_a_row(snapshot):
+        # (Whole units alone are what a DATE_DIFF written as SQL counts: written_sql.)
+        definitions["ElapsedTime"]["properties"].pop("whole")
+    else:
+        definitions["Expression"]["properties"].pop("elapsed")
+        definitions.pop("ElapsedTime")
+        definitions.pop("Moment")
     option = definitions.get("Option", {})
     option.get("properties", {}).pop("join_path", None)
     if "required" in option:
