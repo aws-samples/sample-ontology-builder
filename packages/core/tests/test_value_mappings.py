@@ -1022,6 +1022,8 @@ def test_a_list_or_a_case_that_only_orders_the_rows_is_no_mapping():
         # first of them, whatever the second is.
         "SELECT q.mark FROM (WITH v AS (VALUES ('A', 4), ('B', 3)) SELECT v._col1, r.place "
         "FROM shop.reviews r JOIN v ON r.grade = v._col0) AS q(mark, place) ORDER BY q.place",
+        # The columns named around it are fewer than its own.
+        "SELECT q.mark FROM (SELECT v._col1 FROM (VALUES ('A', 4), ('B', 3)) AS v) AS q(mark)",
     ):
         assert len(sql_mappings(figure)) == 1, figure
 
@@ -1045,6 +1047,9 @@ def test_a_percentage_says_its_hundredth_and_a_value_s_own_number_is_its_own():
     assert other.missing == (8000.0,)
     [rest] = unsourced([Mapping("rate_hz", "", (("125", 125.0),), 60.0)], [])
     assert rest.missing == (60.0,)
+    # '0' read as 0, and every other row as nothing: neither is a number given to a value.
+    zero = Mapping("code", "", (("0", 0.0), ("1", 5.0)), 0.0)
+    assert unsourced([zero], ["Code 1 counts 5 points."]) == []
 
 
 def test_a_number_written_with_a_minus_sign_is_the_negative_one():
