@@ -5234,7 +5234,9 @@ def formula_example(c: Chooser, kind: str | None = None) -> Example:
 # The kinds drawn: a weighted figure, a case, a column's values read as numbers, a threshold
 # on a column (every CompareOp), a threshold on a held figure (a condition referring to a
 # figure), a held condition under a none_of of the question's own, a breakdown by the classes
-# a document names and the rows of one or two of them (core.query.class_rows).
+# a document names and the rows of one or two of them (core.query.class_rows); and three of the
+# time from one moment of the purchase to another (D48): how long it took, a limit on it, the
+# bands of it.
 HELD_KINDS = (
     "weights",
     "case",
@@ -5244,6 +5246,9 @@ HELD_KINDS = (
     "complement",
     "classes",
     "class_rows",
+    "elapsed",
+    "elapsed_limit",
+    "elapsed_classes",
 )
 HELD_SOURCE = "conversation:oracle"
 
@@ -5291,6 +5296,29 @@ def _classes(c: Chooser, w: World) -> Labels:
     )
 
 
+def _elapsed_classes(c: Chooser, e: ElapsedTime) -> Labels:
+    """The classes a purchase is put in by how long it took: limits of one length, in any
+    order, open or closed, the rest maybe unnamed."""
+
+    def limit(ops: Sequence[str]) -> ConditionTree:
+        length = NumbersCompared(
+            expression=Expression(elapsed=e), op=c.pick(ops), value=c.pick(_LENGTHS[e.unit])
+        )
+        return ConditionTree(compared=length)
+
+    def band() -> ConditionTree:
+        above, below = limit([">", ">="]), limit(["<", "<="])
+        return c.pick([above, below, ConditionTree(all_of=[above, below])])
+
+    return Labels(
+        branches=[
+            LabelBranch(when=band(), label=c.pick(["높음", "보통", "Low"]))
+            for _ in range(c.int(1, 3))
+        ],
+        otherwise=c.pick([None, "그 밖", "보통"]),
+    )
+
+
 def _weights(c: Chooser) -> Expression:
     """Two of the purchase's numbers, each weighted by its own number (distinct weights)."""
     first, second = c.pick([("amt", "qty"), ("amt", "price"), ("qty", "price")])
@@ -5306,8 +5334,8 @@ def _weights(c: Chooser) -> Expression:
 def held_example(c: Chooser, kind: str | None = None) -> tuple[Example, dict[str, Any]]:
     """A question of purchases that refers to definitions held by id, and those definitions
     by id: what the interpreter substitutes on its own and the compiler is given placed."""
-    w = expression_world(c)
     kind = kind or c.pick(HELD_KINDS)
+    w = elapsed_world(c) if kind.startswith("elapsed") else expression_world(c)
     feats = set(w.features) | {f"held.{kind}"}
     held: dict[str, Any] = {}
 
@@ -5340,13 +5368,31 @@ def held_example(c: Chooser, kind: str | None = None) -> tuple[Example, dict[str
         )
     elif kind == "on_figure":
         figure = _weights(c)
-    elif kind in ("classes", "class_rows"):
+    elif kind == "elapsed":
+        figure = Expression(elapsed=_elapsed_time(c, c.pick(["times", "days", "chosen", "today"])))
+        if c.chance(0.3):
+            figure = _combined(c, figure, _own_number(c), "*+-")
+    elif kind == "elapsed_limit":
+        limit = _so_long(c, _elapsed_time(c, c.pick(["times", "days", "chosen"])))
+        kept = hold(held_definition("in time", condition=limit))
+        assert isinstance(kept, ConditionTree)
+        if c.chance(0.4):  # a share of the purchases kept so
+            measures.append(Measure(table=PAY, aggregation="count", label="n", filters=[kept]))
+        else:
+            filters.append(ConditionTree(none_of=[kept]) if c.chance(0.4) else kept)
+    elif kind in ("classes", "class_rows", "elapsed_classes"):
         from core.query.class_rows import each_class, number_places
 
-        of = held_definition("level", labels=_classes(c, w))
+        labels = (
+            _elapsed_classes(c, _elapsed_time(c, c.pick(["times", "days"])))
+            if kind == "elapsed_classes"
+            else _classes(c, w)
+        )
+        of = held_definition("level", labels=labels)
         each = each_class(of, number_places(w.snapshot))
         held |= {d.id: d for d in [of, *each]}
-        if kind == "classes" or not each:
+        whole = kind == "classes" or (kind == "elapsed_classes" and c.chance(0.5))
+        if whole or not each:
             by_class.append(Dimension(table=PAY, label="등급", definition=of.id))
         else:
             one, other = (ConditionTree(definition=c.pick(each).id) for _ in range(2))

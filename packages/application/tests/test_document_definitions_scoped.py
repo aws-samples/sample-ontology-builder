@@ -478,9 +478,18 @@ def test_what_a_calculation_reads_is_theirs_or_the_definition_is_not():
     def over(column: str, value: str) -> dict:
         return {"table": PAYMENT, "column": column, "op": ">", "value": value}
 
+    def took(start: dict, end: dict) -> dict:
+        """How long it is from one moment of its row to another."""
+        return {"elapsed": {"start": start, "end": end, "unit": "hour"}}
+
+    def either(*moments: dict) -> dict:
+        return {"first_of": [ref(PAYMENT, "status"), {"latest_of": list(moments)}]}
+
     grade = condition(PAYMENT, "card_grade", "VIP")
     kept = [
         calculated("합", total("amount")),
+        calculated("걸린 시간", kind="figure", figure=took(
+            ref(PAYMENT, "amount"), either(ref(PAYMENT, "status"), ref(STORE, "region")))),
         calculated("몫", kind="figure", figure={"op": "/", "left": ref(PAYMENT, "amount"),
                                                 "right": ref(STORE, "region")}),
         calculated("건수", {"aggregation": "count_distinct", "table": PAYMENT,
@@ -496,6 +505,11 @@ def test_what_a_calculation_reads_is_theirs_or_the_definition_is_not():
                                                     "right": ref(PAYMENT, "card_grade")}),
         calculated("회원 곱", kind="figure", figure=ref(MEMBER, "tier")),
         calculated("회원 수", {"aggregation": "count", "table": MEMBER}),
+        calculated("등급까지", kind="figure", figure=took(
+            ref(PAYMENT, "amount"), ref(PAYMENT, "card_grade"))),
+        calculated("늦은 결제", kind="condition", condition={"compared": {
+            "expression": took(ref(PAYMENT, "amount"), either(
+                ref(PAYMENT, "status"), ref(MEMBER, "tier"))), "op": "<=", "value": 24}}),
         calculated("마지막", total("amount", aggregation="last", by="card_grade")),
         calculated("견줌", kind="condition", condition={"columns": {
             **ref(PAYMENT, "amount"), "op": ">",

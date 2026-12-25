@@ -3,8 +3,9 @@ counted by their dates, hours, minutes and seconds by the clock, with the part o
 (or `whole` ones alone, toward zero), below zero where the end is first, no number where either
 has no value; each end a column's, a day, the day the question is asked of, or one of several
 (the first that has a value, the latest, the earliest). It is a number of the
-row as any other: summed, averaged, compared, chosen by. The writer is shown it where a row
-has two times. Compiled and run on DuckDB as Trino runs it. Synthetic data."""
+row as any other: summed, averaged, compared, chosen by, and the bands of a grade are limits of
+it. A moment of a column a person may not read is no moment of theirs. The writer is shown it
+where a row has two times. Compiled and run on DuckDB as Trino runs it. Synthetic data."""
 
 import json
 import sys
@@ -17,12 +18,16 @@ from pydantic import ValidationError
 from core.knowledge.model import TableKnowledge
 from core.prompts import text
 from core.query import intent
+from core.query.class_rows import each_class, number_places
+from core.query.firewall import DataScope, Refused, guard_sql, source_columns, visible
+from core.query.held import HeldDefinition, class_id
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.bound import BoundChosen, BoundDay, BoundElapsed
 from core.query.plan.errors import Unsupported
 from core.query.plan.expression import bound_expression, columns_of, kind_of
-from core.query.plan.held import canonical
+from core.query.plan.held import canonical, placed
 from core.query.plan.render import formula_text
+from core.query.row_scope import RowScope, restricted_sql, restrictions
 from core.query.spec import (
     MOMENT_DEPTH,
     MOMENTS,
@@ -305,6 +310,106 @@ def test_only_the_rows_so_long():
     kept = {**JOBS_COUNTED, "label": "long", "filters": [long]}
     assert answered(spec(JOBS_COUNTED, kept))[1] == [(4, 2)]
     assert answered(spec(JOBS_COUNTED, filters=[{"none_of": [long]}]))[1] == [(2,)]
+
+
+# ---- the classes a document names by it ----------------------------------------------
+
+
+def test_a_class_is_of_the_rows_left_of_its_band():
+    """Twenty-six hours is one band's end: a job of a second more is of the band after it, and a
+    job not finished of all that is left."""
+    took = between(when("opened_at"), when("finished_at"), "hour")
+    bands = [("quick", compared(took, "<=", 26)), ("slow", compared(took, "<=", 36))]
+    of = HeldDefinition(
+        id="doc:speed000",
+        term="Speed",
+        kind="classes",
+        table="fix.jobs",
+        labels={
+            "branches": [{"label": name, "when": rows} for name, rows in bands],
+            "otherwise": "open",
+        },
+        words="Speed",
+        whole=True,
+    )
+    held = {d.id: d for d in [of, *each_class(of, number_places(KNOWN))]}
+    by = {"table": "fix.jobs", "label": "speed", "definition": of.id}
+    divided = placed(spec(JOBS_COUNTED, dimensions=[by]), held)
+    assert not (divided.sent_back() or divided.notes)
+    assert answered(divided.spec)[1] == [("quick", 1), ("slow", 2), ("open", 1)]
+    for name, jobs in (("quick", 1), ("slow", 2), ("open", 1)):
+        kept = placed(
+            spec(JOBS_COUNTED, filters=[{"definition": class_id(of.id, name)}]), held
+        ).spec
+        assert answered(kept)[1] == [(jobs,)], name
+    # The rows of the second are said by the two limits left, of one number.
+    slow = held[class_id(of.id, "slow")].condition
+    assert [(c.compared.op, c.compared.value) for c in slow.all_of] == [(">", 26), ("<=", 36)]
+
+
+# ---- what a person may not read --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("hidden", "asked"),
+    [
+        ("fix.jobs.finished_at", spec(figure(between(*LATE)))),
+        # Whichever of several it is, though another of them is theirs.
+        (
+            "fix.jobs.redone_at",
+            spec(
+                figure(
+                    between(
+                        when("opened_at"),
+                        {
+                            "first_of": [
+                                when("finished_at"),
+                                {"latest_of": [when("promised_at"), when("redone_at")]},
+                            ]
+                        },
+                    )
+                )
+            ),
+        ),
+        ("fix.jobs.promised_at", spec(JOBS_COUNTED, filters=[compared(between(*LATE), ">", 5)])),
+        ("fix.shops.since", spec(figure(between(when("since", "fix.shops"), LATE[1], "day")))),
+    ],
+)
+def test_a_moment_kept_from_a_person_is_no_moment_of_theirs(hidden, asked):
+    scope = DataScope(denied_columns=frozenset({hidden}))
+    table_id, _, name = hidden.rpartition(".")
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(visible(KNOWN, scope), asked, today_is=T)
+    # As a column nobody has: it is not said that there is one.
+    assert refused.value.code == "column.unknown"
+    assert refused.value.params == {"table": table_id, "column": name}
+    # Nor does the SQL of another's plan run for them.
+    sql, places = compile_plan(KNOWN, asked, today_is=T).sql, source_columns(KNOWN)
+    with pytest.raises(Refused):
+        guard_sql(sql, places, scope)
+    others = DataScope(denied_columns=frozenset({"fix.jobs.fee"}))
+    assert "fix.jobs" in guard_sql(sql, places, others)
+
+
+def test_the_writer_is_shown_none_where_a_person_is_left_one_time():
+    kept = {"promised_at", "finished_at", "redone_at", "due_on", "paid_on", "logged", "noted"}
+    scope = DataScope(denied_columns=frozenset({f"fix.jobs.{c}" for c in kept}))
+    assert intent.times_in_a_row(visible(KNOWN, scope))  # its shop's first day is one more
+    alone = DataScope(denied_columns=scope.denied_columns | {"fix.shops.since"})
+    assert intent.times_in_a_row(KNOWN)
+    assert not intent.times_in_a_row(visible(KNOWN, alone))
+
+
+def test_the_time_is_counted_on_the_rows_a_person_may_read():
+    since = between(when("since", "fix.shops"), when("opened_at"), "day")
+    asked = spec(figure(since, "sum", "days"), JOBS_COUNTED)
+    # 30 and 31 days after the first shop's, 15 before the other's and on its very day.
+    assert answered(asked)[1] == [(46, 4)]
+    rows = (RowScope(values=frozenset({"s1"}), table="fix.shops", column="shop_id"),)
+    sql = compile_plan(visible(KNOWN, DataScope(rows=rows)), asked, today_is=T).sql
+    places = {t.id: (t.database, t.name) for t in KNOWN.tables}
+    held = restricted_sql(sql, places, restrictions(KNOWN, rows)[0])
+    assert _ran(loaded(KNOWN, ROWS), held) == [(61, 2)]
 
 
 # ---- what the answer says ------------------------------------------------------------

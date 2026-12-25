@@ -93,7 +93,8 @@ def test_tagging_changes_no_rows_and_a_placed_spec_collapsed_is_the_one_written(
         except Undefined as refused:
             # The rows of a class written out within the question's own groups are more than
             # a spec holds: the compiler refuses them too, and counts no others.
-            assert (kind, refused.code) == ("class_rows", "condition.too_deep"), i
+            assert kind in ("class_rows", "elapsed_classes"), i
+            assert refused.code == "condition.too_deep", i
             with pytest.raises(Refused):
                 execute(ex.world.snapshot, put, ex.world.rows)
             deep += 1
