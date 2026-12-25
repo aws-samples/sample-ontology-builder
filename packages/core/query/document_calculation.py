@@ -423,6 +423,22 @@ class Class(BaseModel):
         default=None,
         description="of that one alone: the words that make it all the others, copied exactly",
     )
+    typical: str | None = Field(
+        default=None,
+        description="of a class the words give no limit, in place of its condition: the clause "
+        "that gives a value it is about or one of those it has, copied exactly",
+    )
+    asks: str = Field(
+        default="",
+        description="of a class with `typical`: the question its owner would have to answer to "
+        "give it a limit, in the language of the words",
+    )
+
+    @property
+    def unset(self) -> bool:
+        """Whether the words name it and give it no limit: a value it is about is none, and a
+        condition written of it all the same is no one's."""
+        return bool((self.typical or "").strip())
 
 
 class Record(BaseModel):
@@ -896,8 +912,14 @@ def held_to_words(
     told = told if len(told) > 1 else []
     if apart := _apart(d, told, record, headings or {}):
         return ReadCalculation(why="statements_apart", lacks=apart, written_with=written_with)
-    if record.kind == "none" or record.missing:
-        return ReadCalculation(why="open", lacks=record.missing, written_with=written_with)
+    unset = [
+        CalculationLack(name=c.name, why="no_numbers_given", asks=c.asks or c.typical or "")
+        for c in record.classes
+        if record.kind == "classes" and c.unset
+    ]
+    if record.kind == "none" or record.missing or unset:
+        lacks = [*record.missing, *unset]
+        return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
     answered = _uses(len(told), record.stated)
     use = _uses(len(rules), record.rules)
     if unwritten := [
@@ -1519,6 +1541,12 @@ def _numbers(
                 if its_name or m[2] == "-":
                     said_so = rf"(?<!\w){re.escape(m[1])}[\s-]*{re.escape(m[3])}(?!\w|\.\d)"
                     asked = re.sub(said_so, " ", asked, flags=re.IGNORECASE)
+    # A class is shown by its name, and a number of the name with it ("5+ saved games").
+    names |= {
+        c.name
+        for c in reading.record.classes
+        if written_numbers(c.name) and any(map(str.isalpha, c.name))
+    }
     for name in sorted(names, key=len, reverse=True):
         asked = asked.replace(name, " ")
     asked = _off_units(_without_written(_in_digits(_powers(asked)), reading, written))

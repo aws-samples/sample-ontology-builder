@@ -487,6 +487,62 @@ def test_a_last_class_the_words_give_a_limit_is_not_every_other_row(words, last,
     assert held(whole, classes(light, ("heavy wear", None, rest))).labels.otherwise == "heavy wear"
 
 
+@pytest.mark.parametrize(
+    ("words", "worn", "clause"),
+    [
+        (
+            "Heat below 30 is light wear, and a check of heavy wear has around 90.",
+            "heavy wear",
+            "a check of heavy wear has around 90",
+        ),
+        (
+            "heat 30 미만은 light wear, 마모가 심한 점검은 90 정도이다.",
+            "마모가 심한 점검",
+            "마모가 심한 점검은 90 정도",
+        ),
+        (
+            "heat が30未満は light wear、摩耗の激しい点検は90前後である。",
+            "摩耗の激しい点検",
+            "摩耗の激しい点検は90前後",
+        ),
+    ],
+)
+def test_a_class_the_words_give_a_value_it_is_about_is_asked_of_and_given_no_limit(
+    words, worn, clause
+):
+    """2026-12-25: "around 90" is no limit. Written as one, every check past 90, or none but
+    those of 90 exactly, was called heavy wear."""
+    said = definition("Wear", words)
+    light = {"name": "light wear", "condition": "checks.heat < 30"}
+    about = {"name": worn, "typical": clause, "asks": "From what heat?"}
+    for more in ({}, {"condition": None}, {"condition": "checks.heat >= 90"}):
+        wrote = {"kind": "classes", "classes": [light, about | more]}
+        found = dc.held_to_words(PLANT, said, [], wrote)
+        assert isinstance(found, ReadCalculation) and (found.held, found.why) == (None, "open")
+        [lack] = found.lacks
+        assert (lack.name, lack.why, lack.asks) == (worn, "no_numbers_given", "From what heat?")
+    # Of no question of its own, its owner is shown the clause.
+    found = dc.held_to_words(
+        PLANT, said, [], {"kind": "classes", "classes": [light, {"name": worn, "typical": clause}]}
+    )
+    assert [lack.asks for lack in found.lacks] == [clause]
+
+
+def test_a_number_in_the_name_of_a_class_is_said_by_it():
+    said = definition("Storage", "Heat of 10 stores 2 short films, 20 to 40 stores 5+ long films.")
+    short = ("2 short films", rows("heat", "=", "10"))
+    kept = held(said, classes(short, ("5+ long films", rows("heat", "between", ["20", "40"]))))
+    assert [b.label for b in kept.labels.branches] == ["2 short films", "5+ long films"]
+    # A limit of the words is no part of a name, and a number for a name says nothing.
+    past_it = ("5+ long films", rows("heat", ">=", "20"))
+    assert faults(said, classes(short, past_it)) == ["number_unused"]
+    other = ("long films", rows("heat", "between", ["20", "40"]))
+    assert faults(said, classes(short, other)) == ["number_unused"]
+    graded = definition("Step", "Heat of 10 is 1, and heat of 20 is 2, checked 2 times.")
+    steps = classes(("1", rows("heat", "=", "10")), ("2", rows("heat", "=", "20")))
+    assert faults(graded, steps) == ["number_unused"]
+
+
 def test_more_classes_than_a_question_groups_by_are_a_calculation_not_computed():
     many = definition("Step", "Steps: " + ", ".join(f"heat {i} is step {i}" for i in range(20)))
     each = [(f"step {i}", rows("heat", "=", str(i))) for i in range(20)]
