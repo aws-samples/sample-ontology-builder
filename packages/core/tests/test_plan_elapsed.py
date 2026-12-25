@@ -691,11 +691,13 @@ def test_the_writer_is_shown_it_where_a_row_has_two_times(membership):
     tied = [join("fix.visit", "fix.site", ("site_id", "site_id"))]
     assert not shown(snapshot([alone, seen("site")], tied))
     assert shown(snapshot([seen("visit", "timestamp", "date")]))
+    assert shown(snapshot([seen("visit", "timestamp", "date"), seen("site")]))
     # A text column of the days of a visit is one too.
     assert shown(snapshot([seen("visit", "timestamp", "string")]))
     # One of the row's and one of the thing it is tied to; not where nothing ties them.
     assert shown(snapshot([alone, seen("site", "date")], tied))
     assert not shown(snapshot([alone, seen("site", "date")]))
+    assert not shown(snapshot([seen("visit", parent="site_id"), seen("site", "date")], tied))
 
 
 def test_a_reader_of_the_api_is_shown_all_of_it():

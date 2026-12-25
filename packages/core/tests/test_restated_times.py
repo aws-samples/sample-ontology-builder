@@ -46,6 +46,18 @@ NAMED = snapshot(
             "DATE_DIFF('second', jobs.promised_at, jobs.finished_at) > 0",
             "Finished - Promised > 0 s",
         ),
+        (
+            "DATE_DIFF('second', jobs.opened_at, jobs.finished_at) <= 86400",
+            "Finished - Opened ≤ 24 h",
+        ),
+        (
+            "DATE_DIFF('second', jobs.opened_at, jobs.finished_at) <= 5400",
+            "Finished - Opened ≤ 90 min",
+        ),
+        (
+            "DATE_DIFF('minute', jobs.opened_at, jobs.finished_at) <= 120",
+            "Finished - Opened ≤ 120 min",
+        ),
         ("DATE_DIFF('day', DATE(jobs.opened_at), jobs.due_on) >= 2", "due_on - Opened ≥ 2 d"),
         (
             "jobs.finished_at <= COALESCE(jobs.redone_at, jobs.promised_at) + INTERVAL '1' HOUR",
@@ -56,11 +68,20 @@ NAMED = snapshot(
             "max(Promised, Finished) - Opened < 5 min",
         ),
         (
+            "DATE_DIFF('minute', LEAST(jobs.promised_at, jobs.finished_at), jobs.redone_at) < 5",
+            "redone_at - min(Promised, Finished) < 5 min",
+        ),
+        (
             "DATE_DIFF('day', DATE '2026-07-01', DATE(jobs.opened_at)) < 5",
             "Opened - 2026-07-01 < 5 d",
         ),
         # The day a question is asked of is said in no language of its own.
         ("DATE_DIFF('day', DATE(jobs.opened_at), CURRENT_DATE) > 30", "Opened > 30 d"),
+        (
+            "DATE_DIFF('day', DATE(jobs.opened_at), LEAST(DATE(jobs.finished_at), CURRENT_DATE))"
+            " > 30",
+            "min(Finished) - Opened > 30 d",
+        ),
         (
             "DATE_DIFF('minute', jobs.opened_at, jobs.finished_at) / 60.0 > 24",
             "(Finished - Opened, min) / 60 > 24",
