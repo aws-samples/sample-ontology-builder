@@ -19,6 +19,8 @@ from core.query.path import PathAnswer, StatedPeriod
 from core.query.plan.periods import relative_days
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.relative_days import (
+    as_carried,
+    carried,
     clock_of,
     data_clock,
     days_not_stated,
@@ -527,6 +529,21 @@ def test_days_carried_are_those_of_the_answer_before_and_no_others():
     assert ran == [] and [f.kind for f in found.fallthrough] == refused
 
 
+def test_days_a_follow_up_says_itself_keep_its_words():
+    """The plan holds a quote to the question's own words: days carried from the answer before
+    have none, and days the question says are held to it, the same as that answer's or not."""
+    said = "2026년 6월"
+    ran, _, found = _follow_up(f"{said} 매출을 국가별로 나눠 줘", OF_JUNE, JUNE, said)
+    assert len(ran) == 1 and found.spec.period.quote == said
+    ran, _, found = _follow_up("국가별로 나눠 줘", OF_JUNE, JUNE, said)
+    assert len(ran) == 1 and found.spec.period.quote is None
+    # With no answer before it nothing is carried, nor where the spec is of no days.
+    alone = by_country(period=Period(start=JUNE[0], end=JUNE[1], quote=said))
+    assert as_carried("그 달 매출", alone) is alone
+    with following(OF_JUNE):
+        assert not carried(by_country())
+
+
 def test_a_relative_word_beside_its_date_is_answered_on_that_date_at_once():
     """The words "어제(2026-07-31)" written as that day with their quote are
     answered on it, not read again nor refused (period.unstated)."""
@@ -574,6 +591,19 @@ def test_a_spec_given_again_is_not_asked_its_days_again():
         engine=ReplayEngine(stored),
     )
     assert found.status == "answered" and found.fallthrough == []
+    # Nor are they taken for those of the answer before it: words it quotes are its question's.
+    quoted = by_country(period=Period(start=JUNE[0], end=JUNE[1], quote="2026년 6월"))
+    with following(OF_JUNE):
+        found = answer(
+            "국가별로 나눠 줘",
+            SNAPSHOT,
+            client=None,
+            model_id="m",
+            run_sql=lambda *a: result_rows(),
+            today=D(2026, 10, 5),
+            engine=ReplayEngine(quoted),
+        )
+    assert [f.code for f in found.fallthrough] == ["period.quote_not_asked"]
 
 
 @pytest.mark.parametrize(
