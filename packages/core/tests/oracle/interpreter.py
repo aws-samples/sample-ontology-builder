@@ -435,7 +435,10 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # of it starts so, else by any of them (here the last), where they are all one relationship and
 # every row the fact was read over reached its subject: one that did not is still of whom its
 # key says, and the fact says nothing of the keys of rows that reach none. Not so, or two of
-# them named: whose rows are asked about is not known, refused.
+# them named: whose rows are asked about is not known, refused. The two tables name their
+# subject by the same columns of it, whichever those are: what one holds is compared with what
+# the other does, and its code is never its id, so by different columns nothing says whose rows
+# they are, refused; as is a date picked among such rows (D23, definition table point.pick).
 JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in the digest
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
@@ -2417,6 +2420,39 @@ class Points:
         self.data = ctx.data
         self.picked: dict[tuple, dict[tuple, Any]] = {}
 
+    def tied(
+        self,
+        counted: str,
+        table: str,
+        pick: str | None,
+        filters: list[Condition],
+        per: str | None,
+        via: Iterable[str] = (),
+    ) -> tuple[str, Callable[[dict], tuple], Callable[[dict], tuple]] | None:
+        """Whose rows a date is picked among, and what a row of each of the two tables names
+        them by (D8); None where each counted row reaches its date itself. Whether it is known
+        is of the question, not of the rows: asked before any is read."""
+        data = self.data
+        if via:
+            if pick is not None or filters:
+                raise Undefined("point.via_unsupported", "a selected path cannot also pick rows")
+            return None
+        if pick is None and not filters and data.reaches(counted, table):
+            return None
+        for c in filters:
+            if not data.reaches(table, c.table, c.via):
+                raise Undefined("point.filter_table", c.table)
+        subject = per or _subject_of(data, counted, table)
+        if table == subject:
+            return subject, _tie(data, counted, subject), _key_of(data, counted, subject)
+        if counted == subject:
+            return subject, _key_of(data, table, subject), _tie(data, table, subject)
+        mine, theirs = _tie(data, counted, subject), _tie(data, table, subject)
+        by = [named_by(j) for t in (counted, table) for j in joins_to(data, t, subject)]
+        if by[0] != by[1]:
+            raise Undefined("point.tie", f"{counted}, {table} -> {subject}: {by}")
+        return subject, mine, theirs
+
     def value(
         self,
         counted: str,
@@ -2432,26 +2468,11 @@ class Points:
     ) -> Any:
         data = self.data
         data.column(table, column)
-        if via:
-            if pick is not None or filters:
-                raise Undefined("point.via_unsupported", "a selected path cannot also pick rows")
+        tied = self.tied(counted, table, pick, filters, per, via)
+        if tied is None:
             return convert(data.value(counted, row, table, column, via))
-        if pick is None and not filters and data.reaches(counted, table):
-            return convert(data.value(counted, row, table, column))
         pick = pick or default
-        for c in filters:
-            if not data.reaches(table, c.table, c.via):
-                raise Undefined("point.filter_table", c.table)
-        subject = per or _subject_of(data, counted, table)
-        if table == subject:
-            mine = _tie(data, counted, subject)
-            theirs = _key_of(data, counted, subject)
-        elif counted == subject:
-            theirs = _tie(data, table, subject)
-            mine = _key_of(data, table, subject)
-        else:
-            mine = _tie(data, counted, subject)
-            theirs = _tie(data, table, subject)
+        subject, mine, theirs = tied
         slot = (counted, table, column, pick, repr(filters), subject)
         if slot not in self.picked:
             found: dict[tuple, Any] = {}
@@ -2534,6 +2555,11 @@ def joins_to(data: Data, table_id: str, subject: str) -> list[JoinKnowledge]:
         keyed = [j for j in found if key is not None and [p for _, p in j.pairs] == [key]]
         found = keyed if len(keyed) == 1 else found
     return found
+
+
+def named_by(join: JoinKnowledge) -> list[str]:
+    """The columns of a subject that a table's rows name it by."""
+    return sorted(p for _, p in join.pairs)
 
 
 def _tie(data: Data, table_id: str, subject: str) -> Callable[[dict], tuple]:
@@ -2642,6 +2668,10 @@ class Presence:
             raise Undefined("rows_in.tie", f"{counted}: its own rows, no date")
         self.mine = self._tie(counted, subject)
         theirs = self._tie(other, subject)
+        if subject not in self.ends:
+            by = [named_by(self._joined(t, subject)) for t in self.ends]
+            if by[0] != by[1]:
+                raise Undefined("rows_in.tie", f"{counted}, {other} -> {subject}: {by}")
         for c in rows_in.filters:
             # D18 (C7): a rows_in's conditions are on its own table's columns (phase 1).
             if c.table != other:
@@ -3054,6 +3084,9 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         for w in spec.windows:
             if not data.reaches(f.table, w.column.table, w.column.via):
                 raise Undefined("windows.unreachable", f"{f.table} -> {w.column.table}")
+            points.tied(
+                f.table, w.anchor.table, w.anchor_pick, w.anchor_filters, w.per, w.anchor.via
+            )
         rows = [r for r in rows if all(points.inside(f.table, r, w) for w in spec.windows)]
     for ri in spec.rows_in:
         presence = Presence(ctx, f.table, ri)
@@ -3063,6 +3096,10 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         points = Points(ctx)
         if not data.reaches(f.table, f.window.column.table, f.window.column.via):
             raise Undefined("window.unreachable", f"{f.table} -> {f.window.column.table}")
+        at = f.window
+        points.tied(
+            f.table, at.anchor.table, at.anchor_pick, at.anchor_filters, at.per, at.anchor.via
+        )
         own = [o and points.inside(f.table, r, f.window) for o, r in zip(own, rows, strict=True)]
     for ri in f.rows_in:
         presence = Presence(ctx, f.table, ri)
@@ -3078,6 +3115,8 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     ]
     if f.between is not None:
         points = Points(ctx)
+        for p in (f.between.start, f.between.end):
+            points.tied(f.table, p.table, p.pick, p.filters, p.per)
         for c in counted:
             c.gap = points.between(f.table, c.row, f.between)
     if f.expression is not None:

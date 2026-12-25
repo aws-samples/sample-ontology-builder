@@ -1,13 +1,14 @@
 """Different relationships to one parent stay distinct in generated SQL and the oracle;
 those the knowledge says reach one row are one."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import pytest
 
 from core.query.plan import PlanRefusal, compile_plan
 from oracle.engine import differ
 from oracle.generator import (
+    APART_KINDS,
     DESTINATION,
     LOCATIONS,
     ORIGIN,
@@ -18,6 +19,7 @@ from oracle.generator import (
     TIED_ROWS_KINDS,
     VISITS,
     RandomChooser,
+    apart_example,
     role_example,
     rostered_role_example,
     same_rows_example,
@@ -210,3 +212,43 @@ def test_a_fact_of_rows_elsewhere_not_true_of_the_rows_makes_the_two_differ():
         ex.world.rows[ROUTES] += [(f"odd{i}", "e", "d", 1000 + i, "a") for i in range(3)]
         kinds.add(differ(ex.world.snapshot, ex.spec, ex.world.rows).kind)
     assert kinds == {"match", "mismatch"}
+
+
+def named_by_one_or_two(kind, seeds):
+    """Questions that read another table's rows of a player, each drawn with one of the two
+    tables naming it by its number and the other by its id, and with both by the number: how
+    each ended, a refusal by its code, and those where the two compilers differ, or where one
+    answered by one column is refused by two for anything but the tie."""
+    apart: Counter = Counter()
+    alike: Counter = Counter()
+    wrong = []
+    tie = its_tie(kind)
+    for seed in seeds:
+        outs = {}
+        for ended, two in ((apart, True), (alike, False)):
+            ex = apart_example(RandomChooser(seed), kind, two)
+            out = outs[two] = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+            ended[out.refusal.split(":")[0] or out.kind] += 1
+            # A condition of no value is refused by the plan, and by the interpreter at a row.
+            unread = out.kind == "unsupported" and out.refusal.startswith("filter.empty_list")
+            if out.kind not in ("match", "refused_both", "uncovered") and not unread:
+                wrong.append((seed, two, out.kind, out.refusal[:80], out.detail[:200]))
+        two, one = outs[True], outs[False]
+        refused = two.refusal.startswith(tie) and two.undefined.startswith(tie)
+        if one.kind == "match" and two.kind != "match" and not refused:
+            wrong.append((seed, two.kind, two.refusal[:80], two.undefined[:80]))
+    return apart, alike, wrong
+
+
+def its_tie(kind):
+    return "point.tie" if kind in ("between", "window") else "rows_in.tie"
+
+
+@pytest.mark.parametrize("kind", APART_KINDS)
+def test_two_tables_are_tied_by_the_one_column_of_a_player_that_both_name_it_by(kind):
+    apart, alike, wrong = named_by_one_or_two(kind, range(20))
+    assert not wrong, wrong[:3]
+    # By two: refused, but a question of the players themselves, or of a date a row reaches.
+    assert apart[its_tie(kind)] >= 4, dict(apart)
+    # By one, which is not its key: answered, a table's own rows of no date aside.
+    assert alike["match"] >= 12 and alike[its_tie(kind)] <= 1, dict(alike)

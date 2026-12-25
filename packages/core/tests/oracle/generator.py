@@ -1257,6 +1257,56 @@ def tied_rows_example(c: Chooser, kind: str | None = None) -> Example:
     return ex
 
 
+APART_KINDS = ("rows_in.range", "rows_in.having", "during", "between", "window")
+NUMBER = "player_no"
+
+
+def apart_example(c: Chooser, kind: str | None = None, apart: bool | None = None) -> Example:
+    """Rows elsewhere, periods or dates picked among another table's rows (definition tables
+    rows_in.tie, point.pick), drawn as their own kind is, the players known by a number too:
+    their column each table names them by is drawn, and one's number is never another's id.
+    `apart`: of the tables a figure counts and reads elsewhere, one names them by each;
+    else both by the number, which ties them as their key would."""
+    kind = kind or c.pick(APART_KINDS)
+    apart = c.chance(0.5) if apart is None else apart
+    if kind == "rows_in.range":
+        ex = ranged_example(c)
+    elif kind == "rows_in.having":
+        ex = population_example(c)
+    elif kind == "during":
+        ex = during_example(c)
+    else:
+        ex = shaped_example(c, kind)
+    w = ex.world
+    told = ex.spec.model_dump_json()
+    naming = [j.child_table for j in w.snapshot.joins if j.parent_table == PLAYERS]
+    used = [t for t in naming if f'"{t}"' in told]
+    changed = set(naming)
+    if apart:
+        changed = {c.pick(used)} if used else set()
+    players = w.snapshot.table(PLAYERS)
+    numbered = players.model_copy(
+        update={"columns": [*players.columns, _col(NUMBER, "string", "identifier")]}
+    )
+    w.rows[PLAYERS] = [(*r, f"no {r[0]}") for r in w.rows[PLAYERS]]
+    for t in changed:
+        at = [column.name for column in w.snapshot.table(t).columns].index("player_id")
+        w.rows[t] = [
+            tuple(f"no {v}" if i == at and v is not None else v for i, v in enumerate(r))
+            for r in w.rows[t]
+        ]
+    joins = [
+        j.model_copy(update={"pairs": [("player_id", NUMBER)]})
+        if j.parent_table == PLAYERS and j.child_table in changed
+        else j
+        for j in w.snapshot.joins
+    ]
+    tables = [numbered if t.id == PLAYERS else t for t in w.snapshot.tables]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables, "joins": joins})
+    ex.features = {*ex.features, f"tie.{'apart' if apart else 'number'}.{kind}"}
+    return ex
+
+
 def _cond(c: Chooser, table: str, column: str, kind: str) -> Condition:
     """A row condition on a column: its op drawn over the whole §2.3 table."""
     if kind == "number":

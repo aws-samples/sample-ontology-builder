@@ -18,6 +18,7 @@ import pytest
 from core.query.spec import Dimension
 from oracle.engine import differ
 from oracle.generator import (
+    APART_KINDS,
     COMBINED_SHAPES,
     CONDITION_KINDS,
     CONDITION_REFUSED,
@@ -86,6 +87,8 @@ from oracle.known import known
 from oracle.plan_survey import survey_subset
 from oracle.test_role_generator import (
     TIED,
+    its_tie,
+    named_by_one_or_two,
     names_each_code,
     says_what_it_followed,
     says_whose_rows,
@@ -261,6 +264,17 @@ def test_rows_elsewhere_of_a_subject_named_twice_answer_as_the_interpreter_ties_
     uses = ("rows", "measure", "breakdown", "over", "two_tables", "both_sides")
     of = ("of.routes", "of.locations", "of.visits")
     assert all(features[f"rows_in.tied.{f}"] >= n // 40 for f in (*uses, *of)), dict(features)
+
+
+@pytest.mark.parametrize("kind", APART_KINDS)
+def test_tables_that_name_a_player_by_one_column_or_two_answer_as_the_interpreter_ties_them(kind):
+    """Definition tables rows_in.tie and point.pick: both by one column of the player's, whichever
+    it is, or refused."""
+    n = max(100, N // 10)
+    apart, alike, wrong = named_by_one_or_two(kind, range(SEED * 1_000_003, SEED * 1_000_003 + n))
+    print("named by two columns", kind, dict(apart), "by one", dict(alike))
+    assert not wrong, wrong[:5]
+    assert apart[its_tie(kind)] >= n // 5 and alike["match"] >= n // 2
 
 
 def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():

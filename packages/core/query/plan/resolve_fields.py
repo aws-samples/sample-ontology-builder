@@ -1627,7 +1627,7 @@ def rows_in(
     else:
         mine, keys = tied(counted)
         theirs, its = tied(other.id, keys)
-    if followed and its != keys:  # one of the two names the subject by another column of it
+    if its != keys:  # they name it by different columns of it: a code is never an id
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     counted_table = _table(snapshot, counted)
     later = span = None
@@ -1776,10 +1776,12 @@ def _point(
             raise ResolveError("rows_in.tie", table=table.id, subject=subject_id)
         if counted == subject_id:
             theirs, keys = _tied(snapshot, table.id, subject_id, None)
-            mine, _ = _tied(snapshot, counted, subject_id, keys)
+            mine, its = _tied(snapshot, counted, subject_id, keys)
         else:
             mine, keys = _tied(snapshot, counted, subject_id, None)
-            theirs, _ = _tied(snapshot, table.id, subject_id, keys)
+            theirs, its = _tied(snapshot, table.id, subject_id, keys)
+        if its != keys:  # they name it by different columns of it, as of rows elsewhere
+            raise ResolveError("rows_in.tie", table=table.id, subject=subject_id)
     except ResolveError as error:
         if error.code == "rows_in.subject":
             raise ResolveError("point.subject", **error.params) from error
