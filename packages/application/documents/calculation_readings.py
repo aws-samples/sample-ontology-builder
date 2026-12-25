@@ -199,6 +199,13 @@ class CalculationReader:
                 None if bearings is None and parts_of(analysis.statements) else (analysis, bearings)
             )
 
+        @cache
+        def defines(document_id: str) -> Callable[[str], list[str]]:
+            """Which of the words a document's statements are of a text says."""
+            analysis = analysed(document_id)
+            of = [s.term for s in analysis.statements] if analysis is not None else []
+            return definitions_said(snapshot, of)
+
         def ruled(
             d: DocumentDefinition,
             named: list[DocumentDefinition],
@@ -244,7 +251,10 @@ class CalculationReader:
                 )
                 # Of one that defines more than its rules are asked of, those of its words.
                 if at != document or bearings is None:
-                    found += rules_saying(analysis.statements, says, said)
+                    mine = [*itself, *built_on, *defines(at)("\n".join(said))]
+                    placed = {r.says for r in found}
+                    more = rules_saying(analysis.statements, says, said, bearings, mine)
+                    found += [r for r in more if r.says not in placed]
                 if at != document:
                     name = self.documents.get(project, at)
                     found = [r._replace(of=name.name if name else at) for r in found]

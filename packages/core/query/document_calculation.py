@@ -120,6 +120,7 @@ from core.query.spec import (
     CASE_BRANCHES,
     Case,
     ColumnRef,
+    ColumnsCompared,
     Condition,
     ConditionTree,
     DatePoint,
@@ -796,6 +797,7 @@ def _given(
             {"n": n, "says": r.says}
             | ({"quote": r.quote} if r.quote else {})
             | ({"document": r.of} if r.of else {})
+            | ({"about": r.about} if r.about else {})
             for n, r in enumerate(rules, 1)
         ]
     return given
@@ -980,6 +982,7 @@ def held_to_words(
         *_called(reading, whole),
         *_rest(reading, whole),
         *_values(view, d, named, reading, whole, meant, [r.quote or r.says for r in carried]),
+        *_of_another(view, (d, *named), reading, rules, use, named_codes),
         *_unheld(view, reading),
     ]
     if (refused := unbound(view, held)) is not None:
@@ -1527,15 +1530,9 @@ def _numbers(
 
     own = own_words(d)
     theirs = [own_words(o) for o in named]
-    as_said = _in_digits(_powers("\n".join([own, *theirs, *done])))
-    every = _off_units(as_said)
-    said = said_numbers(every) | {-Decimal(n) for n in _BELOW.findall(every)}
-    said |= {Decimal(n) / 100 for n in _SHARE.findall(every)} | _of_scale(as_said)
     written = {n for p in reading.parts() for n in literals(p)} | reading.numbers
-    needed = {n for p in reading.parts() for _, m in _walk(p) for n in _uncoded(m, meant)}
-    needed = (needed - _structural(reading) - reading.free) | reading.lengths
     faults = []
-    if invented := sorted(needed - said):
+    if invented := sorted(_needed(reading, meant) - _said("\n".join([own, *theirs, *done]))):
         told = f"numbers the words do not write: {_listed(invented)}"
         if any(_is_number(v) and Decimal(v) in invented for _, _, v in named_codes):
             told += f". {_QUOTE_IT}"
@@ -1590,6 +1587,20 @@ def _numbers(
             )
         )
     return faults
+
+
+def _said(words: str) -> set[Decimal]:
+    """The numbers words write, however they do: a power, a share, one below zero, a scale."""
+    as_said = _in_digits(_powers(words))
+    every = _off_units(as_said)
+    said = said_numbers(every) | {-Decimal(n) for n in _BELOW.findall(every)}
+    return said | {Decimal(n) / 100 for n in _SHARE.findall(every)} | _of_scale(as_said)
+
+
+def _needed(reading: Reading, meant: Set[Code]) -> set[Decimal]:
+    """The numbers a reading writes that words have to say."""
+    needed = {n for p in reading.parts() for _, m in _walk(p) for n in _uncoded(m, meant)}
+    return (needed - _structural(reading) - reading.free) | reading.lengths
 
 
 def _uncoded(m: BaseModel, meant: Set[Code]) -> Iterator[Decimal]:
@@ -1946,14 +1957,10 @@ def _values(
     quotes: Sequence[str],
 ) -> list[Fault]:
     """The values it reads as numbers or keeps rows by that no words (`whole`) write, nor
-    mean (`meant`). A yes or no column's are said by its name ("WristFlag ? 1 : 0")."""
-    words, days = _flat(whole), _days(whole)
-    flags = {(t.id, c.name) for t in view.tables for c in t.columns if yes_or_no(c)}
-    unsaid = []
+    mean (`meant`)."""
     for p in reading.parts():
         for _, m in _walk(p):
             if isinstance(m, Mapped):
-                values = [n.value for n in m.numbers]
                 scores = {n.value: n.number for n in m.numbers}
                 if swapped(m.column, scores, _scale_words(d, named, quotes, scores)):
                     return [
@@ -1963,29 +1970,105 @@ def _values(
                             "scale. Match each category to its own number, including every branch.",
                         )
                     ]
-            elif isinstance(m, Condition) and (m.table, m.column) not in flags:
-                values = [x for v in _each(m.value) if not _is_number(v) for x in _pieces(m, v)]
-            elif isinstance(m, Moment) and m.day is not None and m.day not in days:
-                unsaid.append(m.day.isoformat())
-                continue
-            else:
-                continue
-            unsaid += [
-                v
-                for v in values
-                if v
-                and not _written_in(v, words)
-                and (m.table, m.column, v) not in meant
-                and not _a_day_said(m, v, days)
-            ]
-    if not unsaid:
+    if not (unsaid := _unsaid(view, reading, whole, meant)):
         return []
     return [
         Fault(
             "value_unsaid",
-            f"values the words do not say: {', '.join(dict.fromkeys(unsaid))}. {_QUOTE_IT}",
+            f"values the words do not say: {', '.join(unsaid)}. {_QUOTE_IT}",
         )
     ]
+
+
+def _unsaid(
+    view: KnowledgeSnapshot, reading: Reading, whole: str, meant: Set[Code]
+) -> dict[str, None]:
+    """The values of a reading that `whole` neither writes nor means (`meant`), in order. A yes
+    or no column's are said by its name ("WristFlag ? 1 : 0")."""
+    words, days = _flat(whole), _days(whole)
+    flags = {(t.id, c.name) for t in view.tables for c in t.columns if yes_or_no(c)}
+    unsaid: dict[str, None] = {}
+    for p in reading.parts():
+        for _, m in _walk(p):
+            if isinstance(m, Mapped):
+                values = [n.value for n in m.numbers]
+            elif isinstance(m, Condition) and (m.table, m.column) not in flags:
+                values = [x for v in _each(m.value) if not _is_number(v) for x in _pieces(m, v)]
+            elif isinstance(m, Moment) and m.day is not None and m.day not in days:
+                unsaid[m.day.isoformat()] = None
+                continue
+            else:
+                continue
+            for v in values:
+                if (
+                    v
+                    and not _written_in(v, words)
+                    and (m.table, m.column, v) not in meant
+                    and not _a_day_said(m, v, days)
+                ):
+                    unsaid[v] = None
+    return unsaid
+
+
+def _of_another(
+    view: KnowledgeSnapshot,
+    defined: Sequence[DocumentDefinition],
+    reading: Reading,
+    rules: Sequence[Rule],
+    use: Mapping[int, str],
+    named_codes: Set[Code],
+) -> list[Fault]:
+    """What a calculation takes from a rule its document states of another word (Rule.about).
+    Which column holds a thing such a rule may tell; a number, a value or a condition that it
+    alone says is that word's: "clean it at a loss of 5%, or 30 days after the last time" is
+    when a cleaning is due, and the loss to clean at is 5% (2026-12-25). A condition that
+    writes neither (a yes or no, a missing value, two columns compared) does not show whose
+    words it is by: with such a rule said to be carried out, it is asked."""
+    carried = {n: r for n, r in enumerate(rules, 1) if use[n] == "computed"}
+    theirs = {n: r.about for n, r in carried.items() if r.about}
+    if not theirs:
+        return []
+
+    def lacking(words: str) -> tuple[set[Decimal], dict[str, None]]:
+        shortened = _shortened(view, reading, named_codes, words)
+        meant = _meant(reading, named_codes, words) | shortened.keys()
+        return _needed(reading, meant) - _said(words), _unsaid(view, reading, words, meant)
+
+    its_own = [own_words(o) for o in defined]
+    its_own += [r.words() for n, r in carried.items() if n not in theirs]
+    numbers, values = lacking("\n".join(its_own))
+    of_none = lacking("\n".join([*its_own, *(carried[n].words() for n in theirs)]))
+    taken = [f"{n:f}" for n in sorted(numbers - of_none[0])]
+    taken += [v for v in values if v not in of_none[1]]
+    taken += [f"the condition on {c}" for c in _wordless(view, reading)]
+    if not taken:
+        return []
+    each = "; ".join(f"rule {n} is of {about!r}" for n, about in theirs.items())
+    return [
+        Fault(
+            "rule_of_another",
+            f"{each}, not of this word, and is said to be computed. What it alone says is no part "
+            f"of this calculation: {', '.join(taken)}. Write what the definition, `others` and "
+            "the rules of this word say; that rule is then unchanged. Where it says how this "
+            "word itself is computed, ask that in `missing`",
+        )
+    ]
+
+
+def _wordless(view: KnowledgeSnapshot, reading: Reading) -> dict[str, None]:
+    """The columns a reading keeps rows by with no number and no value of the words: a yes or
+    no, whether there is a value, one column against another."""
+    flags = {(t.id, c.name) for t in view.tables for c in t.columns if yes_or_no(c)}
+    found: dict[str, None] = {}
+    for p in reading.parts():
+        for _, m in _walk(p):
+            if isinstance(m, Condition) and (
+                m.op in ("is null", "is not null") or (m.table, m.column) in flags
+            ):
+                found[m.column] = None
+            elif isinstance(m, ColumnsCompared):
+                found[m.column.column] = None
+    return found
 
 
 def _unheld(view: KnowledgeSnapshot, reading: Reading) -> list[Fault]:

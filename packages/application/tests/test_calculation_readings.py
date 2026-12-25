@@ -478,6 +478,38 @@ def test_a_document_that_says_the_word_is_read_with_it_once_its_own_rules_are(re
     assert given == {"Reach": [next(iter(changes))]}
 
 
+@pytest.mark.parametrize(
+    ("meaning", "about"),
+    [
+        ("Reach is worked out as this page says.", "Old reach"),
+        # Its own words say the memo's word: what the memo rules of that is ruled of this.
+        ("Reach is the Old reach of a move, twice.", ""),
+    ],
+)
+def test_a_rule_of_what_a_memo_defines_is_given_as_that_word_s(reader, monkeypatch, meaning, about):
+    """It says the word in passing: the reading is told whose it is."""
+    records = InMemoryExpansionRepository()
+    reader.documents.put_new(published("memo"))
+    old = definition("Old reach", "memo", "Reach the old way.").model_copy(
+        update={"candidate_id": "c1"}
+    )
+    _keep_pending(records, "p", old)
+    records.transact("p", {"CANDIDATE#c1": None}, {"CANDIDATE#c1": {"status": "open"}})
+    off, apart = "A move called off reaches nothing.", "A reach past 900 is shown apart."
+    reach = definition("Reach", meaning=meaning)
+    ruled(reader, "guide", {off: "Reach"}, meaning)
+    ruled(reader, "memo", {apart: "Old reach"}, old.meaning)
+    given: dict[str, str] = {}
+
+    def read(_client, _model, _snapshot, _d, _others, _shown, rules):
+        given.update({r.says: r.about for r in rules})
+        return ReadCalculation(why="missing")
+
+    monkeypatch.setattr(module.dc, "read", read)
+    reader(KNOWN, [reach], records)
+    assert given == {off: "", apart: about}
+
+
 @pytest.mark.parametrize("limit", ["MOST_RULES", "MOST_TOLD"])
 def test_a_definition_of_more_rules_than_are_answered_right_keeps_its_words(
     reader, monkeypatch, limit

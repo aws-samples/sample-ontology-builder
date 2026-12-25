@@ -204,6 +204,42 @@ def test_another_document_s_rules_that_say_the_word_are_given_whatever_it_define
     ]
 
 
+def test_a_rule_of_what_another_document_defines_says_what_it_is_of():
+    """It says the word in passing: whose rule it is goes with it."""
+    memo = [
+        said(0, "metric", "Takings by the old way: 18.", "Old takings"),
+        said(1, "rule", "From 1 May 2026 takings count a cot."),
+        said(2, "rule", "The takings of a closed day are none."),
+        said(3, "rule", "Such takings are shown apart."),
+        said(4, "rule", "A day is good when its takings pass 900.", "Good day"),
+        said(5, "rule", "Takings are in euros."),
+        said(6, "rule", "The takings of a stay are its price."),
+        said(7, "metric", "What a night costs.", "Price"),
+    ]
+    bearings = bears(
+        Bearing(statement="s1", on=[]),
+        Bearing(statement="s2", on=["s0"], role="empty"),
+        Bearing(statement="s3", on=["s2"], role="shown"),
+        Bearing(statement="s4", on=[]),
+        Bearing(statement="s5", every=True),
+        Bearing(statement="s6", on=["s0", "s7"], role="computes"),
+    )
+    says = definitions_said(HOTEL, ["Takings"])
+
+    def about(*words: str, read: DocumentBearings | None = bearings) -> dict[str, str]:
+        rules = rules_saying(memo, says, [], read, words)
+        return {r.says.split()[-1]: r.about for r in rules}
+
+    # One of nothing the memo defines, or of all of it, may be of any word.
+    of_none = {"cot.": "", "euros.": ""}
+    of_others = {"none.": "Old takings", "apart.": "Old takings", "900.": "Good day"}
+    assert about("Takings", "price") == of_none | of_others | {"price.": ""}
+    assert about("Takings") == of_none | of_others | {"price.": "Old takings, Price"}
+    assert about("good  day", "Old takings", "Price") == dict.fromkeys(about("Takings"), "")
+    # What its rules bear on not read, the words they define themselves are known.
+    assert {k for k, of in about("Takings", read=None).items() if of} == {"900."}
+
+
 # ---- every rule given is answered ----------------------------------------------------
 
 TAKINGS = definition("Takings", "Takings are what the stays paid.")
@@ -369,6 +405,84 @@ def test_a_number_is_said_by_the_rule_the_calculation_carries_out_and_by_no_othe
     # Its numbers need not all be written: what it says may be done with fewer.
     late = Rule("A stay called off pays nothing, within 7 days or not.")
     assert held(TAKINGS, measures(PAID, rules=uses("computed"), codes=OFF_SAID), late).whole
+
+
+FULL = "A stay is full with more than 3 guests."
+
+
+@pytest.mark.parametrize(
+    ("own", "theirs"),
+    [
+        (FULL, "Look at a full stay when it has more than 3 guests, or paid over 900."),
+        (
+            "객실이 찬 숙박은 손님이 3명을 넘는 숙박이다.",
+            "손님이 3명을 넘거나 900을 넘게 낸 숙박은 따로 살핀다.",
+        ),
+        (
+            "満室の宿泊は客が3人を超える宿泊をいう。",
+            "客が3人を超えるか、900を超えて払った宿泊は見直す。",
+        ),
+    ],
+)
+def test_what_another_word_s_rule_alone_says_is_no_part_of_this_one(own, theirs):
+    """A glossary's word for what to look at, read by a manual's rule of when to look at it, was
+    held with the manual's limit too, and counted the rows of both (2026-12-25)."""
+    full, look = definition("Full stay", own), Rule(theirs, of="Memo.pdf", about="Stays to look at")
+    many, dear = where(">", "3", "guests"), where(">", "900", "price")
+
+    def rows(tree: dict, use: str = "computed") -> dict:
+        return {"kind": "condition", "condition": tree, "rules": uses(use)}
+
+    # One more way to be it, or one less: neither is what its own words say.
+    for more in ("any_of", "all_of"):
+        found = read_as(full, rows({more: [many, dear]}), look)
+        assert isinstance(found, list) and [f.code for f in found] == ["rule_of_another"]
+        assert "rule 1 is of 'Stays to look at'" in found[0].said
+        assert "no part of this calculation: 900." in found[0].said
+        # The same rule of this word, or of none its document defines, is carried out.
+        assert held(full, rows({more: [many, dear]}), look._replace(about="")).whole
+    # What the words say themselves is theirs, whatever else says it too.
+    assert (
+        held(full, rows(many), look).condition
+        == held(full, rows(many, "unchanged"), look).condition
+    )
+    # A class, a figure and a count of its rows take none of it either.
+    named = {"kind": "classes", "classes": [("Full stay", {"any_of": [many, dear]})]}
+    counted = over("count", "Full stay", {"any_of": [many, dear]})
+    scored = {"case": {"branches": [{"when": dear, "then": num(1)}], "otherwise": num(0)}}
+    for wrote in (measures(counted), {"kind": "figure", "figure": scored}, named):
+        assert "rule_of_another" in faults(full, wrote | {"rules": uses("computed")}, look)
+
+
+def test_a_condition_of_no_number_is_asked_whose_it_is_beside_another_word_s_rule():
+    """Whether there is a value, a yes or no and two columns compared show no words they are
+    by: with another word's rule said to be carried out, they may be its."""
+    full = definition("Full stay", FULL)
+    look = Rule("A full stay nobody left is looked at.", of="Memo.pdf", about="Stays to look at")
+    many = where(">", "3", "guests")
+    gone = {"table": "hotel.stays", "column": "left_at", "op": "is null"}
+    late = {
+        "columns": {
+            "column": {"table": "hotel.stays", "column": "came_at"},
+            "op": ">",
+            "other": {"table": "hotel.stays", "column": "due_at"},
+        }
+    }
+    for more in (gone, late):
+        wrote = {"kind": "condition", "condition": {"all_of": [many, more]}}
+        found = read_as(full, wrote | {"rules": uses("computed")}, look)
+        assert isinstance(found, list) and [f.code for f in found] == ["rule_of_another"]
+        assert "the condition on" in found[0].said
+        # Said not to change it, the condition is the definition's own.
+        assert held(full, wrote | {"rules": uses("unchanged")}, look).whole
+    # Which column holds a thing, that rule may tell.
+    paid = definition("Rebate", "What a guest is given back.")
+    note = Rule("The rebate stands beside the price.", of="Memo.pdf", about="Takings")
+    figure = {
+        "kind": "figure",
+        "figure": op("-", col("price", "hotel.stays"), col("rebate", "hotel.stays")),
+    }
+    assert held(paid, figure | {"rules": uses("computed")}, note).figure is not None
 
 
 # ---- a code by the name the documents give it ----------------------------------------
@@ -566,13 +680,14 @@ def test_readings_that_treat_a_missing_value_apart_are_apart():
 def test_the_reader_is_given_the_rules_by_number_and_one_of_none_is_asked_as_before():
     wrote = measures(PAID, rules=uses("computed", "asked"), codes=OFF_SAID)
     model = Writes(wrote, wrote)
-    noon = Rule("Noon is the hotel's own.", "Noon is ours.", "Memo.pdf")
+    noon = Rule("Noon is the hotel's own.", "Noon is ours.", "Memo.pdf", "Late stay")
     found = dc.read(model, "m", HOTEL, TAKINGS, [TAKINGS], "the catalog", [OFF, noon])
     assert found.held is not None and model.asked[0] == model.asked[1]
     given = json.loads(model.asked[0][0]["content"][0]["text"])
     assert given["rules"] == [
         {"n": 1, "says": OFF.says},
-        {"n": 2, "says": noon.says, "quote": noon.quote, "document": "Memo.pdf"},
+        {"n": 2, "says": noon.says, "quote": noon.quote, "document": "Memo.pdf"}
+        | {"about": "Late stay"},
     ]
     plain = over("sum", "Takings", column="price")
     model = Writes(measures(plain), measures(plain))

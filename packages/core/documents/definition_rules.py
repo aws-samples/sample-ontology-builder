@@ -13,11 +13,15 @@ otherwise, in rules of its own words (`rules_saying`). One that defines the word
 of it as of its own definition, and those rules seldom say it again: "two moves of one day are
 one" hung on what a memo calls a distance, and a guide's reading of that distance, given only
 the rules that say the word, summed every move (2026-12-24). They are asked of its bearings
-(`rules_on`'s `beside`), as its own reading asks them.
+(`rules_on`'s `beside`), as its own reading asks them. One that says the word and is of another
+its document defines is told as that (`Rule.about`): "clean it at a loss of 5%, or 30 days after
+the last time" is when a cleaning is due, and no part of what a glossary calls the loss to clean
+at; read as one, the 30 days were added to it (2026-12-25).
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from types import MappingProxyType
 from typing import NamedTuple
 
 from core.documents.bearings import BEARING, DocumentBearings
@@ -33,6 +37,9 @@ class Rule(NamedTuple):
     quote: str = ""
     # The name of its document, where that is not the definition's own.
     of: str = ""
+    # What its document states it of, where the definition is neither that nor says it: it is a
+    # rule of that, and says this one's word in passing.
+    about: str = ""
 
     def words(self) -> str:
         return f"{self.says}\n{self.quote}" if self.quote else self.says
@@ -77,22 +84,53 @@ def rules_saying(
     statements: Sequence[DocumentStatement],
     says: Callable[[str], Collection[str]],
     said: Collection[str],
+    bearings: DocumentBearings | None = None,
+    words: Collection[str] = (),
 ) -> list[Rule]:
     """The rules of another document that say a word the definition is of or is built on
     (`says`: which of them a text says), whatever that document defines: they may change how
-    it is computed."""
-    return _given(
-        [s for s in statements if s.kind in BEARING and (says(s.text) or says(s.evidence.quote))],
-        said,
-    )
+    it is computed. `words`: what the definition is of and what its own words say; one its
+    document states of other words alone (`bearings`) says so (Rule.about)."""
+    saying = [
+        s for s in statements if s.kind in BEARING and (says(s.text) or says(s.evidence.quote))
+    ]
+    return _given(saying, said, _of_others(statements, bearings, words))
 
 
-def _given(statements: Sequence[DocumentStatement], said: Collection[str]) -> list[Rule]:
+def _of_others(
+    statements: Sequence[DocumentStatement],
+    bearings: DocumentBearings | None,
+    words: Collection[str],
+) -> dict[str, str]:
+    """What each rule is of, by the word it defines itself and those of what it bears on (of a
+    rule, what that one is of), where none of them is one of `words`. One of no word, and one
+    of everything its document defines, may be of any."""
+    mine, terms = {plain(w) for w in words}, {s.id: s.term.strip() for s in statements}
+    on = {b.statement: b.on for b in bearings.bearings} if bearings is not None else {}
+    found: dict[str, str] = {}
+    for s in statements:
+        if s.kind not in BEARING:
+            continue
+        met = [s.id]
+        for thing in met:  # what it finds is looked up in its turn
+            met += [x for x in on.get(thing, ()) if x not in met]
+        of = dict.fromkeys(term for x in met if (term := terms.get(x)))
+        if of and not mine & {plain(term) for term in of}:
+            found[s.id] = ", ".join(of)
+    return found
+
+
+def _given(
+    statements: Sequence[DocumentStatement],
+    said: Collection[str],
+    about: Mapping[str, str] = MappingProxyType({}),
+) -> list[Rule]:
     """Statements as rules, one said twice once, those said by what is given already left."""
     whole = [plain(x) for x in said]
     given: dict[str, Rule] = {}
     for s in statements:
         text, quote = plain(s.text), s.evidence.quote.strip()
         if text not in given and not any(text in x for x in whole):
-            given[text] = Rule(s.text.strip(), "" if plain(quote) == text else quote)
+            words = "" if plain(quote) == text else quote
+            given[text] = Rule(s.text.strip(), words, about=about.get(s.id, ""))
     return list(given.values())
