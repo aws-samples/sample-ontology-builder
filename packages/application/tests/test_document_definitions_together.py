@@ -10,7 +10,13 @@ from datetime import UTC, datetime
 import pytest
 
 from application.artifacts import InMemoryArtifactStore
-from application.knowledge.document_definitions import Comparer, _taken, pending, register
+from application.knowledge.document_definitions import (
+    Comparer,
+    _taken,
+    computed,
+    pending,
+    register,
+)
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from core.analysis.interpret import Filter
@@ -516,6 +522,38 @@ def test_a_class_several_rules_put_guests_in_is_no_one_rules_where_one_says_more
     # A rule of the page that puts none in the class says nothing of it.
     readings[by_season] = unread(left(by_season, "condition"))
     assert registered(readings, *rules)[0]["long stay"].usable
+
+
+@pytest.mark.parametrize(
+    ("text", "assigned"),
+    [
+        ("Stays under 2 nights or over 30 need the owner's approval.", "owner's approval"),
+        ("2박 미만이거나 30박 초과인 투숙은 점주 승인을 받는다.", "점주 승인"),
+        ("2泊未満または30泊超の滞在はオーナー承認とする。", "オーナー承認"),
+    ],
+)
+def test_a_rule_one_of_whose_conditions_is_enough_defines_the_class_by_its_calculation(
+    text, assigned
+):
+    """2026-12-25: "outside 10 to 30 is a failure" was read as two limits, either enough, and
+    kept nowhere: no structure holds it, and a rule's calculation was never read."""
+    limits = (of("nights", "2", "<"), of("nights", "30", ">"))
+    either = {"joined": "any", "mapped": False, "unmapped": ["either is enough"]}
+    read = counted(*limits, assigns=assigned) | either
+    held, _ = registered({text: read}, said("rule", "", text))
+    assert set(held) == {assigned} and held[assigned].meaning == text
+    # Not used as it stands: its two limits are never both held.
+    assert held[assigned].structure is None and not held[assigned].usable
+    assert computed(held[assigned])
+    # Under a heading that is what the rule is about, it is still the class it puts them in.
+    headed = f"Rates: {text}"
+    assert set(registered({headed: read}, said("rule", "Rates", text))[0]) == {assigned}
+    # What it leaves out besides may be what tells its rows apart: no definition, as before.
+    parted = read | {
+        "unmapped": ["either is enough", "in winter"],
+        "left_out": [left("in winter", "condition")],
+    }
+    assert registered({text: parted}, said("rule", "", text))[0] == {}
 
 
 def test_a_rule_saying_what_codes_mean_names_them():

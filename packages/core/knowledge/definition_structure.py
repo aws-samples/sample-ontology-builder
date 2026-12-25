@@ -695,6 +695,12 @@ def one_is_enough(read: StructuredDefinition) -> bool:
     return read.joined == "any" and several
 
 
+def whole_but_for_one(read: StructuredDefinition) -> bool:
+    """Whether all that keeps a reading from being the whole of its words is that one of its
+    conditions is enough: what they are, and which rows they hold, was read."""
+    return one_is_enough(read) and len(read.unmapped) == 1 and not read.mapped
+
+
 # How a condition limits the size of a number.
 _LIMITS = frozenset({"<", "<=", ">", ">=", "between"})
 

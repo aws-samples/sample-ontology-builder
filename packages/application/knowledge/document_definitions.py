@@ -63,6 +63,7 @@ from core.knowledge.definition_structure import (
     structure_key,
     tables_for,
     tables_holding,
+    whole_but_for_one,
 )
 from core.knowledge.definitions import WHOLE_ROWS
 from core.knowledge.document_definitions import (
@@ -692,9 +693,11 @@ def _of_rule(
 ) -> DocumentDefinition:
     """A rule read for what it assigns: the class or assignee (assigns) of the rows its
     conditions hold, read whole onto the catalog, is a usable definition of that word
-    (구매본부장 승인: total_due >= 50000). One the document calls by that class's name (_is_named)
-    defines the name, and where it is not read whole its words do, as any definition's; not a
-    name `taken` (_taken), whose rule is read as one of no name. One that assigns nothing but
+    (구매본부장 승인: total_due >= 50000). Where one of its conditions is enough and all else of it
+    was read, it defines that word too, by the calculation read of its words (computed). One the
+    document calls by that class's name (_is_named) defines the name, and where it is not read
+    whole its words do, as any definition's; not a name `taken` (_taken), whose rule is read as
+    one of no name. One that assigns nothing but
     says what codes mean names them (_of_codes). Any other (a procedure, a schedule) stays
     wordless and is not kept (register)."""
     if comparer is None:
@@ -722,8 +725,9 @@ def _of_rule(
     if name in taken or not _is_named(definition, assigned, canonical(snapshot)):
         name = ""
     word = name or assigned
+    either = whole_but_for_one(structure)
     if (
-        not structure.mapped
+        not (structure.mapped or either)
         or structure.table is None
         or not (structure.conditions or structure.comparisons or structure.related_rows)
     ):
@@ -735,6 +739,8 @@ def _of_rule(
     if named or terms:
         # A word the data names already: compared as its definition (a card or pending).
         return compared(snapshot, definition.model_copy(update={"word": word}), comparer)
+    if either:
+        return definition.model_copy(update={"word": word, "partial": _in_part(structure)})
     return definition.model_copy(
         update={"word": word, "usable": True, "structure": structure.model_dump(mode="json")}
     )
