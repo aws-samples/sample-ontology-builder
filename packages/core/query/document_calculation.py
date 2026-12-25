@@ -53,6 +53,9 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   reached one row so far (core.query.plan.same_rows) it holds the one the words tell, by those
   it quotes of them, and where they tell none it names none (`_told_through`): the day they
   part, the first still counts what the document says, and which is meant is asked of the second;
+- a number of each thing by itself, made of its many rows ("hot when its average heat is over
+  80"), is gathered by the column of the thing the words give it to, and by no other that the
+  same rows are of (core.query.document_things);
 - a second reading, made with no sight of the first, computes the same (core.query.
   same_figures). Two readings can be wrong alike, so this is asked last, never alone. Where one
   of the two does not hold to the words, or they part, a third is made: two of three that
@@ -107,6 +110,7 @@ from core.prompts import text
 from core.query.context import converse_within
 from core.query.document_held import document_id
 from core.query.document_statements import folded, written
+from core.query.document_things import Gathered, Words, gathered, one_thing, rows_alike
 from core.query.held import HeldDefinition
 from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, own_numbers, said_numbers, written_numbers
@@ -136,7 +140,18 @@ from core.query.spec import (
 )
 from core.query.text_figures import numbers as figures_said
 from core.query.tooluse import decoded
-from core.query.written_sql import NotComputed, NotRead, Reader, Through, told_as, yes_or_no
+from core.query.written_sql import (
+    OVER,
+    Each,
+    Limit,
+    NotComputed,
+    NotRead,
+    Reader,
+    Through,
+    any_or_none,
+    told_as,
+    yes_or_no,
+)
 from core.untrusted import BLOCK
 
 # ======================================================================================
@@ -277,16 +292,17 @@ def taken_of_one(read: ReadCalculation, of: ReadCalculation | None) -> bool:
         return False
     if held.measures:
         return False
+    measures = made.measures if made.over is None else made.over.measures
     numbers = [
         {(m.table, m.column)} if m.expression is None else {*_read_columns(m.expression)}
-        for m in made.measures
+        for m in measures
         if m.aggregation not in (None, "count", "count_distinct")
     ]
     parts = [x for x in (held.figure, held.condition, held.labels) if x is not None]
     read_ = {column for part in parts for column in _read_columns(part)}
     if not numbers or not all(number and number <= read_ for number in numbers):
         return False
-    one = made.measures[0].aggregation if len(made.measures) == 1 else None
+    one = made.measures[0].aggregation if len(made.measures) == 1 and made.over is None else None
     signs = _ONE_SAYS.get(one or "")
     return signs is None or held.condition is None or not _so(held.condition, numbers[0], signs)
 
@@ -320,8 +336,9 @@ def unbound(snapshot: KnowledgeSnapshot, held: HeldDefinition) -> tuple[str, str
 
 
 def alone(held: HeldDefinition) -> QuerySpec:
-    """A spec of `held` and nothing else: its measures, or a figure averaged, a condition's
-    rows counted and the rows of each class counted on its table."""
+    """A spec of `held` and nothing else: its measures (over the query of each thing they are
+    made of), or a figure averaged, a condition's rows counted and the rows of each class
+    counted on its table."""
     dimensions = []
     if held.kind == "measures":
         measures = held.measures
@@ -333,13 +350,17 @@ def alone(held: HeldDefinition) -> QuerySpec:
             Measure(aggregation="avg", table=held.table, expression=held.figure, label=held.term)
         ]
     else:
-        assert held.condition is not None
+        kept = [held.condition] if held.condition is not None else []
         measures = [
             Measure(
-                aggregation="count", table=held.table, filters=[held.condition], label=held.term
+                aggregation="count",
+                table=held.table,
+                filters=kept,
+                rows_in=held.rows_in,
+                label=held.term,
             )
         ]
-    return QuerySpec(answerable=True, measures=measures, dimensions=dimensions)
+    return QuerySpec(answerable=True, measures=measures, dimensions=dimensions, over=held.over)
 
 
 # ======================================================================================
@@ -500,11 +521,15 @@ class Reading:
     free: frozenset[Decimal] = frozenset()
     # The numbers of its lengths of time as it wrote them (the 24 of INTERVAL '24' HOUR).
     lengths: frozenset[Decimal] = frozenset()
+    # Of a condition, what a number of each thing by itself is held against; and the number of
+    # each that the measures are made of.
+    limits: tuple[Limit, ...] = ()
+    over: Each | None = None
 
     def parts(self) -> list[BaseModel]:
         """What it computes, to be walked."""
-        one = (self.figure, self.condition, self.labels)
-        return [x for x in (*one, *self.measures) if x is not None]
+        one = (self.figure, self.condition, self.labels, self.over)
+        return [x for x in (*one, *self.limits, *self.measures) if x is not None]
 
 
 def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
@@ -512,11 +537,12 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
     what the SQL is not (NotRead) or what no spec computes (NotComputed)."""
     reader = Reader(view, record.through)
     figure = condition = labels = None
+    limits: list[Limit] = []
     measures: list[Measure] = []
     if record.kind == "figure" and record.figure:
         figure = reader.number(record.figure)
     elif record.kind == "condition" and record.condition:
-        condition = reader.rows(record.condition)
+        condition, limits = reader.things(record.condition)
     elif record.kind == "classes" and record.classes:
         labels = _labels(reader, record.classes)
     elif record.kind == "measures" and record.measures:
@@ -532,6 +558,8 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
         frozenset(reader.numbers),
         frozenset(reader.free),
         frozenset(reader.lengths),
+        tuple(limits),
+        reader.over,
     )
 
 
@@ -639,7 +667,7 @@ def read(
                 return ReadCalculation(why="readings_apart", written_with=other.written_with)
             one, two = (HeldDefinition.model_validate(x.held) for x in (other, found))
             if alike(view, one, two):
-                return other
+                return min((other, found), key=_ever)
         held.append(found)
     if len(held) > 1:
         return ReadCalculation(why="readings_apart", written_with=held[0].written_with)
@@ -657,16 +685,30 @@ _SETTLED = frozenset(
 )
 
 
+def _ever(read: ReadCalculation) -> int:
+    """How many of the rows a reading keeps things by it says count whenever they are of: of
+    two alike, the one that takes less for the words' own is held."""
+    rows = (read.held or {}).get("rows_in", [])
+    return sum(r["within"] == "ever" for r in rows)
+
+
 def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool:
     """Two readings of one definition compute one thing (core.query.same_figures)."""
-    if a.kind != b.kind:
+    if a.kind != b.kind or (a.over is None) != (b.over is None):
         return False
     days = _of_days(view, a, b)
     if a.measures:
-        counted = ([_rows_counted(view, m) for m in x.measures] for x in (a, b))
-        return measures_alike(*counted, days)
-    if a.table != b.table:
+        one, other = ([_rows_counted(view, m) for m in x.measures] for x in (a, b))
+        if a.over is None or b.over is None:
+            return measures_alike(one, other, days)
+        if a.table != b.table or not one_thing(view, a.over, b.over, a.table):
+            return False
+        each, theirs = ([_rows_counted(view, m) for m in x.measures] for x in (a.over, b.over))
+        return measures_alike(one, other, days, (each, theirs))
+    if a.table != b.table or not rows_alike(a.rows_in, b.rows_in, days):
         return False
+    if a.rows_in and (a.condition is None or b.condition is None):
+        return a.condition is b.condition
     if a.labels is not None and b.labels is not None:
         return classes_alike(a.labels, b.labels, days)
     if a.figure is not None and b.figure is not None:
@@ -688,7 +730,9 @@ def _of_days(view: KnowledgeSnapshot, *read: HeldDefinition) -> set[tuple[str, s
 
 def _rows_counted(view: KnowledgeSnapshot, m: Measure) -> Measure:
     """A distinct count of a table's own key is its number of rows."""
-    if m.table and m.aggregation and _counts_rows(view, m.table, m.aggregation, m.column):
+    if m.table in (None, OVER) or m.aggregation is None:
+        return m
+    if _counts_rows(view, m.table, m.aggregation, m.column):
         return m.model_copy(update={"aggregation": "count", "column": None})
     return m
 
@@ -933,7 +977,8 @@ def held_to_words(
     # The words it is written by: a rule it does not carry out says nothing of it.
     carried = [r for n, r in enumerate(rules, 1) if use[n] == "computed"]
     done = [r.words() for r in carried]
-    whole = "\n".join([*(own_words(o) for o in (d, *named)), *done])
+    theirs = "\n".join(own_words(o) for o in (d, *named))
+    whole = "\n".join([theirs, *done])
     through, untold = _told_through(record.through, whole)
     try:
         reading = structured(view, record.model_copy(update={"through": through}))
@@ -944,13 +989,24 @@ def held_to_words(
         return [Fault("sql", f"the SQL is not read: {unread}")]
     if reading is None:
         return [Fault("form", f"kind is {record.kind}, but its field is not written")]
+    things = None
+    if reading.limits or reading.over is not None:
+        words = Words(d.word, own_words(d), theirs, whole)
+        things = gathered(
+            view, reading.limits, reading.condition, reading.over, reading.measures, words
+        )
+        if things.lacks is not None:
+            return ReadCalculation(why="open", lacks=[things.lacks], written_with=written_with)
     named_codes = {
         (t.id, c.name, v) for t in view.tables for c in t.columns for v in c.value_labels
     }
     shortened = _shortened(view, reading, named_codes, whole)
     meant = _meant(reading, named_codes, whole) | shortened.keys()
-    held = _held(view, d, named, reading)
-    chosen = _relations(view, held, untold)
+    # Of rows gathered as the words do not say there is no calculation: all that is wrong with
+    # what was written is told at once.
+    astray = [] if things is None else [Fault(*told) for told in things.told]
+    held = None if astray else _held(view, d, named, reading, things)
+    chosen = [] if held is None else _relations(view, held, untold)
     if chosen:
         return ReadCalculation(why="open", lacks=chosen, written_with=written_with)
     # Another statement, or a rule, that it carries out may take some rows from the formula.
@@ -978,16 +1034,18 @@ def held_to_words(
         *([] if same is not False else [_FORMULA_APART]),
         *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
         *_numbers(d, named, reading, same is True, rules, done, named_codes, meant),
-        *_names(view, d, named, reading, held),
+        *([] if held is None else _names(view, d, named, reading, held)),
         *_called(reading, whole),
         *_rest(reading, whole),
         *_values(view, d, named, reading, whole, meant, [r.quote or r.says for r in carried]),
         *_of_another(view, (d, *named), reading, rules, use, named_codes),
         *_unheld(view, reading),
+        *astray,
+        *_ever_unsaid(reading, whole),
     ]
-    if (refused := unbound(view, held)) is not None:
+    if held is not None and (refused := unbound(view, held)) is not None:
         faults.append(Fault(refused[0], f"the catalog does not compute it: {refused[1]}"))
-    if faults:
+    if faults or held is None:
         return faults
     result = ReadCalculation(
         held=held.model_dump(mode="json"),
@@ -1023,9 +1081,12 @@ def _held(
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
     reading: Reading,
+    things: Gathered | None = None,
 ) -> HeldDefinition:
     words = "; ".join([quoted_words(d), *(o.formula for o in named if o.formula)])
-    if reading.measures:
+    if things is not None:
+        table = things.table
+    elif reading.measures:
         table = next(m.table for m in reversed(reading.measures) if m.table)
     else:
         table = _whose_rows(view, reading, words)
@@ -1036,18 +1097,21 @@ def _held(
         table=table,
         figure=reading.figure,
         condition=reading.condition,
+        rows_in=[] if things is None else list(things.rows_in),
         labels=reading.labels,
         measures=list(reading.measures),
+        over=None if things is None else things.over,
         words=words,
         whole=True,
     )
 
 
 def _read_columns(part: BaseModel) -> Iterator[tuple[str, str]]:
-    """Each column a part of a calculation reads, as its table and its name, in order."""
+    """Each column a part of a calculation reads, as its table and its name, in order: none of
+    the numbers of each thing a figure is made of, which are read where they are made."""
     for _, m in _walk(part):
         table, column = getattr(m, "table", None), getattr(m, "column", None)
-        if isinstance(table, str) and isinstance(column, str):
+        if isinstance(table, str) and isinstance(column, str) and table != OVER:
             yield table, column
 
 
@@ -1076,12 +1140,16 @@ def _whose_rows(view: KnowledgeSnapshot, reading: Reading, words: str) -> str:
 
 def _rooted(held: HeldDefinition) -> Iterator[tuple[str, BaseModel]]:
     """Each part of a calculation with the table whose rows it is read on."""
-    if held.measures:
+    if held.over is not None:
+        yield from ((m.table, m) for m in held.over.measures if m.table is not None)
+        yield from ((held.table, d) for d in held.over.dimensions)
+    elif held.measures:
         yield from ((m.table, m) for m in held.measures if m.table is not None)
     else:
         found = held.figure if held.figure is not None else held.condition or held.labels
-        assert found is not None
-        yield held.table, found
+        if found is not None:
+            yield held.table, found
+        yield from ((r.table, r) for r in held.rows_in)
 
 
 def _paths(view: KnowledgeSnapshot, held: HeldDefinition) -> dict[tuple[str, str], list[Any]]:
@@ -1558,6 +1626,8 @@ def _numbers(
     own = own_words(d)
     theirs = [own_words(o) for o in named]
     written = {n for p in reading.parts() for n in literals(p)} | reading.numbers
+    if any(any_or_none(x) for x in reading.limits):
+        written |= {_ZERO, _ONE}  # "at least 1" is "more than 0"
     faults = []
     if invented := sorted(_needed(reading, meant) - _said("\n".join([own, *theirs, *done]))):
         told = f"numbers the words do not write: {_listed(invented)}"
@@ -1666,8 +1736,9 @@ def _structural(reading: Reading) -> set[Decimal]:
     counted (one branch), 0 and -1 where a sign is taken off, the 1 a share is taken from
     ("less the rebate": x * (1 - rebate) is x - x * rebate) or a written one is put on
     ("3% on top of it": x * (1 + 0.03)); the 0 that says which of two times is first, and the 1
-    of a unit the words write alone ("within a day")."""
-    free: set[Decimal] = set()
+    of a unit the words write alone ("within a day"); the 0 or the 1 a number of rows is held
+    against to say that there is one, or none ("never cleaned")."""
+    free = {_ZERO, _ONE} if any(any_or_none(x) for x in reading.limits) else set[Decimal]()
     for p in reading.parts():
         for _, m in _walk(p):
             if isinstance(m, Expression) and m.op == "-" and m.left and m.left.number == 1:
@@ -1885,6 +1956,23 @@ def _rest(reading: Reading, whole: str) -> list[Fault]:
             f"the class {reading.labels.otherwise!r} has no condition: write its limit where the "
             "words give it one, and only where they make it all the other rows, quote in `rest` "
             "the words that do (they hold no number)",
+        )
+    ]
+
+
+def _ever_unsaid(reading: Reading, whole: str) -> list[Fault]:
+    """The words said to have every row of a thing count, whenever it is of, that are not the
+    document's (`whole`)."""
+    words = _flat(whole)
+    unsaid = [x.of.ever for x in reading.limits if x.of.ever and not _written_in(x.of.ever, words)]
+    if not unsaid:
+        return []
+    return [
+        Fault(
+            "misquoted",
+            "what stands third in EACH is copied exactly from the words, and these are not theirs: "
+            f"{', '.join(map(repr, dict.fromkeys(unsaid)))}. Where the words do not say that every "
+            "row counts whenever it is of, nothing stands there",
         )
     ]
 

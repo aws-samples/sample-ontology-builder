@@ -10,7 +10,7 @@ from test_query_semantics import _plain, _ran, column, join, loaded, run, snapsh
 from core.analysis.json_text import JsonField
 from core.knowledge.json_columns import with_field_columns
 from core.query.spec import ColumnRef, Condition, ConditionTree, Dimension, Measure, QuerySpec
-from core.query.written_sql import NotComputed, NotRead, Reader, Through
+from core.query.written_sql import NotComputed, NotRead, Reader, Through, any_or_none
 
 CHECKS = table(
     "plant.checks",
@@ -546,34 +546,227 @@ def test_a_json_number_cast_to_a_whole_one_is_itself_only_where_its_values_are_w
         assert of is not None and of.column == "load.kilos"
 
 
-def test_a_number_of_each_thing_is_read_with_the_column_that_says_which_thing():
-    def each(sql: str, how: str = "number"):
-        reader = Reader(PLANT)
-        with pytest.raises(NotComputed, match="EACH"):  # no definition holds one yet
-            reader.figures([("n", sql)]) if how == "figures" else getattr(reader, how)(sql)
-        [found] = reader.each
-        return found
+# ---- a number of each thing ----------------------------------------------------------
 
-    heat = each("EACH(checks.machine_id, AVG(checks.heat)) > 80", "rows")
-    assert (heat.by.table, heat.by.column) == ("plant.checks", "machine_id")
-    [average] = heat.measures
-    assert (average.aggregation, average.column) == ("avg", "heat")
-    # Counted again once for each, of some of its rows, and made of two aggregates.
-    again = each("AVG(EACH(checks.machine_id, MAX(checks.heat)))", "figures")
-    assert again.measures[-1].aggregation == "max"
-    some = each(
-        "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE checks.heat > 9)) >= 2", "rows"
+HEAT = "EACH(checks.machine_id, AVG(checks.heat))"
+
+
+def limits(sql: str) -> list[tuple]:
+    """What each limit of a condition holds: the aggregate, its column, how and by what."""
+    found = []
+    for one in Reader(PLANT).things(sql)[1]:
+        [m] = one.of.measures
+        assert (one.of.by.table, one.of.by.column) == ("plant.checks", "machine_id")
+        found.append((m.aggregation, m.column, one.op, one.value))
+    return found
+
+
+@pytest.mark.parametrize(
+    ("sql", "held"),
+    [
+        (f"{HEAT} > 80", [("avg", "heat", ">", 80)]),
+        (f"80 < {HEAT}", [("avg", "heat", ">", 80)]),
+        (f"CAST({HEAT} AS DOUBLE) >= 80.5", [("avg", "heat", ">=", 80.5)]),
+        (f"{HEAT} BETWEEN 5 AND 10", [("avg", "heat", ">=", 5), ("avg", "heat", "<=", 10)]),
+        (f"NOT ({HEAT} > 80)", [("avg", "heat", "<=", 80)]),
+        (f"{HEAT} IS NOT NULL", [("count", "heat", ">", 0)]),
+        ("EACH(checks.machine_id, MAX(checks.made_at)) IS NULL", [("count", "made_at", "=", 0)]),
+        ("COALESCE(EACH(checks.machine_id, COUNT(*)), 0) = 0", [("count", None, "=", 0)]),
+        (
+            f"{HEAT} > 80 AND (EACH(checks.machine_id, COUNT(checks.*)) >= 3)",
+            [("avg", "heat", ">", 80), ("count", None, ">=", 3)],
+        ),
+    ],
+)
+def test_a_limit_on_a_number_of_each_thing_is_read_apart_from_the_rest(sql, held):
+    assert limits(sql) == held
+
+
+@pytest.mark.parametrize(
+    ("sql", "of"),
+    [
+        # The rows of the column they are gathered by, or of those its conditions read, one of
+        # which leads to the other.
+        ("EACH(checks.machine_id, COUNT(*))", "plant.checks"),
+        ("EACH(machines.machine_id, COUNT(*))", "plant.machines"),
+        ("EACH(checks.machine_id, COUNT(*) FILTER (WHERE machines.line = 'L1'))", "plant.checks"),
+        ("EACH(machines.machine_id, COUNT(*) FILTER (WHERE checks.heat > 5))", "plant.checks"),
+        ("EACH(machines.machine_id, SUM(checks.heat) / COUNT(*))", "plant.checks"),
+    ],
+)
+def test_rows_counted_by_no_table_are_those_gathered(sql, of):
+    reader = Reader(PLANT)
+    reader.figures([("n", f"MAX({sql})")])
+    assert reader.over is not None
+    assert {m.table for m in reader.over.measures if m.derive is None} == {of}
+    with pytest.raises(NotRead, match="says no table"):
+        Reader(PLANT).figures([("n", "COUNT(*)")])
+
+
+@pytest.mark.parametrize(
+    ("sql", "so"),
+    [("= 0", True), ("> 0", True), ("< 1", True), (">= 1", True), ("> 1", False), ("= 1", False)],
+)
+def test_a_limit_that_says_only_that_there_is_one_or_none_is_told_from_a_number(sql, so):
+    _, [limit] = Reader(PLANT).things(f"EACH(checks.machine_id, COUNT(checks.*)) {sql}")
+    assert any_or_none(limit) is so
+    # Of a total it is a number as any other.
+    _, [limit] = Reader(PLANT).things(f"EACH(checks.machine_id, SUM(checks.heat)) {sql}")
+    assert not any_or_none(limit)
+
+
+def test_what_stands_with_a_limit_is_a_condition_of_its_own():
+    own, [limit] = Reader(PLANT).things(
+        f"(machines.line = 'L1' AND machines.rated > 5) AND {HEAT} > 80"
     )
-    assert some.measures[-1].filters
-    share = each("EACH(checks.machine_id, SUM(checks.heat) / COUNT(checks.*))")
-    assert share.measures[-1].derive is not None
-    for wrong, told in (
-        ("EACH(checks.machine_id)", "two things"),
-        ("EACH(AVG(checks.heat), checks.machine_id)", "begins with a column"),
-        ("EACH(checks.machine_id, checks.heat)", "of one row"),
-    ):
-        with pytest.raises(NotRead, match=told):
-            Reader(PLANT).number(wrong)
+    assert own == Reader(PLANT).rows("machines.line = 'L1' AND machines.rated > 5")
+    assert limit.value == 80 and limit.of.ever == ""
+    # With none, a condition is what it is read as by itself.
+    for sql in ("checks.heat > 5", "checks.heat > 5 AND (checks.noise < 3 OR checks.turns = 2)"):
+        assert Reader(PLANT).things(sql) == (Reader(PLANT).rows(sql), [])
+    some = "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE checks.heat > 9)) >= 2"
+    _, [limit] = Reader(PLANT).things(some)
+    [only] = limit.of.measures[0].filters
+    assert isinstance(only, Condition) and (only.column, only.op, only.value) == ("heat", ">", "9")
+    # The words that have every row count, whenever it is of, stand after the aggregate.
+    said = "EACH(checks.machine_id, COUNT(checks.*), 'never yet so far') = 0"
+    assert Reader(PLANT).things(said)[1][0].of.ever == "never yet so far"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"{HEAT} > 80 OR checks.heat > 5",  # one of the two is enough
+        f"{HEAT} > 80 OR {HEAT} < 5",
+        f"NOT ({HEAT} BETWEEN 5 AND 10)",
+        f"{HEAT} > EACH(checks.machine_id, AVG(checks.noise))",
+        f"{HEAT} > machines.rated",
+        f"{HEAT} * 2 > 80",
+        f"COALESCE({HEAT}, 0) < 5",  # what a thing of no row is taken for, no number of rows
+        "EACH(checks.machine_id, AVG(checks.heat + checks.noise)) > 80",
+        "EACH(checks.machine_id, SUM(checks.heat) / COUNT(checks.*)) > 80",
+        "EACH(checks.machine_id, MEDIAN(checks.heat)) > 80",
+        "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE machines.line = 'L1')) > 3",
+        "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE checks.heat > 1 OR checks.noise > 1)"
+        ") > 3",
+        "EACH(checks.machine_id, MAX(EACH(checks.check_id, SUM(checks.heat)))) > 3",
+    ],
+)
+def test_a_condition_no_rows_elsewhere_can_be_held_to_is_not_computed(sql):
+    with pytest.raises(NotComputed, match="EACH"):
+        Reader(PLANT).things(sql)
+
+
+@pytest.mark.parametrize(
+    ("sql", "told"),
+    [
+        ("EACH(checks.machine_id) > 3", "two things"),
+        ("EACH(AVG(checks.heat), checks.machine_id) > 3", "begins with a column"),
+        ("EACH(checks.machine_id, checks.heat) > 3", "of one row"),
+        ("EACH(checks.machine_id, COUNT(checks.*), checks.heat) = 0", "words, copied"),
+        ("EACH(checks.machine_id, COUNT(checks.*), '') = 0", "words, copied"),
+        ("EACH(checks.machine_id, COUNT(checks.*)) >= 0", "always so of a number of rows"),
+        ("EACH(checks.machine_id, COUNT(checks.*)) < 0", "never so of a number of rows"),
+        ("EACH(checks.machine_id, COUNT(checks.*)) = 2.5", "never so of a number of rows"),
+        ("EACH(checks.machine_id, COUNT(checks.*)) IS NULL", "a count is never missing"),
+        ("EACH(checks.lane_id, AVG(checks.heat)) > 3", "no column checks.lane_id"),
+    ],
+)
+def test_a_limit_written_wrong_is_told(sql, told):
+    with pytest.raises(NotRead, match=told):
+        Reader(PLANT).things(sql)
+
+
+def test_a_figure_of_the_numbers_of_each_thing_reads_them_by_their_places():
+    def read(*written: tuple[str, str]):
+        reader = Reader(PLANT)
+        measures = reader.figures(written)
+        assert reader.over is not None
+        assert (reader.over.by.table, reader.over.by.column) == ("plant.checks", "machine_id")
+        return measures, reader.over.measures
+
+    [again], [most] = read(("n", "AVG(EACH(checks.machine_id, MAX(checks.heat)))"))
+    assert (again.table, again.aggregation, again.column) == ("over", "avg", "m0")
+    assert (most.table, most.aggregation, most.column) == ("plant.checks", "max", "heat")
+    assert most.label == "MAX(checks.heat)"
+    # One number read twice stands once; one nothing of the last is made of is left out.
+    total = "EACH(checks.machine_id, SUM(checks.heat))"
+    measures, numbers = read(
+        ("unused", f"SUM({HEAT})"),
+        ("most", f"MAX({total})"),
+        ("spread", f'"most" - MIN(CAST({total} AS DOUBLE))'),
+    )
+    assert [(m.aggregation, m.column) for m in measures] == [
+        ("max", "m0"),
+        ("min", "m0"),
+        (None, None),
+    ]
+    assert [m.aggregation for m in numbers] == ["sum"]
+    # One made of two aggregates of its rows, beside another.
+    rate = "EACH(checks.machine_id, SUM(checks.heat) / COUNT(checks.*))"
+    measures, numbers = read(("n", f"AVG({rate}) / AVG({total})"))
+    assert [m.column for m in measures] == ["m2", "m0", None]
+    assert [m.aggregation for m in numbers] == ["sum", "count", None]
+    # Read alone, no number of each thing is one of all.
+    assert Reader(PLANT).figures([("n", "AVG(checks.heat)")]) and Reader(PLANT).over is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"AVG({HEAT}) FILTER (WHERE machines.line = 'L1')",
+        f"AVG(CASE WHEN checks.heat > 3 THEN {HEAT} END)",
+        f"SUM(DISTINCT {HEAT})",
+        f"COUNT({HEAT})",
+        f"AVG({HEAT} * 2)",
+        f"AVG(COALESCE({HEAT}, 0))",
+        f"AVG({HEAT}) / COUNT(checks.*)",  # counted on other rows
+        f"AVG({HEAT}) - AVG(EACH(checks.check_id, SUM(checks.heat)))",
+        f"AVG({HEAT}) - AVG(EACH(checks.machine_id, SUM(moves.metres)))",
+        "MAX_BY(EACH(checks.machine_id, SUM(checks.heat)), checks.made_at)",
+    ],
+)
+def test_a_figure_no_query_of_each_computes_is_not_computed(sql):
+    with pytest.raises(NotComputed):
+        Reader(PLANT).figures([("n", sql)])
+
+
+def test_of_things_none_of_whose_rows_is_kept_a_count_is_none_left_out():
+    """SQL has such a thing among those averaged, at 0; a query of each has none."""
+    worn = "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE checks.state = 'Worn'))"
+    for sql in (f"AVG({worn})", f"MIN({worn})", f"MEDIAN({worn})"):
+        with pytest.raises(NotComputed, match="EACH"):
+            Reader(PLANT).figures([("n", sql)])
+    of_all = "EACH(checks.machine_id, COUNT(checks.*))"
+    mean = "EACH(checks.machine_id, AVG(checks.heat) FILTER (WHERE checks.state = 'Worn'))"
+    share = worn.replace(")))", ") / COUNT(checks.*))").replace("'))", "') / COUNT(checks.*))")
+    for sql in (f"SUM({worn})", f"MAX({worn})", f"AVG({of_all})", f"AVG({mean})", f"AVG({share})"):
+        assert Reader(PLANT).figures([("n", sql)])[-1].table == "over"
+    # Added up, what is none of a thing of no such row is not; nor is it below what others have.
+    left = worn.replace("COUNT(", "5 - COUNT(")
+    fewer = worn.replace("COUNT(", "0 - COUNT(")
+    for sql in (f"SUM({left})", f"MAX({left})", f"MAX({fewer})"):
+        with pytest.raises(NotComputed, match="EACH"):
+            Reader(PLANT).figures([("n", sql)])
+    assert Reader(PLANT).figures([("n", f"SUM({fewer})")])[-1].table == "over"
+
+
+@pytest.mark.parametrize(
+    ("sql", "told"),
+    [
+        (HEAT, "one number for each thing"),
+        ("AVG(EACH(checks.machine_id, MAX(checks.heat), 'since it was built'))", "the question's"),
+    ],
+)
+def test_a_figure_of_each_thing_written_wrong_is_told(sql, told):
+    with pytest.raises(NotRead, match=told):
+        Reader(PLANT).figures([("n", sql)])
+
+
+def test_where_one_row_s_number_stands_no_number_of_many_does():
+    for kind, sql in (("number", HEAT), ("number", f"{HEAT} + 1"), ("rows", f"{HEAT} > 80")):
+        with pytest.raises(NotComputed, match="EACH"):
+            getattr(Reader(PLANT), kind)(sql)
 
 
 # ---- there and back ------------------------------------------------------------------

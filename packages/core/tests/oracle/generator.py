@@ -6453,8 +6453,9 @@ def _rows_of_each(c: Chooser, *besides: str) -> RowsIn:
     elif other == DAILY and c.chance(0.4):
         some = [Condition(table=DAILY, column="grade", op="=", value="VIP")]
     days = c.pick(["question", "question", "question", "ever"])
+    said = {"table": other, "filters": some, "within": days, "subject": c.pick([None, PLAYERS])}
     if c.chance(0.25):
-        return RowsIn(table=other, filters=some, present=c.chance(0.5), within=days)
+        return RowsIn.model_validate(said | {"present": c.chance(0.5)})
     aggregation, column = c.pick(HAVING_FIGURES[other])
     having = RowsHaving(
         aggregation=aggregation,  # type: ignore[arg-type]
@@ -6462,7 +6463,7 @@ def _rows_of_each(c: Chooser, *besides: str) -> RowsIn:
         op=c.pick([">=", ">", "<", "<=", "=", "!="]),
         value=float(c.pick([1, 2, 3, 5, 10])),
     )
-    return RowsIn(table=other, filters=some, having=having, present=c.chance(0.85), within=days)
+    return RowsIn.model_validate(said | {"having": having, "present": c.chance(0.85)})
 
 
 def _things_kept(c: Chooser, *, alone: bool) -> Any:
@@ -6506,9 +6507,10 @@ def _made_of_each(c: Chooser) -> tuple[Any, str]:
         measures.append(again(len(figures) - 1))
         op = c.pick(["ratio", "difference", "sum"])
         measures.append(Measure(label="값", derive=Derived(op=op, of=0, other=1)))
-    whose = Condition(table=table, column="player_id", op="is not null", value="")
+    of = c.pick([table, table, PLAYERS])  # by the key its rows hold, or the players' own
+    whose = Condition(table=of, column="player_id", op="is not null", value="")
     query = InnerQuery(
-        dimensions=[Dimension(table=table, column="player_id", label="대상")],
+        dimensions=[Dimension(table=of, column="player_id", label="대상")],
         measures=figures,
         filters=[whose] if c.chance(0.7) else [],
     )

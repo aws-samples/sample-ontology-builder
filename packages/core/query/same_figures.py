@@ -14,8 +14,10 @@ to an hour more, are told from 24 hours by the clock; a second counted whole is 
 A row holds a value in every column but one a calculation asks of whether it holds any: what a
 figure is where a value is missing the words seldom say, and where neither does it is not
 decided here; where one does, some rows hold none (a rule that a stay of no head count is left
-out: 2026-12-24). A calculation that uses what is not computed here (Uncomputed) is the same
-only as one written the same (core.query.plan.held.canonical).
+out: 2026-12-24). A figure made of a number of each thing by itself is computed over things that
+have few of the rows and many (`_Things`): the average of their averages is not that of all the
+rows. A calculation that uses what is not computed here (Uncomputed) is the same only as one
+written the same (core.query.plan.held.canonical).
 """
 
 import math
@@ -24,7 +26,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+from typing import Any, Protocol
 
 from core.knowledge.days import day_of
 from core.query.plan.held import _walk, canonical
@@ -55,6 +57,9 @@ _SETS = 6
 _ROWS = 40
 # The rows more for each length of time two times are held apart by: a few just that long.
 _FOR_EACH = 12
+# The things the rows of a table are of where a figure is made of a number of each, by how many
+# of so many rows each has.
+_OF_EACH = (1, 1, 2, 3, 5, 8, 13)
 # Sizes a number is taken from, beside those around the numbers it is compared with.
 _SIZES = (0.05, 0.4, 0.9, 1.3, 2.5, 7.0, 11.0, 26.0, 70.0, 130.0, 480.0, 1900.0, 26000.0)
 _NONE_NAMED = "\x00none of those named"
@@ -97,17 +102,29 @@ def conditions_alike(
 
 
 def measures_alike(
-    a: Sequence[Measure], b: Sequence[Measure], days: Set[Key] = frozenset()
+    a: Sequence[Measure],
+    b: Sequence[Measure],
+    days: Set[Key] = frozenset(),
+    of_each: tuple[Sequence[Measure], Sequence[Measure]] = ((), ()),
 ) -> bool:
-    """The last of each, a figure of many rows, is one figure."""
+    """The last of each, a figure of many rows, is one figure. `of_each`: of figures of the
+    numbers of each thing, what those are, the last of them the number read (the table "over",
+    each by its place the column "m0", "m1"). By which thing the rows are gathered is not told
+    here (core.query.document_things.one_thing)."""
     try:
         for seed in range(_SETS):
-            rows = _Rows([*a, *b], seed, days)
-            if not _near(_figure(a, len(a) - 1, rows), _figure(b, len(b) - 1, rows)):
+            rows = _Rows([*(of_each[0] or a), *(of_each[1] or b)], seed, days)
+            one, other = (
+                _figure(made, len(made) - 1, _Things(rows, of, seed) if of else rows)
+                for made, of in zip((a, b), of_each, strict=True)
+            )
+            if not _near(one, other):
                 return False
         return True
     except Uncomputed:
-        return [_shape(m) for m in a] == [_shape(m) for m in b]
+        return [[_shape(m) for m in x] for x in (a, of_each[0])] == [
+            [_shape(m) for m in x] for x in (b, of_each[1])
+        ]
 
 
 def classes_alike(a: Labels, b: Labels, days: Set[Key] = frozenset()) -> bool:
@@ -327,6 +344,48 @@ class _Rows:
         return at.choice([*near, *spread] if near else spread)
 
 
+class _Read(Protocol):
+    """What figures are computed on: the rows of a table."""
+
+    def of(self, table: str) -> list[Row]: ...
+
+
+@dataclass(frozen=True)
+class _Things:
+    """The rows of the table "over": one for each of some things the rows of a table are of,
+    holding what its figures come to on the rows it has."""
+
+    rows: _Rows
+    figures: Sequence[Measure]
+    seed: int
+
+    def of(self, table: str) -> list[Row]:
+        if table != "over":
+            raise Uncomputed("rows beside those of each thing")
+        each = [_OfOne(self.rows, thing, self.seed) for thing in range(len(_OF_EACH))]
+        return [
+            {("over", f"m{i}"): _figure(self.figures, i, own) for i in range(len(self.figures))}
+            for own in each
+            if all(own.of(m.table) for m in self.figures if m.table)
+        ]
+
+
+@dataclass(frozen=True)
+class _OfOne:
+    """The rows of one thing. Which thing a row is of goes by its place, so that two
+    calculations gather the same rows."""
+
+    rows: _Rows
+    thing: int
+    seed: int
+
+    def of(self, table: str) -> list[Row]:
+        rows = self.rows.of(table)
+        at = random.Random(f"{self.seed}|{table}|things")
+        whose = at.choices(range(len(_OF_EACH)), weights=_OF_EACH, k=len(rows))
+        return [row for row, thing in zip(rows, whose, strict=True) if thing == self.thing]
+
+
 def _as_number(value: Any) -> float | None:
     try:
         found = float(value)
@@ -509,7 +568,7 @@ def _computed(e: FigureFormula, figure: Callable[[int], float | None]) -> float 
     return a * b if e.op == "*" else a + b if e.op == "+" else a - b
 
 
-def _figure(measures: Sequence[Measure], at: int, rows: _Rows) -> float | None:
+def _figure(measures: Sequence[Measure], at: int, rows: _Read) -> float | None:
     m = measures[at]
     if m.derive is not None:
         d = m.derive

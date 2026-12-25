@@ -10,7 +10,11 @@ case besides. So it writes one SQL expression a field, and code reads it (`Reade
 
 - `number`: a number of one row, an Expression;
 - `rows`: which rows, a Condition or a tree of them;
-- `figures`: aggregates and what is made of them, Measures, the last one the number asked for.
+- `figures`: aggregates and what is made of them, Measures, the last one the number asked for;
+- `things`: a condition that may hold a number made of each thing's many rows against a limit
+  (`EACH(runs.belt_id, AVG(runs.heat)) > 80`). SQL says it by a query within the query, which
+  an expression has no room for: the one word it does not have. A figure may be made of such
+  numbers too (`AVG(EACH(...))`, `Reader.over`).
 
 What it writes is said, never guessed. An expression that is no SQL, or names what the catalog
 does not hold, is told back (`NotRead`). One of an operation no spec computes, a logarithm, a
@@ -23,6 +27,7 @@ short, and dividing by nothing gives no number, so `x / NULLIF(y, 0)` is x / y.
 """
 
 import math
+import operator
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -31,7 +36,7 @@ from difflib import get_close_matches
 from typing import Literal
 
 import sqlglot
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
@@ -135,6 +140,20 @@ _OPPOSITE: dict[CompareOp, CompareOp] = {
     "<": ">=",
     "<=": ">",
 }
+_HOLDS: dict[CompareOp, Callable[[float, float], bool]] = {
+    "=": operator.eq,
+    "!=": operator.ne,
+    ">": operator.gt,
+    ">=": operator.ge,
+    "<": operator.lt,
+    "<=": operator.le,
+}
+_MADE_OF: dict[str, Callable[[float, float], float]] = {
+    "+": operator.add,
+    "-": operator.sub,
+    "*": operator.mul,
+    "/": operator.truediv,
+}
 _SIGNS: dict[type[exp.Expr], Literal["+", "-", "*", "/"]] = {
     exp.Add: "+",
     exp.Sub: "-",
@@ -154,6 +173,10 @@ _AGGREGATES: dict[type[exp.Expr], Literal["sum", "avg", "min", "max", "median"]]
     exp.Max: "max",
     exp.Median: "median",
 }
+# What the rows a thing has elsewhere can come to (spec.RowsHaving), and those of them a thing
+# of no such row has: 0.
+_COMES_TO = frozenset({"sum", "count", "count_distinct", "avg", "min", "max"})
+_COUNTS = frozenset({"count", "count_distinct"})
 _UNITS: dict[str, ElapsedUnit] = {
     "DAY": "day",
     "HOUR": "hour",
@@ -179,13 +202,28 @@ def yes_or_no(column: ColumnKnowledge) -> bool:
     )
 
 
-@dataclass(frozen=True)
-class Each:
+class Each(BaseModel):
     """A number of each thing by itself, made of its own rows: `by`, the column whose value
-    says which thing a row is of, and its figures, the last of them the number."""
+    says which thing a row is of; its figures, the last of them the number; and the words that
+    have every row of a thing count, whenever it is of (`ever`), "" where none are written.
+    `sql`: how it is written."""
 
     by: ColumnRef
-    measures: tuple[Measure, ...]
+    measures: list[Measure]
+    ever: str = ""
+    sql: str = ""
+
+
+class Limit(BaseModel):
+    """The things whose number passes a limit."""
+
+    of: Each
+    op: CompareOp
+    value: FiniteFloat
+
+
+# The table the figures of an inner query are read on (spec.InnerQuery).
+OVER = "over"
 
 
 @dataclass
@@ -195,14 +233,15 @@ class Reader:
     `numbers`, every number of it; `free`, those a structure needs that SQL does not write
     (the 0 a sign is taken off by, the 1 and 0 of whether something holds, the 14 days of
     INTERVAL '2' WEEK); `lengths`, those of the lengths of time, which a structure may hold in
-    another unit than they are written in (that 2). `each`: the numbers of each thing read."""
+    another unit than they are written in (that 2). `over`: the numbers of each thing the
+    figures read are made of, by their places the columns "m0", "m1" of the table "over"."""
 
     view: KnowledgeSnapshot
     through: Sequence[Through] = ()
     numbers: set[Decimal] = field(default_factory=set)
     free: set[Decimal] = field(default_factory=set)
     lengths: set[Decimal] = field(default_factory=set)
-    each: list[Each] = field(default_factory=list)
+    over: Each | None = None
     _paths: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -235,11 +274,34 @@ class Reader:
         """The rows a condition holds on."""
         return self._whole(lambda: self._rows(self._parsed(sql)))
 
+    def things(self, sql: str) -> tuple[Rows | None, list[Limit]]:
+        """A condition as the one on the thing's own row (None: there is none), and the limits
+        it holds numbers made of each thing's many rows to (EACH). All of them hold together:
+        one of several that is enough, or one such number against another, no spec has."""
+
+        def read() -> tuple[Rows | None, list[Limit]]:
+            own: list[Rows] = []
+            limits: list[Limit] = []
+            for part in _together(self._parsed(sql)):
+                if any(_is_each(x) for x in part.walk()):
+                    limits += self._limits(part)
+                else:
+                    own.append(self._rows(part))
+            return _all_or_none(own), limits
+
+        return self._whole(read)
+
     def figures(self, written: Sequence[tuple[str, str]]) -> list[Measure]:
         """The measures `written` (each a label and its SQL) says, the last one's number last:
         an aggregate, or what is made of those before it by their labels or of aggregates in
-        place. One nothing of the last is made of is left out."""
-        return self._whole(lambda: _Figures(self).read(written))
+        place. One nothing of the last is made of is left out. Of aggregates of the numbers of
+        each thing, those are `over`."""
+
+        def read() -> list[Measure]:
+            measures, self.over = _Figures(self).over(written)
+            return measures
+
+        return self._whole(read)
 
     def _whole[T](self, read: Callable[[], T]) -> T:
         try:
@@ -400,26 +462,102 @@ class Reader:
             return self._but(e)
         if isinstance(e, exp.Boolean) or self._is_condition(e):
             return self._holding(e)
-        if (each := self._each(e)) is not None:
-            self.each.append(each)
-            raise NotComputed(self._written(e))  # read, and no definition holds one yet
+        if self._each(e) is not None:
+            raise NotComputed(self._written(e))  # a number of many rows, where one row's stands
         raise self._not_a_number(e)
 
     def _each(self, e: exp.Expr) -> Each | None:
-        """`EACH(runs.belt_id, AVG(runs.heat))`: a number of each thing, made of its rows."""
-        if not isinstance(e, exp.Anonymous) or str(e.this).upper() != "EACH":
+        """`EACH(runs.belt_id, AVG(runs.heat))`: a number of each thing, made of its rows; and
+        the words that have all of them count, whenever they are of, as a text after it."""
+        if not _is_each(e):
             return None
-        if len(e.expressions) != 2:
+        if len(e.expressions) not in (2, 3):
             raise NotRead(
                 "EACH takes two things: the column whose value says which thing a row is of, "
-                "and one aggregate of the rows of each"
+                "and one aggregate of the rows of each; and after them, in a condition, the words "
+                "that say every row counts whenever it is of, where there are any"
             )
-        key, made = e.expressions
+        key, made, *more = e.expressions
         by = self._column(_open(key))
         if by is None:
             raise NotRead(f"EACH begins with a column, and {self._written(key)} is none")
-        figures = _Figures(self).read([("each", self._named(made.sql(dialect="trino")))])
-        return Each(by=by, measures=tuple(figures))
+        said = [_open(x) for x in more]
+        if any(not (isinstance(x, exp.Literal) and x.is_string and str(x.this)) for x in said):
+            raise NotRead("what stands third in EACH is words, copied, in single quotes")
+        figures = _Figures(self, key=by).read([("", self._named(made.sql(dialect="trino")))])
+        if any(m.table == OVER for m in figures):
+            raise NotComputed(self._written(e))
+        ever = "".join(str(x.this) for x in said)
+        return Each(by=by, measures=figures, ever=ever, sql=self._written(e))
+
+    # ---- which things ----------------------------------------------------------------
+
+    def _limits(self, e: exp.Expr) -> list[Limit]:
+        """What a comparison holds the number of each thing to. (NOT of one is its opposite, as
+        it is of a number of one row: `_not`.)"""
+        whole, so = e, True
+        e = _open(e)
+        while isinstance(e, exp.Not):
+            e, so = _open(e.this), not so
+        held: list[tuple[CompareOp, exp.Expr]] = []
+        of = e.this
+        if isinstance(e, exp.Between) and so:
+            held = [(">=", e.args["low"]), ("<=", e.args["high"])]
+        elif (op := _COMPARISONS.get(type(e))) is not None:
+            other = e.expression
+            if self._literal(_open(of)) is not None:
+                of, op, other = other, _FLIPPED[op], of
+            held = [(op if so else _OPPOSITE[op], other)]
+        elif isinstance(e, exp.Is) and _nothing(e.expression):
+            # Of no value: none of its rows holds one.
+            self.free.add(Decimal(0))
+            valued = self._valued(self._of_a_thing(of, whole), whole)
+            return [self._limit(valued, "=" if so else ">", 0.0, whole)]
+        numbers = [(op, self._literal(_open(x))) for op, x in held]
+        if not numbers or any(n is None for _, n in numbers):
+            raise NotComputed(self._written(whole))
+        each = self._of_a_thing(of, whole)
+        return [self._limit(each, op, _some(n), whole) for op, n in numbers]
+
+    def _of_a_thing(self, e: exp.Expr, whole: exp.Expr) -> Each:
+        """The number of each thing `e` is, a cast to a number aside, and of a count what is
+        taken for none (COALESCE(x, 0)): it is 0 already. `whole`: the comparison it is in."""
+        e, taken = _open(e), False
+        while True:
+            if isinstance(e, exp.Cast) and _numeric(e.to) and not _whole_number(e):
+                e = _open(e.this)
+            elif isinstance(e, exp.Coalesce) and [self._literal(x) for x in e.expressions] == [0]:
+                e, taken = _open(e.this), True
+            else:
+                break
+        each = self._each(e)
+        if each is None or len(each.measures) != 1:
+            raise NotComputed(self._written(whole))
+        [m] = each.measures
+        # What rows elsewhere come to is an aggregate of a column of their own, on conditions
+        # of theirs (spec.RowsHaving).
+        plain = m.expression is None and m.between is None and m.by is None
+        its_own = all(isinstance(c, Condition) and c.table == m.table for c in m.filters)
+        if not plain or not its_own or m.aggregation not in _COMES_TO:
+            raise NotComputed(self._written(whole))
+        if taken and m.aggregation not in _COUNTS:
+            raise NotComputed(self._written(whole))
+        return each
+
+    def _valued(self, each: Each, whole: exp.Expr) -> Each:
+        """How many of its rows hold a value of what a number of each thing is made of."""
+        [m] = each.measures
+        if m.aggregation in _COUNTS or m.column is None:
+            raise NotRead(f"{self._written(whole)}: a count is never missing")
+        return each.model_copy(update={"measures": [m.model_copy(update={"aggregation": "count"})]})
+
+    def _limit(self, each: Each, op: CompareOp, value: float, whole: exp.Expr) -> Limit:
+        if each.measures[0].aggregation in _COUNTS and len(set(met_by_a_count(op, value))) == 1:
+            so = met_by_a_count(op, value)[0]
+            raise NotRead(
+                f"{self._written(whole)} is {'always' if so else 'never'} so of a number of rows"
+            )
+        return Limit(of=each, op=op, value=value)
 
     def _not_a_number(self, e: exp.Expr) -> Exception:
         if isinstance(e, exp.Literal):
@@ -862,6 +1000,33 @@ class _Figures:
     reader: Reader
     out: list[Measure] = field(default_factory=list)
     places: dict[str, int] = field(default_factory=dict)
+    # The numbers of each thing its figures are made of (EACH), what they are by, and the first
+    # of them as it is written.
+    inner: _Figures | None = None
+    by: ColumnRef | None = None
+    each: str = ""
+    # Of figures that are the numbers of each thing: the column their rows are gathered by, one
+    # of the rows counted where nothing else says which those are.
+    key: ColumnRef | None = None
+
+    def over(self, written: Sequence[tuple[str, str]]) -> tuple[list[Measure], Each | None]:
+        """The measures, and the numbers of each thing that those on the table "over" are
+        figures of, each by its place. What each thing's rows come to stands on one table, and
+        no figure of the rows themselves beside: the two are counted on other rows."""
+        measures = self.read(written)
+        places = [m.column for m in measures if m.table == OVER]
+        if self.inner is None or self.by is None or not places:
+            return measures, None
+        used = {name: int(name[1:]) for name in places if name is not None}
+        numbers, now = self.inner._made_of(*sorted(used.values()))
+        tables = [{m.table for m in of if m.derive is None} for of in (measures, numbers)]
+        if any(len(each) > 1 for each in tables):
+            raise NotComputed(self.each)
+        measures = [
+            m.model_copy(update={"column": f"m{now[used[m.column]]}"}) if m.column in used else m
+            for m in measures
+        ]
+        return measures, Each(by=self.by, measures=numbers, sql=self.each)
 
     def read(self, written: Sequence[tuple[str, str]]) -> list[Measure]:
         last = -1
@@ -870,11 +1035,13 @@ class _Figures:
             self.places.setdefault(label.strip().casefold(), last)
         if last < 0:
             raise NotRead("no measure is written")
-        return self._made_of(last)
+        return self._made_of(last)[0]
 
-    def _made_of(self, last: int) -> list[Measure]:
-        """The measure at `last` and those it is made of, it the last."""
-        needed, at = {last}, [last]
+    def _made_of(self, *of: int) -> tuple[list[Measure], dict[int, int]]:
+        """The measures at `of` and those they are made of, the last of `of` the last; and the
+        place of each by the one it had."""
+        *_, last = of
+        needed, at = {*of}, [*of]
         for i in at:
             derive = self.out[i].derive
             for j in derive.reads() if derive is not None else ():
@@ -889,7 +1056,7 @@ class _Figures:
             if m.derive is not None:
                 m = m.model_copy(update={"derive": m.derive.moved(places.__getitem__)})
             found.append(m)
-        return found
+        return found, places
 
     def _place(self, e: exp.Expr, label: str | None = None) -> int:
         """Where the measure `e` is stands, put there where it was not yet."""
@@ -901,6 +1068,12 @@ class _Figures:
         if isinstance(e, exp.Neg) or type(e) in _SIGNS:
             made = Measure(label="", derive=self._derived(e))
             return self._put(made, label or self.reader._written(e))
+        if _is_each(e):
+            raise NotRead(
+                f"{self.reader._written(e)} is one number for each thing, and a measure is one of "
+                "them all: aggregate it again, or, where the words say how the number of one "
+                "thing is computed, write its aggregate alone: which thing is the question's"
+            )
         if isinstance(e, exp.Round):
             raise self.reader._not_a_number(e)
         if isinstance(e, exp.Column) and not self.reader._found(self.reader._path(e) or ""):
@@ -1004,6 +1177,10 @@ class _Figures:
         # "CASE WHEN ... THEN x END": x of the rows it holds on.
         inside, when = self._of_some(inside)
         kept += [read._rows(w) for w in when]
+        if _is_each(numbered := self._as_a_number(inside)):
+            if distinct or kept or type(e) not in _AGGREGATES:
+                raise NotComputed(read._written(e))
+            return self._of_each(numbered, _AGGREGATES[type(e)])
         if isinstance(e, exp.Count):
             if distinct:
                 column = read._column(_uncast(inside))
@@ -1039,6 +1216,39 @@ class _Figures:
             raise NotComputed(read._written(e))
         return self._over(self._home(number), kept, aggregation=aggregation, expression=number)
 
+    def _as_a_number(self, e: exp.Expr) -> exp.Expr:
+        """`e` with no cast to a number around it."""
+        e = _open(e)
+        while isinstance(e, exp.Cast) and _numeric(e.to) and not _whole_number(e):
+            e = _open(e.this)
+        return e
+
+    def _of_each(
+        self, e: exp.Expr, aggregation: Literal["sum", "avg", "min", "max", "median"]
+    ) -> Measure:
+        """An aggregate of the numbers of each thing: of one row a thing, that number on it."""
+        each = _some(self.reader._each(e))
+        if each.ever:
+            raise NotRead(
+                f"{self.reader._written(e)}: which days its rows are of is the question's. What "
+                "stands third in EACH is written only where it is held against a limit"
+            )
+        self.each = self.each or self.reader._written(e)
+        if self.by not in (None, each.by):
+            raise NotComputed(self.each)
+        self.by, self.inner = each.by, self.inner or _Figures(self.reader)
+        places: list[int] = []
+        for m in each.measures:
+            if m.derive is not None:
+                m = m.model_copy(update={"derive": m.derive.moved(places.__getitem__)})
+            places.append(self.inner._put(m, m.label))
+        # Of a thing none of whose rows is kept a count is 0, and a spec has no such thing: its
+        # rows are of those with one alone (definition table over.population).
+        counted = [m for m in each.measures if m.derive is None]
+        if all(m.filters for m in counted) and told_by_none(each.measures, aggregation):
+            raise NotComputed(self.reader._written(e))
+        return Measure(label="", table=OVER, aggregation=aggregation, column=f"m{places[-1]}")
+
     def _of_some(self, e: exp.Expr) -> tuple[exp.Expr, list[exp.Expr]]:
         """What a CASE of one branch and no ELSE gives, and the rows it gives it on."""
         when: list[exp.Expr] = []
@@ -1073,12 +1283,15 @@ class _Figures:
         return self._over(table, kept, aggregation="count")
 
     def _only_table(self, kept: Iterable[Rows]) -> str | None:
-        """The table whose rows are counted where only its conditions say it: the one every
-        other they read is reached from, or the one table read so far."""
+        """The table whose rows are counted where only its conditions say it (and the column
+        they are gathered by): the one every other they read is reached from, or the one table
+        read so far."""
+        gathered = [] if self.key is None else [(self.key.table, self.key.column)]
         columns = [c for rows in kept for c in _columns(rows)]
         if columns:
-            return self._root(columns)
-        tables = {m.table for m in self.out if m.table}
+            return self._root([*columns, *gathered])
+        tables = {m.table for m in self.out if m.table and m.table != OVER}
+        tables = tables or {table for table, _ in gathered}
         return next(iter(tables)) if len(tables) == 1 else None
 
     def _home(self, number: Expression) -> str:
@@ -1592,6 +1805,73 @@ def _aggregate(e: exp.Expr) -> bool:
         | exp.ArgMax
         | exp.ArgMin,
     )
+
+
+def _is_each(e: exp.Expr) -> bool:
+    return isinstance(e, exp.Anonymous) and str(e.this).upper() == "EACH"
+
+
+def _together(e: exp.Expr) -> Iterator[exp.Expr]:
+    """The conditions `e` is all of."""
+    e = _open(e)
+    if isinstance(e, exp.And):
+        yield from _together(e.this)
+        yield from _together(e.expression)
+    else:
+        yield e
+
+
+def met_by_a_count(op: CompareOp, value: float) -> tuple[bool, ...]:
+    """Whether a number of rows compares so: 0 first, then those about `value`, where it
+    changes; the last as any more of them."""
+    about = {max(0, math.floor(value) + n) for n in (-1, 0, 1, 2)}
+    return tuple(_HOLDS[op](n, value) for n in sorted({0, *about}))
+
+
+def any_or_none(limit: Limit) -> bool:
+    """Whether a limit says of a number of rows only that there is one, or that there is none:
+    words that say so ("never", "at least once") need no number."""
+    if limit.of.measures[-1].aggregation not in _COUNTS:
+        return False
+    none, *some = met_by_a_count(limit.op, limit.value)
+    return all(x is not none for x in some)
+
+
+def of_no_row(measures: Sequence[Measure]) -> float | None:
+    """What the last of these figures is where there is no row: 0 of a count, no number of any
+    other aggregate, and of what is made of them what that makes."""
+
+    def of(e: FigureFormula) -> float | None:
+        if e.measure is not None:
+            return found[e.measure]
+        if e.number is not None:
+            return e.number
+        left, right = of(_some(e.left)), of(_some(e.right))
+        if left is None or right is None or (e.op == "/" and right == 0):
+            return None
+        return _MADE_OF[_some(e.op)](left, right)
+
+    found: list[float | None] = []
+    for m in measures:
+        if m.derive is None:
+            found.append(0.0 if m.aggregation in _COUNTS else None)
+            continue
+        two = [FigureFormula(measure=i) for i in (m.derive.of, m.derive.other) if i is not None]
+        made = m.derive.formula or FigureFormula(
+            op=_MADE_BY[m.derive.op], left=two[0], right=two[-1]
+        )
+        found.append(of(made))
+    return found[-1]
+
+
+def told_by_none(measures: Sequence[Measure], aggregation: str | None) -> bool:
+    """Whether an aggregate of the number of each thing, the last of `measures`, is another with
+    the things of no row than without: not where they have no number, nor where it adds up their
+    0, nor of the most of a count."""
+    none = of_no_row(measures)
+    if none is None or (aggregation == "sum" and none == 0):
+        return False
+    return aggregation != "max" or measures[-1].derive is not None
 
 
 def _dated(column: ColumnKnowledge) -> bool:

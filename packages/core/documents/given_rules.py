@@ -118,15 +118,15 @@ def found_sheets(found: Iterable[DocumentEvidence]) -> list[Sheet]:
 
 def tables_read(definition: DocumentDefinition) -> set[str]:
     """The tables a definition's reading reads: its structure's, each column its words name,
-    its calculation's."""
+    its calculation's and those whose rows it keeps that one's by."""
     read = {table for table, _ in definition.named}
     structure: dict[str, Any] = definition.structure or {}
     read.add(structure.get("table") or "")
     for part in ("conditions", "comparisons", "related_rows", "code_labels", "reads"):
         for one in structure.get(part) or []:
             read |= {one.get("table") or "", one.get("rows") or ""}
-    if definition.calculation is not None and definition.calculation.held:
-        read.add(definition.calculation.held.get("table") or "")
+    if definition.calculation is not None and (held := definition.calculation.held):
+        read |= {of.get("table") or "" for of in (held, *held.get("rows_in", []))}
     return read - {""}
 
 
