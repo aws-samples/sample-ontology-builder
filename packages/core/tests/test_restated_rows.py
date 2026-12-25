@@ -35,6 +35,7 @@ from core.knowledge.model import (
     DefinitionStructure,
     JoinKnowledge,
     MetricKnowledge,
+    SameRows,
     TermKnowledge,
     TextForm,
 )
@@ -46,8 +47,9 @@ from core.query.held import HeldDefinition, class_id
 from core.query.path import Path, PathAnswer
 from core.query.plan import PlanRefusal, answer_rows
 from core.query.plan.errors import Unsupported
+from core.query.plan.same_rows import reads
 from core.query.previous_answer import PreviousAnswer, following
-from core.query.restated_rows import RowsTold, answer_notes
+from core.query.restated_rows import RowsTold, answer_notes, names_own
 from core.query.spec import Labels, QuerySpec
 from core.query.spec_attempt import read_held
 from core.query.spec_edit import SpecEdit
@@ -628,6 +630,29 @@ def test_of_two_relationships_the_condition_is_the_same_only_by_the_same_one():
     for via in ("now", "old"):
         asked = spec(ref(MOVED, filters=[of_l1(via)]))
         assert told(view, asked, "?", MOVED_ROWS) == UNSETTLED
+
+
+NAMED = [{}, *({"filters": [of_l1(way)]} for way in ("now", "old"))]
+
+
+@pytest.mark.parametrize("said", [*NAMED, {"filters": [L1]}, {"used_terms": ["일라인"]}])
+@pytest.mark.parametrize("mine", [of_l1("now"), of_l1("old"), L1])
+def test_of_relationships_read_as_one_what_names_none_is_of_the_one_named_beside_it(mine, said):
+    """Both take every repair to one machine (plan/same_rows.py): a condition of neither is the
+    definition's own, by whichever it is written there. Two that are named are two roles."""
+    share = definition("16", "일라인비중", count("l1", mine), count("n"))
+    view = of_two_ways(share)
+    paths = [[j.id] for j in view.joins]
+    one = SameRows(table="plant.repairs", other_table="plant.machines", paths=paths,
+        read=[reads([j]) for j in view.joins], rows=400, met=400)  # fmt: skip
+    view = view.model_copy(update={"same_rows": [one]})
+    data = {**ROWS, "plant.repairs": [(*r, r[1]) for r in ROWS["plant.repairs"]]}
+    roles = {c.get("via", [""])[0] for c in (mine, *said.get("filters", []))} == {"now", "old"}
+    answer = figure(view, spec(ref(share, **said)), "일라인비중은?", data)
+    assert answer == (1.0 if roles else 0.625)
+    # Nor does its term, said in the definition's name alone, narrow what is counted beside it.
+    [term] = [t for t in CONCEPTS if t.term == "일라인"]
+    assert names_own(view, {share.id: share}, [share], "일라인비중은?", [term]) == [term]
 
 
 def test_a_condition_left_out_leaves_out_its_relationship_and_no_other():

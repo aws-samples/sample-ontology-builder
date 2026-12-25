@@ -83,7 +83,10 @@ from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, 
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from functools import cached_property
 from typing import Any, Literal, get_args
+
+from pydantic import BaseModel
 
 from core.analysis.interpret import Aggregation
 from core.knowledge.document_definitions import called, concept_names, said_at
@@ -107,9 +110,10 @@ from core.query.defined_concepts import (
 from core.query.definition_choice import definition_said_at, word_forms
 from core.query.document_held import document_id
 from core.query.held import HeldDefinition, held_in, tag_of
+from core.query.join_choice import references
 from core.query.notes import Note, note
 from core.query.plan.held import canonical, decimal_of, expanded, other_number
-from core.query.plan.resolve_tables import candidate_paths
+from core.query.plan.resolve_tables import candidate_paths, relationships
 from core.query.row_numbers import ONE, ZERO, numbers
 from core.query.spec import (
     ColumnRef,
@@ -709,9 +713,16 @@ class _Reader:
     """What is said of rows, read by one knowledge: each condition as tests of a row, and
     whether something holds of every kind of row there may be."""
 
-    def __init__(self, snapshot: KnowledgeSnapshot, held: Mapping[str, HeldDefinition]) -> None:
+    def __init__(
+        self,
+        snapshot: KnowledgeSnapshot,
+        held: Mapping[str, HeldDefinition],
+        about: Iterable[BaseModel] = (),
+    ) -> None:
+        """`about`: what is read beside each other, the question and the definitions of it."""
         self.snapshot = snapshot
         self.held = held
+        self._about = tuple(about)
         self._tables = {t.id: t for t in snapshot.tables}
         self._terms = by_word(snapshot)
         self._names = note_names(snapshot)
@@ -824,9 +835,20 @@ class _Reader:
         return unread
 
     def _way(self, start: str, table: str) -> tuple[str, ...] | None:
-        """The relationships from `start` to `table` where they are one."""
+        """The relationships from `start` to `table` where they are one. Of several that are
+        (plan/same_rows.py), what names none is of the one named beside it, or of the one
+        followed for them all where none is; None where two are named, which are two roles."""
         ways = candidate_paths(self.snapshot, start, table)
-        return ways[0] if len(ways) == 1 else None
+        if len(ways) != 1:
+            return None
+        [group] = relationships(self.snapshot, start, table)
+        named = self._named.intersection(tuple(j.id for j in chain) for chain in group)
+        return next(iter(named or ways)) if len(named) < 2 else None
+
+    @cached_property
+    def _named(self) -> set[tuple[str, ...]]:
+        """The relationships that what is read beside each other names."""
+        return {tuple(ref.via) for x in self._about for _, ref in references(x) if ref.via}
 
     def _of(self, table: str, column: str) -> _Values:
         if (table, column) not in self._values:
@@ -1497,7 +1519,8 @@ def names_own(
 ) -> list[TermKnowledge]:
     """Those of `terms` the question says in the names of these definitions alone, and whose
     rows one so named counts by already (module doc, 1)."""
-    reader, names = _Reader(snapshot, held), NamesSaid(snapshot, definitions, question)
+    reader = _Reader(snapshot, held, definitions)
+    names = NamesSaid(snapshot, definitions, question)
     return [
         term
         for term in terms
@@ -1572,7 +1595,7 @@ def rows_read(
     }
     if not asked:
         return RowsRead(spec)
-    reader = _Reader(snapshot, held)
+    reader = _Reader(snapshot, held, [spec, *asked.values()])
     names = NamesSaid(snapshot, {d.id: d for d in asked.values()}.values(), question)
     beside = {i: _said_by(layer.measures[i]) for i in asked}
     # A term of the whole question is counted within where its rows are: the inner query's.
@@ -1807,7 +1830,7 @@ def answer_notes(
     layers = [spec, *([spec.over] if spec.over else [])]
     if not any(tag_of(m) for layer in layers for m in layer.measures):
         return []
-    reader = _Reader(snapshot, held_in(snapshot))
+    reader = _Reader(snapshot, held_in(snapshot), [spec])
 
     def narrowed(m: Measure) -> list[_Said]:
         if m.narrowed is None:
