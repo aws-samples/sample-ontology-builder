@@ -2724,6 +2724,93 @@
      ]
     ]
    }
+  },
+  {
+   "name": "elapsed.clock",
+   "sql": "SELECT CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), CAST('2026-07-02 01:20:30.500' AS TIMESTAMP)) AS DOUBLE) / 3600000, CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), CAST('2026-07-02 01:20:30.500' AS TIMESTAMP)) AS DOUBLE) / 60000, CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), CAST('2026-07-02 01:20:30.500' AS TIMESTAMP)) AS DOUBLE) / 1000",
+   "awaiting": "the time from one moment of a row to another (lower_values, expression.elapsed): hours, minutes and seconds by the clock with the part of one left over",
+   "defined": {
+    "rows": [
+     [
+      "1.5084722222222222",
+      "90.50833333333334",
+      "5430.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "elapsed.clock_back",
+   "sql": "SELECT CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST('2026-07-01 23:50:00.000' AS TIMESTAMP)) AS DOUBLE) / 3600000, CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST('2026-07-01 23:50:00.000' AS TIMESTAMP)) AS DOUBLE) / 60000, CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST('2026-07-01 23:50:00.000' AS TIMESTAMP)) AS DOUBLE) / 1000",
+   "awaiting": "the time from one moment of a row to another (lower_values, expression.elapsed): the same from the later moment to the earlier, below zero",
+   "defined": {
+    "rows": [
+     [
+      "-1.5084722222222222",
+      "-90.50833333333334",
+      "-5430.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "elapsed.whole",
+   "sql": "SELECT CAST(TRUNCATE(CAST(DATE_DIFF('SECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), CAST('2026-07-02 01:20:30.500' AS TIMESTAMP)) AS DOUBLE) / 3600) AS BIGINT), CAST(TRUNCATE(CAST(DATE_DIFF('SECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), CAST('2026-07-02 01:20:30.500' AS TIMESTAMP)) AS DOUBLE) / 60) AS BIGINT), DATE_DIFF('SECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), CAST('2026-07-02 01:20:30.500' AS TIMESTAMP))",
+   "awaiting": "the time from one moment of a row to another (lower_values, expression.elapsed): whole hours, minutes and seconds alone, the part left over dropped",
+   "defined": {
+    "rows": [
+     [
+      "1.0",
+      "90.0",
+      "5430.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "elapsed.whole_back",
+   "sql": "SELECT CAST(TRUNCATE(CAST(DATE_DIFF('SECOND', CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST('2026-07-01 23:50:00.000' AS TIMESTAMP)) AS DOUBLE) / 3600) AS BIGINT), CAST(TRUNCATE(CAST(DATE_DIFF('SECOND', CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST('2026-07-01 23:50:00.000' AS TIMESTAMP)) AS DOUBLE) / 60) AS BIGINT), DATE_DIFF('SECOND', CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST('2026-07-01 23:50:00.000' AS TIMESTAMP))",
+   "awaiting": "the time from one moment of a row to another (lower_values, expression.elapsed): the same from the later moment to the earlier: toward zero",
+   "defined": {
+    "rows": [
+     [
+      "-1.0",
+      "-90.0",
+      "-5430.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "elapsed.days",
+   "sql": "SELECT DATE_DIFF('DAY', CAST(CAST('2026-07-01 23:50:00.000' AS TIMESTAMP) AS DATE), CAST(CAST('2026-07-02 01:20:30.500' AS TIMESTAMP) AS DATE)), DATE_DIFF('DAY', CAST(CAST('2026-07-02 01:20:30.500' AS TIMESTAMP) AS DATE), CAST(CAST('2026-07-01 23:50:00.000' AS TIMESTAMP) AS DATE))",
+   "awaiting": "the time from one moment of a row to another (lower_values, expression.elapsed): days between the two dates, over midnight, forward and back",
+   "defined": {
+    "rows": [
+     [
+      "1.0",
+      "-1.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "elapsed.chosen",
+   "sql": "SELECT CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), COALESCE(CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST('2026-07-01 23:50:00.000' AS TIMESTAMP))) AS DOUBLE) / 60000, CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), COALESCE(CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST(NULL AS TIMESTAMP))) AS DOUBLE) / 60000, CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), GREATEST(CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST('2026-07-01 23:50:00.000' AS TIMESTAMP))) AS DOUBLE) / 60000, CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), GREATEST(CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST(NULL AS TIMESTAMP))) AS DOUBLE) / 60000, CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), LEAST(CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST('2026-07-01 23:50:00.000' AS TIMESTAMP))) AS DOUBLE) / 60000, CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), LEAST(CAST('2026-07-02 01:20:30.500' AS TIMESTAMP), CAST(NULL AS TIMESTAMP))) AS DOUBLE) / 60000, CAST(DATE_DIFF('MILLISECOND', CAST('2026-07-01 23:50:00.000' AS TIMESTAMP), COALESCE(CAST(NULL AS TIMESTAMP), CAST('2026-07-02 01:20:30.500' AS TIMESTAMP))) AS DOUBLE) / 60000",
+   "awaiting": "the time from one moment of a row to another (lower_values, expression.elapsed): to the first of two moments that has a value, the latest and the earliest of two, one of them NULL: GREATEST and LEAST of a NULL are NULL",
+   "defined": {
+    "rows": [
+     [
+      "90.50833333333334",
+      "90.50833333333334",
+      "90.50833333333334",
+      null,
+      "0.0",
+      null,
+      "90.50833333333334"
+     ]
+    ]
+   }
   }
  ],
  "additional_recordings": [

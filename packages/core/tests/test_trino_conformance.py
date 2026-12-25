@@ -574,6 +574,106 @@ def test_the_met_probes_are_bound_to_their_recording():
     assert sorted(held + waiting) == sorted(met_probes())
 
 
+# The time from one moment of a row to another (definition table expression.elapsed): of each
+# case, the times asked, each its two moments (START and END, what they are chosen from, or
+# back from END to START), its unit and whether whole units alone are counted. Ninety minutes,
+# thirty seconds and a half, over midnight; a third moment the row has none of.
+START, END, NONE = "opened_at", "finished_at", "redone_at"
+MOMENTS_AT = {
+    START: datetime(2026, 7, 1, 23, 50),
+    END: datetime(2026, 7, 2, 1, 20, 30, 500_000),
+    NONE: None,
+}
+ELAPSED: dict[str, list[tuple[object, object, str, bool]]] = {
+    "clock": [(START, END, unit, False) for unit in ("hour", "minute", "second")],
+    "clock_back": [(END, START, unit, False) for unit in ("hour", "minute", "second")],
+    "whole": [(START, END, unit, True) for unit in ("hour", "minute", "second")],
+    "whole_back": [(END, START, unit, True) for unit in ("hour", "minute", "second")],
+    "days": [(START, END, "day", False), (END, START, "day", False)],
+    "chosen": [
+        (START, {kind: [END, other]}, "minute", False)
+        for kind in ("first_of", "latest_of", "earliest_of")
+        for other in (START, NONE)
+    ]
+    + [(START, {"first_of": [NONE, END]}, "minute", False)],
+}
+
+
+def elapsed_probes() -> dict[str, str]:
+    """Every elapsed probe's SQL by its name: each time as the plan writes it for a row, the
+    row's moments in the place of its columns."""
+    from test_plan_elapsed import KNOWN, between, figure, spec, when
+
+    from core.query.plan import compile_plan
+
+    def moment(m: object) -> dict:
+        if isinstance(m, dict):
+            return {kind: [moment(x) for x in among] for kind, among in m.items()}
+        return when(str(m))
+
+    def held(node: exp.Expression) -> exp.Expression:
+        if not isinstance(node, exp.Column):
+            return node
+        at = MOMENTS_AT[node.name]
+        said = "NULL" if at is None else f"'{at.isoformat(' ', 'milliseconds')}'"
+        return sqlglot.parse_one(f"CAST({said} AS TIMESTAMP)", read="trino")
+
+    probes = {}
+    for case, times in ELAPSED.items():
+        written = []
+        for start, end, unit, whole in times:
+            asked = between(moment(start), moment(end), unit, whole=whole)
+            sql = compile_plan(KNOWN, spec(figure(asked)), today_is=date(2026, 7, 31)).sql
+            most = sqlglot.parse_one(sql, read="trino").find(exp.Max)
+            assert most is not None
+            written.append(most.this.transform(held).sql("trino"))
+        probes[f"elapsed.{case}"] = "SELECT " + ", ".join(written)
+    return probes
+
+
+def elapsed_defined(case: str) -> list[object]:
+    """The times of a case by their definition: days between the two dates, else what the
+    clock ran in the unit, below zero where the end is first, its whole units toward zero; of
+    a moment that is none, none (the latest and the earliest of two are none where one is)."""
+
+    def at(m: object) -> datetime | None:
+        if not isinstance(m, dict):
+            return MOMENTS_AT[str(m)]
+        [(kind, among)] = m.items()
+        each = [at(x) for x in among]
+        if kind == "first_of":
+            return next((x for x in each if x is not None), None)
+        known = [x for x in each if x is not None]
+        if len(known) < len(each):
+            return None
+        return max(known) if kind == "latest_of" else min(known)
+
+    found: list[object] = []
+    for start, end, unit, whole in ELAPSED[case]:
+        a, b = at(start), at(end)
+        if a is None or b is None:
+            found.append(None)
+        elif unit == "day":
+            found.append(float((b.date() - a.date()).days))
+        else:
+            ran = (b - a).total_seconds() / {"hour": 3600, "minute": 60, "second": 1}[unit]
+            found.append(float(math.trunc(ran)) if whole else ran)
+    return found
+
+
+def test_the_elapsed_probes_ask_the_times_the_plan_writes():
+    """Definition table expression.elapsed: each elapsed probe is the plan's own time between
+    two moments of a row, by the clock and in whole units, forward and back, in days, and to
+    one of several moments, one of them none; and its answer the one its definition gives."""
+    written = {name: p["sql"] for name, p in PROBES.items() if name.startswith("elapsed.")}
+    assert written == elapsed_probes()
+    for case in ELAPSED:
+        probe = PROBES[f"elapsed.{case}"]
+        assert _expected(probe.get("trino") or probe["defined"]) == {
+            "rows": [elapsed_defined(case)]
+        }, case
+
+
 @pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))
 def test_decimal_average_input_conversion_keeps_the_native_double_result(name):
     probe = PROBES[name]
