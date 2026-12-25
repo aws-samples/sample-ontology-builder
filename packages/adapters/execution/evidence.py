@@ -37,14 +37,13 @@ from core.documents.given_rules import (
     RULE_KINDS,
     About,
     Declined,
+    come_to,
     documents_defining,
     found_sheets,
     given_rules,
     placed_elsewhere,
-    words_said,
 )
 from core.documents.kept_evidence import Sheet, Wanted, kept_rows, sheet_of
-from core.documents.meant_statements import meant
 from core.documents.model import Document
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.execution_trace import in_context, span
@@ -407,21 +406,16 @@ def graph_rules(
         about = [by_id[i] for i in order if i in by_id][:KEPT_DOCUMENTS]
         every = available if len(available) <= EVERY_DOCUMENT else about
         opened = open_sheets(every, until)
-        near = meant(asked, [opened[d.id] for d in every if d.id in opened])
+        starts = come_to(snapshot, asked, opened, apart)
         # One nothing ties to these tables, or to any, that says what the question's words
         # come near to is about it too: after those that are tied to them.
-        order += [i for i in near if i not in order and not placed_elsewhere(snapshot, opened[i])]
+        order += [i for i in starts if i not in order and not placed_elsewhere(snapshot, opened[i])]
         placed = []
         for i in order:
-            if (sheet := opened.get(i)) is None:
-                placed += [About(apart[i])] if i in apart else []
-                continue
-            at = {(s.segment, s.text): place for place, s in enumerate(sheet.said)}
-            held = apart[i].said if i in apart else ()
-            first = [at[one] for s in held if (one := (s.segment, s.text)) in at]
-            # What the question names, then what it is near to, then what is of its tables.
-            places = [*words_said(snapshot, sheet), *near.get(i, ()), *first]
-            placed.append(About(sheet, tuple(dict.fromkeys(places))))
+            if i in opened:
+                placed.append(About(opened[i], tuple(starts.get(i, {}).items())))
+            elif i in apart:
+                placed.append(About(apart[i]))
         others = [opened[d.id] for d in every if d.id in opened and d.id not in order]
         unplaced = [s for s in others if not placed_elsewhere(snapshot, s)]
         return given_rules(snapshot, tables, placed, unplaced, out)

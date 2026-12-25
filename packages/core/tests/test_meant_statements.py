@@ -4,7 +4,7 @@ import pytest
 
 from core.documents import meant_statements as module
 from core.documents.kept_evidence import Said, Sheet
-from core.documents.meant_statements import meant, words_of
+from core.documents.meant_statements import meant, ruled, stems_of, words_of
 
 
 def said(word: str, text: str, kind: str = "metric", texts: str = "") -> Said:
@@ -37,20 +37,21 @@ LIBRARY = sheet(
     ],
 )
 def test_a_thing_is_found_by_what_is_written_of_it_in_any_of_its_languages(question):
-    assert meant([question], [LIBRARY])["library"][0] == 0
+    [found] = meant([question], [LIBRARY])
+    assert found[0] == ("library", 0)
 
 
 def test_a_statement_defining_no_word_and_a_fact_are_not_found():
-    assert meant(["A branch with no loans shown as zero"], [LIBRARY]) == {"library": (0,)}
-    assert meant(["Shelf count of open copies"], [LIBRARY]) == {}
+    assert meant(["A branch with no loans shown as zero"], [LIBRARY]) == [[("library", 0)]]
+    assert meant(["Shelf count of open copies"], [LIBRARY]) == [[]]
 
 
 def test_a_thing_is_found_by_the_words_of_a_rule_that_bears_on_it():
     plain = sheet(
         "d", said("Net", "What is left."), said("", "Refunded orders never count.", "rule")
     )
-    assert meant(["orders refunded"], [plain]) == {}
-    assert meant(["orders refunded"], [plain._replace(bears=((0, 1),))]) == {"d": (0,)}
+    assert meant(["orders refunded"], [plain]) == [[]]
+    assert meant(["orders refunded"], [plain._replace(bears=((0, 1),))]) == [[("d", 0)]]
 
 
 def test_the_nearest_come_first_across_the_documents_and_the_far_ones_are_left(monkeypatch):
@@ -58,21 +59,39 @@ def test_the_nearest_come_first_across_the_documents_and_the_far_ones_are_left(m
         "a", said("Parcel weight", "Kilograms of a parcel."), said("Route", "A van's stops.")
     )
     second = sheet("b", said("Parcel delay", "Hours a parcel arrives late."))
-    assert meant(["parcel delay hours"], [first, second]) == {"b": (0,)}
+    assert meant(["parcel delay hours"], [first, second]) == [[("b", 0)]]
     monkeypatch.setattr(module, "NEAR", 0.0)
-    found = meant(["parcel delay hours"], [first, second])
-    assert found == {"b": (0,), "a": (0,)} and list(found) == ["b", "a"]
+    assert meant(["parcel delay hours"], [first, second]) == [[("b", 0), ("a", 0)]]
     monkeypatch.setattr(module, "MOST", 1)
-    assert meant(["parcel delay hours"], [first, second]) == {"b": (0,)}
+    assert meant(["parcel delay hours"], [first, second]) == [[("b", 0)]]
 
 
-def test_what_is_asked_now_comes_before_what_it_follows():
+def test_each_text_asked_finds_its_own():
     book = sheet("d", said("Parcel weight", "Kilograms."), said("Fine total", "Money charged."))
-    assert meant(["and the fines?", "parcel weight by branch"], [book]) == {"d": (1, 0)}
-    assert meant(["parcel weight", "parcel weight by branch"], [book]) == {"d": (0,)}
-    # One that says nothing of any adds none, and takes none away.
-    assert meant(["그리고?", "parcel weight"], [book]) == {"d": (0,)}
-    assert meant([], [book]) == {} and meant(["parcel"], []) == {}
+    assert meant(["and the fines?", "parcel weight by branch"], [book]) == [[("d", 1)], [("d", 0)]]
+    # One that says nothing of any finds none.
+    assert meant(["그리고?", "parcel weight"], [book]) == [[], [("d", 0)]]
+    assert meant([], [book]) == [] and meant(["parcel"], []) == [[]]
+
+
+def test_a_statement_of_no_word_is_found_by_its_own_words(monkeypatch):
+    """ "Margins are not reported" bears on nothing the document defines, and is the answer to
+    a question of margins (2026-12-25)."""
+    book = sheet(
+        "d",
+        said("Margin", "What is left of a price."),
+        said("", "Margins are not reported.", "rule", texts="마진은 보고하지 않습니다"),
+        said("", "Prices are in pence.", "rule"),
+        said("", "A van is washed on Mondays.", "fact"),
+    )
+    assert ruled(["margins reported by client"], [book]) == [[("d", 1)]]
+    assert ruled(["고객별 마진을 보고해"], [book]) == [[("d", 1)]]
+    assert ruled(["the vans washed"], [book]) == [[("d", 3)]]
+    # As near as half the first of them; no more than the most.
+    asked = "are margins reported in pence, and prices?"
+    assert ruled([asked, "parcels"], [book]) == [[("d", 2), ("d", 1)], []]
+    monkeypatch.setattr(module, "MOST_RULED", 1)
+    assert [len(found) for found in ruled([asked], [book])] == [1]
 
 
 def test_words_are_met_in_any_script_and_ending():
@@ -83,3 +102,10 @@ def test_words_are_met_in_any_script_and_ending():
     assert {"on_time", "on", "time"} <= set(words_of("on_time"))
     # A short word keeps its s, and its beginning is itself.
     assert words_of("gas") == ["gas"] and words_of("branch") == ["branch"]
+
+
+def test_a_word_is_told_from_another_by_its_beginning_or_its_letters():
+    assert stems_of("Reviews of a review, reviewed") == {"review", "of", "a"}
+    assert stems_of("Gas in cases") == {"gas", "in", "case"}
+    assert stems_of("貸出数") == {"貸出", "出数"} and stems_of("か") == {"か"}
+    assert {"대출"} <= stems_of("대출") and stems_of("") == set()

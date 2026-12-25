@@ -12,6 +12,7 @@ from core.documents.evidence import GivenRule, of_tables
 from core.documents.given_rules import (
     EVERYTHING_DEFINED,
     About,
+    come_to,
     computed_with,
     documents_defining,
     found_sheets,
@@ -78,6 +79,11 @@ def words(given: list[dict[str, str]]) -> list[str]:
     return [g["says"] for g in given]
 
 
+def met(*places: int) -> tuple[tuple[int, float], ...]:
+    """What the question comes to in a document, the first of it the nearest."""
+    return tuple((place, n / 12) for n, place in enumerate(places))
+
+
 RETURNS = sheet(
     "returns",
     said("A loan is returned on its first accepted scan."),
@@ -88,7 +94,7 @@ RETURNS = sheet(
 
 
 def test_a_short_document_about_the_tables_is_given_whole_in_its_order():
-    given = given_rules(snapshot(), ["dw.loans"], [About(RETURNS, (2,))])
+    given = given_rules(snapshot(), ["dw.loans"], [About(RETURNS, met(2))])
     assert words(given) == [s.text for s in RETURNS.said]
     assert given[0] == {
         "document": "returns.md",
@@ -171,7 +177,7 @@ def test_of_a_long_document_the_statements_found_and_the_rules_beside_them_come_
     book = long(200, words_of=lambda i: "word" if i == 21 else "")
 
     def given() -> list[int]:
-        found = given_rules(snapshot(), ["dw.loans"], [About(book, (20, 60))])
+        found = given_rules(snapshot(), ["dw.loans"], [About(book, met(20, 60))])
         return [int(w[:3]) for w in words(found)]
 
     # Up to BESIDE away on either side; a definition of another word is not beside it.
@@ -185,25 +191,32 @@ def test_of_a_long_document_the_statements_found_and_the_rules_beside_them_come_
 
 def test_the_nearest_rules_are_given_first_where_not_all_fit(monkeypatch):
     monkeypatch.setattr(module, "MOST_CHARACTERS", 400)
-    given = given_rules(snapshot(), ["dw.loans"], [About(long(100), (60, 20))])
+    given = given_rules(snapshot(), ["dw.loans"], [About(long(100), met(60, 20))])
     assert [int(w[:3]) for w in words(given)] == [19, 20, 21, 60]
     # Nothing found in it: none of it is given.
     assert given_rules(snapshot(), ["dw.loans"], [About(long(100))]) == []
 
 
-def test_a_fact_is_given_with_its_whole_document_alone():
-    book = long(200, kind_of=lambda i: "fact" if i == 20 else "rule")
-    assert given_rules(snapshot(), ["dw.loans"], [About(book, (20,))]) == []
+def test_a_fact_is_given_with_its_whole_document_or_where_the_question_comes_to_it(monkeypatch):
+    """What a survey holds is loaded nowhere: a fact, and the answer to who asks for it
+    (2026-12-25)."""
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 1_000)
+    book = long(200, kind_of=lambda i: "fact" if i in (3, 20) else "rule")
+    given = words(given_rules(snapshot(), ["dw.loans"], [About(book, met(20))]))
+    assert [int(w[:3]) for w in given] == [0, 1, 2, 17, 18, 19, 20, 21, 22, 23]
+    # Not where nothing of it is come to, and its document does not fit.
+    assert given_rules(snapshot(), ["dw.loans"], [About(book)]) == []
 
 
-def test_rules_on_another_page_are_not_beside():
+def test_rules_on_another_page_are_not_beside(monkeypatch):
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 12_000)
     pages = sheet(
         "book",
         *(said("a".ljust(6_100, "x"), segment=i, start=0) for i in range(2)),
         said("b", segment=1, start=module.BESIDE),
         said("c", segment=1, start=module.BESIDE + 1),
     )
-    assert [w[0] for w in words(given_rules(snapshot(), ["dw.loans"], [About(pages, (1,))]))] == [
+    assert [w[0] for w in words(given_rules(snapshot(), ["dw.loans"], [About(pages, met(1))]))] == [
         "a",
         "b",
     ]
@@ -305,7 +318,7 @@ def test_a_part_another_document_states_is_given_with_the_figure_it_is_of(monkey
     assert found == [(0, 1), (1, 1), (1, 2), (1, 3)]
     # The handbook alone would fill the room: the note's part comes before its pages.
     monkeypatch.setattr(module, "MOST_CHARACTERS", 300)
-    about = [About(manual(pad=60), (1, 2)), About(note())]
+    about = [About(manual(pad=60), met(1, 2)), About(note())]
     given = given_rules(snapshot(), ["dw.loans"], about)
     assert [(g["document"], g["says"]) for g in given] == [
         ("manual.md", "Training files are never counted."),
@@ -318,7 +331,7 @@ def test_a_part_another_document_states_is_given_with_the_figure_it_is_of(monkey
         ("note.md", "The accountant has biscuits."),
     ]
     # So is one nothing ties to a table, found by the word alone.
-    loose = given_rules(snapshot(), ["dw.loans"], [About(manual(pad=60), (1, 2))], [note()])
+    loose = given_rules(snapshot(), ["dw.loans"], [About(manual(pad=60), met(1, 2))], [note()])
     assert loose == given
 
 
@@ -329,15 +342,103 @@ def test_the_first_thing_found_of_each_document_comes_before_the_second_of_any(m
 
     monkeypatch.setattr(module, "MOST_CHARACTERS", 140)
     given = given_rules(
-        snapshot(), ["dw.loans"], [About(pages("a"), (0, 1, 2)), About(pages("b"), (2, 1, 0))]
+        snapshot(), ["dw.loans"], [About(pages("a"), met(0, 1, 2)), About(pages("b"), met(2, 1, 0))]
     )
     assert [g["says"][:3] for g in given] == ["a 0", "a 1", "b 2"]
+
+
+def test_the_rules_of_all_a_document_defines_come_after_those_of_the_question_s_own(monkeypatch):
+    """A style guide's rules of wording, each of everything it defines, left no room for the
+    note that says what the rate is made of (2026-12-25)."""
+    guide = sheet(
+        "guide",
+        said("A rate is a share of a hundred.", "definition", word="rate"),
+        *(said(f"House rule {i} {'x' * 60}") for i in range(8)),
+    )._replace(every=tuple(range(1, 9)))
+    money = sheet(
+        "money",
+        said("The realised rate is net revenue per thousand.", "metric", word="realised rate"),
+        said("Net revenue is what was invoiced less credits.", "definition", word="Net revenue"),
+        said("Credits are whole pounds."),
+        said("The accountant has biscuits."),
+    )._replace(bears=((1, 2),), read=frozenset({2, 3}))
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 240)
+    # The guide is come to first and has two rules' room; what the rate is made of is had.
+    given = given_rules(snapshot(), ["dw.loans"], [About(guide, met(0)), About(money, met(0))])
+    assert words(given) == [guide.said[0].text, guide.said[1].text, *words_of_(money, 0, 1, 2)]
+    # One rule of everything is as near as one of its own; of the two, its own comes first.
+    few = guide._replace(every=(1,))
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 230)
+    given = given_rules(snapshot(), ["dw.loans"], [About(few, met(0)), About(money, met(0))])
+    assert words(given) == [few.said[0].text, few.said[1].text, *words_of_(money, 0, 1, 2)]
+
+
+def test_a_rule_of_several_things_leads_from_one_to_the_others(monkeypatch):
+    book = sheet(
+        "d",
+        said("The fee charged.", "metric", word="Fee"),
+        said("The fine charged.", "metric", word="Fine"),
+        said("Fines are written off after a year."),
+        said("Fees and fines are never summed."),
+        said("Vans are washed.", "definition", word="Van"),
+    )._replace(bears=((0, 3), (1, 3), (1, 2)), read=frozenset({2, 3}))
+    order = [i for _, i in _nearest(book, 0)]
+    assert order == [0, 3, 1, 2]
+    # What names a word as part of a longer one it says names that one alone.
+    rates = sheet(
+        "d",
+        said("Paid by the realised rate.", "metric", word="Fee"),
+        said("A share.", "definition", word="Rate"),
+        said("Net per thousand.", "definition", word="Realised rate"),
+        said("Half the rate, then the realised rate.", "metric", word="Fine"),
+    )
+    assert [i for _, i in _nearest(rates, 0)] == [0, 2]
+    assert [i for _, i in _nearest(rates, 3)] == [3, 1, 2]
+
+
+def test_what_says_the_words_of_a_name_apart_leads_to_it_after_what_says_it():
+    """ "A hundred less the scores of the reviews that count" is of the score of a review."""
+    book = sheet(
+        "d",
+        said("The mean of the scores of the reviews.", "metric", word="Quality"),
+        said("A hundred less the penalties.", "metric", word="Review score"),
+        said("A count of reviews.", "metric", word="Load"),
+        *(said(f"Page {i}.", "definition", word=f"Thing {i}") for i in range(9)),
+        said("Rounded to one place."),
+    )._replace(bears=((0, 12),))
+    assert [i for _, i in _nearest(book, 0)] == [0, 12, 1]
+    # A word most of what is said has tells no name from another, and one alone is no name's.
+    common = book._replace(
+        said=(*book.said[:3], *(s._replace(text="The score of it.") for s in book.said[3:]))
+    )
+    assert [i for _, i in _nearest(common, 0)] == [0, 12]
+    assert 2 not in [i for _, i in _nearest(book, 0)]
+
+
+def test_the_question_goes_no_further_than_the_farthest_nor_through_more_than_the_most(monkeypatch):
+    chain = sheet(
+        "d", *(said(f"Built on step {i + 1}.", "metric", word=f"Step {i}") for i in range(9))
+    )
+    assert _nearest(chain, 0) == [(0, i) for i in range(5)]
+    monkeypatch.setattr(module, "FARTHEST", 9.0)
+    assert _nearest(chain, 0) == [(0, i) for i in range(9)]
+    monkeypatch.setattr(module, "MOST_NEAREST", 4)
+    assert _nearest(chain, 0) == [(0, i) for i in range(4)]
+
+
+def _nearest(one: Sheet, *places: int) -> list[tuple[int, int]]:
+    library = module._Library(snapshot(), [one])
+    return list(library.nearest({(0, i): 0.0 for i in places}))
+
+
+def words_of_(one: Sheet, *places: int) -> list[str]:
+    return [one.said[i].text for i in places]
 
 
 def test_of_a_long_document_a_figure_is_given_with_its_rules_wherever_they_stand(monkeypatch):
     book = handbook(pad=600)
     monkeypatch.setattr(module, "MOST_CHARACTERS", 900)
-    given = given_rules(snapshot(), ["dw.loans"], [About(book, (2,))])
+    given = given_rules(snapshot(), ["dw.loans"], [About(book, met(2))])
     # In the document's order: the rule of everything, the word it is built on, the figure
     # and its rule; the other figure's are left out, and one whose bearing was not read too,
     # which stands beside nothing found.
@@ -352,7 +453,7 @@ def test_of_a_long_document_a_figure_is_given_with_its_rules_wherever_they_stand
 def test_a_rule_says_all_it_bears_on_given_or_not(monkeypatch):
     """A rule whose figure is left out for want of room is still that figure's: with nothing
     said of it, its writer reads one that "may be of any"."""
-    whole = given_rules(snapshot(), ["dw.loans"], [About(handbook(), (2,))])
+    whole = given_rules(snapshot(), ["dw.loans"], [About(handbook(), met(2))])
     assert [g.get("bears_on") for g in whole] == [
         EVERYTHING_DEFINED,
         None,
@@ -366,7 +467,7 @@ def test_a_rule_says_all_it_bears_on_given_or_not(monkeypatch):
     monkeypatch.setattr(module, "MOST_CHARACTERS", 700)
     [scan] = [
         g
-        for g in given_rules(snapshot(), ["dw.loans"], [About(handbook(pad=600), (1,))])
+        for g in given_rules(snapshot(), ["dw.loans"], [About(handbook(pad=600), met(1))])
         if g["says"] == "A second scan moves nothing."
     ]
     assert scan["bears_on"] == "On-time rate; Completed loan"
@@ -375,7 +476,7 @@ def test_a_rule_says_all_it_bears_on_given_or_not(monkeypatch):
 def test_what_is_most_to_the_point_is_given_first_where_not_all_fit(monkeypatch):
     book = handbook(pad=100)
     monkeypatch.setattr(module, "MOST_CHARACTERS", 160)
-    fines = given_rules(snapshot(), ["dw.loans"], [About(book, (3, 2))])
+    fines = given_rules(snapshot(), ["dw.loans"], [About(book, met(3, 2))])
     # The fines and their rule, then what is of everything; no room is left for the rate.
     assert [g["says"].split(".")[0] for g in fines] == [
         "Fines charged",
@@ -392,7 +493,7 @@ def test_a_rule_known_to_bear_on_nothing_found_is_not_given_for_standing_beside_
             said("z" * 500, segment=3),
         )._replace(read=read)
         monkeypatch.setattr(module, "MOST_CHARACTERS", 100)
-        return words(given_rules(snapshot(), ["dw.loans"], [About(pages, (0,))]))
+        return words(given_rules(snapshot(), ["dw.loans"], [About(pages, met(0))]))
 
     assert beside(frozenset()) == ["The figure.", "A rule beside."]
     assert beside(frozenset({1})) == ["The figure."]
@@ -408,7 +509,7 @@ def test_what_the_question_is_of_is_given_before_the_rest_of_any_document(monkey
         links=[("e", "table", "dw.loans")],
     )
     monkeypatch.setattr(module, "MOST_CHARACTERS", 320)
-    given = given_rules(snapshot(), ["dw.loans"], [About(handbook(pad=100), (2,)), About(page)])
+    given = given_rules(snapshot(), ["dw.loans"], [About(handbook(pad=100), met(2)), About(page)])
     said_of = {
         d: [g["says"].split(".")[0] for g in given if g["document"] == d]
         for d in ("book.md", "page.md")
@@ -438,14 +539,14 @@ def test_a_document_of_other_matters_takes_no_room_the_ones_of_the_question_need
     monkeypatch.setattr(module, "MOST_CHARACTERS", rest + 40)
     # Shorter than what the handbook has left, and about the tables by one statement of seven:
     # the handbook, half of it to the point, is given whole before it.
-    given = given_rules(snapshot(), ["dw.loans"], [About(leave()), About(book, (2,))])
+    given = given_rules(snapshot(), ["dw.loans"], [About(leave()), About(book, met(2))])
     assert [g["says"] for g in given if g["document"] == "book.md"] == [s.text for s in book.said]
     assert [g["says"] for g in given if g["document"] == "leave.md"] == [
         "Each branch keeps its own calendar."
     ]
     # Of nothing known to be of the question, the whole or nothing.
     apart = [sheet("leave", *leave().said)]
-    given = given_rules(snapshot(), ["dw.loans"], [About(book, (2,))], apart)
+    given = given_rules(snapshot(), ["dw.loans"], [About(book, met(2))], apart)
     assert {g["document"] for g in given} == {"book.md"}
 
 
@@ -464,7 +565,7 @@ def test_what_fits_of_a_document_is_its_rules_before_what_bears_on_nothing_and_i
 
     def given(most: int) -> list[int]:
         monkeypatch.setattr(module, "MOST_CHARACTERS", most)
-        found = given_rules(snapshot(), ["dw.loans"], [About(pages, (2,))])
+        found = given_rules(snapshot(), ["dw.loans"], [About(pages, met(2))])
         return [i for i, s in enumerate(pages.said) if s.text in words(found)]
 
     sizes = [len(s.text) for s in pages.said]
@@ -542,6 +643,50 @@ def test_the_statements_of_a_word_the_question_says_are_found_in_its_own_documen
     assert words_said(known, one) == (0, 3)
 
 
+FINANCE = sheet(
+    "finance",
+    said("Net revenue per thousand words.", "metric", word="Realised rate"),
+    said("What was invoiced less credits.", "definition", word="Net revenue"),
+    said("Margins are not reported."),
+)
+STYLE = sheet(
+    "style",
+    said("A share of a hundred.", "definition", word="Rate"),
+    said("The share of jobs delivered in time.", "metric", word="Punctuality"),
+    said("A job handed over.", "definition", word="Delivery"),
+)
+
+
+def test_a_question_comes_to_what_it_says_then_to_what_it_is_near_to_and_what_its_tables_are():
+    known = snapshot(terms=[term("Delivery", "document:style"), term("Fee", "document:style")])
+    sheets = {"finance": FINANCE, "style": STYLE}
+    links = {"style": found_sheets_of("style", STYLE.said[2].text, STYLE.said[1].text, "gone")}
+
+    def come(*asked: str, linked=None) -> dict[str, dict[int, float]]:
+        return come_to(snapshot(), asked, sheets, linked or {})
+
+    # The longest word said, no word of the other document that is but a part of it.
+    said_ = come("What was the realised rate per client?")
+    assert said_["finance"][0] == 0 and 0 not in said_.get("style", {})
+    # What its words come near to is a step further, and one more beside a word it says.
+    near = come("How much of what was invoiced is left less the credits?")
+    assert near["finance"] == {1: 1.0}
+    assert come("Realised rate, and what was invoiced less credits?")["finance"][1] == 2.0
+    # A rule of no word is come to by its own.
+    assert come("Which margins are reported?")["finance"] == {2: 1.0}
+    # The question it follows, a step further; the nearer of the two where both come to it.
+    after = come("And in March?", "What was the realised rate?")
+    assert after["finance"][0] == 1
+    assert come("The realised rate in March?", "And the realised rate?")["finance"][0] == 0
+    # What the question is read with as the document's is a step, what is of its tables two.
+    assert come_to(known, ["?"], sheets, links) == {"style": {2: 1, 1: 2}}
+    assert come("?") == {}
+
+
+def found_sheets_of(document: str, *texts: str) -> Sheet:
+    return sheet(document, *(said(text) for text in texts))
+
+
 def test_a_document_that_is_not_opened_says_what_was_found_of_it():
     from core.documents.evidence import DocumentEvidence
 
@@ -578,7 +723,7 @@ def test_what_an_owner_declined_is_given_no_more_nor_a_rule_of_it_alone():
     )._replace(bears=((0, 1), (0, 2), (3, 2)), every=(4,), read=frozenset({1, 2, 4}))
 
     def given(*declined: tuple[str, str]) -> list[tuple[int, str | None]]:
-        found = given_rules(snapshot(), ["dw.loans"], [About(book, (0,))], declined=declined)
+        found = given_rules(snapshot(), ["dw.loans"], [About(book, met(0))], declined=declined)
         at = {s.text: i for i, s in enumerate(book.said)}
         return [(at[g["says"]], g.get("bears_on")) for g in found]
 
@@ -672,6 +817,6 @@ def test_all_that_is_written_to_give_the_statements_is_bounded_too(monkeypatch):
     """Six hundred short definitions were written in 68,000 characters (2026-12-24)."""
     words_ = sheet("glossary", *(said(f"W{i}.", "definition", word=f"word {i}") for i in range(90)))
     monkeypatch.setattr(module, "MOST_WRITTEN", 3_000)
-    found = given_rules(snapshot(), ["dw.loans"], [About(words_, (5, 7))])
+    found = given_rules(snapshot(), ["dw.loans"], [About(words_, met(5, 7))])
     assert len(json.dumps(found, ensure_ascii=False)) <= 3_000 + 2 * len(found)
     assert {"W5.", "W7."} <= set(words(found)) and len(found) > 20
