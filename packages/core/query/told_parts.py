@@ -1501,7 +1501,22 @@ def said(
     if percentages:
         of_period |= {(d.term, _HUNDRED) for d in definitions if d.percent}
     found = [u for u in found if u.kind != "number" or (u.term, u.missing) not in of_period]
+    if spec is not None:
+        by_code = _put_in_classes(snapshot, spec)
+        found = [u for u in found if u.kind != "number" or u.term not in by_code]
     return [*(u.note() for u in found), *assumed(definitions, sql, parts, days)]
+
+
+def _put_in_classes(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
+    """The words of the definitions whose classes a spec refers to by id. The code writes the
+    rows of each: an answer of one lacks the limit of another as it should, and the value a
+    class with no limit is about (core.query.open_classes)."""
+    from core.query.held import definition_of, held_in
+    from core.query.plan.held import referenced
+
+    held = held_in(snapshot)
+    named = (held.get(definition_of(i)) for i in referenced(spec))
+    return {d.term for d in named if d is not None and d.labels is not None}
 
 
 def _without(words: str, told: str) -> str:

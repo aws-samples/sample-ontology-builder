@@ -4,6 +4,8 @@ A possible repeated link is a reason to ask the owner, never permission to
 change the weighting. An owner choice is separate from what the document actually said.
 """
 
+from collections.abc import Iterable
+
 from pydantic import ValidationError
 
 from core.knowledge.document_definitions import DocumentDefinition, ReviewedWeight, WeightRoute
@@ -28,13 +30,20 @@ def questions(view: KnowledgeSnapshot, d: DocumentDefinition) -> list[dict[str, 
         # Don't expose validation traces, raw SQL or an arbitrary diagnostic payload.
         if (most := _ASKED.get(read.why)) is None:
             return []
-        asks = dict.fromkeys(lack.asks.strip() for lack in read.lacks if lack.asks.strip())
-        return [{"kind": "missing", "ask": ask} for ask in asks if len(ask) <= most][:8]
+        return _missing((lack.asks for lack in read.lacks), most)
+    if about := read.held.get("open_classes"):
+        # Held for its other classes: the limit of these is still its owner's to say.
+        return _missing((c["asks"] or c["says"] for c in about), _ASKED["open"])
     candidate = grouping(view, d)
     if candidate is None:
         return []
     _, subject, group_label = candidate
     return [{"kind": "repeat_weight", "subject": subject, "group": group_label}]
+
+
+def _missing(asks: Iterable[str], most: int) -> list[dict[str, str]]:
+    each = dict.fromkeys(ask.strip() for ask in asks if ask.strip())
+    return [{"kind": "missing", "ask": ask} for ask in each if len(ask) <= most][:8]
 
 
 def grouping(

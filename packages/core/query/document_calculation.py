@@ -63,7 +63,10 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
 
 Words or numbers misread are told to the model once, to write again. What the words leave
 open is not: the model says what is missing and the question its owner would have to answer
-(ReadCalculation.lacks), and the definition stays its words, as before.
+(ReadCalculation.lacks), and the definition stays its words, as before. Of classes, those the
+words give a limit are held beside one they give none, which stays a question for whoever needs
+its rows (core.query.open_classes), where the words leave no doubt which rows are theirs
+(`_told_beside`, `_of_none`); a class one reading gives a limit and another gives none has none.
 
 What was read is kept with the definition (DocumentDefinition.calculation) and given to a
 question only as it still stands (`as_read`): the knowledge a question reads binds it, its
@@ -111,7 +114,7 @@ from core.query.context import converse_within
 from core.query.document_held import document_id
 from core.query.document_statements import folded, written
 from core.query.document_things import Gathered, Words, gathered, one_thing, rows_alike
-from core.query.held import HeldDefinition
+from core.query.held import HeldDefinition, OpenClass
 from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, own_numbers, said_numbers, written_numbers
 from core.query.same_figures import (
@@ -119,6 +122,7 @@ from core.query.same_figures import (
     conditions_alike,
     figures_alike,
     measures_alike,
+    one_name,
 )
 from core.query.spec import (
     CASE_BRANCHES,
@@ -506,6 +510,21 @@ class Record(BaseModel):
     left_out: list[LeftOut] = []
     missing: list[CalculationLack] = []
 
+    @property
+    def open_classes(self) -> list[OpenClass]:
+        return [
+            OpenClass(name=c.name, says=(c.typical or "").strip(), asks=c.asks.strip())
+            for c in self.classes
+            if self.kind == "classes" and c.unset
+        ]
+
+    @property
+    def aside(self) -> list[LeftOut]:
+        """The clauses that are no part of what it computes, those that say of a class what it
+        is about, and not its limit, among them."""
+        about = [LeftOut(quote=c.says, why="example") for c in self.open_classes]
+        return [*self.left_out, *about]
+
 
 @dataclass(frozen=True)
 class Reading:
@@ -564,17 +583,17 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
 
 
 def _labels(reader: Reader, classes: Sequence[Class]) -> Labels:
-    """The classes as labels chosen on the row: the last may be all that is left."""
+    """The classes with a limit as labels chosen on the row: the last may be all that is left."""
     if any(not 0 < len(c.name.strip()) <= _LONGEST_NAME for c in classes):
         raise NotRead("each class is called by a few words of the document's")
-    *_, last = classes
-    rest = last.name if _of_the_rest(last) else None
-    told = [c for c in classes if not _of_the_rest(c)]
-    if len(told) + (rest is not None) != len(classes):
+    given = [c for c in classes if not c.unset]
+    rest = next((c.name for c in given[-1:] if _of_the_rest(c)), None)
+    told = [c for c in given if not _of_the_rest(c)]
+    if len(told) + (rest is not None) != len(given):
         raise NotRead("one class alone is of all the other rows, and it stands last")
     if not told:
         raise NotRead("a class of every row tells no row from another")
-    if len(told) > CASE_BRANCHES:
+    if len(classes) - (rest is not None) > CASE_BRANCHES:
         raise NotComputed(f"more than {CASE_BRANCHES} classes")
     return Labels(
         branches=[LabelBranch(label=c.name, when=reader.rows(c.condition or "")) for c in told],
@@ -588,6 +607,31 @@ _LONGEST_NAME = 200
 
 def _of_the_rest(c: Class) -> bool:
     return (c.condition or "").strip().casefold() in ("", "true")
+
+
+def _told_beside(classes: Sequence[Class]) -> bool:
+    """Whether the rows of the classes the words give a limit are known, whatever the limit of
+    one they give none is: some has one, and none is all the other rows, which may be of it."""
+    given = [c for c in classes if not c.unset]
+    return bool(given) and not any(map(_of_the_rest, given))
+
+
+def _of_none(
+    view: KnowledgeSnapshot, labels: Labels, about: Sequence[OpenClass], words: str
+) -> bool:
+    """Whether the value the words say each class without a limit is about is of none of those
+    with one (`labels`): by "above 70 is good, and 95 is excellent" a row of 95 is called by
+    both, which is its owner's to settle. Those with one are told by one number, and a value is
+    read as the calculation writes their limits (_ways_written)."""
+    from core.query.class_rows import number_places, told_by_one
+
+    of_one = told_by_one(labels, number_places(view))
+    if of_one is None:
+        return False
+    limits = {n for b in labels.branches for n in literals(b.when)}
+    ways = [i for i, numbers in enumerate(_ways_written(words)) if limits <= numbers]
+    values = [_ways_written(c.says) for c in about]
+    return all(any(of[i] and not any(map(of_one, of[i])) for i in ways) for of in values)
 
 
 @dataclass(frozen=True)
@@ -668,7 +712,14 @@ def read(
             one, two = (HeldDefinition.model_validate(x.held) for x in (other, found))
             if alike(view, one, two):
                 return min((other, found), key=_ever)
+            for told, less, reading in ((one, two, found), (two, one, other)):
+                if alike(view, _as_open(told, less), less):
+                    return reading
         held.append(found)
+    # Of a class without a limit its owner is asked, though no two readings hold one thing.
+    if asked := next((x for x in map(_limits_asked, [*held, *lost]) if x), None):
+        said = {o.word: says(o) for o in named}
+        return ReadCalculation(why="open", lacks=asked, written_with=said)
     if len(held) > 1:
         return ReadCalculation(why="readings_apart", written_with=held[0].written_with)
     return lost[0]
@@ -683,6 +734,41 @@ _READINGS = 3
 _SETTLED = frozenset(
     {"open", "statements_apart", "unwritten", "pair_unverified", "pair_weight_unconfirmed"}
 )
+
+
+def _as_open(told: HeldDefinition, less: HeldDefinition) -> HeldDefinition:
+    """`told` with no limit for each class that `less`, another reading, gives none: a limit
+    the words write is one every reading of them finds. Not so of a class of all the other
+    rows: the words that make it theirs are quoted."""
+    if told.labels is None or less.labels is None:
+        return told
+    limited, others = ([b.label for b in x.branches] for x in (told.labels, less.labels))
+    every = (
+        [*limited, *(c.name for c in told.open_classes)],
+        [*others, *(c.name for c in less.open_classes)],
+    )
+    without = {
+        name: c for name in limited for c in less.open_classes if one_name(name, c.name, *every)
+    }
+    branches = [b for b in told.labels.branches if b.label not in without]
+    if not without or not branches:
+        return told
+    labels = told.labels.model_copy(update={"branches": branches})
+    unset = [*told.open_classes, *without.values()]
+    return told.model_copy(update={"labels": labels, "open_classes": unset})
+
+
+def _limits_asked(read: ReadCalculation) -> list[CalculationLack]:
+    """What its owner is asked of the classes a reading, held or lost, gives no limit."""
+    if read.held is None:
+        return read.lacks
+    return _asks(HeldDefinition.model_validate(read.held).open_classes)
+
+
+def _asks(about: Sequence[OpenClass]) -> list[CalculationLack]:
+    return [
+        CalculationLack(name=c.name, why="no_numbers_given", asks=c.asks or c.says) for c in about
+    ]
 
 
 def _ever(read: ReadCalculation) -> int:
@@ -710,7 +796,8 @@ def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool
     if a.rows_in and (a.condition is None or b.condition is None):
         return a.condition is b.condition
     if a.labels is not None and b.labels is not None:
-        return classes_alike(a.labels, b.labels, days)
+        unset = ([c.name for c in a.open_classes], [c.name for c in b.open_classes])
+        return classes_alike(a.labels, b.labels, days, unset)
     if a.figure is not None and b.figure is not None:
         return figures_alike(a.figure, b.figure, days)
     assert a.condition is not None and b.condition is not None
@@ -872,6 +959,7 @@ def _once(
             {**given, "check_repeats": True}, ensure_ascii=False
         )
     faults: list[Fault] = []
+    limits: list[CalculationLack] = []
     for attempt in range(2):
         wrote = ask(messages)
         if wrote is None:
@@ -884,10 +972,22 @@ def _once(
                 if effect != ("unchanged" if check_repeats else None):
                     return ReadCalculation(why="pair_weight_unconfirmed")
             return found
-        faults = found
+        faults, limits = found, _asks(_open_classes(wrote))
         if attempt == 0:
             messages += _sent_back(wrote, faults)
-    return ReadCalculation(why=faults[0].code, detail=[f.said for f in faults])
+    return ReadCalculation(why=faults[0].code, detail=[f.said for f in faults], lacks=limits)
+
+
+def _recorded(wrote: dict[str, Any]) -> Record:
+    """What the model wrote as a record; raises what is not of its form."""
+    return Record.model_validate(decoded(wrote, overclosed=True), context=MODEL)
+
+
+def _open_classes(wrote: dict[str, Any]) -> list[OpenClass]:
+    try:
+        return _recorded(wrote).open_classes
+    except ValidationError:
+        return []
 
 
 def _asked(
@@ -942,7 +1042,7 @@ def held_to_words(
     """What the model wrote of `d` as a calculation held (or what it says is missing), or
     every fault of it. `view`: the knowledge with its JSON fields as columns."""
     try:
-        record = Record.model_validate(decoded(wrote, overclosed=True), context=MODEL)
+        record = _recorded(wrote)
     except ValidationError as error:
         said = "; ".join(
             f"{'.'.join(map(str, e['loc'])) or 'record'}: "
@@ -959,13 +1059,10 @@ def held_to_words(
     told = told if len(told) > 1 else []
     if apart := _apart(d, told, record, headings or {}):
         return ReadCalculation(why="statements_apart", lacks=apart, written_with=written_with)
-    unset = [
-        CalculationLack(name=c.name, why="no_numbers_given", asks=c.asks or c.typical or "")
-        for c in record.classes
-        if record.kind == "classes" and c.unset
-    ]
-    if record.kind == "none" or record.missing or unset:
-        lacks = [*record.missing, *unset]
+    about = record.open_classes
+    limits = _asks(about)
+    if record.kind == "none" or record.missing or (about and not _told_beside(record.classes)):
+        lacks = [*record.missing, *limits]
         return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
     answered = _uses(len(told), record.stated)
     use = _uses(len(rules), record.rules)
@@ -973,7 +1070,8 @@ def held_to_words(
         *_unwritten([own_words(p) for p in told], answered),
         *_unwritten([r.says for r in rules], use),
     ]:
-        return ReadCalculation(why="open", lacks=unwritten, written_with=written_with)
+        lacks = [*unwritten, *limits]
+        return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
     # The words it is written by: a rule it does not carry out says nothing of it.
     carried = [r for n, r in enumerate(rules, 1) if use[n] == "computed"]
     done = [r.words() for r in carried]
@@ -983,8 +1081,8 @@ def held_to_words(
     try:
         reading = structured(view, record.model_copy(update={"through": through}))
     except NotComputed as lacking:
-        said = [CalculationLack(name=lacking.operation, why="operation")]
-        return ReadCalculation(why="open", lacks=said, written_with=written_with)
+        lacks = [CalculationLack(name=lacking.operation, why="operation"), *limits]
+        return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
     except NotRead as unread:
         return [Fault("sql", f"the SQL is not read: {unread}")]
     if reading is None:
@@ -1008,7 +1106,8 @@ def held_to_words(
     held = None if astray else _held(view, d, named, reading, things)
     chosen = [] if held is None else _relations(view, held, untold)
     if chosen:
-        return ReadCalculation(why="open", lacks=chosen, written_with=written_with)
+        lacks = [*chosen, *limits]
+        return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
     # Another statement, or a rule, that it carries out may take some rows from the formula.
     more = bool(carried) or list(answered.values()).count("computed") > 1
     same = _formula(d, named, reading, apart=more)
@@ -1047,6 +1146,8 @@ def held_to_words(
         faults.append(Fault(refused[0], f"the catalog does not compute it: {refused[1]}"))
     if faults or held is None:
         return faults
+    if about and (held.labels is None or not _of_none(view, held.labels, about, whole)):
+        return ReadCalculation(why="open", lacks=limits, written_with=written_with)
     result = ReadCalculation(
         held=held.model_dump(mode="json"),
         left_out=_left_out(reading),
@@ -1099,6 +1200,7 @@ def _held(
         condition=reading.condition,
         rows_in=[] if things is None else list(things.rows_in),
         labels=reading.labels,
+        open_classes=reading.record.open_classes,
         measures=list(reading.measures),
         over=None if things is None else things.over,
         words=words,
@@ -1288,7 +1390,7 @@ def _undated(where: str, given: Sequence[str], reading: Reading) -> list[Fault]:
     """The rules (or statements) that say a day, where no condition is on it (_counted_by)
     and it is not said to be of no effect: what holds from a day on, carried out for every
     row or for none, counts one side of it by the other's rule."""
-    aside = _days("\n".join(x.quote for x in reading.record.left_out)) | _counted_by(reading)
+    aside = _days("\n".join(x.quote for x in reading.record.aside)) | _counted_by(reading)
     left = [n for n, words in enumerate(given, 1) if (days := _days(words)) and not days & aside]
     if not left:
         return []
@@ -1331,14 +1433,14 @@ def _uncounted(
     unread = [name for name, of in places.items() if name and not of & read_]
     # As written: a guest some call a walk-in is any guest, not the code named so.
     said = definitions_said(view, unread, as_written=True)
-    aside = [*(o.word for o in defined), *(x.quote for x in reading.record.left_out)]
+    aside = [*(o.word for o in defined), *(x.quote for x in reading.record.aside)]
 
     def left(words: str) -> str:
         for of in sorted(aside, key=len, reverse=True):
             words = words.replace(of, " ")
         return words
 
-    in_passing = {*said("\n".join(x.quote for x in reading.record.left_out))}
+    in_passing = {*said("\n".join(x.quote for x in reading.record.aside))}
 
     def named(words: str, theirs: str) -> list[str]:
         found, rest = said(left(words)), left(theirs)
@@ -1643,12 +1745,13 @@ def _numbers(
         for side in (x for f in formulas_written(d.parts) for x in arithmetic_of(f)):
             asked = asked.replace(side, " ")
     names = {f for o in (d, *named) for f in word_forms(o.word)}
-    for clause in reading.record.left_out:
+    for clause in reading.record.aside:
         its_name = clause.quote in names
         said_in = (own, *theirs, *(r.words() for r in rules))
         if not its_name and not any(clause.quote in t for t in said_in):
+            where = "left_out" if clause in reading.record.left_out else "typical"
             faults.append(
-                Fault("misquoted", f"left_out quotes what the words do not say: {clause.quote!r}")
+                Fault("misquoted", f"{where} quotes what the words do not say: {clause.quote!r}")
             )
             continue
         asked = asked.replace(clause.quote, " ")
@@ -1695,6 +1798,19 @@ def _said(words: str) -> set[Decimal]:
     return said | {Decimal(n) / 100 for n in _SHARE.findall(every)} | _of_scale(as_said)
 
 
+def _ways_written(words: str) -> tuple[set[Decimal], set[Decimal]]:
+    """How a calculation may write the numbers of some words: as each comes to, with its sign
+    and its scale ("20 million"), or the shares among them as the hundredths they are."""
+    every = f" {_off_units(_in_digits(_powers(words)))}"
+    below = {Decimal(n) for n in _BELOW.findall(every)}
+
+    def signed(n: Decimal) -> Decimal:
+        return -n if n in below else n
+
+    shares = map(Decimal, _SHARE.findall(every))
+    return {signed(n) for n in written_numbers(every)}, {signed(n) / 100 for n in shares}
+
+
 def _needed(reading: Reading, meant: Set[Code]) -> set[Decimal]:
     """The numbers a reading writes that words have to say."""
     needed = {n for p in reading.parts() for _, m in _walk(p) for n in _uncoded(m, meant)}
@@ -1712,7 +1828,8 @@ def _left_out(reading: Reading) -> list[str]:
         limits = {n for b in classes if _written_in(b.label, words) for n in literals(b.when)}
         return bool(said) and all(limits & {n, -n, n / 100} for n in said)
 
-    return [x.quote for x in reading.record.left_out if not is_held(x.quote)]
+    clauses = dict.fromkeys(x.quote for x in reading.record.aside)
+    return [clause for clause in clauses if not is_held(clause)]
 
 
 def _uncoded(m: BaseModel, meant: Set[Code]) -> Iterator[Decimal]:

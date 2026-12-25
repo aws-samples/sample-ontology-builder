@@ -9,6 +9,7 @@ from core.query.same_figures import (
     conditions_alike,
     figures_alike,
     measures_alike,
+    one_name,
 )
 from core.query.spec import Condition, ConditionTree, Expression, Labels, Measure
 
@@ -74,6 +75,55 @@ def test_a_class_is_the_one_called_alike():
     # Two of one name are one class.
     twice = classes(LOW, HIGH, ("low", MID[1]))
     assert classes_alike(twice, classes(("low", rows("size", "<=", "6")), HIGH))
+
+
+@pytest.mark.parametrize(
+    ("whole", "part"), [("complete", "incomplete"), ("완전", "불완전"), ("完全", "不完全")]
+)
+def test_a_name_that_holds_another_classs_own_is_not_that_class(whole, part):
+    """Two readings that name them the other way round were one: each name is, or holds, the
+    other's."""
+    one = classes((whole, HIGH[1]), (part, LOW[1]))
+    turned = classes((part, HIGH[1]), (whole, LOW[1]))
+    assert classes_alike(one, one)
+    assert not classes_alike(one, turned) and not classes_alike(turned, one)
+    # Nor where one of the two is given no limit.
+    high, low = classes((whole, HIGH[1])), classes((part, HIGH[1]))
+    assert classes_alike(high, high, unset=([part], [part]))
+    assert not classes_alike(high, low, unset=([part], [whole]))
+    # Alone in both, the longer name is the shorter's.
+    assert classes_alike(high, low)
+    # Told by the names of either reading, whichever has both.
+    assert one_name(whole, part, [whole], [part]) and one_name(part, whole, [part], [whole])
+    for x, y in ((whole, part), (part, whole)):
+        assert not one_name(x, y, [whole, part], [y]) and not one_name(x, y, [x], [whole, part])
+
+
+def test_the_classes_given_no_limit_are_the_same_of_both():
+    told = classes(LOW)
+
+    def alike(one: list[str], other: list[str]) -> bool:
+        return classes_alike(told, told, unset=(one, other))
+
+    assert alike([], []) and alike(["high"], ["High"]) and alike(["high", "mid"], ["mid", "high"])
+    assert alike(["high", "mid"], ["the mid one", "high risk"])
+    assert alike(["complete", "incomplete"], ["incomplete", "complete"])
+    for one, other in (
+        (["high"], []),
+        ([], ["high"]),
+        (["high"], ["high", "mid"]),
+        (["high", "mid"], ["high"]),
+        (["high"], ["mid"]),
+        (["high", "mid"], ["high", "far"]),
+        # Two of one are not one of the other each.
+        (["high", "high risk"], ["high", "far"]),
+        (["high mid"], ["high", "mid"]),
+        (["high mid", "far"], ["high", "mid"]),
+        (["high", "mid"], ["high mid", "far"]),
+    ):
+        assert not alike(one, other), (one, other)
+    # One of them a class with a limit in the other.
+    assert not classes_alike(classes(LOW, HIGH), told, unset=([], ["high"]))
 
 
 def test_a_class_no_row_made_is_of_is_compared_as_it_is_written():

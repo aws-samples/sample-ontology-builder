@@ -18,7 +18,7 @@ A class nobody can be of, and one whose rows take more conditions than a spec ho
 of its own: the definition divides by it all the same.
 """
 
-from collections.abc import Container, Hashable, Iterable
+from collections.abc import Callable, Container, Hashable, Iterable
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
@@ -33,6 +33,7 @@ from core.query.spec import (
     CONDITION_NODES,
     Condition,
     ConditionTree,
+    Labels,
     tree_shape,
 )
 
@@ -97,6 +98,23 @@ def each_class(held: HeldDefinition, numbers: Container[tuple[str, str]]) -> lis
         one._named_by = held.digest()
         found.append(one)
     return found
+
+
+def told_by_one(
+    labels: Labels, numbers: Container[tuple[str, str]]
+) -> Callable[[Decimal], bool] | None:
+    """Whether a row of a number is of one of the classes, where all of them are told by limits
+    of that one number; None where one is told by another number, or by more than limits."""
+    each = [_limits(_all_of(branch.when), numbers) for branch in labels.branches]
+    if any(rest for _, rest in each) or len({at for ranges, _ in each for at in ranges}) != 1:
+        return None
+    held = [one for ranges, _ in each for one in ranges.values()]
+
+    def of_one(number: Decimal) -> bool:
+        at = _Limit(number, True, labels.branches[0].when)
+        return not all(_apart(one, _Range(at, at)) for one in held)
+
+    return of_one
 
 
 @dataclass(frozen=True)

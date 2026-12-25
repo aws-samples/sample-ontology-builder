@@ -127,12 +127,19 @@ def measures_alike(
         ]
 
 
-def classes_alike(a: Labels, b: Labels, days: Set[Key] = frozenset()) -> bool:
+def classes_alike(
+    a: Labels,
+    b: Labels,
+    days: Set[Key] = frozenset(),
+    unset: tuple[Iterable[str], Iterable[str]] = ((), ()),
+) -> bool:
     """Two ways of naming a row's class put the same rows together, class for class, each pair
-    called alike: one's name is the other's, or holds it ("good", "good standing"). High and
-    low the other way round are two readings: told by the rows of each, not by its names
-    alone. A class none of the rows made here is of is compared as it is written."""
+    called alike (one_name). High and low the other way round are two readings: told by the
+    rows of each, not by its names alone. A class none of the rows made here is of is compared
+    as it is written. `unset`: the classes each names and gives no limit, the same of both."""
     one, other = _by_name(a), _by_name(b)
+    less, fewer = ({_called(n) for n in names} for names in unset)
+    every = ({*one, *less}, {*other, *fewer})
     met: set[tuple[str, str]] = set()
     try:
         for seed in range(_SETS):
@@ -148,12 +155,28 @@ def classes_alike(a: Labels, b: Labels, days: Set[Key] = frozenset()) -> bool:
         if one[x] == other[y]
     ]
     pairs = [*met, *left]
+    of_none = [(x, y) for x in less for y in fewer if one_name(x, y, *every)]
     return (
         len(pairs) == len(one) == len(other)
         and {x for x, _ in pairs} == one.keys()
         and {y for _, y in pairs} == other.keys()
-        and all(x in y or y in x for x, y in pairs)
+        and all(one_name(x, y, *every) for x, y in pairs)
+        and len(of_none) == len(less) == len(fewer)
+        and {x for x, _ in of_none} == less
+        and {y for _, y in of_none} == fewer
     )
+
+
+def one_name(x: str, y: str, one: Iterable[str], other: Iterable[str]) -> bool:
+    """Whether a class two readings call `x` and `y` is called alike, `one` and `other` being
+    what each calls all of its classes: the one's name is the other's, or holds it ("good",
+    "good standing") and is no other class's own ("complete", of two that name "incomplete"
+    as well)."""
+    x, y = _called(x), _called(y)
+    if x == y:
+        return True
+    held = x in y or y in x
+    return held and x not in map(_called, other) and y not in map(_called, one)
 
 
 def _by_name(labels: Labels) -> dict[str, list[Any]]:

@@ -150,6 +150,21 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "Which rows does '{word}' mean? Please say which values or criteria keep them.",
         "ja": "「{word}」はどの行を指しますか? どの値や基準で絞り込むか教えてください。",
     },
+    # A class a document names and gives no limit, only a value it is about (open_classes).
+    "class_limit": {
+        "ko": (
+            "문서는 '{word}'에서 '{name}'의 기준을 정하지 않았습니다. 문서에는 \"{said}\"라고만 "
+            "적혀 있습니다. 어떤 값부터 어떤 값까지를 '{name}'(으)로 볼까요?"
+        ),
+        "en": (
+            "The document does not set a limit for '{name}' in '{word}'. It only says "
+            "\"{said}\". From which value to which value should count as '{name}'?"
+        ),
+        "ja": (
+            "文書は「{word}」の中で「{name}」の基準を定めていません。文書には「{said}」とだけ"
+            "書かれています。どの値からどの値までを「{name}」としますか?"
+        ),
+    },
     # A word the reading tied to the data by its own guess, no knowledge defining it
     # (assumed_words): what the person means by it, asked before any answer rests on it.
     "assumed": {

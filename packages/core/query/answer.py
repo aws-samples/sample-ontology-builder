@@ -1509,6 +1509,10 @@ def _spec_path(
                     "refusal": _refusal(code, params),
                 }
             ), None
+        if held.asking is not None:
+            # A class its document gives no limit decides this question: asked, never filled in.
+            result.spec = spec
+            return _asked_back(result, state.snapshot, held.asking)
         if held.unplanned is not None:
             # A definition no figure of this spec computes as its document or its owner says
             # (query/document_pairs.py): written again it is the same, so a later path, told
@@ -2772,7 +2776,7 @@ def _asked_back(
         asking.term.strip()
         and not asks_service(asking)
         and not any(option.join_path for option in asking.options)
-        and not any(option.documents for option in asking.options)
+        and not asking.documents_shown()  # a document's own words are asked of already
     ):
         from core.query.definition_choice import document_options
 

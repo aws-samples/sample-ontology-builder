@@ -16,7 +16,7 @@ from core.analysis.athena import QueryResult
 from core.knowledge.identifiers import canonical_tables
 from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot
-from core.query import period_coverage
+from core.query import open_classes, period_coverage
 from core.query.age_reference import age_reference
 from core.query.default_filter import (
     lifted_notes,
@@ -231,13 +231,15 @@ class HeldReading:
     definition gone, written otherwise again, or one past its sizes; `refused`); the numbers
     of a definition held in parts written elsewhere than they apply (plan/binding.py);
     `unplanned`, a definition no figure of this spec computes as its document or its owner
-    says (query/document_pairs.py): no rewriting of it does, a later path may."""
+    says (query/document_pairs.py): no rewriting of it does, a later path may; `asking`, the
+    limit of a class its document gives none, which this spec needs (query/open_classes.py)."""
 
     spec: QuerySpec
     notes: tuple[Note, ...] = ()
     correction: str | None = None
     refused: tuple[str, dict[str, Any]] | None = None
     unplanned: Unsupported | None = None
+    asking: Clarification | None = None
     misbound: tuple[Misbound, ...] = ()
     # The terms said beside a definition and left out as its own (query/restated_rows.py), by
     # the names the spec wrote: used, as a term of the spec's is. And the whole question's
@@ -274,7 +276,12 @@ def read_held(
     if not held and not tagged(spec) and not unplaced(spec):
         return HeldReading(spec)
     spec = canonical_tables(spec, snapshot.table_aliases)
-    notes: list[Note] = []
+    needed = open_classes.needs(snapshot, spec, held, question)
+    if isinstance(needed, Unsupported):
+        return HeldReading(spec, unplanned=needed)
+    if needed is not None:
+        return HeldReading(spec, asking=needed)
+    notes: list[Note] = open_classes.told_notes(spec, held)
     repairs: list[str] = []
     hand = hand_written(spec, held, question) if not replayed else HandWritten(spec)
     spec = hand.spec

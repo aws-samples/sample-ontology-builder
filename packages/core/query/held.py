@@ -84,6 +84,18 @@ class HeldPart(BaseModel):
     op: ExpressionOp | CompareOp | None = None
 
 
+class OpenClass(BaseModel):
+    """A class a document names and gives no limit, only a value it is about ("a belt of 9 mm is
+    a new one"): no row is of it until its limit is told (core.query.open_classes)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    # The clause that gives the value, as the document writes it, and what its owner is asked.
+    says: str
+    asks: str = ""
+
+
 class HeldDefinition(BaseModel):
     """A person's definition of a word, held (module doc): a figure computed on each row of
     `table`, the rows of it a condition keeps (`condition`, `rows_in`, both where there are
@@ -109,12 +121,16 @@ class HeldDefinition(BaseModel):
     over: InnerQuery | None = Field(default=None, exclude_if=lambda value: value is None)
     # Its classes in order, each by the condition of its rows: a row is of the first it holds.
     labels: Labels | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Of classes, those it names beside them and gives no limit.
+    open_classes: list[OpenClass] = Field(default=[], exclude_if=lambda value: not value)
     # The person's words it was minted from (told_parts.reply_of).
     words: str
     whole: bool
     parts: list[HeldPart] = []
     # Of the rows of one class (class_rows), the digest of the definition naming it.
     _named_by: str | None = PrivateAttr(default=None)
+    # Of its classes, the definitions a person gave of those it gave no limit (open_classes).
+    _told: tuple[HeldDefinition, ...] = PrivateAttr(default=())
 
     @model_validator(mode="after")
     def _one_kind(self) -> Self:
@@ -124,6 +140,8 @@ class HeldDefinition(BaseModel):
             or (self.kind == "measures") != bool(self.measures)
             or (self.kind == "classes") != (self.labels is not None)
             or (self.over is not None and not self.measures)
+            # Which rows are all the others is not known while one of its classes has no limit.
+            or (self.open_classes and (self.labels is None or self.labels.otherwise is not None))
         ):
             raise PydanticCustomError("held_kind", "a held definition is the kind it holds")
         session = self.id.startswith(SESSION_PREFIX) and not self.id.startswith(RESERVED_PREFIXES)
@@ -244,17 +262,20 @@ def computed_from(term: TermKnowledge) -> dict[str, set[str]]:
 
 def held_in(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
     """The definitions this conversation holds, by id, and the rows of each class they name
-    (class_rows.each_class), by its own."""
+    (class_rows.each_class), by its own; a class a document gives no limit by the one a person
+    gave it here (open_classes.with_told)."""
     found = {}
     for term in snapshot.terms:
         if (held := held_of(term)) is not None:
             found[held.id] = held
     if any(d.labels is not None for d in found.values()):
         from core.query.class_rows import each_class, number_places
+        from core.query.open_classes import with_told
 
         numbers = number_places(snapshot)
-        for d in list(found.values()):
-            found |= {c.id: c for c in each_class(d, numbers)}
+        for i, d in list(found.items()):
+            found[i] = with_told(d, snapshot.terms)
+            found |= {c.id: c for c in each_class(found[i], numbers)}
     return found
 
 
@@ -264,9 +285,10 @@ def class_name(one: HeldDefinition, of: HeldDefinition) -> str:
 
 
 def class_names(held: Mapping[str, HeldDefinition]) -> set[str]:
-    """What the definitions held call the classes they put rows in."""
+    """What the definitions held call the classes they put rows in, or give no limit."""
     each = [d.labels for d in held.values() if d.labels is not None]
     found = {b.label for labels in each for b in labels.branches}
+    found |= {c.name for d in held.values() for c in d.open_classes}
     return found | {labels.otherwise for labels in each if labels.otherwise is not None}
 
 
@@ -303,7 +325,8 @@ def reference(
     held: HeldDefinition, every: Mapping[str, HeldDefinition] | None = None
 ) -> dict[str, Any]:
     """What the writer is shown of a definition it refers to by id, in place of its words;
-    of one that names classes, the id of the rows of each too (`every`: held_in)."""
+    of one that names classes, the id of the rows of each too (`every`: held_in), of one
+    without a limit as of any: what is asked for it is the code's (open_classes.needs)."""
     shown: dict[str, Any] = {"definition": held.id, "reads": held.kind, "table": held.table}
     if held.rows_in:
         shown["by_rows_of"] = list(dict.fromkeys(r.table for r in held.rows_in))
@@ -317,7 +340,12 @@ def reference(
     for name in [*(b.label for b in held.labels.branches), held.labels.otherwise]:
         if name is not None:
             called.setdefault(class_id(held.id, name), name)
-    classes = [{"class": name, "definition": i} for i, name in called.items() if i in (every or {})]
+    unsaid = {class_id(held.id, c.name): c.name for c in held.open_classes if every}
+    classes = [
+        {"class": name, "definition": i}
+        for i, name in (called | unsaid).items()
+        if i in (every or {}) or i in unsaid
+    ]
     return {**shown, **({"classes": classes} if classes else {})}
 
 

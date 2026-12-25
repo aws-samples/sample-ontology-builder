@@ -181,6 +181,7 @@ def test_a_power_is_the_number_it_is_and_a_root_or_an_index_is_said_by_structure
         ("-50dBm", "-50"),
         ("1,200kg", "1200"),
         ("50 million", "50000000"),
+        ("100+ million", "100000000"),
         ("1.2M", "1200000"),
         ("100만원", "1000000"),
         ("1억 5천만", "150000000"),
@@ -198,7 +199,7 @@ def test_a_number_with_its_unit_or_its_scale_is_the_number_it_is(said, value):
 
 
 def test_the_digits_of_a_scale_alone_are_not_its_number():
-    for said, digits in (("100만", "100"), ("50 million", "50"), ("3億", "3")):
+    for said, digits in (("100만", "100"), ("50 million", "50"), ("2+ million", "2"), ("3億", "3")):
         loud = definition("Loud", f"A check is loud when its noise is above {said}.")
         rows = {"table": "plant.checks", "column": "noise", "op": ">", "value": digits}
         assert faults(loud, {"kind": "condition", "condition": rows})[0] == "number_invented"
@@ -612,47 +613,6 @@ def test_a_last_class_the_words_give_a_limit_is_not_every_other_row(words, last,
     # The words that do make it so.
     whole = definition("Wear", f"{words} {rest}")
     assert held(whole, classes(light, ("heavy wear", None, rest))).labels.otherwise == "heavy wear"
-
-
-@pytest.mark.parametrize(
-    ("words", "worn", "clause"),
-    [
-        (
-            "Heat below 30 is light wear, and a check of heavy wear has around 90.",
-            "heavy wear",
-            "a check of heavy wear has around 90",
-        ),
-        (
-            "heat 30 미만은 light wear, 마모가 심한 점검은 90 정도이다.",
-            "마모가 심한 점검",
-            "마모가 심한 점검은 90 정도",
-        ),
-        (
-            "heat が30未満は light wear、摩耗の激しい点検は90前後である。",
-            "摩耗の激しい点検",
-            "摩耗の激しい点検は90前後",
-        ),
-    ],
-)
-def test_a_class_the_words_give_a_value_it_is_about_is_asked_of_and_given_no_limit(
-    words, worn, clause
-):
-    """2026-12-25: "around 90" is no limit. Written as one, every check past 90, or none but
-    those of 90 exactly, was called heavy wear."""
-    said = definition("Wear", words)
-    light = {"name": "light wear", "condition": "checks.heat < 30"}
-    about = {"name": worn, "typical": clause, "asks": "From what heat?"}
-    for more in ({}, {"condition": None}, {"condition": "checks.heat >= 90"}):
-        wrote = {"kind": "classes", "classes": [light, about | more]}
-        found = dc.held_to_words(PLANT, said, [], wrote)
-        assert isinstance(found, ReadCalculation) and (found.held, found.why) == (None, "open")
-        [lack] = found.lacks
-        assert (lack.name, lack.why, lack.asks) == (worn, "no_numbers_given", "From what heat?")
-    # Of no question of its own, its owner is shown the clause.
-    found = dc.held_to_words(
-        PLANT, said, [], {"kind": "classes", "classes": [light, {"name": worn, "typical": clause}]}
-    )
-    assert [lack.asks for lack in found.lacks] == [clause]
 
 
 def test_a_number_in_the_name_of_a_class_is_said_by_it():

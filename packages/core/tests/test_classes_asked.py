@@ -15,7 +15,7 @@ from test_query_semantics import TODAY, on_duck
 from core.knowledge.document_definitions import DocumentDefinition, for_questions, formulas
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
-from core.query import intent
+from core.query import intent, told_parts
 from core.query.answer import answer
 from core.query.assumed_words import known_words
 from core.query.definition_choice import (
@@ -91,11 +91,11 @@ def defined(language: str) -> DocumentDefinition:
     return DocumentDefinition.model_validate_json(d.model_dump_json())
 
 
-def asked_of(d: DocumentDefinition, question: str) -> KnowledgeSnapshot:
-    """The knowledge a question is answered on: the document's word a term of it where it
-    says it, with what the code computes for it."""
+def asked_of(d: DocumentDefinition, question: str, *more: DocumentDefinition) -> KnowledgeSnapshot:
+    """The knowledge a question is answered on: the document's word (and `more`'s) a term of
+    it where it says it, with what the code computes for it."""
     shot = SHOT.model_copy()
-    shot._document_definitions = for_questions(shot, [d])
+    shot._document_definitions = for_questions(shot, [d, *more])
     kept = apply_changes(shot, [TermAdd(term=t) for t in document_terms(shot, question)])
     kept._document_definitions = shot._document_definitions
     return with_document_held(kept, question)
@@ -177,6 +177,41 @@ def test_the_answer_is_by_the_documents_classes_and_says_whose_they_are_once(lan
     assert len(engine.asked) == 1 and [int(r[0]) for r in result.rows] == [2]
     said = [n for n in result.notes if n.code == "figure.document_definition_used"]
     assert [n.params["word"] for n in said] == [word]
+
+
+@LANGUAGES
+def test_an_answer_of_one_class_is_not_said_to_lack_the_limit_of_another(language):
+    """The code keeps the rows of the class by its own limits: "below 6", of another one, was
+    told as a number of the definition the query left out."""
+    d = defined(language)
+    word, _, names, _, _, question = SAID[language]
+    for name, sites in zip(names, (1, 2, 3), strict=True):
+        view = asked_of(d, question.replace(names[1], name))
+        kept = spec_of({"definition": class_id(document_id("guide", word), name)})
+        result, _ = answered(view, question.replace(names[1], name), kept)
+        assert [int(r[0]) for r in result.rows] == [sites]
+        assert not [n.code for n in result.notes if n.code.startswith("told.")]
+
+
+def test_another_definition_of_the_question_is_still_said_to_be_left_out():
+    d, (word, *_, question) = defined("en"), SAID["en"]
+    sentence = "A late site has a late count above 4."
+    late = formulas(
+        SHOT,
+        DocumentDefinition(
+            word="Late site", meaning=sentence, document_id="guide", quotes=[sentence]
+        ),
+    )
+    record = {"kind": "condition", "condition": of("late", ">", "4")}
+    late.calculation = read(Reads(record, record), "m", SHOT, late, [late], "the catalog")
+    view = asked_of(d, f"{question} And how many of them are a late site?", late)
+    assert {x.term for x in held_in(view).values() if x.kind != "condition"} == {word}
+    assert document_id("guide", "Late site") in held_in(view)
+    kept = spec_of({"definition": class_id(document_id("guide", word), "Watch")})
+    sql = f"SELECT count(*) FROM {SITE} WHERE score >= 3 AND score < 6"
+    left_out = told_parts.said(view, sql, spec=kept)
+    assert {n.params["term"] for n in left_out} == {"Late site"}
+    assert [n.params["number"] for n in left_out if n.code == "told.number_unheld"] == ["4"]
 
 
 @LANGUAGES
