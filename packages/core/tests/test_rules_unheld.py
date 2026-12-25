@@ -17,6 +17,7 @@ from test_query import FakeModel
 from core.analysis.athena import QueryResult
 from core.query.answer import answer
 from core.query.condition_coverage import dropped
+from core.query.engines import ReplayEngine
 from core.query.intent import tool_spec
 from core.query.path import Path as LaterPath
 from core.query.path import PathAnswer
@@ -83,7 +84,33 @@ def test_a_spec_that_leaves_a_document_s_rule_out_is_not_computed():
     assert found.status == "not_answerable" and RULE in found.message
     [fell] = found.fallthrough
     # Counted by its code and its shape; the document's words are the reader's alone.
-    assert (fell.kind, fell.code) == ("shape", "document.rule_unheld") and RULE not in fell.shape
+    assert (fell.kind, fell.code) == ("shape", "document.rule_unheld")
+    assert fell.shape == "a document's rule"
+    assert found.spec is not None and found.spec.rules_unheld == [RULE]
+
+
+def test_a_spec_that_answers_nothing_says_why_whatever_rule_it_leaves_out():
+    why = {"answerable": False, "unsupported": "x", "reason": "No visit has a time."}
+    found, ran, _ = asked(written(rules_unheld=[RULE], **why), given(RULE))
+    assert ran == [] and (found.status, found.message) == ("not_answerable", why["reason"])
+    assert [(f.code, f.shape) for f in found.fallthrough] == [("", "x")]
+
+
+def test_a_spec_given_again_is_computed_as_it_was_kept():
+    """Its answer rested on it once (a report's, a choice resumed): its rules were its writer's
+    to say then, and the plan reads nothing of them."""
+    ran: list[str] = []
+
+    def run_sql(_table, sql, *_):
+        ran.append(sql)
+        return QueryResult(["m0"], [["3"]], 0)
+
+    kept = QuerySpec.model_validate(written(rules_unheld=[RULE]))
+    found = answer(
+        ASKED, given(RULE), client=None, model_id="m", run_sql=run_sql, today=date(2026, 9, 27),
+        engine=ReplayEngine(kept),
+    )  # fmt: skip
+    assert (found.status, found.rows, len(ran)) == ("answered", [["3"]], 1)
 
 
 def test_a_later_path_that_can_hold_the_rule_answers():
