@@ -98,6 +98,9 @@ from core.query.spec import (
     with_leaves,
 )
 
+# Conditions that one row is held to at once.
+type OneRow = list[Condition | ConditionTree]
+
 
 @dataclass(frozen=True, eq=False)
 class Route:
@@ -418,7 +421,7 @@ class _Ruling:
     @cached_property
     def _two(self) -> bool:
         """Whether the question means two things by the rule's concept, for it cannot mean one."""
-        return self.told_apart or bool(self._unmet(lambda _: self._ruled))
+        return self.told_apart or any(self._unmet(lambda _: self._ruled))
 
     @cached_property
     def told_apart(self) -> bool:
@@ -438,27 +441,33 @@ class _Ruling:
         return any(len(things) > 1 for things in alike.values())
 
     @cached_property
-    def unmet(self) -> frozenset[str]:
+    def unmet(self) -> list[OneRow]:
         """The conditions on one row, of two things of the rule's concept, that no row meets as the
-        rule reads them in a question of one."""
-        return self._unmet(self._as_one)
+        rule reads them in a question of one: those of each such figure."""
+        return [*self._unmet(self._as_one)]
 
     def _unmet(
         self, read: Callable[[Measure | None], Callable[[Condition], Condition]]
-    ) -> frozenset[str]:
+    ) -> Iterator[OneRow]:
         """The conditions on one row, of two things of the rule's concept, that no row meets as
-        `read` has them, of a figure or of all: each where it is held, however it is written."""
-        from core.query.restated_rows import each_met, none_left  # as of_them does
+        `read` has them: those of each such figure, the question's among them."""
+        from core.query.restated_rows import none_left  # as of_them does
 
-        found: set[str] = set()
         for m in self.figures:
             said = ((self.asked.spec.filters, read(None)), (m.filters, read(m)))
-            met = [(c, by) for filters, by in said for c in each_met(filters) if self._things([c])]
-            of_it = [c for c, _ in met]
-            now = [with_leaves(c, by) for c, by in met]
+            now = [with_leaves(c, by) for filters, by in said for c in self._of_it(filters)]
+            of_it = self._on_a_row(m)
             if len(self._things(of_it)) > 1 and none_left(self.asked.snapshot, self.rule.rows, now):
-                found |= {with_leaves(c, self._as_held).model_dump_json() for c in of_it}
-        return frozenset(found)
+                yield of_it
+
+    def _on_a_row(self, m: Measure) -> OneRow:
+        """The conditions on the rule's concept that every row a figure counts meets."""
+        return self._of_it([*self.asked.spec.filters, *m.filters])
+
+    def _of_it(self, conditions: Iterable[Condition | ConditionTree]) -> OneRow:
+        from core.query.restated_rows import each_met
+
+        return [c for c in each_met(conditions) if self._things([c])]
 
     def _as_one(self, of: Measure | None) -> Callable[[Any], Any]:
         """How the rule reads what is said of `of` in a question of one thing of its concept: what
@@ -470,8 +479,12 @@ class _Ruling:
 
         return read
 
+    def said(self, c: Condition | ConditionTree) -> str:
+        """What a condition says, however it is written: each of its columns where it is held, a
+        value written alone as a list of one."""
+        return with_leaves(c, self._as_held).model_dump_json()
+
     def _as_held(self, c: Condition) -> Condition:
-        """A condition where it reads the concept from, a value written alone as a list of one."""
         if (thing := self._thing(c)) is None:
             return c
         table, column, way = thing
@@ -482,9 +495,32 @@ class _Ruling:
         held = {"table": table, "column": column, "via": [*way], "op": op, "value": value}
         return c.model_copy(update=held)
 
-    def as_one(self) -> QuerySpec:
-        """The question as the rule reads it where all it says of its concept is of one thing."""
-        return with_references(self.asked.spec, self._as_one)
+    def as_before(self, rows: Iterable[OneRow]) -> QuerySpec:
+        """The question, where it says of a row by the rule's own column alone all that one of
+        `rows` said by two, with each of its conditions as those had it. As it is where two of
+        them are one as the rule reads them: which of the two is meant, it does not say."""
+        from core.query.restated_rows import each_met
+
+        spec = self.asked.spec
+        had: dict[str, Condition | ConditionTree] = {}
+        told = []
+        for row in rows:
+            by_rule = [(self.said(with_leaves(c, self._ruled)), c) for c in row]
+            if any(self.said(had.setdefault(now, c)) != self.said(c) for now, c in by_rule):
+                return spec
+            told.append({now for now, _ in by_rule})
+        if not any({self.said(c) for c in self._on_a_row(m)} in told for m in self.figures):
+            return spec
+
+        def back(conditions: Iterable[Condition | ConditionTree]) -> OneRow:
+            return [had.get(self.said(c), c) for c in each_met(conditions)]
+
+        counted = {id(m) for m in self.figures}
+        figures = [
+            m.model_copy(update={"filters": back(m.filters)}) if id(m) in counted else m
+            for m in spec.measures
+        ]
+        return spec.model_copy(update={"filters": back(spec.filters), "measures": figures})
 
     def without(self, question: QuerySpec) -> QuerySpec:
         """A question without its conditions on the rule's concept."""
@@ -508,11 +544,11 @@ class _Ruling:
 @dataclass(frozen=True)
 class HeldToTwo:
     """Conditions of a question that no row meets where all it says of a rule's concept is of one
-    thing (held_to_two): the rule's column, the question read so, what the conditions say, and
-    what a question is without them."""
+    thing (held_to_two): the rule, those of each such row, what they say, and what a question is
+    without them."""
 
-    column: str
-    as_one: QuerySpec
+    rule: Route
+    rows: Sequence[OneRow]
     said: frozenset[str]
     without: Callable[[QuerySpec], QuerySpec]
 
@@ -529,7 +565,19 @@ def held_to_two(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Iterator[HeldTo
     asked = _Asked(snapshot, spec)
     for r in asked.rulings:
         if r is asked.applied(r.rule.concept) and not r.told_apart and r.unmet:
-            yield HeldToTwo(f"{r.rule.table}.{r.rule.column}", r.as_one(), r.unmet, r.without)
+            said = frozenset(r.said(c) for row in r.unmet for c in row)
+            yield HeldToTwo(r.rule, r.unmet, said, r.without)
+
+
+def said_again(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, told: Iterable[HeldToTwo]
+) -> QuerySpec:
+    """A question whose writer was told that no row meets what it says of one (held_to_two), and
+    says it all again by the column it was told of: as it had it. What it is told names the rule's
+    column alone, and as of that column it asks for no row at all."""
+    for two in told:
+        spec = _Ruling(_Asked(snapshot, spec), two.rule).as_before(two.rows)
+    return spec
 
 
 def _onward(asked: _Asked) -> dict[str, tuple[Way, str]]:

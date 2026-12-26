@@ -642,28 +642,29 @@ def _compiled(
 
 def _told_of_two(state: AttemptState, spec: QuerySpec, attempt: int) -> AttemptState | None:
     """A reading that holds its rows to two things, where a document says they have one, sent
-    back as the compiler refuses two values asked of one column (route_rules.held_to_two): it may
-    have kept a condition of the question before. None where it holds them to none, or to those it
-    was told of already."""
+    back as it was written, told as the compiler refuses two values asked of one column
+    (route_rules.held_to_two): it may have kept a condition of the question before. None where it
+    holds them to none, or to those it was told of already."""
     from core.query.contradiction import SPEC_CODE
     from core.query.refusals import KO
     from core.query.route_rules import held_to_two
 
-    new = (two for two in held_to_two(state.snapshot, spec) if two.said not in state.of_two)
+    before = {two.said for two in state.of_two}
+    new = (two for two in held_to_two(state.snapshot, spec) if two.said not in before)
     if (found := next(new, None)) is None:
         return None
-    params = {"column": found.column}
+    params = {"column": f"{found.rule.table}.{found.rule.column}"}
     said = KO[SPEC_CODE].format(**params)
-    written = canonical_tables(state.written or spec, state.snapshot.table_aliases)
+    written = state.written or spec
     told = state.mend(
         attempt,
-        found.as_one,
+        written,
         f"[{SPEC_CODE}] {said}",
         "compile",
         SPEC_CODE,
-        may_leave=found.without(written),
+        may_leave=found.without(canonical_tables(written, state.snapshot.table_aliases)),
     )
-    of_two = state.of_two | {found.said}
+    of_two = (*state.of_two, found)
     return replace(told, of_two=of_two, last_refusal=_refusal(SPEC_CODE, params), last_said=said)
 
 
@@ -1933,9 +1934,10 @@ def _spec_path(
         spec = reading.spec
         # An attribute a document says is read through another relation (route_rules):
         # read so, said as the document's.
-        from core.query.route_rules import routed
+        from core.query.route_rules import routed, said_again
 
         if not authored.replayed:
+            spec = said_again(state.snapshot, spec, state.of_two)
             if state.via_repair is None and (told := _told_of_two(state, spec, attempt)):
                 if not state.of_two:
                     # Asked which of two it means: once, taking no other check's turn.

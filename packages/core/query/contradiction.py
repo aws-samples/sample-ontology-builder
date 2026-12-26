@@ -13,14 +13,15 @@ second are one value). Only the conjuncts of an AND are read: an OR's branches a
 alternatives, not requirements.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
+from functools import partial
 
 import sqlglot
 from sqlglot import exp
 
 from core.knowledge.concept_inference import canonical, numeric_columns
 from core.knowledge.days import day_of
-from core.knowledge.model import ColumnKnowledge
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.query.spec import Condition, required
 from core.query.stored_values import stored_forms
 from core.sqltree import DIALECT
@@ -98,16 +99,17 @@ SPEC_CODE = "spec.contradiction"
 
 
 def _asked_equal(
-    conditions,
-    numeric: frozenset[tuple[str, str]] = frozenset(),
-    known: dict[tuple[str, str], ColumnKnowledge] | None = None,
+    conditions: Iterable[Condition],
+    way: Callable[[Condition], tuple[str, ...]],
+    numeric: frozenset[tuple[str, str]],
+    known: dict[tuple[str, str], ColumnKnowledge],
 ) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
-    """(table, column, role) -> values required by equality in that logical reading: a day
-    by its day, a number of a column of numbers by its value ("4.990" is "4.99"), a text
-    by the values its column stores it as (stored_forms). A condition on a code set asks
-    the row's code be a member of the set on the row's own day (cond.code_set), no value
-    it writes: it requires no one value, and a figure's own value of that column beside it
-    is no contradiction (the SQL keeps the rows both hold)."""
+    """(table, column, the relation it is read by: `way`) -> values required by equality in
+    that logical reading: a day by its day, a number of a column of numbers by its value
+    ("4.990" is "4.99"), a text by the values its column stores it as (stored_forms). A
+    condition on a code set asks the row's code be a member of the set on the row's own day
+    (cond.code_set), no value it writes: it requires no one value, and a figure's own value
+    of that column beside it is no contradiction (the SQL keeps the rows both hold)."""
     found: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
     for c in conditions:
         if c.code_set is not None:
@@ -121,25 +123,25 @@ def _asked_equal(
                 value = said.isoformat()
             elif (c.table, c.column) in numeric:
                 value = canonical(value)
-            elif known is not None:
+            else:
                 value = "\n".join(stored_forms(known.get((c.table, c.column)), value))
-            found.setdefault((c.table, c.column, tuple(c.via)), set()).add(value)
+            found.setdefault((c.table, c.column, way(c)), set()).add(value)
     return found
 
 
-def in_spec(snapshot, spec) -> str | None:
-    """The column a question requires to equal two values: by two of its conditions, by two
-    of a figure's own (its conditions, and its metric's), or by one of the question's and
-    one of a figure's. No row meets it;
-    refused before the compiler writes SQL (the plan's I17 then holds of what it
-    writes itself)."""
-    numeric = numeric_columns(snapshot)
-    known = {(t.id, c.name): c for t in snapshot.tables for c in t.columns}
-    # Only conditions every kept row holds: two values under an any_of are alternatives.
-    asked = _asked_equal(required(spec.filters), numeric, known)
-    for (table, column, _via), values in asked.items():
-        if len(values) > 1:
-            return f"{table}.{column}"
+def _read_by(snapshot: KnowledgeSnapshot, rows: str, c: Condition) -> tuple[str, ...]:
+    """The relation the plan reads a condition on the rows of `rows` by: the one it names, or
+    the one there is to follow where it names none (of several that reach one row, the one
+    followed for them); none where the plan asks which."""
+    from core.query.plan.resolve_tables import candidate_paths  # it reads the plan, which asks this
+
+    ways = [tuple(c.via)] if c.via else candidate_paths(snapshot, rows, c.table)
+    return ways[0] if len(ways) == 1 else ()
+
+
+def _figures(snapshot: KnowledgeSnapshot, spec) -> Iterator[tuple[str, list[Condition]]]:
+    """The table whose rows each figure counts, or a list lists, and the figure's own conditions:
+    those it is asked by, and its metric's."""
     metrics = {m.id: m for m in snapshot.metrics}
     for m in spec.measures:
         own = required(m.filters)
@@ -149,8 +151,36 @@ def in_spec(snapshot, spec) -> str | None:
                 Condition(table=metric.table, column=f.column, op=f.op, value=f.value)
                 for f in metric.filters
             ]
-        for key, values in _asked_equal(own, numeric, known).items():
-            if len(values) > 1 or (key in asked and not values <= asked[key]):
+        yield m.table or (metric.table if metric is not None else ""), own
+    if not spec.measures:
+        listed = getattr(spec, "records_from", None)
+        yield listed.table if listed is not None else "", []
+
+
+def in_spec(snapshot, spec) -> str | None:
+    """The column a question requires to equal two values: by two of its conditions, by two
+    of a figure's own (its conditions, and its metric's), or by one of the question's and
+    one of a figure's. No row meets it;
+    refused before the compiler writes SQL (the plan's I17 then holds of what it
+    writes itself). It is one column too where one of them names the relation it is read by and
+    another leaves it to the plan, which follows that one (2026-12-26: an internal error)."""
+    numeric = numeric_columns(snapshot)
+    known = {(t.id, c.name): c for t in snapshot.tables for c in t.columns}
+
+    def equal(conditions: Iterable[Condition], rows: str):
+        return _asked_equal(conditions, partial(_read_by, snapshot, rows), numeric, known)
+
+    figures = [*_figures(snapshot, spec)]
+    # Only conditions every kept row holds: two values under an any_of are alternatives.
+    asked = {rows: equal(required(spec.filters), rows) for rows, _ in figures}
+    for of_all in asked.values():
+        for (table, column, _way), values in of_all.items():
+            if len(values) > 1:
+                return f"{table}.{column}"
+    for rows, own in figures:
+        of_all = asked[rows]
+        for key, values in equal(own, rows).items():
+            if len(values) > 1 or (key in of_all and not values <= of_all[key]):
                 return f"{key[0]}.{key[1]}"
     # Inner rows obey their own conditions before the outer query counts them.
     # Check that scope independently; equal column names at different levels do not mix.

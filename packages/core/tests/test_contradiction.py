@@ -3,10 +3,12 @@
 from datetime import date
 
 import pytest
+from test_route_rules import BY_COPY, COUNT, TO_STORE, by_store, rented
 
 from core.query.contradiction import contradiction, in_spec
 from core.query.plan import PlanRefusal, compile_plan
-from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec
+from core.query.plan.resolve_tables import candidate_paths
+from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec, RecordSource
 from core.tests.test_query_semantics import column, snapshot, table
 
 
@@ -63,6 +65,66 @@ def test_in_of_one_value_written_alone_is_that_value_beside_another():
         with pytest.raises(PlanRefusal) as error:
             compile_plan(known, spec, today_is=date(2026, 9, 27))
         assert error.value.code == "spec.contradiction"
+
+
+STAFFS_STORE = {"table": "dw.staff", "column": "store_id"}
+A_CITY = {"table": "dw.store", "column": "city"}
+
+
+def of_two(at, ways):
+    """One column asked to equal 1, and 2: each by the relation given, or by none named."""
+    return [Condition(**at, op="=", value=v, via=[*way]) for v, way in zip("12", ways, strict=True)]
+
+
+@pytest.mark.parametrize("asked", ["the question", "a figure", "each"])
+@pytest.mark.parametrize("at", [STAFFS_STORE, A_CITY], ids=["one way there", "ways read as one"])
+def test_a_column_is_one_whether_its_relation_is_named_or_left_to_the_plan(at, asked):
+    """2026-12-26: a store of the staff by the only relation to them, and another that named none:
+    the SQL required two values of one column, an internal error."""
+    known, _, _ = rented()
+    [followed] = candidate_paths(known, "dw.rental", at["table"])
+    for ways in (((), followed), (followed, ())):
+        one, other = of_two(at, ways)
+        held = {"the question": ([one, other], []), "a figure": ([], [one, other])}
+        of_all, own = held.get(asked, ([one], [other]))
+        spec = by_store(filters=of_all, measures=[COUNT.model_copy(update={"filters": own})])
+        assert in_spec(known, spec) == f"{at['table']}.{at['column']}"
+        with pytest.raises(PlanRefusal) as error:
+            compile_plan(known, spec)
+        assert error.value.code == "spec.contradiction"
+
+
+def test_a_column_by_two_relations_is_two_and_by_one_the_plan_asks_about_is_of_neither():
+    told, parted, _ = rented()
+    [followed] = candidate_paths(told, "dw.rental", "dw.store")
+    [other] = {tuple(TO_STORE), tuple(BY_COPY)} - {followed}
+    for known in (told, parted):
+        assert in_spec(known, by_store(filters=of_two(A_CITY, (TO_STORE, BY_COPY)))) is None
+        assert in_spec(known, by_store(filters=of_two(A_CITY, ((), other)))) is None
+    spec = by_store(filters=of_two(A_CITY, ((), followed)))
+    assert in_spec(parted, spec) is None
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(parted, spec)
+    assert error.value.code == "path.ambiguous"
+
+
+def test_a_relation_goes_from_the_rows_counted_or_listed_or_counted_within():
+    known, _, _ = rented()
+    both, one = of_two(STAFFS_STORE, ((), TO_STORE[:1])), "dw.staff.store_id"
+    a_rental = Dimension(table="dw.rental", column="rental_id", label="대여")
+    groups = Measure(table="over", aggregation="count", label="groups")
+    within = InnerQuery(measures=[COUNT], dimensions=[a_rental], filters=both)
+    listed = {"records_from": RecordSource(table="dw.rental"), "dimensions": [a_rental]}
+    for spec in (
+        by_store(filters=both),
+        QuerySpec(answerable=True, filters=both, **listed),
+        QuerySpec(answerable=True, over=within, measures=[groups]),
+    ):
+        assert in_spec(known, spec) == one
+    # From the staff themselves none does: beside the rentals, those are held to both.
+    staff = COUNT.model_copy(update={"table": "dw.staff"})
+    assert in_spec(known, by_store(filters=both, measures=[staff])) is None
+    assert in_spec(known, by_store(filters=both, measures=[staff, COUNT])) == one
 
 
 def test_repeating_the_same_inner_condition_is_not_a_contradiction():

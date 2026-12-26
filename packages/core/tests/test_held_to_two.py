@@ -10,13 +10,14 @@ The rentals are test_route_rules' own: 60 at store 1 by the staff, 50 of them of
 
 import pytest
 from test_query_semantics import TODAY, _plain, _ran, column
-from test_restated_rows import NoModel, Writes, codes
+from test_restated_rows import NoModel, Writes, codes, concept
 from test_route_rules import (
     BY_COPY,
     BY_STAFF,
     BY_THE_STAFF,
     CITY_1,
     COPYS,
+    COUNT,
     OF_COPY,
     OF_STAFF,
     STAFFS,
@@ -94,6 +95,18 @@ def held(store, copys):
     return by_store(filters=[of(OF_STAFF, store), of(OF_COPY, copys)])
 
 
+def its_column(rule, named=True):
+    """The rule's own column, the one its writer is told of: by the rule's relation, or by none it
+    names."""
+    said = BY_THE_STAFF[rule]
+    return {"table": said["table"], "column": "store_id", "via": said["via"] if named else []}
+
+
+def rentals_of(*each):
+    """The rentals counted of each of these conditions."""
+    return [COUNT.model_copy(update={"label": f"n{i}", "filters": f}) for i, f in enumerate(each)]
+
+
 def alone(before, keep):
     """Store 2 asked of after `before`, whose condition is kept, or left out."""
     kept = before.filters if keep else []
@@ -135,12 +148,72 @@ def test_a_condition_kept_of_the_question_before_is_told_of_once(then, rule, fac
     assert (counts(again), len(sent_again)) == ([of_two], 2)
     assert "answer.retried_compile" in codes(found) and "answer.retried_compile" in codes(again)
 
-    # As the compiler refuses it: the question as of one store, the column of two values.
-    column = "{table}.{column}".format(**BY_THE_STAFF[rule] | {"column": "store_id"})
+    # In the words the compiler refuses two values of one column in, beside what it wrote itself.
+    column = "{table}.{column}".format(**its_column(rule))
     for shown, said in (sent[1].failed, sent_again[1].failed):
-        assert said == f"[{CODE}] {KO[CODE].format(column=column)}"
-        conditions = [*shown.filters, *(c for m in shown.measures for c in m.filters)]
-        assert [f"{c.table}.{c.column}" for c in conditions] == [column, column]
+        assert (shown, said) == (kept, f"[{CODE}] {KO[CODE].format(column=column)}")
+
+
+@FACT
+@RULE
+@pytest.mark.parametrize("named", [(True, True), (False, True), (False, False)], ids=str)
+def test_the_two_said_again_by_the_column_it_was_told_of_are_the_two(named, rule, fact):
+    """2026-12-26: written again as they were then shown to it, by the rule's own column, they were
+    refused, and failed inside where only one of them named the relation."""
+    known = known_by(rule, fact)
+    ones, twos = (of(its_column(rule, n), store) for store, n in zip((1, 2), named, strict=True))
+    for first in (held(1, 2), by_store(filters=OTHERWISE[0])):
+        for again in ([ones, twos], [twos, ones], [ConditionTree(all_of=[ones, twos])]):
+            found, sent = asked(known, "?", first, by_store(filters=again))
+            assert (counts(found), len(sent)) == ([(50,)], 2)
+    # Beside the rentals of store 1, which are the rule's however it writes them.
+    each = ((of(OF_STAFF, 1), held(1, 2).filters), (ones, [ones, twos]))
+    beside_it = [by_store(filters=[], measures=rentals_of([one], two)) for one, two in each]
+    found, sent = asked(known, "?", *beside_it)
+    assert (counts(found), len(sent)) == ([(60, 50)], 2)
+
+
+@FACT
+def test_a_figure_of_other_rows_beside_the_two_said_again_is_as_it_is(fact):
+    """The staff of store 2, who are no rentals: the rule says nothing of whose store theirs is."""
+    known, column = known_by("the staff's", fact), its_column("the staff's")
+    staff = COUNT.model_copy(update={"table": "dw.staff", "filters": [of(OF_STAFF, 2)]})
+    two, again = held(1, 2).filters, [of(column, 1), of(column, 2)]
+    each = [by_store(filters=[], measures=[*rentals_of(f), staff]) for f in (two, again)]
+    found, sent = asked(known, "?", *each)
+    assert (counts(found), len(sent)) == ([(50, 1)], 2)
+
+
+@FACT
+@RULE
+def test_one_of_the_two_or_another_by_that_column_is_what_it_says(rule, fact):
+    known, column = known_by(rule, fact), its_column(rule)
+    for store, count in ((1, 60), (2, 10)):
+        found, sent = asked(known, "?", held(1, 2), by_store(filters=[of(column, store)]))
+        assert (counts(found), len(sent)) == ([(count,)], 2)
+    # Beside those of a copy's store, it is the staff's: two figures, each of its own.
+    each = rentals_of([of(column, 2)], [of(OF_COPY, 2)])
+    found, _ = asked(known, "?", held(1, 2), by_store(filters=[], measures=each))
+    assert counts(found) == [(10, 60)]
+    # Two it was not told of, and two rows of which it does not say whose is which.
+    both = [of(column, 1), of(column, 2)]
+    crossed = by_store(filters=[], measures=rentals_of(held(1, 2).filters, held(2, 1).filters))
+    for first, again in (
+        (held(1, 2), by_store(filters=[of(column, 1), of(column, 3)])),
+        (crossed, by_store(filters=[], measures=rentals_of(both, both))),
+    ):
+        found, _ = asked(known, "?", first, again)
+        assert (found.status, found.refusal.code) == ("failed", CODE)
+
+
+def test_it_is_shown_what_it_wrote_and_not_what_a_word_of_it_was_read_as():
+    """ "본점" is a word of the business for the staff's store 1: that condition is the code's."""
+    known = known_by("the staff's", False)
+    main = concept("본점", {**OF_STAFF, "op": "=", "value": "1"}, on="dw.staff")
+    known.terms = [*known.terms, main]
+    written = by_store(filters=[of(OF_COPY, 2)], used_terms=["본점"])
+    found, sent = asked(known, "본점의 대여 가운데 사본의 지점이 2인 것", written)
+    assert (counts(found), len(sent), sent[1].failed[0]) == ([(50,)], 2, written)
 
 
 @RULE
@@ -249,14 +322,14 @@ def test_the_same_two_written_another_way_are_what_it_was_told_of(otherwise, rul
 @RULE
 def test_others_it_writes_are_told_of_in_the_turns_left_then_refused(rule, fact):
     """The last of them, that no row meets, as the compiler refuses two values of one column."""
-    known = known_by(rule, fact)
+    known, column = known_by(rule, fact), its_column(rule)
     for last, count in ((3, 0), (2, 50)):  # each it was told of already
-        found, sent = asked(known, "?", held(1, 2), held(1, 3), held(1, last))
-        assert (counts(found), len(sent)) == ([(count,)], 3)
+        by_the_rule = by_store(filters=[of(column, 1), of(column, last)])
+        for again in (held(1, last), by_the_rule):
+            found, sent = asked(known, "?", held(1, 2), held(1, 3), again)
+            assert (counts(found), len(sent)) == ([(count,)], 3)
     found, sent = asked(known, "?", *(held(1, copys) for copys in range(2, 9)))
-    column = {k: v for k, v in BY_THE_STAFF[rule].items() if k in ("table", "via")}
-    values = [of(column | {"column": "store_id"}, store) for store in (1, 2)]
-    refused, _ = asked(known, "?", by_store(filters=values))
+    refused, _ = asked(known, "?", by_store(filters=[of(column, store) for store in (1, 2)]))
     assert len(sent) == 3 and refused.refusal.code == CODE
     for said in ("status", "refusal", "message", "fallthrough", "rows"):
         assert getattr(found, said) == getattr(refused, said)

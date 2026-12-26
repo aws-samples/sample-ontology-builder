@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from core.query.answer import Answer, Refusal
     from core.query.defined_concepts import Refused
     from core.query.restated_rows import RowsTold
+    from core.query.route_rules import HeldToTwo
 
 type Outcome = tuple[Answer, Fallthrough | None]
 
@@ -106,7 +107,7 @@ class AttemptState:
     rows_told: RowsTold | None = None
     # The conditions the writer was told no row meets as of one thing, each time it was
     # (route_rules.held_to_two): said so again, they are of two.
-    of_two: frozenset[frozenset[str]] = frozenset()
+    of_two: tuple[HeldToTwo, ...] = ()
     # The spec it wrote without what it was told of either, which the reading right after may
     # leave out, and the relationships it said it by.
     may_leave: QuerySpec | None = None
