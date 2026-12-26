@@ -31,6 +31,8 @@ from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import (
     asked_outputs,
+    blank_figures,
+    empty_items,
     given_numbers,
     joined_text,
     period_coverage,
@@ -856,6 +858,7 @@ def _by_spec(
         spec_engine=engine.name,
     )
     sent_back: list[Note] = []
+    stands: list[Answer] = []
     try:
         found, fell = _spec_path(
             result,
@@ -875,7 +878,10 @@ def _by_spec(
             chosen=chosen,
             fresh=fresh,
             sent_back=sent_back,
+            stands=stands,
         )
+        if stands and _gives_none(found, fell, stands[-1]):
+            found, fell = _standing(stands[-1], result)
         # What a reading was sent back for, said on what the path gave (coded notes).
         if sent_back:
             found = found.model_copy(update={"notes": [*found.notes, *sent_back]})
@@ -888,8 +894,25 @@ def _by_spec(
             # Preparatory checks may resolve a relationship before _compiled does.
             return _ambiguous_path(result, hinted, _refusal(error.code, error.params), error.text)
         log.warning("answer.spec_path_failed %s", json.dumps(failure_of(error)))
+        if stands:
+            return _standing(stands[-1], result)
         said = asked_sentence("path_failed", options="")
         return result.model_copy(update={"message": said}), _fell("crash", said)
+
+
+def _gives_none(found: Answer, fell: Fallthrough | None, before: Answer) -> bool:
+    """Whether the reading after one that answered (`before`) gives no answer in its place: it
+    refuses, fails, or shows no row or no figure where that one did. A question it asks is the
+    person's to answer, and what the review doubts of it is a later path's."""
+    if found.status == "answered":
+        return (fell is not None and fell.kind == "empty") or bool(before.rows and not found.rows)
+    return found.status != "needs_clarification"
+
+
+def _standing(answer: Answer, result: Answer) -> tuple[Answer, None]:
+    """An answer read again for what it leaves out, as the path's: with what was spent since."""
+    spent = {"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}
+    return answer.model_copy(update=spent), None
 
 
 def _ambiguous_path(
@@ -1239,10 +1262,13 @@ def _spec_path(
     chosen: Sequence[str],
     fresh: Fresh | None,
     sent_back: list[Note],
+    stands: list[Answer],
 ) -> tuple[Answer, Fallthrough | None]:
     """_by_spec's path: `result` the answer it fills in, kept with its spec when the path
     fails on a mistake of its own. `sent_back`: the notes of what a reading was sent back
-    for, filled in as it is (said on the answer by _by_spec)."""
+    for, filled in as it is (said on the answer by _by_spec). `stands`: an answer its writer
+    was told of and asked to write again, which stands where no reading after it gives one
+    (_gives_none)."""
     from core.query.membership_intent import failed_authoring, historical
     from core.query.membership_intent import refused as membership_refused
     from core.query.refusals import KO
@@ -1325,6 +1351,11 @@ def _spec_path(
     # Whether a reading was sent back for a formula the question says that it does not
     # compute (the formula gate, _what_it_asks): once, in the readings' own turns.
     formula_sent = False
+    # Whether the writer was told of an answer that leaves rows out of a sum one item of which
+    # they lack (empty_items), or shows a figure empty in every row (blank_figures): once,
+    # whichever reading it was, the reading after it (`lacking_spent`) no other check's.
+    lacking_told = False
+    lacking_spent = 0
     from core.query import measurement_source
 
     source_review = measurement_source.SourceReview()
@@ -1336,6 +1367,7 @@ def _spec_path(
         # two numbers was meant: they take no other check's turn, each still sends its reading
         # back once.
         tries = attempt - unsaid_spent - partial_spent - missing_spent - which_spent
+        tries -= lacking_spent
         if not state.can_read(attempt):
             break
         on_step("retry" if attempt else "interpret")
@@ -2289,6 +2321,15 @@ def _spec_path(
         # Still review the SQL against the question below; only the empty-result retry
         # and fallback are unnecessary.
         unavailable = any(n.code in _NO_DATA for n in result.notes)
+        # The rows a sum of its SQL leaves out for want of one item of it, and what its writer
+        # is told of them.
+        may_tell = not (lacking_told or authored.replayed)
+        lost = (
+            empty_items.emptied(state.snapshot, result.sql, run_sql, rows.scanned_bytes)
+            if not unavailable
+            else []
+        )
+        lacking = empty_items.sent_back(state.snapshot, lost) if may_tell else ""
         checked_rows = check_rows(
             result,
             state,
@@ -2302,12 +2343,13 @@ def _spec_path(
                 _picked_none, compiled, rows, len(spec.measures), run_sql, state.snapshot
             ),
             unlike_diagnostic=lambda unlike: _UNLIKE.format(said=", ".join(unlike)),
-            empty_diagnostic=_EMPTY,
+            empty_diagnostic=lacking or _EMPTY,
         )
         if isinstance(checked_rows, FinishedReading):
             return checked_rows.outcome
         if isinstance(checked_rows, RetryReading):
             state = checked_rows.state
+            lacking_told = lacking_told or state.failed == (spec, lacking)
             continue
         if attempt and state.failed:
             result.notes.append(note(f"answer.retried_{state.why}"))
@@ -2376,9 +2418,25 @@ def _spec_path(
                 )
                 continue
             return refused_unshown, fell_unshown
+        blank = blank_figures.of_spec(rows.rows, spec) if not unavailable else []
+        left_empty = [*empty_items.said(state.snapshot, lost), *blank_figures.said(blank)]
+        if left_empty:
+            found = found.model_copy(update={"notes": [*found.notes, *left_empty]})
         rendered = found.rows
         if not unavailable and rendered and _all_empty(rendered, len(spec.measures)):
             return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
+        if may_tell and (told_empty := [t for t in (lacking, blank_figures.sent_back(blank)) if t]):
+            why = "items_empty" if lacking else "figure_blank"
+            again = replace(
+                state.mend(attempt, spec, "\n\n".join(told_empty), why),
+                readings=state.readings + 1,
+            )
+            if again.can_read(attempt + 1):
+                # Read once more, told what it leaves out or shows none of: written otherwise,
+                # or kept as the right reading of it. This answer stands should it give none.
+                stands.append(found)
+                lacking_told, lacking_spent, state = True, 1, again
+                continue
         constant = constant_figure(rows.rows, spec)
         if constant is not None:
             label, value = constant
@@ -2387,7 +2445,7 @@ def _spec_path(
             if not tries:
                 # Read once more (never refused): a condition or window that tells no rows
                 # apart leaves a figure so. The first answer stands if the second fails.
-                state = replace(state, doubted=(found, None))
+                stands.append(found)
                 retry = _CONSTANT.format(measure=label, groups=len(rows.rows), value=value)
                 state = replace(state, failed=(spec, retry), why="constant_figure")
                 continue
@@ -4276,10 +4334,10 @@ def _gated(answer: Answer, doubt: Fallthrough | None) -> Answer:
 
 def constant_figure(rows: list[list[str | None]], spec: QuerySpec) -> tuple[str, str] | None:
     """(the label, the value) of a figure of rows of its own (a window, conditions, rows
-    elsewhere) that is 0 or empty in every one of five or more groups while another
-    figure of the answer varies; None otherwise. Its own selection is what can tell no
-    rows apart; a figure 1 in each of fine groups, or a single figure all 0 (nothing
-    happened), is an answer, left alone."""
+    elsewhere) that is 0 in every one of five or more groups while another figure of the
+    answer varies; None otherwise. Its own selection is what can tell no rows apart; a
+    figure 1 in each of fine groups, or a single figure all 0 (nothing happened), is an
+    answer, left alone. One empty in every group is told of as that (blank_figures)."""
     width = len(spec.measures)
     if width < 2 or len(rows) < 5:
         return None
@@ -4289,7 +4347,7 @@ def constant_figure(rows: list[list[str | None]], spec: QuerySpec) -> tuple[str,
     for i, values in enumerate(columns):
         m = spec.measures[i]
         own = m.derive is None and bool(m.window or m.filters or m.rows_in)
-        nothing = values <= {None, "0", "0.0"}
+        nothing = values <= {"0", "0.0"}
         if own and len(values) == 1 and nothing:
             return m.label, str(next(iter(values)))
     return None

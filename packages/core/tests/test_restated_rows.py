@@ -2338,7 +2338,9 @@ def test_what_the_rows_were_narrowed_to_is_said(said, words):
     view = view.model_copy(update={"terms": [*view.terms, urgent(OIL)]})
     question = "일라인과 타이어 수리의 재작업률은?"
     found, readings = answered(view, question, spec(ref(RATE, "재작업률", **said)))
-    assert (found.status, readings) == ("answered", 1)
+    # Where no repair meets what was said the rate has no value: its writer is told that once.
+    none = found.rows[0][0] is None
+    assert (found.status, readings) == ("answered", 2 if none else 1)
     [told] = [n for n in found.notes if n.code == "held.narrowed"]
     assert told.params == {"measure": "재작업률", "conditions": words}
 

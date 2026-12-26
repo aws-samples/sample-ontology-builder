@@ -512,6 +512,8 @@ export default {
       "The definition of '{{word}}' looks at rows whose {{column}} is {{values}}. The analysed data has no such row, so nothing meets this condition.",
     values_unnumbered:
       '{{column}}: no number is set for {{values}}, so {{rows}} of the {{of}} rows read are left out of what is computed with it.',
+    rows_left_out:
+      '{{rows}} of the {{of}} rows read have no figure here because one of the values added or subtracted is empty, and totals and averages leave them out. Empty there: {{items}}.',
     repeated_once:
       "'{{word}}': a {{subject}} that appears more than once in a {{group}} was counted once. {{by}}",
     repeated_each:
@@ -611,6 +613,10 @@ export default {
       'The first result looked like a different calculation from the question, so the question was read again.',
     retried_constant_figure:
       'One figure of the first result was the same in every group (another varied), so it was read again.',
+    retried_items_empty:
+      'The first result left out rows where one of the values added or subtracted is empty, so the question was read again.',
+    retried_figure_blank:
+      'One figure of the first result was empty in every row, so the question was read again.',
     retried_partial:
       'The first reading left the whole question unanswered for one figure it could not compute, so it was read again to answer the rest.',
     retried_missing_found:
@@ -621,6 +627,7 @@ export default {
       'The first reading left out part of the question or of your answers, so the question was read again.',
     figure_left_out: "'{{figure}}' was not calculated. It needs: {{needs}}",
     constant_figure_kept: '{{measure}} is {{value}} in every group.',
+    blank_figure_kept: '{{measures}}: no value in any row.',
     log_base_e:
       "The document's formula does not write the base of its log. This answer used the natural log (base e).",
     log_base:

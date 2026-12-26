@@ -12,7 +12,7 @@ model, not compiled from a spec, and a table's rule the SQL seems to leave out i
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import date
@@ -65,7 +65,7 @@ from core.knowledge.sql import (
     with_row_rules,
 )
 from core.prompts import text, without
-from core.query import given_numbers
+from core.query import blank_figures, empty_items, given_numbers
 from core.query.asked_outputs import (
     OUTPUTS_FIELD,
     UNSHOWN_SAID,
@@ -795,6 +795,8 @@ def write_sql(
                     UNTOLD_SAID,
                     RESTRICTING_SAID,
                     GRAIN_SAID,
+                    empty_items.LOST_SAID,
+                    blank_figures.BLANK_SAID,
                 )
             )
             else f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."
@@ -1086,12 +1088,17 @@ def _same_sql(one: str, other: str) -> bool:
 
 @dataclass
 class _Shown:
-    """Of an answer whose result does not show what was asked (in its form, once run),
-    never sent back yet: the SQL as its writer wrote it (never the row rules the host
-    adds) and what to tell it."""
+    """Of an answer that ran, what its writer was not told yet: that its result does not show
+    what was asked in its form, leaves rows out of a sum one item of which they lack
+    (empty_items), or shows figures empty in every row (blank_figures). The SQL as it was
+    written (never the row rules the host adds), what to tell its writer, and what the answer
+    written again says it was sent back for. `blank`: how many figures of the answer that ran
+    last are so empty."""
 
     sql: str = ""
     back: str = ""
+    why: tuple[Note, ...] = ()
+    blank: int = 0
 
 
 def answer_directly(
@@ -1113,8 +1120,10 @@ def answer_directly(
     leaves out a part of a definition in hand (told_parts) or an output the question asks
     for (the writer's own record of them, asked_outputs) is sent back once, both said in
     one turn, before it runs; a result that shows an asked output in another form than
-    asked, never sent back yet, is written again once, told which. The answer that shows
-    more of it is kept, the rest said (PathAnswer.unshown). An answer can be asked again
+    asked, never sent back yet, is written again once, told which. So is one whose sums leave
+    out many rows for want of one item (empty_items), or that shows a figure empty in every
+    row (blank_figures): its writer keeps the SQL where that is right. The answer that shows
+    more is kept, the rest said (PathAnswer.unshown, its notes). An answer can be asked again
     (PathAnswer._again): its writer, told what the review doubts of it, writes once more,
     held to all the first was, or keeps its SQL (UNCHANGED). `explore`: its writer may look
     at the data before it writes, and open tables its prompt leaves out (explore.py); what
@@ -1132,7 +1141,7 @@ def answer_directly(
         partial(described, snapshot) if snapshot._linked is not None else None,
     )
 
-    def once(back: tuple[str, str] | None) -> PathAnswer:
+    def once(back: tuple[str, str] | None, sent_for: Sequence[Note] = ()) -> PathAnswer:
         return _answer_once(
             question,
             snapshot,
@@ -1144,6 +1153,7 @@ def answer_directly(
             examples=examples,
             periods=periods,
             back=back,
+            sent_for=sent_for,
             asked=asked,
             explorer=explorer,
             looks=explore is not None,
@@ -1157,12 +1167,18 @@ def answer_directly(
 
     def written(back: tuple[str, str] | None) -> PathAnswer:
         first = once(back)
-        if first.status != "answered" or not first.unshown or not asked.sql:
+        if first.status != "answered" or not asked.sql:
             return looked(first)
-        again = once((asked.sql, asked.back))
+        blank = asked.blank
+        again = once((asked.sql, asked.back), asked.why)
         spent = _added(first.tokens, again.tokens)
         scanned = first.scanned_bytes + again.scanned_bytes
-        better = again.status == "answered" and len(again.unshown) <= len(first.unshown)
+        better = (
+            again.status == "answered"
+            and len(again.unshown) <= len(first.unshown)
+            and asked.blank <= blank
+            and (bool(again.rows) or not first.rows)
+        )
         kept = again if better else first
         return looked(kept.model_copy(update={"tokens": spent, "scanned_bytes": scanned}))
 
@@ -1186,6 +1202,7 @@ def _answer_once(
     examples: list[dict[str, Any]] | None,
     periods: tuple[StatedPeriod, ...],
     back: tuple[str, str] | None,
+    sent_for: Sequence[Note],
     asked: _Shown,
     explorer: Explorer,
     looks: bool,
@@ -1194,10 +1211,11 @@ def _answer_once(
 ) -> PathAnswer:
     """answer_directly's SQL, written and run, written again once when it fails, sent
     back once before it runs when it leaves out a told part or an asked output; `back`:
-    SQL that ran and what its result did not show as asked, said first (then nothing is
-    sent back again), or what the review doubts of its answer (doubted_back: then it is a
-    first writing again, unless its writer keeps the SQL). `asked` hears what a result did
-    not show as asked, unsent.
+    SQL that ran and what its result did not show as asked, left out or showed empty, said
+    first (then nothing is sent back again; `sent_for`: what the answer says of it), or what
+    the review doubts of its answer (doubted_back: then it is a first writing again, unless
+    its writer keeps the SQL). `asked` hears what a result did not show as asked, left out or
+    showed empty, unsent.
     `explorer`: what its SQL rests on is checked through it; `looks`: whether its writer
     may look at the data through it too."""
     from core.query.data_availability import DataUnavailable, ensure_sql_available
@@ -1255,12 +1273,17 @@ def _answer_once(
     # the retry for a SQL that does not run kept. Said back already (`back`): not again.
     failed = back
     doubted = back is not None and back[1].startswith(DOUBTED_SAID)
+    # Whether its writer may answer what it is told by keeping the SQL.
+    may_keep = doubted or (
+        back is not None and back[1].startswith((empty_items.LOST_SAID, blank_figures.BLANK_SAID))
+    )
     may_send = back is None or doubted
     told_sent = False
     premise_told = False
     # What its first writing was sent back for (untold, restricting, the previous answer):
-    # said on the answer it gives, coded; and that the answer before it was doubted.
-    sent: list[Note] = [note("answer.retried_doubted")] if doubted else []
+    # said on the answer it gives, coded; and that the answer before it was doubted, or what
+    # else that one was sent back for.
+    sent: list[Note] = [note("answer.retried_doubted")] if doubted else [*sent_for]
     # What a value its conditions keep rows by may be said by (untold_values), and the
     # question's restricting words held to them (restricting_words): read once.
     was_given = _given(snapshot, question, told, periods, history)
@@ -1341,8 +1364,8 @@ def _answer_once(
         from core.query.fixed_char_list import displayed as display_fixed_char_ids
 
         sql = authored = display_fixed_char_ids(sql, question, snapshot)
-        if doubted and back is not None and sql and _same_sql(sql, back[0]):
-            # Told the doubt, its writer keeps the SQL: nothing new to run, or to review.
+        if may_keep and back is not None and sql and _same_sql(sql, back[0]):
+            # Told of it, its writer keeps the SQL: nothing new to run, or to review.
             return PathAnswer(status=UNCHANGED, sql=sql, tokens=tokens, scanned_bytes=scanned_bytes)
         if (
             failed is not None
@@ -1546,8 +1569,23 @@ def _answer_once(
                 found.rows,
                 joined=joined_in(repair_sql),
             )
-            unsent = missed and may_send and not told_sent
-            asked.sql, asked.back = (repair_sql, sent_back(missed)) if unsent else ("", "")
+            # The rows its sums leave out for want of one item (figures it summed apart
+            # too), and the numbers it computes that no row has.
+            lacking = empty_items.emptied(
+                snapshot, value_sql, run_sql, queried.scanned_bytes, grouped=True
+            )
+            blank = blank_figures.of_sql(snapshot, value_sql, queried)
+            unsent = [sent_back(missed)] if missed and not told_sent else []
+            because = [*sent]
+            for left, code in (
+                (empty_items.sent_back(snapshot, lacking, sql=True), "answer.retried_items_empty"),
+                (blank_figures.sent_back(blank, sql=True), "answer.retried_figure_blank"),
+            ):
+                if left:
+                    unsent.append(left)
+                    because.append(note(code))
+            asked.sql, asked.back = (repair_sql, "\n\n".join(unsent)) if unsent else ("", "")
+            asked.why, asked.blank = tuple(because), len(blank)
         except DataUnavailable as error:
             return PathAnswer(
                 status="not_answerable",
@@ -1623,6 +1661,8 @@ def _answer_once(
                     *texts(base_notes(told, sql)),
                     # Its groups of no value and the code labels shown beside codes.
                     *texts(values),
+                    *empty_items.said(snapshot, lacking),
+                    *blank_figures.said(blank),
                     *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                     *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
                     *sent,

@@ -494,6 +494,8 @@ export default {
       "'{{word}}' の定義は {{column}} が {{values}} の行を見ます。分析したデータにそのような行がないため、この条件に合うものはありません。",
     values_unnumbered:
       '{{column}}の{{values}}には決まった数値がないため、読み取った{{of}}行のうち{{rows}}行が、この数値を使う計算から外れています。',
+    rows_left_out:
+      '読み取った{{of}}行のうち{{rows}}行は、足し引きする値の一つが空のため計算されておらず、合計や平均にも含まれていません。値のない項目: {{items}}。',
     repeated_once:
       "'{{word}}': 同じ {{subject}} が 1 つの {{group}} に複数回あっても 1 回だけ数えました。{{by}}",
     repeated_each:
@@ -587,6 +589,9 @@ export default {
     retried_doubted: '最初の結果が質問と異なる計算に見えたため、解釈し直しました。',
     retried_constant_figure:
       '最初の結果のある数値がすべてのグループで同じ（他の数値はグループごとに異なる）だったため、解釈し直しました。',
+    retried_items_empty:
+      '最初の結果では、足し引きする値の一つが空の行が計算から外れていたため、解釈し直しました。',
+    retried_figure_blank: '最初の結果のある数値がすべての行で空だったため、解釈し直しました。',
     retried_partial:
       '最初の解釈が計算できない数値ひとつのために質問全体に答えなかったため、残りに答えるよう解釈し直しました。',
     retried_missing_found:
@@ -596,6 +601,7 @@ export default {
       '最初の解釈が質問やいただいた回答の一部を反映していなかったため、解釈し直しました。',
     figure_left_out: "'{{figure}}' は計算していません。計算に必要なもの: {{needs}}",
     constant_figure_kept: '{{measure}}はすべてのグループで{{value}}です。',
+    blank_figure_kept: '{{measures}}: どの行にも値がありません。',
     log_base_e: '文書の式は log の底を書いていません。この回答は自然対数（底 e）で計算しました。',
     log_base: '文書の式は log の底を書いていません。この回答は底 {{base}} の対数で計算しました。',
     catalog_linked: '質問に関係するテーブルだけを詳しく送りました（他のテーブルは名前のみ）。',

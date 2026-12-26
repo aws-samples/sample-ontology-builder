@@ -325,6 +325,21 @@ A scope selection is a saved list of the proposed queries with an ID. The web ap
 
 A note is a short statement of how an answer was computed. It is stored as a code with values, not as a sentence, and the screen shows it as a sentence in the reader's language. For example, `period.relative` says which days a relative period was counted over, and `rows.excluded` reads "Rows where active = 0 are left out of every figure." Three notes are shown beside the figures, not only in the notes list: `told.assumed`, a proposal the person agreed to for this conversation, `word.read_as`, a word the knowledge does not define and how the answer read it, and `answer.figure_left_out`, a figure the question asked that was not computed. Words the answer read in a particular way are listed as `spec.assumed_terms`; the person can propose one as knowledge with **Yes, propose as knowledge**.
 
+### Empty Values
+
+In SQL, a sum of several values of one row, such as a base fee, fuel and extras, is empty when any one of them is empty, and a total, an average or a comparison leaves an empty value out without saying so. Often the empty value means that nothing was charged, and the row should count with 0 for it. Sometimes the value is not known yet, and leaving the row out is right. The data does not say which of the two it is.
+
+After the SQL of the QuerySpec path or the SQL path has run, code looks for such sums in it. For each level of the SQL that has one (at most three levels), one query counts the rows the sum leaves out, only among the rows the answer reads and never reading more than the answer did. No query is needed when every row the analysis sampled holds a value of each of them (`empty_share`, see [Knowledge](./knowledge.md)).
+
+- When a sum leaves out 1% or more of its rows, the model that wrote the query is told once how many rows are left out and which columns are empty in them. From the question, the person's replies and the project's documents it decides what an empty value means: it writes the query again with 0 in its place, keeps the query as it is, or asks the person.
+- The answer says how many rows its sums leave out and which columns are empty in them (`figure.rows_left_out`), however few they are.
+
+Three kinds are not counted, because there an empty value is right as it is: the time between two dates (a job that has not ended has no length yet), a change from the row before (the first row has none before it) and a sum of averages. An answer from Ontop is not checked either: its SQL keeps only the rows that have every value.
+
+The model is told in the same way, once, of a figure that has no value in any row of the result while another column has one, such as an average over a condition that no row meets. An answer that still shows the figure says so (`answer.blank_figure_kept`).
+
+If the query written again gives no answer, the first answer is kept.
+
 ### What Was Read
 
 `read` lists what the answering SQL read: the tables, the join columns, the rules that left rows out, the partition ranges, the question's own conditions, and the numerator and denominator of each ratio. It is read off the SQL shown to the person, so a rule they may not see is counted as hidden and not named. For an answer from SQL a model wrote, `rules` is `null`: not recorded, which is not the same as none applied.

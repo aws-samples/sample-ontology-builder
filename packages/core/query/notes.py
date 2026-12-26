@@ -625,6 +625,12 @@ KO = {
         "{column}의 {values}에는 정해진 수가 없어, 읽은 {of}행 중 {rows}행이 이 수를 쓰는 "
         "계산에서 빠졌습니다."
     ),
+    # Sums of what a row holds that are empty where one item of them is (query/empty_items.py):
+    # how many of the rows its SQL read they leave out, and what is empty there.
+    "figure.rows_left_out": (
+        "읽은 {of}행 중 {rows}행은 더하거나 빼는 값 가운데 하나가 비어 있어 계산되지 않았고, "
+        "합계와 평균에도 들어가지 않습니다. 값이 없는 항목: {items}."
+    ),
     # How a document's average counted a subject its rows repeat in one group, and who
     # settled it (query/document_pairs.repeat_notes).
     "figure.repeated_once": (
@@ -844,6 +850,10 @@ KO = {
     "answer.retried_constant_figure": (
         "첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다."
     ),
+    "answer.retried_items_empty": (
+        "첫 결과에서 더하거나 빼는 값 가운데 하나가 비어 있는 행이 계산에서 빠져 다시 해석했습니다."
+    ),
+    "answer.retried_figure_blank": ("첫 결과의 한 수치가 모든 행에서 비어 있어 다시 해석했습니다."),
     "answer.retried_unshown": "첫 결과가 질문이 보여 달라고 한 것을 보이지 않아 다시 해석했습니다.",
     "answer.retried_partial": (
         "첫 해석이 계산할 수 없는 수치 하나 때문에 질문 전체에 답하지 않아, 나머지를 답하도록 "
@@ -858,6 +868,7 @@ KO = {
         "첫 해석이 질문이나 답해 주신 말의 일부를 담지 않아 다시 해석했습니다."
     ),
     "answer.constant_figure_kept": "{measure}은(는) 모든 그룹에서 {value}(으)로 같습니다.",
+    "answer.blank_figure_kept": "{measures}: 모든 행에서 값이 비어 있습니다.",
     "answer.catalog_linked": "질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).",
     # A log its definition leaves without a base, and the base the SQL used (query/log_base).
     "answer.log_base_e": (

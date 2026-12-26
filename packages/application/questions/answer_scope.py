@@ -626,6 +626,7 @@ COMPUTED_NOTES = frozenset(
         "expression.mapped",
         "expression.mapped_unlisted",
         "figure.values_unnumbered",  # and how many of the rows it read hold them
+        "figure.rows_left_out",  # and what is empty in how many of the rows it read
         "expression.divided",
         # A condition tree, a case's branches and labels, said in words (their phrases
         # are parts of the notes that hold them).
@@ -795,11 +796,14 @@ COMPUTED_NOTES = frozenset(
         "answer.retried_unlinked",
         "answer.retried_doubted",
         "answer.retried_constant_figure",
+        "answer.retried_items_empty",
+        "answer.retried_figure_blank",
         "answer.retried_unshown",
         "answer.retried_partial",
         "answer.retried_missing_found",
         "answer.retried_sent_back",
         "answer.constant_figure_kept",
+        "answer.blank_figure_kept",
         "answer.catalog_linked",
         "answer.catalog_trimmed",
         # The base the SQL computed a log with (query/log_base), a number naming nothing.

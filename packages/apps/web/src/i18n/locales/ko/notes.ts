@@ -501,6 +501,8 @@ export default {
       "'{{word}}'의 정의는 {{column}}이(가) {{values}}인 행을 봅니다. 분석한 데이터에는 그런 행이 없어서, 이 조건에 맞는 것이 없습니다.",
     values_unnumbered:
       '{{column}}의 {{values}}에는 정해진 수가 없어, 읽은 {{of}}행 중 {{rows}}행이 이 수를 쓰는 계산에서 빠졌습니다.',
+    rows_left_out:
+      '읽은 {{of}}행 중 {{rows}}행은 더하거나 빼는 값 가운데 하나가 비어 있어 계산되지 않았고, 합계와 평균에도 들어가지 않습니다. 값이 없는 항목: {{items}}.',
     repeated_once:
       "'{{word}}': 한 {{group}}에 같은 {{subject}}이(가) 여러 번 있어도 한 번만 셌습니다. {{by}}",
     repeated_each:
@@ -594,6 +596,9 @@ export default {
     retried_doubted: '첫 결과가 질문과 다른 계산으로 보여 다시 해석했습니다.',
     retried_constant_figure:
       '첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다.',
+    retried_items_empty:
+      '첫 결과에서 더하거나 빼는 값 가운데 하나가 비어 있는 행이 계산에서 빠져 다시 해석했습니다.',
+    retried_figure_blank: '첫 결과의 한 수치가 모든 행에서 비어 있어 다시 해석했습니다.',
     retried_partial:
       '첫 해석이 계산할 수 없는 수치 하나 때문에 질문 전체에 답하지 않아, 나머지를 답하도록 다시 해석했습니다.',
     retried_missing_found:
@@ -602,6 +607,7 @@ export default {
     retried_sent_back: '첫 해석이 질문이나 답해 주신 말의 일부를 담지 않아 다시 해석했습니다.',
     figure_left_out: "'{{figure}}'은(는) 계산하지 않았습니다. 계산에 필요한 것: {{needs}}",
     constant_figure_kept: '{{measure}}은(는) 모든 그룹에서 {{value}}(으)로 같습니다.',
+    blank_figure_kept: '{{measures}}: 모든 행에서 값이 비어 있습니다.',
     log_base_e: '문서의 식은 log의 밑을 적지 않았습니다. 이 답은 자연로그(밑 e)로 계산했습니다.',
     log_base:
       '문서의 식은 log의 밑을 적지 않았습니다. 이 답은 밑이 {{base}}인 로그로 계산했습니다.',

@@ -24,7 +24,11 @@ TODAY = date(2026, 12, 23)
 def ledger_and_uploads() -> KnowledgeSnapshot:
     snapshot = knowledge()
     ledger, uploads = snapshot.tables
-    more = [ColumnKnowledge(name=n, type="bigint", role="measure") for n in ("price", "fee")]
+    # Every record sampled holds both: none has a sum to count as left out.
+    more = [
+        ColumnKnowledge(name=n, type="bigint", role="measure", empty_share=0.0)
+        for n in ("price", "fee")
+    ]
     size = ColumnKnowledge(name="bytes", type="bigint", role="measure")
     return snapshot.model_copy(
         update={
