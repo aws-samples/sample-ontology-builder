@@ -6,7 +6,7 @@ as a question for its owner. Synthetic tables and definitions; the models are fa
 import json
 
 import pytest
-from figure_sql import as_written
+from figure_sql import answered, as_written, held_to_words
 from test_query_semantics import column, join, run, snapshot, table
 from test_same_rows import measured
 
@@ -99,7 +99,7 @@ def left_out(quote: str, why: str = "how_a_result_is_read") -> dict:
 
 def read_as(d: DocumentDefinition, wrote: dict, *named: DocumentDefinition, view=PLANT):
     """What code makes of a reading, written as the model writes it: SQL."""
-    return dc.held_to_words(view, d, named, as_written(wrote))
+    return held_to_words(view, d, named, as_written(wrote))
 
 
 def held(d: DocumentDefinition, wrote: dict, *named: DocumentDefinition) -> HeldDefinition:
@@ -251,7 +251,7 @@ def test_the_number_in_what_the_catalog_calls_a_column_is_said_by_reading_it(fir
 
     def reads(name: str, view) -> ReadCalculation | list[dc.Fault]:
         above = {"kind": "condition", "condition": f"motors.{name} > 50"}
-        return dc.held_to_words(view, hot, [], above)
+        return held_to_words(view, hot, [], above)
 
     found = reads("t1", named_motors(first, second))
     assert isinstance(found, ReadCalculation) and found.held, found
@@ -266,7 +266,7 @@ def test_the_number_in_what_the_catalog_calls_a_column_is_said_by_reading_it(fir
     # Nor is the number of another thing, whose word only ends as the catalog's does.
     told = definition("Hot", "Doctor 1 above 50 is hot.")
     above = {"kind": "condition", "condition": "motors.t1 > 50"}
-    [fault] = dc.held_to_words(named_motors("Motor 1 warmth", "Warmth"), told, [], above)
+    [fault] = held_to_words(named_motors("Motor 1 warmth", "Warmth"), told, [], above)
     assert fault.code == "number_unused"
     # In whichever language of the knowledge, or by another name of it.
     for more in (
@@ -290,7 +290,7 @@ def test_a_column_the_words_name_and_set_nothing_on_is_answered_for_by_its_claus
     above = {"kind": "condition", "condition": "checks.noise > 40"}
 
     def reads(d: DocumentDefinition, *quotes: str) -> ReadCalculation | list[dc.Fault]:
-        return dc.held_to_words(
+        return held_to_words(
             PLANT, d, [], above | {"left_out": [left_out(q, "note") for q in quotes]}
         )
 
@@ -315,9 +315,9 @@ def test_a_number_written_in_two_clauses_is_told_with_both():
     words = "A check is loud when its noise is above 40. It takes 3 looks to tell, 3 to be sure."
     loud = definition("Loud", words)
     above = {"kind": "condition", "condition": "checks.noise > 40"}
-    [fault] = dc.held_to_words(PLANT, loud, [], above)
+    [fault] = held_to_words(PLANT, loud, [], above)
     assert "It takes 3 looks" in fault.said and "tell, 3 to be sure" in fault.said
-    [fault] = dc.held_to_words(
+    [fault] = held_to_words(
         PLANT, loud, [], above | {"left_out": [left_out("It takes 3 looks to tell", "note")]}
     )
     assert fault.said.count("(in ") == 1 and "and in" not in fault.said
@@ -686,7 +686,7 @@ def test_the_rest_of_the_rows_are_one_class_and_the_last():
     record["classes"].append(
         {"name": "heavy wear", "condition": " TRUE ", "rest": "All  others are"}
     )
-    found = dc.held_to_words(PLANT, GRADES, [], record)
+    found = held_to_words(PLANT, GRADES, [], record)
     assert isinstance(found, ReadCalculation) and found.held["labels"]["otherwise"] == "heavy wear"
 
 
@@ -922,7 +922,7 @@ def test_a_list_written_as_text_with_a_bracket_too_many_is_read_as_it_is():
     of = definition("Checks made", "The number of checks.")
 
     def as_text(measures: str) -> ReadCalculation | list:
-        return dc.held_to_words(PLANT, of, [], {"kind": "measures", "measures": measures})
+        return held_to_words(PLANT, of, [], {"kind": "measures", "measures": measures})
 
     found = as_text(text)
     assert isinstance(found, ReadCalculation) and found.held is not None
@@ -940,7 +940,7 @@ class Writes:
 
     def converse(self, **request):
         self.asked.append(json.loads(json.dumps(request["messages"])))
-        call = {"toolUseId": "t", "name": dc.TOOL, "input": self.records.pop(0)}
+        call = {"toolUseId": "t", "name": dc.TOOL, "input": answered(request, self.records.pop(0))}
         return {
             "output": {"message": {"role": "assistant", "content": [{"toolUse": call}]}},
             "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
@@ -1002,7 +1002,7 @@ def test_the_word_of_another_definition_written_as_a_column_is_told_to_be_one():
     worn = definition("Worn", "A check is worn when its WI is above 20.")
 
     def told(sql: str, *named: DocumentDefinition) -> str:
-        [fault] = dc.held_to_words(PLANT, worn, named, {"kind": "condition", "condition": sql})
+        [fault] = held_to_words(PLANT, worn, named, {"kind": "condition", "condition": sql})
         assert fault.code == "sql"
         return fault.said
 
@@ -1365,7 +1365,7 @@ def named_by(found) -> list[list[str]]:
 def test_the_relation_the_words_tell_is_kept_though_another_has_reached_the_same_row(said, by):
     told, parted, rows = met_so_far()
     wrote = through("moves.metres * met.rated", ("met", TO_MET, said))
-    found = dc.held_to_words(told, LOAD, [], wrote)
+    found = held_to_words(told, LOAD, [], wrote)
     assert named_by(found) == [by]
     kept = HeldDefinition.model_validate(found.held)
     # Of the machine each move met, once some leave another; read by the one followed for both
@@ -1381,7 +1381,7 @@ def test_words_of_a_rule_it_carries_out_tell_a_relation_too():
     wrote = through("moves.metres * met.rated", ("met", TO_MET, "the one it met"))
     for use, by in (("computed", [TO_MET]), ("unchanged", [])):
         used = wrote | {"rules": [{"n": 1, "use": use}]}
-        assert named_by(dc.held_to_words(told, load, [], used, [rule])) == [by]
+        assert named_by(held_to_words(told, load, [], used, [rule])) == [by]
 
 
 def test_two_relations_of_one_table_are_each_told_by_the_words_or_asked_about():
@@ -1397,7 +1397,7 @@ def test_two_relations_of_one_table_are_each_told_by_the_words_or_asked_about():
     def of(*said: str):
         sql = "moves.metres * (met.rated - origin.rated)"
         roles = (("met", TO_MET, said[0]), ("origin", TO_LEFT, said[1]))
-        return dc.held_to_words(told, gain, [], through(sql, *roles))
+        return held_to_words(told, gain, [], through(sql, *roles))
 
     assert named_by(of(met, left)) == [[TO_MET], [TO_LEFT]]
     for said in (("", left), (met, ""), ("", "")):
@@ -1408,14 +1408,14 @@ def test_two_relations_of_one_table_are_each_told_by_the_words_or_asked_about():
     # One relation by two names is one, told by the words of either.
     sql = "moves.metres * (met.rated - again.rated)"
     twice = through(sql, ("met", TO_MET, met), ("again", TO_MET, ""))
-    assert named_by(dc.held_to_words(told, gain, [], twice)) == [[TO_MET], [TO_MET]]
+    assert named_by(held_to_words(told, gain, [], twice)) == [[TO_MET], [TO_MET]]
 
 
 def test_a_relation_is_written_with_the_words_that_tell_it_or_none():
     told, *_ = met_so_far()
     wrote = through("moves.metres * met.rated", ("met", TO_MET, "the machine it met"))
     del wrote["through"][0]["said"]
-    [fault] = dc.held_to_words(told, LOAD, [], wrote)
+    [fault] = held_to_words(told, LOAD, [], wrote)
     assert fault.code == "form" and "through.0.said" in fault.said
 
 
@@ -1472,18 +1472,18 @@ def test_a_variance_is_held_by_the_words_that_say_what_it_is_divided_by(
     words, said, sql, aggregation
 ):
     of = definition("Heat spread", words)
-    found = dc.held_to_words(PLANT, of, [], spread_by(sql, said))
+    found = held_to_words(PLANT, of, [], spread_by(sql, said))
     assert isinstance(found, ReadCalculation) and found.held, found
     [measure] = HeldDefinition.model_validate(found.held).measures
     assert (measure.aggregation, measure.column, found.left_out) == (aggregation, "heat", [])
     # What its sizes are called is left out of it, as of any number the words compute.
     of_sizes = definition("Heat spread", f"{words} Above 7 is uneven.")
     aside = spread_by(sql, said, left_out=[left_out("Above 7 is uneven.")])
-    found = dc.held_to_words(PLANT, of_sizes, [], aside)
+    found = held_to_words(PLANT, of_sizes, [], aside)
     assert isinstance(found, ReadCalculation) and found.left_out == ["Above 7 is uneven."]
     # Quoted from no words, or from others than its own, which of the two it is was chosen.
     for unsaid in (None, "", "  ", "divided by the number of machines"):
-        [fault] = dc.held_to_words(PLANT, of, [], spread_by(sql, unsaid))
+        [fault] = held_to_words(PLANT, of, [], spread_by(sql, unsaid))
         assert fault.code == "divisor" and "`missing`" in fault.said
 
 
@@ -1512,7 +1512,7 @@ def test_the_words_of_a_rule_it_carries_out_say_a_divisor_too():
     rule = Rule("A standard deviation divides by one less than the number of checks.")
     wrote = spread_by("STDDEV_SAMP(checks.heat)", "one less than the number of checks")
     for use, held_ in (("computed", True), ("unchanged", False)):
-        found = dc.held_to_words(PLANT, of, [], wrote | {"rules": [{"n": 1, "use": use}]}, [rule])
+        found = held_to_words(PLANT, of, [], wrote | {"rules": [{"n": 1, "use": use}]}, [rule])
         assert isinstance(found, ReadCalculation) is held_
         assert held_ or [f.code for f in found] == ["divisor"]
 
@@ -1520,7 +1520,7 @@ def test_the_words_of_a_rule_it_carries_out_say_a_divisor_too():
 def test_a_variance_made_of_averages_is_told_to_be_written_by_its_own_function():
     of = definition("Heat spread", "Heat spread is the population variance of the heat.")
     by_sums = "AVG(checks.heat * checks.heat) - AVG(checks.heat) * AVG(checks.heat)"
-    [fault] = dc.held_to_words(PLANT, of, [], spread_by(by_sums))
+    [fault] = held_to_words(PLANT, of, [], spread_by(by_sums))
     assert fault.code == "rounding" and "VAR_POP" in fault.said
     written_again = spread_by("VAR_POP(checks.heat)", "population variance")
     model = writes_sql(*[spread_by(by_sums), written_again] * 2)

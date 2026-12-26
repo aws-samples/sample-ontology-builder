@@ -6,7 +6,7 @@ fakes."""
 import json
 
 import pytest
-from figure_sql import as_written
+from figure_sql import as_written, held_to_words
 from test_calculation_reading import Writes, col, op
 from test_calculation_rules import HOTEL, STAYS, definition, measures, over, quoted, uses, where
 from test_query_semantics import snapshot
@@ -43,7 +43,7 @@ RIGHT = average(GUESTS, stated=uses("computed", "computed"))
 
 
 def held_to(d: DocumentDefinition, wrote: dict, *rules: Rule):
-    return dc.held_to_words(HOTEL, d, (), as_written(wrote), rules, UNDER)
+    return held_to_words(HOTEL, d, (), as_written(wrote), rules, UNDER)
 
 
 def codes(found: ReadCalculation | list) -> list[str]:

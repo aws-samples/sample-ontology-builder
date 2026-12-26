@@ -7,6 +7,7 @@ import json
 import re
 
 import pytest
+from figure_sql import answered
 from test_calculation_reading import definition
 from test_query_semantics import column, run, snapshot, table
 from test_same_rows import asked as warehouse
@@ -115,8 +116,8 @@ def asking(*missing, sql=CHARGE):
 def once(view, wrote, d=None, read=None):
     """One reading of a definition by a model that writes `wrote`, whatever it is told."""
 
-    def ask(_messages):
-        return json.loads(json.dumps(wrote))
+    def ask(messages):
+        return json.loads(json.dumps(answered({"messages": messages}, wrote)))
 
     found = dc._once(ask, view, d or charge(), [], [], {}, read_rows=read)
     assert isinstance(found, ReadCalculation)
@@ -377,9 +378,10 @@ class Model:
     def __init__(self, *records):
         self.records, self.calls = list(records), 0
 
-    def converse(self, **_):
+    def converse(self, **request):
         self.calls += 1
-        call = {"toolUseId": "t", "name": dc.TOOL, "input": self.records.pop(0)}
+        wrote = answered(request, self.records.pop(0))
+        call = {"toolUseId": "t", "name": dc.TOOL, "input": wrote}
         return {
             "output": {"message": {"role": "assistant", "content": [{"toolUse": call}]}},
             "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},

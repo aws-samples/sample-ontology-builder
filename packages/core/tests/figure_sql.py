@@ -2,11 +2,14 @@
 (core.query.written_sql, the other way round): what a test or a recorded reading holds as a
 spec's JSON, said as the model says it now."""
 
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from pydantic import TypeAdapter
 
+from core.knowledge.document_definitions import DocumentDefinition
+from core.query import document_calculation as dc
 from core.query.plan.expression import exact
 from core.query.spec import (
     Condition,
@@ -40,6 +43,29 @@ def as_written(wrote: Mapping[str, Any], names: Mapping[str, str] | None = None)
         each = [Measure.model_validate(m) for m in wrote["measures"]]
         said["measures"] = [{"label": m.label, "sql": sql.measure(m, each)} for m in each]
     return said | ({"through": sql.roles()} if sql.through else {})
+
+
+def held_to_words(
+    view: Any, d: DocumentDefinition, named: Sequence[DocumentDefinition], wrote: Any, *more: Any
+) -> Any:
+    """`dc.held_to_words` of a reading that quotes the definition's own first words as the clause
+    that says how it is computed (`says_how`), where it names none itself."""
+    return dc.held_to_words(view, d, named, _saying(wrote, d.word, dc.own_words(d)), *more)
+
+
+def answered(request: Mapping[str, Any], wrote: Mapping[str, Any]) -> dict[str, Any]:
+    """What a fake model writes to a request: `wrote`, with such a clause of the definition it
+    was given."""
+    given = json.loads(request["messages"][0]["content"][0]["text"])
+    said = given["definition"]
+    return _saying(wrote, given["word"], said if isinstance(said, str) else said[0]["says"])
+
+
+def _saying(wrote: Mapping[str, Any], word: str, words: str) -> dict[str, Any]:
+    aside = [x["quote"] for x in wrote.get("left_out") or [] if isinstance(x, dict)]
+    lines = [x for x in words.split("\n") if x.strip() and x.strip() != word]
+    free = [x for x in lines if not any(x in quote for quote in aside)]
+    return {"says_how": next(iter([*free, *lines]), ""), **wrote}
 
 
 def quoted(name: str) -> str:

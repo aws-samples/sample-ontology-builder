@@ -449,7 +449,7 @@ def test_two_limits_are_one_reading_where_they_compute_one_number(one, other, sa
     not decided there."""
     said = "Of a kiln, the heat and pots of its firings of the kind glaze: 3 or 4, 5, 0.5 of them."
     d = defined("Tried kiln", said)
-    whole = {"left_out": [{"quote": said, "why": "note"}]}
+    whole = {"left_out": [{"quote": "3 or 4, 5, 0.5 of them", "why": "note"}]}
     a, b = (held(d, kept(_limited(sql), **whole)) for sql in (one, other))
     assert dc.alike(STUDIO, a, b) is dc.alike(STUDIO, b, a) is same
 

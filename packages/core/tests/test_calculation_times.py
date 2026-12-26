@@ -14,6 +14,7 @@ from core.query import document_calculation as dc
 from core.query.held import HeldDefinition
 
 sys.path.insert(0, str(Path(__file__).parent))
+from figure_sql import held_to_words
 from test_plan_elapsed import KNOWN, ROWS, T, answered
 
 from core.query.spec import QuerySpec
@@ -27,7 +28,7 @@ def definition(word: str, said: str) -> DocumentDefinition:
 
 
 def read_as(said: str, word: str = "Rush job", **record) -> ReadCalculation | list[dc.Fault]:
-    return dc.held_to_words(KNOWN, definition(word, said), (), record)
+    return held_to_words(KNOWN, definition(word, said), (), record)
 
 
 def held(said: str, **record) -> HeldDefinition:

@@ -33,6 +33,11 @@ as SQL expressions, which code reads into a spec's structures (core.query.writte
 no SQL over the catalog is told back, and an operation no spec computes is what the definition
 lacks, whatever the model thinks of it. What it wrote is kept only where:
 
+- the clause that says how the number is made, which rows are meant, or what the column that
+  holds it measures, is quoted of the words it is written by, and is none that it leaves out:
+  of words that only say what a thing is, or tell it from another figure, the readers wrote a
+  count of the nearest table's rows, all three alike (2026-12-26). A formula written is that
+  clause, and so are the names of its classes (`_how_said`);
 - every rule given is answered, by its number: carried out by the calculation, the question's
   to say (its period, its groups, how it is shown), or of no effect on the number; one that has
   an effect and is not written leaves the definition its words (`_unanswered`, `_unwritten`).
@@ -82,6 +87,7 @@ another figure (`read_otherwise`).
 import hashlib
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
@@ -490,6 +496,14 @@ class Record(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # First, so that what the words say is looked for before anything is made of them.
+    says_how: str | None = Field(
+        default=None,
+        description="the clause that says how the number is made, which rows are meant, or what "
+        "the column that holds it measures, copied exactly from the definition, one of `others` "
+        "or a rule carried out. Omitted of a definition that writes a formula, of classes, and "
+        "where no words say it: kind is none",
+    )
     kind: Literal["figure", "condition", "classes", "measures", "none"]
     figure: str | None = Field(
         default=None, description="of a figure: the number of one row, one SQL expression"
@@ -1234,6 +1248,7 @@ def held_to_words(
     more = bool(carried) or list(answered.values()).count("computed") > 1
     same = _formula(d, named, reading, apart=more)
     faults = [
+        *_how_said(view, d, reading, whole),
         *_unanswered(
             "statement", "`stated`, one against another with its number in `of`", answered
         ),
@@ -1254,6 +1269,7 @@ def held_to_words(
         ),
         *([] if same is not False else [_FORMULA_APART]),
         *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
+        *([_ONLY_FILLED] if _only_filled(reading) else []),
         *_numbers(view, d, named, reading, same is True, rules, done, named_codes, meant),
         *([] if held is None else _names(view, d, named, reading, held)),
         *_called(reading, whole),
@@ -1440,6 +1456,82 @@ def _through(view: KnowledgeSnapshot, held: HeldDefinition) -> set[str]:
     }
 
 
+# ---- what says it is computed --------------------------------------------------------
+
+_NONE_SAY = (
+    "Words that only say what a thing or a piece of work is, what it is for, or that another "
+    "figure is not to be mixed with this one have no calculation: kind is then none, and "
+    "`missing` asks what is counted, and how"
+)
+
+
+def _how_said(
+    view: KnowledgeSnapshot, d: DocumentDefinition, reading: Reading, whole: str
+) -> list[Fault]:
+    """What is wrong with the clause quoted as saying how the number is made, or which rows are
+    meant (`says_how`): none is quoted, or only the word itself; no words given write it; or
+    the reading leaves it out as no part of the number. The word says it alone where a code it
+    reads is called so ("Spare", of a machine in state S)."""
+    if reading.record.kind == "classes" or formulas_written(d.parts):
+        return []
+    clause = reading.record.says_how or ""
+    pieces = [x for x in map(_letters, re.split(r"\.{3}|\u2026", clause)) if x]
+    read_ = {column for p in reading.parts() for column in _read_columns(p)}
+    codes = {
+        _letters(label.meaning)
+        for t in view.tables
+        for c in t.columns
+        if (t.id, c.name) in read_
+        for label in c.value_labels.values()
+    }
+    word = _letters(d.word)
+    if pieces == [word] and word in codes:
+        return []
+    if all(x in word for x in pieces):
+        told = (
+            "nothing is quoted in `says_how`: copy there exactly the clause of the definition, of "
+            "`others` or of a rule said to be computed that says how the number is made, which "
+            f"rows are meant, or what the column that holds it measures. {_NONE_SAY}"
+        )
+        return [Fault("how_unsaid", told)]
+    given = _letters(whole)
+    if not all(x in given for x in pieces):
+        told = (
+            f"`says_how` quotes what the words do not say: {clause!r}. It is copied exactly from "
+            "the definition, one of `others` or a rule said to be computed"
+        )
+        return [Fault("how_misquoted", told)]
+    if any(all(x in _letters(o.quote) for x in pieces) for o in reading.record.left_out):
+        told = (
+            "the clause in `says_how` is quoted in `left_out` too, as no part of the number: it "
+            f"is one or the other. {_NONE_SAY}"
+        )
+        return [Fault("how_left_out", told)]
+    return []
+
+
+def _letters(words: str) -> str:
+    """The letters and digits of words, without case: a clause copied with another mark, space
+    or bracket is that clause."""
+    return re.sub(r"[\W_]", "", unicodedata.normalize("NFKC", words)).casefold()
+
+
+_ONLY_FILLED = Fault(
+    "only_filled",
+    "all the condition says is that a column holds something, as every row of the thing does: it "
+    "tells no rows apart as the words do. Write what they say of the rows; where no column holds "
+    "it, ask in `missing` which rows are meant",
+)
+
+
+def _only_filled(reading: Reading) -> bool:
+    """Whether the rows a word means are only those with something in one column ("whatever a
+    smith mends", read as the repairs that name a smith): what stands in every row tells none
+    apart. One with nothing in it is another thing: what is open has no closing date."""
+    c = reading.condition
+    return isinstance(c, Condition) and c.op == "is not null" and not reading.limits
+
+
 # ---- the rules -----------------------------------------------------------------------
 
 
@@ -1619,7 +1711,7 @@ def _column_alone(d: DocumentDefinition, reading: Reading) -> bool:
     if any(figured(p) or (p.partial or {}).get("aggregation") for p in d.parts):
         return False
     if reading.figure is not None:
-        return reading.figure.column is not None
+        return reading.figure.column is not None or _of_some_rows(reading.figure)
     own = own_words(d)
     if len(reading.measures) != 1 or not any(
         c.why != "part_of_a_name" and c.quote in own for c in reading.record.left_out
@@ -1629,6 +1721,16 @@ def _column_alone(d: DocumentDefinition, reading: Reading) -> bool:
     said = {"count", "count_distinct"} | SPREADS
     values = only.column is not None and only.aggregation not in said
     return values and not only.filters and reading.record.pair is None
+
+
+def _of_some_rows(figure: Expression) -> bool:
+    """Whether a figure is one column of the rows a rule leaves in, and nothing of the others:
+    whose value it is, no more than the column by itself. Two columns chosen between are a
+    calculation ("the member's price, else the full one")."""
+    if figure.case is None or figure.case.otherwise is not None:
+        return False
+    of = [branch.then.column for branch in figure.case.branches]
+    return None not in of and len({(c.table, c.column) for c in of if c}) == 1
 
 
 _FORMULA_APART = Fault(

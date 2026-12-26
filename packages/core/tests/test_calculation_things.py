@@ -10,6 +10,7 @@ from datetime import date
 from statistics import mean, pvariance
 
 import pytest
+from figure_sql import answered, held_to_words
 from test_query_semantics import column, join, run, snapshot, table
 from test_same_rows import measured
 
@@ -209,7 +210,7 @@ def made(*sql: str, **more) -> dict:
 
 
 def read_as(d: DocumentDefinition, wrote: dict, *rules: Rule, view=STUDIO):
-    return dc.held_to_words(view, d, [], wrote, rules)
+    return held_to_words(view, d, [], wrote, rules)
 
 
 def held(d: DocumentDefinition, wrote: dict, *rules: Rule, view=STUDIO) -> HeldDefinition:
@@ -427,12 +428,12 @@ def test_the_word_itself_and_the_definitions_it_names_name_the_thing_too():
     # "The average load, by school": whose load it is stands in the load's own definition.
     load = defined("Load", "The pots a kiln fires in all.")
     mean_load = defined("Mean load", "The average Load of the potters of a school.")
-    found = dc.held_to_words(STUDIO, mean_load, [load], average)
+    found = held_to_words(STUDIO, mean_load, [load], average)
     assert isinstance(found, ReadCalculation) and found.held
     # A limit's thing is named by its own words first: a high one is no kiln here.
     high = defined("High", "A potter of a Load over 12.")
     limit = kept("EACH(firings.kiln_id, SUM(firings.pots)) > 12")
-    told = dc.held_to_words(STUDIO, high, [load], limit)
+    told = held_to_words(STUDIO, high, [load], limit)
     assert isinstance(told, list) and [f.code for f in told] == ["thing_unsaid"]
 
 
@@ -882,7 +883,7 @@ class Writes:
         self.records = list(records)
 
     def converse(self, **request):
-        call = {"toolUseId": "t", "name": dc.TOOL, "input": self.records.pop(0)}
+        call = {"toolUseId": "t", "name": dc.TOOL, "input": answered(request, self.records.pop(0))}
         return {
             "output": {"message": {"role": "assistant", "content": [{"toolUse": call}]}},
             "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
@@ -907,7 +908,7 @@ def test_a_number_of_each_thing_is_not_taken_of_one_row_by_another_word():
     level = MEAN_HEAT["en"]
     level = level.model_copy(update={"calculation": read_as(level, made(OF_EACH_KILN))})
     warm = defined("Warm firing", "A firing of a Mean kiln heat over 900.")
-    of_one = dc.held_to_words(STUDIO, warm, [level], kept("firings.heat > 900"))
+    of_one = held_to_words(STUDIO, warm, [level], kept("firings.heat > 900"))
     assert isinstance(of_one, ReadCalculation) and of_one.held
     assert dc.taken_of_one(of_one, level.calculation)
     warm = warm.model_copy(update={"calculation": of_one})

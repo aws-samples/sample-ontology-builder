@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from figure_sql import as_written
+from figure_sql import as_written, held_to_words
 from test_calculation_reading import Writes, col, num, op
 from test_query_semantics import column, run, snapshot, table
 
@@ -97,7 +97,7 @@ def quoted(value: str, words: str) -> dict:
 
 
 def read_as(d: DocumentDefinition, wrote: dict, *rules: Rule, named: tuple = (), view=HOTEL):
-    return dc.held_to_words(view, d, named, as_written(wrote), rules)
+    return held_to_words(view, d, named, as_written(wrote), rules)
 
 
 def held(d: DocumentDefinition, wrote: dict, *rules: Rule) -> HeldDefinition:

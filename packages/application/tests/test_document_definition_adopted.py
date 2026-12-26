@@ -8,6 +8,7 @@ words alone: its conditions, labels and route went with the candidate.
 Three synthetic definitions over a rental world: 주요 장르 (a list of genres), 강남점
 (a store's code), and the store of a rental read through the staff who handled it."""
 
+import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -368,7 +369,8 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first, missi
         if missing:
             lack = {"name": "base", "why": "which_rows", "asks": "Which trips count?"}
             result = {"kind": "none", "missing": [lack, lack]}
-        call = {"toolUseId": "t", "name": dc.TOOL, "input": result}
+        said = json.loads(request["messages"][0]["content"][0]["text"])["definition"]
+        call = {"toolUseId": "t", "name": dc.TOOL, "input": {"says_how": said, **result}}
         return {
             "output": {"message": {"role": "assistant", "content": [{"toolUse": call}]}},
             "usage": {"inputTokens": 1, "outputTokens": 1},

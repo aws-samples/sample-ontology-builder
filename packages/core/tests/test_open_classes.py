@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 import pytest
+from figure_sql import held_to_words
 from test_calculation_reading import PLANT, definition, rows
 from test_calculation_reading import Writes as Records
 from test_held_answer import NoModel, Writes
@@ -129,7 +130,7 @@ def record(*each: dict, **more) -> dict:
 def read_as(said: str | DocumentDefinition, wrote: dict):
     """What code makes of one reading of the words on the checks of a plant."""
     d = definition("Wear", said) if isinstance(said, str) else said
-    return dc.held_to_words(PLANT, d, [], wrote)
+    return held_to_words(PLANT, d, [], wrote)
 
 
 def held(said: str, wrote: dict) -> HeldDefinition:
@@ -244,7 +245,7 @@ def test_what_the_words_leave_open_besides_is_asked_with_the_limit():
     # A rule of its document it says it does not write, and a relation the words do not tell.
     d, rule = definition("Wear", BESIDE), Rule(says="Wear is of the checks since the last repair.")
     unwritten = record(LIGHT, HEAVY, rules=[{"n": 1, "use": "unwritten"}])
-    found = dc.held_to_words(PLANT, d, [], unwritten, [rule])
+    found = held_to_words(PLANT, d, [], unwritten, [rule])
     assert [(x.name, x.asks) for x in found.lacks] == [
         (rule.says, ""),
         (HEAVY["name"], HEAVY["asks"]),
@@ -345,7 +346,7 @@ def test_a_value_one_reading_takes_for_a_limit_is_none(words, names, clause):
         assert kept.open_classes == [OpenClass(name=names[1], says=clause, asks="Which?")]
         assert found.left_out == [clause]
     # Called all the other rows by its own name, no words make it so: its number is left unsaid.
-    [fault] = dc.held_to_words(PLANT, d, [], record(full, limit(names[1], None, rest=names[1])))
+    [fault] = held_to_words(PLANT, d, [], record(full, limit(names[1], None, rest=names[1])))
     assert fault.code == "number_unused"
 
 
