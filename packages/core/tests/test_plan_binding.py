@@ -548,6 +548,19 @@ def test_a_distance_is_the_number_told_however_it_is_written(written):
     assert (m.part.role, m.part.number, m.written) == ("weight", "0.2", "(0.2 * relation)")
 
 
+def test_a_number_computed_otherwise_leaves_the_parts_after_it_to_be_checked():
+    """The 50 is measured from, as a root; the 0.2 told after it is on another column."""
+    told = parts(
+        figure=plus(distance(50), times(num(0.2), col("relation"))),
+        words="the distance from 50 and 0.2 of relation",
+    )
+    assert [p.number for p in told.parts] == ["50", "50", "0.2"]
+    other = plus(root(50), times(num(0.2), col("utilization_ratio")))
+    assert [
+        (m.part.number, m.written) for m in misbound(spec(measures=[avg_of(other)]), [told])
+    ] == [("0.2", "(0.2 * utilization_ratio)")]
+
+
 def test_a_distance_from_another_number_is_another():
     """Its 50 is written, from where nothing is measured."""
     other = plus(times(num(0.2), root(40)), times(num(50), col("relation")))
@@ -572,9 +585,10 @@ def test_an_end_of_a_range_is_the_limit_that_keeps_what_is_just_at_it(op, ends, 
     ranged = {**threshold("between"), "value": ends}
     found = misbound(spec(measures=COUNT, filters=[ranged]), [told])
     assert (found == []) is bound
-    # A list of values has no ends.
-    listed = {**threshold("in"), "value": ends}
-    assert misbound(spec(measures=COUNT, filters=[listed]), [told]) != []
+    # A list of values has no ends, nor has a range written with one alone or as one text.
+    for op_of, value in (("in", ends), ("between", ["0.3"]), ("between", "0.3")):
+        written = {**threshold(op_of), "value": value}
+        assert misbound(spec(measures=COUNT, filters=[written]), [told]) != []
 
 
 BY_CUSTOMER = [{"table": "bank.risk", "column": "customer_id", "label": "customer"}]
@@ -606,6 +620,13 @@ def test_a_limit_on_the_figure_of_a_group_is_one_on_what_the_figure_is_made_of()
     over = {"figure": {"measure": 0, "op": ">", "value": 0.3}}
     level = {"labels": {"branches": [{"when": over, "label": "high"}]}, "label": "level"}
     assert misbound(spec(measures=[of_column, level], dimensions=BY_CUSTOMER), [HIGH]) == []
+    # A limit on a figure the spec has not is left to the compiler's word.
+    none = spec(
+        measures=[of_column],
+        dimensions=BY_CUSTOMER,
+        compare=[{"measure": 1, "op": ">", "value": 0.3}],
+    )
+    assert [m.written for m in misbound(none, [HIGH])] == ["compare[0]"]
     # Not on another column's, nor on a number of rows.
     other = {**of_column, "column": "utilization_ratio"}
     assert [m.written for m in misbound(grouped(other), [HIGH])] == ["compare[0]"]

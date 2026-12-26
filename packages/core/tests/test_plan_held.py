@@ -709,6 +709,13 @@ def test_the_writer_is_told_each_id_it_wrote_amiss_and_every_id_held():
         f"이 대화의 정의: {d.id} ('risk score', figure), {h.id} ('high risk', condition). "
         "figure는 식(expression)의 자리에, condition은 조건의 자리에 그 id를 그대로 쓰세요."
     )
+    # None of them held whole: no id to give in its place.
+    in_parts = d.model_copy(update={"whole": False})
+    unnamed = placed(spec(measures=[avg_of({"definition": "d00000000"})]), {d.id: in_parts})
+    assert unnamed.repair({d.id: in_parts}) == (
+        "[held.unknown] 스펙이 쓴 정의 id가 대화의 정의와 맞지 않습니다:\n"
+        '- {"definition": "d00000000"}: 이 id의 정의가 없습니다'
+    )
 
 
 # Canonical structure.
@@ -742,6 +749,7 @@ def test_condition_groups_are_sets_an_in_list_too_and_a_group_of_one_its_conditi
 
 
 SEGMENT_A = {"table": "bank.risk", "column": "segment", "op": "=", "value": "A"}
+SEGMENT_B = {**SEGMENT_A, "value": "B"}
 OVERDUE = {"table": "bank.risk", "column": "overdue_ratio", "op": ">", "value": "0.3"}
 LOW_RELATION = {"table": "bank.risk", "column": "relation", "op": "<", "value": "2"}
 
@@ -1048,6 +1056,46 @@ def test_every_definition_held_whole_is_compared_whatever_is_held_before_it():
     over = {"compared": {"expression": SCORE, "op": ">", "value": 5}}
     out = hand_written(spec(measures=COUNT, filters=[over]), {flag.id: flag, d.id: d}, "q")
     assert out.unequal == () and out.spec.filters == [ConditionTree(definition=flag.id)]
+
+
+def test_a_definition_passed_over_leaves_the_ones_after_it_to_be_compared():
+    """Of the figures, and of the conditions: one that is not what is written, one the spec
+    refers to beside another number, one whose number is the question's own."""
+    first = score()
+    load = plus(times(num(0.7), col("overdue_ratio")), times(num(0.3), col("utilization_ratio")))
+    turned = plus(times(num(0.3), col("overdue_ratio")), times(num(0.7), col("utilization_ratio")))
+    second = score("load = 0.7 x overdue + 0.3 x utilization", load)
+    second = second.model_copy(update={"id": "d00000008", "term": "load"})
+    figures = {first.id: first, second.id: second}
+    for beside in ([], [avg_of({"definition": first.id})]):
+        out = hand_written(spec(measures=[*beside, avg_of(turned, "load")]), figures, "q")
+        at = f"measures[{len(beside)}].expression"
+        assert out.unequal == (Unequal(second.id, "load", at),)
+    late, used = high(), {**OVERDUE, "column": "utilization_ratio", "value": "0.8"}
+    heavy = _held_condition("heavy user: utilization over 0.8", {"all_of": [used]})
+    heavy = heavy.model_copy(update={"id": "d00000007", "term": "heavy user"})
+    conditions = {late.id: late, heavy.id: heavy}
+    limit = {**used, "op": ">="}
+    for beside, asked in (([], "utilization over 0.8?"), ([{"definition": late.id}], "q")):
+        out = hand_written(spec(measures=COUNT, filters=[*beside, limit]), conditions, asked)
+        assert out.unequal == (Unequal(heavy.id, "heavy user", f"filters[{len(beside)}]"),)
+
+
+def test_an_all_of_not_written_leaves_the_ones_after_it_to_be_found():
+    watched = watch_list()
+    calm = _held_condition(
+        "calm: segment B, relation under 2", {"all_of": [SEGMENT_B, LOW_RELATION]}
+    )
+    calm = calm.model_copy(update={"id": "d00000006"})
+    held = {watched.id: watched, calm.id: calm}
+    out = hand_written(spec(measures=COUNT, filters=[SEGMENT_B, LOW_RELATION]), held, "q")
+    assert out.unequal == () and out.spec.filters == [ConditionTree(definition=calm.id)]
+    # Nor does one written by a relationship it names none of: that one stays as it is written.
+    routed = [{**c, "via": ["by_role"]} for c in (OVERDUE, SEGMENT_A)]
+    written = spec(measures=COUNT, filters=[*routed, SEGMENT_B, LOW_RELATION])
+    out = hand_written(written, held, "q")
+    assert out.unequal == ()
+    assert out.spec.filters == [*written.filters[:2], ConditionTree(definition=calm.id)]
 
 
 def watch_list() -> HeldDefinition:
