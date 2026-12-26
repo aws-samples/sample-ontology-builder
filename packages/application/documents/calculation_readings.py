@@ -45,6 +45,7 @@ from application.documents.statement_bearings import load_bearings, sections_of
 from application.knowledge.document_definitions import (
     MEASURE_SCAN_BYTES,
     computed,
+    counted,
     figured,
     listed,
     pending,
@@ -53,7 +54,7 @@ from application.knowledge.document_definitions import (
 from application.knowledge.expansion_store import ExpansionRepository
 from core.analysis.athena import QueryResult
 from core.documents.bearings import DocumentBearings, parts_of
-from core.documents.definition_rules import Rule, rules_on, rules_saying
+from core.documents.definition_rules import Rule, rules_on, rules_saying, rulings
 from core.documents.model import DocumentAnalysis
 from core.knowledge.document_definitions import (
     QUOTED,
@@ -75,6 +76,7 @@ from core.query.definition_choice import definitions_said
 from core.query.document_held import minted
 from core.query.plan.same_rows import Chain
 from core.query.read_again import standing
+from core.web.structured import CODE_TIERS
 
 log = logging.getLogger(__name__)
 
@@ -90,8 +92,8 @@ READ_FOR_S = 420.0
 REGISTER_RESERVE_S = 120.0
 # What a reading mostly takes: with less than this before it would be let go, none is begun.
 READING_S = 60.0
-# The documents whose rules one definition is read with, and the rules it answers for: more of
-# either is not read right, and the definition keeps its words.
+# The documents whose own definitions one is read with the rules of, and the rules it answers
+# for: more of either is not read right, and the definition keeps its words.
 MOST_TOLD = 12
 MOST_RULES = 120
 # Why a word is not held whose own statements say one thing two ways (document_calculation).
@@ -275,13 +277,22 @@ class CalculationReader:
         @cache
         def stated(document_id: str) -> tuple[DocumentAnalysis, DocumentBearings | None] | None:
             """What a document states and what its rules bear on (nothing, of one with no rule
-            to ask of); None while that is still to be read."""
+            to ask of, or read by code); None while that is still to be read."""
             if (analysis := analysed(document_id)) is None:
                 return None
             bearings = load_bearings(self.files, project, document_id, analysis.version)
-            return (
-                None if bearings is None and parts_of(analysis.statements) else (analysis, bearings)
-            )
+            if bearings is None and parts_of(analysis.statements):
+                its = self.documents.get(project, document_id)
+                if its is None or its.source is None or its.source.reading not in CODE_TIERS:
+                    return None
+            return analysis, bearings
+
+        @cache
+        def ruling() -> dict[str, list[str]]:
+            """What the rules of each other document say."""
+            beside = [d.id for d in self.documents.list(project) if d.id != document]
+            found = {at: analysed(at) for at in beside if usable(project, at)}
+            return {at: rulings(a.statements) for at, a in found.items() if a is not None}
 
         @cache
         def defines(document_id: str) -> Callable[[str], list[str]]:
@@ -313,14 +324,22 @@ class CalculationReader:
             of += [o.document_id for o in dc.told_by(snapshot, d, built_on, [*related, *beside])]
             if (many := len(set(of))) > MOST_TOLD:
                 return ReadCalculation(why="rules_many", detail=[f"{many} documents"])
+            says = definitions_said(snapshot, [d.word, *built_on])
+            # One that defines none of them may rule of them all the same: a memo that says
+            # from which day a handbook's figure is counted otherwise. What a thing is called
+            # is said in passing everywhere: of those, of the words that count alone.
+            counting = [d.word, *of_words, *(o.word for o in named if counted(o))]
+            says_these = definitions_said(snapshot, counting)
+            beyond = [at for at, each in ruling().items() if any(map(says_these, each))]
+            of = [*dict.fromkeys(of)]
+            beyond = [at for at in beyond if at not in of]
             said = [dc.own_words(o) for o in [d, *named]]
             # What the analysis says of one read in its passage is no rule beside it.
             said += [p.meaning for o in [d, *named] for p in o.parts if p._passage]
-            says = definitions_said(snapshot, [d.word, *built_on])
             rules: list[Rule] = []
             read_in: dict[str, int] = {}
             files: dict[str, str] = {}
-            for at in dict.fromkeys(of):
+            for at in [*of, *beyond]:
                 if (held := stated(at)) is None:
                     return None
                 analysis, bearings = held
@@ -338,7 +357,8 @@ class CalculationReader:
                 if at != document or bearings is None:
                     mine = [*itself, *built_on, *defines(at)("\n".join(said))]
                     placed = {r.says for r in found}
-                    more = rules_saying(analysis.statements, says, said, bearings, mine)
+                    these = says_these if at in beyond else says
+                    more = rules_saying(analysis.statements, these, said, bearings, mine)
                     found += [r for r in more if r.says not in placed]
                 its = self.documents.get(project, at)
                 if at != document:

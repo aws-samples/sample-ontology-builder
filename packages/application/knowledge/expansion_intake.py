@@ -3,7 +3,7 @@
 import logging
 import math
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from threading import RLock
@@ -280,7 +280,10 @@ class ExpansionIntake:
         return with_calculations(self.registry.records, document, current, calculations)
 
     def counted_with(
-        self, document: Document, place: Callable[[list[DocumentDefinition]], object]
+        self,
+        document: Document,
+        place: Callable[[list[DocumentDefinition]], object],
+        rules: Collection[str] = (),
     ) -> list[str]:
         """The other documents whose figures this one may change
         (document_definitions.counted_with)."""
@@ -289,7 +292,7 @@ class ExpansionIntake:
         current = self._stored_snapshot(document)
         if current is None:
             return []
-        return counted_with(self.registry.records, document, current, place)
+        return counted_with(self.registry.records, document, current, place, rules)
 
     def _stored_snapshot(self, document: Document):
         """The active knowledge as stored (its metric ids those questions read); None

@@ -80,6 +80,12 @@ def rules_on(
     return _given([s for s in statements if s.id in taken], said)
 
 
+def rulings(statements: Sequence[DocumentStatement]) -> list[str]:
+    """What each rule of a document says, with the words quoted of it: a document that defines
+    no word of a figure may rule of it all the same (`rules_saying`)."""
+    return [f"{s.text}\n{s.evidence.quote}" for s in statements if s.kind == "rule"]
+
+
 def rules_saying(
     statements: Sequence[DocumentStatement],
     says: Callable[[str], Collection[str]],

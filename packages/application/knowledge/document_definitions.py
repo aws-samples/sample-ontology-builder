@@ -2153,13 +2153,14 @@ def counted_with(
     document: Document,
     current: KnowledgeSnapshot,
     place: Callable[[list[DocumentDefinition]], object],
+    rules: Collection[str] = (),
 ) -> list[str]:
     """The other documents whose figures this one may change: each with a definition its
-    words compute whose word this one's definitions say, or that names a word they say. Such
-    a figure is read with the rules of both (application/documents/calculation_readings),
-    and one read before this document was published no longer is. `place`: gives definitions
-    the passages they are read in (application/documents/passages), asked for those whose
-    quotes name none."""
+    words compute whose word this one's definitions or `rules` (what its rules say) say, or
+    that names a word they say. Such a figure is read with the rules of both (application/
+    documents/calculation_readings), and one read before this document was published no longer
+    is. `place`: gives definitions the passages they are read in (application/documents/
+    passages), asked for those whose quotes name none."""
     from core.query.definition_choice import definitions_said
     from core.query.document_calculation import own_words
 
@@ -2171,10 +2172,12 @@ def counted_with(
         for i, d in enumerate(every)
         if d.document_id != document.id and (computed(d) or d.calculation or i in aside)
     ]
-    if not ours or not figures:
+    if not (ours or rules) or not figures:
         return []
     said = definitions_said(current, [d.word for d in every])
     told = dict.fromkeys(word for text in ours for word in said(text))
+    ruled = definitions_said(current, [d.word for d in every if counted(d)])
+    told |= dict.fromkeys(word for text in rules for word in ruled(text))
     names = definitions_said(current, told)
 
     def changed(of: list[DocumentDefinition]) -> dict[str, None]:
@@ -2184,6 +2187,10 @@ def counted_with(
     rest = [d for d in figures if d.document_id not in by_quotes]
     place(rest)
     return [*by_quotes, *changed(rest)]
+
+
+# What a structure holds that says how a number is made or which rows are meant.
+COUNTS = ("aggregation", "conditions", "comparisons", "related_rows", "code_labels")
 
 
 def computed(d: DocumentDefinition) -> bool:
@@ -2208,13 +2215,20 @@ def computed(d: DocumentDefinition) -> bool:
         if told.unmapped and (told.conditions or told.comparisons or told.related_rows):
             return True
         read = part
-    counts = ("aggregation", "conditions", "comparisons", "related_rows", "code_labels")
-    if any(read.get(key) for key in counts):
+    if any(read.get(key) for key in COUNTS):
         return False
     said = written_numbers("\n".join([*d.quotes, d.meaning]))
     if written_numbers(d._passage or "") - said:
         return True
     return bool(said and read.get("column"))
+
+
+def counted(d: DocumentDefinition) -> bool:
+    """Whether a definition says how a number is made, or which rows its word means: what is
+    ruled of the word changes what is counted by it. Not one that says what a thing is, or in
+    which column it stands, and no more."""
+    read = d.structure or d.partial or {}
+    return computed(d) or any(read.get(key) for key in COUNTS)
 
 
 def _rows(

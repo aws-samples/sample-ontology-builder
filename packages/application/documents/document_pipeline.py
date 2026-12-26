@@ -1570,12 +1570,15 @@ class DocumentPipeline:
         """The other documents whose figures this one may change, read again with its rules
         (document_definitions.counted_with)."""
         from application.documents.passages import Passages
+        from core.documents.definition_rules import rulings
 
         if self.expansion is None or not (self.document_calculations and self.document_bearings):
             return []
         passages = Passages(self.files, self.documents, document.project_id)
         try:
-            return self.expansion.counted_with(document, passages.place)
+            analysis = passages.analysis(document.id)
+            rules = rulings(analysis.statements) if analysis is not None else []
+            return self.expansion.counted_with(document, passages.place, rules)
         except Exception as error:
             log.warning("document.calculations_beside error=%s", type(error).__name__)
             return []

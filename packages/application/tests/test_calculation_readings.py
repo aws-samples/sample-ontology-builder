@@ -39,7 +39,14 @@ from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from core.documents.bearings import Bearing, DocumentBearings
-from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence, Segment
+from core.documents.model import (
+    Document,
+    DocumentAnalysis,
+    DocumentSource,
+    DocumentStatement,
+    Evidence,
+    Segment,
+)
 from core.knowledge.definition_structure import read_definition
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
 from core.knowledge.model import STORED
@@ -538,6 +545,182 @@ def test_a_document_that_says_the_word_is_read_with_it_once_its_own_rules_are(re
     assert given == {"Reach": [next(iter(changes))]}
 
 
+RULED = [
+    ("Reach", "From 1 May the reach of a move called off is counted."),
+    ("도달거리", "5월 1일부터는 취소한 이동도 도달거리에 넣는다."),
+    ("到達距離", "5月1日から、取り消した移動も到達距離に数える。"),
+]
+
+
+@pytest.mark.parametrize(("word", "rule"), RULED)
+@pytest.mark.parametrize("defines", ["", "Depot"])
+def test_a_document_that_defines_none_of_a_figure_s_words_rules_of_it_all_the_same(
+    reader, monkeypatch, word, rule, defines
+):
+    """A memo of nothing but the change, or that defines something else: the figure was read
+    without it, and counted the old way after the day it names (2026-12-26)."""
+    reader.documents.put_new(published("memo"))
+    off = f"A move called off adds nothing to {word}."
+    ruled(reader, "guide", {off: word})
+    ruled(reader, "memo", {rule: defines, "The depot is kept by the clerk.": defines})
+    key = bearings_key("p", "memo", 1)
+    unread = reader.files.items.pop(key)
+    asked: list[tuple[str, list[tuple[str, str]]]] = []
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules):
+        asked.append((d.word, [(r.says, r.about) for r in rules]))
+        return ReadCalculation(held={"id": "reach"})
+
+    monkeypatch.setattr(module.dc, "read", read)
+    records = InMemoryExpansionRepository()
+    if defines:
+        # What its rules bear on is still to be read: the figure waits for it.
+        [found] = reader(KNOWN, [definition(word)], records)
+        assert asked == [] and found.calculation is None
+        reader.files.items[key] = unread
+    [found] = reader(KNOWN, [definition(word)], records)
+    assert asked == [(word, [(off, ""), (rule, defines)])]
+    assert found.calculation is not None
+    assert found.calculation.rules_of == {"guide": 1, "memo": 1}
+    # And the memo, published after the guide, starts the reading of the guide's figure.
+    _keep_pending(records, "p", definition(word).model_copy(update={"candidate_id": "c0"}))
+    assert counted_with(records, published("memo"), KNOWN, unplaced) == []
+    assert counted_with(records, published("memo"), KNOWN, unplaced, [rule]) == ["guide"]
+
+
+def test_a_document_that_rules_of_other_things_alone_is_not_read_with_a_figure(reader, monkeypatch):
+    """One not to be used, or whose rules say none of its words."""
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Reach"})
+    for document in ("notes", "gone"):
+        reader.documents.put_new(published(document))
+        ruled(reader, document, {"Doors are blue.": "Door"})
+    ruled(reader, "gone", {"The reach is doubled.": "Door"})
+    away = published("gone").model_copy(update={"status": "failed"})
+    reader.documents.put(away)
+    # Nor one that only tells something of them.
+    reader.documents.put_new(published("news"))
+    ruled(reader, "news", {"The reach was praised by the board.": "Door"})
+    news = load_analysis(reader.files, "p", "news", 1)
+    told = [
+        s.model_copy(update={"kind": "fact"} if s.kind == "rule" else {}) for s in news.statements
+    ]
+    save_analysis(reader.files, news.model_copy(update={"statements": told}))
+    # What is still to be read of one is waited for only where it rules of them.
+    key = bearings_key("p", "notes", 1)
+    unread = reader.files.items.pop(key)
+    given = rules_given(monkeypatch)
+    reader(KNOWN, [definition("Reach")], InMemoryExpansionRepository())
+    assert given == {"Reach": ["A move called off reaches nothing."]}
+    # Of one whose own word holds another word, it rules by that.
+    night, door = definition("Night door", meaning="The same by night."), definition("Door")
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Night door"}, night.meaning)
+    reader(KNOWN, [night, door], InMemoryExpansionRepository())
+    assert "Night door" not in given
+    reader.files.items[key] = unread
+    reader(KNOWN, [night, door], InMemoryExpansionRepository())
+    assert "Doors are blue." in given["Night door"]
+
+
+def test_a_rule_elsewhere_of_a_word_a_figure_is_built_on_is_given_with_it(reader, monkeypatch):
+    """Said in its words, or in those quoted of it."""
+    reader.documents.put_new(published("memo"))
+    reach, span = definition("Reach", meaning="The Span of a move, twice."), definition("Span")
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Reach"}, reach.meaning)
+    ruled(reader, "memo", {"It is measured on the ground.": "Depot"})
+    memo = load_analysis(reader.files, "p", "memo", 1)
+    quote = "A span is measured on the ground from 1 May."
+    [other, rule] = memo.statements
+    rule = rule.model_copy(update={"evidence": rule.evidence.model_copy(update={"quote": quote})})
+    save_analysis(reader.files, memo.model_copy(update={"statements": [other, rule]}))
+    given = rules_given(monkeypatch)
+    reader(KNOWN, [reach, span], InMemoryExpansionRepository())
+    assert given == {
+        "Reach": ["A move called off reaches nothing.", "It is measured on the ground."],
+        "Span": ["It is measured on the ground."],
+    }
+
+
+DEPOT = {"table": "dw.moves"}
+MOVES = {"table": "dw.moves", "column": "state"}
+
+
+@pytest.mark.parametrize(
+    ("says", "is_given"),
+    [
+        # What a thing is, or in which column it stands.
+        (DEPOT, False),
+        (MOVES, False),
+        # Which rows are meant by it, whole or in part, and what a code of it is.
+        ({**DEPOT, "conditions": [{**MOVES, "op": "=", "value": "A"}]}, True),
+        (
+            {"mapped": False, "comparisons": [{**DEPOT, "column": "a", "op": ">", "other": "b"}]},
+            True,
+        ),
+        ({**DEPOT, "code_labels": [{**MOVES, "value": "A", "label": "depot"}]}, True),
+        ({"mapped": False, "code_labels": [{**MOVES, "value": "A", "label": "depot"}]}, True),
+    ],
+)
+def test_a_thing_said_in_passing_brings_no_rules_of_a_document_that_defines_nothing_of_a_figure(
+    reader, monkeypatch, says, is_given
+):
+    """What a figure counts is said in every other document ("the depot is locked at six"):
+    of those that define none of its words, only what is ruled of a word that says what is
+    counted. One that defines a word of it is read whole, as before."""
+    reach = definition("Reach", meaning="How far a move gets from a depot.")
+    held = "structure" if says.get("mapped", True) else "partial"
+    depot = definition("Depot", meaning="Where a move begins.").model_copy(
+        update={"kind": "definition", held: {"mapped": True, **says}}
+    )
+    rule = "The depot is locked at six."
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Reach"}, reach.meaning)
+    for document in ("memo", "manual"):
+        reader.documents.put_new(published(document))
+    ruled(reader, "memo", {rule: "Gate"})
+    ruled(reader, "manual", {})
+    records = InMemoryExpansionRepository()
+    given = rules_given(monkeypatch)
+    reader(KNOWN, [reach, depot], records)
+    own = ["A move called off reaches nothing."]
+    assert given["Reach"] == [*own, *([rule] if is_given else [])]
+    for n, d in enumerate([reach, depot]):
+        _keep_pending(records, "p", d.model_copy(update={"candidate_id": f"c{n}"}))
+    again = counted_with(records, published("memo"), KNOWN, unplaced, [rule])
+    assert again == (["guide"] if is_given else [])
+    # Of one that rules of the figure too, that alone.
+    late = "From 1 May the reach is told at night."
+    ruled(reader, "memo", {rule: "Gate", late: "Gate"})
+    reader(KNOWN, [reach, depot], InMemoryExpansionRepository())
+    assert given["Reach"] == [*own, *([rule] if is_given else []), late]
+    ruled(reader, "memo", {rule: "Gate"})
+    # One that defines a word which says the figure's, whatever its rules say.
+    old = definition("Old reach", "manual", "Reach the old way.")
+    swept = "The depot is swept at ten."
+    ruled(reader, "manual", {swept: "Old reach", late: "Old reach"}, old.meaning)
+    _keep_pending(records, "p", old.model_copy(update={"candidate_id": "c2"}))
+    for at in ("CANDIDATE#c0", "CANDIDATE#c1", "CANDIDATE#c2"):
+        records.transact("p", {at: None}, {at: {"status": "open"}})
+    reader(KNOWN, [reach, depot], records)
+    assert given["Reach"] == [*own, swept, late, *([rule] if is_given else [])]
+
+
+@pytest.mark.parametrize("reading", ["C", "D", "A"])
+def test_a_page_read_by_code_is_not_waited_for(reader, monkeypatch, reading):
+    """What its lines bear on is asked of no model, and would never be read."""
+    page = published("page").model_copy(
+        update={
+            "source": DocumentSource(collection_id="c", import_id="i", path="p", reading=reading)
+        }
+    )
+    reader.documents.put_new(page)
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Reach"})
+    ruled(reader, "page", {"The reach is told in metres.": "Door"})
+    reader.files.items.pop(bearings_key("p", "page", 1))
+    given = rules_given(monkeypatch)
+    reader(KNOWN, [definition("Reach")], InMemoryExpansionRepository())
+    both = ["A move called off reaches nothing.", "The reach is told in metres."]
+    assert given == ({} if reading == "A" else {"Reach": both})
+
+
 @pytest.mark.parametrize(
     ("meaning", "about"),
     [
@@ -822,9 +1005,20 @@ def test_a_reading_not_back_in_time_is_let_go_and_those_read_are_kept(reader, mo
         released.set()
 
 
-def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(reader, monkeypatch):
+@pytest.mark.parametrize(
+    ("other", "meaning", "stood"),
+    [
+        ("Old way", "Reach was worked out by the old way.", False),
+        # It defines nothing of the figure: only its rule says the word.
+        ("Depot", "A depot is where the moves end.", True),
+    ],
+)
+def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(
+    reader, monkeypatch, other, meaning, stood
+):
     """From the publication of one to that of the other: the guide's figure is held with its
-    own rules, is used no more once the memo says its word, and is held again with both."""
+    own rules, is used no more once the memo's definitions say its word, and is held again
+    with both."""
     artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
     publish_version(artifacts, versions, KNOWN, origin="t", applied="automatic", replaces=None)
     records = InMemoryExpansionRepository()
@@ -872,10 +1066,11 @@ def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(reader, monke
     assert module.dc.as_read(KNOWN, first["Reach"], list(first.values())) is not None
     asked.clear()
     reader.documents.put_new(published("memo").model_copy(update={"name": "Memo.pdf"}))
-    publish("memo", {may: "Old way"}, "Reach was worked out by the old way.")
+    publish("memo", {may: other}, meaning)
     now = figures()
     # The figure as it was is one read without the memo.
-    assert module.dc.as_read(KNOWN, first["Reach"], list(now.values())) is None
+    held = module.dc.as_read(KNOWN, first["Reach"], list(now.values()))
+    assert (held is not None) is stood
     assert ("Reach", [(off, ""), (may, "Memo.pdf")]) in asked
     again = now["Reach"].calculation
     assert again is not None and again.rules_of == {"guide": 1, "memo": 1}
