@@ -776,10 +776,12 @@ def test_how_far_apart_the_numbers_of_each_lie_is_held_to_the_words_for_its_divi
     assert faults(within, made(sql)) == ["divisor"]
     squares = "AVG(firings.heat * firings.heat) - AVG(firings.heat) * AVG(firings.heat)"
     assert faults(within, made(f"AVG(EACH(firings.kiln_id, {squares}))")) == ["rounding"]
-    # One made of the numbers of each is read as any is.
+    # One made of the numbers of each is told as any is.
     of_each_ = "EACH(firings.kiln_id, AVG(firings.heat))"
     squares = f"AVG({of_each_}) * AVG({of_each_})"
-    assert open_for(among, made(f"AVG({of_each_} * {of_each_}) - {squares}"))[0][1] == "operation"
+    assert faults(among, made(f"AVG({of_each_} * {of_each_}) - {squares}")) == ["rounding"]
+    shares = f"AVG({of_each_} / EACH(firings.kiln_id, SUM(firings.pots)))"
+    held(defined("Heat a pot", "The heats of a kiln by its pots, on average."), made(shares))
 
 
 def test_the_things_no_row_is_of_are_not_left_out_of_an_average_unsaid():

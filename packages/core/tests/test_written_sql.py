@@ -2,6 +2,8 @@
 computes what the same SQL gives where the engine runs it, and what it cannot be read from is
 told apart, what is no SQL over the catalog from what no spec computes. Synthetic tables."""
 
+from decimal import Decimal
+
 import pytest
 from figure_sql import Written
 from pydantic import TypeAdapter
@@ -9,8 +11,17 @@ from test_query_semantics import _plain, _ran, column, join, loaded, run, snapsh
 
 from core.analysis.json_text import JsonField
 from core.knowledge.json_columns import with_field_columns
-from core.query.spec import ColumnRef, Condition, ConditionTree, Dimension, Measure, QuerySpec
+from core.query.spec import (
+    ColumnRef,
+    Condition,
+    ConditionTree,
+    Derived,
+    Dimension,
+    Measure,
+    QuerySpec,
+)
 from core.query.written_sql import (
+    Limit,
     NotComputed,
     NotRead,
     Reader,
@@ -695,9 +706,14 @@ def test_what_stands_with_a_limit_is_a_condition_of_its_own():
         f"{HEAT} > 80 OR checks.heat > 5",  # one of the two is enough
         f"{HEAT} > 80 OR {HEAT} < 5",
         f"NOT ({HEAT} BETWEEN 5 AND 10)",
-        f"{HEAT} > EACH(checks.machine_id, AVG(checks.noise))",
+        # Beside a value of the thing's own row.
         f"{HEAT} > machines.rated",
-        f"{HEAT} * 2 > 80",
+        f"{HEAT} / machines.rated > 2",
+        # Of two things, of rows that count by other words, and of two tables'.
+        f"{HEAT} > EACH(moves.from_id, AVG(moves.metres))",
+        f"{HEAT} - EACH(checks.machine_id, MIN(checks.heat), 'ever since') > 3",
+        "EACH(machines.machine_id, SUM(checks.heat)) > EACH(machines.machine_id, COUNT(moves.*))",
+        f"{HEAT} BETWEEN 5 AND EACH(checks.machine_id, AVG(checks.noise))",
         "EACH(checks.machine_id, MAX(EACH(checks.check_id, SUM(checks.heat)))) > 3",
         # Of the rows of two tables, and of the one row picked among a thing's.
         "EACH(machines.machine_id, SUM(checks.heat) / COUNT(moves.*)) > 3",
@@ -720,6 +736,63 @@ def test_what_stands_with_a_limit_is_a_condition_of_its_own():
 def test_a_condition_no_rows_elsewhere_can_be_held_to_is_not_computed(sql):
     with pytest.raises(NotComputed, match="EACH"):
         Reader(PLANT).things(sql)
+
+
+NOISE = "EACH(checks.machine_id, AVG(checks.noise))"
+
+
+@pytest.mark.parametrize(
+    ("sql", "number", "held"),
+    [
+        (f"{HEAT} * 2 > 80", "AVG(checks.heat) * 2", "> 80"),
+        (
+            "2 * EACH(checks.machine_id, MAX(checks.heat) - MIN(checks.heat)) > 80",
+            "2 * (MAX(checks.heat) - MIN(checks.heat))",
+            "> 80",
+        ),
+        (f"80 >= 2 * ({HEAT} - {NOISE})", "2 * (AVG(checks.heat) - AVG(checks.noise))", "<= 80"),
+        (
+            f"{HEAT} / ({HEAT} - {NOISE}) > 3",
+            "AVG(checks.heat) / (AVG(checks.heat) - AVG(checks.noise))",
+            "> 3",
+        ),
+        (
+            f"COALESCE({HEAT} - {NOISE}, 0) < 5",
+            "COALESCE(AVG(checks.heat) - AVG(checks.noise), 0)",
+            "< 5",
+        ),
+        # One of them against the other: what is between the two, against 0.
+        (f"{HEAT} > {NOISE}", "AVG(checks.heat) - AVG(checks.noise)", "> 0"),
+        (f"{HEAT} < {NOISE} + 5", "AVG(checks.heat) - (AVG(checks.noise) + 5)", "< 0"),
+        (f"NOT {HEAT} - 1 < 3 * {NOISE}", "AVG(checks.heat) - 1 - 3 * AVG(checks.noise)", ">= 0"),
+        # By the words that have every row count, where all of them stand on those.
+        (
+            f"{HEAT[:-1]}, 'ever since') = 2 * {NOISE[:-1]}, 'ever since')",
+            "AVG(checks.heat) - 2 * AVG(checks.noise), 'ever since'",
+            "= 0",
+        ),
+    ],
+)
+def test_what_is_made_of_numbers_of_one_thing_is_a_number_of_it(sql, number, held):
+    def unnamed(one: Limit) -> Limit:
+        measures = [m.model_copy(update={"label": ""}) for m in one.of.measures]
+        of = one.of.model_copy(update={"measures": measures, "sql": ""})
+        return one.model_copy(update={"of": of})
+
+    reader, alone = Reader(PLANT), Reader(PLANT)
+    own, [limit] = reader.things(sql)
+    _, [one] = alone.things(f"EACH(checks.machine_id, {number}) {held}")
+    assert own is None and unnamed(limit) == unnamed(one)
+    # The 0 two of them are held against is no number the words have to say, however written.
+    said = [x.numbers - x.free for x in (reader, alone)]
+    assert said[0] == said[1] and (Decimal(0) in said[0]) is ("COALESCE" in sql)
+
+
+def test_a_limit_of_0_is_left_unsaid_only_by_what_is_between_two_numbers():
+    for number in ("AVG(checks.heat)", "AVG(checks.heat) - 5", "SUM(checks.heat) / COUNT(*)"):
+        reader = Reader(PLANT)
+        reader.things(f"EACH(checks.machine_id, {number}) > 0")
+        assert Decimal(0) in reader.numbers - reader.free
 
 
 def test_what_each_thing_comes_to_is_made_of_figures_of_its_rows_as_a_measure_is():
@@ -854,6 +927,16 @@ def test_a_figure_of_the_numbers_of_each_thing_reads_them_by_their_places():
     measures, numbers = read(("n", f"AVG({rate}) / AVG({total})"))
     assert [m.column for m in measures] == ["m2", "m0", None]
     assert [m.aggregation for m in numbers] == ["sum", "count", None]
+    # Made of two numbers of each, it is one of it.
+    parts = "EACH(checks.machine_id, SUM(checks.heat)) / EACH(checks.machine_id, COUNT(checks.*))"
+    for sql in (rate, parts):
+        [mean], numbers = read(("n", f"AVG({sql})"))
+        assert (mean.aggregation, mean.column) == ("avg", "m2")
+        assert [m.aggregation for m in numbers] == ["sum", "count", None]
+        assert numbers[-1].derive == Derived(op="ratio", of=0, other=1)
+    assert [m.aggregation for m in read(("n", f"AVG({HEAT} * 2)"))[1]] == ["avg", None]
+    [added], [m] = read(("n", f"SUM(COALESCE({total}, 0))"))  # none adds nothing
+    assert (added.aggregation, m.aggregation) == ("sum", "sum")
     # How far apart the numbers of the things lie, and the average of how far each one's rows do.
     [among], [mean] = read(("n", f"STDDEV_SAMP({HEAT})"))
     assert (among.aggregation, among.column, mean.aggregation) == ("stddev_samp", "m0", "avg")
@@ -870,7 +953,8 @@ def test_a_figure_of_the_numbers_of_each_thing_reads_them_by_their_places():
         f"AVG(CASE WHEN checks.heat > 3 THEN {HEAT} END)",
         f"SUM(DISTINCT {HEAT})",
         f"COUNT({HEAT})",
-        f"AVG({HEAT} * 2)",
+        f"AVG({HEAT} * machines.rated)",
+        f"AVG({HEAT} / EACH(moves.from_id, SUM(moves.metres)))",
         f"AVG(COALESCE({HEAT}, 0))",
         "AVG(EACH(checks.machine_id, COALESCE(AVG(checks.heat), 0)))",
         "SUM(EACH(checks.machine_id, COALESCE(SUM(checks.heat), 0) + COUNT(checks.*)))",

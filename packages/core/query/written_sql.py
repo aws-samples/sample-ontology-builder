@@ -506,6 +506,23 @@ class Reader:
         ever = "".join(str(x.this) for x in said)
         return Each(by=by, measures=figures, ever=ever, zero=zero, sql=self._written(e))
 
+    def _of_one(self, e: exp.Expr) -> exp.Expr:
+        """What is made of numbers of one thing as a number of it, which it is:
+        `EACH(k, a) / EACH(k, b)` is `EACH(k, a / b)`. `e` itself where they are by more than
+        one column, only some count every row whenever it is of, or a value of the thing's own
+        row stands beside them."""
+        e = _open(e)
+        numbers = [x for x in e.walk() if _is_each(x)]
+        if _is_each(e) or not numbers or any(len(x.expressions) < 2 for x in numbers):
+            return e
+        beside = e.transform(lambda x: exp.Literal.number(1) if _is_each(x) else x)
+        said = {tuple(map(self._written, (key, *more))) for key, _, *more in map(_given, numbers)}
+        if len(said) > 1 or any(isinstance(x, exp.Column) for x in beside.walk()):
+            return e
+        made = e.transform(lambda x: exp.Paren(this=_given(x)[1]) if _is_each(x) else x)
+        key, _, *more = _given(numbers[0])
+        return exp.Anonymous(this="EACH", expressions=[key, made, *more])
+
     def _of_rows(self, e: exp.Expr, by: ColumnRef) -> list[Measure]:
         """The figures of the rows of each thing that `e` is made of."""
         return _Figures(self, key=by).read([("", self._named(e.sql(dialect="trino")))])
@@ -544,6 +561,12 @@ class Reader:
             other = e.expression
             if self._literal(_open(of)) is not None:
                 of, op, other = other, _FLIPPED[op], of
+            elif self._literal(_open(other)) is None:
+                # One number of a thing against another of it: what is between them, against 0.
+                of = exp.Sub(
+                    this=exp.Paren(this=of.copy()), expression=exp.Paren(this=other.copy())
+                )
+                other = exp.Literal.number(0)
             held = [(op if so else _OPPOSITE[op], other)]
         elif isinstance(e, exp.Is) and _nothing(e.expression):
             # Of no value: none of its rows holds one.
@@ -561,7 +584,7 @@ class Reader:
         or what is made of a few (spec.RowsHaving), all of them of one table's and none of one
         row picked among them. `whole`: the comparison it is in."""
         e, zero = self._bare(e)
-        each = self._each(e)
+        each = self._each(self._of_one(e))
         if each is None:
             raise NotComputed(self._written(whole))
         figures = each.figures()
@@ -594,6 +617,8 @@ class Reader:
                 f"{self._written(whole)} is {'always' if so else 'never'} so of a number of rows"
             )
         limit = Limit(of=each, op=op, value=value)
+        if value == 0 and _between(each.measures[-1]):
+            self.free.add(Decimal(0))  # one of the two is more than the other
         if met_by_none(limit) is None:
             raise NotComputed(self._written(whole))
         return limit
@@ -1219,7 +1244,7 @@ class _Figures:
         # "CASE WHEN ... THEN x END": x of the rows it holds on.
         inside, when = self._of_some(inside)
         kept += [read._rows(w) for w in when]
-        if _is_each(numbered := self._as_a_number(inside)):
+        if _is_each(numbered := read._of_one(self._as_a_number(inside))):
             if distinct or kept or type(e) not in _AGGREGATES:
                 raise NotComputed(read._written(e))
             return self._of_each(numbered, _AGGREGATES[type(e)])
@@ -1858,6 +1883,11 @@ def _is_each(e: exp.Expr) -> bool:
     return isinstance(e, exp.Anonymous) and str(e.this).upper() == "EACH"
 
 
+def _given(each: exp.Expr) -> list[exp.Expr]:
+    """What stands in an EACH, each by itself."""
+    return [x.copy() for x in each.expressions]
+
+
 def _together(e: exp.Expr) -> Iterator[exp.Expr]:
     """The conditions `e` is all of."""
     e = _open(e)
@@ -1866,6 +1896,14 @@ def _together(e: exp.Expr) -> Iterator[exp.Expr]:
         yield from _together(e.expression)
     else:
         yield e
+
+
+def _between(m: Measure) -> bool:
+    """Whether a number is what is between two others, each made of figures."""
+    made = None if m.derive is None else formula_of(m.derive)
+    if made is None or made.op != "-" or made.left is None or made.right is None:
+        return False
+    return bool(made.left.reads() and made.right.reads())
 
 
 def met_by_a_count(op: CompareOp, value: float) -> tuple[bool, ...]:
@@ -1890,6 +1928,27 @@ def formula_of(derive: Derived) -> FigureFormula:
         return derive.formula
     two = [FigureFormula(measure=i) for i in (derive.of, derive.other) if i is not None]
     return FigureFormula(op=_MADE_BY[derive.op], left=two[0], right=two[-1])
+
+
+def of_their_parts(measures: Sequence[Measure], each: Each) -> list[Measure]:
+    """Figures of the numbers of each thing (`Reader.over`), one of a number made of others as
+    one of what is computed of those: each of them is a number of the thing too."""
+
+    def number(e: FigureFormula) -> Expression:
+        if e.measure is not None:
+            return Expression(column=ColumnRef(table=OVER, column=f"m{e.measure}"))
+        if e.number is not None:
+            return Expression(number=e.number)
+        return _op(_some(e.op), number(_some(e.left)), number(_some(e.right)))
+
+    def of(m: Measure) -> Measure:
+        at = m.column if m.table == OVER else None
+        made = None if at is None else each.measures[int(at[1:])].derive
+        if made is None:
+            return m
+        return m.model_copy(update={"column": None, "expression": number(formula_of(made))})
+
+    return [of(m) for m in measures]
 
 
 def always_there(measures: Sequence[Measure]) -> bool:

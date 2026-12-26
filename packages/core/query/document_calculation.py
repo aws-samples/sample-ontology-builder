@@ -155,6 +155,7 @@ from core.query.written_sql import (
     Reader,
     Through,
     any_or_none,
+    of_their_parts,
     told_as,
     yes_or_no,
 )
@@ -560,8 +561,10 @@ class Reading:
     def of_many(self) -> list[Sequence[Measure]]:
         """The numbers of many rows it computes, with those they are made of: its own, those of
         each thing they are of, and those its things are held to."""
-        each = [*([self.over] if self.over is not None else []), *(x.of for x in self.limits)]
-        return [self.measures, *(x.measures for x in each)]
+        limits = [x.of.measures for x in self.limits]
+        if self.over is None:
+            return [self.measures, *limits]
+        return [of_their_parts(self.measures, self.over), self.over.measures, *limits]
 
 
 def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:

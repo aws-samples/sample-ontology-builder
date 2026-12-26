@@ -45,6 +45,7 @@ HARSH = {
     "ja": defined("過酷な窯", "熱と器の数を足した値の平均が905を超える窯を過酷な窯とする。"),
 }
 OVER_905 = "EACH(firings.kiln_id, AVG(firings.heat + firings.pots)) > 905"
+KINDS = ("glaze", "bisque")
 
 
 @pytest.mark.parametrize("language", HARSH)
@@ -89,6 +90,32 @@ def test_a_thing_is_told_by_the_share_of_its_rows(language):
     # Under a half is k2, of none in 2; k4 was never fired and has no share.
     fewer = held(GLAZED[language], kept(SHARE.replace(">=", "<")))
     assert counted(fewer) == 1
+
+
+GLOSSY = {
+    "en": defined("Glossy kiln", "A kiln of more glaze firings than bisque ones."),
+    "ko": defined("광택 가마", "glaze 소성이 bisque 소성보다 많은 가마."),
+    "ja": defined("艶の窯", "glazeの焼成がbisqueの焼成より多い窯。"),
+}
+
+
+@pytest.mark.parametrize("language", GLOSSY)
+def test_a_thing_is_told_by_one_number_of_its_rows_against_another(language):
+    """Written as two numbers of it, or as one made of them: it is one reading."""
+    glaze, bisque = (f"COUNT(firings.*) FILTER (WHERE firings.kind = '{k}')" for k in KINDS)
+    of_each_ = "EACH(firings.kiln_id, {})".format
+    two = held(GLOSSY[language], kept(f"{of_each_(glaze)} > {of_each_(bisque)}"))
+    assert dc.alike(
+        STUDIO, two, held(GLOSSY[language], kept(f"{of_each_(f'{glaze} - {bisque}')} > 0"))
+    )
+    kinds = {k: [r[4] for r in rows] for k, rows in of_each(1).items()}
+    assert counted(two) == sum(x.count("glaze") > x.count("bisque") for x in kinds.values()) == 2
+    # A kiln of no firing has as many of the one as of the other: none.
+    no_more = held(GLOSSY[language], kept(f"{of_each_(glaze)} <= {of_each_(bisque)}"))
+    assert counted(no_more) == len(ROWS["studio.kilns"]) - 2
+    # One day against another is no number a limit is of.
+    late = f"{of_each_('MAX(firings.day)')} > {of_each_('MIN(firings.day)')}"
+    assert faults(GLOSSY[language], kept(late)) == ["rows_in.having_number"]
 
 
 BUSY = {
@@ -462,6 +489,17 @@ NUMBERS = [
 ]
 
 
+def _kept_of(db, rows) -> set[str]:
+    """The machines rows elsewhere keep, as the engine runs the question."""
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="plant.machines", aggregation="count", label="n")],
+        dimensions=[Dimension(table="plant.machines", column="machine_id", label="machine")],
+        rows_in=[rows],
+    )
+    return {machine for machine, *_ in _ran(db, compiled(PLANT, spec).sql)}
+
+
 @pytest.mark.parametrize("number", NUMBERS)
 def test_what_is_held_keeps_the_things_the_sql_keeps(number):
     """As the engine reads the SQL over the checks of each machine: one with no check has the
@@ -484,16 +522,38 @@ def test_what_is_held_keeps_the_things_the_sql_keeps(number):
             continue
         rows = _rows_in(PLANT, limit, "plant.machines")
         assert rows is not None
-        spec = QuerySpec(
-            answerable=True,
-            measures=[Measure(table="plant.machines", aggregation="count", label="n")],
-            dimensions=[Dimension(table="plant.machines", column="machine_id", label="machine")],
-            rows_in=[rows],
-        )
-        found = {machine for machine, *_ in _ran(db, compiled(PLANT, spec).sql)}
+        found = _kept_of(db, rows)
         assert found == {machine for (machine,) in _ran(db, f"{each} {sign} {value}")}, written
         held_to.add(frozenset(found))
     assert len(held_to) > 1 and refused_ < 30
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("AVG(checks.heat)", "AVG(checks.noise)"),
+        ("COUNT(checks.check_id) FILTER (WHERE checks.state = 'ok')", "COUNT(checks.noise) / 2"),
+        ("SUM(checks.turns)", "2 * MAX(checks.turns)"),
+        ("MAX(checks.noise) - MIN(checks.noise)", "MIN(checks.turns) + 20"),
+    ],
+)
+def test_two_numbers_of_one_thing_keep_the_things_the_sql_keeps(one, other):
+    """Each by itself in the SQL: what is between the two is none where either has none."""
+    db, of = (
+        loaded(PLANT, OF_CHECKS),
+        "(SELECT {} FROM plant.checks WHERE machine_id = m.machine_id)",
+    )
+    each = "EACH(checks.machine_id, {})".format
+    kept_, sides = set(), [of.format(x) for x in (one, other)]
+    for sign in ("=", "!=", ">", ">=", "<", "<="):
+        _, [limit] = Reader(PLANT).things(f"{each(one)} {sign} {each(other)}")
+        rows = _rows_in(PLANT, limit, "plant.machines")
+        assert rows is not None
+        found = _kept_of(db, rows)
+        sql = f"SELECT machine_id FROM plant.machines m WHERE {sides[0]} {sign} {sides[1]}"
+        assert found == {machine for (machine,) in _ran(db, sql)}, sign
+        kept_.add(frozenset(found))
+    assert len(kept_) > 1
 
 
 def test_a_number_of_rows_over_another_less_one_is_no_limit_a_spec_keeps():
