@@ -148,10 +148,13 @@ def _dotted(name: str) -> list[str]:
 
 def _of_default_scope(found: Review, read: dict[str, Any]) -> bool:
     """Whether a doubt is only of the asker's default scope (read_as.default_scope): an
-    extra condition on a column the default filter held. The scope is the project's own,
-    told to the reviewer; a doubt of it alone is not one, whatever the reviewer said."""
+    extra condition on a column the default filter held, by either name it is told by (its
+    table's id, or the one SQL writes). The scope is the project's own, told to the
+    reviewer; a doubt of it alone is not one, whatever the reviewer said."""
     return found.kind == "condition_extra" and any(
-        same_column(found.column, scope["column"]) for scope in read.get("default_scope") or []
+        same_column(found.column, named)
+        for scope in read.get("default_scope") or []
+        for named in (scope["column"], scope.get("in_sql", ""))
     )
 
 

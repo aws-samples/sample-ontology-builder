@@ -622,11 +622,11 @@ class Reviewed:
         }
 
 
-def _reviewed_answer(model: Reviewed, later=()):
+def _reviewed_answer(model: Reviewed, later=(), known: KnowledgeSnapshot | None = None):
     from core.query.answer import answer
 
     return answer(
-        "svc-x 디바이스 수", knowing(), client=model, model_id="m",
+        "svc-x 디바이스 수", known or knowing(), client=model, model_id="m",
         run_sql=lambda *_: QueryResult(["n"], [["2"]], 0), today=T,
         later=list(later), check=True,
     )  # fmt: skip
@@ -682,6 +682,48 @@ def test_a_later_path_s_sql_holding_the_default_is_reviewed_with_it_too():
     [reviewed] = model.reviews
     told = json.loads(reviewed["messages"][0]["content"][0]["text"])["read_as"]
     assert told["default_scope"][0]["column"] == "dw.devices.customer_id"
+
+
+# Tables the knowledge keeps by an id that is no name of their source's: the reviewer writes
+# a column as the SQL does, by the source's name.
+BY_ID = {name: "table_" + f"{i:032x}" for i, name in enumerate((DEVICES, TICKETS, SERVICES), 1)}
+
+
+@pytest.mark.parametrize("path", ["queryspec", "ontop"])
+def test_the_default_scope_of_a_table_kept_by_an_id_is_known_by_either_of_its_names(path):
+    import json
+
+    from core.knowledge.identifier_references import remap_references
+    from core.query.path import Path as LaterPath
+    from core.query.read import answer_read
+
+    known = remap_references(knowing(), BY_ID)
+    unplanned = QuerySpec(answerable=False, unsupported="재집계", reason="표현 못 함")
+    held = PathAnswer(
+        status="answered", sql=HELD, columns=["n"], rows=[["2"]],
+        read=answer_read(known, HELD, None),
+    )  # fmt: skip
+    later = [LaterPath("ontop", lambda *_: held)] if path == "ontop" else []
+    spec = remap_references(devices(), BY_ID) if path == "queryspec" else unplanned
+    for said in ("dw.devices.customer_id", "customer_id", f"{BY_ID[DEVICES]}.customer_id"):
+        model = Reviewed(spec, SCOPE_DOUBT | {"column": said}, SCOPE_DOUBT)
+        given = _reviewed_answer(model, later, known)
+        assert (given.status, given.engine) == ("answered", path), said
+        assert "doubted" not in [f.kind for f in given.fallthrough], said
+        [reviewed] = model.reviews  # one review, the doubt ignored: no reading again
+        told = json.loads(reviewed["messages"][0]["content"][0]["text"])["read_as"]
+        assert told["default_scope"] == [
+            {
+                "term": OURS,
+                "column": f"{BY_ID[DEVICES]}.customer_id",
+                "values": ["c-001"],
+                "in_sql": "dw.devices.customer_id",
+            }
+        ]
+    # The like-named column of a table it does not hold here is another: still doubted.
+    other = SCOPE_DOUBT | {"column": "dw.tickets.customer_id"}
+    given = _reviewed_answer(Reviewed(spec, other, other), later, known)
+    assert "condition_extra" in [f.difference for f in given.fallthrough]
 
 
 # One population split across tables (a region per table), each with its own customer

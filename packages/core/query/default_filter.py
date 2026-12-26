@@ -735,14 +735,20 @@ def default_filter_notes(
     return said
 
 
-def _scope_said(term: TermKnowledge, ref: TermRef) -> dict[str, Any]:
-    return {"term": term.term, "column": f"{ref.table}.{ref.column}", "values": list(ref.values)}
+def _scope_said(snapshot: KnowledgeSnapshot, term: TermKnowledge, ref: TermRef) -> dict[str, Any]:
+    """A default filter as the reviewer is told it: its column by its table's id, as the
+    reading writes it, and by the name SQL writes (`in_sql`) where the id is not that name."""
+    column = f"{ref.table}.{ref.column}"
+    said = {"term": term.term, "column": column, "values": list(ref.values)}
+    table = next((t for t in snapshot.tables if t.id == ref.table), None)
+    in_sql = column if table is None else f"{table.database}.{table.name}.{ref.column}"
+    return said if in_sql.casefold() == column.casefold() else said | {"in_sql": in_sql}
 
 
 def spec_scope(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[dict[str, Any]]:
     """The default filters `spec` was counted with (its defaulted terms, on the tables it
     reads), as the reviewer is told them: the asker's scope, not a condition it added."""
-    return [_scope_said(term, ref) for term, ref in placed_refs(snapshot, spec)]
+    return [_scope_said(snapshot, term, ref) for term, ref in placed_refs(snapshot, spec)]
 
 
 def sql_scope(
@@ -754,7 +760,7 @@ def sql_scope(
 ) -> list[dict[str, Any]]:
     """The default filters SQL a path wrote holds (unapplied_notes' held), as spec_scope."""
     return [
-        _scope_said(term, ref)
+        _scope_said(snapshot, term, ref)
         for term, ref, read in _judged(snapshot, question, tables, sql, used_terms)
         if read == "held"
     ]
