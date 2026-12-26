@@ -8125,6 +8125,7 @@ ONE_ROW_KINDS = (
     "tables",
     "time",
     "averaged",
+    "overall",
 )
 
 
@@ -8135,7 +8136,7 @@ def _one_row_world(c: Chooser) -> World:
     days = sorted(DAYS)[:6]
     pay_rule, player_rule = c.chance(0.3), c.chance(0.3)
     keyed = {"key_columns": ["row_id"], "key_verified": True} if c.chance(0.75) else {}
-    servers = [(s, c.pick(["a", "b", None])) for s in ("s1", "s2")[: c.int(1, 2)]]
+    servers = [(s, c.pick(["a", "b", None]), n) for n, s in enumerate(("s1", "s2")[: c.int(1, 2)])]
     players = [
         (
             p,
@@ -8175,7 +8176,11 @@ def _one_row_world(c: Chooser) -> World:
     tables = [
         _table(
             SERVERS,
-            [_col("server_id", "string", "identifier"), _col("zone", "string", "code")],
+            [
+                _col("server_id", "string", "identifier"),
+                _col("zone", "string", "code"),
+                _col("floor", "bigint", "measure"),
+            ],
             role="dimension",
             key_columns=["server_id"],
             key_verified=True,
@@ -8415,10 +8420,23 @@ def one_row_example(c: Chooser, kind: str | None = None) -> Example:
             [["player_id"], ["player_id"], ["player_id", "paid_on"], ["order_no"], ["paid_on"]]
         )
         score = Measure(table=PAY, aggregation="avg", label="점수 평균")
-        number = Expression(column=ColumnRef(table=PLAYERS, column="score"))
+        scored = (PLAYERS, "score")
+        of = c.pick([scored, scored, scored, (SERVERS, "floor")])
+        number = Expression(column=ColumnRef(table=of[0], column=of[1]))
         measures = [counted, score.model_copy(update={"expression": number})]
         filters = [_one_row(c, each=each), *([leaf] if c.chance(0.4) else [])]
         dims = c.pick([[], [], [Dimension(table=PAY, column="platform", label="나눔")]])
+    elif kind == "overall":
+        # Each group's beside the same of every row: either, both or neither of the rows kept.
+        figure = c.pick([counted, summed])
+        measures = [figure, figure.model_copy(update={"label": "전체", "overall": Overall()})]
+        for i in c.subset([0, 1], 0, 2):
+            measures[i] = own(measures[i], _one_row(c), *([leaf] if c.chance(0.3) else []))
+        dims = dims or [Dimension(table=PAY, column="platform", label="나눔")]
+        if c.chance(0.4):
+            labels = _labels(c, lambda: c.pick([_one_row(c), leaf]))
+            dims = [Dimension(table=PAY, label="구분", labels=labels)]
+        filters = [_one_row(c)] if c.chance(0.3) else []
     spec = QuerySpec(answerable=True, measures=measures, dimensions=dims, filters=filters, **more)
     return Example(w, spec, feats)
 

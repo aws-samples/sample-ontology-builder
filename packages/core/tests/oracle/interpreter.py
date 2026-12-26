@@ -4636,8 +4636,10 @@ def interpret(
             interpret(snapshot, spec, rows, readings | {way}, shown, counted_only=counted_only)
             for way in ways or [f"{ONE_ROW_TAKEN}{{}}"]
         ]
-        others = [x for a in found for x in (a, *a.either)][1:]
-        return replace(found[0], either=[x for x in others if x.rows != found[0].rows])
+        first, *others = [x for a in found for x in (a, *a.either)]
+        # (the rows a cut inside tied values may show too: those it chose among)
+        said = (first.rows, first.candidates)
+        return replace(first, either=[x for x in others if (x.rows, x.candidates) != said])
     answer = _interpret(snapshot, spec, rows, readings, counted_only)
     answer = _decimals_shown(snapshot, spec, answer)
     gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])

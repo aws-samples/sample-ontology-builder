@@ -6,6 +6,7 @@ snapshot was taken on in each bucket, each row's gap (D13), and which row is the
 its thing (cond.one_row).
 """
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -431,9 +432,9 @@ def told_apart(
     """`table`'s rows with what each is of its thing, for each of `picks` (definition table
     cond.one_row): of the rows alike in every column that says the thing, those that can be the
     one first, then by their order; a row of no value in one of those columns is of no thing. The
-    table is read once: a row's place is a window's over its rows. `rules`: a parent's, told of
-    its rows and not kept by (one they leave out is of no thing, and still the parent of the rows
-    that name it); the counted table's own are conditions on its rows already."""
+    table is read once: a row's place is a window's over its rows. `rules`: a parent's, whose rows
+    they leave out cannot be the one (the rows that name such a parent are left out by the same
+    rules, which they inherit); the counted table's own are conditions on its rows already."""
     taken = {c.name for c in table.knowledge.columns}
 
     def named(word: str) -> str:
@@ -442,7 +443,7 @@ def told_apart(
         return name
 
     ruled = all_of([_rule(q, r, q.base) for r in rules if not (q.drop_hidden and r.hidden)])
-    asked = [ruled]
+    asked: list[exp.Expr | None] = []
     for p in picks:
         among = [condition(q, c) for c in p.among]
         asked.append(all_of([ruled, *among] if ruled is not None else among))
@@ -464,9 +465,8 @@ def told_apart(
             exp.EQ(this=col(q.base, next(read)), expression=number(1)) if x is not None else None
             for x in asked
         ]
-    ruled, *can_be = asked
     marks: dict[str, exp.Expr] = {}
-    for p, one in zip(picks, can_be, strict=True):
+    for p, one in zip(picks, asked, strict=True):
         each = [q.ref(c) for c in p.each]
         order = [
             exp.Ordered(this=q.ref(c), desc=not least, nulls_first=False) for c, least in p.order
@@ -481,8 +481,6 @@ def told_apart(
         if one is not None:
             first = exp.and_(one, first)
         of_none: list[exp.Expr] = [exp.Is(this=x.copy(), expression=exp.Null()) for x in each]
-        if ruled is not None:
-            of_none.append(exp.not_(exp.paren(ruled.copy())))
         marks[named(ONE_ROW)] = exp.Case(
             ifs=[
                 exp.If(this=any_of(of_none), true=exp.Null()),
@@ -510,9 +508,9 @@ def finish_told_apart(query: exp.Expr) -> None:
     it picks one row of a thing wherever it reads the table, and those still alike say the same
     (definition table cond.one_row); and no column is carried that nothing reads."""
     told = [s for s in query.find_all(exp.Subquery) if TOLD_APART in s.meta]
-    read: dict[str, set[str]] = {}
+    read: defaultdict[str, set[str]] = defaultdict(set)
     for c in query.find_all(exp.Column) if told else ():
-        read.setdefault(c.table, set()).add(c.name)
+        read[c.table].add(c.name)
     alike: dict[str, set[str]] = {}
     for s in told:
         alike.setdefault(s.meta[TOLD_APART][0], set()).update(read[s.alias])
@@ -534,7 +532,9 @@ def finish_told_apart(query: exp.Expr) -> None:
 
 
 def _only(rows: exp.Subquery, names: set[str]) -> None:
-    rows.this.set("expressions", [x for x in rows.this.expressions if x.alias in names])
+    """The rows with those columns alone: with none, where they are only counted."""
+    kept = [x for x in rows.this.expressions if x.alias in names]
+    rows.this.set("expressions", kept or [number(1)])
 
 
 def _with_gaps(q: _Query, source: exp.Expr, n: Gaps, joined: list[JoinN1]) -> exp.Expr:

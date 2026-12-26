@@ -17,8 +17,11 @@ from core.query.spec import (
     ConditionTree,
     Dimension,
     InnerQuery,
+    LabelBranch,
+    Labels,
     Measure,
     OneRow,
+    Overall,
     Period,
     QuerySpec,
     RowOrder,
@@ -86,6 +89,7 @@ def none_of(*those) -> ConditionTree:
 
 LAST = one(LOANS, "no", by="version")
 OK = Condition(table=LOANS, column="state", op="=", value="ok")
+OFF = Condition(table=LOANS, column="state", op="=", value="off")
 CHECKED = Condition(table=CHECKS, column="state", op="=", value="ok")
 JANUARY = Period(
     start=D(2026, 1, 1), end=D(2026, 1, 31), column=ColumnRef(table=CHECKS, column="sent_on")
@@ -120,6 +124,8 @@ def answered(spec: QuerySpec, knowledge=KEYED, rows=ROWS):
         # What the question asks of the row is asked of the one picked, never changing which it is.
         ([LAST, OK], (1, 5)),
         ([one(LOANS, "no", by="version", among=[OK])], (3, 2 + 5 + 13)),
+        # A number none of whose rows can be it has none: c's are not off.
+        ([one(LOANS, "no", by="version", among=[OFF])], (2, 3 + 7)),
         # Those not picked are the other rows of each number, and the row of none is neither.
         ([none_of(LAST)], (3, 2 + 7 + 13)),
         ([none_of(LAST, OK)], (1, 7)),
@@ -135,6 +141,25 @@ def test_the_row_kept_of_each_number(filters, of_each):
 def test_a_figures_own_row_of_each_thing_leaves_the_others_as_they_are():
     assert answered(asked(LOANS, own=[LAST])) == [(3, 58)]
     assert answered(asked(LOANS, OK, own=[LAST])) == [(1, 2 + 5 + 11 + 13)]
+
+
+def test_a_figure_over_every_row_stands_beside_one_of_the_rows_kept():
+    rows, state = figures(LOANS)[0], Dimension(table=LOANS, column="state", label="state")
+    kept = rows.model_copy(update={"filters": [LAST]})
+
+    def beside(each: Measure, every: Measure, by: Dimension = state) -> list:
+        whole = every.model_copy(update={"overall": Overall(), "label": "whole"})
+        spec = QuerySpec(answerable=True, measures=[each, whole], dimensions=[by])
+        assert answered(spec, UNKEYED)
+        return answered(spec)
+
+    # Kept: a's is off, b's ok, c's of no state. Of each state's rows, four, two and one.
+    assert beside(kept, rows) == [("off", 1, 7), ("ok", 1, 7), (None, 1, 7)]
+    assert beside(rows, kept) == [("ok", 4, 3), ("off", 2, 3), (None, 1, 3)]
+    # Groups made by which is kept: the row of no number is not known to be.
+    which = Labels(branches=[LabelBranch(when=LAST, label="last")], otherwise="other")
+    by = Dimension(table=LOANS, label="which", labels=which)
+    assert beside(rows, rows, by) == [("last", 3, 7), ("other", 4, 7)]
 
 
 def test_rows_alike_are_told_apart_by_the_next_column_then_by_the_key():
@@ -202,16 +227,20 @@ LENT_ROWS = [
     (6, None, D(2026, 2, 1), 32),
     (7, "t1", D(2026, 2, 2), 64),
 ]
-LENT = "d.lent"
+LENT, SHEDS = "d.lent", "d.sheds"
 TO_TOOL = join(LENT, TOOLS, ["tool", "tool"])
-YARD = snapshot(
-    [
-        table(LENT, LENT_COLUMNS, **KEY),
-        table(TOOLS, TOOL_COLUMNS, "dimension", key_columns=["tool"], key_verified=True),
-    ],
-    [TO_TOOL],
-)
-YARD_ROWS = {LENT: LENT_ROWS, TOOLS: TOOL_ROWS}
+TO_SHED = join(TOOLS, SHEDS, ["shed", "shed"])
+SHED_COLUMNS = [column("shed", "string", "identifier"), column("floor", "bigint", "measure")]
+
+
+def yard(sheds: list):
+    tools = table(TOOLS, TOOL_COLUMNS, "dimension", key_columns=["tool"], key_verified=True)
+    of_sheds = table(SHEDS, sheds, "dimension", key_columns=["shed"], key_verified=True)
+    return snapshot([table(LENT, LENT_COLUMNS, **KEY), tools, of_sheds], [TO_TOOL, TO_SHED])
+
+
+YARD = yard(SHED_COLUMNS)
+YARD_ROWS = {LENT: LENT_ROWS, TOOLS: TOOL_ROWS, SHEDS: [("s", 1), ("r", 2)]}
 NEWEST = one(TOOLS, "shed", by="since")
 
 
@@ -223,6 +252,18 @@ def test_the_parents_row_is_picked_among_those_its_rules_keep():
     last = one(LENT, "tool", by="on_day")
     assert answered(asked(LENT, NEWEST, last), YARD, YARD_ROWS) == [(2, 4 + 16)]
     assert answered(asked(LENT, last), YARD, YARD_ROWS) == [(3, 4 + 16 + 64)]
+
+
+def test_a_parents_row_left_out_by_its_own_parents_rule_is_not_the_one():
+    # The heaviest tool of each day one was bought: of the first day r's t4, or t1 where the shed r
+    # is closed.
+    heaviest = one(TOOLS, "since", by="weight")
+    assert answered(asked(LENT, heaviest), YARD, YARD_ROWS) == [(2, 4 + 16)]
+    closed = column("closed_yn", "string", "code", excludes_rows_when="Y")
+    known_closed = yard([*SHED_COLUMNS, closed])
+    rows = YARD_ROWS | {SHEDS: [("s", 1, "N"), ("r", 2, "Y")]}
+    assert answered(asked(LENT, heaviest), known_closed, rows) == [(4, 1 + 2 + 64 + 4)]
+    assert answered(asked(LENT, none_of(heaviest)), known_closed, rows) == [(0, 0)]
 
 
 def test_the_rows_of_another_table_are_kept_one_of_each_thing():
@@ -256,10 +297,10 @@ def test_an_inner_query_counts_the_rows_kept():
 
 
 def test_a_parents_number_is_averaged_over_rows_that_count_no_parent_twice():
-    weight = {"column": {"table": TOOLS, "column": "weight"}}
-    mean = {"table": LENT, "aggregation": "avg", "expression": weight, "label": "weight"}
 
-    def refused(*each: str) -> bool:
+    def refused(*each: str, of: str = TOOLS, number: str = "weight") -> bool:
+        read = {"column": {"table": of, "column": number}}
+        mean = {"table": LENT, "aggregation": "avg", "expression": read, "label": "mean"}
         spec = QuerySpec.model_validate({"answerable": True, "measures": [mean]})
         spec = spec.model_copy(update={"filters": [one(LENT, *each)]} if each else {})
         bound = compile_plan(YARD, spec, today_is=T).bound
@@ -274,6 +315,8 @@ def test_a_parents_number_is_averaged_over_rows_that_count_no_parent_twice():
     assert refused("tool", "on_day")
     assert refused("on_day")
     assert refused("nights")
+    # A shed of two tools twice, by one loan of each tool.
+    assert refused("tool", of=SHEDS, number="floor")
 
 
 def test_which_row_was_kept_is_said_where_nothing_puts_them_in_order():

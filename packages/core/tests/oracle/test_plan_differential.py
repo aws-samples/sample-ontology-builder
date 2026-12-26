@@ -43,6 +43,7 @@ from oracle.generator import (
     PARENT_DATE_KINDS,
     PAY,
     PAY_COPY,
+    PLAYERS,
     RANK_KINDS,
     RATIO_CASES,
     RATIO_UNSUPPORTED,
@@ -1142,12 +1143,13 @@ def test_one_row_of_each_thing_is_kept_as_the_interpreter_counts(kind):
 
 def _averaged_twice(ex) -> str | None:
     """What is wrong with letting a parent's number be averaged over these rows, or refusing it:
-    let where one row is kept of each parent, whose rows then hold none twice."""
+    let where one row is kept of each parent the number is of, whose rows then hold none twice."""
     bound = compile_plan(ex.world.snapshot, ex.spec, today_is=TODAY).bound
     each = ex.spec.filters[0].one_row.each
+    of = ex.spec.measures[1].expression.column.table
     refused = parent_over_child(bound) is not None
-    if refused == (each == ["player_id"]):
-        return f"one of each {each}, refused: {refused}"
+    if refused == (each == ["player_id"] and of == PLAYERS):
+        return f"the mean of {of} over one of each {each}, refused: {refused}"
     if refused:
         return None
     of_one = Condition(table=PAY, column="player_id", op="is not null")
