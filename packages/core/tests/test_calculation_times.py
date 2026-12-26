@@ -118,6 +118,37 @@ def test_a_day_counted_from_is_one_the_words_write():
     assert "number_unused" in faults(plain, kind="figure", figure="jobs.fee")
 
 
+OLD = {
+    "en": "An old job is one opened before July 3, 2026.",
+    "ko": "옛 작업은 2026년 7월 3일 전에 연 작업이다.",
+    "ja": "旧案件とは2026年7月3日より前に受けた案件をいう。",
+}
+
+
+@pytest.mark.parametrize("lang", OLD)
+def test_the_first_instant_of_a_day_is_the_day_where_it_tells_the_rows_apart_so(lang):
+    """Two readings of one sentence, one by the date and one by the clock at midnight, were
+    taken for two conditions (2026-12-27)."""
+    midnight = "TIMESTAMP '2026-07-03 00:00:00'"
+    for sign, turned, count in (("<", ">", 2), (">=", "<=", 2)):
+        by_date = jobs(f"DATE(jobs.opened_at) {sign} DATE '2026-07-03'", OLD[lang])
+        assert number_of(dc.alone(by_date)) == [(count,)]
+        for written in (
+            f"jobs.opened_at {sign} {midnight}",
+            f"{midnight} {turned} jobs.opened_at",
+            f"jobs.opened_at {sign} TIMESTAMP '2026-07-03 00:00'",
+            f"jobs.opened_at {sign} CAST('2026-07-03T00:00:00.000' AS TIMESTAMP)",
+        ):
+            assert jobs(written, OLD[lang]) == by_date
+    # A time is after midnight of the day, or at it, on the day itself; another hour is no day's.
+    for apart in (f"> {midnight}", f"<= {midnight}", "< TIMESTAMP '2026-07-03 01:00:00'"):
+        assert jobs(f"jobs.opened_at {apart}", OLD[lang]).condition.value.startswith("2026-07-03 0")
+    # Of a column that holds days it is the day, however it is held against it.
+    for sign in ("<", "<=", ">", ">=", "=", "!="):
+        by_date = jobs(f"jobs.due_on {sign} DATE '2026-07-03'", OLD[lang])
+        assert jobs(f"jobs.due_on {sign} {midnight}", OLD[lang]) == by_date
+
+
 def test_an_hour_and_a_half_is_written_in_minutes_and_held_to_its_own_words():
     said = "A slow job is one finished more than 1.5 hours after the time promised."
     slow = jobs("jobs.finished_at > jobs.promised_at + INTERVAL '1.5' HOUR", said)

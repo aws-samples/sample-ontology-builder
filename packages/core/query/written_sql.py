@@ -984,7 +984,7 @@ class Reader:
         if _a_value(right) and column is not None:
             values = self._values(column, [right], folded=folded)
             if len(values) == 1:
-                return self._told_by(column, op, values[0])
+                return self._told_by(column, op, self._times.by_its_day(column, op, values[0]))
             if op not in ("=", "!="):
                 raise NotRead(f"{self._written(left)} is compared with a value it does not hold")
             return self._told_by(column, "in" if op == "=" else "not in", values)
@@ -1496,6 +1496,10 @@ def told_as(view: KnowledgeSnapshot, table: str, column: str) -> Literal["day", 
     return "day" if kind == "date" or form is not None else None
 
 
+# A day written with its first instant.
+_MIDNIGHT = re.compile(r"(\d{4}-\d{2}-\d{2})[ T]00:00(?::00(?:\.0+)?)?")
+
+
 @dataclass(frozen=True)
 class _When:
     """A moment as SQL writes it: which one of the row's, or a day; whether it is told by its
@@ -1552,6 +1556,15 @@ class _Times:
         of = _to_day(_open(e))
         column = self.reader._column(_uncast(of)) if of is not None else None
         return column is not None and self._told_as(column) == "time"
+
+    def by_its_day(self, column: ColumnRef, op: CompareOp, value: str) -> str:
+        """The value a column is held against: the day alone where it is the first instant of one
+        and tells the rows apart as their dates do. Before midnight of the 1st is before the
+        1st; after it is not after the 1st, but of a column that holds days."""
+        if (m := _MIDNIGHT.fullmatch(value.strip())) is None:
+            return value
+        told = self._told_as(column)
+        return m[1] if told == "day" or (told == "time" and op in ("<", ">=")) else value
 
     def _told_as(self, column: ColumnRef) -> Literal["day", "time"] | None:
         return told_as(self.reader.view, column.table, column.column)
