@@ -93,7 +93,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from core.bedrock import EXPLORING_ANSWER_TOKENS
 from core.documents.definition_rules import Rule
 from core.knowledge.days import day_of
-from core.knowledge.definition_structure import _counts_rows
+from core.knowledge.definition_structure import _counts_rows, catalog_names
 from core.knowledge.document_definitions import (
     CalculationLack,
     DocumentDefinition,
@@ -1175,7 +1175,7 @@ def held_to_words(
         ),
         *([] if same is not False else [_FORMULA_APART]),
         *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
-        *_numbers(d, named, reading, same is True, rules, done, named_codes, meant),
+        *_numbers(view, d, named, reading, same is True, rules, done, named_codes, meant),
         *([] if held is None else _names(view, d, named, reading, held)),
         *_called(reading, whole),
         *_rest(reading, whole),
@@ -1656,6 +1656,12 @@ _PLACED = re.compile(r"[_^]\s*\{?\s*(?:[a-z]\s*=\s*)?-?\d+(?:\.\d+)?\s*\}?")
 _SHARE = re.compile(r"(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)\s*(?:\\?%|[^\W\d_])")
 # A number of a name with the word before it ("Joint 1", "PHQ-9").
 _NUMBERED = re.compile(r"([^\W\d_]+)([\s-]*)(\d+(?:\.\d+)?)")
+# A number of what a column is called: with the word before it, or of a script that writes no
+# space between words the letter ("Joint 1", "関節1"); and with the counter after it ("1번").
+_CALLED_BY = (
+    re.compile(r"(?:[A-Za-z]+|[^\W\d_])[\s-]*\d+(?:\.\d+)?"),
+    re.compile(r"(?<![A-Za-z0-9_.])\d+(?:\.\d+)?[^\W\d_A-Za-z]"),
+)
 # A number with its unit against it, letters alone to the end of the word ("0.1mm", "-50dBm");
 # none of a place in an order ("3rd").
 _UNIT = re.compile(
@@ -1714,21 +1720,31 @@ def _of_scale(words: str) -> set[Decimal]:
     return {exact(n.value) for n in figures_said(words)}
 
 
-def _without_written(words: str, reading: Reading, written: Set[Decimal]) -> str:
+def _without_written(
+    view: KnowledgeSnapshot, words: str, reading: Reading, written: Set[Decimal]
+) -> str:
     """`words` without the numbers in them a reading writes in another way than by their digits:
     one of a scale by what it comes to, one of the name of a column by reading that column
-    ("PHQ-9", of phq9_score), one of a value by that value ("20FT")."""
+    ("PHQ-9", of phq9_score; "Joint 1", of one the catalog calls Joint 1 temperature), one of a
+    value by that value ("20FT")."""
     for n in reversed(figures_said(words)):
         if exact(n.value) in written:
             words = f"{words[: n.start]} {words[n.end :]}"
-    read_ = {c for p in reading.parts() for _, c in _read_columns(p)}
-    names = {re.sub(r"[\W_]", "", c.rpartition(".")[2].casefold()) for c in read_}
+    read_ = {column for p in reading.parts() for column in _read_columns(p)}
+    names = {
+        re.sub(r"[\W_]", "", n.casefold())
+        for t in view.tables
+        for c in t.columns
+        if (t.id, c.name) in read_
+        for n in catalog_names(c)
+    }
 
     def of_a_name(m: re.Match[str]) -> str:
-        said = re.escape(f"{m[1]}{m[3]}".casefold())
-        return " " if any(re.search(rf"{said}(?!\d)", name) for name in names) else m[0]
+        said = re.escape(re.sub(r"[\s-]", "", m[0].casefold()))
+        return " " if any(re.search(rf"(?<!\d){said}(?!\d)", name) for name in names) else m[0]
 
-    words = _NUMBERED.sub(of_a_name, words)
+    for called_by in _CALLED_BY:
+        words = called_by.sub(of_a_name, words)
     for value in sorted(_texts(reading), key=len, reverse=True):
         words = re.sub(re.escape(value), " ", words, flags=re.IGNORECASE)
     return words
@@ -1752,6 +1768,7 @@ def _pieces(c: Condition, value: str) -> list[str]:
 
 
 def _numbers(
+    view: KnowledgeSnapshot,
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
     reading: Reading,
@@ -1815,7 +1832,7 @@ def _numbers(
     for name in sorted(names, key=len, reverse=True):
         asked = asked.replace(name, " ")
     asked = _unlisted(asked, own)
-    asked = _off_units(_without_written(_in_digits(_powers(asked)), reading, written))
+    asked = _off_units(_without_written(view, _in_digits(_powers(asked)), reading, written))
     percent = {Decimal(n): Decimal(n) / 100 for n in _SHARE.findall(asked)}
     unused = sorted(
         n

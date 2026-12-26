@@ -16,6 +16,7 @@ from core.knowledge.document_definitions import (
     DocumentDefinition,
     ReadCalculation,
 )
+from core.knowledge.model import TextForm
 from core.query import document_calculation as dc
 from core.query.definitions_read import definition_digest
 from core.query.held import HeldDefinition
@@ -223,6 +224,56 @@ def test_a_place_in_an_order_and_the_number_of_a_columns_name_ask_for_nothing():
     # The number of a name no column read is of is asked for.
     every = {"kind": "measures", "measures": [counted | {"filters": []}]}
     assert [f.code for f in read_as(mood, every, view=known)] == ["number_unused"]
+
+
+def named_motors(first: str, second: str, **more):
+    """A press with the warmth of two motors: what the catalog calls each."""
+    labels = {"t1": first, "t2": second}
+    each = [
+        column(name, "double", "measure", label=label, **more) for name, label in labels.items()
+    ]
+    return snapshot([table("plant.motors", [column("motor_id", "string", "identifier"), *each])])
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "words"),
+    [
+        ("Motor 1 warmth", "Motor 2 warmth", "Motor 1 is hot when it is above 50."),
+        ("Motor-1 warmth", "Motor-2 warmth", "The motor 1 above 50 is a hot one."),
+        ("모터 1 온도", "모터 2 온도", "모터1이 50을 넘으면 뜨거운 모터다."),
+        ("1번 모터 온도", "2번 모터 온도", "뜨거운 모터는 1번 모터가 50을 넘는 것이다."),
+        ("モーター1の温度", "モーター2の温度", "平均のモーター1が50を超えると高温とする。"),
+        ("1号機の温度", "2号機の温度", "高温は1号機が50を超えることである。"),
+    ],
+)
+def test_the_number_in_what_the_catalog_calls_a_column_is_said_by_reading_it(first, second, words):
+    hot = definition("Hot", words)
+
+    def reads(name: str, view) -> ReadCalculation | list[dc.Fault]:
+        above = {"kind": "condition", "condition": f"motors.{name} > 50"}
+        return dc.held_to_words(view, hot, [], above)
+
+    found = reads("t1", named_motors(first, second))
+    assert isinstance(found, ReadCalculation) and found.held, found
+    # Another column's number is not the one the words write, nor is a longer number's part.
+    for name, view in (
+        ("t2", named_motors(first, second)),
+        ("t1", named_motors(first.replace("1", "10"), second)),
+        ("t1", named_motors(first.replace("1", "21"), second)),
+    ):
+        [fault] = reads(name, view)
+        assert fault.code == "number_unused" and ": 1 (in" in fault.said
+    # Nor is the number of another thing, whose word only ends as the catalog's does.
+    told = definition("Hot", "Doctor 1 above 50 is hot.")
+    above = {"kind": "condition", "condition": "motors.t1 > 50"}
+    [fault] = dc.held_to_words(named_motors("Motor 1 warmth", "Warmth"), told, [], above)
+    assert fault.code == "number_unused"
+    # In whichever language of the knowledge, or by another name of it.
+    for more in (
+        {"i18n": {"ja": TextForm(label=first, origin="generated", basis="b")}},
+        {"synonyms": [first]},
+    ):
+        assert reads("t1", named_motors("Warmth", "Warmth", **more)).held
 
 
 def test_the_numbers_of_a_sign_taken_off_and_of_a_mark_need_no_words():
