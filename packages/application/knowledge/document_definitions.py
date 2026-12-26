@@ -524,7 +524,8 @@ def _against(
     comparer: Comparer | None,
 ) -> DocumentDefinition:
     """A definition of a word that metrics are `named` by, as what it was read to: each
-    compared with it."""
+    compared with it. Where none of them is about what it says (each of a table no relation
+    ties to its own), it is one of a word no metric names."""
     outcomes = {}
     # Beside the metrics the word names, those of the same table, function and
     # conditions whose names read as the same word (its head): never just another
@@ -542,6 +543,8 @@ def _against(
             if figures is None:
                 found = found.model_copy(update={"reason": f"{found.reason}: {why}"})
         outcomes[m.id] = found
+    if not definition.terms and {c.outcome for c in outcomes.values()} == {"unrelated"}:
+        return _read_as(snapshot, definition, structure)
     return definition.model_copy(
         update={
             "metrics": [i for i, c in outcomes.items() if c.outcome == "different"],

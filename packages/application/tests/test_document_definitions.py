@@ -11,7 +11,14 @@ from functools import partial
 import pytest
 
 from application.artifacts import InMemoryArtifactStore
-from application.knowledge.document_definitions import CLASS, CONTEXT, Comparer, pending
+from application.knowledge.document_definitions import (
+    CLASS,
+    CONTEXT,
+    Comparer,
+    compared,
+    definitions_of,
+    pending,
+)
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
@@ -20,13 +27,14 @@ from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, p
 from core.analysis.interpret import Filter
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
 from core.knowledge.definition_structure import RelatedRows, StructuredDefinition
-from core.knowledge.document_definitions import for_questions, read_unread
+from core.knowledge.document_definitions import DocumentDefinition, for_questions, read_unread
 from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
+    TermKnowledge,
 )
 
 NOW = datetime(2026, 10, 21, tzinfo=UTC)
@@ -50,8 +58,29 @@ AMOUNT = MetricKnowledge(
     target_column="subtotal",
     time_column=None,
 )
+# What the document's sellers are counted by: as it says, and by a condition it does not say.
+SELLERS = ACTIVE.model_copy(
+    update={
+        "id": "shop.seller.sellers",
+        "name": "sellers",
+        "label": "Listed sellers",
+        "synonyms": ["Active vendor"],
+        "table": "shop.seller",
+        "target_column": "seller_id",
+        "filters": [],
+    }
+)
+OPEN = SELLERS.model_copy(
+    update={
+        "id": "shop.seller.open_sellers",
+        "name": "open_sellers",
+        "label": "Open sellers",
+        "filters": [Filter(column="seller_id", op="!=", value="0")],
+    }
+)
 POLICY = "A vendor with at least one approved purchase order in the last 90 days"
 CONTRACT = "A vendor whose supply contract is in force"
+SELLER = "A marketplace seller who listed an item this month"
 
 
 VENDORS = {"mapped": True, "table": "shop.vendor", "aggregation": "count_distinct"}
@@ -64,7 +93,7 @@ STRUCTURES = {
     "The subtotal of an order, before tax": StructuredDefinition(
         mapped=True, table="shop.purchase", aggregation="sum", column="subtotal"
     ),
-    "A marketplace seller who listed an item this month": StructuredDefinition(
+    SELLER: StructuredDefinition(
         mapped=True, table="shop.seller", aggregation="count_distinct", column="seller_id"
     ),
 }
@@ -309,7 +338,7 @@ def test_a_document_analysed_before_the_tables_is_read_on_the_knowledge_a_questi
 def test_the_same_word_of_another_subject_makes_no_card(intake):
     from core.documents.model import DocumentEntity
 
-    text = "A marketplace seller who listed an item this month"
+    text = SELLER
     guide = analysis("doc-market", ("definition", "Active vendor", text)).model_copy(
         update={
             "entities": [
@@ -327,8 +356,58 @@ def test_the_same_word_of_another_subject_makes_no_card(intake):
     registry = intake.registry
     assert classes(registry) == {"active vendor": "source"}
     assert registry.records.page(PROJECT, CONTEXT)[0] == []
-    assert pending(registry.records, PROJECT) == []
     assert registry.candidate(PROJECT, id).status == "open"  # kept as source knowledge
+    # And a question is given it, as the document's word for its own subject.
+    [held] = pending(registry.records, PROJECT)
+    assert held.usable and held.structure["table"] == "shop.seller"
+    assert held.metrics == held.equivalent == held.pending == []
+
+
+@pytest.mark.parametrize(
+    ("beside", "usable", "metrics", "equivalent"),
+    [([], True, [], []), ([OPEN], False, [OPEN.id], []), ([SELLERS], False, [], [SELLERS.id])],
+)
+def test_of_the_metrics_a_word_names_those_of_another_thing_say_nothing_of_it(
+    beside, usable, metrics, equivalent
+):
+    """The vendors counted are no reading of a word for sellers, which nothing ties to them. Where
+    they are all it names, the document alone says what it is; beside a metric of the sellers it
+    is held against that one, or is just what that computes."""
+    known = knowledge_snapshot().model_copy(update={"metrics": [ACTIVE, AMOUNT, *beside]})
+    said = DocumentDefinition(word="Active vendor", meaning=SELLER, document_id="guide")
+    held = compared(known, said, COMPARER)
+    assert (held.usable, held.metrics, held.equivalent) == (usable, metrics, equivalent)
+    assert held.pending == [] and held.structure["table"] == "shop.seller"
+    # A term people keep of the word means something else: that is decided first.
+    kept = TermKnowledge(
+        term="Active vendor", meaning="In force", source="person", added_by="a", added_at=NOW
+    )
+    known = known.model_copy(update={"terms": [kept]})
+    held = compared(known, said, COMPARER)
+    assert held.terms == ["Active vendor"] and not held.usable
+
+
+def test_every_definition_registered_is_kept_unless_a_metric_is_what_it_says(intake):
+    """One neither usable, nor on a card, nor pending is given to no question, and nothing says
+    so: that of a word whose metric counted another thing was lost so (2026-12-26)."""
+    guide = analysis(
+        "doc-guide",
+        ("metric", "Purchase amount", "The subtotal of an order, before tax"),  # the metric's
+        ("definition", "Active vendor", SELLER),  # its metric is of another thing
+        ("definition", "Active vendors", POLICY),  # of the metric's own, by another condition
+        ("metric", "Active vendor count", CONTRACT),  # read onto no column
+        ("definition", "Listed seller", SELLER),  # no metric's word
+        ("definition", "Approval band", "The amount range a role may approve"),  # not read
+        ("rule", "", "Orders over 5,000 need a director's approval"),  # of no word
+    )
+    of = document("doc-guide", "Terms.pdf")
+    intake.document(of, guide)
+    held = {(d.word, d.meaning) for d in pending(intake.registry.records, PROJECT)}
+    known, lost = knowledge_snapshot(), []
+    for d in definitions_of(of, guide):
+        if d.word and (d.word, d.meaning) not in held:
+            lost.append((d.word, compared(known, d, COMPARER).equivalent))
+    assert lost == [("Purchase amount", [AMOUNT.id])] and len(held) == 5
 
 
 def test_a_word_written_with_its_abbreviation_stands_beside_the_metric_where_it_is_read(intake):
@@ -379,7 +458,7 @@ def test_a_statement_gone_is_taken_off_its_card_and_an_empty_card_is_no_decision
 
 
 def test_a_metric_changed_to_the_documents_definition_holds_it_no_longer():
-    from core.knowledge.document_definitions import DocumentDefinition, still_held
+    from core.knowledge.document_definitions import still_held
 
     held = DocumentDefinition(
         word="Active vendor",
