@@ -423,6 +423,7 @@ class CalculationReader:
             rules: list[Rule] = []
             read_in: dict[str, int] = {}
             files: dict[str, str] = {}
+            taken: list[str] = []
             of_codes: set[str] = set()
             for at in [*of, *beyond]:
                 if (held := stated(at)) is None:
@@ -459,13 +460,29 @@ class CalculationReader:
                 its = self.documents.get(project, at)
                 if at != document:
                     found = [r._replace(of=its.name if its else at) for r in found]
+                    taken += [at] if found else []
                 rules += [r for r in dict.fromkeys(found) if r not in rules]
                 read_in[at] = analysis.version
                 files[at] = its.sha256 if its else ""
             if len(rules) > MOST_RULES:
                 return ReadCalculation(why="rules_many", detail=[f"{len(rules)} rules"])
-            by = {"of_words": of_words, "of_codes": sorted(of_codes)}
+            by = {"of_words": of_words, "of_codes": sorted(of_codes), "taken_from": taken}
             return rules, {"rules_of": read_in, "rules_in": files, **by}
+
+        def named_elsewhere(held: Any) -> set[str]:
+            """The other documents that alone say what a code of a calculation is: neither this
+            one names it nor the catalog its column's (with_document_labels)."""
+            found: set[str] = set()
+            for at in places_read(held):
+                those = {by for by, _ in telling().get(at, ())} if len(at) > 1 else set()
+                if document not in those and at[:2] not in labelled_itself():
+                    found |= those
+            return found
+
+        @cache
+        def labelled_itself() -> set[Place]:
+            """The columns whose codes the catalog names."""
+            return {(t.id, c.name) for t in snapshot.tables for c in t.columns if c.value_labels}
 
         @cache
         def headings() -> dict[str, str]:
@@ -575,6 +592,11 @@ class CalculationReader:
                 result = kept_of(one)
             if result is None:
                 return False
+            _, looked_for = with_rules[id(one.d)]
+            if result.held is not None and "taken_from" in looked_for:
+                of = [*looked_for["taken_from"], *sorted(named_elsewhere(result.held))]
+                looked_for["taken_from"] = list(dict.fromkeys(of))
+                result = result.model_copy(update=looked_for)
             keep(one.d, stands_still(one, result))
             return True
 

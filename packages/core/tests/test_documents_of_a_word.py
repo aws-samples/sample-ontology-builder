@@ -27,7 +27,7 @@ from core.knowledge.document_definitions import (
     together,
 )
 from core.knowledge.edit import TermAdd, apply_changes
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query import document_calculation as dc
 from core.query.definition_choice import (
     document_terms,
@@ -411,6 +411,72 @@ def test_a_person_is_told_by_the_documents_they_may_read_and_of_no_other(said):
     # Who may read both is told as anyone is.
     view = asked(said.ask, ours, memo(said, said.again), reads="guide memo")
     assert view.terms[0].documents == ["guide", "memo"]
+
+
+@pytest.mark.parametrize(
+    ("kept", "is_given"),
+    [
+        # A rule of the other document's is in it.
+        ({"rules_of": {"guide": 1, "memo": 1}, "taken_from": ["memo"]}, False),
+        # It was looked at, and ruled nothing of it.
+        ({"rules_of": {"guide": 1, "memo": 1}, "taken_from": []}, True),
+        # Read before that was kept: it may be in it.
+        ({"rules_of": {"guide": 1, "memo": 1}}, False),
+        ({}, True),
+    ],
+)
+@pytest.mark.parametrize("is_adopted", [False, True])
+def test_a_calculation_with_a_rule_of_a_document_not_theirs_is_not_given_them(
+    kept, is_given, is_adopted
+):
+    """What the memo rules is seen in the calculation, and that there is a memo: a person who may
+    not read it has the definition as their own document says it."""
+    said = SAID["en"]
+    d, view = guide(said, **kept), snapshot([STAYS])
+    if is_adopted:
+        stored = d.model_dump(mode="json")
+        term = TermKnowledge(
+            term=said.word, meaning=d.meaning, source="document:guide", added_by="u",
+            added_at="2026-12-27T00:00:00Z", document_definition=stored,
+        )  # fmt: skip
+        view = apply_changes(view, [TermAdd(term=term)])
+    each = [d, remark(said)]
+    [held] = held_in(asked(said.ask, *each, view=view)).values()
+    assert held.id == document_id("guide", said.word)
+    [held] = held_in(asked(said.ask, *each, view=view, reads="guide memo")).values()
+    assert held.id == document_id("guide", said.word)
+    theirs = asked(said.ask, *each, view=view, reads="guide")
+    assert bool(held_in(theirs)) == is_given
+    # Its words are theirs all the same.
+    [term] = theirs.terms
+    assert said.guide in term.meaning and term.source == "document:guide"
+    # What everyone else is given is as it was.
+    assert view.terms == [] or view.terms[0].document_definition == d.model_dump(mode="json")
+
+
+def test_the_sentence_a_person_may_read_says_what_it_says_without_the_rule():
+    """ "A stay of 7 nights or more is long", and a memo that leaves out those called off."""
+    said = "A stay with 2 guests or more is a shared stay."
+    structure = {
+        "mapped": True, "table": "hotel.stays", "aggregation": "count",
+        "conditions": [where(">=", "2", "guests")],
+    }  # fmt: skip
+    d = definition("Shared stay", said, usable=True, structure=structure)
+    rows = {"kind": "condition", "table": "hotel.stays"}
+    both = {"all_of": [where(">=", "2", "guests"), where("!=", "X")]}
+    held = HeldDefinition.model_validate(
+        {
+            **rows, "id": document_id("guide", "Shared stay"), "term": "Shared stay",
+            "words": said, "whole": True, "condition": both,
+        }
+    )  # fmt: skip
+    d.calculation = ReadCalculation(held=held.model_dump(mode="json"), taken_from=["memo"])
+    ask, other = "How many shared stays are there?", in_words(SAID["en"], "A memo.")
+    everyone = asked(ask, d, other)
+    assert everyone._document_definitions[0].structure is None
+    theirs = asked(ask, d, other, reads="guide")
+    [mine] = theirs._document_definitions
+    assert mine.structure == structure and mine.calculation is None and held_in(theirs) == {}
 
 
 # ---- a class nobody gave a limit --------------------------------------------------------

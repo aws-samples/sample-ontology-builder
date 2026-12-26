@@ -405,9 +405,11 @@ def test_the_rules_of_another_document_s_word_are_given_and_pinned(reader, monke
     assert found.calculation is not None
     assert found.calculation.rules_of == {"guide": 1, "manual": 1}
     # A person who may not read the manual is not given it; one it rules nothing of is.
+    assert found.calculation.taken_from == ["manual"]
     ruled(reader, "manual", {})
     [found] = reader(KNOWN, [reach], records)
     assert found.calculation.rules_of == {"guide": 1, "manual": 1}
+    assert found.calculation.taken_from == []
 
 
 def summed(d: DocumentDefinition, column: str = "distance", **more: Any) -> ReadCalculation:

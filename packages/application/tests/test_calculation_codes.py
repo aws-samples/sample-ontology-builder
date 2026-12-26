@@ -17,6 +17,7 @@ from application.documents.statement_bearings import bearings_key
 from application.knowledge.document_definitions import counted_with
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+from core.knowledge.model import ValueLabel
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
@@ -207,6 +208,53 @@ def test_a_code_nothing_is_ruled_of_is_not_read_again(reader, monkeypatch):
     before = found.calculation.model_copy(update={"of_codes": None})
     kept = found.model_copy(update={"calculation": before})
     assert module.dc.as_read(KNOWN, kept, [*others, later]) is not None
+
+
+@pytest.mark.parametrize("lang", LINES)
+@pytest.mark.parametrize(
+    ("tell", "is_ruled", "taken"),
+    [
+        # The manual alone says what the code it reads is, whatever is ruled of it.
+        ({"manual": "R"}, False, ["manual"]),
+        ({"manual": "R"}, True, ["manual"]),
+        ({"manual": "R", "notes": "R"}, False, ["manual", "notes"]),
+        # It names other codes, or its own document names this one too.
+        ({"manual": "V"}, False, []),
+        ({"manual": "R", "guide": "R"}, False, []),
+        # What its own document names is ruled of by another.
+        ({"manual": "R", "guide": "R"}, True, ["manual"]),
+        ({}, False, []),
+    ],
+)
+def test_a_calculation_keeps_the_documents_something_of_it_is_taken_from(
+    reader, monkeypatch, lang, tell, is_ruled, taken
+):
+    """One of them says a rule it was read with, or, it alone, what its code is: who may not read
+    that one is not given the calculation (document_definitions.scoped)."""
+    word, says, line, struck = LINES[lang]
+    reader.documents.put_new(published("notes"))
+    d = figure(word, says)
+    names = [
+        listing(line if of == "manual" else f"{line} 2", of, code) for of, code in tell.items()
+    ]
+    names = [n.model_copy(update={"candidate_id": f"l-{n.document_id}"}) for n in names]
+    for of in ("guide", "manual", "notes"):
+        rules = {struck: line} if is_ruled and of == "manual" else {}
+        ruled(reader, of, rules, f"{line} is what the till writes.")
+    readings(monkeypatch, "R")
+    records = registered([d, *names])
+    stated = [d, *(n for n in names if n.document_id == "guide")]
+    [found, *_] = reader(KNOWN, stated, records)
+    assert found.calculation.held is not None and found.calculation.taken_from == taken
+    [again, *_] = reader(KNOWN, stated, records)
+    assert again.calculation == found.calculation
+    # A code its column's own names tell is taken from no document.
+    kind = column("kind", "string", "code").model_copy(
+        update={"value_labels": {"R": ValueLabel(meaning="paid back")}}
+    )
+    labelled = snapshot([table("dw.lines", [column("amount", "double", "measure"), kind])])
+    [found, *_] = reader(labelled, stated, records)
+    assert found.calculation.taken_from == (["manual"] if is_ruled else [])
 
 
 def test_one_that_reads_yet_another_code_each_time_holds_nothing(reader, monkeypatch):

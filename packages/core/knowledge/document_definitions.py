@@ -156,6 +156,10 @@ class ReadCalculation(BaseModel):
     rules_of: dict[str, int] = Field(default={}, exclude_if=lambda v: not v)
     # The file of each of those, by its hash: analysed again, it rules what it did.
     rules_in: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
+    # The other documents something of it is taken from: a rule it was read with, or what a code
+    # it reads is, said by none of its own. Who may not read one of them is not given it
+    # (scoped). None: read before that was kept, and it may be any of `rules_of`.
+    taken_from: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
     # The digest of all the words it was read from, its own and those given beside them: read
     # again from the same, another figure is another reading of them, no news.
     given: str = Field(default="", exclude_if=lambda v: not v)
@@ -1290,10 +1294,13 @@ def scoped(
     of a word changes nothing they are given); of what the view holds only (within_view),
     whatever document says it; and, for one kept to some rows, naming none of the others
     (row_values.definition_kept: "2 is the Jeju store, closing in March"). The terms adopted
-    from one not theirs are taken out of the view too, their words naming what it reads."""
+    from one not theirs are taken out of the view too, their words naming what it reads. What
+    a definition of theirs is computed by is given them where nothing of it is taken from a
+    document that is not (_as_theirs)."""
     from core.query.row_values import definitions_kept, with_documents_names
 
-    asked = for_questions(snapshot, [d for d in held if reads(d.document_id)])
+    snapshot = _adopted_as_theirs(snapshot, reads)
+    asked = for_questions(snapshot, [_as_theirs(d, reads) for d in held if reads(d.document_id)])
     adopted = {
         i: DocumentDefinition.model_validate(t.document_definition)
         for i, t in enumerate(snapshot.terms)
@@ -1315,6 +1322,35 @@ def scoped(
     if len(terms) != len(snapshot.terms):
         snapshot = snapshot.model_copy(update={"terms": terms})
     return snapshot, kept
+
+
+def _as_theirs(d: DocumentDefinition, reads: Callable[[str], bool]) -> DocumentDefinition:
+    """`d` as a person who may read some documents is given it: read with a rule of one kept
+    from them it is computed by what that one says, which is not theirs to see, nor that there
+    is such a document. It is then what its own sentence says, as before any rule was read."""
+    if (read := d.calculation) is None:
+        return d
+    of = read.rules_of if read.taken_from is None else read.taken_from
+    return d if all(map(reads, of)) else d.model_copy(update={"calculation": None})
+
+
+def _adopted_as_theirs(
+    snapshot: KnowledgeSnapshot, reads: Callable[[str], bool]
+) -> KnowledgeSnapshot:
+    """The view, its terms adopted from a document each as _as_theirs gives it."""
+
+    def theirs(t: TermKnowledge) -> TermKnowledge:
+        if not (stored := t.document_definition or {}).get("calculation"):
+            return t
+        if _as_theirs(DocumentDefinition.model_validate(stored), reads).calculation:
+            return t
+        kept = {key: part for key, part in stored.items() if key != "calculation"}
+        return t.model_copy(update={"document_definition": kept})
+
+    terms = [theirs(t) for t in snapshot.terms]
+    if all(now is t for now, t in zip(terms, snapshot.terms, strict=True)):
+        return snapshot
+    return snapshot.model_copy(update={"terms": terms})
 
 
 def held_in_view(
