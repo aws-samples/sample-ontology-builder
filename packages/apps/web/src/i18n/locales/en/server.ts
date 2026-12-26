@@ -1001,6 +1001,8 @@ export default {
     "Ontop's SQL reads columns not in {{value0}}: {{value1}}",
   '질문이 고르지 않은 {{value0}}을(를) 읽었습니다.':
     'It read {{value0}}, which the question did not choose.',
+  '{{value0}}에 정해진 수가 없어 그 행들이 계산에서 빠졌습니다.':
+    'No number is given for {{value0}}, so those rows were left out of the calculation.',
   '질문이 고르지 않은 서비스의 {{value0}}을(를) 읽었습니다.':
     'It read {{value0}} of a service the question did not choose.',
   '모델이 SQL을 쓰지 않았습니다.': 'The model did not write SQL.',
