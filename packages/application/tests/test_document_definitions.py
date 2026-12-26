@@ -331,6 +331,28 @@ def test_the_same_word_of_another_subject_makes_no_card(intake):
     assert registry.candidate(PROJECT, id).status == "open"  # kept as source knowledge
 
 
+def test_a_word_written_with_its_abbreviation_stands_beside_the_metric_where_it_is_read(intake):
+    """Its document registers it as a word of no metric, with no card; a question finds the
+    metric of its name beside it, and is given of it what it was."""
+    guide = analysis(
+        "doc-guide",
+        ("definition", "Active vendors (AV)", POLICY),
+        ("metric", "Purchase amount (PA)", "The subtotal of an order, before tax"),
+        ("definition", "Active vendors (regional)", POLICY),  # another name, not its letters
+    )
+    intake.document(document("doc-guide", "Terms.pdf"), guide)
+    registry, knowledge = intake.registry, knowledge_snapshot()
+    held = pending(registry.records, PROJECT)
+    assert set(classes(registry).values()) == {"source"}
+    assert all(d.usable and not (d.metrics or d.pending) for d in held)
+    found = {d.word: d for d in for_questions(knowledge, read_unread(knowledge, held))}
+    assert found["Active vendors (AV)"].metrics == [ACTIVE.id]
+    assert found["Purchase amount (PA)"].equivalent == [AMOUNT.id]
+    other = found["Active vendors (regional)"]
+    assert not (other.metrics or other.equivalent or other.pending)
+    assert all(d.usable for d in found.values()) and len(found) == 3
+
+
 def test_a_statement_gone_is_taken_off_its_card_and_an_empty_card_is_no_decision(intake):
     registry = intake.registry
     intake.document(POLICY_DOC, POLICY_READ)
