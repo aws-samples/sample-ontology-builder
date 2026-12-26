@@ -80,7 +80,7 @@ another figure (`read_otherwise`).
 import hashlib
 import json
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -104,7 +104,7 @@ from core.knowledge.document_definitions import (
     formulas_written,
     together,
 )
-from core.knowledge.identifiers import canonical_tables, physical_ids
+from core.knowledge.identifiers import canonical_tables, written_ids
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import MODEL, KnowledgeSnapshot
 from core.knowledge.written_formula import Node, arithmetic_of, checked, numbers_of
@@ -1051,7 +1051,7 @@ def held_to_words(
         )
         return [Fault("form", f"it is not of the tool's form ({said})")]
     # A table by its name is that table, where one table alone has the name.
-    record = canonical_tables(record, _table_ids(view))
+    record = canonical_tables(record, written_ids(view))
     written_with = {o.word: says(o) for o in named}
     if (said_in_all := says(d)) != says(d.parts[0]):
         written_with[document_id(d.document_id, d.word)] = said_in_all
@@ -1168,13 +1168,6 @@ def _as_text(error: Any) -> bool:
     """A field of a list or an object written as its JSON text."""
     given = error.get("input")
     return isinstance(given, str) and given.strip()[:1] in {"{", "["}
-
-
-def _table_ids(view: KnowledgeSnapshot) -> dict[str, str]:
-    """Each table by the names it is written by, of a name one table alone has."""
-    names = Counter(t.name for t in view.tables)
-    alone = {t.name: t.id for t in view.tables if names[t.name] == 1}
-    return {**alone, **physical_ids(view), **view.table_aliases}
 
 
 def _held(

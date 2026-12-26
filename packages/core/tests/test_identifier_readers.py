@@ -7,7 +7,7 @@ from core.documents.lookup import lookups
 from core.documents.model import DocumentEntity, Evidence
 from core.documents.resolve import instance_names, link
 from core.knowledge.concepts import derive_concepts, entity_iri
-from core.knowledge.identifiers import binding_key, segment, unsegment
+from core.knowledge.identifiers import binding_key, segment, unsegment, written_ids
 from core.knowledge.model import ColumnKnowledge, Concept, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.ontop_rows import mapping_format
 from core.knowledge.rdf import (
@@ -58,6 +58,33 @@ def scoped_snapshot():
                 )
             ],
         )
+    )
+
+
+def test_a_written_name_is_the_table_that_alone_has_it():
+    """Of two that differ by their letters' size, the one written so."""
+    crm, erp = scoped_snapshot().tables
+    named = {"Users": crm, "users": erp, "Orders": crm, "LINES": erp}
+    tables = [
+        t.model_copy(update={"id": f"table_{n}" + "0" * 31, "name": name})
+        for n, (name, t) in enumerate(named.items())
+    ]
+    ids = {t.name: t.id for t in tables}
+    known = scoped_snapshot().model_copy(update={"tables": tables, "table_aliases": {}})
+    found = written_ids(known)
+    for before in ("", "public."):
+        assert {n: found.get(before + n) for n in named} == ids
+        assert found[f"{before}orders"] == ids["Orders"]
+        assert found[f"{before}lines"] == ids["LINES"]
+    assert "public.Lines" not in found and "crm.users" not in found
+    # What a table was called before is that table, whatever else has the name now.
+    known.table_aliases = {"public.old": ids["users"], "public.Orders": ids["LINES"]}
+    found = written_ids(known)
+    assert (found["public.old"], found["public.Orders"]) == (ids["users"], ids["LINES"])
+    # Of two sources' tables of one name, neither.
+    assert (
+        not {"users", "public.users"}
+        & written_ids(scoped_snapshot().model_copy(update={"table_aliases": {}})).keys()
     )
 
 

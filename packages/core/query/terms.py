@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from core.bedrock import READING_ANSWER_TOKENS, SHORT_ANSWER_TOKENS
+from core.knowledge.identifiers import canonical_tables, written_ids
 from core.knowledge.model import MODEL, Assumption, KnowledgeSnapshot, TermKnowledge, TermRef
 from core.prompts import text
 from core.query.context import converse_within
@@ -277,6 +278,8 @@ def term_from_text(
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     draft = _draft(draft_type, tool["input"], text) if tool else TermDraft(meaning=text)
+    # A table the model names as its source does is that table, by the id the knowledge has it by.
+    draft = canonical_tables(draft, written_ids(snapshot))
     held = (
         minted(
             snapshot,

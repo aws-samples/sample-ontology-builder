@@ -2,16 +2,25 @@
 reply that writes a number or a word asked as a computed figure or a condition, every other
 term call as it was."""
 
-from test_plan_held import RISK, SCORE, SOURCE, col, num, times
-from test_query_semantics import snapshot
+import json
+from typing import Any
+
+import pytest
+from test_held_answer import BY_CUSTOMER, RIGHT, NoModel, Writes, rows
+from test_plan_held import RISK, ROWS, SCORE, SOURCE, avg_of, col, num, times
+from test_query_semantics import TODAY, on_duck, snapshot
 
 from core.bedrock import READING_ANSWER_TOKENS, SHORT_ANSWER_TOKENS
-from core.knowledge.model import TermKnowledge
+from core.knowledge.identifiers import validate_read
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge, TermRef
+from core.query.answer import answer
 from core.query.held import HeldDefinition, held_of
 from core.query.spec import Clarification
 from core.query.terms import TermDraft, held_rule, holds_structure, system, term_from_text
 
 SNAP = snapshot([RISK])
+# The id a project's knowledge gives the table: none of the names its source has for it.
+BY_ID = "table_" + "a" * 32
 
 
 class Scripted:
@@ -121,3 +130,108 @@ def test_a_draft_writing_a_number_past_every_finite_one_holds_no_definition_but_
         draft = {"meaning": "a graded score", "table": "bank.risk", "figure": {"mapped": mapped}}
         term, _ = mint("segment score: A is 1, any other 1e999", draft, COMPUTED)
         assert term.held is None and term.meaning.startswith("a graded score")
+
+
+# A project's tables have ids of their own, and the reader of replies names a table as its source
+# does (`database.table`).
+
+
+def by_id(*tables: TableKnowledge) -> KnowledgeSnapshot:
+    found = snapshot(
+        tables or [RISK.model_copy(update={"id": BY_ID})],
+        schema_version=3,
+        identifier_format="scoped-v1",
+        identifier_manifest="manifest",
+    )
+    validate_read(found)
+    return found
+
+
+def naming(written: Any, table: str) -> Any:
+    """What is written of the table, naming it `table`."""
+    return json.loads(json.dumps(written).replace('"bank.risk"', json.dumps(table)))
+
+
+def tables_in(written: Any) -> set[str]:
+    """Every table that is named in it."""
+    if isinstance(written, list):
+        return set().union(*map(tables_in, written))
+    if not isinstance(written, dict):
+        return set()
+    own = {v for k, v in written.items() if k == "table" and v}
+    return own.union(*map(tables_in, written.values()))
+
+
+SCORED = {
+    "meaning": "a weighted score",
+    "refers": [{"table": "bank.risk", "column": "behaviour"}, {"table": "bank.risk"}],
+    "table": "bank.risk",
+    "figure": SCORE,
+}
+LATE_A = [
+    {"table": "bank.risk", "column": "overdue_ratio", "op": ">", "value": "0.3"},
+    {"table": "bank.risk", "column": "segment", "op": "=", "value": "A"},
+]
+
+
+@pytest.mark.parametrize("written", ["Bank.Risk", "bank.risk", "Risk", "risk", BY_ID])
+def test_a_table_named_as_its_source_has_it_is_the_one_the_knowledge_holds(written):
+    """By its name alone, or in small letters, too. A definition and a reference by the name were
+    of no table, and were dropped with nothing said."""
+    capitals = {"id": BY_ID, "database": "Bank", "name": "Risk"}
+    known = by_id(RISK.model_copy(update=capitals))
+    term, _ = mint(SAID, naming(SCORED, written), snap=known)
+    held = held_of(term)
+    assert held is not None and held.whole and held.kind == "figure"
+    assert tables_in(term.held) == {BY_ID}
+    assert term.refers == [TermRef(table=BY_ID, column="behaviour"), TermRef(table=BY_ID)]
+    draft = {"meaning": "m", "table": "bank.risk", "condition": {"all_of": LATE_A}}
+    asked = Clarification(term="high risk", question="When is a customer of high risk?")
+    term, _ = mint("overdue over 0.3 in segment A", naming(draft, written), asked, known)
+    held = held_of(term)
+    assert held is not None and held.whole and held.kind == "condition"
+    assert tables_in(term.held) == {BY_ID}
+    # A number the person did not say is held in no definition still, and its parts are.
+    wider = {**SCORED, "figure": {"op": "+", "left": SCORE, "right": num(5)}}
+    held = held_of(mint(SAID, naming(wider, written), snap=known)[0])
+    assert held is not None and not held.whole and len(held.parts) == 2
+
+
+def test_a_name_that_two_tables_have_is_of_neither():
+    mine = RISK.model_copy(update={"id": BY_ID})
+    other = RISK.model_copy(update={"id": "table_" + "b" * 32})
+    elsewhere = other.model_copy(update={"database": "shop"})
+    for known, written, whole in (
+        (by_id(mine, other), "bank.risk", False),  # of two sources
+        (by_id(mine, elsewhere), "risk", False),
+        (by_id(mine, elsewhere), "bank.risk", True),
+        (by_id(mine, other), BY_ID, True),
+    ):
+        term, _ = mint(SAID, naming(SCORED, written), snap=known)
+        assert (term.held is not None) == whole == bool(term.refers), written
+        assert term.meaning.startswith("a weighted score")
+
+
+def test_what_a_reply_defines_answers_the_question_it_was_asked_for():
+    known = by_id()
+    term, _ = mint(SAID, SCORED, snap=known)
+    held = held_of(term)
+    assert held is not None
+    view = known.model_copy(update={"terms": [term]})
+    for figure in ({"definition": held.id}, SCORE):  # by its id, or written out as it is
+        of_each = {"measures": [avg_of(figure)], "dimensions": BY_CUSTOMER}
+        engine = Writes([naming({"answerable": True, **of_each}, BY_ID)])
+        found = answer(
+            "average risk score by customer",
+            view,
+            client=NoModel(),
+            model_id="m",
+            engine=engine,
+            run_sql=on_duck(view, {BY_ID: ROWS["bank.risk"]}),
+            today=TODAY,
+            answered=[{"term": term.term, "meaning": term.meaning, "asked": "formula"}],
+            later=(),
+            check=False,
+        )
+        assert found.status == "answered" and rows(found) == RIGHT, found.message
+        assert found.spec.measures[0].expression.held == held.tag() and len(engine.asked) == 1

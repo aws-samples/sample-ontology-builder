@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from collections import Counter
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
@@ -41,6 +42,27 @@ def table_names(table: TableKnowledge) -> list[str]:
     """The names a table is written by: its id, and the one its source has for it, which is
     what SQL writes. One name, where they are one."""
     return list(dict.fromkeys([table.id, f"{table.database}.{table.name}"]))
+
+
+def written_ids(snapshot: KnowledgeSnapshot) -> dict[str, str]:
+    """Each table's id by the names a writer names it by (canonical_tables): its own, with its
+    database before it, in small letters too, and what it was called before. A name two tables
+    have is of neither."""
+    names = [
+        (name, table.id)
+        for table in snapshot.tables
+        for name in (table.name, f"{table.database}.{table.name}")
+    ]
+
+    def alone(each: list[tuple[str, str]]) -> dict[str, str]:
+        times = Counter(name for name, _ in each)
+        return {name: i for name, i in each if times[name] == 1}
+
+    return {
+        **alone([(name.lower(), i) for name, i in names]),
+        **alone(names),
+        **snapshot.table_aliases,
+    }
 
 
 def on_source(snapshot: KnowledgeSnapshot, source_id: str) -> KnowledgeSnapshot:
