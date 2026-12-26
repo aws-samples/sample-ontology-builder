@@ -1,19 +1,30 @@
 """One word that several documents state. A handbook says how a figure is made, and a memo what
-the desk calls it: the memo is no second definition (document_definitions.defining). A hotel's
-stays; no model is asked."""
+the desk calls it: the memo is no second definition (document_definitions.defining). Two that
+each say how it is made are one where each was read to one thing (definition_meaning.
+one_of_documents), given by the names of both; where they part, or it is not known, neither is
+given. A person is told by the documents they may read, and never that there are others. A
+hotel's stays and a library's loans; no model is asked."""
 
+import json
 from typing import Any, NamedTuple
 
 import pytest
 from figure_sql import as_written, held_to_words
+from test_asked_relations import BRANCHES, BY_COPY, BY_DESK, LOANS, library
+from test_asked_relations import rows as loans
+from test_calculation_reading import col, op
 from test_calculation_rules import HOTEL, STAYS, definition, measures, over, where
+from test_held_classes import SHOT
+from test_open_classes import answered, by, limit, record, spec, typical
 from test_query_semantics import snapshot
+from test_same_rows import measured
 
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     ReadCalculation,
     defining,
     held_in_view,
+    together,
 )
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
@@ -23,8 +34,9 @@ from core.query.definition_choice import (
     used_definition_notes,
     with_document_held,
 )
+from core.query.definition_meaning import compared, forms_of, one_of_documents
 from core.query.document_held import document_id
-from core.query.held import held_in
+from core.query.held import HeldDefinition, held_in
 
 
 class Said(NamedTuple):
@@ -211,17 +223,180 @@ def test_the_statements_that_define_a_word_are_those_of_the_documents_that_do():
     assert defining([beside, theirs, ours]) == [beside, ours]
 
 
+# ---- two that say how it is made --------------------------------------------------------
+
+
 @LANGUAGES
 @ORDERS
-def test_what_is_made_of_a_word_is_read_with_the_document_that_defines_it(said, order):
-    ours, beside = guide(said), remark(said)
-    [one], apart = dc.each_as_one([ours, beside][::order])
-    assert apart == [] and one.meaning == said.guide
-    word, words = said.gap
-    of = {"derive": {"op": "difference", "of": 0, "other": 1}, "label": word}
-    price = over("avg", "a", where(">=", "2", "guests"), column="price")
-    wrote = measures(price, over("avg", "b", column="rebate"), of)
-    alone = read_to(definition(word, words), wrote, one)
-    # A remark changes nothing of what was read.
-    assert dc.as_read(HOTEL, alone, [alone, ours, beside][::order]) is not None
-    assert dc.as_read(HOTEL, alone, [alone, ours, in_words(said, said.other)]) is None
+def test_two_documents_that_are_read_to_one_thing_state_one_definition(said, order):
+    both = [guide(said), memo(said, said.again)][::order]
+    view = asked(said.ask, *both)
+    [held] = held_in(view).values()
+    assert [f.value for f in held.measures[0].filters] == ["2"]
+    # It is each of theirs: said in the words of both, by the names of both.
+    [term] = view.terms
+    first, other = both
+    assert held.id == document_id(first.document_id, said.word)
+    assert term.source == f"document:{first.document_id}"
+    assert term.documents == [first.document_id, other.document_id]
+    assert said.guide in term.meaning and said.again in term.meaning
+    assert noted(view, said.ask) == [f"{first.document_name}, {other.document_name}"]
+
+
+@LANGUAGES
+@ORDERS
+def test_two_documents_that_compute_a_word_otherwise_are_neither(said, order):
+    both = [guide(said), memo(said, said.other, "3")][::order]
+    assert one_of_documents(HOTEL, both, both) is None
+    view = asked(said.ask, *both)
+    assert held_in(view) == {} and view.terms == [] and noted(view, said.ask) == []
+
+
+@LANGUAGES
+@pytest.mark.parametrize("why", ["", "open", "readings_apart", "rules_unread"])
+def test_two_documents_one_of_which_was_read_to_nothing_are_neither(said, why):
+    """Not read at all (no time was left), or to nothing that could be held."""
+    theirs = in_words(said, said.again)
+    if why:
+        theirs.calculation = ReadCalculation(why=why)
+    for both in ([guide(said), theirs], [theirs, guide(said)]):
+        view = asked(said.ask, *both)
+        assert held_in(view) == {} and view.terms == [] and noted(view, said.ask) == []
+
+
+@LANGUAGES
+def test_what_cannot_be_told_from_the_other_is_not_taken_for_it(said):
+    """A memo leaves out the stays with none after them: a sentence read whole, by itself, that no
+    rows made up here tell from the handbook's average."""
+    beside = [{"table": "hotel.stays", "absent": True, "within_days": 7}]
+    read = {"mapped": True, "table": "hotel.stays", "aggregation": "avg", "column": "price"}
+    theirs = in_words(said, said.other, usable=True, structure=read | {"related_rows": beside})
+    both = [guide(said), theirs]
+    of_each = [forms_of(HOTEL, [d], both) for d in both]
+    assert compared(HOTEL, *of_each) == "untold"
+    assert one_of_documents(HOTEL, both, both) is None
+
+
+def test_two_passages_of_one_document_are_no_two_documents():
+    said = SAID["en"]
+    one, other = guide(said), read_to(definition(said.word, said.again), average())
+    assert one_of_documents(HOTEL, [one, other], [one, other]) is None
+    assert one_of_documents(HOTEL, [one], [one]) is None
+
+
+def charge(of: str, via: list[str] | None, words: str) -> DocumentDefinition:
+    """A document's loan charge, its branch reached by the joins `via`."""
+    rate = col("rate", BRANCHES)
+    if via is not None:
+        rate["column"]["via"] = via
+    held = HeldDefinition(
+        id=document_id(of, "Loan charge"),
+        term="Loan charge",
+        kind="figure",
+        table=LOANS,
+        figure=op("*", col("days", LOANS), rate),
+        words=words,
+        whole=True,
+    )
+    d = definition("Loan charge", words, of=of, read_as_words=True)
+    d.calculation = ReadCalculation(held=held.model_dump(mode="json"))
+    return d
+
+
+def test_one_figure_by_two_relations_is_two_things():
+    """The branch of the copy lent, and the branch of the desk it was lent at: the same words and
+    the same figure, of other rows."""
+    ask = "What is the loan charge of each loan?"
+    copy_ = charge("guide", BY_COPY, "The loan charge is the days times the rate of the branch.")
+    desk = charge("memo", BY_DESK, "Loan charge: the branch's rate for every day.")
+    also = charge("memo", BY_COPY, "Loan charge: the branch's rate for every day.")
+    view = library()
+    assert len(held_in(asked(ask, copy_, also, view=view))) == 1
+    assert held_in(asked(ask, copy_, desk, view=view)) == {}
+    assert one_of_documents(view, [copy_, desk], [copy_, desk]) is None
+    assert dc.read_otherwise(view, copy_, copy_.calculation, [desk]) == ["memo"]
+    assert dc.read_otherwise(view, copy_, copy_.calculation, [also]) == []
+    # Where every loan's copy and desk are of one branch they are one relation, and where the
+    # catalog has one alone the reading that names it says what the one that does not says.
+    one = measured(view, loans())
+    assert len(held_in(asked(ask, copy_, desk, view=one))) == 1
+    single, plain = library("desk_branch"), charge("memo", None, "Loan charge: rate by day.")
+    assert len(held_in(asked(ask, copy_, plain, view=single))) == 1
+
+
+# ---- a person who may read some of the documents ----------------------------------------
+
+
+def shown(view: KnowledgeSnapshot, question: str) -> str:
+    """All a person may be shown of what the question is read with."""
+    terms = [t.model_dump(mode="json", exclude={"added_at"}) for t in view.terms]
+    held = [d.words for d in held_in(view).values()]
+    texts = [n.text for n in used_definition_notes(view, question)]
+    return json.dumps([terms, held, texts], ensure_ascii=False)
+
+
+@LANGUAGES
+def test_a_person_is_told_by_the_documents_they_may_read_and_of_no_other(said):
+    ours = guide(said)
+    for theirs in (memo(said, said.again), memo(said, said.other, "3"), remark(said)):
+        view = asked(said.ask, ours, theirs, reads="guide")
+        [held] = held_in(view).values()
+        assert held.id == document_id("guide", said.word)
+        assert view.terms[0].documents == [] and noted(view, said.ask) == ["guide.pdf"]
+        assert "memo" not in shown(view, said.ask) and theirs.meaning not in shown(view, said.ask)
+    # The other one's reader is told by that alone.
+    view = asked(said.ask, ours, memo(said, said.again), reads="memo")
+    assert list(held_in(view)) == [document_id("memo", said.word)]
+    assert "guide" not in shown(view, said.ask)
+    view = asked(said.ask, ours, remark(said), reads="memo")
+    assert held_in(view) == {} and view.terms[0].source == "document:memo"
+    assert "guide" not in shown(view, said.ask)
+    # Who may read both is told as anyone is.
+    view = asked(said.ask, ours, memo(said, said.again), reads="guide memo")
+    assert view.terms[0].documents == ["guide", "memo"]
+
+
+# ---- a class nobody gave a limit --------------------------------------------------------
+
+
+def test_a_question_back_cites_each_document_the_definition_is_of():
+    """The class a document names and gives no limit is asked back of the person who asks for its
+    rows, beside the documents it is written in."""
+    texts = {
+        "guide": "A site above 5 is Well kept, and a Neglected site is usually around 2.",
+        "memo": "Well kept is a site above 5; a Neglected one is usually around 2.",
+    }
+    clause = {
+        of: words.split(", and ")[-1].split("; ")[-1].rstrip(".") for of, words in texts.items()
+    }
+    each = []
+    for of, words in texts.items():
+        named = [("care.site", "score")]
+        d = definition("Upkeep level", words, of=of, read_as_words=True, named=named)
+        wrote = record(limit("Well kept", "site.score > 5"), typical("Neglected", clause[of]))
+        found = held_to_words(SHOT, d, [], wrote)
+        assert isinstance(found, ReadCalculation) and found.held is not None, found
+        d.calculation = found
+        each.append(d)
+    question = "How many sites by upkeep level?"
+    for reads, documents in (("", ["guide", "memo"]), ("guide", ["guide"]), ("memo", ["memo"])):
+        view = asked(question, *each, reads=reads, view=SHOT)
+        whole = document_id(documents[0], "Upkeep level")
+        assert whole in held_in(view)
+        result, _ = answered(view, question, spec(dimensions=[by(whole)]))
+        assert result.status == "needs_clarification"
+        assert (result.clarification.term, result.clarification.documents) == (
+            "Neglected",
+            documents,
+        )
+
+
+def test_the_statements_of_each_document_stay_its_own():
+    """Joined, the definition is still computed by one document's calculation, which stands while
+    that document's statements of the word are those it was read of."""
+    said = SAID["en"]
+    both = [guide(said), memo(said, said.again)]
+    one = one_of_documents(HOTEL, both, both)
+    assert one is not None and one.parts == [both[0]] == together([both[0]]).parts
+    assert one.stated_in == ["guide", "memo"] and both[0].stated_in == []
+    assert dc.as_read(HOTEL, one, both) is not None

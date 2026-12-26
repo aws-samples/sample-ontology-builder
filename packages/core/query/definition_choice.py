@@ -566,7 +566,8 @@ def _in_words(
     one document says them as one (as_stated). Each hid the other, and a question saying the
     word was given nothing its document says of it (2026-12-24: one sentence says what a late
     stay is, the next that the rooms of one booking count once). Two documents' are not one,
-    however alike their words: each means its own columns (_usable)."""
+    however alike their words, but where each was read to one thing (definition_meaning.
+    one_of_documents): each means its own columns (_usable)."""
     held: list[DocumentDefinition] = snapshot._document_definitions
     if _counted(defined) and _as_structured(snapshot, defined) is None:
         # A code list of the word is one more thing said of it, a route rule is not.
@@ -576,7 +577,12 @@ def _in_words(
         one = len({d.document_id for d in said}) == 1
         if one and (stated := as_stated(said, held)) is not None:
             return stated.model_copy(update={"usable": False, "structure": None})
-    return as_stated([d for d in defined if _read_in_words(d)], held)
+    said = [d for d in defined if _read_in_words(d)]
+    if len({d.document_id for d in said}) > 1:
+        from core.query.definition_meaning import one_of_documents
+
+        return as_stated(said, held) or one_of_documents(snapshot, said, held)
+    return as_stated(said, held)
 
 
 def as_stated(
@@ -829,6 +835,7 @@ def _formula_term(d: DocumentDefinition) -> TermKnowledge:
         source=f"document:{d.document_id}",
         added_by="document",
         added_at=datetime.now(UTC),
+        documents=d.stated_in,
     )
 
 

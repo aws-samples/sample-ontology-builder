@@ -214,10 +214,11 @@ def read_otherwise(
     others: Iterable[DocumentDefinition],
 ) -> list[str]:
     """The other documents whose own reading of the word of `d` holds nothing, or another
-    figure than `result`. Both were read with the rules of both: what one could not be
-    computed by, or is computed otherwise by, the other is no surer of. One not read yet, or
-    whose words compute nothing, says nothing against it; nor does a rule of another document
-    for the rows it puts in the word's class, which defines no word (by_rule)."""
+    figure than `result`, the same one by another relation among them. Both were read with the
+    rules of both: what one could not be computed by, or is computed otherwise by, the other is
+    no surer of. One not read yet, or whose words compute nothing, says nothing against it; nor
+    does a rule of another document for the rows it puts in the word's class, which defines no
+    word (by_rule)."""
     found: list[str] = []
     for o in others:
         read_ = o.calculation
@@ -227,11 +228,16 @@ def read_otherwise(
             continue
         if read_ is None or read_.why == "read_together":
             continue
-        if read_.held is None or not alike(
-            view, *(HeldDefinition.model_validate(r.held) for r in (result, read_))
-        ):
+        if read_.held is None or not _one_figure(view, result.held, read_.held):
             found.append(o.document_id)
     return found
+
+
+def _one_figure(view: KnowledgeSnapshot, a: Any, b: Any) -> bool:
+    """Whether two documents' calculations, as stored, compute one thing by the same relations:
+    `alike` tells what is computed of the rows, not by which relation they are reached."""
+    one, other = (HeldDefinition.model_validate(x) for x in (a, b))
+    return alike(view, one, other) and one_relation(view, _rooted(one), _rooted(other))
 
 
 def as_read(
@@ -1531,14 +1537,16 @@ def _rooted(held: HeldDefinition) -> Iterator[tuple[str, BaseModel]]:
         yield from ((r.table, r) for r in held.rows_in)
 
 
-def _paths(view: KnowledgeSnapshot, held: HeldDefinition) -> dict[tuple[str, str], list[Any]]:
-    """The relations each other table's column of a calculation could be read through, by
-    the table it is read on and its own."""
+def _paths(
+    view: KnowledgeSnapshot, rooted: Iterable[tuple[str, BaseModel]]
+) -> dict[tuple[str, str], list[Any]]:
+    """The relations each other table's column of a calculation's parts (_rooted) could be read
+    through, by the table it is read on and its own."""
     from core.query.plan.resolve_tables import candidate_paths
 
     known = {t.id for t in view.tables}
     found: dict[tuple[str, str], list[Any]] = {}
-    for root, part in _rooted(held):
+    for root, part in rooted:
         for _, m in _walk(part):
             to = getattr(m, "table", None)
             if isinstance(to, str) and to != root and {to, root} <= known:
@@ -1546,14 +1554,43 @@ def _paths(view: KnowledgeSnapshot, held: HeldDefinition) -> dict[tuple[str, str
     return found
 
 
+def one_relation(
+    view: KnowledgeSnapshot,
+    a: Iterable[tuple[str, BaseModel]],
+    b: Iterable[tuple[str, BaseModel]],
+) -> bool:
+    """Whether the parts of two calculations, each with the table it is read on (_rooted), read
+    every other table's column by the same relations. Relations that take each row to one row
+    are one (resolve_tables.relationships)."""
+    from core.query.plan.resolve_tables import relationships
+
+    def ways(rooted: Iterable[tuple[str, BaseModel]]) -> dict[tuple[str, str], set[Any]]:
+        found: dict[tuple[str, str], set[Any]] = {}
+        for ends, read in _relations_read(view, [*rooted]).items():
+            same = [
+                frozenset(tuple(j.id for j in chain) for chain in group)
+                for group in relationships(view, *ends)
+            ]
+            found[ends] = {next((g for g in same if way in g), way) for way in read}
+        return found
+
+    return ways(a) == ways(b)
+
+
 def _read_by(
     view: KnowledgeSnapshot, held: HeldDefinition
 ) -> dict[tuple[str, str], set[tuple[str, ...]]]:
     """The relation each other table's column of a calculation is read by, by the table it is
     read on and its own: the one it names, else the one the catalog has, or each of several."""
-    paths = _paths(view, held)
+    return _relations_read(view, [*_rooted(held)])
+
+
+def _relations_read(
+    view: KnowledgeSnapshot, rooted: Sequence[tuple[str, BaseModel]]
+) -> dict[tuple[str, str], set[tuple[str, ...]]]:
+    paths = _paths(view, rooted)
     found: dict[tuple[str, str], set[tuple[str, ...]]] = {}
-    for root, part in _rooted(held):
+    for root, part in rooted:
         for _, m in _walk(part):
             ends = (root, getattr(m, "table", None) or "")
             if ends in paths:
@@ -1583,7 +1620,7 @@ def _relations(
     names = {t.id: t.name for t in view.tables}
     return [
         CalculationLack(name=f"{names[root]} → {names[to]}", why="which_join")
-        for (root, to), paths in _paths(view, held).items()
+        for (root, to), paths in _paths(view, _rooted(held)).items()
         if len(paths) > 1 or to in untold
     ]
 
@@ -1593,7 +1630,7 @@ def _through(view: KnowledgeSnapshot, held: HeldDefinition) -> set[str]:
     joins = {j.id: j for j in view.joins}
     return {
         table
-        for paths in _paths(view, held).values()
+        for paths in _paths(view, _rooted(held)).values()
         for path in paths
         for j in path
         for table in (joins[j].child_table, joins[j].parent_table)

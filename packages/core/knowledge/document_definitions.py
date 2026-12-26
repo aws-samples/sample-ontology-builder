@@ -234,6 +234,9 @@ class DocumentDefinition(BaseModel):
     # where a question is read with it (for_questions): `own` where its document defines the
     # word, or none does; `another` where another document alone defines it. Never stored.
     _by_rule: Literal["", "own", "another"] = PrivateAttr(default="")
+    # The documents that state it, where several do and it is what each of them says (of_each):
+    # its own first. Never stored.
+    _stated_in: list[str] = PrivateAttr(default_factory=list)
     # Of one a question is given in its words alone (for_questions): the tables, columns and
     # values a reading made of it, for whose data it is of (read_to). Never stored.
     _read_to: dict[str, Any] | None = PrivateAttr(default=None)
@@ -333,6 +336,11 @@ class DocumentDefinition(BaseModel):
     def parts(self) -> list[DocumentDefinition]:
         """The statements it is: itself, where its document says its word in one."""
         return self._parts or [self]
+
+    @property
+    def stated_in(self) -> list[str]:
+        """The documents whose definition it is, where they are several (of_each)."""
+        return self._stated_in
 
     @property
     def read_to(self) -> dict[str, Any] | None:
@@ -1032,6 +1040,22 @@ def defining(stated: Sequence[DocumentDefinition]) -> list[DocumentDefinition]:
     another rules of it, or remarks on it, is no second definition (of_another)."""
     own = {d.document_id for d in stated if not (d.of_another or d.by_rule or d.only_remarks)}
     return [d for d in stated if d.document_id in own] if own else [*stated]
+
+
+def of_each(d: DocumentDefinition, each: Sequence[DocumentDefinition]) -> DocumentDefinition:
+    """`d` as the one definition that `each`, one for every document that defines its word, comes
+    to: said in the words of them all, by the names of them all, each a document it is of. What
+    it is computed by stays its own document's, read of that one's statements."""
+    of = [d, *(o for o in each if o.document_id != d.document_id)]
+    whole = d.model_copy(
+        update={
+            "meaning": " ".join(dict.fromkeys(o.meaning for o in of)),
+            "document_name": ", ".join(o.document_name or o.document_id for o in of),
+        }
+    )
+    whole._parts = d.parts
+    whole._stated_in = [o.document_id for o in of]
+    return whole
 
 
 class ColumnsKept(NamedTuple):

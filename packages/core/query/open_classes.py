@@ -147,11 +147,12 @@ def _asked_back(
 
 
 def _documents(snapshot: KnowledgeSnapshot, d: HeldDefinition) -> list[str]:
-    """The document a definition's words are of: its source, given for this question, or the
-    one a person was shown when they picked it."""
+    """The documents a definition's words are of: its source, given for this question, with
+    each other that defines the word as it does, or those a person was shown when they picked it."""
     for t in snapshot.terms:
         if (of := held_of(t)) is not None and of.id == d.id:
-            return [t.source.removeprefix("document:")] if is_document(t) else t.documents
+            its = [t.source.removeprefix("document:")] if is_document(t) else []
+            return list(dict.fromkeys([*its, *t.documents]))
     return []
 
 

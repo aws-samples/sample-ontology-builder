@@ -19,15 +19,28 @@ not one thing, the sentence was not the whole of it (`short_of_rules`).
 
 from collections.abc import Sequence, Set
 from dataclasses import dataclass
+from itertools import repeat
 from typing import Literal
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from core.knowledge.definition_structure import StructuredDefinition, _counts_rows, places_of
-from core.knowledge.document_definitions import DocumentDefinition, one_passage, together
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    of_each,
+    one_passage,
+    together,
+)
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.document_calculation import _of_days, _rows_counted, alike, as_read
+from core.query.document_calculation import (
+    _of_days,
+    _rooted,
+    _rows_counted,
+    alike,
+    as_read,
+    one_relation,
+)
 from core.query.document_held import minted
 from core.query.held import HeldDefinition
 from core.query.plan.held import _walk
@@ -127,12 +140,71 @@ def forms_of(
     definitions they are held among."""
     if not stated:
         return []
-    whole = together(stated)
+    return _forms(snapshot, stated, _calculated(snapshot, together(stated), others))
+
+
+def _calculated(
+    snapshot: KnowledgeSnapshot, whole: DocumentDefinition, others: Sequence[DocumentDefinition]
+) -> HeldDefinition | None:
     by_code = minted(snapshot, whole, others).held if one_passage(whole.parts) else None
-    if held := by_code or as_read(snapshot, whole, others):
+    return by_code or as_read(snapshot, whole, others)
+
+
+def _forms(
+    snapshot: KnowledgeSnapshot, stated: Sequence[DocumentDefinition], held: HeldDefinition | None
+) -> list[Form]:
+    if held is not None:
         return [_of_held(held)]
     short = short_of_rules(snapshot, stated)
     return by_structure(snapshot, [d for i, d in enumerate(stated) if i not in short])
+
+
+def one_of_documents(
+    snapshot: KnowledgeSnapshot,
+    stated: Sequence[DocumentDefinition],
+    others: Sequence[DocumentDefinition],
+) -> DocumentDefinition | None:
+    """What several documents state of one word as the one definition it is, each a document it
+    is of: where it is known what the statements of each are computed by, and that is one thing,
+    read by the same relations. A handbook says how a figure is made and a memo from which day it
+    is made otherwise; each is read with the rules of both, and comes to the same. It is
+    computed as the first of them that is held as a calculation. None where one of them was not
+    read, or is computed by another thing: which is meant is then to be asked. `others`: the
+    definitions they are held among."""
+    of: dict[str, list[DocumentDefinition]] = {}
+    for d in stated:
+        of.setdefault(d.document_id, []).append(d)
+    if len(of) < 2:
+        return None
+    each = [together(those) for those in of.values()]
+    held = [_calculated(snapshot, d, others) for d in each]
+    if not any(held):
+        return None
+    view = with_field_columns(snapshot)
+    first, *more = map(_forms, repeat(snapshot), of.values(), held)
+    if not all(_one_thing(view, first, forms) for forms in more):
+        return None
+    return of_each(next(d for d, its in zip(each, held, strict=True) if its), each)
+
+
+def _one_thing(view: KnowledgeSnapshot, a: Sequence[Form], b: Sequence[Form]) -> bool:
+    """Whether two documents say one thing of a word: computed alike, by the same relations."""
+    if not a or not b or compared(view, a, b) != "same":
+        return False
+    return one_relation(view, _read_on(a), _read_on(b))
+
+
+def _read_on(forms: Sequence[Form]) -> list[tuple[str, BaseModel]]:
+    """The parts of what a word is computed by, each with the table it is read on."""
+    found: list[tuple[str, BaseModel]] = []
+    for f in forms:
+        if f.held is not None:
+            found += _rooted(f.held)
+        if f.condition is not None:
+            found.append((f.table, f.condition))
+        if f.measure is not None:
+            found.append((f.measure.table or f.table, f.measure))
+    return found
 
 
 def by_structure(snapshot: KnowledgeSnapshot, stated: Sequence[DocumentDefinition]) -> list[Form]:
