@@ -112,6 +112,13 @@ def memo(said: Said, words: str, guests: str = "2", **kept: Any) -> DocumentDefi
     return read_to(definition(said.word, words, of="memo"), average(guests), **kept)
 
 
+def ruled(d: DocumentDefinition, guests: str) -> DocumentDefinition:
+    """The definition as a rule of its document changes it: from other guests on."""
+    held = json.loads(json.dumps(d.calculation.held))
+    held["measures"][0]["filters"][0]["value"] = guests
+    return d.model_copy(update={"calculation": d.calculation.model_copy(update={"held": held})})
+
+
 def in_words(said: Said, words: str, of: str = "memo", **extra: Any) -> DocumentDefinition:
     """One given in its words alone."""
     return definition(said.word, words, of=of, **WORDS, **extra)
@@ -255,6 +262,26 @@ def test_two_documents_that_compute_a_word_otherwise_are_neither(said, order):
 
 
 @LANGUAGES
+@ORDERS
+def test_one_sentence_in_two_documents_is_one_while_the_rules_of_both_leave_it_so(said, order):
+    """Computed alike it is of both by name. By a rule of the memo's it is another thing there,
+    and the first of the two was taken; where one alone was read, nothing says so."""
+    ours, theirs = guide(said), memo(said, said.guide)
+    both = [ours, theirs][::order]
+    view = asked(said.ask, *both)
+    [term] = view.terms
+    assert term.documents == [d.document_id for d in both] and term.meaning.count(said.guide) == 1
+    assert list(held_in(view)) == [document_id(both[0].document_id, said.word)]
+    view = asked(said.ask, *[ours, ruled(theirs, "3")][::order])
+    assert held_in(view) == {} and view.terms == [] and noted(view, said.ask) == []
+    both = [ours, in_words(said, said.guide)][::order]
+    view = asked(said.ask, *both)
+    [term] = view.terms
+    assert (term.source, term.documents) == (f"document:{both[0].document_id}", [])
+    assert list(held_in(view)) == [document_id("guide", said.word)] * (order == 1)
+
+
+@LANGUAGES
 @pytest.mark.parametrize("why", ["", "open", "readings_apart", "rules_unread"])
 def test_two_documents_one_of_which_was_read_to_nothing_are_neither(said, why):
     """Not read at all (no time was left), or to nothing that could be held."""
@@ -384,13 +411,6 @@ def in_full(said: Said, words: str, of: str = "guide", **extra: Any) -> Document
         "conditions": [where(">=", "2", "guests")],
     }  # fmt: skip
     return definition(said.word, words, of=of, usable=True, structure=structure, **extra)
-
-
-def ruled(d: DocumentDefinition, guests: str) -> DocumentDefinition:
-    """The definition as a rule of its document changes it: from other guests on."""
-    held = json.loads(json.dumps(d.calculation.held))
-    held["measures"][0]["filters"][0]["value"] = guests
-    return d.model_copy(update={"calculation": d.calculation.model_copy(update={"held": held})})
 
 
 @LANGUAGES

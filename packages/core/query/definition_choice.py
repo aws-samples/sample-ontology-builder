@@ -379,10 +379,15 @@ def _computed_elsewhere(
 ) -> bool:
     """Whether what another document than one that says a word whole by its sentence says of it in
     words is computed (_executable): given beside, that would stand under the first one's name."""
-    if not whole or len({d.document_id for d in held}) < 2:
-        return False
-    computed = {d.document_id for d in held if _read_in_words(d) and _executable(snapshot, d)}
+    computed = _computed_by(snapshot, held) if whole else set()
     return bool(computed) and len(computed | {d.document_id for d in whole}) > 1
+
+
+def _computed_by(snapshot: KnowledgeSnapshot, held: Sequence[DocumentDefinition]) -> set[str]:
+    """The documents whose words of a word are computed, where more than one says it."""
+    if len({d.document_id for d in held}) < 2:
+        return set()
+    return {d.document_id for d in held if _read_in_words(d) and _executable(snapshot, d)}
 
 
 def _counted(held: Sequence[DocumentDefinition]) -> list[DocumentDefinition]:
@@ -586,7 +591,8 @@ def _in_words(
     word was given nothing its document says of it (2026-12-24: one sentence says what a late
     stay is, the next that the rooms of one booking count once). Two documents' are not one,
     however alike their words, but where each was read to one thing (definition_meaning.
-    one_of_documents): each means its own columns (_usable). One that says it whole by its
+    one_of_documents): each means its own columns (_usable), and one sentence in both is
+    counted otherwise by the rules of each. One that says it whole by its
     sentence is held against what another's words are computed by as well, and is given with it
     or not at all: the calculation of the one stood under the name of the other (2026-12-27)."""
     from core.query.definition_meaning import one_of_documents
@@ -605,8 +611,8 @@ def _in_words(
         single = len({d.document_id for d in every}) == 1
         if single and (stated := as_stated(every, held)) is not None:
             return stated.model_copy(update={"usable": False, "structure": None})
-    if len({d.document_id for d in said}) > 1:
-        return as_stated(said, held) or one_of_documents(snapshot, said, held)
+    if len(_computed_by(snapshot, said)) > 1:
+        return one_of_documents(snapshot, said, held)
     return as_stated(said, held)
 
 
