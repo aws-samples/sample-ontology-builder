@@ -1276,7 +1276,7 @@ def held_to_words(
         )
         return [Fault("form", f"it is not of the tool's form ({said})")]
     # A table by its name is that table, where one table alone has the name.
-    record = canonical_tables(record, written_ids(view))
+    record = _of_the_word(canonical_tables(record, written_ids(view)), d.word)
     written_with = {o.word: says(o) for o in named}
     if (said_in_all := says(d)) != says(d.parts[0]):
         written_with[document_id(d.document_id, d.word)] = said_in_all
@@ -1384,6 +1384,19 @@ def held_to_words(
             return ReadCalculation(why="pair_unverified", written_with=written_with)
         result.pair = pair
     return result
+
+
+def _of_the_word(record: Record, word: str) -> Record:
+    """A record of one class, called by the word itself, as the rows the word means: a class is
+    what a row is called beside those of another ("Grade: A from 80 on, B below"), and what a
+    page defines one by one, each in a line of its own, is no other thing for being a grade.
+    The class stays beside, a number of its name being the name's as the words write it."""
+    if record.kind != "classes" or len(record.classes) != 1:
+        return record
+    [only] = record.classes
+    if only.unset or _of_the_rest(only) or _letters(only.name) != _letters(word):
+        return record
+    return record.model_copy(update={"kind": "condition", "condition": only.condition})
 
 
 def _as_text(error: Any) -> bool:

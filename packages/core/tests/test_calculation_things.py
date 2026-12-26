@@ -268,6 +268,34 @@ def test_a_thing_is_told_by_what_its_rows_come_to(language):
 
 
 @pytest.mark.parametrize("language", HOT)
+def test_the_one_class_a_word_is_the_name_of_is_the_rows_it_means(language):
+    """2026-12-27: a page that defines its grades one by one, each by a number of a thing's
+    many rows, was read as one class each, which no number of many rows is read for."""
+    word, limit = HOT[language], "EACH(firings.kiln_id, AVG(firings.heat)) > 900"
+    one = {"kind": "classes", "says_how": word.quotes[0]}
+    of_it = one | {"classes": [{"name": f" {word.word.upper()} ", "condition": limit}]}
+    assert held(word, of_it) == held(word, kept(limit, says_how=word.quotes[0]))
+    # Called otherwise, or beside another, it is a class, and one of every row is none.
+    named = [{"name": word.word, "condition": limit}, {"name": "x", "condition": limit}]
+    for classes in (named[1:], named, named[::-1]):
+        [(_, why)] = open_for(word, one | {"classes": classes})
+        assert why == "operation"
+    for every_row in ({}, {"condition": "TRUE"}):
+        [fault] = read_as(word, one | {"classes": [{"name": word.word} | every_row]})
+        assert "a class of every row tells no row from another" in fault.said
+    # One the words give no limit is asked for it, whatever is written of it.
+    about = {"name": word.word, "condition": limit, "typical": word.quotes[0], "asks": "?"}
+    [(name, _)] = open_for(word, one | {"classes": [about]})
+    assert name == word.word
+
+
+def test_a_number_of_the_one_class_s_name_is_the_name_s_as_the_words_write_it():
+    third = defined("Grade 3 kiln", "A GRADE-3 kiln: the average heat of its firings is over 900.")
+    of_it = {"classes": [{"name": "GRADE-3 kiln", "condition": OVER_900}]}
+    assert held(third, {"kind": "classes", **of_it}).rows_in[0].having.value == 900
+
+
+@pytest.mark.parametrize("language", HOT)
 def test_gathered_by_another_thing_of_the_same_rows_it_is_told_so(language):
     [fault] = read_as(HOT[language], kept(OVER_900.replace("kiln_id", "potter_id")))
     assert fault.code == "thing_unsaid"
