@@ -610,9 +610,9 @@ def test_each_condition_is_said_with_the_table_it_is_of():
     known._document_definitions = [d]
     for term in (now, earlier):
         adopted = term.model_copy(update={"document_definition": d.model_dump(mode="json")})
-        assert _adopted_calculation(known, adopted, "Gold sea room", set()) == d
+        assert _adopted_calculation(known, adopted, ["Gold sea room"], set()) == d
         edited = adopted.model_copy(update={"meaning": f"{term.meaning} And more."})
-        assert _adopted_calculation(known, edited, "Gold sea room", set()) is None
+        assert _adopted_calculation(known, edited, ["Gold sea room"], set()) is None
 
 
 # A figure whose formula the document writes, read as a count or a sum.

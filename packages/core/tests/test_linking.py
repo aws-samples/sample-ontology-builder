@@ -205,6 +205,31 @@ def test_a_term_the_person_taught_is_in_the_prompt_whatever_the_question_says():
     assert [t.term for t in shown.terms] == ["모바일 매출"]
 
 
+def test_what_a_reply_names_is_in_the_prompt_as_what_a_question_names_is():
+    """A reply may answer what a word meant with a name the knowledge defines ("by mobile
+    sales"): its definition and its tables are kept as they are of a question saying it,
+    though the question the reply is to says none of it (seeds.replied)."""
+    from core.query.linking import link
+    from core.query.prompt_knowledge import detail
+
+    class Refuses:
+        def converse(self, **request):
+            raise AssertionError("the model was asked which tables")
+
+    question = "접속 로그 상위 5개"
+
+    def shown(*replies):
+        linked = link(question, KNOWLEDGE, Refuses(), "m", pick=False, replies=replies)
+        cut = detail(KNOWLEDGE, linked.tables, question, seeds=linked.seeds)
+        return {t.term for t in cut.terms}, linked
+
+    assert shown("많이 접속한 순서로요") == shown() and shown()[0] == set()
+    terms, linked = shown("많이 접속한 순서로요", "모바일 매출 기준으로요")
+    assert terms == {"모바일 매출"} and "dw.sales" in linked.tables
+    asked = link("모바일 매출", KNOWLEDGE, Refuses(), "m", pick=False)
+    assert linked.seeds.terms == asked.seeds.terms
+
+
 def test_the_catalog_says_what_thing_a_key_column_is_and_each_join_s_cardinality():
     """The model reads the knowledge's concepts: a column that is the identity of its
     table's rows `is` the thing, one naming a thing the rows refer to is `of` it; the

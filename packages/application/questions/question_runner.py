@@ -137,6 +137,7 @@ from core.query.service_choice import asked_by_person
 from core.query.spec import Condition, ConditionTree, QuerySpec
 from core.query.spec_running import hearing_plans, hearing_specs
 from core.query.table_pick_cache import TablePickCache
+from core.query.told_parts import replies_of
 from core.query.worked_examples import WorkedExample, showing
 from core.response_language import ResponseLanguage, ResponseLanguageClient
 from core.source_context.field_descriptions import SourceWords, with_field_descriptions
@@ -1080,15 +1081,16 @@ class QuestionRunner(TermLearning, NewestData):
         # A definition the person picked earlier in it, of a word a document defines
         # otherwise than the data: the conversation's choice (not asked again in it).
         snapshot = defined_in_conversation(turns, question, snapshot)
-        # A document's definition of a word the question says that no metric holds, and
-        # its code labels on the columns nothing else labels (with_documents); the rules of
-        # a document it names before them.
+        # A document's definition of a word the question says that no metric holds, or the
+        # person said when asked back, and its code labels on the columns nothing else
+        # labels (with_documents); the rules of a document it names before them.
         snapshot = self.read_with(
             question.project_id,
             scope,
             snapshot,
             question.question,
             prior=previous.spec if previous is not None else None,
+            replies=_own_words(term.meaning for term in answered),
         )
 
         chain = self._replies(question, snapshot) if question.term_answer else []
@@ -1626,9 +1628,10 @@ class QuestionRunner(TermLearning, NewestData):
         texts: Sequence[str],
     ) -> KnowledgeSnapshot:
         """The knowledge an attempt over the linked `tables` is written with: those tables,
-        and what the documents state about them and what is asked (`texts`: the question,
-        then the one it follows). Every attempt is made through it, the widened retry as the
-        first: a retry without the rules computed what they ruled out."""
+        and what the documents state about them and what is asked (`texts`: the question, the
+        replies to what it asked back, then the one it follows). Every attempt is made
+        through it, the widened retry as the first: a retry without the rules computed what
+        they ruled out."""
         view = linking.linked(snapshot, tables)
         return self._with_rules(project_id, scope, view, tables, texts)
 
@@ -1660,21 +1663,23 @@ class QuestionRunner(TermLearning, NewestData):
         question: str,
         *,
         prior: QuerySpec | None = None,
+        replies: Sequence[str] = (),
     ) -> KnowledgeSnapshot:
         """The snapshot a question is read with beside the documents (with_documents), the
         rules of one it names among them: every path that asks reads it so, a person's
         question, its parts, an evaluation's case. `prior`: the spec of the answer a
-        follow-up changes."""
-        named = self._with_named_rules(project_id, scope, snapshot, question)
-        return with_documents(named, question, prior=prior)
+        follow-up changes. `replies`: what the person answered when asked back."""
+        told = "\n".join([question, *replies])
+        named = self._with_named_rules(project_id, scope, snapshot, told)
+        return with_documents(named, question, prior=prior, replies=replies)
 
     def _with_named_rules(
         self, project_id: str, scope: DataScope, snapshot: KnowledgeSnapshot, question: str
     ) -> KnowledgeSnapshot:
-        """`snapshot` with the rules of a document the question names among the documents'
-        definitions, in place of that document's own words of its name: for a person who
-        reads the whole data alone, as the documents' other rules are (_with_rules). A read
-        that fails leaves it as it was."""
+        """`snapshot` with the rules of a document the question (or a reply to what it asked
+        back) names among the documents' definitions, in place of that document's own words
+        of its name: for a person who reads the whole data alone, as the documents' other
+        rules are (_with_rules). A read that fails leaves it as it was."""
         if self.named_rules is None or scope != EVERYTHING:
             return snapshot
         try:
@@ -2039,8 +2044,10 @@ class QuestionRunner(TermLearning, NewestData):
         # their search and reading wait while it does, not after it.
         searched.append(found_items)
         picks.begin()
-        # The words the person taught it, replying to its questions back: in every prompt.
+        # The words the person taught it, replying to its questions back: in every prompt,
+        # and what the knowledge defines of those their replies say.
         taught = [given["term"] for given in answered or ()]
+        replies = _own_words(given["meaning"] for given in answered or ())
         with span("search.tables", attempt=1):
             tables = linking.link(
                 find_by,
@@ -2053,11 +2060,12 @@ class QuestionRunner(TermLearning, NewestData):
                 lean=self.lean_linking,
                 pick=past_target,
                 taught=taught,
+                replies=replies,
             )
-        # A follow-up is about what the answer before it was about too: "and by region?" says
-        # nothing of its figure.
+        # What the documents say of a reply's words is of what is asked too. And a follow-up is
+        # about what the answer before it was: "and by region?" says nothing of its figure.
         before = previous_answer()
-        about = [text] if before is None else [text, before.question]
+        about = [text, *replies, *([] if before is None else [before.question])]
         if before is not None and before.tables - tables.tables:
             # A follow-up edits the answer before it: the tables that answer read are its
             # too, whatever its own words name.
@@ -2125,6 +2133,7 @@ class QuestionRunner(TermLearning, NewestData):
                         scope_key=link_scope,
                         found=found_items,
                         taught=taught,
+                        replies=replies,
                     )
                     if repair.codes or repair.tables:
                         # A name the tables shown lack (MISSING) lives on a table not
@@ -2320,6 +2329,13 @@ def _retry_budget() -> int:
     from core.query.replanning import RETRY_MARGIN_TOKENS
 
     return trim.TARGET_TOKENS - RETRY_MARGIN_TOKENS
+
+
+def _own_words(meanings: Iterable[str]) -> list[str]:
+    """What the person replied to what their question asked back, each reply once: of the
+    meanings of the words they defined, their own words alone (told_parts.replies_of). A
+    name only a model's reading of a reply says is none they said."""
+    return list(dict.fromkeys(said for m in meanings for said in replies_of(m) if said))
 
 
 def _route_told_in_words(replies: Sequence[tuple[Question, Question]]) -> bool:

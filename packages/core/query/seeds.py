@@ -102,6 +102,15 @@ def taught(snapshot: KnowledgeSnapshot, words: Iterable[str]) -> Seeds:
     return Seeds(terms=frozenset(kept), reasons=tuple(f"taught:{w} -> term {w}" for w in kept))
 
 
+def replied(snapshot: KnowledgeSnapshot, replies: Iterable[str]) -> Seeds:
+    """The items the person's replies to a question back name: "by loyal customers" answers
+    with a word the knowledge defines, and the question it answers says none of it."""
+    found = Seeds()
+    for said in dict.fromkeys(replies):
+        found |= named(snapshot, said)
+    return found
+
+
 def named_widely(snapshot: KnowledgeSnapshot, question: str) -> Seeds:
     """The items of the names the question says that name many (past SPECIFIC): kept in
     a selection's detail where their tables are linked, never adding one."""

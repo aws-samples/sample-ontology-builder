@@ -273,13 +273,16 @@ def test_adopted_formula_is_available_by_id_only_while_its_terms_still_match():
     assert term.document_definition
     key = document_id(d.document_id, d.word)
 
-    def read(t, question="Average travel speed", prior=None):
+    def read(t, question="Average travel speed", prior=None, replies=()):
         view = source.model_copy(update={"terms": [t]})
         view._document_definitions = for_questions(view, [])
-        return held_in(with_documents(view, question, prior=prior))
+        return held_in(with_documents(view, question, prior=prior, replies=replies))
 
     assert read(term)[key].table == "dw.moves"
     assert not read(term, "Count trips")
+    # One a reply to what it asked back says is given its calculation too.
+    assert not read(term, "Which trips stand out?", replies=["the longest"])
+    assert key in read(term, "Which trips stand out?", replies=["the longest", "Travel speed"])
     prior = QuerySpec.model_validate(
         {
             "answerable": True,

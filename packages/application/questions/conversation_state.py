@@ -4,6 +4,7 @@ definitions they picked of a word a document defines otherwise than the data.
 """
 
 import logging
+from collections.abc import Sequence
 
 from application.questions.question_store import Question
 from core.knowledge.edit import Change, EditError, TermAdd, apply_changes
@@ -393,39 +394,56 @@ def defined_in_conversation(
 
 
 def with_documents(
-    snapshot: KnowledgeSnapshot, question: str, *, prior: QuerySpec | None = None
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    *,
+    prior: QuerySpec | None = None,
+    replies: Sequence[str] = (),
 ) -> KnowledgeSnapshot:
     """The snapshot a question is read with beside the documents: their definitions of
-    the words it says and of those the answer it changes was computed with (`prior`,
-    that answer's spec: with_document_terms), then their code labels (last: an edit
-    applied before builds a snapshot without them). One reading for every path that
-    asks: a person's question, its parts, an evaluation's case."""
+    the words it says, of those the person said when asked back (`replies`) and of those
+    the answer it changes was computed with (`prior`, that answer's spec:
+    with_document_terms), then their code labels (last: an edit applied before builds a
+    snapshot without them). One reading for every path that asks: a person's question, its
+    parts, an evaluation's case."""
     from core.knowledge.document_definitions import with_document_labels
 
-    return with_document_labels(with_document_terms(snapshot, question, prior=prior), question)
+    read = with_document_terms(snapshot, question, prior=prior, replies=replies)
+    return with_document_labels(read, question)
 
 
 def with_document_terms(
-    snapshot: KnowledgeSnapshot, question: str, *, prior: QuerySpec | None = None
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    *,
+    prior: QuerySpec | None = None,
+    replies: Sequence[str] = (),
 ) -> KnowledgeSnapshot:
     """The snapshot with the documents' definitions the question's words are of no
     metric's (definition_choice.document_terms), as terms of this question: read as the
     document defines them, source-based and not approved, said in the answer. Beside
-    them, those `prior` refers to by id (definition_choice.referred)."""
+    them, those `prior` refers to by id (definition_choice.referred) and those the
+    person's `replies` say by name (definition_choice.said_in_replies)."""
     from core.query.calculation_review import published_copy, suggested_average
-    from core.query.definition_choice import document_terms, referred, with_document_held
+    from core.query.definition_choice import (
+        document_terms,
+        referred,
+        said_in_replies,
+        with_document_held,
+    )
 
     if not getattr(snapshot, "_document_definitions", None):
         return snapshot
     also = referred(snapshot, prior)
     if not also:
         also = suggested_average(snapshot, question)
+    also = [*also, *(d for d in said_in_replies(snapshot, replies) if d not in also)]
     # An adopted term is already in the snapshot. Never add a second,
     # unapproved term to make its calculation available by a short code.
     extras = [d for d in also if not d._weight or not published_copy(snapshot, d)]
     found = document_terms(snapshot, question, extras)
     if not found:
-        return with_document_held(snapshot, question, also, prior=prior)
+        return with_document_held(snapshot, question, also, prior=prior, replies=replies)
     held = snapshot._document_definitions
     try:
         kept = apply_changes(snapshot, [TermAdd(term=t) for t in found])
@@ -435,4 +453,4 @@ def with_document_terms(
     kept._document_definitions = held
     # A formula among them held as the definition it is minted into (document_held): after
     # the edit, which takes no held definition of any term that is not a session's.
-    return with_document_held(kept, question, also, prior=prior)
+    return with_document_held(kept, question, also, prior=prior, replies=replies)

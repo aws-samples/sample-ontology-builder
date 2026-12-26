@@ -261,6 +261,14 @@ A reply (`POST .../questions/{id}/reply`, or the MCP tool `reply`) takes one of 
 
 The question asked back becomes `clarified`, and the same question is recorded again as a new `running` question that carries the reply. It takes a slot like any question. A clarification that comes back unchanged after it was answered is not asked a second time. If the reply was in the person's own words, the question is read once more by the SQL path alone, which is given those words. If that does not settle it, or if the reply picked an option, the question ends as `not_answerable`.
 
+A reply can answer with a name the project already defines ("by the realised rate", "loyal customers only"). The question is then read with that definition, as if it had said the name itself:
+
+- A definition in a project document. Where it states a calculation the code can run, the figure is computed by it, and the answer says whose definition it used
+- An approved term or metric, with its tables, also when the catalog is too large to be shown whole
+- The rules of a document the reply names
+
+Only the person's own words count. A name that only the model's reading of the reply contains adds nothing, and a word that two documents define differently is read with neither.
+
 :::note
 A reply with `remember` does not change the knowledge at once. It creates a pending change set (a group of changes to apply to the knowledge) titled "Term learned in a conversation: ..." that an editor decides in knowledge review (see [Knowledge](./knowledge.md)). Until it is applied, only the questions of the person who taught the term read it. A reply that agrees to one of Knoria's own proposals (for example a number for each grade) is that conversation's assumption and is never proposed as a knowledge change, and a relationship picked in a reply applies to that one question.
 :::
