@@ -234,16 +234,17 @@ def _held_by_word(
     return [(word, held) for at, mine, word, held in spans if not beaten(at, mine)]
 
 
-def definition_choice(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
-) -> Clarification | None:
-    """The question to ask back when the question says a word whose document definition
-    a figure the spec computes conflicts with, undecided (module docstring); else None."""
+def _against_metrics(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str
+) -> Iterator[tuple[list[DocumentDefinition], list[MetricKnowledge], list[MetricKnowledge]]]:
+    """Each word the question says whose documents' definitions, undecided, conflict with a
+    figure the spec computes: those definitions, the metrics of them it computes, and those
+    they are equivalent to (computing none of which)."""
     from core.query.metrics_told import names_other_rows
 
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     metrics_read, columns_read = _read(spec)
-    for _, held in _held_by_word(snapshot, question or ""):
+    for _, held in _held_by_word(snapshot, question):
         conflicting = [
             valid[i] for i in dict.fromkeys(i for d in held for i in d.metrics) if i in valid
         ]
@@ -256,10 +257,28 @@ def definition_choice(
             if _computes(m, metrics_read, columns_read)
             or (_keeps(m, spec) and any(names_other_rows(snapshot, d, m) for d in held))
         ]
-        if not computed or any(
+        if computed and not any(
             _computes(m, metrics_read, columns_read) or _keeps(m, spec) for m in same
         ):
-            continue
+            yield held, computed, same
+
+
+def asked_about(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str
+) -> Callable[[str], bool]:
+    """Whether a word is one whose meaning is asked back of `spec` (definition_choice): a spec
+    computing its metric is not refused for passing over what its document says."""
+    canon, found = canonical(snapshot), _against_metrics(snapshot, spec, question)
+    words = {canon(d.word) for held, _, _ in found for d in held}
+    return lambda word: canon(word) in words
+
+
+def definition_choice(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+) -> Clarification | None:
+    """The question to ask back when the question says a word whose document definition
+    a figure the spec computes conflicts with, undecided (module docstring); else None."""
+    for held, computed, same in _against_metrics(snapshot, spec, question or ""):
         # The documents' definitions the conflict is with (one pending of its comparison
         # is no option: what it means is not known).
         confirmed = [d for d in held if d.metrics]
@@ -1026,7 +1045,9 @@ def uncomputed_formulas(
     computed whole or not at all: by every column and every number they name, the spec
     saying it read them. One the spec refers to by id (with_document_held) is computed by
     the code as it is held, whatever else its words name (the column its rows are grouped
-    by, a table)."""
+    by, a table). One whose word a metric defines otherwise, undecided, is no more the word
+    than the metric is: a spec that computes the metric, or asks which is meant, is not
+    refused for it (definition_choice)."""
     from core.query.document_held import document_id, document_ids
     from core.query.told_parts import spec_lacks
 
@@ -1040,15 +1061,19 @@ def uncomputed_formulas(
         return [
             Uncomputed(d, asked=True)
             for d in every
-            if term.strip() and any(named(term, f, canon) for f in word_forms(d.word))
+            if term.strip()
+            and not d.metrics
+            and any(named(term, f, canon) for f in word_forms(d.word))
         ][:1]
     names = _catalog_names(snapshot)
     read = _computing_reads(snapshot, spec)
     used = _used_terms(spec)
-    placed = document_ids(spec)
+    placed, asked = document_ids(spec), asked_about(snapshot, spec, question)
     found = []
     for d in said:
         if _describes(d, names) or document_id(d.document_id, d.word) in placed:
+            continue
+        if asked(d.word):
             continue
         on = _built_on(snapshot, d, every, names)
         built = list(dict.fromkeys(n for e in on for n in _names(e)))

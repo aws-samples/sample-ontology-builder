@@ -10,11 +10,16 @@ is asked which is meant, or told that a document defines the word (core.query.de
 A count of what a word names is called by it in every language, each with an ending of its own
 ("Damaged crate count", "破損箱数"). That a metric is one is said by what it computes, and what the
 counts of a project are called by those of its whole tables (`MetricNames.counts`).
+
+A synonym is the analysis's guess at what else a metric may be called. The definition a document
+gives of that word was kept from every question by it, and no one was told (`by_synonym_alone`).
 """
 
 import re
 from collections import defaultdict
+from collections.abc import Iterator
 from functools import cached_property
+from typing import Any
 
 from core.knowledge.definition_structure import StructuredDefinition, _counts_rows, compare
 from core.knowledge.document_definitions import (
@@ -23,11 +28,12 @@ from core.knowledge.document_definitions import (
     DocumentDefinition,
     canonical,
     metrics_named,
+    named,
 )
 from core.knowledge.figures_named import _rows_called
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.knowledge.name_collisions import _initials, names_of
-from core.knowledge.semantics import _norm
+from core.knowledge.semantics import _heads, _norm
 
 # A name and what stands in parentheses after it: "Cost per order (CPO)".
 _IN_PARENTHESES = re.compile(r"(.*\S)\s*[(\uff08]([^()\uff08\uff09]+)[)\uff09]")
@@ -144,6 +150,65 @@ class MetricNames:
             if i not in known
         }
         return [i for i, endings in after.items() if endings and endings & self._count_endings]
+
+    @cached_property
+    def _decided(self) -> frozenset[str]:
+        return metrics_decided(self.snapshot)
+
+    def by_synonym_alone(self, d: DocumentDefinition) -> bool:
+        """Whether the metrics `d` is held against have its word for a synonym alone: one of them
+        has, none is called by it, whichever form it is written in, and no person made, changed
+        or decided on any of them. What a person called so, or a metric's own name, is theirs to
+        settle with the document's."""
+        from core.query.definition_choice import word_forms
+
+        against = {i for i in (*d.metrics, *d.pending) if i in self.valid}
+        called = {m.id for m in metrics_named(self.snapshot, d.word, self._canon)}
+        if not against & called or against & self._decided:
+            return False
+        forms = word_forms(d.word)
+        return not any(
+            named(form, name, self._canon)
+            for i in against
+            for name in _own_names(self.valid[i])
+            for form in forms
+        )
+
+
+def _own_names(m: MetricKnowledge) -> set[str]:
+    """What a metric is called, in any language, and its name in the knowledge: no synonym."""
+    forms = [m.model_copy(update={"label": form.label}) for form in m.i18n.values()]
+    return {w for x in (m, *forms) for w in _heads(x) if w} | {_norm(m.name.replace("_", " "))}
+
+
+def metrics_decided(snapshot: KnowledgeSnapshot) -> frozenset[str]:
+    """The metrics a person made, changed or decided on: each that an edit on record names, by
+    what its table was called then too, that has a person's words in another language, or that is
+    linked to a meaning. A person's view holds no edits, and is told when it is made (query/
+    firewall.visible); told nothing, it takes every metric for one."""
+    if snapshot._scoped:
+        told = snapshot._metrics_decided
+        return frozenset(m.id for m in snapshot.metrics) if told is None else told
+    said = {text for edit in snapshot.edits for text in _texts(edit)}
+    said |= {f"{e.get('table')}.{e.get('name')}" for e in snapshot.edits}
+    moved = snapshot.table_aliases
+    at = [text.rpartition(".") for text in said]
+    said |= {f"{moved[table]}.{name}" for table, _, name in at if table in moved}
+    return frozenset(
+        m.id
+        for m in snapshot.metrics
+        if m.id in said or m.meaning_id or any(f.origin == "edited" for f in m.i18n.values())
+    )
+
+
+def _texts(value: Any) -> Iterator[str]:
+    """Every text of a record, however deep it stands."""
+    if isinstance(value, str):
+        yield value
+    for each in (
+        value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    ):
+        yield from _texts(each)
 
 
 def _unended(name: str) -> set[str]:

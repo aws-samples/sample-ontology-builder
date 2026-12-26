@@ -25,6 +25,7 @@ from core.knowledge.days import clock_column
 from core.knowledge.document_definitions import columns_kept, documents_in
 from core.knowledge.identifiers import binding_key
 from core.knowledge.json_columns import field_name, own_columns
+from core.knowledge.metric_names import metrics_decided
 from core.knowledge.model import (
     DefinitionStructure,
     KnowledgeSnapshot,
@@ -1079,6 +1080,7 @@ def visible(
     seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})
     seen._row_view = held
     seen._columns_kept = columns_kept(snapshot, seen)
+    seen._metrics_decided = metrics_decided(snapshot)
     # One person's view: nothing measured on it is shared (value_probe's kept answers).
     seen._scoped = True
     return seen

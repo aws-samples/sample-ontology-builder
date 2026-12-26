@@ -1257,6 +1257,10 @@ class KnowledgeSnapshot(Persisted):
     # (knowledge/document_definitions.ColumnsKept): a document's words may name one. Never
     # stored or sent.
     _columns_kept: Any = PrivateAttr(default=None)
+    # The metrics people made, changed or decided on (knowledge/metric_names.metrics_decided):
+    # that person's view has no record of the edits that say so. None: it was not told. Never
+    # stored or sent.
+    _metrics_decided: frozenset[str] | None = PrivateAttr(default=None)
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.
     edits: list[dict[str, Any]] = []

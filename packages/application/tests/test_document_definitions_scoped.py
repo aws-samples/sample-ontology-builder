@@ -247,6 +247,35 @@ def test_a_term_adopted_from_a_definition_out_of_the_view_leaves_it(runner):
     assert {t.term for t in whole.terms} == {"완료 결제 금액", "VIP 카드 등급"}
 
 
+def test_what_a_document_says_beside_a_synonym_is_theirs_who_may_read_the_document():
+    """The word is a metric's synonym the analysis wrote, and the document says another thing of
+    it. Who may read the document is given what it says; who may not is told of neither."""
+    word = "완료 결제"
+    paid = PAID.model_copy(update={"synonyms": [word]})
+    data = knowledge().model_copy(update={"metrics": [paid, MEMBERS]})
+    beside_it = OPEN.model_copy(update={"usable": False, "metrics": [paid.id]})
+    no_guide = replace(SCOPE, documents=frozenset())
+
+    def given(data: KnowledgeSnapshot, scope: DataScope) -> list[tuple[str, str]]:
+        artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+        publish_version(artifacts, versions, data, origin="t", applied="automatic", replaces=None)
+        runner = QuestionRunner(
+            InMemoryQuestionRepository(), versions, artifacts, InMemorySourceRepository(),
+            "unused", model_client=unused, query_factory=unused,
+            definitions=lambda _project: [beside_it],
+        )  # fmt: skip
+        view = with_documents(runner.snapshot("p", scope=scope), f"{word}?")
+        return [(t.term, t.source) for t in view.terms]
+
+    assert given(data, EVERYTHING) == given(data, SCOPE) == [(word, "document:guide")]
+    assert given(data, no_guide) == []
+    # A person has touched the metric: no question of anyone's is, and a view holding no record
+    # of the change says so too.
+    edits = [{"kind": "metric.update", "metric": paid.id, "synonyms": [word]}]
+    touched = data.model_copy(update={"edits": edits})
+    assert given(touched, EVERYTHING) == given(touched, SCOPE) == given(touched, no_guide) == []
+
+
 # Kept unread: their document was analysed before any table's knowledge was published.
 UNREAD = [
     DocumentDefinition(

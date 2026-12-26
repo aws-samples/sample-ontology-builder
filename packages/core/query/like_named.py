@@ -569,4 +569,11 @@ def spec_misread(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec) ->
         and dim.column
         and not dim.model_dump(exclude_defaults=True, exclude={"table", "column", "label"})
     }
-    return _misread(snapshot, question, figures, [], apart, attributes, spec)
+    found = _misread(snapshot, question, figures, [], apart, attributes, spec)
+    if not found:
+        return []
+    from core.query.definition_choice import asked_about
+
+    # Which of a metric and its document's definition is meant is asked, not refused.
+    asked = asked_about(snapshot, spec, question)
+    return [x for x in found if not asked(x.term)]

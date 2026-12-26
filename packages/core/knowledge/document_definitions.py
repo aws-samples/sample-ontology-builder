@@ -1263,8 +1263,55 @@ def held_in_view(
     metrics and those adopted as terms, whose code labels and route rules still read
     (for_questions); for a person of a scope, those of the documents they may read
     (`reads`) that read what their view holds alone (scoped): one of a document kept from
-    them, or reading a table or column kept from them, is no definition of theirs."""
-    return (view, for_questions(view, held)) if whole else scoped(view, held, reads)
+    them, or reading a table or column kept from them, is no definition of theirs. One a
+    metric's synonym alone kept from every question is given beside it (_beside_synonyms)."""
+    view, kept = (view, for_questions(view, held)) if whole else scoped(view, held, reads)
+    return view, _beside_synonyms(view, kept, whole)
+
+
+def _beside_synonyms(
+    view: KnowledgeSnapshot, held: Sequence[DocumentDefinition], whole: bool
+) -> list[DocumentDefinition]:
+    """`held`, each that no question was given for a metric that has its word as a synonym of the
+    analysis's own (metric_names.by_synonym_alone) read as one of a word no metric names is: by
+    its structure where that is the whole of it, else in its words. The metric stands against it
+    as before: a question computing that is asked which is meant (core.query.definition_choice).
+    It stays as it was where its word has another definition a question is given or a metric is,
+    which it would hide in turn (definition_choice.as_stated), and for a person of a scope who
+    could not be given it so (within_view)."""
+    from core.knowledge.metric_names import MetricNames
+
+    hidden = [_kept_back(d) for d in held]
+    if not any(d.metrics for d, back in zip(held, hidden, strict=True) if back):
+        return list(held)
+    names, canon = MetricNames(view), canonical(view)
+    others = {canon(d.word) for d, back in zip(held, hidden, strict=True) if not back}
+    found = []
+    for d, back in zip(held, hidden, strict=True):
+        if back and canon(d.word) not in others and names.by_synonym_alone(d):
+            told = _of_a_word_unnamed(view, d)
+            d = told if whole or within_view(view, told) else d
+        found.append(d)
+    return found
+
+
+def _kept_back(d: DocumentDefinition) -> bool:
+    """Whether no question is given `d`, and nothing else stands for it: a metric that is what it
+    defines, or one not told apart from it, whose answer says that a document defines the word;
+    or a person's term of its word."""
+    given = d.usable or d.named or d.read_as_words
+    return not (given or d.equivalent or d.pending or d.terms)
+
+
+def _of_a_word_unnamed(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefinition:
+    """`d` as a question is given one of a word no metric names, the metrics it is held against
+    kept beside it."""
+    read = d.structure or {}
+    if read.get("mapped") and (read.get("table") or read.get("code_labels")):
+        return d.model_copy(update={"usable": True})
+    bare = d.model_copy(update={"structure": None, "metrics": []})
+    bare._read_to = _places(d.read_to)
+    return formulas(snapshot, bare).model_copy(update={"metrics": d.metrics})
 
 
 def _language_of(labels: Iterable[str]) -> str | None:
