@@ -1,0 +1,320 @@
+"""One row kept of each thing (definition table cond.one_row, D60): of a table's rows alike in the
+columns that say the thing, the one latest by a column, picked before anything the question asks
+of it. Both the compiled SQL (on DuckDB) and the interpreter answer, and every number here was
+counted by hand. Synthetic data."""
+
+import json
+from datetime import date
+
+import pytest
+from oracle.engine import differ
+
+from core.query.parent_figures import parent_over_child
+from core.query.plan import compile_plan
+from core.query.spec import (
+    ColumnRef,
+    Condition,
+    ConditionTree,
+    Dimension,
+    InnerQuery,
+    Measure,
+    OneRow,
+    Period,
+    QuerySpec,
+    RowOrder,
+    RowsHaving,
+    RowsIn,
+)
+from packages.core.tests.test_query_semantics import column, join, snapshot, table
+
+LOANS, CHECKS, TOOLS = "d.loans", "d.checks", "d.tools"
+T = date(2026, 9, 27)
+D = date
+
+# A loan written again as versions of its number: one version of no number, one number's versions
+# alike, one row of no number.
+LOAN_COLUMNS = [
+    column("id", "bigint", "identifier"),
+    column("no", "string", "code"),
+    column("version", "bigint", "measure"),
+    column("state", "string", "code"),
+    column("nights", "bigint", "measure"),
+]
+LOAN_ROWS = [
+    (1, "a", 1, "ok", 2),
+    (2, "a", 2, "off", 3),
+    (3, "b", 1, "ok", 5),
+    (4, "b", None, "off", 7),
+    (5, None, 9, "ok", 11),
+    (6, "c", 1, "ok", 13),
+    (7, "c", 1, None, 17),
+]
+CHECK_COLUMNS = [
+    column("id", "bigint", "identifier"),
+    column("no", "string", "code"),
+    column("on_day", "date", "time"),
+    column("sent_on", "date", "time"),
+    column("state", "string", "code"),
+    column("nights", "bigint", "measure"),
+]
+CHECK_ROWS = [
+    (1, "a", D(2026, 1, 5), D(2026, 1, 6), "ok", 2),
+    (2, "a", D(2026, 1, 9), D(2026, 2, 1), "off", 3),
+    (3, "a", D(2026, 1, 9), D(2026, 2, 2), "ok", 5),
+    (4, "b", D(2026, 1, 5), D(2026, 1, 7), "ok", 7),
+    (5, "b", D(2026, 1, 5), D(2026, 2, 7), "off", 11),
+    (6, None, D(2026, 1, 1), D(2026, 1, 1), "ok", 13),
+]
+ROWS = {LOANS: LOAN_ROWS, CHECKS: CHECK_ROWS}
+KEY = {"key_columns": ["id"], "key_verified": True}
+
+
+def known(**key):
+    return snapshot([table(LOANS, LOAN_COLUMNS, **key), table(CHECKS, CHECK_COLUMNS, **key)])
+
+
+KEYED, UNKEYED = known(**KEY), known()
+
+
+def one(of: str, *each: str, **said) -> ConditionTree:
+    return ConditionTree(one_row=OneRow(table=of, each=list(each), **said))
+
+
+def none_of(*those) -> ConditionTree:
+    return ConditionTree(none_of=list(those))
+
+
+LAST = one(LOANS, "no", by="version")
+OK = Condition(table=LOANS, column="state", op="=", value="ok")
+CHECKED = Condition(table=CHECKS, column="state", op="=", value="ok")
+JANUARY = Period(
+    start=D(2026, 1, 1), end=D(2026, 1, 31), column=ColumnRef(table=CHECKS, column="sent_on")
+)
+
+
+def figures(of: str, *own) -> list[Measure]:
+    return [
+        Measure(table=of, aggregation="count", label="rows", filters=list(own)),
+        Measure(table=of, aggregation="sum", column="nights", label="nights"),
+    ]
+
+
+def asked(of: str, *filters, own=(), **more) -> QuerySpec:
+    return QuerySpec(answerable=True, measures=figures(of, *own), filters=list(filters), **more)
+
+
+def answered(spec: QuerySpec, knowledge=KEYED, rows=ROWS):
+    """What the compiled SQL answers, the interpreter's answer too."""
+    out = differ(knowledge, spec, rows)
+    assert out.kind == "match", (out.kind, out.detail, out.refusal, out.undefined)
+    return out.actual
+
+
+@pytest.mark.parametrize(
+    ("filters", "of_each"),
+    [
+        # a: its second version; b: the one numbered; c: two alike, the later key. Not the row of
+        # no number.
+        ([LAST], (3, 3 + 5 + 17)),
+        ([one(LOANS, "no", by="version", earliest=True)], (3, 2 + 5 + 13)),
+        # What the question asks of the row is asked of the one picked, never changing which it is.
+        ([LAST, OK], (1, 5)),
+        ([one(LOANS, "no", by="version", among=[OK])], (3, 2 + 5 + 13)),
+        # Those not picked are the other rows of each number, and the row of none is neither.
+        ([none_of(LAST)], (3, 2 + 7 + 13)),
+        ([none_of(LAST, OK)], (1, 7)),
+        # (but it is not ok and last whichever it is: a row that is not ok is not both)
+        ([none_of(ConditionTree(all_of=[LAST, OK]))], (5, 2 + 3 + 7 + 13 + 17)),
+        ([ConditionTree(any_of=[LAST, OK])], (6, 2 + 3 + 5 + 11 + 13 + 17)),
+    ],
+)
+def test_the_row_kept_of_each_number(filters, of_each):
+    assert answered(asked(LOANS, *filters)) == [of_each]
+
+
+def test_a_figures_own_row_of_each_thing_leaves_the_others_as_they_are():
+    assert answered(asked(LOANS, own=[LAST])) == [(3, 58)]
+    assert answered(asked(LOANS, OK, own=[LAST])) == [(1, 2 + 5 + 11 + 13)]
+
+
+def test_rows_alike_are_told_apart_by_the_next_column_then_by_the_key():
+    then = one(LOANS, "no", by="version", then=[RowOrder(column="nights", earliest=True)])
+    assert answered(asked(LOANS, then), UNKEYED) == [(3, 3 + 5 + 13)]
+    # No key known: any of those alike, as the interpreter takes any.
+    assert answered(asked(LOANS, LAST), UNKEYED)[0][0] == 3
+
+
+def test_without_an_order_the_row_of_the_least_key_is_kept_and_without_a_key_none_is():
+    by_day = one(CHECKS, "no", "on_day")
+    assert answered(asked(CHECKS, by_day)) == [(3, 2 + 3 + 7)]
+    assert answered(asked(CHECKS, one(CHECKS, "no", "on_day", among=[CHECKED]))) == [(3, 2 + 5 + 7)]
+    out = differ(UNKEYED, asked(CHECKS, by_day), ROWS)
+    assert (out.kind, out.refusal.split(":")[0]) == ("refused_both", "condition.one_row_order")
+
+
+def test_a_period_is_of_the_row_kept_and_never_along_what_says_which_it_is():
+    # Of a, the later key of the two of the ninth, sent in February; of b, its later key's.
+    assert answered(asked(CHECKS, one(CHECKS, "no", by="on_day"), period=JANUARY)) == [(0, 0)]
+    first = one(CHECKS, "no", by="on_day", earliest=True)
+    assert answered(asked(CHECKS, first, period=JANUARY)) == [(2, 2 + 7)]
+    month = Dimension(table=CHECKS, column="sent_on", time_grain="month", label="month")
+    then = one(CHECKS, "no", by="on_day", then=[RowOrder(column="sent_on")])
+    for spec in (
+        asked(CHECKS, one(CHECKS, "no", by="sent_on"), period=JANUARY),
+        asked(CHECKS, one(CHECKS, "no", by="sent_on"), dimensions=[month]),
+        asked(CHECKS, own=[one(CHECKS, "no", by="sent_on")], period=JANUARY),
+        asked(CHECKS, then, period=JANUARY),
+    ):
+        out = differ(KEYED, spec, ROWS)
+        assert out.kind == "refused_both", (out.kind, out.detail)
+        assert out.refusal.split(":")[0] == "condition.one_row_period"
+    # A figure read in time is held to its own condition alone.
+    whole = asked(CHECKS, dimensions=[month], own=[one(CHECKS, "no", by="on_day")])
+    assert answered(whole)
+
+
+# A tool of a shed, the shed's newest left out by a rule; a loan of a tool, one of none.
+TOOL_COLUMNS = [
+    column("tool", "string", "identifier"),
+    column("shed", "string", "code"),
+    column("retired_yn", "string", "code", excludes_rows_when="Y"),
+    column("weight", "bigint", "measure"),
+    column("since", "date", "time"),
+]
+TOOL_ROWS = [
+    ("t1", "s", "N", 2, D(2026, 1, 1)),
+    ("t2", "s", "N", 3, D(2026, 1, 2)),
+    ("t3", "r", "Y", 5, D(2026, 1, 3)),
+    ("t4", "r", "N", 7, D(2026, 1, 1)),
+]
+LENT_COLUMNS = [
+    column("id", "bigint", "identifier"),
+    column("tool", "string", "identifier"),
+    column("on_day", "date", "time"),
+    column("nights", "bigint", "measure"),
+]
+LENT_ROWS = [
+    (1, "t1", D(2026, 2, 1), 1),
+    (2, "t1", D(2026, 2, 1), 2),
+    (3, "t2", D(2026, 2, 1), 4),
+    (4, "t3", D(2026, 2, 1), 8),
+    (5, "t4", D(2026, 2, 2), 16),
+    (6, None, D(2026, 2, 1), 32),
+    (7, "t1", D(2026, 2, 2), 64),
+]
+LENT = "d.lent"
+TO_TOOL = join(LENT, TOOLS, ["tool", "tool"])
+YARD = snapshot(
+    [
+        table(LENT, LENT_COLUMNS, **KEY),
+        table(TOOLS, TOOL_COLUMNS, "dimension", key_columns=["tool"], key_verified=True),
+    ],
+    [TO_TOOL],
+)
+YARD_ROWS = {LENT: LENT_ROWS, TOOLS: TOOL_ROWS}
+NEWEST = one(TOOLS, "shed", by="since")
+
+
+def test_the_parents_row_is_picked_among_those_its_rules_keep():
+    # s: t2, and r: t4, its newest left out before one is picked. The loan of no tool is neither.
+    assert answered(asked(LENT, NEWEST), YARD, YARD_ROWS) == [(2, 4 + 16)]
+    assert answered(asked(LENT, none_of(NEWEST)), YARD, YARD_ROWS) == [(3, 1 + 2 + 64)]
+    # Both: the last loan of each tool, of the newest tool of each shed.
+    last = one(LENT, "tool", by="on_day")
+    assert answered(asked(LENT, NEWEST, last), YARD, YARD_ROWS) == [(2, 4 + 16)]
+    assert answered(asked(LENT, last), YARD, YARD_ROWS) == [(3, 4 + 16 + 64)]
+
+
+def test_the_rows_of_another_table_are_kept_one_of_each_thing():
+    tools = [Measure(table=TOOLS, aggregation="count", label="tools")]
+    late = Condition(table=LENT, column="on_day", op="=", value="2026-02-02")
+
+    def with_last(**said) -> QuerySpec:
+        kept = RowsIn(table=LENT, kept=[one(LENT, "tool", by="on_day")], **said)
+        return QuerySpec(answerable=True, measures=tools, rows_in=[kept])
+
+    assert answered(with_last(filters=[late]), YARD, YARD_ROWS) == [(2,)]  # t1, t4
+    assert answered(with_last(filters=[late], present=False), YARD, YARD_ROWS) == [(1,)]  # t2
+    # Of its last loan alone: t1's 64 nights, t4's 16, not t1's three loans together.
+    long = RowsHaving(aggregation="sum", column="nights", op="<", value=65)
+    assert answered(with_last(having=long), YARD, YARD_ROWS) == [(3,)]
+    in_time = Period(start=D(2026, 2, 1), end=D(2026, 2, 1))
+    out = differ(YARD, with_last(period=in_time), YARD_ROWS)
+    assert (out.kind, out.refusal.split(":")[0]) == ("refused_both", "condition.one_row_period")
+
+
+def test_an_inner_query_counts_the_rows_kept():
+    inner = InnerQuery(
+        measures=[Measure(table=LENT, aggregation="count", label="loans")],
+        dimensions=[Dimension(table=LENT, column="on_day", label="day")],
+        filters=[one(LENT, "tool", by="on_day")],
+    )
+    most = Measure(table="over", aggregation="max", column="m0", label="most")
+    # On the first, t2's; on the second, t1's and t4's.
+    spec = QuerySpec(answerable=True, measures=[most], over=inner)
+    assert answered(spec, YARD, YARD_ROWS) == [(2,)]
+
+
+def test_a_parents_number_is_averaged_over_rows_that_count_no_parent_twice():
+    weight = {"column": {"table": TOOLS, "column": "weight"}}
+    mean = {"table": LENT, "aggregation": "avg", "expression": weight, "label": "weight"}
+
+    def refused(*each: str) -> bool:
+        spec = QuerySpec.model_validate({"answerable": True, "measures": [mean]})
+        spec = spec.model_copy(update={"filters": [one(LENT, *each)]} if each else {})
+        bound = compile_plan(YARD, spec, today_is=T).bound
+        assert bound is not None
+        if not (told := parent_over_child(bound) is not None):
+            assert answered(spec, YARD, YARD_ROWS) == [((2 + 3 + 7) / 3,)]
+        return told
+
+    assert refused()
+    assert not refused("tool")
+    # One of each tool's day, of each day, of each number of nights: a tool of two days twice.
+    assert refused("tool", "on_day")
+    assert refused("on_day")
+    assert refused("nights")
+
+
+def test_which_row_was_kept_is_said_where_nothing_puts_them_in_order():
+    def said(spec: QuerySpec, code: str = "one_row.unordered") -> list[dict]:
+        plan = compile_plan(KEYED, spec, today_is=T)
+        return [n.params for n in plan.notes if n.code == code]
+
+    by_day = one(CHECKS, "no", "on_day")
+    rows = figures(CHECKS)[0]
+    assert [n["columns"] for n in said(asked(CHECKS, by_day))] == ["nights"]
+    # A count is the same whichever row is kept, and so is what says the thing.
+    alone = asked(CHECKS, by_day).model_copy(update={"measures": [rows]})
+    assert said(alone) == []
+    day = Dimension(table=CHECKS, column="on_day", label="day")
+    assert said(alone.model_copy(update={"dimensions": [day]})) == []
+    state = Dimension(table=CHECKS, column="state", label="state")
+    assert [n["columns"] for n in said(alone.model_copy(update={"dimensions": [state]}))] == [
+        "state"
+    ]
+    # One value of it is asked of every row that can be kept: another row says the same.
+    ok = one(CHECKS, "no", "on_day", among=[CHECKED])
+    assert said(alone.model_copy(update={"filters": [ok], "dimensions": [state]})) == []
+    # An order says which.
+    ordered = asked(CHECKS, one(CHECKS, "no", by="on_day"))
+    assert said(ordered) == []
+    assert said(ordered, "filter.tree")
+    # Of another figure's rows nothing is said.
+    assert said(asked(CHECKS, own=[by_day])) == []
+
+
+def test_the_table_is_read_once_and_no_word_of_the_condition_reaches_the_model():
+    out = differ(KEYED, asked(LOANS, LAST), ROWS)
+    assert out.sql.count('"d"."loans"') == 1 and "JOIN" not in out.sql
+    assert "one_row" not in json.dumps(QuerySpec.model_json_schema())
+    assert "one_row" not in asked(LOANS, none_of(OK)).model_dump_json()
+    assert "kept" not in RowsIn(table=LENT).model_dump_json()
+
+
+def one_rows_refused() -> list[tuple[QuerySpec, object]]:
+    """The refusals of a row kept of each thing, each a spec and its knowledge (test_plan_check)."""
+    return [
+        (asked(CHECKS, one(CHECKS, "no")), UNKEYED),
+        (asked(CHECKS, one(CHECKS, "no", by="sent_on"), period=JANUARY), KEYED),
+    ]
