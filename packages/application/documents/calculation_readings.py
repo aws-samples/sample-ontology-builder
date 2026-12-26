@@ -55,6 +55,7 @@ from core.knowledge.document_definitions import (
     together,
     with_document_labels,
 )
+from core.knowledge.figures_named import built_on
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.prompts import text
@@ -120,7 +121,7 @@ class CalculationReader:
         # What a definition says is computed may be told in its passage alone.
         passages = Passages(self.files, self.documents, project)
         passages.place(definitions)
-        if not any(computed(d) for d in definitions):
+        if not any(computed(d) or d.structure for d in definitions):
             return definitions
         document = definitions[0].document_id
         blocked = Blocked(blocked_keys(records, project))
@@ -164,6 +165,16 @@ class CalculationReader:
             ):
                 others.append(d)
         others.extend(stands)
+        # Read as rows by the name of a figure another definition makes: a question is given
+        # its words alone (still_held), and what those compute is read as of any other's.
+        known_of = [*(d for d in undecided if d.document_id != document), *stands]
+        aside = {id(known_of[i]) for i in built_on(snapshot, known_of)}
+
+        def is_read(d: DocumentDefinition) -> bool:
+            return computed(d) or id(d) in aside
+
+        if not any(map(is_read, stands)):
+            return definitions
         # What the other documents say, whatever was decided of it: one whose definition of a
         # word was turned down rules of that word what it did.
         beside = [
@@ -301,7 +312,7 @@ class CalculationReader:
         figures = [
             _together(those, analysed(document))
             for those in by_word.values()
-            if any(computed(d) for d in those)
+            if any(map(is_read, those))
         ]
         asked: list[tuple[DocumentDefinition, list[DocumentDefinition]]] = []
         for d in figures:

@@ -173,7 +173,8 @@ def said(word: str, says: str = "", **read: Any) -> DocumentDefinition:
 
 
 def left(*each: str) -> dict[str, Any]:
-    return {"table": "dw.moves", "left_out": [{"words": "-", "what": what} for what in each]}
+    parts = [{"words": "-", "what": what} for what in each]
+    return {"mapped": False, "table": "dw.moves", "left_out": parts}
 
 
 def one_of(*limits: int, **read: Any) -> dict[str, Any]:
@@ -1204,3 +1205,57 @@ def test_a_definition_whose_document_is_gone_or_unreadable_has_no_passage(reader
     unread = published("unread").model_copy(update={"analysis_version": None})
     reader.documents.put_new(unread)
     assert passages.analysis("unread") is None
+
+
+@pytest.mark.parametrize(
+    ("figure", "says_figure", "word", "says", "plain"),
+    [
+        (
+            "Usual reach",
+            "The average distance of a crew's moves.",
+            "Far crew",
+            "A crew whose Usual reach is over 5.",
+            "A crew that went over 5 far.",
+        ),
+        (
+            "평소 거리",
+            "한 조가 간 이동 거리의 평균.",
+            "먼 조",
+            "평소 거리가 5를 넘는 조.",
+            "5를 넘게 간 조.",
+        ),
+        (
+            "普段の距離",
+            "班の移動距離の平均。",
+            "遠い班",
+            "普段の距離が5を超える班。",
+            "5を超えて動いた班。",
+        ),
+    ],
+)
+def test_rows_read_by_the_name_of_another_documents_figure_are_read_as_a_calculation(
+    reader, monkeypatch, figure, says_figure, word, says, plain
+):
+    """2026-12-26: "a patient of a rate below 1", the rate another page's average, was read as the
+    rows below 1, nothing left out. A question is given its words alone, and no calculation of
+    them was ever read."""
+    reader.documents.put_new(published("manual"))
+    over = {"table": "dw.moves", "column": "distance", "op": ">", "value": "5"}
+    rows = {"mapped": True, "table": "dw.moves", "aggregation": "count", "conditions": [over]}
+    average = {"mapped": True, "table": "dw.moves", "aggregation": "avg", "column": "distance"}
+    held = {"usable": True, "candidate_id": "c1"}
+    of_it, alone = (said(word, words, structure=rows, **held) for words in (says, plain))
+    usual = said(figure, says_figure, structure=average, usable=True, document_id="manual")
+    usual.candidate_id = "c2"
+    records = registered([of_it, usual])
+    given = rules_given(monkeypatch)
+    reader(KNOWN, [of_it], records)
+    assert list(given) == [word]
+    # Of the same rows by its own words alone nothing is asked, nor where no page says the other.
+    given.clear()
+    reader(KNOWN, [alone], registered([alone, usual]))
+    reader(KNOWN, [of_it], registered([of_it]))
+    assert not given
+    # Told by the page that says the figure, published after it.
+    assert counted_with(records, published("manual"), KNOWN, unplaced) == ["guide"]
+    assert counted_with(registered([alone, usual]), published("manual"), KNOWN, unplaced) == []

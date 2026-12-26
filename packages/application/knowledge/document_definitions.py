@@ -2089,7 +2089,12 @@ def counted_with(
 
     every = [d for _, found in _rows(records, document.project_id, PENDING) for d in found]
     ours = [f"{d.word}\n{own_words(d)}" for d in every if d.document_id == document.id]
-    figures = [d for d in every if d.document_id != document.id and (computed(d) or d.calculation)]
+    aside = built_on(current, every)
+    figures = [
+        d
+        for i, d in enumerate(every)
+        if d.document_id != document.id and (computed(d) or d.calculation or i in aside)
+    ]
     if not ours or not figures:
         return []
     said = definitions_said(current, [d.word for d in every])
