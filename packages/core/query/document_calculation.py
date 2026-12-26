@@ -52,7 +52,9 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   choice of: of several, which one is its owner's to say (`_relations`). Of several that have
   reached one row so far (core.query.plan.same_rows) it holds the one the words tell, by those
   it quotes of them, and where they tell none it names none (`_told_through`): the day they
-  part, the first still counts what the document says, and which is meant is asked of the second;
+  part, the first still counts what the document says, and which is meant is asked of the second.
+  Asked which is meant between relations that all reach one row, it is held with the question
+  beside it (`_but_for_relations`), and stands while they do;
 - a number of each thing by itself, made of its many rows ("hot when its average heat is over
   80"), is gathered by the column of the thing the words give it to, and by no other that the
   same rows are of (core.query.document_things);
@@ -99,6 +101,7 @@ from core.knowledge.document_definitions import (
     DocumentDefinition,
     PairWords,
     ReadCalculation,
+    SettledRelation,
     analysis_of,
     figured,
     formulas_written,
@@ -110,6 +113,7 @@ from core.knowledge.model import MODEL, KnowledgeSnapshot
 from core.knowledge.written_formula import Node, arithmetic_of, checked, numbers_of
 from core.knowledge.written_scales import swapped
 from core.prompts import text
+from core.query import asked_relations
 from core.query.context import converse_within
 from core.query.document_held import document_id
 from core.query.document_statements import folded, written
@@ -255,6 +259,11 @@ def as_read(
     if (read_in := d.calculation.rules_of) and any(
         o.document_id not in read_in or analysis_of(o) not in (None, read_in[o.document_id])
         for o in told_by(snapshot, d, told, others)
+    ):
+        return None
+    # Relations it was asked to choose between lead to one row no longer: which is meant is open.
+    if d.calculation.settled and not asked_relations.stand(
+        snapshot, d.calculation.settled, _read_by(snapshot, held)
     ):
         return None
     return held if unbound(snapshot, held) is None else None
@@ -732,10 +741,10 @@ def read(
                 return ReadCalculation(why="readings_apart", written_with=other.written_with)
             one, two = (HeldDefinition.model_validate(x.held) for x in (other, found))
             if alike(view, one, two):
-                return min((other, found), key=_ever)
+                return _with_settled(min((other, found), key=_ever), other, found)
             for told, less, reading in ((one, two, found), (two, one, other)):
                 if alike(view, _as_open(told, less), less):
-                    return reading
+                    return _with_settled(reading, other, found)
         held.append(found)
     if asking:
         return asking
@@ -812,6 +821,15 @@ def _asks(about: Sequence[OpenClass]) -> list[CalculationLack]:
     return [
         CalculationLack(name=c.name, why="no_numbers_given", asks=c.asks or c.says) for c in about
     ]
+
+
+def _with_settled(read: ReadCalculation, *of: ReadCalculation) -> ReadCalculation:
+    """The reading of two that is held, with what either asked and the data left nothing of: a
+    question one of them raised is no less open, once the data parts, for the other's not having."""
+    each: dict[str, SettledRelation] = {}
+    for question in (q for x in of for q in x.settled):
+        each.setdefault(json.dumps(sorted(question.ways)), question)
+    return read.model_copy(update={"settled": list(each.values())})
 
 
 def _ever(read: ReadCalculation) -> int:
@@ -1025,6 +1043,7 @@ def _once(
             return ReadCalculation(why="unwritten")
         found = held_to_words(view, d, named, wrote, rules, headings)
         if isinstance(found, ReadCalculation):
+            found = _but_for_relations(view, d, named, wrote, rules, headings, found)
             if found.pair is not None:
                 # A repeated first answer cannot itself confirm the counterfactual.
                 effect = wrote.get("repeat_weight")
@@ -1039,6 +1058,32 @@ def _once(
             )
         told |= codes
         messages += _sent_back(wrote, found, len(messages) // 2)
+
+
+def _but_for_relations(
+    view: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    named: Sequence[DocumentDefinition],
+    wrote: dict[str, Any],
+    rules: Sequence[Rule],
+    headings: Mapping[str, str],
+    found: ReadCalculation,
+) -> ReadCalculation:
+    """What a reading holds where all it asks is which relation is meant, of relations that
+    every one take each row to one row (core.query.asked_relations): what it computes is told
+    then, whichever its owner would say. Else `found`, its questions standing."""
+    if found.why != "open":
+        return found
+    asked = _recorded(wrote).missing
+    if not asked or any(lack.why != "which_join" or not lack.ways for lack in asked):
+        return found
+    whole = held_to_words(view, d, named, {**wrote, "missing": []}, rules, headings)
+    if not isinstance(whole, ReadCalculation) or whole.held is None:
+        return found
+    read_by = _read_by(view, HeldDefinition.model_validate(whole.held))
+    settled = [asked_relations.settled(view, lack, read_by) for lack in asked]
+    told = [question for question in settled if question is not None]
+    return whole.model_copy(update={"settled": told}) if len(told) == len(asked) else found
 
 
 # How many times at most a reading is told what is wrong with it.
@@ -1328,6 +1373,22 @@ def _paths(view: KnowledgeSnapshot, held: HeldDefinition) -> dict[tuple[str, str
             to = getattr(m, "table", None)
             if isinstance(to, str) and to != root and {to, root} <= known:
                 found.setdefault((root, to), list(candidate_paths(view, root, to)))
+    return found
+
+
+def _read_by(
+    view: KnowledgeSnapshot, held: HeldDefinition
+) -> dict[tuple[str, str], set[tuple[str, ...]]]:
+    """The relation each other table's column of a calculation is read by, by the table it is
+    read on and its own: the one it names, else the one the catalog has, or each of several."""
+    paths = _paths(view, held)
+    found: dict[tuple[str, str], set[tuple[str, ...]]] = {}
+    for root, part in _rooted(held):
+        for _, m in _walk(part):
+            ends = (root, getattr(m, "table", None) or "")
+            if ends in paths:
+                named = tuple(getattr(m, "via", None) or ())
+                found.setdefault(ends, set()).update([named] if named else map(tuple, paths[ends]))
     return found
 
 

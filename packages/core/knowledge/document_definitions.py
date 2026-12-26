@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any, Literal, NamedTuple
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from core.knowledge.model import (
     KnowledgeSnapshot,
@@ -62,6 +62,38 @@ class CalculationLack(BaseModel):
         "relations. operation: an operation these fields do not write. other"
     )
     asks: str = Field(default="", description="the question its owner would have to answer")
+    ways: list[list[str]] = Field(
+        default=[],
+        exclude_if=lambda v: not v,
+        description="of which_join: each relation the question is between, two at least, by the "
+        "ids of its joins in order, from the table whose rows are read to the other. None where "
+        "one of them is no relation of the catalog",
+    )
+
+    @field_validator("ways", mode="before")
+    @classmethod
+    def _as_ways(cls, wrote: Any) -> Any:
+        """Written in another form they say nothing of the relations, and the question stands:
+        no fault of what else was read."""
+        whole = isinstance(wrote, list) and all(
+            isinstance(way, list) and all(isinstance(i, str) for i in way) for way in wrote
+        )
+        return wrote if whole else []
+
+
+class SettledRelation(BaseModel):
+    """A question of which relation is meant that leaves nothing to choose: each relation it is
+    between takes every row to one row, so whichever is meant computes the same
+    (core.query.asked_relations). Kept with what was read, for whoever reviews it, and because
+    that stands no longer than this does: on knowledge that says it of them no more, the
+    question is open again."""
+
+    name: str
+    asks: str = ""
+    # Each relation by the ids of its joins, the one the calculation is read by first, and what
+    # each read as its joins were then (core.query.plan.same_rows.reads).
+    ways: list[list[str]]
+    read: list[str]
 
 
 class PairWords(BaseModel):
@@ -106,6 +138,9 @@ class ReadCalculation(BaseModel):
     # column found by what its source says of it, with those words, and each code read as the
     # short form of a word of the document's. For whoever reviews it, never part of the number.
     grounds: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # The questions of which relation is meant that it was read with and that the data left
+    # nothing of: it stands while they do.
+    settled: list[SettledRelation] = Field(default=[], exclude_if=lambda v: not v)
     # The other definitions its words name, each by what it said when this was read: one
     # that says something else now makes this one not read. Of a word its document says in
     # several statements, by the calculation's own id, what they said together.
