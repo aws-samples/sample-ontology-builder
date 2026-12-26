@@ -722,35 +722,37 @@ def test_a_page_read_by_code_is_not_waited_for(reader, monkeypatch, reading):
 
 
 @pytest.mark.parametrize(
-    ("meaning", "about"),
+    ("meaning", "theirs", "of"),
     [
-        ("Reach is worked out as this page says.", "Old reach"),
+        ("Reach is worked out as this page says.", "Far move", ("Far move", "")),
+        # One that is of a kind of the word may be of the word itself.
+        ("Reach is worked out as this page says.", "Old reach", ("", "Old reach")),
         # Its own words say the memo's word: what the memo rules of that is ruled of this.
-        ("Reach is the Old reach of a move, twice.", ""),
+        ("Reach is the Old reach of a move, twice.", "Old reach", ("", "")),
     ],
 )
-def test_a_rule_of_what_a_memo_defines_is_given_as_that_word_s(reader, monkeypatch, meaning, about):
+def test_a_rule_of_what_a_memo_defines_is_given_as_that_word_s(
+    reader, monkeypatch, meaning, theirs, of
+):
     """It says the word in passing: the reading is told whose it is."""
     records = InMemoryExpansionRepository()
     reader.documents.put_new(published("memo"))
-    old = definition("Old reach", "memo", "Reach the old way.").model_copy(
-        update={"candidate_id": "c1"}
-    )
+    old = definition(theirs, "memo", "Reach the old way.").model_copy(update={"candidate_id": "c1"})
     _keep_pending(records, "p", old)
     records.transact("p", {"CANDIDATE#c1": None}, {"CANDIDATE#c1": {"status": "open"}})
     off, apart = "A move called off reaches nothing.", "A reach past 900 is shown apart."
     reach = definition("Reach", meaning=meaning)
     ruled(reader, "guide", {off: "Reach"}, meaning)
-    ruled(reader, "memo", {apart: "Old reach"}, old.meaning)
-    given: dict[str, str] = {}
+    ruled(reader, "memo", {apart: theirs}, old.meaning)
+    given: dict[str, tuple[str, str]] = {}
 
     def read(_client, _model, _snapshot, _d, _others, _shown, rules):
-        given.update({r.says: r.about for r in rules})
+        given.update({r.says: (r.about, r.kinds) for r in rules})
         return ReadCalculation(why="missing")
 
     monkeypatch.setattr(module.dc, "read", read)
     reader(KNOWN, [reach], records)
-    assert given == {off: "", apart: about}
+    assert given == {off: ("", ""), apart: of}
 
 
 @pytest.mark.parametrize("limit", ["MOST_RULES", "MOST_TOLD"])
