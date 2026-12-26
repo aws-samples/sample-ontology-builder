@@ -673,7 +673,7 @@ def settled(
     """What the model recorded of the definition of `word`, as a structure: whole where no
     part it leaves out tells the rows apart, the parts kept beside it either way with what
     each is. What the model calls a part is held to what it wrote (_tells_apart)."""
-    read = _amounts_unnamed(snapshot, read)
+    read = _sizes_of_its_own(snapshot, _amounts_unnamed(snapshot, read))
     if word.strip():
         # The class a rule of no word puts its rows in. A definition's is the word itself.
         read = read.model_copy(update={"assigns": ""})
@@ -741,6 +741,34 @@ def _amounts_unnamed(snapshot: KnowledgeSnapshot, read: RecordedDefinition) -> R
                 *read.left_out,
                 *(LeftOut(words=f"{c.value}: {c.label}", what="remark") for c in beside),
             ],
+        }
+    )
+
+
+def _sizes_of_its_own(snapshot: KnowledgeSnapshot, read: RecordedDefinition) -> RecordedDefinition:
+    """`read`, of a word that is a column of numbers, with what its sizes are called given to no
+    code of another column: "15 to 21 is severe" is said of the score. That a level kept beside
+    it as Severe follows the score the document does not say (2026-12-26: of 999 rows it did in
+    279), so each is a class of the word that this structure does not say."""
+    from core.knowledge.sql import is_number
+    from core.query.plan.held import written_numbers
+
+    own = (read.table, read.column)
+    types = {(t.id, c.name): c.type for t in snapshot.tables for c in t.columns}
+    if read.aggregation is not None or not is_number(types.get(own, "")):
+        return read
+    sizes = [
+        c
+        for c in read.code_labels
+        if (c.table, c.column) != own and written_numbers(c.label) - written_numbers(c.value)
+    ]
+    if not sizes:
+        return read
+    classes = [LeftOut(words=c.label, what="other_class") for c in sizes]
+    return read.model_copy(
+        update={
+            "code_labels": [c for c in read.code_labels if c not in sizes],
+            "left_out": [*read.left_out, *classes],
         }
     )
 

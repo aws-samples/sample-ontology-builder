@@ -287,6 +287,42 @@ def test_what_the_sizes_of_a_column_are_called_is_no_condition_on_its_rows():
         assert not definition_structure.names_a_size(read)
 
 
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [
+        ("0-4 plain", "8-10 fine"),
+        ("4점까지는 평범", "8점부터는 훌륭"),
+        ("4点までは普通", "8点からは良い"),
+    ],
+)
+def test_what_the_sizes_of_a_column_are_called_names_no_code_of_another(low, high):
+    """2026-12-26: "a score of 15 to 21 is severe" was held as what the level kept beside the
+    score calls its Severe, which most of the rows of such a score are not."""
+    score = {"table": ROOMS, "column": "score"}
+
+    def levels(*labels, column="floor"):
+        said = [{"table": ROOMS, "column": column, "value": v, "label": x} for v, x in labels]
+        return {"code_labels": said}
+
+    read = whole("Guest score", score | levels(("Low", low), ("High", high)))
+    assert not read.mapped and not read.code_labels and read.column == "score"
+    assert [(p.words, p.what) for p in read.left_out] == [(w, "other_class") for w in (low, high)]
+    # A name with no size in it, one whose number is the code's own, and those of a word that is
+    # no number, or the figure of some rows, are what the codes are called.
+    for wrote in (
+        score | levels(("Low", "plain"), ("High", "fine")),
+        score | levels(("1", "1: plain"), ("2", "2점: 훌륭")),
+        {"table": ROOMS, "column": "view"} | levels(("Low", low), ("High", high)),
+        {"table": ROOMS} | levels(("Low", low), ("High", high)),
+        score | {"aggregation": "avg"} | levels(("Low", low), ("High", high)),
+        # Each step of a scale by a name of its own.
+        {"table": ROOMS, "column": "stars"}
+        | levels(*((f"{n}.0", f"{n} of 3") for n in range(4)), column="stars"),
+    ):
+        read = whole("Guest score", wrote)
+        assert read.mapped and len(read.code_labels) == len(wrote["code_labels"]), wrote
+
+
 def test_a_reading_that_says_nothing_is_not_whole():
     assert not whole("Room", {}).mapped
 
