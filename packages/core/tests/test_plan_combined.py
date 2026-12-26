@@ -28,7 +28,7 @@ from core.query.plan.errors import PlanBug, ResolveError, Unsupported
 from core.query.plan.nodes import NOT_SNAPSHOT, Filter, Newest, Pin, Scan, walk
 from core.query.plan.render import Said
 from core.query.plan.resolve_tables import bound_column, bound_table
-from core.query.spec import Dimension, Measure
+from core.query.spec import ConditionTree, Dimension, Measure, OneRow
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_family_partitions import JP, KR, amount, knowing, orders, spec
@@ -190,6 +190,27 @@ def test_a_plan_reading_a_combined_table_otherwise_than_by_its_scan_is_not_plann
     by_kr = Dimension(table=KR, column="status", label="s")
     both = spec(amount(), qty, combined=(), dimensions=[by_kr])
     unplanned(_planned(both, known))  # its own scan, and it as a join's parent
+
+
+def test_a_row_kept_of_each_thing_is_not_planned_where_members_are_read_together():
+    # Which row of a thing is the one would be told among one member's rows, or every one's.
+    from core.query.plan import compile_plan
+
+    undated = {"temporal_partition_keys": [], "latest_partition": {}, "key_columns": ["amt"]}
+    known = knowing(orders("orders_kr", **undated), orders("orders_jp", **undated))
+
+    def compiled(*filters, combined=(KR,)):
+        question = spec(amount(), combined=combined, filters=list(filters))
+        return compile_plan(known, question, today_is=date(2026, 9, 27))
+
+    assert compiled()
+    own = OneRow(table=KR, each=["user_id"], by="ordered_on")
+    of_parent = OneRow(table="dw.users", each=["country"], by="signup_on")
+    for one in (ConditionTree(one_row=own), ConditionTree(one_row=of_parent)):
+        assert compiled(one, combined=())
+        with pytest.raises(Unsupported) as error:
+            compiled(one)
+        assert (error.value.code, error.value.params) == ("plan.unplanned", {"field": "combined"})
 
 
 def test_a_newest_day_of_members_whose_newest_differ_is_refused():
