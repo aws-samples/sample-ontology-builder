@@ -13,7 +13,8 @@ shortest decimal: 0.2 is 0.2, never the binary double nearest it).
 """
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from decimal import (
     ROUND_DOWN,
     ROUND_HALF_UP,
@@ -40,13 +41,21 @@ from core.query.plan.bound import (
     BoundMapped,
     BoundMoment,
     BoundNumber,
+    BoundOneRow,
     BoundPredicate,
     BoundRounded,
     BoundSquareRoot,
     BoundTree,
 )
 from core.query.plan.errors import ResolveError, Unsupported
-from core.query.plan.resolve_tables import _condition, _reached, _typed_check, known_column
+from core.query.plan.resolve_tables import (
+    _condition,
+    _reached,
+    _table,
+    _typed_check,
+    known_column,
+    table_rules,
+)
 from core.query.spec import (
     CONDITION_DEPTH,
     CONDITION_NODES,
@@ -58,6 +67,7 @@ from core.query.spec import (
     Expression,
     Mapped,
     Moment,
+    OneRow,
     RoundWay,
     tree_shape,
 )
@@ -182,6 +192,8 @@ def _bound_condition(
         return BoundCompared(left, x.op, right)
     if c.columns is not None:
         return columns_compared(snapshot, counted, c.columns, f"{field}.columns")
+    if c.one_row is not None:
+        return _one_row(snapshot, counted, c.one_row, measure, f"{field}.one_row")
     kind: Literal["all_of", "any_of", "none_of"] = (
         "all_of" if c.all_of else "any_of" if c.any_of else "none_of"
     )
@@ -192,6 +204,95 @@ def _bound_condition(
             for i, inner in enumerate(c.items)
         ),
     )
+
+
+# The kinds of values rows are told apart and put in order by (value_kind).
+IN_ORDER = frozenset({"number", "text", "date", "timestamp", "boolean"})
+
+
+def _one_row(
+    snapshot: KnowledgeSnapshot, counted: str, x: OneRow, measure: str, field: str
+) -> BoundOneRow:
+    """Definition table cond.one_row: the row kept of each thing, picked among its table's rows
+    as they are counted. Rows alike in every column said are told apart by the columns the
+    analysis counted one row of each of, the way of the first said; where none is said the least
+    of them, and none counted either refused, a different row each time. Not planned: a table of
+    dated partitions (which of its days the thing's rows are of), an inner query's rows, a
+    condition the rows are picked among on another table's column or on a row kept so."""
+    table = _table(snapshot, x.table)
+    if table.id == "over" or table.temporal_partition_keys:
+        raise Unsupported("plan.unplanned", field=field)
+
+    def read(name: str) -> BoundColumn:
+        column = _reached(snapshot, counted, x.table, name, via=x.via, field=field)
+        if value_kind(column.type) not in IN_ORDER:
+            raise Unsupported("plan.unplanned", field=field)
+        return column
+
+    key = table.key_columns if table.key_verified else next(iter(table.unique_sets), [])
+    keyed = bool(key) and set(key) <= {c.name for c in table.columns}
+    each = tuple(read(name) for name in x.each)
+    if x.by is None and not keyed:
+        raise ResolveError(
+            "condition.one_row_order",
+            table=table.id,
+            table_label=table.label or table.id,
+            each=", ".join(c.label for c in each),
+        )
+    said = [(read(name), least) for name, least in x.order()]
+    rest = [(read(name), x.earliest or x.by is None) for name in (key if keyed else [])]
+    among = []
+    for i, c in enumerate(x.among):
+        found = bound_condition(snapshot, x.table, c, measure, f"{field}.among.{i}")
+        if any(column.via for column in condition_columns(found)) or any(one_rows_in(found)):
+            raise Unsupported("plan.unplanned", field=f"{field}.among.{i}")
+        among.append(found)
+    return BoundOneRow(
+        each=each,
+        order=(*said, *(k for k in rest if k[0] not in {c for c, _ in said})),
+        said=len(said),
+        keyed=keyed,
+        among=tuple(among),
+        rules=table_rules(snapshot, table),
+    )
+
+
+def one_rows_in(c: BoundCondition) -> Iterator[BoundOneRow]:
+    """The rows kept one of each thing a condition asks (in a case it compares too)."""
+    if isinstance(c, BoundOneRow):
+        yield c
+    elif isinstance(c, BoundCompared):
+        for e in (c.left, c.right):
+            yield from expression_one_rows(e)
+    elif isinstance(c, BoundTree):
+        for inner in c.items:
+            yield from one_rows_in(inner)
+
+
+def expression_one_rows(e: BoundExpression) -> Iterator[BoundOneRow]:
+    """The same of the conditions a case of an expression chooses by."""
+    if isinstance(e, BoundCase):
+        for when, _ in e.branches:
+            yield from one_rows_in(when)
+    for inner in _inside(e):
+        yield from expression_one_rows(inner)
+
+
+def apart_from_time(asked: Iterable[BoundOneRow], spans: Iterable[BoundColumn]) -> None:
+    """Definition table cond.one_row: rows read in time (`spans`: the dates a period, a bucket, a
+    window or a range of days reads them by) along a column they are put in order by have two
+    readings, the last row up to the span's end and the last row where it is in the span: refused,
+    never counted as one of them."""
+    dates = {(c.table.id, c.name) for c in spans}
+    for x in asked:
+        for column, _ in x.order[: x.said]:
+            if (column.table.id, column.name) in dates:
+                raise Unsupported(
+                    "condition.one_row_period",
+                    column=column.name,
+                    column_label=column.label,
+                    each=", ".join(c.label for c in x.each),
+                )
 
 
 def columns_compared(
@@ -292,6 +393,12 @@ def condition_columns(c: BoundCondition) -> Iterator[BoundColumn]:
     elif isinstance(c, BoundCompared):
         yield from columns_of(c.left)
         yield from columns_of(c.right)
+    elif isinstance(c, BoundOneRow):
+        yield from c.each
+        yield from (column for column, _ in c.order)
+        for inner in c.among:
+            for column in condition_columns(inner):
+                yield replace(column, via=c.via, via_selected=c.each[0].via_selected)
     elif isinstance(c, BoundTree):
         for inner in c.items:
             yield from condition_columns(inner)
@@ -305,8 +412,8 @@ def predicates_in(c: BoundCondition) -> Iterator[BoundPredicate]:
     elif isinstance(c, BoundCompared):
         for e in (c.left, c.right):
             yield from expression_predicates(e)
-    elif isinstance(c, BoundTree):
-        for inner in c.items:
+    elif isinstance(c, BoundTree | BoundOneRow):
+        for inner in c.items if isinstance(c, BoundTree) else c.among:
             yield from predicates_in(inner)
 
 
@@ -323,8 +430,8 @@ def compared_in(c: BoundCondition) -> Iterator[BoundCompared]:
     """The numbers compared in a condition (not inside a case one of them holds)."""
     if isinstance(c, BoundCompared):
         yield c
-    elif isinstance(c, BoundTree):
-        for inner in c.items:
+    elif isinstance(c, BoundTree | BoundOneRow):
+        for inner in c.items if isinstance(c, BoundTree) else c.among:
             yield from compared_in(inner)
 
 

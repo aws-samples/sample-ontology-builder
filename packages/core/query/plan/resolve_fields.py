@@ -88,11 +88,14 @@ from core.query.plan.conditions import (
 from core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
 from core.query.plan.expression import (
     EXPRESSION_AGGREGATIONS,
+    apart_from_time,
     bound_expression,
     columns_of,
     condition_columns,
     exact,
+    expression_one_rows,
     kind_of,
+    one_rows_in,
 )
 from core.query.plan.last_row import one_row_each
 from core.query.plan.near import bound_near
@@ -152,6 +155,7 @@ from core.query.spec import (
     made_from,
     required,
 )
+from core.query.spec import condition_columns as columns_read
 from core.query.sticky import conditions as sticky_conditions
 from core.query.sticky import sticky_values
 from core.query.subjects import (
@@ -1249,7 +1253,17 @@ def _one(
     for n in near:
         rules.setdefault(n.other.id, n.rules)
     asked = [
-        (p.other.id, p.subject.id, p.filters, p.later, p.span, p.period, p.having, p.present)
+        (
+            p.other.id,
+            p.subject.id,
+            p.filters,
+            _kept_as(p),
+            p.later,
+            p.span,
+            p.period,
+            p.having,
+            p.present,
+        )
         for p in presences
     ]
     if any((*a[:-1], not a[-1]) in asked for a in asked):
@@ -1271,6 +1285,7 @@ def _one(
                     )
                 raise ResolveError("period.no_time", measure="-", table=counted[0].id)
             period = replace(period, column=bound_column(counted[0], time))
+    _apart_from_order(measures, dimensions, [bound for _, bound in filters], period, windows)
     ranked, shown_in = ranking(spec)
     dimensions, picked = picked_rows(spec, counted[0], dimensions, measures)
     one_row_each(measures, dimensions, [bound for _, bound in filters])
@@ -1306,6 +1321,42 @@ def _one(
         rows=picked,
         roster=roster,
     )
+
+
+def _apart_from_order(
+    measures: Sequence[BoundMeasure],
+    dimensions: Sequence[BoundDimension],
+    filters: Sequence[BoundCondition],
+    period: BoundPeriod | None,
+    windows: Sequence[BoundWindow],
+) -> None:
+    """Definition table cond.one_row: no figure of rows kept one of each thing is read in time (its
+    period, a time bucket, a window) along what they are put in order by, each figure by its own
+    conditions and dates (expression.apart_from_time)."""
+    of_the_rows = [x for c in filters for x in one_rows_in(c)]
+    for d in dimensions:
+        if d.labels is not None:
+            of_the_rows += [x for c, _ in d.labels.branches for x in one_rows_in(c)]
+    buckets = [d for d in dimensions if d.grain is not None]
+    if not measures:
+        dates = [d.column for d in buckets] + [w.column for w in windows]
+        if period is not None and period.column is not None:
+            dates.append(period.column)
+        apart_from_time(of_the_rows, dates)
+    for m in [x for each in measures for x in (each, each.divided_by) if x is not None]:
+        own = [x for c in (*m.metric_filters, *m.filters) for x in one_rows_in(c)]
+        if m.expression is not None:
+            own += expression_one_rows(m.expression)
+        dates = [m.own_date if d.axis and m.own_date is not None else d.column for d in buckets]
+        dates += [w.column for w in (*windows, m.window) if w is not None]
+        if period is not None and isinstance(m, TimedMeasure):
+            dates.append(m.time)
+        apart_from_time([*of_the_rows, *own], dates)
+
+
+def _kept_as(p: BoundRowsIn) -> tuple[BoundCondition, ...]:
+    """The conditions the code placed on the other rows, wherever they are written."""
+    return tuple(c if isinstance(c, BoundPredicate) else replace(c, source="") for _, c in p.kept)
 
 
 def _states_of_the_rows_days(
@@ -1758,6 +1809,14 @@ def rows_in(
         own_period is None and spec.period is None and _read_as_series(other, whole, figure_tables)
     )
     whose = tie_of(other, theirs)
+    kept = _kept_there(snapshot, other, r, source)
+    one_each = [x for _, c in kept for x in one_rows_in(c)]
+    if isinstance(having, BoundComing):
+        for m in having.figures:
+            one_each += [x for c in m.filters for x in one_rows_in(c)]
+            one_each += expression_one_rows(m.expression) if m.expression is not None else ()
+    dates = [time, later.date if later is not None else None, span.date if span else None]
+    apart_from_time(one_each, [c for c in dates if c is not None])
     if isinstance(having, BoundComing) and time is not None:
         # Rows of days of their own, as the counted ones are over a period (join.snapshot_day).
         _of_the_rows_days([*whose, *_figure_columns(having.figures)])
@@ -1771,6 +1830,7 @@ def rows_in(
         rules=table_rules(snapshot, other),
         present=r.present,
         within=r.within,
+        kept=kept,
         time=time,
         later=later,
         span=span,
@@ -1779,6 +1839,23 @@ def rows_in(
         having=having,
         followed=tuple(dict.fromkeys(followed)),
     )
+
+
+def _kept_there(
+    snapshot: KnowledgeSnapshot, other: TableKnowledge, r: RowsIn, source: SpecPath
+) -> tuple[tuple[SpecPath, BoundCondition], ...]:
+    """The conditions the code placed on the other table's rows (RowsIn.kept), each with its
+    place: on its own columns, as `filters` are."""
+    found = []
+    for i, c in enumerate(r.kept):
+        if named := [table for table, _ in columns_read(c) if table != other.id]:
+            raise ResolveError("rows_in.filter_table", table=named[0], other=other.id)
+        at = f"{source}.kept[{i}]"
+        for _, bound, path in row_conditions(snapshot, other.id, c, "-", at, at):
+            if any(x.via for x in condition_columns(bound)):
+                raise ResolveError("rows_in.filter_table", table=other.id, other=other.id)
+            found.append((path, bound))
+    return tuple(found)
 
 
 def _key_held(snapshot: KnowledgeSnapshot, by: ColumnRef, subject: str) -> str:

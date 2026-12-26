@@ -1206,6 +1206,12 @@ class _Reader:
             if n.value is not None and n.expression.elapsed is not None:
                 to = _so_long(n.value, n.expression.elapsed.unit)
             return f"{self._number_words(n.expression)} {_SIGNS.get(n.op, n.op)} {to}"
+        if (one := c.one_row) is not None:
+            each = ", ".join(self._label(one.table, name) for name in one.each)
+            if one.by is None:
+                return f"1 / {each}"
+            by = self._label(one.table, one.by)
+            return f"{by} = {'min' if one.earliest else 'max'}({by}) / {each}"
         return c.definition or ""  # one held no more
 
     def _number_words(self, e: Expression, inside: bool = False) -> str:

@@ -44,6 +44,7 @@ from core.query.plan.nodes import (
     MEMBERSHIP_PAIRS,
     MEMBERSHIP_UNCLASSIFIED,
     Filter,
+    JoinN1,
     Part,
     Pick,
     Plan,
@@ -141,6 +142,8 @@ def _without_hidden(plan: Any) -> Any:
     if not isinstance(plan, Part):
         return plan
     changed: dict[str, Any] = {}
+    if isinstance(plan, JoinN1) and any(r.hidden for r in plan.rules):
+        changed["rules"] = tuple(r for r in plan.rules if not r.hidden)
     for f in fields(plan):
         value = getattr(plan, f.name)
         if isinstance(value, Part):
@@ -305,7 +308,8 @@ def compile_plan(
     lowered = lower(plan)
     check_read_scope(snapshot, bound, lowered.reads)
     checked = stripped = None
-    if any(f.hidden for f in _filters(plan)):
+    parents = (r for n in walk(plan) if isinstance(n, JoinN1) for r in n.rules)
+    if any(f.hidden for f in (*_filters(plan), *parents)):
         checked = lower(plan, drop_hidden=True)
         stripped = lower(_without_hidden(plan))
     check_i11(snapshot, lowered, checked, stripped)

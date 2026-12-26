@@ -38,6 +38,8 @@
   "condition.entries_mixed": "The condition on {{column}} mixed 'became that value' with 'holds that value', so it was not calculated. Please ask about each state separately.",
   "condition.entries_where": "entries for {{column}} (entities newly taking that value on that day) can only be used in question or measure filters, on a column belonging to the table being counted. That table must have a date partition and a verified entity key.",
   "condition.grain": "A condition comparing a group's figures was used where each row is chosen, so it was not calculated.",
+  "condition.one_row_order": "{{table_label}} has no order to pick one row for each {{each}} by, and no key that tells its rows apart is known, so which row to count could not be decided.",
+  "condition.one_row_period": "{{column_label}} decides which row is the last for each {{each}}, so a period on it can be read in two ways: the state at the end of the period, or only what had its last row inside the period. The question does not say which, so it was not computed.",
   "condition.reading_unneeded": "The condition on {{column}} was read as a change of state, but that value is not a lasting state, so it was not calculated.",
   "condition.sticky_reading": "{{values}} of {{column}} is a state that lasts once reached. It could not be decided whether you mean those who newly reached it that day or those holding it that day. Please say which in the question.",
   "condition.too_deep": "The conditions nest AND, OR and NOT more than {{depth}} levels deep, so they were not calculated. Please split them up.",

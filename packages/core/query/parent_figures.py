@@ -8,10 +8,13 @@ averaged over its signals' rows weigh an observatory by its signals, and one wit
 shown. Such a reading is refused (its code told to the model's retry, answer._compiled; read so
 again, a later path answers) unless each group is one row of the child (the breakdown holds one
 of its keys), or one parent row beside a breakdown of the child's own: a key of the parent, or
-the columns that join to it, with a column of the child's. To average the parent's own rows,
-the parent is the figure's table, and the other figures each on the table it counts meet it on
-the breakdown (drill-across). BIRD-Interact s2 (2026-12-07): of 422 QuerySpec answers of 10
-runs replayed on their knowledge, the 14 read so were all wrong, none of the 200 right ones.
+the columns that join to it, with a column of the child's. Rows kept one of each thing (definition
+table cond.one_row) are told apart by what says the thing, as by a key; of things said by the
+columns that join a row to its parent, a parent has one at most, and none is counted twice. To
+average the parent's own rows, the parent is the figure's table, and the other figures each on
+the table it counts meet it on the breakdown (drill-across). BIRD-Interact s2 (2026-12-07): of
+422 QuerySpec answers of 10 runs replayed on their knowledge, the 14 read so were all wrong,
+none of the 200 right ones.
 
 A sum is not refused: a parent's value summed over its child's rows is also what a unit price
 summed over its sales makes. A published metric is as published. A document's average whose
@@ -30,6 +33,7 @@ from core.query.plan.bound import (
     BoundJoin,
     BoundMapped,
     BoundMeasure,
+    BoundOneRow,
     BoundPredicate,
     BoundRounded,
     BoundSpec,
@@ -38,6 +42,7 @@ from core.query.plan.bound import (
     BoundTree,
     ways,
 )
+from core.query.plan.conditions import required
 from core.query.plan.expression import moment_columns
 
 CODE = "figure.parent_over_child_rows"
@@ -70,6 +75,8 @@ def _columns(node: object) -> Iterator[BoundColumn]:
             yield from _columns(condition)
             yield from _columns(value)
         yield from _columns(node.otherwise)
+    elif isinstance(node, BoundOneRow):
+        yield from node.each
     elif isinstance(node, BoundTree):
         for item in node.items:
             yield from _columns(item)
@@ -104,15 +111,22 @@ def _parent_read(spec: BoundSpec, measure: BoundMeasure) -> BoundTable | None:
     first, *others = map(_positions, read)
     # One parent's, by a relationship every one of them may be read by.
     chains = [chain for table, chain in first if all((table, chain) in at for at in others)]
-    parents = [_over_children(spec, measure.table, chain) for chain in chains]
+    asked = required((*(c for _, c in spec.filters), *measure.metric_filters, *measure.filters))
+    things = [
+        frozenset(c.name for c in x.each) for x in asked if isinstance(x, BoundOneRow) and not x.via
+    ]
+    parents = [_over_children(spec, measure.table, chain, things) for chain in chains]
     return parents[0] if parents and all(parents) else None
 
 
 def _over_children(
-    spec: BoundSpec, counted: BoundTable, chain: tuple[BoundJoin, ...]
+    spec: BoundSpec,
+    counted: BoundTable,
+    chain: tuple[BoundJoin, ...],
+    things: list[frozenset[str]],
 ) -> BoundTable | None:
     """The parent `chain` ends at where its columns are read over the counted table's rows
-    (_parent_read)."""
+    (_parent_read). `things`: the columns every row counted is the one kept of."""
     if not chain or not any(j.evidence.cardinality == "N:1" for j in chain):
         return None
     tables = [counted, *(j.parent for j in chain)]
@@ -128,8 +142,10 @@ def _over_children(
     def held(k: int, columns: frozenset[str]) -> bool:
         return bool(columns) and columns <= grouped.get(along[k], set())
 
-    if any(held(0, key) for key in _keys(tables[0])):
+    if any(held(0, key) for key in (*_keys(tables[0]), *things)):
         return None  # each group one row of the counted table: its parent's value
+    if len(chain) == 1 and any(thing <= joining[0] for thing in things):
+        return None  # each parent of one row counted at most
     one_parent = any(
         held(k - 1, joining[k - 1]) or any(held(k, key) for key in _keys(tables[k]))
         for k in range(1, len(tables))

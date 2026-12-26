@@ -48,6 +48,10 @@ export default {
     month: ' {{n}} months later',
     span: ' from {{start}} up to {{end}} days after {{anchor}}',
   },
+  one_row: {
+    unordered:
+      'One row of {{table}} was counted for each {{each}}. Nothing says which one, so the row with the smallest {{key}} was taken, and what comes from {{columns}} can depend on that choice.',
+  },
   having: {
     sum: 'the sum of {{column}}',
     count: 'the number of rows',

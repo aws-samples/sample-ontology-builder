@@ -62,6 +62,7 @@ from core.query.spec import (
     Measure,
     MeasureCompare,
     Moment,
+    OneRow,
     Option,
     QuerySpec,
     RowsIn,
@@ -1313,6 +1314,8 @@ def _query_reads(
             found.add((node.table, node.column))
         elif isinstance(node, Moment) and node.column is not None:
             found.add((node.column.table, node.column.column))
+        elif isinstance(node, OneRow):
+            found.update((node.table, name) for name in node.columns())
         elif isinstance(node, RowsIn) and node.having is not None:
             read = [node.having.column, *(f.column for f in node.having.figures)]
             found.update((node.table, name) for name in read if name)

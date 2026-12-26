@@ -103,6 +103,7 @@ from core.query.spec import (
     RelativePeriod,
     comes_to,
     on_day,
+    one_rows,
     with_columns,
 )
 from core.query.sticky import problems as reading_problems
@@ -1096,11 +1097,15 @@ def _part_spec(
 
     def of_part[C: (ConditionTree, Labels)](said: C, at: SpecPath) -> C:
         """A tree, or labels, each column they read as this part's rows find it."""
+        picked_of = {x.table for x in one_rows(said)}
 
         def read(of: str, column: str, via: list[str]) -> tuple[str, str, Sequence[str]]:
             found = reached(found_in(of, column, via), f"{of}.{column}")
             if found.one_of is not None:
                 # Which of several one is followed for is said of a column's own condition.
+                raise Unsupported("plan.unplanned", field=at)
+            if found.table != of and of in picked_of:
+                # Another table's rows of the same values are not the ones it is picked among.
                 raise Unsupported("plan.unplanned", field=at)
             return found.table, found.column, found.via
 

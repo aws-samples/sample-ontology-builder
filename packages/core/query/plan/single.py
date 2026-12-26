@@ -32,10 +32,12 @@ from core.query.plan.bound import (
     BoundHaving,
     BoundJoin,
     BoundMeasure,
+    BoundOneRow,
     BoundPeriod,
     BoundPoint,
     BoundPredicate,
     BoundRowsIn,
+    BoundRule,
     BoundSpec,
     BoundTable,
     BoundWindow,
@@ -44,7 +46,13 @@ from core.query.plan.bound import (
 )
 from core.query.plan.conditions import required
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
-from core.query.plan.expression import columns_of, condition_columns, sql_type_of
+from core.query.plan.expression import (
+    columns_of,
+    condition_columns,
+    expression_one_rows,
+    one_rows_in,
+    sql_type_of,
+)
 from core.query.plan.near import nearby
 from core.query.plan.nodes import (
     NOT_SNAPSHOT,
@@ -78,6 +86,7 @@ from core.query.plan.nodes import (
     PointAt,
     Project,
     Ratio,
+    RowMarks,
     Scan,
     SemiJoin,
     Sort,
@@ -231,6 +240,40 @@ def _chains(
             elif chain[-1].evidence.one_of is not None:
                 found[found.index(chain)] = chain
     return found
+
+
+# Which rows of a table are the one kept of their thing, by the joins it is reached through.
+type _Picked = dict[tuple[str, ...], tuple[BoundOneRow, ...]]
+
+
+def _picked(spec: BoundSpec, keys: list[GrainKey], figures: Sequence[BoundMeasure] = ()) -> _Picked:
+    """The rows kept one of each thing (definition table cond.one_row) that a condition of the
+    question, a label of `keys`, or a figure of it (or of `figures`) asks of its rows: each once
+    however often it is asked."""
+    asked = [x for _, c in spec.filters for x in one_rows_in(c)]
+    for k in keys:
+        if k.labels is not None:
+            asked += [x for c, _ in k.labels.branches for x in one_rows_in(c)]
+    for m in (*_figures(spec), *figures):
+        asked += [x for c in (*m.metric_filters, *m.filters) for x in one_rows_in(c)]
+        if m.expression is not None:
+            asked += expression_one_rows(m.expression)
+    found: _Picked = {}
+    for x in asked:
+        there = tuple(j.id for j in x.via)
+        found[there] = tuple(dict.fromkeys((*found.get(there, ()), x.mark())))
+    return found
+
+
+def _joined(rows: Plan, chain: tuple[BoundJoin, ...], picked: _Picked) -> JoinN1:
+    picks = picked.get(tuple(j.id for j in chain), ())
+    return JoinN1(input=rows, via=chain, picks=picks, rules=picks[0].rules if picks else ())
+
+
+def _ruled(rows: Plan, rules: Sequence[BoundRule]) -> Plan:
+    for rule in rules:
+        rows = Filter(input=rows, predicate=rule, scope="rule", hidden=rule.hidden)
+    return rows
 
 
 def _period_times(spec: BoundSpec) -> list[BoundColumn]:
@@ -608,12 +651,17 @@ def axis_of(spec: BoundSpec, keys: list[GrainKey]) -> GrainKey | None:
 
 
 def rows_of(
-    spec: BoundSpec, keys: list[GrainKey], *, every: bool = False, gap: bool = False
+    spec: BoundSpec,
+    keys: list[GrainKey],
+    *,
+    every: bool = False,
+    gap: bool = False,
+    figures: Sequence[BoundMeasure] = (),
 ) -> tuple[Plan, DaySelection, list[BoundColumn], bool]:
     """The rows of the spec's table as it counts them: its partitions and days, the joins
     its columns are read through, its rules, the question's conditions (the spec's own
     period filter apart: see part). `every`: every row of every day (a rows_in's other
-    table read in full)."""
+    table read in full). `figures`: more of them read of these rows (what a rows_in's come to)."""
     table = spec.tables[0]
     if spec.inner is not None:
         # A question over an inner one: its rows are the inner query's (no partitions,
@@ -645,20 +693,25 @@ def rows_of(
         source=(frozenset({"period"}) if isinstance(days, Within) else frozenset())
         | (frozenset({"records_from"}) if "records_from.table" in spec.set_fields else frozenset()),
     )
+    rules = spec.rules_of(table.id)
+    picked = _picked(spec, keys, figures)
+    if own := picked.get(()):
+        # Which row is the one of its thing is told among those the rules keep, and of nothing
+        # else the question asks: before a join, a condition or its period.
+        plan, rules = RowMarks(input=_ruled(plan, rules), picks=own), ()
     count_all = next((m for m in _figures(spec) if m.count_all_inputs), None)
     for chain in _chains(spec, keys):
         if count_all and chain[-1].evidence.parent_unique is not True:
             # A joined row cannot stand for one denominator record if a parent may repeat.
             raise Unsupported("plan.unplanned", field=f"{count_all.source}.denominator_scope")
-        plan = JoinN1(input=plan, via=chain)
+        plan = _joined(plan, chain, picked)
     if (every or gap) and table.partition_keys:
         reason: Literal["elsewhere", "gap"] = "gap" if gap else "elsewhere"
         plan = Filter(input=plan, predicate=EveryPartition(table, reason), scope="partition")
         partition_period = False
     else:
         plan, partition_period = _partition(spec, plan, days, times, keys)
-    for rule in spec.rules_of(table.id):
-        plan = Filter(input=plan, predicate=rule, scope="rule", hidden=rule.hidden)
+    plan = _ruled(plan, rules)
     for path, predicate in spec.filters:
         plan = Filter(input=plan, predicate=predicate, scope="row", source=frozenset({path}))
     if spec.during is not None:
@@ -847,7 +900,7 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
         tables=(other,),
         measures=(),
         dimensions=(),
-        filters=tuple((f"{r.source}.filters[{i}]", p) for i, p in enumerate(r.filters)),
+        filters=(*((f"{r.source}.filters[{i}]", p) for i, p in enumerate(r.filters)), *r.kept),
         period=period,
         rules=((other.id, r.rules),),
         top=None,
@@ -855,13 +908,15 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
         offset=0,
         set_fields=frozenset(),
     )
-    rows, _, times, partition_period = rows_of(own, [], every=r.every_row or r.series)
-    # The rows each belongs to that say whose it is, or that what they come to reads.
     figures = r.having.figures if isinstance(r.having, BoundComing) else ()
-    joined = _chains(own, [])
+    rows, _, times, partition_period = rows_of(
+        own, [], every=r.every_row or r.series, figures=figures
+    )
+    # The rows each belongs to that say whose it is, or that what they come to reads.
+    joined, picked = _chains(own, []), _picked(own, [], figures)
     for chain in _chains(replace(own, measures=figures, period=None), [], beside=r.theirs):
         if chain not in joined:
-            rows = JoinN1(input=rows, via=chain)
+            rows = _joined(rows, chain, picked)
     if period is not None and not partition_period:
         rows = Filter(
             input=rows,

@@ -586,6 +586,7 @@ COMPUTED_NOTES = frozenset(
         "having.stddev_samp",
         "having.of_rows",
         "having.made",
+        "one_row.unordered",
         "periods.day",
         "periods.week",
         "periods.month",

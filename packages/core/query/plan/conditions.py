@@ -29,6 +29,7 @@ from core.query.plan.bound import (
     BoundFigureTree,
     BoundGroupLabel,
     BoundLabels,
+    BoundOneRow,
     BoundPredicate,
     BoundTree,
     SpecPath,
@@ -42,6 +43,7 @@ from core.query.spec import (
     ConditionTree,
     Dimension,
     MeasureCompare,
+    OneRow,
     QuerySpec,
     condition_leaves,
     tree_shape,
@@ -92,7 +94,7 @@ def row_conditions(
         bound = bound_condition(snapshot, counted, c, measure, field)
         if isinstance(c, ConditionTree):
             _no_entries(c)
-            assert isinstance(bound, BoundTree | BoundCompared)
+            assert isinstance(bound, BoundTree | BoundCompared | BoundOneRow)
             bound = replace(bound, source=path)
         found.append((c, bound, path))
     return found
@@ -114,6 +116,11 @@ def _no_entries(c: ConditionTree) -> None:
     for x in condition_leaves(c):
         if isinstance(x, Condition) and x.reading == "entries":
             raise ResolveError("condition.entries_alternative", column=x.column)
+        for inner in x.among if isinstance(x, OneRow) else ():
+            if isinstance(inner, Condition) and inner.reading == "entries":
+                raise ResolveError("condition.entries_alternative", column=inner.column)
+            if isinstance(inner, ConditionTree):
+                _no_entries(inner)
 
 
 def required(conditions: Iterable[BoundCondition]) -> Iterator[BoundCondition]:
@@ -245,7 +252,7 @@ def _group_condition(
     label: str,
     source: str,
 ) -> BoundFigureCondition:
-    if isinstance(c, Condition) or c.compared is not None or c.columns is not None:
+    if isinstance(c, Condition) or any(x is not None for x in (c.compared, c.columns, c.one_row)):
         raise ResolveError("labels.row_on_group", measure=label)
     if c.figure is not None:
         return figure_compared(spec, kinds, c.figure, source)

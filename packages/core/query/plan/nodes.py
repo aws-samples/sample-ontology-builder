@@ -38,6 +38,7 @@ from core.query.plan.bound import (
     BoundLabels,
     BoundLater,
     BoundMembership,
+    BoundOneRow,
     BoundPeriod,
     BoundPredicate,
     BoundRounded,
@@ -206,6 +207,7 @@ class PartitionWindow:
 _Predicates = (
     BoundPredicate
     | BoundCompared
+    | BoundOneRow
     | BoundTree
     | InPeriod
     | AnyInPeriod
@@ -262,14 +264,38 @@ class Scan(Part):
 
 
 @dataclass(frozen=True, kw_only=True)
+class RowMarks(Part):
+    """Which of the counted table's rows is the one kept of its thing, for each of `picks`
+    (definition table cond.one_row), a condition on a row reads: told among the rows its rules
+    keep, before any join and any other condition, so that nothing asked of the question's rows
+    changes which it is. Every row stays."""
+
+    input: Plan
+    picks: tuple[BoundOneRow, ...]
+
+    def __post_init__(self) -> None:
+        node: Any = self.input
+        while isinstance(node, Filter) and node.scope == "rule":
+            node = node.input
+        if not isinstance(node, Scan):
+            _refuse(self, "the rows told apart are a table's, by its rules alone")
+        if not self.picks or any(p.table.id != node.table.id or p.via for p in self.picks):
+            _refuse(self, "the rows told apart are the counted table's own")
+
+
+@dataclass(frozen=True, kw_only=True)
 class JoinN1(Part):
     """The parent row of each row, through `via` (the chain from the counted table; the
     last join is this node's): at most one, so no row is multiplied, except through a
     near-unique parent (parent_repeats: the rows naming one of its repeated keys are read
-    twice, as SQL reads them, and said: join.parent_repeats)."""
+    twice, as SQL reads them, and said: join.parent_repeats). `picks`: which of the parent's
+    rows is the one kept of its thing (RowMarks), told among the parent's own rows its `rules`
+    keep, one they leave out still the parent row it is."""
 
     input: Plan
     via: tuple[BoundJoin, ...]
+    picks: tuple[BoundOneRow, ...] = ()
+    rules: tuple[BoundRule, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.via:
@@ -279,6 +305,8 @@ class JoinN1(Part):
             evidence.parent_unique is False and not evidence.parent_repeats
         ):
             _refuse(self, "the parent must be measured to be one row per key")
+        if any(p.table.id != self.via[-1].parent.id or p.via for p in self.picks):
+            _refuse(self, "the rows told apart are the parent's own")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -301,7 +329,7 @@ class JoinPeriods(Part):
             _refuse(self, "a period is tied by as many columns on each side")
         node: Any = self.other
         while not isinstance(node, Scan):
-            if not isinstance(node, JoinN1 | Filter):
+            if not isinstance(node, JoinN1 | RowMarks | Filter):
                 _refuse(self, "the period rows are a table's rows, joined and kept")
             node = node.input
         if node.table.id != self.join.parent.id:
@@ -360,7 +388,7 @@ class SemiJoin(Part):
             _refuse(self, "what a subject's rows come to is of its rows, not of each row's days")
         node: Any = self.other
         while not isinstance(node, Scan):
-            if not isinstance(node, JoinN1 | Filter | Gaps):
+            if not isinstance(node, JoinN1 | RowMarks | Filter | Gaps):
                 _refuse(self, "the other rows are a table's rows, joined and kept")
             node = node.input
         if node.table.id != self.table.id:
@@ -390,7 +418,7 @@ class Pick(Part):
             _refuse(self, "a subject is tied by as many columns on each side")
         node: Any = self.other
         while not isinstance(node, Scan):
-            if not isinstance(node, JoinN1 | Filter):
+            if not isinstance(node, JoinN1 | RowMarks | Filter):
                 _refuse(self, "the rows picked among are a table's rows, joined and kept")
             node = node.input
         if node.table.id != self.table.id or self.column.table.id != self.table.id:
@@ -1425,6 +1453,7 @@ Plan = (
     Scan
     | InnerRows
     | Gaps
+    | RowMarks
     | JoinN1
     | JoinPeriods
     | Filter
@@ -1524,13 +1553,15 @@ def consumed(plan: Part) -> frozenset[SpecPath]:
 
 # The places a tree, a case or labels holds a branch at (definition table cond.tree,
 # expression.case, dim.labels, measure.labels): an alternative's or a complement's
-# condition, numbers compared, a group's figure compared, a case's branch (its condition,
-# its number) and its otherwise, a label's branch (its condition, its label) and its
-# otherwise. An all_of's conditions are each where the all_of is: at a list's top it is the
-# list written once more, each of its conditions a node's own (conditions.row_conditions).
+# condition, numbers compared, a group's figure compared, the one row kept of each thing and
+# each condition it is picked among, a case's branch (its condition, its number) and its
+# otherwise, a label's branch (its condition, its label) and its otherwise. An all_of's
+# conditions are each where the all_of is: at a list's top it is the list written once more,
+# each of its conditions a node's own (conditions.row_conditions).
 _BRANCH = re.compile(
     r"\.(?:any_of|none_of)\[\d+\]"
-    r"|\.(?:compared|figure)(?=[.\[]|$)"
+    r"|\.(?:compared|figure|one_row)(?=[.\[]|$)"
+    r"|\.among\[\d+\]"
     r"|\.case\.branches\[\d+\]\.(?:when|then)(?=[.\[]|$)"
     r"|\.labels\.branches\[\d+\]\.(?:when|label)(?=[.\[]|$)"
     r"|\.(?:case|labels)\.otherwise(?=[.\[]|$)"
@@ -1567,6 +1598,10 @@ def condition_paths(c: BoundCondition, at: SpecPath) -> Iterator[SpecPath]:
         yield f"{at}.compared"
         yield from expression_paths(c.left, f"{at}.compared.expression")
         yield from expression_paths(c.right, f"{at}.compared.other")
+    elif isinstance(c, BoundOneRow):
+        yield f"{at}.one_row"
+        for i, inner in enumerate(c.among):
+            yield from condition_paths(inner, f"{at}.one_row.among[{i}]")
     else:
         yield at
 
@@ -1627,7 +1662,7 @@ def read_paths(node: Part) -> Iterator[SpecPath]:
     elif isinstance(node, SemiJoin) and isinstance(node.having, BoundComing):
         # Figures as a measure's are, each by its place in the limit (rows_in.made).
         for at, m in ((at, m) for at in node.source for m in node.having.figures):
-            trees = (c for c in m.filters if isinstance(c, BoundTree | BoundCompared))
+            trees = (c for c in m.filters if not isinstance(c, BoundPredicate))
             for path in (
                 *(p for c in trees for p in condition_paths(c, c.source)),
                 *_number_paths(m),
@@ -1644,7 +1679,7 @@ def read_paths(node: Part) -> Iterator[SpecPath]:
             for i, (figures, _) in enumerate(g.branches):
                 yield from _figure_paths(figures, f"{g.source}.labels.branches[{i}].when")
     for c in roots:
-        if isinstance(c, BoundTree | BoundCompared) and c.source:
+        if isinstance(c, BoundTree | BoundCompared | BoundOneRow) and c.source:
             yield from condition_paths(c, c.source)
 
 

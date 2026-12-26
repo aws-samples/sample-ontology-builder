@@ -36,7 +36,7 @@ from core.query.execution_trace import fingerprint
 from core.query.notes import note
 from core.query.plan.bound import BoundJoin, BoundTable
 from core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
-from core.query.plan.nodes import Filter, JoinN1, Part, Pin, Plan, Scan, walk
+from core.query.plan.nodes import Filter, JoinN1, Part, Pin, Plan, RowMarks, Scan, walk
 from core.query.plan.resolve_tables import _bound_join, _followed, bound_table
 from core.query.spec import QuerySpec
 from core.sqltree import table as table_ref
@@ -259,6 +259,9 @@ def with_members(plan: Plan, members: Members, snapshot: KnowledgeSnapshot | Non
     others = {m.id for every in members.values() for m in every} - set(members)
     parents = {j.parent.id for n in nodes if isinstance(n, JoinN1) for j in n.via}
     if not set(members) <= scans or (scans | parents) & others or parents & set(members):
+        raise Unsupported("plan.unplanned", field="combined")
+    if any(isinstance(n, RowMarks) or (isinstance(n, JoinN1) and n.picks) for n in nodes):
+        # Which row of a thing is kept would be told among one member's rows, or every one's.
         raise Unsupported("plan.unplanned", field="combined")
     for scan in (n for n in nodes if isinstance(n, Scan) and n.members):
         every = members[scan.table.id]

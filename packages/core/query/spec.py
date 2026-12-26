@@ -409,6 +409,9 @@ class RowsIn(BaseModel):
         description="며칠 뒤의 것까지인지(그 날은 포함하지 않음). 14일째까지면 15, 첫 7일이면 7",
     )
 
+    # Conditions on that table's rows only code writes, beside `filters` (which takes a column's
+    # alone): a tree a definition is, or the one row kept of each thing (OneRow).
+    kept: SkipJsonSchema[list[ConditionTree]] = Field(default=[], exclude_if=_empty)
     # The concept a person defined whose rows the code required here (Condition.defined).
     defined: SkipJsonSchema[str | None] = None
     # On rows the code required for a reference to a definition decided by the rows of each
@@ -973,13 +976,30 @@ def on_day[T](value: T, day: date) -> T:
     return _written_as(value, dated)
 
 
+def one_rows(value: object) -> Iterator[OneRow]:
+    """Each condition of the one row kept of each thing a spec, or a part of one, writes, wherever
+    it does."""
+    if isinstance(value, OneRow):
+        yield value
+    if isinstance(value, BaseModel):
+        for name in type(value).model_fields:
+            yield from one_rows(getattr(value, name))
+    elif isinstance(value, list):
+        for x in value:
+            yield from one_rows(x)
+
+
 def with_columns[T](
     value: T, read: Callable[[str, str, list[str]], tuple[str, str, Sequence[str]]]
 ) -> T:
     """A condition, a tree of them, a number computed on the row or labels, with each column of
-    the row they read (its table, its name and the joins named to it) as `read` has it."""
+    the row they read (its table, its name and the joins named to it) as `read` has it. The one
+    row kept of each thing is found as its table is: what it is picked by is that table's own."""
 
     def found(x: BaseModel) -> BaseModel | None:
+        if isinstance(x, OneRow):
+            table, _, via = read(x.table, x.each[0], x.via)
+            return x.model_copy(update={"table": table, "via": list(via)})
         if not isinstance(x, Condition | ColumnRef | Mapped):
             return None
         table, column, via = read(x.table, x.column, x.via)
@@ -1062,6 +1082,50 @@ class ColumnsCompared(BaseModel):
     )
 
 
+class RowOrder(BaseModel):
+    """One more column rows are put in order by: from its largest value, or from its least
+    (`earliest`); a row of no value is last either way."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: str
+    earliest: bool = False
+
+
+class OneRow(BaseModel):
+    """The one row kept of each thing (definition table cond.one_row): of the rows of `table`
+    alike in every column of `each`, those that hold every condition of `among`, the one
+    latest by `by` (`earliest`: the earliest), then by each of `then`, then by the table's
+    counted key; by no `by`, where nothing says which, the one of the least key. Its columns
+    are the table's own; `via`: the joins from the counted rows to it, as a condition's. Only
+    code writes one, where it places a definition: no tool schema shows it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str
+    via: list[str] = Field(default=[], max_length=32)
+    each: list[str] = Field(min_length=1, max_length=4)
+    by: str | None = None
+    earliest: bool = False
+    then: list[RowOrder] = Field(default=[], max_length=4)
+    among: list[Condition | ConditionTree] = Field(default=[], max_length=16)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.by is None and (self.earliest or self.then):
+            raise PydanticCustomError("one_row_order", "a row is put in order by a column first")
+        return self
+
+    def order(self) -> list[tuple[str, bool]]:
+        """The columns rows are put in order by, the first first, and whether from the least."""
+        first = [(self.by, self.earliest)] if self.by is not None else []
+        return first + [(n.column, n.earliest) for n in self.then]
+
+    def columns(self) -> list[str]:
+        """The columns of the table that say the thing and the order (not `among`'s)."""
+        return [*self.each, *(name for name, _ in self.order())]
+
+
 class ConditionTree(BaseModel):
     """A node of a condition tree (definition table cond.tree): the rows where every one of
     its conditions holds (all_of), at least one (any_of) or none (none_of); or a leaf that
@@ -1094,6 +1158,8 @@ class ConditionTree(BaseModel):
         description="그룹의 수치(measures의 순서)를 숫자나 다른 수치와 견주는 조건: 측정값의 "
         "labels에서만",
     )
+    # The one row kept of each thing (OneRow), of a definition the code placed.
+    one_row: SkipJsonSchema[OneRow | None] = Field(default=None, exclude_if=_unset)
     # The rows a condition a person defined in this conversation keeps, by its id
     # (query/held.py): expanded by the code as Expression.definition is.
     definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
@@ -1117,6 +1183,7 @@ class ConditionTree(BaseModel):
             self.columns is not None,
             self.figure is not None,
             self.definition is not None,
+            self.one_row is not None,
         ]
         if sum(kinds) != 1:
             raise PydanticCustomError(
@@ -1136,9 +1203,10 @@ class ConditionTree(BaseModel):
 
 def condition_leaves(
     c: Condition | ConditionTree,
-) -> Iterator[Condition | NumbersCompared | ColumnsCompared | MeasureCompare]:
+) -> Iterator[Condition | NumbersCompared | ColumnsCompared | MeasureCompare | OneRow]:
     """Every leaf of a condition (itself, when it is one), in order: a held definition not
-    yet expanded holds none."""
+    yet expanded holds none, and the conditions a row kept of each thing is picked among
+    (OneRow.among) are that leaf's own, not conditions on the row."""
     if isinstance(c, Condition):
         yield c
     elif c.compared is not None:
@@ -1147,6 +1215,8 @@ def condition_leaves(
         yield c.columns
     elif c.figure is not None:
         yield c.figure
+    elif c.one_row is not None:
+        yield c.one_row
     else:
         for inner in c.items:
             yield from condition_leaves(inner)
@@ -1214,6 +1284,9 @@ def condition_columns(c: Condition | ConditionTree) -> list[tuple[str, str]]:
             found += x.expression.columns() + (x.other.columns() if x.other else [])
         elif isinstance(x, ColumnsCompared):
             found += [(x.column.table, x.column.column), (x.other.table, x.other.column)]
+        elif isinstance(x, OneRow):
+            found += [(x.table, name) for name in x.columns()]
+            found += [read for inner in x.among for read in condition_columns(inner)]
     return found
 
 

@@ -102,6 +102,7 @@ from test_plan_formula import formula_refused
 from test_plan_join_snapshot_day import DAY_BY_DAY as JOINED_STATE_ASKED
 from test_plan_join_snapshot_day import UNALIGNED as JOINED_NOT_BY_DAY
 from test_plan_near import near_refused
+from test_plan_one_row import one_rows_refused
 from test_plan_over_inner import inner_refused
 from test_plan_overall import overall_refused
 from test_plan_population import KNOWN as POPULATION
@@ -1571,6 +1572,7 @@ def plan_refusals() -> set[str]:
         # figures made of others (test_plan_chain.py).
         *(_refusal(s, k) for s, k in formula_refused()),
         *(_refusal(s, k) for s, k in chains_refused()),
+        *(_refusal(s, k) for s, k in one_rows_refused()),
         # A figure shown in so many decimal places (test_plan_decimals.py).
         *(_refusal(s, k) for s, k in decimals_refused()),
         # Every one of the things of a breakdown (test_plan_roster.py).

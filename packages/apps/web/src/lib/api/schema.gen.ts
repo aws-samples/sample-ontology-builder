@@ -11803,6 +11803,43 @@ export interface components {
             evidence_ref: string;
         };
         /**
+         * OneRow
+         * @description The one row kept of each thing (definition table cond.one_row): of the rows of `table`
+         *     alike in every column of `each`, those that hold every condition of `among`, the one
+         *     latest by `by` (`earliest`: the earliest), then by each of `then`, then by the table's
+         *     counted key; by no `by`, where nothing says which, the one of the least key. Its columns
+         *     are the table's own; `via`: the joins from the counted rows to it, as a condition's. Only
+         *     code writes one, where it places a definition: no tool schema shows it.
+         */
+        OneRow: {
+            /** Table */
+            table: string;
+            /**
+             * Via
+             * @default []
+             */
+            via: string[];
+            /** Each */
+            each: string[];
+            /** By */
+            by?: string | null;
+            /**
+             * Earliest
+             * @default false
+             */
+            earliest: boolean;
+            /**
+             * Then
+             * @default []
+             */
+            then: components["schemas"]["RowOrder"][];
+            /**
+             * Among
+             * @default []
+             */
+            among: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
+        };
+        /**
          * OntopRun
          * @description The same question through the other engine: SPARQL over the mapping, SQL by Ontop.
          */
@@ -14568,6 +14605,20 @@ export interface components {
             table: string;
             /** Column */
             column: string;
+        };
+        /**
+         * RowOrder
+         * @description One more column rows are put in order by: from its largest value, or from its least
+         *     (`earliest`); a row of no value is last either way.
+         */
+        RowOrder: {
+            /** Column */
+            column: string;
+            /**
+             * Earliest
+             * @default false
+             */
+            earliest: boolean;
         };
         /**
          * RowScopeInput

@@ -65,11 +65,13 @@ from core.query.spec import (
     MeasureCompare,
     Moment,
     NumbersCompared,
+    OneRow,
     OrderKey,
     Overall,
     Period,
     QuerySpec,
     Rounded,
+    RowOrder,
     RowsFigure,
     RowsHaving,
     RowsIn,
@@ -8098,6 +8100,327 @@ def beyond_example(c: Chooser, kind: str | None = None) -> Example:
             filters.append(platform.model_copy(update={"value": "ios"}))
     spec = QuerySpec(answerable=True, measures=measures, dimensions=dims, filters=filters)
     return Example(_world_of(tables, rows, feats), spec, feats)
+
+
+# ======================================================================================
+# One row kept of each thing (D60): a condition the code places, no word of the model's
+# ======================================================================================
+
+# Where the condition stands: on the question's rows, on one figure's, among its own conditions
+# or beside them (the two are other numbers), in a tree, of the row's parent or that one's, under
+# a figure made of two, in labels and in a case of the row, in an inner query, on the rows of
+# another table, on each of two tables that meet, with the question read in time, and under a
+# parent's number averaged (counted once of each parent, or not).
+ONE_ROW_KINDS = (
+    "rows",
+    "figure",
+    "places",
+    "tree",
+    "parent",
+    "share",
+    "labels",
+    "case",
+    "inner",
+    "elsewhere",
+    "tables",
+    "time",
+    "averaged",
+)
+
+
+def _one_row_world(c: Chooser) -> World:
+    """Orders written again as versions of a number, by a player of a server; logins. Rows alike
+    in everything they are put in order by, keys counted or not, rows of no thing, rules of the
+    counted table and of its parent."""
+    days = sorted(DAYS)[:6]
+    pay_rule, player_rule = c.chance(0.3), c.chance(0.3)
+    keyed = {"key_columns": ["row_id"], "key_verified": True} if c.chance(0.75) else {}
+    servers = [(s, c.pick(["a", "b", None])) for s in ("s1", "s2")[: c.int(1, 2)]]
+    players = [
+        (
+            p,
+            c.pick(["KR", "JP", None]),
+            c.pick(["N", "Y", None]) if player_rule else "N",
+            c.pick(["s1", "s2", None]),
+            c.pick([1, 2, 2, 5, None]),
+            c.pick([*days, None]),
+        )
+        for p in PLAYER_IDS[: c.int(1, 5)]
+    ]
+    ids = [p for p, *_ in players]
+    whole = c.chance(0.5)
+    ids += [] if whole else ["p9", None]
+    states = ["PAID", "HELD", None, *(["REFUND"] if pay_rule else [])]
+    n = c.int(0, 9)
+    paid = [
+        (
+            n - i,
+            c.pick(ids),
+            c.pick(["a1", "a1", "a2", None]),
+            c.pick([1, 2, 2, 3, None]),
+            c.pick(states),
+            c.pick(["aos", "ios", None]),
+            c.pick([1.0, 2.0, 5.0, 10.0, None]),
+            c.pick(days),
+            c.pick([*days, None]),
+        )
+        for i in range(n)
+    ]
+    n = c.int(0, 6)
+    seen = [
+        (n - i, c.pick(ids), c.pick(["web", "app", None]), c.pick([1, 5, 5, None]), c.pick(days))
+        for i in range(n)
+    ]
+    rule = {"excludes_rows_when": "REFUND"} if pay_rule else {}
+    tables = [
+        _table(
+            SERVERS,
+            [_col("server_id", "string", "identifier"), _col("zone", "string", "code")],
+            role="dimension",
+            key_columns=["server_id"],
+            key_verified=True,
+        ),
+        _table(
+            PLAYERS,
+            [
+                _col("player_id", "string", "identifier"),
+                _col("country", "string", "code"),
+                _col("test_yn", "string", "code", excludes_rows_when="Y" if player_rule else None),
+                _col("server_id", "string", "identifier"),
+                _col("score", "bigint", "measure"),
+                _col("signup_on", "date", "time"),
+            ],
+            role="dimension",
+            key_columns=["player_id"],
+            key_verified=True,
+        ),
+        _table(
+            PAY,
+            [
+                _col("row_id", "bigint", "identifier"),
+                _col("player_id", "string", "identifier"),
+                _col("order_no", "string", "code"),
+                _col("version", "bigint", "measure"),
+                _col("status", "string", "code", **rule),
+                _col("platform", "string", "code"),
+                _col("amt", "double", "measure"),
+                _col("paid_on", "date", "time"),
+                _col("shipped_on", "date", "time"),
+            ],
+            **keyed,
+        ),
+        _table(
+            LOGINS,
+            [
+                _col("row_id", "bigint", "identifier"),
+                _col("player_id", "string", "identifier"),
+                _col("kind", "string", "code"),
+                _col("minutes", "bigint", "measure"),
+                _col("login_on", "date", "time"),
+            ],
+            **keyed,
+        ),
+    ]
+    w = _world_of(tables, {SERVERS: servers, PLAYERS: players, PAY: paid, LOGINS: seen}, set())
+    joins = [
+        _join(PAY, PLAYERS, [("player_id", "player_id")], whole),
+        _join(LOGINS, PLAYERS, [("player_id", "player_id")], whole),
+        _join(PLAYERS, SERVERS, [("server_id", "server_id")], False),
+    ]
+    snapshot = w.snapshot.model_copy(update={"joins": joins})
+    return replace(w, snapshot=snapshot, pay_rule=pay_rule, player_rule=player_rule)
+
+
+# What says a thing of each table, what its rows are put in order by, and the conditions of its own.
+_ONE_ROW_THINGS = {
+    PAY: ["order_no", "player_id", "platform", "paid_on"],
+    PLAYERS: ["country", "server_id"],
+    LOGINS: ["player_id", "kind", "login_on"],
+}
+_ONE_ROW_ORDERS = {
+    PAY: ["version", "version", "shipped_on", "amt", "status"],
+    PLAYERS: ["score", "score", "signup_on"],
+    LOGINS: ["minutes", "minutes", "login_on"],
+}
+
+
+def _one_row_leaf(c: Chooser, table: str) -> Condition:
+    of = {
+        PAY: [
+            ("status", "=", "PAID"),
+            ("status", "!=", "HELD"),
+            ("platform", "=", "aos"),
+            ("amt", ">=", "2"),
+            ("shipped_on", "is not null", None),
+            ("status", "in", ["PAID", "HELD"]),
+        ],
+        PLAYERS: [("country", "=", "KR"), ("score", ">", "1"), ("signup_on", "is not null", None)],
+        LOGINS: [("kind", "=", "web"), ("kind", "!=", "app"), ("minutes", ">", "1")],
+    }
+    column, op, value = c.pick(of[table])
+    said = {} if value is None else {"value": value}
+    return Condition(table=table, column=column, op=op, **said)
+
+
+def _one_row(c: Chooser, table: str = PAY, **said: Any) -> ConditionTree:
+    asked: dict[str, Any] = {"table": table, "each": c.subset(_ONE_ROW_THINGS[table], 1, 2)}
+    asked |= {"by": c.pick([None, *_ONE_ROW_ORDERS[table]]), "earliest": c.chance(0.4), **said}
+    if asked["by"] is None:
+        asked["earliest"] = False
+    elif c.chance(0.3):
+        then = c.pick(_ONE_ROW_ORDERS[table])
+        asked["then"] = [RowOrder(column=then, earliest=c.chance(0.5))]
+    if "among" not in asked and c.chance(0.4):
+        among = _one_row_leaf(c, table)
+        asked["among"] = [c.pick([among, ConditionTree(none_of=[among])])]
+    return ConditionTree(one_row=OneRow.model_validate(asked))
+
+
+def one_row_example(c: Chooser, kind: str | None = None) -> Example:
+    kind = kind or c.pick(ONE_ROW_KINDS)
+    w = _one_row_world(c)
+    feats = {f"one_row.{kind}"}
+    counted = Measure(table=PAY, aggregation="count", label="건수")
+    summed = Measure(table=PAY, aggregation="sum", column="amt", label="합")
+    others = [
+        Measure(table=PAY, aggregation="avg", column="amt", label="평균"),
+        Measure(table=PAY, aggregation="count_distinct", column="player_id", label="사람"),
+        Measure(table=PAY, aggregation="max", column="version", label="마지막 판"),
+    ]
+    measures = [counted, summed, *c.subset(others, 0, 1)]
+    by = c.pick(
+        [None, (PAY, "platform"), (PLAYERS, "country"), (PAY, "order_no"), (SERVERS, "zone")]
+    )
+    dims = [Dimension(table=by[0], column=by[1], label="나눔")] if by else []
+    filters: list[Condition | ConditionTree] = []
+    more: dict[str, Any] = {}
+    leaf = _one_row_leaf(c, PAY)
+
+    def own(m: Measure, *conditions: Condition | ConditionTree) -> Measure:
+        return m.model_copy(update={"filters": [*conditions], "label": f"{m.label} 한 행"})
+
+    if kind == "rows":
+        filters = [_one_row(c), *([leaf] if c.chance(0.4) else [])]
+    elif kind == "figure":
+        measures = [counted, own(c.pick([counted, summed, *others]), _one_row(c))]
+        filters = [leaf] if c.chance(0.4) else []
+    elif kind == "places":
+        one = _one_row(c, among=[])
+        assert one.one_row is not None
+        inside = one.model_copy(
+            update={"one_row": one.one_row.model_copy(update={"among": [leaf]})}
+        )
+        measures = [own(counted, inside), own(summed, one, leaf)]
+    elif kind == "tree":
+        parts = [_one_row(c), leaf, *([_one_row(c)] if c.chance(0.3) else [])]
+        if c.chance(0.3):
+            parts[0] = ConditionTree(none_of=[parts[0]])
+        tree = ConditionTree.model_validate({c.pick(["all_of", "any_of", "none_of"]): parts})
+        if c.chance(0.3):
+            tree = ConditionTree.model_validate(
+                {c.pick(["any_of", "none_of"]): [tree, _one_row_leaf(c, PAY)]}
+            )
+        if c.chance(0.5):
+            filters = [tree]
+        else:
+            measures = [counted, own(summed, tree)]
+    elif kind == "parent":
+        one = _one_row(c, PLAYERS)
+        if c.chance(0.4):
+            one = ConditionTree.model_validate({c.pick(["none_of", "any_of"]): [one, leaf]})
+        if c.chance(0.5):
+            filters = [one, *([_one_row(c)] if c.chance(0.3) else [])]
+        else:
+            measures = [counted, own(c.pick([counted, summed]), one)]
+    elif kind == "share":
+        op = c.pick(["ratio", "difference", "ratio"])
+        measures = [
+            own(counted, _one_row(c)),
+            c.pick([counted, summed, own(summed, _one_row(c))]),
+            Measure(label="둘로", derive=Derived(op=op, of=0, other=1)),
+        ]
+    elif kind == "labels":
+        when = lambda: c.pick([_one_row(c), leaf, ConditionTree(all_of=[_one_row(c), leaf])])  # noqa: E731
+        dims = [Dimension(table=PAY, label="구분", labels=_labels(c, when))]
+    elif kind == "case":
+        amount = Expression(column=ColumnRef(table=PAY, column="amt"))
+        when_one = _one_row(c)
+        if c.chance(0.4):
+            when_one = ConditionTree(all_of=[when_one, leaf])
+        case = Case(
+            branches=[CaseBranch(when=when_one, then=c.pick([amount, Expression(number=2)]))],
+            otherwise=c.pick([None, Expression(number=0), Expression(number=1)]),
+        )
+        made = Expression(case=case)
+        agg = c.pick(["sum", "max", "avg"])
+        measures = [counted, Measure(table=PAY, aggregation=agg, label="점수", expression=made)]
+    elif kind == "inner":
+        thing = Dimension(
+            table=PAY, column=c.pick(["player_id", "order_no", "platform"]), label="대상"
+        )
+        inner: dict[str, Any] = {"measures": [c.pick([counted, summed])], "dimensions": [thing]}
+        if c.chance(0.5):
+            inner["filters"] = [_one_row(c)]
+        else:
+            inner["measures"] = [own(c.pick([counted, summed]), _one_row(c))]
+        more["over"] = InnerQuery(**inner)
+        dims = []
+        measures = [
+            Measure(table="over", aggregation="count", label="대상 수"),
+            Measure(table="over", aggregation=c.pick(["avg", "max"]), column="m0", label="값"),
+        ]
+    elif kind == "elsewhere":
+        kept: list[ConditionTree] = [_one_row(c, LOGINS)]
+        if c.chance(0.3):
+            kept = [ConditionTree(all_of=[kept[0], _one_row_leaf(c, LOGINS)])]
+        said: dict[str, Any] = {"table": LOGINS, "subject": PLAYERS, "present": c.chance(0.6)}
+        said["filters"] = [_one_row_leaf(c, LOGINS)] if c.chance(0.4) else []
+        if c.chance(0.3):
+            column = c.pick([None, "minutes"])
+            agg = "count" if column is None else c.pick(["sum", "max"])
+            said["having"] = RowsHaving(
+                aggregation=agg, column=column, op=c.pick([">=", "<"]), value=c.pick([1, 2, 5])
+            )
+        if c.chance(0.3):
+            said["period"] = Period(start=sorted(DAYS)[1], end=sorted(DAYS)[4])
+        more["rows_in"] = [RowsIn(**said, kept=kept)]
+        filters = [_one_row(c)] if c.chance(0.3) else []
+    elif kind == "tables":
+        logins = Measure(table=LOGINS, aggregation="count", label="접속")
+        minutes = Measure(table=LOGINS, aggregation="sum", column="minutes", label="접속 분")
+        measures = [
+            own(c.pick([counted, summed]), _one_row(c)),
+            c.pick([logins, own(minutes, _one_row(c, LOGINS)), own(logins, _one_row(c, LOGINS))]),
+        ]
+        dims = [Dimension(table=PLAYERS, column=c.pick(["country", "player_id"]), label="나눔")]
+        filters = [_one_row(c, PLAYERS)] if c.chance(0.3) else []
+    elif kind == "time":
+        by_date = c.pick(["version", "version", "shipped_on", "paid_on", None])
+        one = _one_row(c, by=by_date)
+        date_read = ColumnRef(table=PAY, column=c.pick(["paid_on", "shipped_on"]))
+        if c.chance(0.6):
+            more["period"] = Period(start=sorted(DAYS)[1], end=sorted(DAYS)[4], column=date_read)
+        if c.chance(0.6) or "period" not in more:
+            grain = c.pick(["day", "week", "month"])
+            dims = [
+                Dimension(table=PAY, column=date_read.column, label="때", time_grain=grain),
+                *(dims if c.chance(0.3) else []),
+            ]
+        if c.chance(0.5):
+            filters = [one]
+        else:
+            measures = [counted, own(summed, one)]
+    elif kind == "averaged":
+        each = c.pick(
+            [["player_id"], ["player_id"], ["player_id", "paid_on"], ["order_no"], ["paid_on"]]
+        )
+        score = Measure(table=PAY, aggregation="avg", label="점수 평균")
+        number = Expression(column=ColumnRef(table=PLAYERS, column="score"))
+        measures = [counted, score.model_copy(update={"expression": number})]
+        filters = [_one_row(c, each=each), *([leaf] if c.chance(0.4) else [])]
+        dims = c.pick([[], [], [Dimension(table=PAY, column="platform", label="나눔")]])
+    spec = QuerySpec(answerable=True, measures=measures, dimensions=dims, filters=filters, **more)
+    return Example(w, spec, feats)
 
 
 # ======================================================================================

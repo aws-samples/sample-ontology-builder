@@ -15,7 +15,9 @@ from collections import Counter
 
 import pytest
 
-from core.query.spec import Dimension
+from core.query.parent_figures import parent_over_child
+from core.query.plan import compile_plan
+from core.query.spec import Condition, Dimension, Measure
 from oracle.engine import differ
 from oracle.generator import (
     ACROSS_KINDS,
@@ -35,6 +37,7 @@ from oracle.generator import (
     LAST_ROW_KINDS,
     LIST_KINDS,
     MADE_KINDS,
+    ONE_ROW_KINDS,
     OVER_CONDITION_KINDS,
     OVERALL_KINDS,
     PARENT_DATE_KINDS,
@@ -73,6 +76,7 @@ from oracle.generator import (
     last_row_example,
     list_example,
     made_example,
+    one_row_example,
     over_condition_example,
     over_example,
     overall_example,
@@ -98,7 +102,7 @@ from oracle.generator import (
     unsupported_ratio_example,
     when_missing_example,
 )
-from oracle.interpreter import Undefined, interpret
+from oracle.interpreter import TODAY, Undefined, interpret
 from oracle.known import known
 from oracle.plan_survey import survey_subset
 from oracle.test_role_generator import (
@@ -1110,6 +1114,51 @@ def test_a_figure_made_of_figures_made_of_others_answers_as_the_interpreter_coun
     else:
         assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", ONE_ROW_KINDS)
+def test_one_row_of_each_thing_is_kept_as_the_interpreter_counts(kind):
+    """Definition table cond.one_row (D60): the condition on the question's rows, on one figure's,
+    in a tree, of a parent's row, in labels and a case, in an inner query, on another table's rows
+    and on each of two tables that meet; what is asked of the row kept against what it is picked
+    among; read in time by another date, or by the one that says which it is (refused); and a
+    parent's number averaged over rows that count none twice, or some."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = one_row_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        # (a tree of a figure's own beside a calendar of a parent's parents' groups is no plan's)
+        if out.kind not in ("match", "refused_both", *(["unplanned"] * (kind == "time"))):
+            wrong.append((i, out.kind, out.detail[:200]))
+        if kind == "averaged" and out.kind == "match" and (twice := _averaged_twice(ex)):
+            wrong.append((i, "averaged", twice))
+    print(kind, dict(kinds))
+    assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+def _averaged_twice(ex) -> str | None:
+    """What is wrong with letting a parent's number be averaged over these rows, or refusing it:
+    let where one row is kept of each parent, whose rows then hold none twice."""
+    bound = compile_plan(ex.world.snapshot, ex.spec, today_is=TODAY).bound
+    each = ex.spec.filters[0].one_row.each
+    refused = parent_over_child(bound) is not None
+    if refused == (each == ["player_id"]):
+        return f"one of each {each}, refused: {refused}"
+    if refused:
+        return None
+    of_one = Condition(table=PAY, column="player_id", op="is not null")
+    counts = [
+        Measure(table=PAY, aggregation="count", label="rows", filters=[of_one]),
+        Measure(table=PAY, aggregation="count_distinct", column="player_id", label="players"),
+    ]
+    spec = ex.spec.model_copy(update={"measures": counts})
+    out = differ(ex.world.snapshot, spec, ex.world.rows)
+    alike = out.kind == "match" and all(row[-1] == row[-2] for row in out.actual)
+    return None if alike else f"{out.kind}: a player counted twice, {out.actual}"
 
 
 @pytest.mark.parametrize("kind", BEYOND_KINDS)

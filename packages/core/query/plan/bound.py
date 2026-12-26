@@ -357,9 +357,47 @@ class BoundTree:
     source: SpecPath = ""
 
 
+@dataclass(frozen=True)
+class BoundOneRow:
+    """That a row is the one kept of its thing (definition table cond.one_row): of the rows of a
+    table its `rules` keep, alike in every column of `each`, the first in `order` of those every
+    condition of `among` holds on. Each of `order` is a column and whether its least value is
+    first: the `said` ones the condition says, then the table's counted key (`keyed`: there is
+    one, so that one row alone is first). `each` and `order` are read from the row the condition
+    is on, `among` from the table's own."""
+
+    each: tuple[BoundColumn, ...]
+    order: tuple[tuple[BoundColumn, bool], ...]
+    said: int
+    keyed: bool
+    among: tuple[BoundCondition, ...]
+    rules: tuple[BoundRule, ...]
+    # Where the spec writes it, when it is a list's own condition (nodes.read_paths).
+    source: SpecPath = ""
+
+    @property
+    def table(self) -> BoundTable:
+        return self.each[0].table
+
+    @property
+    def via(self) -> tuple[BoundJoin, ...]:
+        """The joins from the row the condition is on to the table's."""
+        return self.each[0].via
+
+    def mark(self) -> BoundOneRow:
+        """The same read on a row of the table itself, wherever it is written: what each of its
+        rows is of its thing."""
+
+        def own(c: BoundColumn) -> BoundColumn:
+            return replace(c, via=(), via_selected=False)
+
+        order = tuple((own(c), least) for c, least in self.order)
+        return replace(self, each=tuple(map(own, self.each)), order=order, source="")
+
+
 # A condition on each row (definition table cond.tree): on a column of the row, a number
-# computed on the row compared, or a tree of them.
-BoundCondition = BoundPredicate | BoundCompared | BoundTree
+# computed on the row compared, that it is the one row kept of its thing, or a tree of them.
+BoundCondition = BoundPredicate | BoundCompared | BoundOneRow | BoundTree
 
 
 @dataclass(frozen=True)
@@ -547,6 +585,8 @@ class BoundRowsIn:
     rules: tuple[BoundRule, ...]
     present: bool
     within: Literal["question", "ever"]
+    # The conditions on them the code placed (spec RowsIn.kept), and where the spec writes each.
+    kept: tuple[tuple[SpecPath, BoundCondition], ...] = ()
     time: BoundColumn | None = None
     later: BoundLater | None = None
     span: BoundSpan | None = None

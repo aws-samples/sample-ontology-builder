@@ -18,7 +18,7 @@ from sqlglot import exp
 from core.query.plan.combined import union_sources, unread_tables
 from core.query.plan.lower_nodes import _rows, ordered_query
 from core.query.plan.lower_relations import _Lowering
-from core.query.plan.lower_rows import _Query
+from core.query.plan.lower_rows import _Query, finish_told_apart
 from core.query.plan.lower_values import _moment, as_day
 from core.query.plan.nodes import Pick, Plan
 from core.sqltree import (
@@ -66,6 +66,7 @@ def lower(plan: Plan, *, drop_hidden: bool = False) -> Lowered:
     (what their scope is checked against, I11)."""
     ctx = _Lowering(Names(), drop_hidden)
     query, select, _ = ordered_query(ctx, plan)
+    finish_told_apart(query)
     # Definition table family.combined: a table read with its family's other members, their rows
     # together wherever the query reads it. (`select` is read for its outputs alone, I14.)
     combined = union_sources(query, plan)

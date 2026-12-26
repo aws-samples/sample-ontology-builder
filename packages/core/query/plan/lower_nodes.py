@@ -1,5 +1,5 @@
 """Each plan node that lowers the plan below it (part of lower): the rows below an
-Aggregate (Scan, Filter, JoinN1, JoinPeriods, Gaps, InnerRows), what reads other rows
+Aggregate (Scan, Filter, RowMarks, JoinN1, JoinPeriods, Gaps, InnerRows), what reads other rows
 (SemiJoin, Pick, PointAt, InWindow, Elapsed), the Aggregate's SELECT, and the relations
 over it (Combine, Meet, Funnel, TimeSpine, Window, Trim, Derive, Rank, Keep). One module
 because they recurse into one another: a condition reads another plan's rows, and an inner
@@ -18,6 +18,7 @@ from core.query.plan.bound import (
     BoundCompared,
     BoundFigure,
     BoundHaving,
+    BoundOneRow,
     BoundPredicate,
     BoundTree,
     OwnRule,
@@ -60,13 +61,14 @@ from core.query.plan.lower_relations import (
 from core.query.plan.lower_rows import (
     GAP,
     _inside,
-    _join_on,
     _last_day,
     _Query,
     _rule,
     _with_gaps,
     condition,
     days_read,
+    join_parent,
+    told_apart,
     who,
 )
 from core.query.plan.lower_shares import ranked_rows
@@ -127,6 +129,7 @@ from core.query.plan.nodes import (
     Rank,
     Relation,
     Roster,
+    RowMarks,
     Scan,
     SemiJoin,
     Sort,
@@ -157,7 +160,7 @@ from core.sqltree import table as table_ref
 
 def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
     p = f.predicate
-    if isinstance(p, BoundPredicate | BoundCompared | BoundTree):
+    if isinstance(p, BoundPredicate | BoundCompared | BoundOneRow | BoundTree):
         return condition(q, p)
     if isinstance(p, InPeriod):
         return in_period(p.column, q.ref(p.column), p.start, p.end)
@@ -526,7 +529,7 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
     below: list[Plan] = []
     node = plan
     while not isinstance(node, Scan | InnerRows | MembershipRows):
-        if not isinstance(node, JoinN1 | JoinPeriods | Filter | Gaps):
+        if not isinstance(node, JoinN1 | JoinPeriods | RowMarks | Filter | Gaps):
             raise Unsupported("plan.unplanned", field=type(node).__name__)
         below.append(node)
         node = node.input
@@ -575,24 +578,16 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
         if isinstance(n, Gaps):
             source = _with_gaps(q, source, n, joined)
             continue
+        if isinstance(n, RowMarks):
+            assert isinstance(node, Scan)
+            source = told_apart(q, node.table, n.picks, source)
+            continue
         if isinstance(n, JoinPeriods):
             _with_periods(q, n)
             continue
         if isinstance(n, JoinN1):
             joined.append(n)
-            chain = tuple(j.id for j in n.via)
-            child = q.aliases[chain[:-1]]
-            parent = q.names("t")
-            q.aliases[chain] = parent
-            join = n.via[-1]
-            q.reads.add(join.parent.id)
-            q.joins.append(
-                exp.Join(
-                    this=table_ref(join.parent.database, join.parent.name, parent),
-                    on=all_of(_join_on(q, join, child, parent)),
-                    side="LEFT",
-                )
-            )
+            join_parent(q, n)
         elif isinstance(n, Filter):
             if n.hidden and q.drop_hidden:
                 continue

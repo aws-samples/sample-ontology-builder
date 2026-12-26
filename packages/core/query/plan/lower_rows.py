@@ -2,11 +2,14 @@
 column is reached by (_Query), the days each table is read on along a join aligned by day,
 the rules a table carries and the conditions on its rows, a code set's members on the row's
 own day, who each row is, a period's days a row's day is in (during), the newest day a
-snapshot was taken on in each bucket, and each row's gap (D13).
+snapshot was taken on in each bucket, each row's gap (D13), and which row is the one kept of
+its thing (cond.one_row).
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
+from itertools import count
 
 from sqlglot import exp
 
@@ -19,14 +22,16 @@ from core.query.plan.bound import (
     BoundCondition,
     BoundInside,
     BoundJoin,
+    BoundOneRow,
     BoundPredicate,
+    BoundRule,
     BoundTable,
     BoundTree,
     OwnRule,
     ParentRule,
 )
-from core.query.plan.errors import PlanBug, ResolveError
-from core.query.plan.expression import compared_by_day
+from core.query.plan.errors import PlanBug, ResolveError, Unsupported
+from core.query.plan.expression import IN_ORDER, compared_by_day, value_kind
 from core.query.plan.lower_values import (
     _UNIT_SECONDS,
     _moment,
@@ -83,6 +88,9 @@ class _Query:
     input_types: dict[str, str] = field(default_factory=dict)
     # A typed relation can project columns of independent scopes under distinct names.
     projected: dict[BoundColumn, str] = field(default_factory=dict)
+    # The column that says of each row whether it is the one kept of its thing (told_apart), of
+    # the rows a chain of joins reaches.
+    marks: dict[tuple[tuple[str, ...], BoundOneRow], str] = field(default_factory=dict)
 
     def ref(self, column: BoundColumn) -> exp.Expr:
         """The column as these rows read it: a JSON column's field from that column
@@ -221,7 +229,9 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
     either side kept by none (`!=` neither), or two of its columns, by their days where they
     write them apart (cond.columns); every one of a group's (all_of), any (any_of), or none:
     NOT of any, COALESCEd to FALSE, so that a row any one of them is unknown on is in it, as
-    each condition holds or does not (a NULL row in a complement's, §2.3)."""
+    each condition holds or does not (a NULL row in a complement's, §2.3). The one row kept of
+    each thing is known of a row or is not (cond.one_row): in a complement it is what it is, NULL
+    where a row is of no thing, and only the others COALESCEd."""
     if isinstance(c, BoundPredicate):
         return in_code_set(q, c) if c.code_set is not None else compare(c, q.ref(c.column))
     if isinstance(c, BoundCompared):
@@ -235,8 +245,13 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
             assert isinstance(c.left, BoundColumn) and isinstance(c.right, BoundColumn)
             left, right = as_day(c.left, left), as_day(c.right, right)
         return _COMPARED[c.op](this=left, expression=right)
+    if isinstance(c, BoundOneRow):
+        there = tuple(j.id for j in c.via)
+        told = col(q.aliases[there], q.marks[(there, c.mark())])
+        return exp.EQ(this=told, expression=number(1))
     if isinstance(c, BoundTree):
-        items = [condition(q, x) for x in c.items]
+        told_of = c.kind == "none_of" and _of_a_thing(c)
+        items = [_told(q, x) if told_of else condition(q, x) for x in c.items]
         if c.kind == "all_of":
             kept = all_of(items)
             assert kept is not None
@@ -244,8 +259,29 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
         either = exp.paren(any_of(items), copy=False)
         if c.kind == "any_of":
             return either
-        return exp.not_(exp.func("coalesce", either, exp.false()))
+        return exp.not_(either if told_of else exp.func("coalesce", either, exp.false()))
     raise PlanBug("bug.node", node="condition", detail=f"a {type(c).__name__} on a row")
+
+
+def _of_a_thing(c: BoundCondition) -> bool:
+    """Whether a condition holds, fails or is not known by which row is kept of each thing: it
+    asks it, or a group of it does (a number compared is one or none, whatever chose it)."""
+    return isinstance(c, BoundOneRow) or (
+        isinstance(c, BoundTree) and any(_of_a_thing(x) for x in c.items)
+    )
+
+
+def _told(q: _Query, c: BoundCondition) -> exp.Expr:
+    """A condition inside a complement that asks which row is kept of each thing: what it asks of
+    that in three values, every other as it holds or does not."""
+    if not _of_a_thing(c):
+        return exp.func("coalesce", condition(q, c), exp.false())
+    if isinstance(c, BoundTree) and c.kind != "none_of":
+        items = [_told(q, x) for x in c.items]
+        joined = all_of(items) if c.kind == "all_of" else any_of(items)
+        assert joined is not None
+        return exp.paren(joined, copy=False)
+    return condition(q, c)
 
 
 def in_code_set(q: _Query, p: BoundPredicate) -> exp.Expr:
@@ -334,22 +370,171 @@ def _last_day(q: _Query, pick: LastPer) -> exp.Expr:
 
 
 GAP = "gap_value"
+# What each row is of its thing (told_apart): 1 the one kept, 0 another, NULL not known.
+ONE_ROW = "one_row"
+# Whether it can be the one, told before its place where that takes a subquery to tell.
+CAN_BE = "can_be"
+# Of a subquery of rows told apart (finish_told_apart): the table's id, the marks whose order no
+# key ends, and each of the table's columns with whether rows can be put in order by it.
+TOLD_APART = "told_apart"
 
 
-def _join_again(q: _Query, n: JoinN1) -> None:
+def join_parent(q: _Query, n: JoinN1) -> None:
+    """The parent's row beside each (JoinN1): of a parent whose rows are told apart, its rows
+    with what each is of its thing."""
     chain = tuple(j.id for j in n.via)
     child = q.aliases[chain[:-1]]
     parent = q.names("t")
     q.aliases[chain] = parent
     join = n.via[-1]
     q.reads.add(join.parent.id)
-    q.joins.append(
-        exp.Join(
-            this=table_ref(join.parent.database, join.parent.name, parent),
-            on=all_of(_join_on(q, join, child, parent)),
-            side="LEFT",
+    source: exp.Expr = table_ref(join.parent.database, join.parent.name, parent)
+    if n.picks:
+        own = _Query(q.names, base=parent, aliases={(): parent}, drop_hidden=q.drop_hidden)
+        source = told_apart(own, join.parent, n.picks, source, n.rules)
+        parent = q.aliases[chain] = own.base
+        q.reads |= own.reads
+        q.marks |= {(chain, pick): name for (_, pick), name in own.marks.items()}
+    q.joins.append(exp.Join(this=source, on=all_of(_join_on(q, join, child, parent)), side="LEFT"))
+
+
+def _beside_rows(
+    q: _Query, table: BoundTable, source: exp.Expr, found: Mapping[str, exp.Expr], prefix: str
+) -> exp.Subquery:
+    """The rows so far as a subquery the rest reads: every column of `table`, the counted one,
+    what is told of each row already (its marks), and each of `found` beside them."""
+    told = [name for (there, _), name in q.marks.items() if not there]
+    inner = exp.Select(
+        expressions=[
+            *(aliased(col(q.base, c), c) for c in (*own_columns(table.knowledge), *told)),
+            *(aliased(value, name) for name, value in found.items()),
+        ]
+    ).from_(source)
+    for join in q.joins:
+        inner = inner.join(join)
+    kept = all_of(q.where)
+    if kept is not None:
+        inner = inner.where(kept)
+    q.base = q.names(prefix)
+    q.aliases = {(): q.base}
+    q.joins, q.where = [], []
+    return subquery(inner, q.base)
+
+
+def told_apart(
+    q: _Query,
+    table: BoundTable,
+    picks: Sequence[BoundOneRow],
+    source: exp.Expr,
+    rules: Sequence[BoundRule] = (),
+) -> exp.Subquery:
+    """`table`'s rows with what each is of its thing, for each of `picks` (definition table
+    cond.one_row): of the rows alike in every column that says the thing, those that can be the
+    one first, then by their order; a row of no value in one of those columns is of no thing. The
+    table is read once: a row's place is a window's over its rows. `rules`: a parent's, told of
+    its rows and not kept by (one they leave out is of no thing, and still the parent of the rows
+    that name it); the counted table's own are conditions on its rows already."""
+    taken = {c.name for c in table.knowledge.columns}
+
+    def named(word: str) -> str:
+        name = next(x for i in count() if (x := f"{word}_{i}" if i else word) not in taken)
+        taken.add(name)
+        return name
+
+    ruled = all_of([_rule(q, r, q.base) for r in rules if not (q.drop_hidden and r.hidden)])
+    asked = [ruled]
+    for p in picks:
+        among = [condition(q, c) for c in p.among]
+        asked.append(all_of([ruled, *among] if ruled is not None else among))
+    if any(x is not None and x.find(exp.Select) is not None for x in asked):
+        # What takes a subquery to tell is told of the row first: a window orders by its columns.
+        flags = {named(CAN_BE): x for x in asked if x is not None}
+        source = _beside_rows(
+            q,
+            table,
+            source,
+            {
+                name: exp.Case(ifs=[exp.If(this=x, true=number(1))], default=number(0))
+                for name, x in flags.items()
+            },
+            "o",
         )
+        read = iter(flags)
+        asked = [
+            exp.EQ(this=col(q.base, next(read)), expression=number(1)) if x is not None else None
+            for x in asked
+        ]
+    ruled, *can_be = asked
+    marks: dict[str, exp.Expr] = {}
+    for p, one in zip(picks, can_be, strict=True):
+        each = [q.ref(c) for c in p.each]
+        order = [
+            exp.Ordered(this=q.ref(c), desc=not least, nulls_first=False) for c, least in p.order
+        ]
+        if one is not None:
+            after = exp.Case(ifs=[exp.If(this=one.copy(), true=number(0))], default=number(1))
+            order.insert(0, exp.Ordered(this=after))
+        place = exp.Window(
+            this=exp.RowNumber(), partition_by=each, order=exp.Order(expressions=order)
+        )
+        first: exp.Expr = exp.EQ(this=place, expression=number(1))
+        if one is not None:
+            first = exp.and_(one, first)
+        of_none: list[exp.Expr] = [exp.Is(this=x.copy(), expression=exp.Null()) for x in each]
+        if ruled is not None:
+            of_none.append(exp.not_(exp.paren(ruled.copy())))
+        marks[named(ONE_ROW)] = exp.Case(
+            ifs=[
+                exp.If(this=any_of(of_none), true=exp.Null()),
+                exp.If(this=first, true=number(1)),
+            ],
+            default=number(0),
+        )
+    found = _beside_rows(q, table, source, marks, "o")
+    q.marks |= {((), p): name for name, p in zip(marks, picks, strict=True)}
+    found.meta[TOLD_APART] = (
+        table.id,
+        tuple(name for name, p in zip(marks, picks, strict=True) if not p.keyed),
+        {
+            c.name: value_kind(c.type) in IN_ORDER
+            for c in table.knowledge.columns
+            if c.name in own_columns(table.knowledge)
+        },
     )
+    return found
+
+
+def finish_told_apart(query: exp.Expr) -> None:
+    """Each read of rows told apart in `query`, as the rest of it reads them: of a table counted
+    to hold no key, rows alike in every order are told apart by all the query reads of it, so that
+    it picks one row of a thing wherever it reads the table, and those still alike say the same
+    (definition table cond.one_row); and no column is carried that nothing reads."""
+    told = [s for s in query.find_all(exp.Subquery) if TOLD_APART in s.meta]
+    read: dict[str, set[str]] = {}
+    for c in query.find_all(exp.Column) if told else ():
+        read.setdefault(c.table, set()).add(c.name)
+    alike: dict[str, set[str]] = {}
+    for s in told:
+        alike.setdefault(s.meta[TOLD_APART][0], set()).update(read[s.alias])
+    for s in told:
+        table, untold, own = s.meta[TOLD_APART]
+        _only(s, read[s.alias])
+        below = s.this.args["from_"].this
+        ties = sorted(alike[table] & set(own))
+        for x in s.this.expressions:
+            if x.alias not in untold:
+                continue
+            if not all(own[name] for name in ties):
+                raise Unsupported("plan.unplanned", field="one_row")  # no order is by its values
+            order = x.find(exp.Order)
+            last = [exp.Ordered(this=col(below.alias, name), nulls_first=False) for name in ties]
+            order.set("expressions", [*order.expressions, *last])
+        if isinstance(below, exp.Subquery):
+            _only(below, {c.name for c in s.this.find_all(exp.Column) if c.table == below.alias})
+
+
+def _only(rows: exp.Subquery, names: set[str]) -> None:
+    rows.this.set("expressions", [x for x in rows.this.expressions if x.alias in names])
 
 
 def _with_gaps(q: _Query, source: exp.Expr, n: Gaps, joined: list[JoinN1]) -> exp.Expr:
@@ -381,21 +566,7 @@ def _with_gaps(q: _Query, source: exp.Expr, n: Gaps, joined: list[JoinN1]) -> ex
         ],
         default=seconds,
     )
-    base = q.aliases[()]
-    table = n.gap.by.table
-    columns = own_columns(table.knowledge)
-    inner = exp.Select(
-        expressions=[*(aliased(col(base, c), c) for c in columns), aliased(value, GAP)]
-    ).from_(source)
-    for join in q.joins:
-        inner = inner.join(join)
-    kept = all_of(q.where)
-    if kept is not None:
-        inner = inner.where(kept)
-    alias = q.names("g")
-    q.base = alias
-    q.aliases = {(): alias}
-    q.joins, q.where = [], []
+    rows = _beside_rows(q, n.gap.by.table, source, {GAP: value}, "g")
     for j in joined:
-        _join_again(q, j)
-    return subquery(inner, alias)
+        join_parent(q, j)
+    return rows

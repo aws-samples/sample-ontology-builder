@@ -48,6 +48,10 @@ export default {
     month: '{{n}}か月後に',
     span: '{{anchor}}から{{start}}日以上{{end}}日未満に',
   },
+  one_row: {
+    unordered:
+      '{{table}}は{{each}}ごとに1行だけ数えました。どの行かを決める順序がないため、{{key}}が最も小さい行を選びました。{{columns}}から出た値は、選んだ行によって変わることがあります。',
+  },
   having: {
     sum: '{{column}}の合計',
     count: '行数',

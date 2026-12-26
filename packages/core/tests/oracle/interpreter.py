@@ -562,6 +562,31 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # total is of the rows up to its own, on the calendar or not. The buckets the question's
 # conditions leave out are none anywhere (D9): what is read back passes over them.
 
+# D60 (definition table cond.one_row) A condition may keep one row of each thing: of a table's
+# rows alike in every column that says the thing (`each`), the one latest by a column (`by`), or
+# the earliest. It is picked among the rows the table is counted by: its rules come first (D3), and
+# of those left only the ones that hold the condition's own conditions (`among`) can be it. What
+# the question asks of a row, its conditions, its period and a figure's own conditions, is read of
+# the row once it is picked, and never changes which it is: the bookings of March are those whose
+# last version is of March. A row of no value in `by` is picked only where none that can be the
+# thing's has one. Rows alike in it are put in order by each next column (`then`), its own way, a
+# row of no value last, and then by the columns the table was counted to hold one row of each of
+# (its key, else the first other such set), the way of `by`. Those still alike are each as right,
+# one for the whole answer (D22's ties). Where nothing says which row it is (no `by`), it is the
+# one of the least key, and of a table counted to hold none, refused: a different row each time.
+# A span of time read along a column the rows are put in order by has two readings, the state at
+# its end (the last of the rows up to it) and the things whose last row is in it: the question's
+# period, a time bucket, a window or a rows_in's own days on it are refused, never read as one of
+# the two. A row of no value in a column of `each` is of no thing.
+# It is a condition on a row as any is (D36), of the row's own table or of one it reaches N:1, and
+# has three values: a row that is not picked is another row of its thing, one of no thing is
+# neither, and no more is one that reaches no row of the table, or one its rules leave out. A
+# group holds by Kleene's AND, OR and NOT, every other condition as true or false as it is, and a
+# row it is not known of is not kept, by a none_of neither. Not covered: a table of dated
+# partitions (which of its days the thing's rows are of, D4 leaves to the question), and a
+# condition of `among` on another table's column.
+ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -797,6 +822,8 @@ class Data:
     ):
         self.snapshot = snapshot
         self.readings = readings
+        # D60: each condition of one row of each thing, and what its table's rows are of it.
+        self.kept_one: dict[str, dict[int, bool | None]] = {}
         # D57: the tables the figures of the question asked of these rows count.
         self.among: frozenset[str] = frozenset()
         self.tables: dict[str, TableKnowledge] = {t.id: t for t in snapshot.tables}
@@ -1287,7 +1314,8 @@ def holds(
     raise Undefined("filter.op", op)
 
 
-def condition_holds(data: Data, table_id: str, row: dict, cond: Written) -> bool:
+def condition_holds(data: Data, table_id: str, row: dict, cond: Written) -> bool | None:
+    """None: not known of the row, only where one row is kept of each thing (D60)."""
     if isinstance(cond, contract.ConditionTree):
         return _tree_holds(data, table_id, row, cond)
     if cond.code_set is not None:
@@ -1328,24 +1356,161 @@ def condition_holds(data: Data, table_id: str, row: dict, cond: Written) -> bool
 Written = Condition | contract.ConditionTree
 
 
-def _tree_holds(data: Data, table_id: str, row: dict, tree: contract.ConditionTree) -> bool:
-    """D36 (cond.tree), two-valued: a group's conditions each read on the row as one alone
-    is (a column's complement keeps its NULL rows, §2.3), then every one (all_of), any
-    (any_of) or none (none_of); a number compared holds where both sides are a number.
-    Every condition of a group is read, so that one the definitions refuse is refused
-    wherever it is written. A group's figure compared is no condition on a row."""
+def _tree_holds(data: Data, table_id: str, row: dict, tree: contract.ConditionTree) -> bool | None:
+    """D36 (cond.tree), two-valued but for one row kept of each thing (D60): a group's
+    conditions each read on the row as one alone is (a column's complement keeps its NULL
+    rows, §2.3), then every one (all_of), any (any_of) or none (none_of); a number compared
+    holds where both sides are a number. Every condition of a group is read, so that one the
+    definitions refuse is refused wherever it is written. A group's figure compared is no
+    condition on a row."""
     if tree.compared is not None:
         return _compared_holds(data, table_id, row, tree.compared)
     if tree.columns is not None:
         return _columns_holds(data, table_id, row, tree.columns)
     if tree.figure is not None:
         raise Undefined("condition.grain", "a group's figure where rows are chosen")
+    if tree.one_row is not None:
+        return _one_row_holds(data, table_id, row, tree.one_row)
     held = [condition_holds(data, table_id, row, x) for x in tree.items]
     if tree.all_of:
-        return all(held)
-    if tree.any_of:
-        return any(held)
-    return not any(held)
+        return False if False in held else None if None in held else True
+    either = True if True in held else None if None in held else False
+    return either if tree.any_of or either is None else not either
+
+
+def _one_row_holds(data: Data, table_id: str, row: dict, x: contract.OneRow) -> bool | None:
+    """D60: whether the row (of its table, or the one a row reaches there) is the one picked
+    of its thing; None where that is not known."""
+    here: dict | None = row
+    if x.table != table_id or x.via:
+        chain = data.path(table_id, x.table, x.via)
+        if chain is None:
+            raise uncovered("condition.unreachable", f"{table_id} -> {x.table}")
+        for join in chain:
+            here = data.parent_row(join, here) if here is not None else None
+    return _kept_of_each(data, x)[id(here)] if here is not None else None
+
+
+def _in_order(table: TableKnowledge, x: contract.OneRow) -> list[tuple[str, bool]]:
+    """D60: the columns the rows are put in order by, and whether from the least: those said,
+    then the counted key; refused where there is neither."""
+    said = [(x.by, x.earliest)] if x.by is not None else []
+    said += [(n.column, n.earliest) for n in x.then]
+    counted = table.key_columns if table.key_verified else next(iter(table.unique_sets), [])
+    if not said and not counted:
+        raise Undefined("condition.one_row_order", table.id)
+    return [*said, *((k, x.earliest or x.by is None) for k in counted)]
+
+
+def _refuse_dated_by_order(asked: Any, read: Collection[tuple[str, str]]) -> None:
+    """D60: a span of time read along a column (`read`: table and name) the rows `asked`
+    keeps one of each thing of are put in order by."""
+    for x in _one_rows(asked):
+        said = [x.by, *(n.column for n in x.then)] if x.by is not None else []
+        if any((x.table, c) in read for c in said):
+            raise Undefined("condition.one_row_period", f"{x.table}.{x.by}")
+
+
+def _kept_of_each(data: Data, x: contract.OneRow) -> dict[int, bool | None]:
+    """D60: of each row of the table, whether it is the one picked of its thing."""
+    said = x.model_dump_json(exclude={"via"})
+    if said not in data.kept_one:
+        found: dict[int, bool | None] = {id(r): None for r in data.rows[x.table]}
+        can_be: dict[tuple, list[dict]] = {}
+        for r in data.rows[x.table]:
+            thing = tuple(r[c] for c in x.each)
+            if None in thing or not kept_by_rules(data, x.table, r):
+                continue
+            found[id(r)] = False
+            if all(condition_holds(data, x.table, r, c) for c in x.among):
+                can_be.setdefault(thing, []).append(r)
+        for thing, those in can_be.items():
+            alike = _first_of(data.table(x.table), x, those)
+            taken = _taken(data.readings).get(_tied(said, thing), 0)
+            found[id(alike[taken])] = True
+        data.kept_one[said] = found
+    return data.kept_one[said]
+
+
+def _first_of(table: TableKnowledge, x: contract.OneRow, rows: list[dict]) -> list[dict]:
+    """D60: the rows no other is before: of those of a value the ones of the latest (or the
+    earliest), column after column."""
+    for column, earliest in _in_order(table, x):
+        held = [_order_value(r[column]) for r in rows if r[column] is not None]
+        if held:
+            first = min(held) if earliest else max(held)
+            rows = [r for r in rows if r[column] is not None and _order_value(r[column]) == first]
+    return rows
+
+
+def _tied(said: str, thing: tuple) -> str:
+    return f"{said} {thing!r}"
+
+
+ONE_ROW_TAKEN = "one row taken "
+
+
+def _taken(readings: frozenset[str]) -> dict[str, int]:
+    """D60: which of the rows alike in every order is taken of each thing (said of the first
+    where nothing says)."""
+    said = next((r for r in readings if r.startswith(ONE_ROW_TAKEN)), None)
+    return json.loads(said.removeprefix(ONE_ROW_TAKEN)) if said is not None else {}
+
+
+def _one_rows(node: Any) -> Iterator[contract.OneRow]:
+    """D60: every such condition a question writes, wherever it does."""
+    if isinstance(node, contract.OneRow):
+        yield node
+    if isinstance(node, BaseModel):
+        for name in type(node).model_fields:
+            yield from _one_rows(getattr(node, name))
+    elif isinstance(node, (list, tuple)):
+        for inner in node:
+            yield from _one_rows(inner)
+
+
+def _ways_taken(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]
+) -> list[str]:
+    """D60: each way of taking one of the rows alike of every thing that has several, as a
+    reading: none where no thing has."""
+    asked = {x.model_dump_json(exclude={"via"}): x for x in _one_rows(spec)}
+    data = Data(snapshot, rows)
+    several: dict[str, int] = {}
+    for said, x in asked.items():
+        _one_row_checked(data, x)  # wherever it is asked, whether or not any row is read
+        table = data.table(x.table)
+        can_be: dict[tuple, list[dict]] = {}
+        for r in data.rows[x.table]:
+            if kept_by_rules(data, x.table, r) and all(
+                condition_holds(data, x.table, r, c) for c in x.among
+            ):
+                can_be.setdefault(tuple(r[c] for c in x.each), []).append(r)
+        for thing, those in can_be.items():
+            if None not in thing and len(alike := _first_of(table, x, those)) > 1:
+                several[_tied(said, thing)] = len(alike)
+    if math.prod(several.values()) > ONE_ROW_WAYS:
+        raise uncovered("one_row.ways", f"{len(several)} things of rows alike")
+    ways = itertools.product(*(range(n) for n in several.values()))
+    return [
+        ONE_ROW_TAKEN + json.dumps(dict(zip(several, way, strict=True))) for way in ways if several
+    ]
+
+
+def _one_row_checked(data: Data, x: contract.OneRow) -> None:
+    """D60: whose columns are the table's own, read whatever rows there are."""
+    table = data.table(x.table)
+    for name in (*x.each, *(n for n, _ in _in_order(table, x))):
+        data.column(x.table, name)
+    if table.temporal_partition_keys:
+        raise uncovered("plan.unplanned", "one row of each thing of dated partitions")
+    for c in x.among:
+        _on_rows(c)
+        if any(t != x.table or via for t, _, via in _condition_columns(c)):
+            raise uncovered("plan.unplanned", "one row of each thing among another table's")
+        if any(isinstance(leaf, contract.OneRow) for leaf in _leaves(c)):
+            raise uncovered("plan.unplanned", "one row of each thing among those kept so")
+    _columns_kinds(data, x.among)
 
 
 def _compared_holds(data: Data, table: str, row: dict, x: contract.NumbersCompared) -> bool:
@@ -1430,6 +1595,8 @@ def _columns_kinds(data: Data, items: Iterable[Written]) -> None:
         for x in _leaves(c):
             if isinstance(x, contract.ColumnsCompared):
                 _by_day(data, x)
+            elif isinstance(x, contract.OneRow):
+                _one_row_checked(data, x)
 
 
 def _columns_holds(data: Data, table: str, row: dict, x: contract.ColumnsCompared) -> bool:
@@ -1477,7 +1644,11 @@ def _flat(items: Iterable[Written]) -> list[Written]:
 def _leaves(
     c: Written,
 ) -> Iterator[
-    Condition | contract.NumbersCompared | contract.ColumnsCompared | contract.MeasureCompare
+    Condition
+    | contract.NumbersCompared
+    | contract.ColumnsCompared
+    | contract.MeasureCompare
+    | contract.OneRow
 ]:
     if isinstance(c, Condition):
         yield c
@@ -1487,6 +1658,8 @@ def _leaves(
         yield c.columns
     elif c.figure is not None:
         yield c.figure
+    elif c.one_row is not None:
+        yield c.one_row
     else:
         for x in c.items:
             yield from _leaves(x)
@@ -1565,6 +1738,8 @@ def _reads(items: Iterable[Written]) -> list[tuple[str, tuple[str, ...]]]:
                 found.append((x.table, tuple(x.via)))
             elif isinstance(x, contract.ColumnsCompared):
                 found += [(r.table, tuple(r.via)) for r in (x.column, x.other)]
+            elif isinstance(x, contract.OneRow):
+                found.append((x.table, tuple(x.via)))
             elif isinstance(x, contract.NumbersCompared):
                 found += _expression_reads(x.expression)
                 if x.other is not None:
@@ -2985,12 +3160,19 @@ class Presence:
             # D18 (C7): a rows_in's conditions are on its own table's columns (phase 1).
             if c.table != other:
                 raise Undefined("rows_in.filter_table", c.table)
+        for c in rows_in.kept:
+            _on_rows(c)
+            if named := [t for t, _, via in _condition_columns(c) if t != other or via]:
+                raise Undefined("rows_in.filter_table", named[0])
+        _columns_kinds(data, rows_in.kept)
         self.own = self._own_period(ctx, other)
+        on = self._read_along(ctx, other)
+        _refuse_dated_by_order([rows_in.kept, rows_in.having], {(other, c) for c in on})
         kept = [
             r
             for r in self._target_rows(ctx, other)
             if kept_by_rules(data, other, r)
-            and all(condition_holds(data, other, r, c) for c in rows_in.filters)
+            and all(condition_holds(data, other, r, c) for c in (*rows_in.filters, *rows_in.kept))
         ]
         if "h1_alias" in data.readings and _any_parent_excluded(data, other):
             kept = []
@@ -3042,6 +3224,16 @@ class Presence:
         else:
             self.later = None
             self.keys = {k for k in (theirs(r) for r in kept) if None not in k}
+
+    def _read_along(self, ctx: Context, other: str) -> set[str | None]:
+        """D60: the date the other rows are read in time by: their own days', the one a period
+        later or a range of days is counted to, or the question's."""
+        r, t = self.rows_in, self.data.table(other)
+        if self.own is not None:
+            return {self.own_on}
+        if r.date or r.within == "ever" or ctx.period is None:
+            return {r.date}
+        return {snapshot_day(t) or meant_date(t)[0]}
 
     def _own_period(self, ctx: Context, other: str) -> Range | None:
         """D29: the other rows' own days, when the rows_in has them."""
@@ -3386,6 +3578,7 @@ class Presence:
             and self.rows_in.table == self.counted
             and not self.rows_in.date
             and not self.rows_in.filters
+            and not self.rows_in.kept
         ):
             return True
         k = self.mine(row)
@@ -4434,6 +4627,17 @@ def interpret(
         found = membership_answer(snapshot, spec, rows, readings, shown)
         return _decimals_shown(snapshot, spec, found)
     snapshot, rows = _combined(snapshot, spec, rows)
+    if any(True for _ in _one_rows(spec)) and not any(
+        r.startswith(ONE_ROW_TAKEN) for r in readings
+    ):
+        # D60: rows alike in every order, each as right, one for the whole answer.
+        ways = _ways_taken(snapshot, spec, rows)
+        found = [
+            interpret(snapshot, spec, rows, readings | {way}, shown, counted_only=counted_only)
+            for way in ways or [f"{ONE_ROW_TAKEN}{{}}"]
+        ]
+        others = [x for a in found for x in (a, *a.either)][1:]
+        return replace(found[0], either=[x for x in others if x.rows != found[0].rows])
     answer = _interpret(snapshot, spec, rows, readings, counted_only)
     answer = _decimals_shown(snapshot, spec, answer)
     gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])
@@ -5745,6 +5949,7 @@ def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
 
 def _elsewhere_conditions(rows_in: RowsIn) -> Iterator[Condition]:
     yield from rows_in.filters
+    yield from _column_leaves(rows_in.kept)
     for f in rows_in.having.figures if rows_in.having is not None else []:  # D56
         yield from _column_leaves(f.filters)
         for case in _cases(f.expression):
@@ -5798,7 +6003,7 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
                 raise Undefined("spec.contradiction", f"{m.label}: another value of {column}")
     there = [*spec.rows_in, *(ri for m in spec.measures for ri in m.rows_in)]
     for ri in there + [d.rows_in for d in spec.dimensions if d.rows_in is not None]:
-        theirs = equals(_required(ri.filters))
+        theirs = equals(_required([*ri.filters, *ri.kept]))
         if any(len(v) > 1 for v in theirs.values()):
             raise Undefined("spec.contradiction", f"two values of one column of {ri.table}")
         for f in ri.having.figures if ri.having is not None else []:
@@ -5899,6 +6104,22 @@ def _check_period_column(ctx: Context, figures: list[Figure]) -> None:
             raise Undefined("period.column_unused", f"{f.label}: {f.own_date}")
 
 
+def _spans_read(data: Data, ctx: Context, dims: list[DimRead], f: Figure) -> set[tuple[str, str]]:
+    """D60: the dates a figure's rows are read in time by: the period's, each time bucket's and
+    each window's."""
+    read = []
+    if ctx.period is not None and f.time is not None:
+        on = f.time
+        read.append((on.table, on.column) if isinstance(on, ParentDate) else (f.table, on))
+    for dr in dims:
+        if dr.kind == "own_time" and (column := _own_time_column(data, dr, f)) is not None:
+            read.append((f.table, column))
+        elif dr.kind == "bucket":
+            read.append((dr.dim.table, dr.dim.column))
+    windows = [*ctx.spec.windows, *([f.window] if f.window is not None else [])]
+    return {*read, *((w.column.table, w.column.column) for w in windows)}
+
+
 def aggregated_answer(ctx: Context) -> Answer:
     """Single-table and drill-across answers are one definition: each figure's rows are
     grouped by the breakdown on their own (D12), and the groups of all figures are met."""
@@ -5929,6 +6150,10 @@ def aggregated_answer(ctx: Context) -> Answer:
             need_time(f)
     dims = read_dims(data, spec, base)
     t_i = time_dim(dims)
+    for f in everything:
+        labels = [d.labels for d in spec.dimensions]
+        held = [spec.filters, f.conditions, f.expression, labels]
+        _refuse_dated_by_order(held, _spans_read(data, ctx, dims, f))
     derived = [f for f in resolved if isinstance(f, DerivedFigure)]
     labelled = [f for f in resolved if isinstance(f, LabelFigure)]
     for d in derived:
@@ -6930,6 +7155,9 @@ def _condition_columns(c: Any) -> Iterator[tuple[str, str, list[str]]]:
     if c.columns is not None:
         for r in (c.columns.column, c.columns.other):
             yield r.table, r.column, list(r.via)
+    if c.one_row is not None:
+        for name in c.one_row.each:
+            yield c.one_row.table, name, list(c.one_row.via)
 
 
 def _expression_columns(e: contract.Expression) -> Iterator[tuple[str, str, list[str]]]:

@@ -21,6 +21,8 @@ cannot answer (a date whose form is not known) is refused (Unsupported).
 - I14 each output's SQL type is the one its Project declares
 - I17 no select of the SQL requires one column to equal two values (contradiction.py):
   no row answers it, and a figure would be 0 with no word of why
+- a row a condition keeps as the one of its thing is told among its table's rows by its
+  rules alone (definition table cond.one_row), wherever a reading asks it
 - I16 after the aggregate, one order (D11): derived figures, compare, the first n per
   group, top/offset; every node has its place in it (PLACE)
 - a figure is rounded to the decimals asked only where the answer shows it: the answer's
@@ -40,18 +42,28 @@ from core.query.contradiction import contradiction
 from core.query.firewall import Refused, guard_sql, source_columns
 from core.query.plan.bound import (
     BoundColumn,
+    BoundComing,
     BoundCompared,
+    BoundCondition,
     BoundJoin,
+    BoundMeasure,
     BoundMembership,
+    BoundOneRow,
     BoundPredicate,
     BoundSpec,
     BoundTree,
 )
 from core.query.plan.errors import PlanBug, Unsupported
-from core.query.plan.expression import columns_of, condition_columns
+from core.query.plan.expression import (
+    columns_of,
+    condition_columns,
+    expression_one_rows,
+    one_rows_in,
+)
 from core.query.plan.lower import Lowered
 from core.query.plan.nodes import (
     Aggregate,
+    AnyFigure,
     AnyInPeriod,
     Beside,
     Combine,
@@ -90,6 +102,7 @@ from core.query.plan.nodes import (
     Rank,
     Ratio,
     Roster,
+    RowMarks,
     Scan,
     SemiJoin,
     Sort,
@@ -225,7 +238,7 @@ def _check_i2(plan: Part, grouped: Aggregate | None, spec: BoundSpec) -> None:
 def _read_columns(plan: Part) -> Iterable[BoundColumn]:
     for n in walk_own(plan):
         if isinstance(n, Filter) and isinstance(
-            n.predicate, BoundPredicate | BoundCompared | BoundTree
+            n.predicate, BoundPredicate | BoundCompared | BoundOneRow | BoundTree
         ):
             yield from condition_columns(n.predicate)
         elif isinstance(n, Filter) and isinstance(n.predicate, InPeriod):
@@ -282,6 +295,69 @@ def _check_i6(plan: Part) -> None:
             raise PlanBug(
                 "bug.path", table=table, chains=" | ".join(" → ".join(c) for c in sorted(found))
             )
+
+
+def conditions_of(n: Part) -> list[BoundCondition]:
+    """The conditions a node holds on the rows below it: the question's, any figure's, a label's
+    of each row, a figure's own."""
+    if isinstance(n, Filter) and isinstance(n.predicate, AnyFigure):
+        return [c for figure in n.predicate.figures for c in figure]
+    if isinstance(n, Filter) and isinstance(
+        n.predicate, BoundPredicate | BoundCompared | BoundOneRow | BoundTree
+    ):
+        return [n.predicate]
+    if isinstance(n, GrainKey) and n.labels is not None:
+        return [c for c, _ in n.labels.branches]
+    return [*n.own] if isinstance(n, TimedAgg | TimelessAgg) else []
+
+
+def readings(plan: Part) -> Iterable[list[Part]]:
+    """The nodes of each reading of rows apart from the others: of each of the tables that meet,
+    and of each reading below one (_scopes)."""
+    apart: list[Part] = [*_aggregates(plan)] or [plan]
+    for one in apart:
+        yield from (list(walk_own(scope)) for scope in _scopes(one))
+
+
+def _asked_one(
+    conditions: Iterable[BoundCondition], measures: Iterable[BoundMeasure]
+) -> Iterable[BoundOneRow]:
+    yield from (x for c in conditions for x in one_rows_in(c))
+    for m in measures:
+        if m.expression is not None:
+            yield from expression_one_rows(m.expression)
+
+
+def check_one_rows(plan: Part) -> None:
+    """Definition table cond.one_row: each row a reading asks to be the one of its thing is told
+    where it reads that table (RowMarks, a join's picks), among the rows the table's rules keep
+    and by nothing else the question asks."""
+    for own in readings(plan):
+        figures = [n.measure for n in own if isinstance(n, TimedAgg | TimelessAgg)]
+        _check_told(own, _asked_one((c for n in own for c in conditions_of(n)), figures))
+    for s in (n for n in walk(plan) if isinstance(n, SemiJoin)):
+        if isinstance(s.having, BoundComing):
+            kept = [c for m in s.having.figures for c in m.filters]
+            _check_told(list(walk_own(s.other)), _asked_one(kept, s.having.figures))
+
+
+def _check_told(own: list[Part], asked: Iterable[BoundOneRow]) -> None:
+    told: set[tuple[tuple[str, ...], BoundOneRow]] = set()
+    there: tuple[str, ...]
+    for n in own:
+        if isinstance(n, RowMarks):
+            below = [x.predicate for x in walk_own(n.input) if isinstance(x, Filter)]
+            there, rules = (), tuple(below[::-1])
+        elif isinstance(n, JoinN1):
+            there, rules = tuple(j.id for j in n.via), n.rules
+        else:
+            continue
+        told |= {(there, p) for p in n.picks}
+        if any(p.rules != rules for p in n.picks):
+            raise PlanBug("bug.node", node=type(n).__name__, detail="rows told by other rules")
+    for x in asked:
+        if (tuple(j.id for j in x.via), x.mark()) not in told:
+            raise PlanBug("bug.node", node="RowMarks", detail=f"no row of {x.table.id} told")
 
 
 def check_i8(plan: Part) -> None:
@@ -622,6 +698,7 @@ PLACE: dict[type[Part], int | None] = {
     Scan: 1,
     JoinN1: 1,
     JoinPeriods: 1,
+    RowMarks: 1,
     Filter: 1,
     SemiJoin: 1,
     Nearby: 1,
@@ -691,6 +768,7 @@ def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
     check_i5(plan)
     check_i6(plan)
     check_i10(plan, spec)
+    check_one_rows(plan)
     check_i8(plan)
     check_i9(plan)
     check_i13(plan)
@@ -1053,7 +1131,7 @@ def changes_meaning(n: Part) -> bool:
         p = n.predicate
         if isinstance(p, SemiJoin | Nearby):
             return True
-        if isinstance(p, BoundCompared | BoundTree):
+        if isinstance(p, BoundCompared | BoundOneRow | BoundTree):
             return True  # a tree or numbers compared, said in words (definition table cond.tree)
         return isinstance(p, BoundPredicate) and keeps_null(p)
     if isinstance(n, GrainKey) and (n.presence is not None or n.labels is not None):
@@ -1069,7 +1147,7 @@ def changes_meaning(n: Part) -> bool:
     if isinstance(n, TimedAgg | TimelessAgg) and (n.presence or n.measure.expression):
         return True  # rows elsewhere; a number computed on each row (measure.expression)
     if isinstance(n, TimedAgg | TimelessAgg) and any(
-        isinstance(c, BoundCompared | BoundTree) for c in n.own
+        isinstance(c, BoundCompared | BoundOneRow | BoundTree) for c in n.own
     ):
         return True  # its own tree, or numbers compared (definition table cond.tree)
     if isinstance(n, TimedAgg | TimelessAgg) and (

@@ -31494,6 +31494,81 @@
     ],
     "title": "Observation"
    },
+   "OneRow": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "via": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 32,
+      "title": "Via",
+      "default": []
+     },
+     "each": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 4,
+      "minItems": 1,
+      "title": "Each"
+     },
+     "by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "By"
+     },
+     "earliest": {
+      "type": "boolean",
+      "title": "Earliest",
+      "default": false
+     },
+     "then": {
+      "items": {
+       "$ref": "#/components/schemas/RowOrder"
+      },
+      "type": "array",
+      "maxItems": 4,
+      "title": "Then",
+      "default": []
+     },
+     "among": {
+      "items": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/Condition"
+        },
+        {
+         "$ref": "#/components/schemas/ConditionTree"
+        }
+       ]
+      },
+      "type": "array",
+      "maxItems": 16,
+      "title": "Among",
+      "default": []
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table",
+     "each"
+    ],
+    "title": "OneRow",
+    "description": "The one row kept of each thing (definition table cond.one_row): of the rows of `table`\nalike in every column of `each`, those that hold every condition of `among`, the one\nlatest by `by` (`earliest`: the earliest), then by each of `then`, then by the table's\ncounted key; by no `by`, where nothing says which, the one of the least key. Its columns\nare the table's own; `via`: the joins from the counted rows to it, as a condition's. Only\ncode writes one, where it places a definition: no tool schema shows it."
+   },
    "OntopRun": {
     "properties": {
      "status": {
@@ -37257,6 +37332,26 @@
      "column"
     ],
     "title": "RowIdentityRemove"
+   },
+   "RowOrder": {
+    "properties": {
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "earliest": {
+      "type": "boolean",
+      "title": "Earliest",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "column"
+    ],
+    "title": "RowOrder",
+    "description": "One more column rows are put in order by: from its largest value, or from its least\n(`earliest`); a row of no value is last either way."
    },
    "RowScopeInput": {
     "properties": {

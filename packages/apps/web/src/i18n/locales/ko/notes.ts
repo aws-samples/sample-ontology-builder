@@ -58,6 +58,10 @@ export default {
     week: ' {{n}}주 뒤에',
     month: ' {{n}}달 뒤에',
   },
+  one_row: {
+    unordered:
+      '{{table}}은(는) {{each}}마다 한 행만 셌습니다. 어느 행인지 정하는 순서가 없어 {{key}}이(가) 가장 작은 행을 골랐으므로, {{columns}}에서 나온 값은 고른 행에 따라 달라질 수 있습니다.',
+  },
   having: {
     sum: '{{column}} 합계',
     count: '행 수',

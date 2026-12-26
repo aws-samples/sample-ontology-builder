@@ -84,6 +84,15 @@ PLAN = {
         "{field}: figure(그룹 수치의 비교)는 측정값 labels의 조건에만 씁니다. 행의 "
         "조건에는 컬럼의 조건이나 compared를 씁니다."
     ),
+    "condition.one_row_order": (
+        "{table_label}에는 {each}마다 한 행을 고를 순서가 없고 행을 가르는 키도 알 수 없어, 어느 "
+        "행을 셀지 정하지 못했습니다."
+    ),
+    "condition.one_row_period": (
+        "{column_label}은(는) {each}마다 어느 행이 마지막인지 정하는 열이라, 이 열로 기간을 나누면 "
+        "뜻이 둘로 갈립니다: 그 기간 끝까지의 행 가운데 마지막 상태인지, 마지막 행이 그 기간에 든 "
+        "것만인지. 어느 쪽인지 정해지지 않아 계산하지 않았습니다."
+    ),
     "condition.reading_unneeded": (
         "{column}의 조건에는 reading({reading})을 쓰지 않습니다: 그날그날 바뀌는 값이거나 "
         "유지되는 상태가 아닌 값입니다. reading을 비우세요."

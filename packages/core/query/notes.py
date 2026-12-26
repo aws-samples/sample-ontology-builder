@@ -59,6 +59,11 @@ KO = {
     # combined (definition table rows_in.made).
     "having.of_rows": "{condition}인 행의 {figure}",
     "having.made": "{left} {op} {right}",
+    # The one row kept of each thing where no order says which (definition table cond.one_row).
+    "one_row.unordered": (
+        "{table}은(는) {each}마다 한 행만 셌습니다. 어느 행인지 정하는 순서가 없어 {key}이(가) "
+        "가장 작은 행을 골랐으므로, {columns}에서 나온 값은 고른 행에 따라 달라질 수 있습니다."
+    ),
     "same_rows.on": "{day} 분석에서",
     "same_rows.undated": "분석한 데이터에서",
     "same_rows.counted": "연결된 {table} {n}행이 각각",
