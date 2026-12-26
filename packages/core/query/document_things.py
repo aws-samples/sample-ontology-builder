@@ -304,7 +304,8 @@ def _row_names(view: KnowledgeSnapshot, table: str) -> set[str]:
 
 def _table_names(view: KnowledgeSnapshot, table: str) -> set[str]:
     of = view.table(table)
-    return _written(of.label, of.name)
+    forms = [w for f in of.i18n.values() for w in (f.label, *f.synonyms)]
+    return _written(of.label, of.name, *forms)
 
 
 def _bound(view: KnowledgeSnapshot, table: str, column: str) -> list[Concept]:

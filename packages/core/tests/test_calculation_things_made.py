@@ -31,6 +31,7 @@ from test_written_sql import PLANT as CHECKED
 from test_written_sql import ROWS as OF_CHECKS
 
 from core.knowledge.document_definitions import within_view
+from core.knowledge.model import TextForm
 from core.query import document_calculation as dc
 from core.query.document_things import _rows_in
 from core.query.spec import Dimension, Measure, QuerySpec
@@ -176,6 +177,26 @@ def test_a_thing_is_named_as_the_column_that_says_it_on_the_way_is():
         wrote = kept(OF_SCHOOLS.replace("potters.school_id", key))
         assert held(d, wrote, view=view).table == "studio.schools"
         assert faults(d, wrote) == ["thing_unsaid"]
+
+
+@pytest.mark.parametrize("language", BUSY)
+def test_a_thing_no_concept_is_of_is_called_as_its_table_is_in_each_language(language):
+    forms = {"ko": "학교", "ja": "学校"}
+    i18n = {k: TextForm(label=v, origin="edited", basis="b") for k, v in forms.items()}
+    tables = [
+        t.model_copy(update={"label": "School", "i18n": i18n}) if t.name == "schools" else t
+        for t in STUDIO.tables
+    ]
+    concepts = [c for c in STUDIO.concepts if c.name != "school"]
+    view = STUDIO.model_copy(update={"tables": tables, "concepts": concepts})
+    assert held(BUSY[language], kept(OF_SCHOOLS), view=view).table == "studio.schools"
+    # In a language it has no name in, the words are not known to say it.
+    bare = view.model_copy(
+        update={"tables": [t.model_copy(update={"i18n": {}}) for t in view.tables]}
+    )
+    unsaid = [] if language == "en" else ["thing_unsaid"]
+    found = read_as(BUSY[language], kept(OF_SCHOOLS), view=bare)
+    assert ([f.code for f in found] if isinstance(found, list) else []) == unsaid
 
 
 def test_of_two_ways_to_the_thing_its_owner_is_asked_which():
