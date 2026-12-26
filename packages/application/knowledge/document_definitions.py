@@ -133,13 +133,14 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
     구매본부장이 승인한다", "Long stay: from the 14th night a stay is ...") is one of no word
     yet: what it is called is kept beside it (_ruled), and it is read for the class or assignee
     it assigns by its conditions (_of_rule), kept only so. One said as a definition too is
-    that definition."""
+    that definition, and so is one that says what its word is by what it lists
+    (_lists_its_word)."""
     found: dict[tuple[bool, str, str], DocumentDefinition] = {}
     entities = {e.id: e for e in analysis.entities}
     for s in analysis.statements:
-        rule = s.kind == "rule"
+        rule = s.kind == "rule" and not _lists_its_word(s)
         if not s.text.strip() or not (
-            rule or (s.kind in {"definition", "metric"} and s.term.strip())
+            rule or (s.kind in {"definition", "metric", "rule"} and s.term.strip())
         ):
             continue
         written = " ".join(s.term.split())  # one word however it is spaced
@@ -149,7 +150,7 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
             held = found[key] = DocumentDefinition(
                 word="" if rule else written,
                 meaning=s.text.strip(),
-                kind="definition" if rule else s.kind,  # type: ignore[arg-type]
+                kind="definition" if s.kind == "rule" else s.kind,  # type: ignore[arg-type]
                 document_id=document.id,
                 document_name=document.name,
                 i18n=_statement_forms(s, written),
@@ -171,6 +172,16 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
         if s.evidence.quote not in held.quotes and len(held.quotes) < 3:
             held.quotes.append(s.evidence.quote[:300])
     return [d for (rule, *said), d in found.items() if not rule or (False, *said) not in found]
+
+
+def _lists_its_word(s: DocumentStatement) -> bool:
+    """Whether a statement says what its word is by two or more things it lists, whatever kind
+    it was read as: the levels of a priority, each by its days. The reading model answers the
+    list apart from the kind, and says so where what is listed is left out or not done (its
+    shape). A rule puts its rows in one class, and what makes several was kept by nothing
+    (2026-12-26)."""
+    shape = s.shape
+    return bool(s.term.strip()) and shape is not None and not shape.negated and len(shape.items) > 1
 
 
 def _shaped(statement: DocumentStatement) -> dict[str, Any]:

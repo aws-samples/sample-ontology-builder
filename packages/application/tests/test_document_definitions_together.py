@@ -14,6 +14,7 @@ from application.knowledge.document_definitions import (
     Comparer,
     _taken,
     computed,
+    definitions_of,
     pending,
     register,
 )
@@ -373,6 +374,58 @@ def test_a_rule_the_document_names_defines_the_name():
     # A procedure puts no rows in a class: no definition, whatever it is called.
     held, _ = registered({asked_as: unread(left(LONG, "condition"))}, rule)
     assert held == {}
+
+
+LEVELS = {
+    "en": (
+        "Cleaning priority",
+        "A stay of 14 nights or more is High, one of 7 or more Medium, any other Low.",
+        ["High", "Medium", "Low"],
+    ),
+    "ko": (
+        "청소 우선순위",
+        "14박 이상이면 높음, 7박 이상이면 보통, 나머지는 낮음이다.",
+        ["높음", "보통", "낮음"],
+    ),
+    "ja": (
+        "清掃の優先度",
+        "14泊以上は高、7泊以上は中、それ以外は低とする。",
+        ["高", "中", "低"],
+    ),
+}
+
+
+@pytest.mark.parametrize("language", LEVELS)
+def test_what_a_rule_says_its_word_is_by_a_list_is_its_definition(language):
+    """The levels of one word, read as a rule in one analysis and as a definition in another: a
+    rule puts its rows in one class, and of several nothing was kept, nor said to be missing."""
+    word, text, items = LEVELS[language]
+    for kind in ("definition", "rule"):
+        held, asked = registered({}, said(kind, word, text, items=items))
+        assert asked == [(word, text)] and set(held) == {word}
+        of_word = held[word]
+        assert (of_word.kind, of_word.meaning, of_word.items) == ("definition", text, items)
+    # Of one thing listed, of no word, or of what it leaves out, it is a rule as before.
+    for rule in (
+        said("rule", word, text, items=items[:1]),
+        said("rule", "", text, items=items),
+        said("rule", word, text),
+    ):
+        held, asked = registered({}, rule)
+        assert held == {} and [w for w, _ in asked] == [""]
+
+
+def test_a_rule_that_leaves_out_what_it_lists_or_was_read_with_no_shape_defines_nothing():
+    word, text, items = LEVELS["en"]
+    evidence = Evidence(segment=1, quote=text, start=0, end=len(text))
+    guide = Document.model_construct(id="guide", name="Guide.pdf")
+    for shape in (StatementShape(negated=True, items=items), None):
+        rule = DocumentStatement(
+            id="s", kind="rule", term=word, text=text, evidence=evidence, shape=shape
+        )
+        analysis = DocumentAnalysis.model_construct(statements=[rule], entities=[], version=1)
+        [found] = definitions_of(guide, analysis)
+        assert (found.word, found._ruled) == ("", word)
 
 
 def test_a_rules_name_is_no_word_where_it_heads_several_or_is_defined_already():
