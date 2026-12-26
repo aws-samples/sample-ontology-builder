@@ -1674,11 +1674,11 @@ def pending(
         if case is None or ReviewCase.model_validate(case.data).state not in _UNDECIDED:
             continue
         found += [d for d in alternatives if held(d)]
-    found.sort(key=_as_written)
+    found.sort(key=as_written)
     return [*(decided(records, project) if with_decisions else []), *found]
 
 
-def _as_written(d: DocumentDefinition) -> tuple[Any, ...]:
+def as_written(d: DocumentDefinition) -> tuple[Any, ...]:
     """Where a definition stands among those of its project's documents: nothing drawn at
     random tells two apart but where all they say is alike."""
     said = d.document_name, first_passage(d), d.word, d.meaning, d.kind, d.formula

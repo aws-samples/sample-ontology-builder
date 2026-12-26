@@ -44,6 +44,7 @@ from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings, sections_of
 from application.knowledge.document_definitions import (
     MEASURE_SCAN_BYTES,
+    as_written,
     computed,
     counted,
     figured,
@@ -107,12 +108,17 @@ APART = "statements_apart"
 def _together(
     stated: list[DocumentDefinition], analysis: DocumentAnalysis | None
 ) -> DocumentDefinition:
-    """The statements of one word as one definition, those of one passage as they stand in it."""
+    """The statements of one word as one definition, those of one passage as they stand in it,
+    and those of one place in it in one order, however they come."""
     at = {
         s.evidence.quote[:QUOTED]: s.evidence.start
         for s in (analysis.statements if analysis is not None else [])
     }
-    return together(sorted(stated, key=lambda d: min((at.get(q, 0) for q in d.quotes), default=0)))
+
+    def stands(d: DocumentDefinition) -> tuple[Any, ...]:
+        return min((at.get(q, 0) for q in d.quotes), default=0), *as_written(d)
+
+    return together(sorted(stated, key=stands))
 
 
 # (the source's id, the SQL, the most it may scan): its result.
@@ -257,6 +263,12 @@ class CalculationReader:
             ):
                 others.append(d)
         others.extend(stands)
+        # In the order a question is given them, whichever document is read and however its
+        # definitions are handed over: the catalog names its codes in that order, and by that
+        # text what was read of each is found. Named in another, every calculation of a project
+        # was read again at each step of a registration, and a later reading could lose what
+        # an earlier one held (2026-12-27).
+        others.sort(key=as_written)
         # Read as rows by the name of a figure another definition makes: a question is given
         # its words alone (still_held), and what those compute is read as of any other's.
         known_of = [*(d for d in undecided if d.document_id != document), *stands]
@@ -274,6 +286,7 @@ class CalculationReader:
             for d in listed(records, project)
             if d.document_id != document and usable(project, d.document_id)
         ]
+        beside.sort(key=as_written)  # their rows are kept by ids, which are drawn
         # Which of all their words a text says: read once for every definition.
         words_said = definitions_said(snapshot, [o.word for o in others])
         # The catalog's codes by the names the documents give them, this one's now among them.

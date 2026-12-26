@@ -406,6 +406,34 @@ def both_define_reach(reader: CalculationReader) -> dict[str, DocumentDefinition
     return {"guide": mine, "memo": memo.model_copy(update={"candidate_id": "c1"})}
 
 
+def test_the_rules_of_other_documents_come_in_one_order_whatever_ids_were_drawn(
+    reader, monkeypatch
+):
+    """Two memos rule of a guide's figure, their own definitions each on a card its owner is to
+    decide. Its id is drawn when it is made: by the order of the ids the same documents, read in
+    another project, gave the figure the same rules in another order."""
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Reach"})
+    says = {"far": "Two moves of one day are one reach.", "near": "In the yard a reach is none."}
+    for memo, rule in says.items():
+        reader.documents.put_new(published(memo))
+        ruled(reader, memo, {rule: memo.title()}, f"{memo.title()} is a reach.")
+    asked = []
+
+    def read(_client, _model, _snapshot, _d, _others, _shown, rules):
+        asked.append([r.says for r in rules])
+        return ReadCalculation(why="open", lacks=[{"name": "-", "why": "other", "asks": "?"}])
+
+    monkeypatch.setattr(module.dc, "read", read)
+    for drawn in (("a", "b"), ("b", "a")):
+        records = InMemoryExpansionRepository()
+        for memo, at in zip(says, drawn, strict=True):
+            d = definition(memo.title(), memo, f"{memo.title()} is a reach.")
+            card = {"definition": {"alternatives": [d.model_dump(mode="json")]}}
+            records.transact("p", {CONTEXT + at: None}, {CONTEXT + at: card})
+        reader(KNOWN, [definition("Reach")], records)
+    assert asked == [["A move called off reaches nothing.", *says.values()]]
+
+
 @pytest.mark.parametrize("decided", [(), ("c1",)])
 def test_what_a_document_rules_of_its_own_definition_of_the_word_is_given(
     reader, monkeypatch, decided
@@ -821,10 +849,18 @@ def test_what_is_ruled_of_a_word_is_ruled_of_the_definition_whose_own_word_holds
     assert counted_with(named, published("memo"), KNOWN, unplaced) == ["guide"]
 
 
+CODED = snapshot([table("dw.moves", [column("state", "string", "dimension", values=["OK", "XX"])])])
+
+
+def called(word: str, state: str, name: str, document: str = "guide") -> DocumentDefinition:
+    """What a document says of the moves of one state: what it calls that code."""
+    label = {"table": "dw.moves", "column": "state", "value": state, "label": name}
+    structure = {"mapped": True, "table": "dw.moves", "code_labels": [label]}
+    d = said(word, f"A move whose state is {state} was {name}.", structure=structure)
+    return d.model_copy(update={"document_id": document, "candidate_id": f"{document}-{word}"})
+
+
 def test_the_catalog_is_shown_with_the_names_the_document_gives_its_codes(reader, monkeypatch):
-    coded = snapshot(
-        [table("dw.moves", [column("state", "string", "dimension", values=["OK", "XX"])])]
-    )
     seen = []
 
     def read(_client, _model, view, _d, _others, shown, _rules):
@@ -832,20 +868,38 @@ def test_the_catalog_is_shown_with_the_names_the_document_gives_its_codes(reader
         return ReadCalculation(why="missing", detail=["-"])
 
     monkeypatch.setattr(module.dc, "read", read)
-    said = definition("Call off", meaning="A move whose state is XX was called off.")
-    said.kind = "definition"
-    said.structure = {
-        "mapped": True,
-        "table": "dw.moves",
-        "code_labels": [
-            {"table": "dw.moves", "column": "state", "value": "XX", "label": "called off"}
-        ],
-    }
-    reader(coded, [definition("Reach"), said], InMemoryExpansionRepository())
+    names = called("Call off", "XX", "called off")
+    reader(CODED, [definition("Reach"), names], InMemoryExpansionRepository())
     [(shown, view)] = seen
     assert "called off" in shown
     [state] = [c for c in view.tables[0].columns if c.name == "state"]
     assert state.value_labels["XX"].meaning == "called off"
+
+
+def test_a_calculation_is_read_once_in_whatever_order_the_definitions_are_handed_over(
+    reader, monkeypatch
+):
+    """A registration hands a document's definitions over as they were read, and its next step as
+    they are kept; another document's come first where that one is read. The catalog named its
+    codes in the order they came, and each calculation, kept by that text, was read again at
+    every step (2026-12-27). It names them in one order, the same for every document; and what
+    one place of a document says of a word twice is said in one order too."""
+    reader.documents.put_new(published("manual"))
+    seen: list[tuple[str, str]] = []
+
+    def read(_client, _model, _view, d, _others, shown, _rules, headings=None):
+        seen.append((d.word, shown))
+        return ReadCalculation(why="open", lacks=[{"name": "-", "why": "other", "asks": "?"}])
+
+    monkeypatch.setattr(module.dc, "read", read)
+    guide = [definition("Reach"), definition("Reach", meaning="Reach is how far a move gets.")]
+    guide += [called("Call off", "XX", "called off"), called("Clear", "OK", "cleared")]
+    manual = [definition("Pace", "manual"), called("Undo", "XX", "undone", "manual")]
+    records = registered([d for d in [*guide, *manual] if d.candidate_id])
+    for these in (guide, manual, guide[::-1], manual[::-1]):
+        reader(CODED, these, records)
+    assert [word for word, _ in seen] == ["Reach", "Pace"]
+    assert len({shown for _, shown in seen}) == 1
 
 
 def kept(records: InMemoryExpansionRepository, prefix: str) -> list[dict[str, Any]]:
