@@ -550,6 +550,18 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # formula is (D47): of a text, a day or a time each is refused. Refused too: a figure that comes to
 # itself, by however many others, and one made by more than DERIVE_STEPS of them one on another.
 
+# D59 (definition table spine.beyond) With no period the calendar is of the days the figures'
+# tables were measured to hold (D9), whichever of their dates the buckets are of, and a row may be
+# of a bucket outside it: dated by another column than the one measured, or written since. It
+# keeps its bucket. What is read along time (D10) is, from any row, the bucket just before (a day,
+# a week, a month or a year), never the nearest row before: outside the calendar the figures of the
+# group's rows in that bucket, and where the group has none there, nothing (no 0, and no part of a
+# moving average). A bucket outside the calendar that rows are of is covered (D6) for the tables
+# the calendar begins with: their data begins before the day measured. A figure whose own
+# conditions keep none of its table's rows in a bucket counts 0 there, measured or not. A running
+# total is of the rows up to its own, on the calendar or not. The buckets the question's
+# conditions leave out are none anywhere (D9): what is read back passes over them.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -6052,8 +6064,9 @@ def aggregated_answer(ctx: Context) -> Answer:
             return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
         if ctx.period is None and known is not None and modern:
             # D9: with no period the calendar is the covered range; a bucket before it is
-            # not covered.
-            return bucket_end(b, grain) >= known
+            # not covered, but one a row of the group is of (D59).
+            held = key in observed and outside(b) and known == measured_range()[0]
+            return held or bucket_end(b, grain) >= known
         if ctx.period is None and first is not None and b < first:
             return None
         if on_day:
@@ -6062,6 +6075,20 @@ def aggregated_answer(ctx: Context) -> Answer:
             return True
         end, start = coverage_end(t), coverage_start(t)
         return (end is None or b <= end) and (start is None or bucket_end(b, grain) >= start)
+
+    def measured_range() -> tuple[date, date] | None:
+        """D59: with no period, the days all the figures' tables were measured to hold between
+        them, whichever of their dates the buckets are of."""
+        held = [data.table(f.table) for f in groups_of]
+        starts, ends = [coverage_start(t) for t in held], [coverage_end(t) for t in held]
+        if ctx.period is not None or t_i is None or None in (*starts, *ends):
+            return None
+        return min(starts), max(ends)
+
+    def outside(b: date) -> bool:
+        """D59: the bucket is none of the calendar's."""
+        held = measured_range()
+        return held is not None and not bucket(held[0], grain) <= b <= bucket(held[1], grain)
 
     def dated(f: Figure) -> bool:
         """D9: the table's partitions bound the bucket's date: it buckets by the partition
@@ -6112,6 +6139,8 @@ def aggregated_answer(ctx: Context) -> Answer:
                 return None
             return 0 if untimed_covered(f) else None
         cover = covered(f, key)
+        if not cover and ctx.period is None and chosen(f, key, own=False, pick=False):
+            return 0  # D59: its table's rows are of the bucket, none of them of its own conditions
         if cover is None:
             return BEFORE
         return 0 if cover else None
@@ -6287,7 +6316,8 @@ def aggregated_answer(ctx: Context) -> Answer:
         that bucket's counted figures)."""
         f = resolved[at]
         if isinstance(f, Figure):
-            return cell(f, (*key[:t_i], b, *key[t_i + 1 :]))
+            there = (*key[:t_i], b, *key[t_i + 1 :])
+            return None if outside(b) and there not in observed else cell(f, there)
         return _either(
             *(
                 _of_its_row(f.derive, lambda x, zero=zero: number(series(x, key, b), zero))
@@ -6298,9 +6328,24 @@ def aggregated_answer(ctx: Context) -> Answer:
     def series_covers(at: int, key: tuple, b: date) -> bool | None:
         """D58: whether the bucket is covered for every counted figure it comes to."""
         there = (*key[:t_i], b, *key[t_i + 1 :])
+        if outside(b) and there not in observed:
+            return False  # D59
         found = [covers(resolved[x], there) for x in sorted(_comes_to(spec, at))]
         return False if False in found else None if None in found else True
 
+    begins = None
+    if t_i is not None:
+        # The first bucket there is anything to read of: the period's or the calendar's own,
+        # or the rows', and as many before as a figure reads back.
+        firsts = [k[t_i] for k in keys if k[t_i] is not None]
+        if ctx.period is not None:
+            firsts = [bucket(ctx.period.start, grain)]
+        elif measured_range() is not None:
+            firsts.append(bucket(measured_range()[0], grain))
+        backs = [
+            (x.derive.periods or 1) - 1 if x.derive.op == "moving_average" else 1 for x in derived
+        ]
+        begins = shift(min(firsts), grain, -max(backs, default=0)) if firsts else None
     if observed_only:
         # Only the groups' own buckets are rows; a figure read along time reads the
         # calendar by series, whatever rows are kept.
@@ -6314,7 +6359,7 @@ def aggregated_answer(ctx: Context) -> Answer:
         for key in keys:
             readings = [
                 _derived_value(
-                    d, values, key, required, t_i, grain, series, series_covers, ctx, zero
+                    d, values, key, required, t_i, grain, series, series_covers, ctx, zero, begins
                 )
                 for zero in (True, False)
             ]
@@ -6733,8 +6778,11 @@ def _of_its_row(d: contract.Derived, figure: Callable[[int], float | None]) -> f
     return None if b == 0 else (a / b if d.op == "ratio" else (a - b) / b)
 
 
-def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, zero: bool):
-    """A derived figure in one group, with an empty cell read as 0 (zero) or NULL."""
+def _derived_value(
+    d, values, key, required, t_i, grain, series, covers, ctx, zero: bool, begins=None
+):
+    """A derived figure in one group, with an empty cell read as 0 (zero) or NULL; along time,
+    of the buckets from `begins` on."""
     op, of = d.derive.op, d.derive.of
 
     def num(v):
@@ -6777,37 +6825,17 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
         return _loosened(sum(parts) if parts else None, raw)
 
     def row_buckets(n):
-        # The public QuerySpec defines previous as the previous time-ordered row,
-        # and periods as a row count. D9 removes excluded dates from that calendar;
-        # do not reintroduce them as zero-valued rows in a window.
-        raw = [shift(b, grain, -i) for i in range(n)]
+        """The bucket and the n - 1 before it, those the question's conditions leave out passed
+        over (D9, D59: the public QuerySpec defines previous as the row before in time, and
+        periods as a count of rows; a day left out is no row, and no 0). Fewer where
+        the buckets to read begin."""
         dim = ctx.spec.dimensions[t_i]
-        if all(_bucket_kept(ctx.data, ctx.spec, dim, day, grain) for day in raw):
-            return raw
-        rest = key[:t_i] + key[t_i + 1 :]
-        shown = {k[t_i] for k in values if k[t_i] is not None and k[:t_i] + k[t_i + 1 :] == rest}
-        first = bucket(ctx.period.start, grain) if ctx.period else min(shown, default=b)
-        back = max(
-            (
-                (m.derive.periods or 1) - 1 if m.derive.op == "moving_average" else 1
-                for m in ctx.spec.measures
-                if m.derive
-                and (
-                    m.derive.op in READ_BACK_OPS
-                    or (m.derive.op == "change_rate" and m.derive.other is None)
-                )
-            ),
-            default=0,
-        )
-        candidates = shown | {shift(first, grain, -i) for i in range(1, back + 1)}
-        return sorted(
-            (
-                day
-                for day in candidates
-                if day <= b and _bucket_kept(ctx.data, ctx.spec, dim, day, grain)
-            ),
-            reverse=True,
-        )[:n]
+        found, at = [], b
+        while len(found) < n and at >= begins:
+            if _bucket_kept(ctx.data, ctx.spec, dim, at, grain):
+                found.append(at)
+            at = shift(at, grain, -1)
+        return found
 
     def previous():
         rows = row_buckets(2)

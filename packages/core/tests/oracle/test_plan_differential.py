@@ -20,6 +20,7 @@ from oracle.engine import differ
 from oracle.generator import (
     ACROSS_KINDS,
     APART_KINDS,
+    BEYOND_KINDS,
     CHAIN_KINDS,
     COMBINED_SHAPES,
     CONDITION_KINDS,
@@ -56,6 +57,7 @@ from oracle.generator import (
     RandomChooser,
     _time_column,
     across_example,
+    beyond_example,
     chain_example,
     code_set_example,
     condition_example,
@@ -1107,4 +1109,24 @@ def test_a_figure_made_of_figures_made_of_others_answers_as_the_interpreter_coun
         assert kinds["refused_both"] + kinds["unplanned"] == n, dict(kinds)
     else:
         assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", BEYOND_KINDS)
+def test_rows_outside_the_measured_days_read_the_bucket_before_as_the_interpreter_counts(kind):
+    """Definition table spine.beyond (D59): with no period, rows of weeks and months before and
+    after the days the data was measured to hold, by the date measured and by another, broken
+    down once more, with days the question leaves out, of figures made of others, of two
+    tables measured to days of their own, and of a daily snapshot taken since."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = beyond_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind not in ("match", "refused_both"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]

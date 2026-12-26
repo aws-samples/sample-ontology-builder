@@ -972,7 +972,11 @@ class TimeSpine(Part):
     (rewrite.share_scans). `back_from_rows`: with no calendar of its own (the rows' first
     and last), the buckets laid before the rows' first, read back by a window over them
     and cut away (§2.3 rule 3: a figure's data may cover the bucket before, which no row
-    holds). A row of no date is kept, off the calendar."""
+    holds). A row of no date is kept, off the calendar. `beyond`: a row may be of a bucket
+    outside the calendar, whose ends are the days the data was measured to hold and not the
+    question's own (a date other than the one measured, data newer than it was): it keeps its
+    bucket, and the row before it may be of one long before (definition table
+    spine.beyond)."""
 
     input: Project | Combine | Meet
     axis: str
@@ -989,6 +993,10 @@ class TimeSpine(Part):
     # The runs of buckets (first, last) no day the question's conditions on its date keep
     # is in: not laid (definition table spine.kept_days).
     off: tuple[tuple[date, date], ...] = ()
+    beyond: bool = False
+    # With `beyond`, those runs between two days kept, on the calendar or past it: a window
+    # counts none of their buckets.
+    skipped: tuple[tuple[date, date], ...] = ()
 
     @property
     def taken(self) -> tuple[BoundTable, ...]:
@@ -1016,8 +1024,12 @@ class TimeSpine(Part):
             _refuse(self, "a calendar has both ends or neither")
         if self.back_from_rows and self.start is not None:
             _refuse(self, "the buckets before the rows are laid only on a calendar of the rows")
-        if any(first > last for first, last in self.off):
+        if any(first > last for first, last in (*self.off, *self.skipped)):
             _refuse(self, "a run of buckets left off begins at or before its last")
+        if self.beyond and (self.start is None or self.question_start is not None):
+            _refuse(self, "rows are outside a calendar of the measured days alone")
+        if self.skipped and not self.beyond:
+            _refuse(self, "the buckets skipped are counted where a row may be off the calendar")
 
     @property
     def read_back(self) -> bool:

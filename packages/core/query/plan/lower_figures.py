@@ -14,7 +14,7 @@ from core.query.plan.bound import BoundColumn
 from core.query.plan.errors import PlanBug
 from core.query.plan.lower_relations import HAD, _named, covered_name
 from core.query.plan.lower_rows import _Query
-from core.query.plan.lower_values import formula_sql
+from core.query.plan.lower_values import _day_literal, formula_sql
 from core.query.plan.nodes import (
     AggMeasure,
     Combine,
@@ -25,6 +25,7 @@ from core.query.plan.nodes import (
     TimeSpine,
     WindowFigure,
 )
+from core.query.plan.periods import buckets_in
 from core.query.spec import SPREADS
 from core.sqltree import all_of, cast, fragment, number, string
 from core.sqltree import column as col
@@ -236,11 +237,22 @@ def _along(f: WindowFigure, spine: TimeSpine) -> exp.Expr:
             **({"spec": frame} if frame is not None else {}),
         )
 
+    def in_step(k: int) -> exp.Expr | None:
+        """That the row `k` before is of the bucket `k` before. On a calendar it always is
+        (None); a row outside it may follow one of long before (definition table
+        spine.beyond)."""
+        if not spine.beyond or not k:
+            return None
+        axis = col(None, spine.axis)
+        return _buckets_apart(spine, over(fragment("lag(:a, :k)", a=axis, k=number(k))), axis, k)
+
     of = col(None, f.of)
-    if f.op == "previous":
-        return over(fragment("lag(:a)", a=of))
-    if f.op == "change_rate":
-        before = over(fragment("lag(:a)", a=of))
+    if f.op in ("previous", "change_rate"):
+        before: exp.Expr = over(fragment("lag(:a)", a=of))
+        if (next_to_it := in_step(1)) is not None:
+            before = exp.Case(ifs=[exp.If(this=next_to_it, true=before)])
+        if f.op == "previous":
+            return before
         return fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=before)
     if f.op == "running_total":
         held_rows = exp.EQ(this=col(None, HAD), expression=number(1))
@@ -254,11 +266,31 @@ def _along(f: WindowFigure, spine: TimeSpine) -> exp.Expr:
     # A figure computed on the row is averaged as a DOUBLE, whatever it is made of.
     read = "DECIMAL" if f.counted else _spine_type(spine, f.of)
     average = over(_aggregate("avg", of, input_type=read), _rows_up_to(number(f.periods - 1)))
-    whole = exp.and_(
+    whole: list[exp.Expr] = [
         exp.EQ(this=held, expression=number(f.periods)),
         exp.EQ(this=valued, expression=number(f.periods)),
-    )
-    return exp.Case(ifs=[exp.If(this=whole, true=average)])
+    ]
+    if (one_after_another := in_step(f.periods - 1)) is not None:
+        whole.append(one_after_another)
+    return exp.Case(ifs=[exp.If(this=exp.and_(*whole), true=average)])
+
+
+def _buckets_apart(spine: TimeSpine, earlier: exp.Expr, axis: exp.Expr, k: int) -> exp.Expr:
+    """That the bucket `earlier` is the one `k` before the row's own, those of the runs the
+    question leaves out between the two not counted (TimeSpine.skipped)."""
+    if not spine.skipped:
+        back = fragment("date_add(:g, :n, :d)", g=string(spine.grain), n=number(-k), d=axis)
+        return exp.EQ(this=earlier, expression=back)
+    between = fragment("date_diff(:g, :a, :b)", g=string(spine.grain), a=earlier, b=axis)
+    for first, last in spine.skipped:
+        run = _day_literal(first)
+        left_out = exp.and_(
+            exp.LT(this=earlier.copy(), expression=run), exp.GT(this=axis.copy(), expression=run)
+        )
+        many = number(buckets_in(first, last, spine.grain))
+        skipped = exp.Case(ifs=[exp.If(this=left_out, true=many)], default=number(0))
+        between = exp.Sub(this=between, expression=skipped)
+    return exp.EQ(this=between, expression=number(k))
 
 
 def _covers(f: WindowFigure) -> exp.Expr:

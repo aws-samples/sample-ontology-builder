@@ -651,6 +651,10 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
     # from its first bucket reads the buckets before it, which no row holds and its data
     # may cover (§2.3 rule 3), laid first and cut away.
     before_rows = back if start is None else 0
+    # With no period of its own date the measured days bound the calendar and no row: one of
+    # another date than the one measured, or newer, is of a bucket outside it (definition
+    # table spine.beyond).
+    beyond = start is not None and not on_period
     spine = TimeSpine(
         input=rows,
         axis=axis.name,
@@ -663,6 +667,8 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         unmeasured=unmeasured,
         back_from_rows=before_rows,
         off=_off_calendar(spec, axes, grain, start, end),
+        beyond=beyond,
+        skipped=_off_calendar(spec, axes, grain, None, None) if beyond else (),
         source=reading | filled,
     )
     rel: SpineAligned = spine

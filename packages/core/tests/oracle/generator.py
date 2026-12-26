@@ -7729,7 +7729,8 @@ def chain_example(c: Chooser, kind: str | None = None) -> Example:
         measures = _made_on(c, base, c.int(0, 2))
     elif kind == "calendar":
         dims = [when] if when.fill else [when, *dims[:1]]
-        spec["period"] = c.pick([Period(start=a, end=b) for a, b in PERIODS[:5]])
+        if len(dims) > 1 or c.chance(0.6):
+            spec["period"] = c.pick([Period(start=a, end=b) for a, b in PERIODS[:5]])
         base = _made_on(c, base, c.int(0, 2))
         for n in range(c.int(1, 2)):
             of = net if n else c.int(net, len(base) - 1)
@@ -7873,6 +7874,152 @@ def chain_example(c: Chooser, kind: str | None = None) -> Example:
             t, col, k = c.pick(_conditions_for(w, PAY))
             spec["filters"] = [_cond(c, t, col, k)]
     return Example(w, QuerySpec(answerable=True, measures=measures, dimensions=dims, **spec), feats)
+
+
+# ======================================================================================
+# D59: rows of buckets outside the days the data was measured to hold, with no period
+# ======================================================================================
+
+# By the date measured and by another; with another breakdown; with days the question leaves
+# out; figures made of others read back; two tables, each measured to its own days; a daily
+# snapshot taken since.
+BEYOND_KINDS = ("own", "other", "groups", "left_out", "computed", "tables", "snapshot")
+
+
+def _some_days(c: Chooser, most: int) -> list[date]:
+    """Days in runs of near ones with weeks or months of none between, none after the day the
+    question is asked of (interpreter.TODAY)."""
+    out: list[date] = []
+    day = c.pick([date(2026, 4, 27), date(2026, 5, 30), date(2026, 6, 29)])
+    for _ in range(c.int(1, most)):
+        day += timedelta(days=c.pick([0, 1, 1, 2, 3, 7, 8, 14, 30, 31]))
+        out.append(min(day, date(2026, 9, 27)))
+    return out
+
+
+def _measured(c: Chooser, days: list[date]) -> tuple[date, date]:
+    """The first and the last day a measurement found, before or after some of the rows'."""
+    held = sorted({*days, date(2026, 6, 10), date(2026, 7, 1), date(2026, 7, 31)})
+    first = c.int(0, len(held) - 1)
+    return held[first], held[c.int(first, len(held) - 1)]
+
+
+def _event_table(c: Chooser, id_: str, most: int) -> tuple[TableKnowledge, list[tuple]]:
+    """A table of what happened on some days, measured to hold some of them; purchases have a
+    second date."""
+    days = _some_days(c, most)
+    first, last = _measured(c, days)
+    known: dict[str, Any] = {"earliest_date": first.isoformat(), "newest_date": last.isoformat()}
+    if partitioned := c.chance(0.4):
+        known = {
+            "temporal_partition_keys": ["paid_on"],
+            "earliest_partition": {"paid_on": first.isoformat()},
+            "latest_partition": {"paid_on": last.isoformat()},
+        }
+    columns = [
+        _col("paid_on", "date", "time", partition_key=partitioned),
+        _col("platform", "string", "code"),
+        _col("amt", "double", "measure"),
+    ]
+    rows = [
+        (d, c.pick(["aos", "ios", None]), c.pick([1.0, 2.0, 5.0, 10.0, -5.0, None])) for d in days
+    ]
+    if id_ == PAY:
+        columns.append(_col("shipped_on", "date", "time"))
+        rows = [(*r, c.pick([None, r[0], r[0] + timedelta(days=c.pick([1, 7, 40]))])) for r in rows]
+    return _table(id_, columns, **known), rows
+
+
+def beyond_example(c: Chooser, kind: str | None = None) -> Example:
+    kind = kind or c.pick(BEYOND_KINDS)
+    feats = {f"beyond.{kind}"}
+    pay, paid = _event_table(c, PAY, 9)
+    tables, rows = [pay], {PAY: paid}
+    counted, column = PAY, "shipped_on" if kind == "other" else "paid_on"
+    platform = Condition(table=PAY, column="platform", op="=", value="aos")
+    figures = [
+        Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+        Measure(table=PAY, aggregation="count", label="건수"),
+        Measure(table=PAY, aggregation="count", label="한쪽 건수", filters=[platform]),
+    ]
+    others = [
+        Measure(table=PAY, aggregation="avg", column="amt", label="평균"),
+        Measure(table=PAY, aggregation="max", column="amt", label="최대"),
+    ]
+    if kind == "tables":
+        more, seen = _event_table(c, LOGINS, 6)
+        tables, rows = [*tables, more], {**rows, LOGINS: seen}
+        logins = Measure(table=LOGINS, aggregation="count", label="접속")
+        figures = [c.pick(figures), logins]
+        others = [Measure(table=LOGINS, aggregation="max", column="amt", label="접속 최대")]
+    elif kind == "snapshot":
+        days = sorted(set(_some_days(c, 7)))
+        first, last = _measured(c, days)
+        daily = _table(
+            DAILY,
+            [
+                _col("base_dt", "date", "time", partition_key=True),
+                _col("player_id", "string", "identifier"),
+                _col("level", "bigint", "measure"),
+            ],
+            role="snapshot",
+            temporal_partition_keys=["base_dt"],
+            earliest_partition={"base_dt": first.isoformat()},
+            latest_partition={"base_dt": last.isoformat()},
+            key_columns=["base_dt", "player_id"],
+            key_verified=True,
+        )
+        held = [(d, p, c.pick([1, 2, 5])) for d in days for p in c.subset(PLAYER_IDS[:3], 0, 3)]
+        tables, rows = [daily], {DAILY: held}
+        counted, column = DAILY, "base_dt"
+        figures = [Measure(table=DAILY, aggregation="count", label="건수")]
+        others = [Measure(table=DAILY, aggregation="max", column="level", label="최고")]
+    base = c.subset([*figures, *others], 1, 3)
+    if kind == "tables":
+        base = [*figures, *c.subset(others, 0, 1)]
+    if kind == "computed":
+        base = [*figures[:2], c.pick(others)]
+        ops = c.pick([("difference", 0, 1), ("sum", 0, 1), ("ratio", 0, 1), ("ratio", 2, 1)])
+        base.append(Measure(label="이은 값", derive=Derived(op=ops[0], of=ops[1], other=ops[2])))
+    along: dict[tuple, Measure] = {}
+    for n in range(c.int(1, 3)):
+        of = len(base) - 1 if kind == "computed" else c.int(0, len(base) - 1)
+        adds = base[of].aggregation in ("sum", "count")
+        op = c.pick(["previous", "change_rate", "moving_average", *(["running_total"] * adds)])
+        periods = c.int(1, 4) if op == "moving_average" else None
+        derive = Derived(op=op, of=of, periods=periods)
+        along[op, of, periods] = Measure(label=f"시간 순{n}", derive=derive)
+    measures = [*base, *along.values()]
+    grain = c.pick(["day", "week", "month"])
+    when = Dimension(table=counted, column=column, label="때", time_grain=grain, fill=c.chance(0.3))
+    dims = [when]
+    if kind == "groups":
+        dims.append(Dimension(table=PAY, column="platform", label="플랫폼"))
+    filters = []
+    if kind == "left_out":
+        days = sorted({d for d, *_ in paid})
+        near = [d + timedelta(days=n) for d in days for n in (-7, -1, 0, 1)]
+        said = [d.isoformat() for d in c.subset(sorted({*near}), 1, 4)]
+        op = c.pick(["!=", "!=", "not in", "not in", "in", ">=", "<=", "between"])
+        value: Any = said if op in ("in", "not in") else said[0]
+        if op == "between":
+            value = sorted([said[0], said[-1]])
+        filters.append(Condition(table=PAY, column="paid_on", op=op, value=value))
+        if c.chance(0.3):
+            filters.append(platform.model_copy(update={"value": "ios"}))
+    spec = QuerySpec(answerable=True, measures=measures, dimensions=dims, filters=filters)
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 9, 27, tzinfo=UTC),
+        analysis_runs=[],
+        tables=tables,
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    return Example(World(snapshot, rows, set(feats)), spec, feats)
 
 
 # ======================================================================================

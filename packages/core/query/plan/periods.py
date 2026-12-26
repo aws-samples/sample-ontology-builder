@@ -384,6 +384,15 @@ def buckets_off(
     return tuple(r for r in runs if r is not None)
 
 
+def buckets_in(first: date, last: date, grain: str) -> int:
+    """How many buckets a run of them holds, from the one starting on `first` to the one
+    starting on `last`."""
+    if grain in ("day", "week"):
+        return (last - first).days // (7 if grain == "week" else 1) + 1
+    months = (last.year - first.year) * 12 + last.month - first.month
+    return (months if grain == "month" else months // 12) + 1
+
+
 def _bucket_last(start: date, grain: str) -> date:
     """The last day of the bucket starting on `start` (the calendar's last: date.max)."""
     try:
