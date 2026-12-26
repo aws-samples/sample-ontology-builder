@@ -1,0 +1,348 @@
+"""The day from which on a document counts rows as it says ("it holds for every stay that ended
+from 1 May 2031"), where it says nothing of those before: read of its words, and of its rules,
+beside a calculation written for every row (core.query.document_calculation), in the project's
+languages; what a question asks of it is test_in_force's. A made-up kennel; no model is asked."""
+
+from typing import Any, NamedTuple
+
+import pytest
+from test_calculation_reading import definition
+from test_in_force import (
+    DAY,
+    EN,
+    KENNEL,
+    SAID,
+    STAY,
+    STAYS,
+    WALK,
+    WALKS,
+    Said,
+    of,
+    stays,
+    whole,
+)
+from test_open_classes import Reads
+from test_query_semantics import column, join, snapshot
+
+from core.documents.definition_rules import Rule
+from core.knowledge.definition_structure import StructuredDefinition
+from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+from core.query import document_calculation as dc
+from core.query.definition_meaning import forms_of, one_of_documents, short_of_rules
+from core.query.document_held import document_id, minted
+from core.query.held import HeldDefinition
+
+
+class Also(NamedTuple):
+    """The same of a day of its middle and of a month alone, and what another reading would ask of
+    the rows before it."""
+
+    mid: str
+    month: str
+    asks: str
+
+
+ALSO = {
+    "en": Also(
+        "It holds for every stay that ended from 14 May 2031.",
+        "It holds for every stay that ended from May 2031.",
+        "How is it counted for a stay that ended before 1 May 2031?",
+    ),
+    "ko": Also(
+        "2031년 5월 14일부터 끝난 숙박에 적용한다.",
+        "2031년 5월부터 끝난 숙박에 적용한다.",
+        "2031년 5월 1일 전에 끝난 숙박은 어떻게 세나요?",
+    ),
+    "ja": Also(
+        "2031年5月14日以降に終わった宿泊に適用する。",
+        "2031年5月以降に終わった宿泊に適用する。",
+        "2031年5月1日より前に終わった宿泊はどう数えますか?",
+    ),
+}
+LANGUAGES = pytest.mark.parametrize(
+    ("said", "also"), [(SAID[x], ALSO[x]) for x in SAID], ids=list(SAID)
+)
+LOAD = "SUM(walks.minutes) FILTER (WHERE walks.minutes >= 10)"
+
+
+def record(said: Said, sql: str = LOAD, clause: str = "", **more: Any) -> dict:
+    """A reading of the words, from the day on."""
+    day = {"quote": clause or said.since, "day": DAY, "column": "stays.left_on"}
+    return {
+        "kind": "measures",
+        "says_how": said.how,
+        "measures": [{"label": said.word, "sql": sql}],
+        "from_day": day,
+        **more,
+    }
+
+
+def words(said: Said, clause: str | None = None) -> DocumentDefinition:
+    return definition(said.word, f"{said.how}\n{said.since if clause is None else clause}")
+
+
+def read_as(d: DocumentDefinition, wrote: dict, *rules: Rule, view=KENNEL):
+    return dc.held_to_words(view, d, [], wrote, rules)
+
+
+def held(d: DocumentDefinition, wrote: dict, *rules: Rule) -> HeldDefinition:
+    found = read_as(d, wrote, *rules)
+    assert isinstance(found, ReadCalculation) and found.held, found
+    return HeldDefinition.model_validate(found.held)
+
+
+def faults(d: DocumentDefinition, wrote: dict, *rules: Rule) -> list[str]:
+    found = read_as(d, wrote, *rules)
+    assert isinstance(found, list), found
+    return [f.code for f in found]
+
+
+@LANGUAGES
+def test_the_day_stands_beside_a_calculation_written_for_every_row(said, also):
+    found = held(words(said), record(said))
+    assert found.since is not None and found.since.says == said.since
+    at = found.since.rows
+    assert (at.table, at.column, at.op, at.value) == (STAY, "left_on", ">=", DAY)
+    assert found.structure() == whole(said).structure()
+    # No part of what is computed: the same calculation with no day is written alike.
+    plain = held(words(said, ""), {**record(said), "from_day": None})
+    assert plain.since is None and plain.structure() == found.structure()
+    assert plain.tag() == found.tag() and "since" not in plain.model_dump()
+    # Nor is its clause one of those left out, as an answer says them.
+    kept = read_as(words(said), record(said))
+    assert kept.left_out == []
+
+
+@LANGUAGES
+def test_a_month_said_with_its_year_is_from_its_first_day(said, also):
+    found = held(words(said, also.month), record(said, clause=also.month))
+    assert found.since is not None and found.since.rows.value == DAY
+    late = {**record(said, clause=also.month)["from_day"], "day": "2031-05-02"}
+    assert faults(words(said, also.month), {**record(said), "from_day": late}) == [
+        "from_day_unsaid"
+    ]
+    # Of a day it says, no other of that month.
+    for whole_, first in ((said.since, "2031-05-02"), (also.mid, DAY)):
+        other = {**record(said, clause=whole_)["from_day"], "day": first}
+        assert faults(words(said, whole_), {**record(said), "from_day": other}) == [
+            "from_day_unsaid"
+        ]
+
+
+@LANGUAGES
+def test_a_day_the_document_says_elsewhere_is_read_of_its_rule(said, also):
+    rule = Rule(says=said.since, quote=said.since)
+    wrote = record(said, rules=[{"n": 1, "use": "computed"}])
+    assert held(words(said, ""), wrote, rule).since is not None
+    # A rule of a day that neither a condition nor the reading's own clause is on is told of.
+    without = {**wrote, "from_day": None}
+    assert faults(words(said, ""), without, rule) == ["rule_undated"]
+
+
+def wrong(**of: str) -> dict:
+    return {**record(EN), "from_day": {**record(EN)["from_day"], **of}}
+
+
+@pytest.mark.parametrize(
+    ("wrote", "told"),
+    [
+        (wrong(day="2031-05-02"), "from_day_unsaid"),
+        (wrong(day="1 May 2031"), "from_day_unsaid"),
+        (wrong(quote="It holds for every stay"), "from_day_unsaid"),
+        (wrong(quote="It holds for a stay that ended from 1 May 2031"), "misquoted"),
+        (wrong(column="stays.fee"), "from_day_unread"),
+        (wrong(column="stays.size"), "from_day_unread"),
+        (wrong(column="stays.ended"), "from_day_unread"),
+        (wrong(column="COALESCE(stays.left_on, stays.came_on)"), "from_day_unread"),
+        ({**record(EN), "says_how": EN.since}, "how_left_out"),
+    ],
+    ids=[
+        "another day", "no day", "a clause of no day", "not theirs", "no date", "a code",
+        "no column", "two dates", "how it is made",
+    ],
+)  # fmt: skip
+def test_a_day_that_is_not_the_words_own_is_told(wrote, told):
+    assert told in faults(words(EN), wrote)
+
+
+def test_a_clause_that_is_not_the_words_is_told_as_that_of_the_day():
+    found = read_as(words(EN), wrong(quote="Every stay that ended from 1 May 2031"))
+    assert [f.said for f in found if f.code == "misquoted"] == [
+        "from_day quotes what the words do not say: 'Every stay that ended from 1 May 2031'"
+    ]
+
+
+def test_a_column_its_clause_names_is_told_by_the_day():
+    clause = "It holds for every stay whose left_on is 1 May 2031 or later."
+    d = words(EN, clause).model_copy(update={"named": [(STAY, "left_on")]})
+    assert held(d, record(EN, clause=clause)).since is not None
+    assert faults(d, {**record(EN), "from_day": None}) == ["number_unused", "name_unread"]
+
+
+@pytest.mark.parametrize("column_", ["stays.left_on", "stays.came_on"])
+@pytest.mark.parametrize("sign", [">=", "<"])
+def test_a_calculation_that_counts_by_the_day_itself_has_none_beside_it(sign, column_):
+    twice = record(EN, sql=f"{LOAD[:-1]} AND {column_} {sign} DATE '{DAY}')")
+    assert faults(words(EN), twice) == ["from_day_twice"]
+    # With none beside it, it is what the words of a day on each side of it come to.
+    assert held(words(EN), {**twice, "from_day": None}).since is None
+
+
+def test_a_date_the_rows_counted_do_not_reach_tells_none_of_them():
+    apart = snapshot([STAYS, WALKS])
+    found = read_as(words(EN), record(EN), view=apart)
+    assert isinstance(found, list) and [f.code for f in found] == ["from_day_unread"]
+
+
+def test_which_relation_the_date_is_read_by_is_its_owners_to_say():
+    twice = WALKS.model_copy(
+        update={"columns": [*WALKS.columns, column("next_id", "string", "identifier")]}
+    )
+    ways = [join(WALK, STAY, ("stay_id", "stay_id")), join(WALK, STAY, ("next_id", "stay_id"))]
+    ways[1] = ways[1].model_copy(update={"id": "next"})
+    view = snapshot([STAYS, twice], ways)
+    found = read_as(words(EN), record(EN), view=view)
+    assert found.why == "open" and [x.why for x in found.lacks] == ["which_join"]
+    # Though the first of its figures is of the stays themselves.
+    how = "The walk time is the minutes walked over the number of stays."
+    each = [
+        {"label": "stays", "sql": "COUNT(stays.stay_id)"},
+        {"label": "minutes walked", "sql": "SUM(walks.minutes)"},
+        {"label": "walk time", "sql": '"minutes walked" / "stays"'},
+    ]
+    made = {**record(EN), "says_how": how, "measures": each}
+    found = read_as(definition("Walk time", f"{how}\n{EN.since}"), made, view=view)
+    assert found.why == "open" and [x.why for x in found.lacks] == ["which_join"]
+
+
+def test_a_day_of_what_the_many_rows_of_one_thing_come_to_is_left_open():
+    how = "A long stay is one whose walks add up to more than 50 minutes."
+    d = definition("Long stay", f"{how}\n{EN.since}")
+    each = "EACH(walks.stay_id, SUM(walks.minutes)) > 50"
+    wrote = {**record(EN), "says_how": how, "kind": "condition", "condition": each, "measures": []}
+    found = read_as(d, wrote)
+    assert found.why == "open" and [(x.name, x.why) for x in found.lacks] == [
+        (EN.since, "operation")
+    ]
+
+
+def test_of_three_readings_two_on_each_matter_are_of_one_day_too():
+    """What the number is told by two, whose it is by two, and from which day on by all three."""
+
+    def read_(kind: str, of_: str, **more: Any) -> ReadCalculation:
+        expression = {"column": {"table": STAY, "column": of_}}
+        if kind == "figure":
+            found = stays(kind, figure=expression, **more)
+        else:
+            total = {"aggregation": "sum", "table": STAY, "label": "n", "expression": expression}
+            found = stays(kind, measures=[total], **more)
+        return ReadCalculation(held=found.model_dump(mode="json"))
+
+    later = {"rows": of("left_on", ">=", "2031-06-01"), "says": EN.since}
+    each, total, other = read_("figure", "tip"), read_("measures", "tip"), read_("measures", "fee")
+    assert dc._by_two_on_each(KENNEL, [each, total, other]) == total
+    for since in (later, None):
+        apart = read_("measures", "fee", since=since)
+        assert dc._by_two_on_each(KENNEL, [each, total, apart]) is None
+        assert dc._by_two_on_each(KENNEL, [apart, each, total]) is None
+
+
+@LANGUAGES
+def test_two_readings_are_one_where_they_count_from_one_day_by_one_date(said, also):
+    def reads(*wrote: dict) -> ReadCalculation:
+        return dc.read(Reads(*wrote), "m", KENNEL, words(said), [], "the catalog")
+
+    other = {**record(said)["from_day"], "column": "stays.came_on"}
+    aside = [{"quote": said.since, "why": "note"}]
+    dated, by_other = record(said), {**record(said), "from_day": other}
+    without = {**record(said), "from_day": None, "left_out": aside}
+    of = [reads(dated, dated), reads(dated, by_other, dated), reads(without, dated, dated)]
+    assert all(HeldDefinition.model_validate(x.held).since is not None for x in of)
+    assert reads(dated, without, without).held.get("since") is None
+    assert reads(dated, by_other, without).why == "readings_apart"
+    # Which words of the clause each quotes is one.
+    part = {**dated["from_day"], "quote": said.since[:-1]}
+    assert reads(dated, {**record(said), "from_day": part}).held is not None
+    # One that asks how the rows before it are counted asks what the other leaves to a question.
+    asking = {**without, "missing": [{"name": said.word, "why": "which_rows", "asks": also.asks}]}
+    assert reads(dated, asking, dated).held is not None
+    more = {"name": "stays", "why": "which_rows", "asks": "?"}
+    assert reads(dated, {**asking, "missing": [*asking["missing"], more]}).why == "open"
+
+
+def defined(said: Said, wrote: dict, of: str = "guide") -> DocumentDefinition:
+    """The document's definition with what its words were read to."""
+    d = words(said).model_copy(update={"document_id": of, "document_name": of})
+    found = read_as(d, wrote)
+    assert isinstance(found, ReadCalculation) and found.held, found
+    return d.model_copy(update={"calculation": found})
+
+
+def test_the_date_is_read_by_who_may_see_it_as_every_column_of_the_calculation_is():
+    from core.knowledge.document_definitions import read_by
+
+    assert (STAY, "left_on", False) in {*read_by(whole().model_dump(mode="json"))}
+
+
+def test_a_sentence_read_with_no_day_says_less_than_the_calculation():
+    structure = StructuredDefinition.model_validate(
+        {
+            "table": WALK,
+            "aggregation": "sum",
+            "column": "minutes",
+            "conditions": [{"table": WALK, "column": "minutes", "op": ">=", "value": "10"}],
+            "mapped": True,
+        }
+    ).model_dump(mode="json")
+    dated = defined(EN, record(EN)).model_copy(update={"structure": structure})
+    assert short_of_rules(KENNEL, [dated]) == {0}
+    plain = dated.model_copy(update={"calculation": dated.calculation.model_copy()})
+    plain.calculation.held = {k: v for k, v in dated.calculation.held.items() if k != "since"}
+    assert short_of_rules(KENNEL, [plain]) == set()
+
+
+def test_no_question_is_given_one_while_none_asks_of_the_rows_before():
+    d = defined(EN, record(EN))
+    assert dc.as_read(KENNEL, d, [d]) is None
+    # Nor one made of it.
+    pinned = {EN.word: dc.says(d)}
+    aside = [{"quote": EN.since, "why": "note"}]
+    plain = defined(EN, {**record(EN), "from_day": None, "left_out": aside})
+    made = plain.model_copy(update={"word": "Load twice"})
+    kept = plain.calculation.held | {"id": document_id("guide", made.word), "term": made.word}
+    made.calculation = plain.calculation.model_copy(update={"held": kept, "written_with": pinned})
+    assert dc.as_read(KENNEL, made, [made, d]) is None
+    assert dc.as_read(KENNEL, made, [made, plain]) is not None
+
+
+def test_a_formula_code_reads_is_none_where_its_document_counts_from_a_day():
+    d = definition("Stay price", "Stay price = fee - tip", EN.since)
+    d = d.model_copy(update={"formula": "Stay price = fee - tip"})
+    assert minted(KENNEL, d).held is not None
+    wrote = {
+        "kind": "figure", "figure": "stays.fee - stays.tip", "from_day": record(EN)["from_day"],
+    }  # fmt: skip
+    found = read_as(d, wrote)
+    assert found.held["since"]["rows"]["value"] == DAY
+    dated = d.model_copy(update={"calculation": found})
+    assert (minted(KENNEL, dated).held, minted(KENNEL, dated).why) == (None, "from_a_day")
+    # Nor is one made of it by its formula alone.
+    twice = d.model_copy(update={"word": "Twice", "formula": "Twice = Stay price * 2"})
+    assert minted(KENNEL, twice, [d]).held is not None
+    assert minted(KENNEL, twice, [dated]).why == "from_a_day"
+
+
+def test_documents_that_count_from_other_days_say_two_things():
+    wrote = record(EN)
+    a, b = defined(EN, wrote), defined(EN, wrote, of="memo")
+    later = "It holds for every stay that ended from 1 June 2031."
+    c = words(EN, later).model_copy(update={"document_id": "memo", "document_name": "memo"})
+    day = {"quote": later, "day": "2031-06-01", "column": "stays.left_on"}
+    c.calculation = read_as(c, {**wrote, "from_day": day})
+    held_of = [HeldDefinition.model_validate(x.calculation.held) for x in (a, b, c)]
+    assert dc.alike(KENNEL, held_of[0], held_of[1])
+    assert not dc.alike(KENNEL, held_of[0], held_of[2])
+    assert dc.read_otherwise(KENNEL, a, a.calculation, [b]) == []
+    assert dc.read_otherwise(KENNEL, a, a.calculation, [c]) == ["memo"]
+    assert one_of_documents(KENNEL, [a, c], [a, c]) is None
+    assert forms_of(KENNEL, [a], [a]) == []  # given to no question yet

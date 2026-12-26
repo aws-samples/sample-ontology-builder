@@ -33,8 +33,9 @@ number it does not (a rule it does not read: "each component is capped at 1.0");
 no column of the catalog is, or that two tables' columns are (which, nobody can tell); a
 column not of numbers; tables with no verified shared record;
 a figure of more nodes than one the code computes holds (spec.EXPRESSION_NODES:
-figure_too_large, never an error). Each said with its reason, for the measurement of the
-definitions (2026-12-08 audit §12).
+figure_too_large, never an error); one its document counts so from a day on, which no formula
+writes and the calculation read of it says (from_a_day). Each said with its reason, for the
+measurement of the definitions (2026-12-08 audit §12).
 """
 
 import hashlib
@@ -200,6 +201,8 @@ def minted(
     node, why = _tree(walk, d, ())
     if node is None:
         return Minted(None, why)
+    if any(o.calculation and (o.calculation.held or {}).get("since") for o in (d, *walk.used)):
+        return Minted(None, "from_a_day")
     bound: dict[str, tuple[str, str]] = {}
     for name in node.names():
         places = by_name.get(name.casefold(), [])

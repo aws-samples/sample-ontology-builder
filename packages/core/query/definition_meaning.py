@@ -21,7 +21,7 @@ import hashlib
 import threading
 from collections import OrderedDict
 from collections.abc import Sequence, Set
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import repeat
 from typing import Literal
 
@@ -81,6 +81,8 @@ class Form:
     column: str = ""
     held: HeldDefinition | None = None
     said: str = ""
+    # The rows from the day on that its document counts so, saying nothing of those before.
+    since: Condition | None = None
 
     def columns(self) -> set[Column]:
         """The columns it reads."""
@@ -293,6 +295,11 @@ def _said_by(view: KnowledgeSnapshot, f: Form, others: Sequence[Form]) -> bool:
 
 
 def _of_held(held: HeldDefinition) -> Form:
+    form = _computed_as(held)
+    return form if held.since is None else replace(form, since=held.since.rows)
+
+
+def _computed_as(held: HeldDefinition) -> Form:
     if held.kind == "condition" and held.condition is not None and not held.rows_in:
         return Form("rows", held.table, condition=held.condition)
     if held.figure is not None and (column := held.figure.column) is not None and not column.via:
@@ -357,6 +364,8 @@ def _means(view: KnowledgeSnapshot, a: Form, b: Form) -> Literal["same", "apart"
     """Whether two forms are one thing, or two, told on rows."""
     if a == b:
         return "same"
+    if a.since != b.since:
+        return "apart"  # one of them says nothing of some rows the other counts
     if a.condition is not None and b.condition is not None:
         days = _days(view, a.condition, b.condition)
         if conditions_alike(a.condition, b.condition, days):

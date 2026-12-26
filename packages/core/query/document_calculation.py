@@ -56,6 +56,9 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   they write it), or a code the documents name with the words quoted that mean it (`_values`);
   and a rule said to be carried out that names a code is one it reads that code's column for
   (`_uncounted`);
+- a day from which on the words say rows are counted so, with nothing said of those before it,
+  is one they write, told by a date the catalog holds of those rows, and no condition of the
+  calculation is on it (`_from_day`): it stands beside what is computed (HeldDefinition.since);
 - every class it puts rows in is called what the words call it (`_called`);
 - the compiler computes it on the catalog (`unbound`), through relations the words leave no
   choice of: of several, which one is its owner's to say (`_relations`). Of several that have
@@ -131,7 +134,8 @@ from core.query.context import converse_within
 from core.query.document_held import document_id
 from core.query.document_statements import folded, written
 from core.query.document_things import Gathered, Words, gathered, one_thing, rows_alike
-from core.query.held import HeldDefinition, OpenClass
+from core.query.held import HeldDefinition, OpenClass, Since
+from core.query.in_force import only_from
 from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, own_numbers, said_numbers, written_numbers
 from core.query.same_figures import (
@@ -272,6 +276,8 @@ def as_read(
         return None
     if any(map(_read_apart, now.values())):
         return None
+    if held.since is not None or any(_from_a_day(o.calculation) for of in now.values() for o in of):
+        return None  # no question asks yet how the rows before that day are counted
     # A word it is made of is a number over many rows, which it takes of one of them.
     if any(taken_of_one(d.calculation, o.calculation) for of in now.values() for o in of):
         return None
@@ -494,6 +500,16 @@ class CodeSaid(BaseModel):
     words: str = Field(description="the words that mean it, copied exactly")
 
 
+class FromDay(BaseModel):
+    """From which day on the words count rows as they say, told by a date of those rows."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    quote: str = Field(description="the clause that says it, copied exactly from the words")
+    day: str = Field(description="that day, YYYY-MM-DD; of a month said alone, its first")
+    column: str = Field(description="the date of those rows the clause tells, table.column")
+
+
 class Written(BaseModel):
     """One aggregate the words name, or a figure made of those before it."""
 
@@ -603,6 +619,11 @@ class Record(BaseModel):
         description="only of a variance or a standard deviation: the words that tell whether it "
         "is divided by how many values there are or by one less, copied exactly",
     )
+    from_day: FromDay | None = Field(
+        default=None,
+        description="only where the words say of the rows from which day on they are counted so, "
+        "and nothing given says how those before it are",
+    )
     left_out: list[LeftOut] = []
     missing: list[CalculationLack] = []
 
@@ -617,9 +638,14 @@ class Record(BaseModel):
     @property
     def aside(self) -> list[LeftOut]:
         """The clauses that are no part of what it computes, those that say of a class what it
-        is about, and not its limit, among them."""
+        is about, and not its limit, among them, and the one of the day it is counted from."""
         about = [LeftOut(quote=c.says, why="example") for c in self.open_classes]
-        return [*self.left_out, *about]
+        return [*self.left_out, *about, *self.dated]
+
+    @property
+    def dated(self) -> list[LeftOut]:
+        """The clause that says from which day on rows are counted so."""
+        return [] if self.from_day is None else [LeftOut(quote=self.from_day.quote, why="note")]
 
 
 @dataclass(frozen=True)
@@ -879,9 +905,13 @@ def asks_of(held: ReadCalculation, asking: ReadCalculation) -> bool:
     if _held_by_what_is_filled(held):
         return True
     unused = {n for clause in held.left_out for n in _said(clause)}
+    # How the rows before the day are counted is what the held one leaves to a question too.
+    day = _from_a_day(held)
+    asked = [(lack, f"{lack.name}\n{lack.asks}") for lack in asking.lacks]
     return any(
-        lack.why in _NOT_SAID or unused & _said(f"{lack.name}\n{lack.asks}")
-        for lack in asking.lacks
+        lack.why in _NOT_SAID or unused & _said(words)
+        for lack, words in asked
+        if day is None or day not in _days_said(words)
     )
 
 
@@ -928,6 +958,8 @@ def _by_two_on_each(
     up. "The words of a job by weight" is written either way, and of three readings two may agree
     on the one and two on the other, though not the same two (2026-12-27)."""
     of = [(x, HeldDefinition.model_validate(x.held)) for x in held]
+    if not all(_from_one_day(a, b) for (_, a), (_, b) in pairwise(of)):
+        return None
     for x, a in of:
         others = [(y, b) for y, b in of if y is not x]
         made = [y for y, b in others if _one_number(x, y) and _one_is_the_total(view, a, b)]
@@ -982,8 +1014,9 @@ def _ever(read: ReadCalculation) -> int:
 
 
 def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool:
-    """Two readings of one definition compute one thing (core.query.same_figures)."""
-    if a.kind != b.kind or (a.over is None) != (b.over is None):
+    """Two readings of one definition compute one thing (core.query.same_figures), and from
+    one day on."""
+    if a.kind != b.kind or (a.over is None) != (b.over is None) or not _from_one_day(a, b):
         return False
     days = _of_days(view, a, b)
     if a.measures:
@@ -1005,6 +1038,18 @@ def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool
         return figures_alike(a.figure, b.figure, days)
     assert a.condition is not None and b.condition is not None
     return conditions_alike(a.condition, b.condition, days)
+
+
+def _from_one_day(a: HeldDefinition, b: HeldDefinition) -> bool:
+    """Whether two readings count rows from one day on, by one date of theirs, or neither says a
+    day. Which words of the clause each quotes tells nothing apart."""
+    return (a.since and a.since.rows) == (b.since and b.since.rows)
+
+
+def _from_a_day(read: ReadCalculation | None) -> date | None:
+    """The day from which on what was read is counted so (HeldDefinition.since)."""
+    since = (read.held or {}).get("since") if read is not None else None
+    return None if since is None else day_of(str(Since.model_validate(since).rows.value))
 
 
 def _of_days(view: KnowledgeSnapshot, *read: HeldDefinition) -> set[tuple[str, str]]:
@@ -1387,6 +1432,10 @@ def held_to_words(
         things = gathered(
             view, reading.limits, reading.condition, reading.over, reading.measures, words
         )
+        if things.lacks is None and record.from_day is not None:
+            # Whether the day is the thing's or each of its rows' own is not told by its date.
+            lacks = [CalculationLack(name=record.from_day.quote, why="operation"), *limits]
+            return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
         if things.lacks is not None:
             return ReadCalculation(why="open", lacks=[things.lacks], written_with=written_with)
     named_codes = {
@@ -1397,7 +1446,8 @@ def held_to_words(
     # Of rows gathered as the words do not say there is no calculation: all that is wrong with
     # what was written is told at once.
     astray = [] if things is None else [Fault(*told) for told in things.told]
-    held = None if astray else _held(view, d, named, reading, things)
+    since, undated = _from_day(view, reading)
+    held = None if astray else _held(view, d, named, reading, things, since)
     chosen = [] if held is None else _relations(view, held, untold)
     if chosen:
         lacks = [*chosen, *limits]
@@ -1427,6 +1477,7 @@ def held_to_words(
         *_values(view, d, named, reading, whole, meant, [r.quote or r.says for r in carried]),
         *_of_another(view, (d, *named), reading, rules, use, named_codes),
         *_unheld(view, reading),
+        *undated,
         *astray,
         *_ever_unsaid(reading, whole),
         *([_ROUNDED] if any(map(digits_lost, reading.of_many())) else []),
@@ -1434,6 +1485,9 @@ def held_to_words(
     ]
     if held is not None and (refused := unbound(view, held)) is not None:
         faults.append(Fault(refused[0], f"the catalog does not compute it: {refused[1]}"))
+    elif held is not None and (untold_by := _untold_by_day(view, held)) is not None:
+        said = f"the date in `from_day` does not tell the rows it counts: {untold_by}"
+        faults.append(Fault("from_day_unread", said))
     if faults or held is None:
         return faults
     if about and (held.labels is None or not _of_none(view, held.labels, about, whole)):
@@ -1480,6 +1534,7 @@ def _held(
     named: Sequence[DocumentDefinition],
     reading: Reading,
     things: Gathered | None = None,
+    since: Since | None = None,
 ) -> HeldDefinition:
     words = "; ".join([quoted_words(d), *(o.formula for o in named if o.formula)])
     if things is not None:
@@ -1500,6 +1555,7 @@ def _held(
         open_classes=reading.record.open_classes,
         measures=list(reading.measures),
         over=None if things is None else things.over,
+        since=since,
         words=words,
         whole=True,
     )
@@ -1538,7 +1594,8 @@ def _whose_rows(view: KnowledgeSnapshot, reading: Reading, words: str) -> str:
 
 
 def _rooted(held: HeldDefinition) -> Iterator[tuple[str, BaseModel]]:
-    """Each part of a calculation with the table whose rows it is read on."""
+    """Each part of a calculation with the table whose rows it is read on, and with each the
+    date that says from which day on they are counted so."""
     if held.over is not None:
         yield from ((m.table, m) for m in held.over.measures if m.table is not None)
         yield from ((held.table, d) for d in held.over.dimensions)
@@ -1549,6 +1606,9 @@ def _rooted(held: HeldDefinition) -> Iterator[tuple[str, BaseModel]]:
         if found is not None:
             yield held.table, found
         yield from ((r.table, r) for r in held.rows_in)
+    if held.since is not None:
+        roots = [m.table for m in held.measures if m.table is not None] or [held.table]
+        yield from ((root, held.since.rows) for root in dict.fromkeys(roots))
 
 
 def _paths(
@@ -1696,10 +1756,11 @@ def _how_said(
             "the definition, one of `others` or a rule said to be computed"
         )
         return [Fault("how_misquoted", told)]
-    if any(all(x in _letters(o.quote) for x in pieces) for o in reading.record.left_out):
+    aside = [*reading.record.left_out, *reading.record.dated]
+    if any(all(x in _letters(o.quote) for x in pieces) for o in aside):
         told = (
-            "the clause in `says_how` is quoted in `left_out` too, as no part of the number: it "
-            f"is one or the other. {_NONE_SAY}"
+            "the clause in `says_how` is quoted in `left_out` or in `from_day` too, as no part of "
+            f"the number: it is one or the other. {_NONE_SAY}"
         )
         return [Fault("how_left_out", told)]
     return []
@@ -1859,11 +1920,59 @@ def _undated(where: str, given: Sequence[tuple[str, str]], reading: Reading) -> 
             "rule_undated",
             f"no condition is on the day said by {each} of {where}: the rows before it and "
             "those from it are each counted by their own rule, through a condition on the date "
-            "that puts a row in its period. Where the day changes nothing of the number, quote "
-            "the clause that says it in `left_out`, copied exactly; where it does and cannot be "
-            "written, the use is unwritten",
+            "that puts a row in its period. Where the words say of the rows that they are counted "
+            "so from that day on, and nothing given says how those before it are, tell it in "
+            "`from_day`. Where the day changes nothing of the number, quote the clause that says "
+            "it in `left_out`, copied exactly; where it does and cannot be written, the use is "
+            "unwritten",
         )
     ]
+
+
+def _from_day(view: KnowledgeSnapshot, reading: Reading) -> tuple[Since | None, list[Fault]]:
+    """From which day on the words count rows so (Record.from_day), as the rows from it on, or
+    what is wrong with it: a day its clause does not write, a date the catalog holds none of, or
+    a calculation that counts by the day already. Whether the clause is theirs is asked with the
+    others that are no part of the number (_numbers)."""
+    said = reading.record.from_day
+    if said is None:
+        return None, []
+    day = day_of(said.day.strip())
+    if day is None or day not in _days_said(said.quote):
+        told = (
+            f"`from_day` says {said.day!r}, and its clause writes no such day: {said.quote!r}. It "
+            "is a day the clause writes with its year, or the first of a month it writes so. A "
+            "clause of no day is of no `from_day`: what it leaves open goes to `missing`"
+        )
+        return None, [Fault("from_day_unsaid", told)]
+    if day in _counted_by(reading):
+        told = (
+            f"a condition of the calculation is on {day}, the day in `from_day`. Where something "
+            "given says how the rows before it are counted, each side is written by its own rule "
+            "and `from_day` is omitted; where nothing does, the calculation is written for every "
+            "row, with no condition on that day"
+        )
+        return None, [Fault("from_day_twice", told)]
+    try:
+        rows = Reader(view, reading.record.through).rows(f"{said.column} >= DATE '{day}'")
+    except (NotRead, NotComputed) as unread:
+        return None, [Fault("from_day_unread", f"the date in `from_day` is not read: {unread}")]
+    if not isinstance(rows, Condition) or told_as(view, rows.table, rows.column) is None:
+        told = f"`column` of `from_day` is one column that holds a date: {said.column!r} is none"
+        return None, [Fault("from_day_unread", told)]
+    return Since(rows=rows, says=said.quote), []
+
+
+def _untold_by_day(view: KnowledgeSnapshot, held: HeldDefinition) -> str | None:
+    """Why the rows from the day on that a calculation is counted from cannot be told from those
+    before, as a person may ask for them alone (in_force.only_from)."""
+    if held.since is None:
+        return None
+    try:
+        refused = unbound(view, only_from(held))
+    except ValidationError:
+        return "with that day it is of more conditions than one calculation holds"
+    return None if refused is None else refused[1]
 
 
 def _uncounted(
@@ -2253,7 +2362,8 @@ def _numbers(
         its_name = clause.quote in names
         said_in = (own, *theirs, *(r.words() for r in rules))
         if not its_name and not any(clause.quote in t for t in said_in):
-            where = "left_out" if clause in reading.record.left_out else "typical"
+            dated = "from_day" if clause in reading.record.dated else "typical"
+            where = "left_out" if clause in reading.record.left_out else dated
             faults.append(
                 Fault("misquoted", f"{where} quotes what the words do not say: {clause.quote!r}")
             )
@@ -2404,7 +2514,8 @@ def _left_out(reading: Reading) -> list[str]:
         return bool(said) and all(limits & {n, -n, n / 100} for n in said)
 
     clauses = dict.fromkeys(x.quote for x in reading.record.aside)
-    return [clause for clause in clauses if not is_held(clause)]
+    dated = {x.quote for x in reading.record.dated}  # told apart, as the day it is (_from_day)
+    return [clause for clause in clauses if clause not in dated and not is_held(clause)]
 
 
 def _uncoded(m: BaseModel, meant: Set[Code]) -> Iterator[Decimal]:
@@ -2508,7 +2619,7 @@ def _names(
     def names_of(words: str) -> set[str]:
         return {t.casefold() for t in _NAME.findall(words.replace("\\_", "_"))}
 
-    aside = [clause.quote for clause in reading.record.left_out]
+    aside = [clause.quote for clause in (*reading.record.left_out, *reading.record.dated)]
     if sides := _written(d, named, read_):
         words = "\n".join(sides)
         for clause in aside:
@@ -3019,6 +3130,9 @@ _FIGURES = re.compile(
 _DAY_FIRST = r"(?<!\w)(\d{1,2})(?:st|nd|rd|th)?\s+([^\W\d_]{3,9})\.?"
 _MONTH_FIRST = r"(?<!\w)([^\W\d_]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?"
 _LETTERS = re.compile(rf"(?:{_DAY_FIRST}|{_MONTH_FIRST}),?\s+(\d{{4}})(?!\d)")
+# A month with its year, in figures or by its name.
+_MONTH_FIGURES = re.compile(r"(?<!\d)(\d{4})(?:[-/.]|\s*[^\W\d_])\s*(\d{1,2})(?!\d)")
+_MONTH_LETTERS = re.compile(r"(?<!\w)([^\W\d_]{3,9})\.?,?\s+(\d{4})(?!\d)")
 # The same of a day of no year, each number of it in figures with its own mark after it.
 _IN_A_YEAR = re.compile(r"(?<!\d)(\d{1,2})\s*[^\W\d_]\s*(\d{1,2})\s*[^\W\d_]")
 _DAY_IN_A_YEAR, _MONTH_IN_A_YEAR = (
@@ -3029,6 +3143,18 @@ _DAY_IN_A_YEAR, _MONTH_IN_A_YEAR = (
 def _days(words: str) -> set[date]:
     """The days the words write, whole: a day of no year is none."""
     return {day for _, day in _dated(words)}
+
+
+def _days_said(words: str) -> set[date]:
+    """The days the words write, and the first of each month they write with its year and no
+    day ("from April 2031")."""
+    alone = words
+    for written_, _ in _dated(words):
+        alone = alone.replace(written_, " ")
+    months = [(int(m[1]), int(m[2])) for m in _MONTH_FIGURES.finditer(alone)]
+    months += [(int(m[2]), _month(m[1]) or 0) for m in _MONTH_LETTERS.finditer(alone)]
+    firsts = {date(year, month, 1) for year, month in months if 1 <= month <= 12 and year}
+    return _days(words) | firsts
 
 
 def _dated(words: str) -> Iterator[tuple[str, date]]:
