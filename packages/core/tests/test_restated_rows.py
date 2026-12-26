@@ -1442,8 +1442,12 @@ def test_nor_where_a_figure_is_derived_from_the_group_before(op):
     """By month: one of no rework, shown, would be the group before the next."""
     month = {"table": "plant.repairs", "column": "day", "label": "month", "time_grain": "month"}
     beside = {"derive": {"op": op, "of": 0}, "label": "d"}
+    # Nor of one made of it and of the rate.
+    each = {"derive": {"op": "ratio", "of": 1, "other": 0}, "label": "each"}
+    of_each = [each, {"derive": {"op": op, "of": 2}, "label": "d"}]
     for asked, answer_ in (
         (spec(count("n"), ref(RATE), beside, dimensions=[month], filters=[REWORK]), CONSTANT),
+        (spec(count("n"), ref(RATE), *of_each, dimensions=[month], filters=[REWORK]), CONSTANT),
         (spec(count("n"), ref(RATE), dimensions=[month], filters=[REWORK]), (2, 0.25)),
     ):
         found = told(world(RATE), asked, OF_THEM)
@@ -1470,6 +1474,7 @@ def test_a_figure_no_condition_is_moved_to_is_left_as_it_is_written():
     [
         ({"op": "share", "of": 0}, [("L1", 2, 0.4, 1.0), ("L2", 0, 0.0, 0.0)]),
         ({"op": "difference", "of": 0, "other": 0}, [("L1", 2, 0.4, 0), ("L2", 0, 0.0, 0)]),
+        ({"op": "change_rate", "of": 0, "other": 0}, [("L1", 2, 0.4, 0), ("L2", 0, 0.0, None)]),
         ({"op": "rank", "of": 0, "lowest": True}, CONSTANT),
         ({"op": "percent_rank", "of": 0, "lowest": True}, CONSTANT),
     ],
