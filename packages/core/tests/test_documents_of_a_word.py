@@ -28,6 +28,7 @@ from core.knowledge.document_definitions import (
 )
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.query import definition_meaning
 from core.query import document_calculation as dc
 from core.query.definition_choice import (
     document_terms,
@@ -322,6 +323,54 @@ def test_one_figure_by_two_relations_is_two_things():
     assert len(held_in(asked(ask, copy_, desk, view=one))) == 1
     single, plain = library("desk_branch"), charge("memo", None, "Loan charge: rate by day.")
     assert len(held_in(asked(ask, copy_, plain, view=single))) == 1
+
+
+def test_whether_two_documents_say_one_thing_is_told_once_for_what_it_is_told_from(monkeypatch):
+    """A question reads its documents' words several times over, each time on a copy of the same
+    knowledge: the two are computed on rows once, and again where anything they are told from is
+    another. No more are remembered than fit."""
+    said = SAID["en"]
+    both = [guide(said), memo(said, said.again)]
+    computed: list[str] = []
+    real = definition_meaning._calculated
+
+    def counted(view, whole, others):
+        computed.append(whole.document_id)
+        return real(view, whole, others)
+
+    monkeypatch.setattr(definition_meaning, "_calculated", counted)
+    monkeypatch.setattr(definition_meaning, "_TOLD", type(definition_meaning._TOLD)())
+
+    def told(view=HOTEL, stated=both, others=both):
+        computed.clear()
+        found = one_of_documents(view, stated, others)
+        return found is not None and found.stated_in, [*computed]
+
+    assert told() == (["guide", "memo"], ["guide", "memo"])
+    assert told() == (["guide", "memo"], [])
+    # What the question is given of the documents is no other knowledge.
+    given = HOTEL.model_copy(update={"terms": asked(said.ask, *both).terms})
+    assert given.terms and told(given) == (["guide", "memo"], [])
+    # Another reading of one of them, its rule for another's word, another catalog.
+    three = [both[0], memo(said, said.again, "2").model_copy(update={"meaning": said.other})]
+    assert told(stated=three, others=three)[1] == ["guide", "memo"]
+    ruled = both[1].model_copy()
+    ruled._by_rule = "another"
+    assert told(others=[both[0], ruled])[1] == ["guide", "memo"]
+    [stays] = HOTEL.tables
+    fewer = [c for c in stays.columns if c.name != "price"]
+    other = HOTEL.model_copy(update={"tables": [stays.model_copy(update={"columns": fewer})]})
+    assert told(other) == (False, ["guide", "memo"])
+    assert told(other) == (False, [])
+    # Of the same definitions held, those of another word, or the same in another order.
+    third = memo(said, said.other, "3").model_copy(update={"document_id": "note"})
+    held = [*both, third]
+    assert told(others=held)[0] == ["guide", "memo"]
+    assert told(stated=[both[0], third], others=held) == (False, ["guide", "note"])
+    assert told(stated=both[::-1], others=held)[0] == ["memo", "guide"]
+    monkeypatch.setattr(definition_meaning, "_TOLD_MOST", 1)
+    assert told(other)[0] is False and told(other) == (False, [])
+    assert len(definition_meaning._TOLD) == 1 and told()[1] == ["guide", "memo"]
 
 
 # ---- what is made of such a word --------------------------------------------------------

@@ -17,6 +17,9 @@ its documents that bears on it (application/documents/calculation_readings). Whe
 not one thing, the sentence was not the whole of it (`short_of_rules`).
 """
 
+import hashlib
+import threading
+from collections import OrderedDict
 from collections.abc import Sequence, Set
 from dataclasses import dataclass
 from itertools import repeat
@@ -159,6 +162,31 @@ def _forms(
     return by_structure(snapshot, [d for i, d in enumerate(stated) if i not in short])
 
 
+# Which of several documents' definitions of a word is the one they all are (one_of_documents), by
+# all it is told from: a question reads its words several times over, each time on a copy of the
+# same knowledge, and telling it computes each of them on rows (0.1 s).
+_TOLD: OrderedDict[str, int | None] = OrderedDict()
+_TOLD_MOST = 256
+_TOLD_LOCK = threading.Lock()
+
+
+def _told_from(
+    snapshot: KnowledgeSnapshot,
+    stated: Sequence[DocumentDefinition],
+    others: Sequence[DocumentDefinition],
+) -> str:
+    """A digest of all that is read to tell whether `stated` is one definition: the statements,
+    the definitions they are held among, and the catalog but for its terms, to which a question
+    adds what it is given of these very documents."""
+    digest = hashlib.blake2b(digest_size=20)
+    digest.update(snapshot.model_dump_json(exclude={"terms"}).encode())
+    for d in [*stated, None, *others]:
+        digest.update(b"\0")
+        for part in d.parts if d is not None else ():
+            digest.update(f"{part.of_another}{part.model_dump_json()}".encode())
+    return digest.hexdigest()
+
+
 def one_of_documents(
     snapshot: KnowledgeSnapshot,
     stated: Sequence[DocumentDefinition],
@@ -176,15 +204,37 @@ def one_of_documents(
         of.setdefault(d.document_id, []).append(d)
     if len(of) < 2:
         return None
+    key = _told_from(snapshot, stated, others)
+    with _TOLD_LOCK:
+        known = key in _TOLD
+        at = _TOLD.pop(key, None)
+    if not known:
+        at = _held_for_all(snapshot, [*of.values()], others)
+    with _TOLD_LOCK:
+        _TOLD[key] = at
+        while len(_TOLD) > _TOLD_MOST:
+            _TOLD.popitem(last=False)
+    if at is None:
+        return None
     each = [together(those) for those in of.values()]
-    held = [_calculated(snapshot, d, others) for d in each]
+    return of_each(each[at], each)
+
+
+def _held_for_all(
+    snapshot: KnowledgeSnapshot,
+    of: Sequence[Sequence[DocumentDefinition]],
+    others: Sequence[DocumentDefinition],
+) -> int | None:
+    """The first of the documents, each with its statements of a word, whose calculation is
+    held, where all of them say that one thing."""
+    held = [_calculated(snapshot, together(those), others) for those in of]
     if not any(held):
         return None
     view = with_field_columns(snapshot)
-    first, *more = map(_forms, repeat(snapshot), of.values(), held)
+    first, *more = map(_forms, repeat(snapshot), of, held)
     if not all(_one_thing(view, first, forms) for forms in more):
         return None
-    return of_each(next(d for d, its in zip(each, held, strict=True) if its), each)
+    return next(i for i, its in enumerate(held) if its)
 
 
 def _one_thing(view: KnowledgeSnapshot, a: Sequence[Form], b: Sequence[Form]) -> bool:
