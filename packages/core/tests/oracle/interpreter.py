@@ -5688,7 +5688,10 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
     """(decided) A question that requires one column to equal two values, by
     two of its conditions or by one of its conditions and a figure's own: no row meets it,
     and its figures would be 0 for no reason the question gave. Refused. A value is the
-    values of its column it names (D42): 'Overdue' and 'Overdue   ' may be one."""
+    values of its column it names (D42): 'Overdue' and 'Overdue   ' may be one. The rows of
+    another table it asks about (D8) are refused alike: by two conditions of theirs, by two of a
+    figure they come to (D56), or by one of each. The rows counted and those are other rows: a
+    value asked of the one is none asked of the other."""
     known = {(t.id, c.name): c for t in snapshot.tables for c in t.columns}
 
     def equals(conditions: list[Condition]) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
@@ -5726,6 +5729,15 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
                 raise Undefined("spec.contradiction", f"{m.label}: two values of {column}")
             if column in asked and not values <= asked[column]:
                 raise Undefined("spec.contradiction", f"{m.label}: another value of {column}")
+    there = [*spec.rows_in, *(ri for m in spec.measures for ri in m.rows_in)]
+    for ri in there + [d.rows_in for d in spec.dimensions if d.rows_in is not None]:
+        theirs = equals(_required(ri.filters))
+        if any(len(v) > 1 for v in theirs.values()):
+            raise Undefined("spec.contradiction", f"two values of one column of {ri.table}")
+        for f in ri.having.figures if ri.having is not None else []:
+            for column, values in equals(_required(f.filters)).items():
+                if len(values) > 1 or not values <= theirs.get(column, values):
+                    raise Undefined("spec.contradiction", f"a figure of {ri.table}: {column}")
 
 
 def _refuse_empty_lists(spec: QuerySpec) -> None:

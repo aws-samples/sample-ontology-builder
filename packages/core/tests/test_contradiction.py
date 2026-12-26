@@ -9,7 +9,7 @@ from core.query.contradiction import contradiction, in_spec, unnamed
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.resolve_tables import candidate_paths
 from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec, RecordSource
-from core.tests.test_query_semantics import column, snapshot, table
+from core.tests.test_query_semantics import column, join, run, snapshot, table
 
 
 def inner_case(second="2026-07-05 09:00:00"):
@@ -189,6 +189,7 @@ def _number(value, op="=", written="value"):
         ([_is("amount", "2")], [{"any_of": [_number(3)]}], "d.sales.amount"),
         # The same number, another comparison, one of several, or none of them.
         ([_is("amount", "2")], [_number(2.0)], None),
+        ([_is("amount", "2")], [_is("amount", "2.0")], None),
         ([_is("amount", "2")], [_number(3, "<")], None),
         ([_is("amount", "2")], [{"any_of": [_number(3), _is("kind", "a")]}], None),
         ([_is("amount", "2")], [{"none_of": [_number(3)]}], None),
@@ -204,6 +205,126 @@ def test_what_a_tree_requires_of_a_column_is_asked_as_the_condition_it_is(filter
     with pytest.raises(PlanRefusal) as error:
         compile_plan(known, spec, today_is=date(2026, 9, 27))
     assert error.value.code == "spec.contradiction"
+
+
+PEOPLE = table(
+    "d.people",
+    [column("id", "string", "identifier"), column("city", "string", "code")],
+    role="dimension",
+    key_columns=["id"],
+    key_verified=True,
+)
+VISITS = table(
+    "d.visits",
+    [
+        column("id", "string", "identifier"),
+        column("person_id", "string", "identifier"),
+        column("kind", "string", "code", values=["a", "b"]),
+        column("amount", "double", "measure"),
+    ],
+    key_columns=["id"],
+    key_verified=True,
+)
+VISITED = snapshot([PEOPLE, VISITS], [join("d.visits", "d.people", ("person_id", "id"))])
+PEOPLE_COUNT = {"table": "d.people", "aggregation": "count", "label": "n"}
+
+
+def _visit(name, value, op="="):
+    return {"table": "d.visits", "column": name, "op": op, "value": value}
+
+
+def _visits(filters, figures=()):
+    """The visits some conditions keep, and what figures of them, each of its own, come to."""
+    there = {"table": "d.visits", "subject": "d.people", "within": "ever", "filters": filters}
+    if figures:
+        made = [{"aggregation": "sum", "column": "amount", "filters": own} for own in figures]
+        there["having"] = {"aggregation": "made", "op": ">=", "value": 1, "figures": made}
+    if len(figures) > 1:
+        both = {"op": "+", "left": {"measure": 0}, "right": {"measure": 1}}
+        there["having"]["formula"] = both
+    return there
+
+
+def _by_visits(there, asked_of="question"):
+    """People by the visits they have, asked of the people counted, of one figure of them, of
+    what they are broken down by, or of the people of a question within."""
+    by_city = {"table": "d.people", "column": "city", "label": "city"}
+    asked = {
+        "question": {"measures": [PEOPLE_COUNT], "rows_in": [there]},
+        "figure": {
+            "measures": [PEOPLE_COUNT, {**PEOPLE_COUNT, "label": "own", "rows_in": [there]}]
+        },
+        "breakdown": {
+            "measures": [PEOPLE_COUNT],
+            "dimensions": [by_city, {"table": "d.people", "rows_in": there, "label": "visited"}],
+        },
+        "within": {
+            "measures": [{"table": "over", "aggregation": "count", "label": "cities"}],
+            "over": {"measures": [PEOPLE_COUNT], "dimensions": [by_city], "rows_in": [there]},
+        },
+    }
+    return QuerySpec.model_validate({"answerable": True, **asked[asked_of]})
+
+
+@pytest.mark.parametrize(
+    ("filters", "figures", "at"),
+    [
+        # By two of theirs, by one of theirs and one of a figure's, by two of a figure's.
+        ([_visit("kind", "a"), _visit("kind", "b")], [], "d.visits.kind"),
+        ([_visit("kind", "a")], [[_visit("kind", "b", "in")]], "d.visits.kind"),
+        ([_visit("kind", "a")], [[{"any_of": [_visit("kind", "b")]}]], "d.visits.kind"),
+        ([], [[_visit("kind", "a"), _visit("kind", "b")]], "d.visits.kind"),
+        ([_visit("amount", "2")], [[], [_visit("amount", "3")]], "d.visits.amount"),
+        # Each figure is of its own rows, and a value asked twice is one.
+        ([], [[_visit("kind", "a")], [_visit("kind", "b")]], None),
+        ([_visit("amount", "2")], [[_visit("amount", "2.0")], [_visit("kind", "b")]], None),
+        # One of several values, or of several conditions, is what a row may be, not what it is.
+        ([_visit("kind", ["a", "b"], "in"), _visit("kind", "a")], [], None),
+        ([_visit("kind", ["a", "b"], "in")], [[_visit("kind", "a")], [_visit("kind", "b")]], None),
+        ([_visit("kind", "a")], [[_visit("kind", ["a", "b"], "in")]], None),
+        ([_visit("kind", "a")], [[{"any_of": [_visit("kind", "b"), _visit("amount", "3")]}]], None),
+        ([], [[{"any_of": [_visit("kind", "a"), _visit("kind", "b")]}]], None),
+    ],
+)
+def test_rows_elsewhere_asked_two_values_of_one_column_are_refused(filters, figures, at):
+    spec = _by_visits(_visits(filters, figures))
+    assert in_spec(VISITED, spec) == at
+    if at is None:
+        assert compile_plan(VISITED, spec, today_is=date(2026, 9, 27)).sql
+        return
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(VISITED, spec, today_is=date(2026, 9, 27))
+    assert error.value.code == "spec.contradiction"
+
+
+@pytest.mark.parametrize("asked_of", ["question", "figure", "breakdown", "within"])
+def test_rows_elsewhere_are_read_wherever_a_question_asks_about_them(asked_of):
+    once, twice = (_visits([_visit("kind", kind) for kind in kinds]) for kinds in ("a", "ab"))
+    assert in_spec(VISITED, _by_visits(twice, asked_of)) == "d.visits.kind"
+    assert in_spec(VISITED, _by_visits(once, asked_of)) is None
+    assert compile_plan(VISITED, _by_visits(once, asked_of), today_is=date(2026, 9, 27)).sql
+
+
+def test_the_rows_counted_and_rows_elsewhere_are_other_rows():
+    # The visits of kind a of the people that have one of kind b: 'a' and 'b' of one column of
+    # one table, of two rows.
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [{"table": "d.visits", "aggregation": "count", "label": "n"}],
+            "filters": [_visit("kind", "a")],
+            "rows_in": [_visits([_visit("kind", "b")])],
+        }
+    )
+    assert in_spec(VISITED, spec) is None
+    rows = {
+        "d.people": [("p1", "x"), ("p2", "x"), ("p3", "y")],
+        "d.visits": [
+            ("v1", "p1", "a", 1), ("v2", "p1", "a", 2), ("v3", "p1", "b", 3),
+            ("v4", "p2", "a", 4), ("v5", "p3", "b", 5),
+        ],
+    }  # fmt: skip
+    assert [tuple(row) for row in run(VISITED, spec, rows)] == [(2,)]
 
 
 def test_repeating_the_same_inner_condition_is_not_a_contradiction():
@@ -224,6 +345,8 @@ def test_outer_and_inner_conditions_are_separate_scopes():
         "t.k IN ('a') AND t.k IN ('b')",
         "t.k = 'a' AND t.k IN ('b')",
         "t.k IN (CAST('2026-07-01' AS DATE)) AND t.k IN (CAST('2026-07-05' AS DATE))",
+        "t.k = 2 AND t.k = 2.5",
+        "t.k = '2' AND t.k = '2.0'",  # texts, each as it is written
     ],
 )
 def test_sql_invariant_recognizes_a_single_value_in_as_equality(condition):
@@ -237,6 +360,8 @@ def test_sql_invariant_recognizes_a_single_value_in_as_equality(condition):
         "t.k IN ('a') OR t.k IN ('b')",
         "t.k NOT IN ('a') AND t.k = 'b'",
         "t.k IN ('2026-07-01') AND t.k = '20260701'",
+        "t.k = 2 AND t.k IN (2.0)",
+        "t.k = 2.5 AND t.k = DECIMAL '2.50'",
     ],
 )
 def test_alternatives_and_equivalent_days_remain_valid(condition):

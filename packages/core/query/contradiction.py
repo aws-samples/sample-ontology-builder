@@ -7,7 +7,8 @@ of why: a silent wrong number. The plan compiler asks it of what it wrote (a Pla
 I17), and in_spec of the spec before it compiles.
 
 A literal is compared as the day it names when it names one (2026-07-05 and 20260705
-are one day), else as written; a spec's value as the values of its column it names
+are one day), a number by its value (2 and 2.0 are one), else as written; a spec's value as
+the values of its column it names
 (definition table cond.stored_value: 'Overdue' and 'Overdue   ' of a column storing the
 second are one value). Only the conjuncts of an AND are read: an OR's branches are
 alternatives, not requirements.
@@ -22,7 +23,7 @@ from sqlglot import exp
 from core.knowledge.concept_inference import canonical, numeric_columns
 from core.knowledge.days import day_of
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
-from core.query.spec import Condition, ConditionTree
+from core.query.spec import Condition, ConditionTree, RowsIn
 from core.query.stored_values import stored_forms
 from core.sqltree import DIALECT
 
@@ -40,12 +41,16 @@ def _conjuncts(condition: exp.Expression | None) -> Iterator[exp.Expression]:
 
 
 def _literal(node: exp.Expression) -> str | None:
+    number = False
     while isinstance(node, exp.Cast | exp.Paren):
+        number = number or node.is_type(*exp.DataType.NUMERIC_TYPES)
         node = node.this
     if isinstance(node, exp.Literal):
         text = str(node.this)
         found = day_of(text)
-        return found.isoformat() if found else text
+        if found:
+            return found.isoformat()
+        return canonical(text) if number or node.is_number else text
     return None
 
 
@@ -175,6 +180,17 @@ def _figures(snapshot: KnowledgeSnapshot, spec) -> Iterator[tuple[str, list[Cond
         yield listed.table if listed is not None else "", []
 
 
+def _elsewhere(spec) -> Iterator[RowsIn]:
+    """The rows of another table a question asks about, wherever it does: of what it counts, of
+    one of its figures, of what it breaks them down by."""
+    yield from spec.rows_in
+    for m in spec.measures:
+        yield from m.rows_in
+    for d in spec.dimensions:
+        if d.rows_in is not None:
+            yield d.rows_in
+
+
 def unnamed(snapshot: KnowledgeSnapshot, spec, c: Condition) -> Condition:
     """A condition as one that names no relation, where the plan reads such a one by the relation
     it names, of the rows some figure counts: of the same column however it is written (in_spec)."""
@@ -191,7 +207,10 @@ def in_spec(snapshot, spec) -> str | None:
     one of a figure's. No row meets it;
     refused before the compiler writes SQL (the plan's I17 then holds of what it
     writes itself). It is one column too where one of them names the relation it is read by and
-    another leaves it to the plan, which follows that one (2026-12-26: an internal error)."""
+    another leaves it to the plan, which follows that one (2026-12-26: an internal error).
+    The rows of another table it asks about are read alike, by their own conditions and those of
+    the figures they come to (rows_in.having.figures), and beside no other rows' (2026-12-27: an
+    internal error too)."""
     numeric = numeric_columns(snapshot)
     known = {(t.id, c.name): c for t in snapshot.tables for c in t.columns}
 
@@ -210,6 +229,13 @@ def in_spec(snapshot, spec) -> str | None:
         for key, values in equal(own, rows).items():
             if len(values) > 1 or (key in of_all and not values <= of_all[key]):
                 return f"{key[0]}.{key[1]}"
+    for there in _elsewhere(spec):
+        kept = equal(there.filters, there.table)
+        made = there.having.figures if there.having is not None else []
+        for own_there in (kept, *(equal(_every(f.filters), there.table) for f in made)):
+            for key, values in own_there.items():
+                if len(values) > 1 or (key in kept and not values <= kept[key]):
+                    return f"{key[0]}.{key[1]}"
     # Inner rows obey their own conditions before the outer query counts them.
     # Check that scope independently; equal column names at different levels do not mix.
     inner = getattr(spec, "over", None)
