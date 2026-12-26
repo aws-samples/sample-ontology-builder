@@ -580,6 +580,40 @@ def test_a_number_is_said_by_the_rule_the_calculation_carries_out_and_by_no_othe
     assert held(TAKINGS, measures(PAID, rules=uses("computed"), codes=OFF_SAID), late).whole
 
 
+@pytest.mark.parametrize(
+    ("words", "rule"),
+    [
+        ("An early stay is one due before 3 July.", "The new price is of 3 July 2026 and after."),
+        ("An early stay is due before July 3, or never.", "The price is from July 3, 2026."),
+        ("이른 숙박은 7월 3일 전에 끝날 숙박이다.", "새 요금은 2026년 7월 3일부터다."),
+        ("早い宿泊とは7月3日より前が期限の宿泊をいう。", "新料金は2026年7月3日から。"),
+    ],
+)
+def test_a_day_written_without_its_year_is_said_by_the_condition_on_it(words: str, rule: str):
+    """2026-12-27: "before 1 April" was held to be two numbers the calculation leaves out, beside
+    the rule that writes the year of it."""
+    early = definition("Early stay", words)
+
+    def before(day: str) -> dict:
+        condition = where("<", day, "due_at")
+        return {"kind": "condition", "condition": condition, "rules": uses("computed")}
+
+    kept = held(early, before("2026-07-03"), Rule(rule))
+    assert kept.condition.value == "2026-07-03"
+    # Of another day neither the words nor the rule say it.
+    for other in ("2026-07-13", "2026-08-03"):
+        assert "number_unused" in faults(early, before(other), Rule(rule))
+    # Its year is one the words write, or nobody does.
+    asked = before("2026-07-03") | {"rules": uses("unchanged")}
+    assert faults(early, asked, Rule(rule)) == ["value_unsaid"]
+
+
+def test_two_numbers_of_no_day_are_said_by_no_condition_on_one():
+    late = definition("Late stay", "A stay due from 3 July 2026 on, with 7 guests and 3 beds.")
+    since = {"kind": "condition", "condition": where(">=", "2026-07-03", "due_at")}
+    assert faults(late, since) == ["number_unused"]
+
+
 FULL = "A stay is full with more than 3 guests."
 
 

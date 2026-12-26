@@ -2110,6 +2110,11 @@ def _numbers(
     for written_day, day in _dated(own):  # said by the condition on it
         if day in counted:
             asked = asked.replace(written_day, " ")
+    # Without its year too, which other words have to write for the condition to stand.
+    within = {(day.month, day.day) for day in counted}
+    for written_day, at in _dated_in_a_year(asked):
+        if at in within:
+            asked = asked.replace(written_day, " ")
     if formula_same:
         for side in (x for f in formulas_written(d.parts) for x in arithmetic_of(f)):
             asked = asked.replace(side, " ")
@@ -2881,8 +2886,13 @@ def _matches(op: str, value: str, held: str) -> bool:
 _FIGURES = re.compile(
     r"(?<!\d)(\d{4})(?:[-/.]|\s*[^\W\d_])\s*(\d{1,2})(?:[-/.]|\s*[^\W\d_])\s*(\d{1,2})(?!\d)"
 )
-_LETTERS = re.compile(
-    r"(?<!\w)(?:(\d{1,2})(?:st|nd|rd|th)?\s+([^\W\d_]{3,9})\.?|([^\W\d_]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?),?\s+(\d{4})(?!\d)"
+_DAY_FIRST = r"(?<!\w)(\d{1,2})(?:st|nd|rd|th)?\s+([^\W\d_]{3,9})\.?"
+_MONTH_FIRST = r"(?<!\w)([^\W\d_]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?"
+_LETTERS = re.compile(rf"(?:{_DAY_FIRST}|{_MONTH_FIRST}),?\s+(\d{{4}})(?!\d)")
+# The same of a day of no year, each number of it in figures with its own mark after it.
+_IN_A_YEAR = re.compile(r"(?<!\d)(\d{1,2})\s*[^\W\d_]\s*(\d{1,2})\s*[^\W\d_]")
+_DAY_IN_A_YEAR, _MONTH_IN_A_YEAR = (
+    re.compile(shape + r"(?!\w)") for shape in (_DAY_FIRST, _MONTH_FIRST)
 )
 
 
@@ -2896,17 +2906,34 @@ def _dated(words: str) -> Iterator[tuple[str, date]]:
     found = [(m[0], int(m[1]), int(m[2]), int(m[3])) for m in _FIGURES.finditer(words)]
     for m in _LETTERS.finditer(words):
         before, month, first, after, year = m.groups()
-        for shape in ("%B", "%b"):
-            try:
-                of = datetime.strptime(month or first, shape).month
-            except ValueError:
-                continue
+        if of := _month(month or first):
             found.append((m[0], int(year), of, int(before or after)))
     for whole, y, month_, d in found:
         try:
             yield whole, date(y, month_, d)
         except ValueError:
             continue
+
+
+def _month(name: str) -> int | None:
+    """Which month a word is the name of, whole or cut short."""
+    for shape in ("%B", "%b"):
+        try:
+            return datetime.strptime(name, shape).month
+        except ValueError:
+            continue
+    return None
+
+
+def _dated_in_a_year(words: str) -> Iterator[tuple[str, tuple[int, int]]]:
+    """Each day the words write without its year, as it is written: its month and its day."""
+    for m in _IN_A_YEAR.finditer(words):
+        yield m[0], (int(m[1]), int(m[2]))
+    lettered = [(m[0], m[2], m[1]) for m in _DAY_IN_A_YEAR.finditer(words)]
+    lettered += [(m[0], m[1], m[2]) for m in _MONTH_IN_A_YEAR.finditer(words)]
+    for whole, month, day in lettered:
+        if of := _month(month):
+            yield whole, (of, int(day))
 
 
 def _a_day_said(m: BaseModel, value: str, days: Set[date]) -> bool:
