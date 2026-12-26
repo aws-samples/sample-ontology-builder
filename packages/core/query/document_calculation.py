@@ -558,9 +558,10 @@ class Reading:
         return [x for x in (*one, *self.limits, *self.measures) if x is not None]
 
     def of_many(self) -> list[Sequence[Measure]]:
-        """The numbers of many rows it computes, with those they are made of: its own, and those
-        of each thing they are of."""
-        return [self.measures, *([self.over.measures] if self.over is not None else [])]
+        """The numbers of many rows it computes, with those they are made of: its own, those of
+        each thing they are of, and those its things are held to."""
+        each = [*([self.over] if self.over is not None else []), *(x.of for x in self.limits)]
+        return [self.measures, *(x.measures for x in each)]
 
 
 def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:

@@ -29,7 +29,7 @@ short, and dividing by nothing gives no number, so `x / NULLIF(y, 0)` is x / y.
 import math
 import operator
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from difflib import get_close_matches
@@ -48,6 +48,7 @@ from core.query.exact_numbers import SPREAD_FUNCTIONS
 from core.query.plan.expression import EXPRESSION_AGGREGATIONS, exact, value_kind
 from core.query.plan.held import case_mapping
 from core.query.spec import (
+    ROWS_FIGURES,
     SPREADS,
     Between,
     Case,
@@ -180,8 +181,8 @@ _AGGREGATES: dict[type[exp.Expr], _Aggregate] = {
 }
 # The standard deviation the square root of a variance is.
 _ROOTS: dict[str, Spread] = {"var_pop": "stddev_pop", "var_samp": "stddev_samp"}
-# What the rows a thing has elsewhere can come to (spec.RowsHaving), and those of them a thing
-# of no such row has: 0.
+# What the rows a thing has elsewhere can come to by one aggregate (spec.RowsHaving), and those
+# of them a thing of no such row has: 0.
 _COMES_TO = frozenset({"sum", "count", "count_distinct", "avg", "min", "max"})
 _COUNTS = frozenset({"count", "count_distinct"})
 _UNITS: dict[str, ElapsedUnit] = {
@@ -213,12 +214,17 @@ class Each(BaseModel):
     """A number of each thing by itself, made of its own rows: `by`, the column whose value
     says which thing a row is of; its figures, the last of them the number; and the words that
     have every row of a thing count, whenever it is of (`ever`), "" where none are written.
-    `sql`: how it is written."""
+    `zero`: a thing that has no such number has 0 (COALESCE(n, 0)). `sql`: how it is written."""
 
     by: ColumnRef
     measures: list[Measure]
     ever: str = ""
+    zero: bool = False
     sql: str = ""
+
+    def figures(self) -> list[Measure]:
+        """The aggregates the number is made of: itself, where it is one."""
+        return [m for m in self.measures if m.derive is None]
 
 
 class Limit(BaseModel):
@@ -475,7 +481,9 @@ class Reader:
 
     def _each(self, e: exp.Expr) -> Each | None:
         """`EACH(runs.belt_id, AVG(runs.heat))`: a number of each thing, made of its rows; and
-        the words that have all of them count, whenever they are of, as a text after it."""
+        the words that have all of them count, whenever they are of, as a text after it. What is
+        taken for 0 where there is none is so of the number (`zero`): of a figure it is made of,
+        no spec has such a word."""
         if not _is_each(e):
             return None
         if len(e.expressions) not in (2, 3):
@@ -491,11 +499,33 @@ class Reader:
         said = [_open(x) for x in more]
         if any(not (isinstance(x, exp.Literal) and x.is_string and str(x.this)) for x in said):
             raise NotRead("what stands third in EACH is words, copied, in single quotes")
-        figures = _Figures(self, key=by).read([("", self._named(made.sql(dialect="trino")))])
-        if any(m.table == OVER for m in figures):
+        figures, (number, zero) = self._of_rows(made, by), self._bare(made)
+        filled = any(self._made_0(x, by) for x in number.walk())
+        if filled or any(m.table == OVER for m in figures):
             raise NotComputed(self._written(e))
         ever = "".join(str(x.this) for x in said)
-        return Each(by=by, measures=figures, ever=ever, sql=self._written(e))
+        return Each(by=by, measures=figures, ever=ever, zero=zero, sql=self._written(e))
+
+    def _of_rows(self, e: exp.Expr, by: ColumnRef) -> list[Measure]:
+        """The figures of the rows of each thing that `e` is made of."""
+        return _Figures(self, key=by).read([("", self._named(e.sql(dialect="trino")))])
+
+    def _bare(self, e: exp.Expr) -> tuple[exp.Expr, bool]:
+        """`e` without what stands around it and leaves it the number it is: a cast to a number,
+        a factor of 1 (as of a row: `_arithmetic`), and what is taken for it where there is none
+        (COALESCE(x, 0)); and whether that last was written."""
+        e, zero = _open(e), False
+        while True:
+            two = [e.this, e.expression] if isinstance(e, exp.Mul) else []
+            ones = [self._literal(_open(x)) == 1 for x in two]
+            if isinstance(e, exp.Cast) and _numeric(e.to) and not _whole_number(e):
+                e = _open(e.this)
+            elif any(ones):
+                e = _open(two[ones.index(False)] if False in ones else two[0])
+            elif isinstance(e, exp.Coalesce) and [self._literal(x) for x in e.expressions] == [0]:
+                e, zero = _open(e.this), True
+            else:
+                return e, zero
 
     # ---- which things ----------------------------------------------------------------
 
@@ -527,44 +557,46 @@ class Reader:
         return [self._limit(each, op, _some(n), whole) for op, n in numbers]
 
     def _of_a_thing(self, e: exp.Expr, whole: exp.Expr) -> Each:
-        """The number of each thing `e` is, a cast to a number aside, and of a count what is
-        taken for none (COALESCE(x, 0)): it is 0 already. `whole`: the comparison it is in."""
-        e, taken = _open(e), False
-        while True:
-            if isinstance(e, exp.Cast) and _numeric(e.to) and not _whole_number(e):
-                e = _open(e.this)
-            elif isinstance(e, exp.Coalesce) and [self._literal(x) for x in e.expressions] == [0]:
-                e, taken = _open(e.this), True
-            else:
-                break
+        """The number of each thing `e` is, a cast to a number aside: an aggregate of its rows,
+        or what is made of a few (spec.RowsHaving), all of them of one table's and none of one
+        row picked among them. `whole`: the comparison it is in."""
+        e, zero = self._bare(e)
         each = self._each(e)
-        if each is None or len(each.measures) != 1:
+        if each is None:
             raise NotComputed(self._written(whole))
-        [m] = each.measures
-        # What rows elsewhere come to is an aggregate of a column of their own, on conditions
-        # of theirs (spec.RowsHaving).
-        plain = m.expression is None and m.between is None and m.by is None
-        its_own = all(isinstance(c, Condition) and c.table == m.table for c in m.filters)
-        if not plain or not its_own or m.aggregation not in _COMES_TO:
+        figures = each.figures()
+        picked = any(m.by is not None for m in figures)
+        if picked or len({m.table for m in figures}) > 1 or len(figures) > ROWS_FIGURES:
             raise NotComputed(self._written(whole))
-        if taken and m.aggregation not in _COUNTS:
-            raise NotComputed(self._written(whole))
-        return each
+        return each.model_copy(update={"zero": each.zero or zero})
+
+    def _made_0(self, e: exp.Expr, by: ColumnRef) -> bool:
+        """Whether a figure is taken for 0 where it has no value (COALESCE(SUM(x), 0)). How
+        many rows there are always has one, and nothing is taken for it."""
+        if not isinstance(e, exp.Coalesce) or not any(map(_aggregate, e.this.walk())):
+            return False
+        return not always_there(self._of_rows(e.this, by))
 
     def _valued(self, each: Each, whole: exp.Expr) -> Each:
         """How many of its rows hold a value of what a number of each thing is made of."""
-        [m] = each.measures
-        if m.aggregation in _COUNTS or m.column is None:
+        if always_there(each.measures):
             raise NotRead(f"{self._written(whole)}: a count is never missing")
-        return each.model_copy(update={"measures": [m.model_copy(update={"aggregation": "count"})]})
+        [m, *more] = each.measures
+        if more or m.column is None or each.zero:
+            raise NotComputed(self._written(whole))
+        counted = m.model_copy(update={"aggregation": "count"})
+        return each.model_copy(update={"measures": [counted]})
 
     def _limit(self, each: Each, op: CompareOp, value: float, whole: exp.Expr) -> Limit:
-        if each.measures[0].aggregation in _COUNTS and len(set(met_by_a_count(op, value))) == 1:
+        if each.measures[-1].aggregation in _COUNTS and len(set(met_by_a_count(op, value))) == 1:
             so = met_by_a_count(op, value)[0]
             raise NotRead(
                 f"{self._written(whole)} is {'always' if so else 'never'} so of a number of rows"
             )
-        return Limit(of=each, op=op, value=value)
+        limit = Limit(of=each, op=op, value=value)
+        if met_by_none(limit) is None:
+            raise NotComputed(self._written(whole))
+        return limit
 
     def _not_a_number(self, e: exp.Expr) -> Exception:
         if isinstance(e, exp.Literal):
@@ -1109,13 +1141,7 @@ class _Figures:
     def _itself(self, e: exp.Expr) -> exp.Expr:
         """`e` with nothing around it that a figure does not say: a cast to a number, and
         what a group of no rows shows (COALESCE(x, 0)), the question's to say."""
-        while True:
-            e = _open(e)
-            cast = isinstance(e, exp.Cast) and _numeric(e.to) and not _whole_number(e)
-            others = e.expressions if isinstance(e, exp.Coalesce) else []
-            if not cast and [self._constant(x) for x in others] != [0]:
-                return e
-            e = e.this
+        return self.reader._bare(e)[0]
 
     def _derived(self, e: exp.Expr) -> Derived:
         """What `e` makes of measures: of two of them the one operation a spec has for it,
@@ -1150,12 +1176,7 @@ class _Figures:
             return FigureFormula(op=sign, left=self._formula(e.this), right=self._formula(below))
         at = self._place(e)
         derive = self.out[at].derive
-        if derive is None:
-            return FigureFormula(measure=at)
-        if derive.formula is not None:
-            return derive.formula
-        of, other = (FigureFormula(measure=i) for i in (derive.of, derive.other or 0))
-        return FigureFormula(op=_MADE_BY[derive.op], left=of, right=other)
+        return FigureFormula(measure=at) if derive is None else formula_of(derive)
 
     def _constant(self, e: exp.Expr) -> float | None:
         return self.reader._literal(_open(e))
@@ -1267,8 +1288,11 @@ class _Figures:
             places.append(self.inner._put(m, m.label))
         # Of a thing none of whose rows is kept a count is 0, and a spec has no such thing: its
         # rows are of those with one alone (definition table over.population).
-        counted = [m for m in each.measures if m.derive is None]
-        if all(m.filters for m in counted) and told_by_none(each.measures, aggregation):
+        if all(m.filters for m in each.figures()) and told_by_none(each.measures, aggregation):
+            raise NotComputed(self.reader._written(e))
+        # Nor has it one that has rows and no number, taken for 0: that adds nothing to a total,
+        # and is another number of them in every other aggregate.
+        if each.zero and aggregation != "sum" and not always_there(each.measures):
             raise NotComputed(self.reader._written(e))
         return Measure(label="", table=OVER, aggregation=aggregation, column=f"m{places[-1]}")
 
@@ -1860,9 +1884,48 @@ def any_or_none(limit: Limit) -> bool:
     return all(x is not none for x in some)
 
 
-def of_no_row(measures: Sequence[Measure]) -> float | None:
-    """What the last of these figures is where there is no row: 0 of a count, no number of any
-    other aggregate, and of what is made of them what that makes."""
+def formula_of(derive: Derived) -> FigureFormula:
+    """What a figure makes of others, as a formula of them by their places."""
+    if derive.formula is not None:
+        return derive.formula
+    two = [FigureFormula(measure=i) for i in (derive.of, derive.other) if i is not None]
+    return FigureFormula(op=_MADE_BY[derive.op], left=two[0], right=two[-1])
+
+
+def always_there(measures: Sequence[Measure]) -> bool:
+    """Whether the last of these figures has a value for any rows: how many there are, or what
+    is made of that alone and divided by nothing but a number."""
+
+    def there(e: FigureFormula) -> bool:
+        if e.measure is not None:
+            return found[e.measure]
+        if e.left is None or e.right is None:
+            return True
+        return there(e.left) and there(e.right) and (e.op != "/" or bool(e.right.number))
+
+    found: list[bool] = []
+    for m in measures:
+        counted = m.aggregation in _COUNTS
+        found.append(counted if m.derive is None else there(formula_of(m.derive)))
+    return found[-1]
+
+
+def passes(limit: Limit, number: float | None) -> bool:
+    """Whether a number of a thing passes a limit: none does, but where that is taken for 0."""
+    number = 0.0 if number is None and limit.of.zero else number
+    return number is not None and _HOLDS[limit.op](number, limit.value)
+
+
+def met_by_none(limit: Limit) -> bool | None:
+    """Whether a thing no row is of passes a limit. None: what has rows and no such number does
+    otherwise, and a spec keeps the two together or neither."""
+    so = passes(limit, of_no_row(limit.of.measures))
+    return so if always_there(limit.of.measures) or so == passes(limit, None) else None
+
+
+def of_no_row(measures: Sequence[Measure], none: Set[str] = _COUNTS) -> float | None:
+    """What the last of these figures is where there is no row: 0 of the aggregates `none` names
+    (how many there are), no number of any other, and of what is made of them what that makes."""
 
     def of(e: FigureFormula) -> float | None:
         if e.measure is not None:
@@ -1877,13 +1940,9 @@ def of_no_row(measures: Sequence[Measure]) -> float | None:
     found: list[float | None] = []
     for m in measures:
         if m.derive is None:
-            found.append(0.0 if m.aggregation in _COUNTS else None)
-            continue
-        two = [FigureFormula(measure=i) for i in (m.derive.of, m.derive.other) if i is not None]
-        made = m.derive.formula or FigureFormula(
-            op=_MADE_BY[m.derive.op], left=two[0], right=two[-1]
-        )
-        found.append(of(made))
+            found.append(0.0 if m.aggregation in none else None)
+        else:
+            found.append(of(formula_of(m.derive)))
     return found[-1]
 
 

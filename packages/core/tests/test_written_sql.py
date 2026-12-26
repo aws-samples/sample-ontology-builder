@@ -10,7 +10,15 @@ from test_query_semantics import _plain, _ran, column, join, loaded, run, snapsh
 from core.analysis.json_text import JsonField
 from core.knowledge.json_columns import with_field_columns
 from core.query.spec import ColumnRef, Condition, ConditionTree, Dimension, Measure, QuerySpec
-from core.query.written_sql import NotComputed, NotRead, Reader, Through, any_or_none
+from core.query.written_sql import (
+    NotComputed,
+    NotRead,
+    Reader,
+    Through,
+    any_or_none,
+    formula_of,
+    met_by_none,
+)
 
 CHECKS = table(
     "plant.checks",
@@ -284,6 +292,7 @@ def test_a_value_is_the_one_its_column_holds():
         ),
         ("-SUM(checks.heat)", None),
         ("SUM(checks.heat) * -2", None),
+        ("1.0 * (SUM(checks.heat) + MAX(checks.noise) * 1)", None),
         ("COALESCE(SUM(checks.heat), 0) * CAST(COUNT(checks.noise) AS DOUBLE)", None),
         ("AVG(checks.heat * 2) - 1", None),
         (
@@ -348,6 +357,9 @@ def test_two_measures_and_one_operation_are_the_figure_a_spec_has_for_it():
         "SUM(checks.heat) * COUNT(checks.*)": "formula",
         "SUM(checks.heat) / 2": "formula",
         "SUM(checks.heat) / COUNT(checks.*) * 100": "formula",
+        # What SQL needs a 1.0 beside to divide as numbers is the figure by itself.
+        "SUM(checks.turns) * 1.0 / COUNT(checks.*)": "ratio",
+        "1.0 * SUM(checks.turns) / COUNT(checks.*)": "ratio",
     }
     read = {sql: Reader(PLANT).figures([("n", sql)])[-1].derive for sql in made}
     assert {sql: d.op for sql, d in read.items()} == made
@@ -355,6 +367,8 @@ def test_two_measures_and_one_operation_are_the_figure_a_spec_has_for_it():
         (True, True),
         (False, False),
     }
+    [alone] = Reader(PLANT).figures([("n", "1 * SUM(checks.turns) * 1.0")])
+    assert (alone.aggregation, alone.column, alone.derive) == ("sum", "turns", None)
 
 
 def test_a_measure_made_of_one_made_of_others_is_a_formula_of_what_they_are():
@@ -684,19 +698,106 @@ def test_what_stands_with_a_limit_is_a_condition_of_its_own():
         f"{HEAT} > EACH(checks.machine_id, AVG(checks.noise))",
         f"{HEAT} > machines.rated",
         f"{HEAT} * 2 > 80",
-        f"COALESCE({HEAT}, 0) < 5",  # what a thing of no row is taken for, no number of rows
-        "EACH(checks.machine_id, AVG(checks.heat + checks.noise)) > 80",
-        "EACH(checks.machine_id, SUM(checks.heat) / COUNT(checks.*)) > 80",
-        "EACH(checks.machine_id, MEDIAN(checks.heat)) > 80",
-        "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE machines.line = 'L1')) > 3",
-        "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE checks.heat > 1 OR checks.noise > 1)"
-        ") > 3",
         "EACH(checks.machine_id, MAX(EACH(checks.check_id, SUM(checks.heat)))) > 3",
+        # Of the rows of two tables, and of the one row picked among a thing's.
+        "EACH(machines.machine_id, SUM(checks.heat) / COUNT(moves.*)) > 3",
+        "EACH(checks.machine_id, MAX_BY(checks.heat, checks.made_at)) > 3",
+        # Of more figures than a spec has room for.
+        "EACH(checks.machine_id, "
+        + " + ".join(f"SUM(checks.heat) FILTER (WHERE checks.turns = {n})" for n in range(17))
+        + ") > 3",
+        # A figure the number is made of taken for 0 where it has no value.
+        "EACH(checks.machine_id, COALESCE(SUM(checks.heat), 0) + COUNT(checks.*)) > 3",
+        # Kept where there is no row, and left out where there are rows and no number.
+        "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE checks.heat > 1) / (COUNT(checks.*) "
+        "FILTER (WHERE checks.heat < 1) - 1)) < 3",
+        # Whether what is computed on each row has a value.
+        "EACH(checks.machine_id, AVG(checks.heat + checks.noise)) IS NULL",
+        "EACH(checks.machine_id, SUM(checks.heat) / COUNT(checks.*)) IS NULL",
+        f"COALESCE({HEAT}, 0) IS NULL",
     ],
 )
 def test_a_condition_no_rows_elsewhere_can_be_held_to_is_not_computed(sql):
     with pytest.raises(NotComputed, match="EACH"):
         Reader(PLANT).things(sql)
+
+
+def test_what_each_thing_comes_to_is_made_of_figures_of_its_rows_as_a_measure_is():
+    def of(sql: str) -> list[Measure]:
+        _, [limit] = Reader(PLANT).things(f"EACH(checks.machine_id, {sql}) > 80")
+        return limit.of.measures
+
+    [mean] = of("AVG(checks.heat + checks.noise)")
+    assert (
+        mean
+        == Reader(PLANT).figures(
+            [("AVG(checks.heat + checks.noise)", "AVG(checks.heat + checks.noise)")]
+        )[0]
+    )
+    [total, rows, made] = of("CAST(SUM(checks.heat) AS DOUBLE) / NULLIF(COUNT(checks.*), 0)")
+    assert [(m.aggregation, m.column) for m in (total, rows)] == [("sum", "heat"), ("count", None)]
+    assert made.derive is not None
+    assert formula_of(made.derive).model_dump(exclude_none=True) == {
+        "op": "/",
+        "left": {"measure": 0},
+        "right": {"measure": 1},
+    }
+    for name, sql in (("median", "MEDIAN(checks.heat)"), ("var_samp", "VAR_SAMP(checks.heat)")):
+        assert [m.aggregation for m in of(sql)] == [name]
+    # The rows it counts by a condition of the row each belongs to, and by one of two.
+    [counted] = of("COUNT(checks.*) FILTER (WHERE machines.line = 'L1')")
+    assert [c.table for c in counted.filters if isinstance(c, Condition)] == ["plant.machines"]
+    [counted] = of("COUNT(checks.*) FILTER (WHERE checks.heat > 1 OR checks.noise > 1)")
+    assert [isinstance(c, ConditionTree) for c in counted.filters] == [True]
+    # Nothing but 0 is taken for a number there is none of.
+    with pytest.raises(NotComputed, match="COALESCE"):
+        of("COALESCE(AVG(checks.heat), 5)")
+
+
+@pytest.mark.parametrize(
+    ("sql", "so"),
+    [
+        ("COUNT(checks.*) < 3", True),
+        ("COUNT(checks.*) > 3", False),
+        ("AVG(checks.heat) < 3", False),
+        # Taken for 0 where there is none, around the number or the EACH, a cast between them.
+        ("COALESCE(AVG(checks.heat), 0) < 3", True),
+        ("COALESCE(AVG(checks.heat), 0) > 3", False),
+        ("COALESCE(CAST(SUM(checks.heat) AS DOUBLE) / COUNT(checks.*), 0) < 3", True),
+        # Made of numbers of rows alone, or divided by a number: 0, or what that makes.
+        ("COUNT(checks.*) + 2 * COUNT(checks.noise) < 3", True),
+        ("COUNT(checks.*) - 5 > -3", False),
+        ("COUNT(checks.*) - 5 < -3", True),
+        ("(COUNT(checks.*) - COUNT(checks.noise)) / 2 < 3", True),
+        ("COALESCE(COUNT(checks.*), 0) - COUNT(checks.noise) < 3", True),
+        # A share of no rows is none.
+        ("COUNT(checks.noise) * 1.0 / COUNT(checks.*) < 3", False),
+        # Not kept with no row, nor with rows and no number.
+        ("COUNT(checks.*) / (COUNT(checks.noise) - 1) > 3", False),
+    ],
+)
+def test_whether_a_thing_of_no_row_passes_a_limit(sql, so):
+    number, sign, value = sql.rsplit(" ", 2)
+    _, [limit] = Reader(PLANT).things(f"EACH(checks.machine_id, {number}) {sign} {value}")
+    assert met_by_none(limit) is so
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"COALESCE({HEAT}, 0)",
+        f"CAST(COALESCE(CAST({HEAT} AS DOUBLE), 0) AS DECIMAL(9, 2))",
+        f"1.0 * COALESCE({HEAT} * 1.0, 0)",
+        "EACH(checks.machine_id, COALESCE(AVG(checks.heat), 0))",
+        "EACH(checks.machine_id, CAST(COALESCE(AVG(checks.heat), 0.0) AS DOUBLE))",
+    ],
+)
+def test_what_is_taken_for_no_number_is_so_of_the_number_written_either_way(sql):
+    _, [limit] = Reader(PLANT).things(f"{sql} < 5")
+    [m] = limit.of.measures
+    assert (limit.of.zero, m.aggregation, m.column) == (True, "avg", "heat")
+    _, [plain] = Reader(PLANT).things(f"{HEAT} < 5")
+    assert not plain.of.zero
 
 
 @pytest.mark.parametrize(
@@ -711,6 +812,10 @@ def test_a_condition_no_rows_elsewhere_can_be_held_to_is_not_computed(sql):
         ("EACH(checks.machine_id, COUNT(checks.*)) < 0", "never so of a number of rows"),
         ("EACH(checks.machine_id, COUNT(checks.*)) = 2.5", "never so of a number of rows"),
         ("EACH(checks.machine_id, COUNT(checks.*)) IS NULL", "a count is never missing"),
+        (
+            "EACH(checks.machine_id, COUNT(checks.*) - COUNT(checks.noise)) IS NULL",
+            "a count is never missing",
+        ),
         ("EACH(checks.lane_id, AVG(checks.heat)) > 3", "no column checks.lane_id"),
     ],
 )
@@ -767,6 +872,8 @@ def test_a_figure_of_the_numbers_of_each_thing_reads_them_by_their_places():
         f"COUNT({HEAT})",
         f"AVG({HEAT} * 2)",
         f"AVG(COALESCE({HEAT}, 0))",
+        "AVG(EACH(checks.machine_id, COALESCE(AVG(checks.heat), 0)))",
+        "SUM(EACH(checks.machine_id, COALESCE(SUM(checks.heat), 0) + COUNT(checks.*)))",
         f"AVG({HEAT}) / COUNT(checks.*)",  # counted on other rows
         f"AVG({HEAT}) - AVG(EACH(checks.check_id, SUM(checks.heat)))",
         f"AVG({HEAT}) - AVG(EACH(checks.machine_id, SUM(moves.metres)))",
@@ -796,6 +903,12 @@ def test_of_things_none_of_whose_rows_is_kept_a_count_is_none_left_out():
         with pytest.raises(NotComputed, match="EACH"):
             Reader(PLANT).figures([("n", sql)])
     assert Reader(PLANT).figures([("n", f"SUM({fewer})")])[-1].table == "over"
+    # One with rows and no number, taken for 0, adds nothing; and a count is never missing.
+    for sql in (
+        "SUM(EACH(checks.machine_id, COALESCE(SUM(checks.heat), 0)))",
+        "AVG(EACH(checks.machine_id, COALESCE(COUNT(checks.*), 0) - COUNT(checks.noise)))",
+    ):
+        assert Reader(PLANT).figures([("n", sql)])[-1].table == "over"
 
 
 @pytest.mark.parametrize(
