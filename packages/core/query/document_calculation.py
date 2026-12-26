@@ -1278,8 +1278,8 @@ def held_to_words(
             "statement", "`stated`, one against another with its number in `of`", answered
         ),
         *_unanswered("rule", "`rules`", use),
-        *_undated("`definition`", [own_words(p) for p in told], reading),
-        *_undated("`rules`", [r.words() for r in rules], reading),
+        *_undated("`definition`", [(own_words(p),) * 2 for p in told], reading),
+        *_undated("`rules`", [(r.words(), r.quote or r.says) for r in rules], reading),
         *_uncounted(
             view, "`definition`", [own_words(p) for p in told], answered, (d, *named), reading
         ),
@@ -1637,23 +1637,33 @@ def _counted_by(reading: Reading) -> set[date]:
     return {day + timedelta(days=n) for day in on for n in (-1, 0, 1)}
 
 
-def _undated(where: str, given: Sequence[str], reading: Reading) -> list[Fault]:
-    """The rules (or statements) that say a day, where no condition is on it (_counted_by)
-    and it is not said to be of no effect: what holds from a day on, carried out for every
-    row or for none, counts one side of it by the other's rule."""
-    aside = _days("\n".join(x.quote for x in reading.record.aside)) | _counted_by(reading)
-    left = [n for n, words in enumerate(given, 1) if (days := _days(words)) and not days & aside]
+def _undated(where: str, given: Sequence[tuple[str, str]], reading: Reading) -> list[Fault]:
+    """The rules (or statements) that say a day, each with the document's own words of it,
+    where no condition is on it (_counted_by) and it is not said to be of no effect, by the day
+    or by all the document says there: what holds from a day on, carried out for every row or
+    for none, counts one side of it by the other's rule."""
+    quotes = [x.quote for x in reading.record.aside]
+    clear = _days("\n".join(quotes)) | _counted_by(reading)
+    aside = [_letters(quote) for quote in quotes]
+    left = {
+        n: next(_dated(words))[0]
+        for n, (words, own) in enumerate(given, 1)
+        if (days := _days(words))
+        and not days & clear
+        # The day may stand in the analysis's words alone, and the clause it is of be left out.
+        and not any(_letters(own) in clause for clause in aside)
+    }
     if not left:
         return []
-    numbers = ", ".join(map(str, left))
+    each = ", ".join(f"{n} ({day})" for n, day in left.items())
     return [
         Fault(
             "rule_undated",
-            f"no condition is on the day said by {numbers} of {where}: the rows before it and "
+            f"no condition is on the day said by {each} of {where}: the rows before it and "
             "those from it are each counted by their own rule, through a condition on the date "
             "that puts a row in its period. Where the day changes nothing of the number, quote "
-            "it in `left_out` as the rule writes it; where it does and cannot be written, the "
-            "use is unwritten",
+            "the clause that says it in `left_out`, copied exactly; where it does and cannot be "
+            "written, the use is unwritten",
         )
     ]
 

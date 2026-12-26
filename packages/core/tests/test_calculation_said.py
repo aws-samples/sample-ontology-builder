@@ -323,6 +323,46 @@ def test_two_readings_take_the_same_letters_for_one_number():
     assert found.held and "is" not in found.in_letters
 
 
+# ---- a day a rule says --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("says", "own", "day", "clause"),
+    [
+        (
+            "Edition 6 (6 January 2025) brought in the limit of 80.",
+            "limit of 80 brought in",
+            "6 January 2025",
+            "limit of 80 brought in",
+        ),
+        (
+            "6판(2025년 1월 6일)에서 한도 80을 두었다.",
+            "한도 80을 둠",
+            "2025년 1월 6",
+            "한도 80을 둠",
+        ),
+        (
+            "第6版(2025年1月6日)で上限80を設けた。",
+            "上限80を新設",
+            "2025年1月6",
+            "上限80を新設",
+        ),
+    ],
+)
+def test_a_rule_s_day_is_put_aside_with_the_clause_the_document_says_it_in(says, own, day, clause):
+    rule = Rule(says, own)
+    wrote = OVER | {"says_how": HOT.meaning, "rules": uses("unchanged")}
+    [fault] = read_as(HOT, wrote, rule)
+    assert fault.code == "rule_undated" and f"by 1 ({day}) of `rules`" in fault.said
+    aside = {"left_out": [{"quote": clause, "why": "note"}]}
+    # Of the document's words of it alone; the day itself does as well.
+    assert codes_of(read_as(HOT, wrote | aside, rule)) == []
+    half = {"left_out": [{"quote": own[: len(own) // 2], "why": "note"}]}
+    assert "rule_undated" in codes_of(read_as(HOT, wrote | half, rule))
+    dated = {"left_out": [{"quote": says, "why": "note"}]}
+    assert codes_of(read_as(HOT, wrote | dated, rule)) == []
+
+
 def test_what_is_asked_first_is_the_clause():
     fields = dc.tool_spec()["toolSpec"]["inputSchema"]["json"]["properties"]
     assert next(iter(fields)) == "says_how"
