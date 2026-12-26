@@ -117,7 +117,7 @@ relationships.json: join, shared_domain or failed
 | Large value sets | A hash sketch read over the whole partition (the values whose hash falls below a threshold; the threshold is the same in every table, so the same values are picked in whichever column holds them): at most 4,096 values per column, 11 columns per query |
 | Candidate threshold | At least 50% of the child's values found in the parent, and at least 3 shared values. At least 90% for a pair that only a short name (`hlr` for `haulier.hlr_no`) or such a list of codes suggests, and at most 500 of these pairs per run |
 | Composite keys | From shared values: up to 3 columns, only toward reference tables. A key declared in source documentation (up to 4 columns), or a document number with its line number (such as an invoice number with the number of each of its lines), is also measured toward large tables |
-| Dictionary tables | A table of up to 20,000 rows that does not record events is read whole. So a code column can join even a common code table that holds many code groups, under a condition that names its own code group |
+| Dictionary tables | A table of up to 20,000 rows that does not record events is read whole. So a code column can join even a common code table that holds many code groups, under a condition that names its own code group. A code group is taken as the column's own only when it holds at least 90% of the column's codes that the table holds at all, or when the column's own table names that group |
 | Measurement | Up to 16 candidates per query. Child rows are counted up to 1,000,000 |
 
 | Field | Rule |

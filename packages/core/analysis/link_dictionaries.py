@@ -41,6 +41,12 @@ DICTIONARY_MAX_ROWS = 20_000
 # The share of a dictionary's groups (of two rows or more) the key must be unique in for
 # the column to be one of groups (group_of).
 GROUPED_SHARE = 0.5
+# Of the child's values a table holds in any row, the share one group of it must hold for
+# them to be that group's codes (group_of). A table of records splits the keys it names
+# over its groups as its rows fall (a trader's orders: a third of the traders have a market
+# order, a third a limit one): a group holding a third of them is a part of the
+# records, and a join within it would drop the rest.
+GROUP_HOLDS = 0.9
 DICTIONARY_MAX_SCOPE = 500
 
 
@@ -384,7 +390,9 @@ def group_of(
     """The group of a dictionary a key into it belongs to, when the key repeats across
     its groups (a country code of two games' lists) but not within one: a column fixed
     to one value under which the key is unique and which holds the child's values
-    best (the least-held of its columns, the most). None: no such group."""
+    best (the least-held of its columns, the most), all but a few of those the table
+    holds in any row (GROUP_HOLDS) unless the child's own table names it. None: no such
+    group."""
     names = [c.name for c in dictionary.columns]
     position = {name: i for i, name in enumerate(names)}
     if any(p.parent not in position for p in rel.pairs):
@@ -405,6 +413,9 @@ def group_of(
         return None
     partition_keys = set(dictionary.partition.last if dictionary.partition else {})
     whole = whole_scopes(dictionary)
+    listed = [
+        child.values & {r[j] for r in rows} for child, j in zip(children, parents, strict=True)
+    ]
     found: list[tuple[tuple[float, int, int], Condition]] = []
     for i, column in enumerate(dictionary.columns):
         if i in parents or not _scope_like(column):
@@ -440,6 +451,11 @@ def group_of(
                 for child, j in zip(children, parents, strict=True)
             )
             if held < PARTIAL_CONTAINMENT:
+                continue
+            if own.get(column.name.lower()) != value and any(
+                len(known & {r[j] for r in members}) < GROUP_HOLDS * len(known)
+                for known, j in zip(listed, parents, strict=True)
+            ):
                 continue
             preference = (held, int(column.name in partition_keys), -len(members))
             found.append((preference, Condition(column=column.name, value=value)))

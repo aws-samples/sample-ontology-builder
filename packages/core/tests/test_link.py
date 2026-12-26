@@ -1319,6 +1319,74 @@ def test_a_key_repeated_within_every_group_or_held_by_two_groups_alike_is_not_gr
     assert grouped(within) is None
 
 
+def _group_read(rows, codes, fixed=None):
+    """The group the codes of a sales table are read as belonging to, in a list of (group,
+    code) rows."""
+    import sys
+    from pathlib import Path
+
+    import duckdb
+
+    from core.analysis.link_columns import candidate_columns
+    from core.analysis.link_dictionaries import group_of
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import linkbench
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute("CREATE TABLE tpch.codes (group_id VARCHAR, code VARCHAR)")
+    db.executemany("INSERT INTO tpch.codes VALUES (?, ?)", rows)
+    db.execute("CREATE TABLE tpch.sales (n BIGINT, code VARCHAR)")
+    db.executemany("INSERT INTO tpch.sales VALUES (?, ?)", list(enumerate(codes)))
+    profiles = linkbench.profiles(db)
+    listed = next(p for p in profiles if p.table == "codes")
+    rel = Relationship(
+        child_table="tpch.sales",
+        parent_table="tpch.codes",
+        pairs=[Pair(child="code", parent="code")],
+        evidence=[],
+    )
+    found = group_of(
+        rel, listed, [list(r) for r in rows], candidate_columns(profiles),
+        fixed={"tpch.sales": fixed} if fixed else None,
+    )  # fmt: skip
+    return found and (found.column, found.value)
+
+
+def test_a_group_holding_a_part_of_the_keys_a_table_of_records_names_is_no_code_group():
+    """A trader's orders, a few of the traders having two: each kind of order names a trader
+    once, so the trader's number was joined to the orders of the commonest kind as to a code
+    list, and the traders of the other kinds were left out of what was asked of orders."""
+    traders = [f"TR{i:03d}" for i in range(90)]
+    orders = [("market" if i < 40 else "limit" if i < 70 else "mixed", t)
+              for i, t in enumerate(traders)]  # fmt: skip
+    orders += [("limit", traders[0]), ("mixed", traders[1])]
+    assert _group_read(orders, traders) is None
+    # The codes one group lists and no other: that group, though it lists fewer than the
+    # table uses (a code retired from the list).
+    codes = [("G1", c) for c in "abc"] + [("G2", c) for c in "abxyz"]
+    codes += [("G3", c) for c in "xyz"]
+    assert _group_read(codes, "abcd") == ("group_id", "G1")
+
+
+@pytest.mark.parametrize(("held", "expected"), [(9, ("group_id", "G1")), (8, None)])
+def test_a_code_group_holds_nine_in_ten_of_the_codes_the_whole_list_holds(held, expected):
+    codes = [f"c{i}" for i in range(10)]
+    rows = [("G1", c) for c in codes[:held]] + [("G2", c) for c in codes[held - 1 :]]
+    assert _group_read(rows, codes) == expected
+
+
+def test_the_group_a_table_names_itself_holds_its_codes_however_many_another_group_lists():
+    # A game's purchases, whose own column says the game: the items of that game, those it no
+    # longer lists found in no other game's list though the numbers are there.
+    codes = [f"item-{i}" for i in range(10)]
+    rows = [("G1", c) for c in codes[:6]] + [("G2", c) for c in codes]
+    rows += [("G2", c) for c in codes[:1]]
+    assert _group_read(rows, codes, {"group_id": "G1"}) == ("group_id", "G1")
+    assert _group_read(rows, codes) is None
+
+
 def test_a_link_query_cut_at_its_row_limit_fails_the_table_loudly_not_partly(caplog):
     """A sketch cut short at the rows a query returns would compare half a domain: the
     link stage reads every query whole, and a cut one is an error naming what and where."""
