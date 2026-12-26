@@ -8,6 +8,7 @@ from datetime import date
 
 import pytest
 from oracle.engine import differ
+from sqlglot import exp, parse_one
 
 from core.query.parent_figures import parent_over_child
 from core.query.plan import compile_plan
@@ -264,6 +265,9 @@ def test_a_parents_row_left_out_by_its_own_parents_rule_is_not_the_one():
     rows = YARD_ROWS | {SHEDS: [("s", 1, "N"), ("r", 2, "Y")]}
     assert answered(asked(LENT, heaviest), known_closed, rows) == [(4, 1 + 2 + 64 + 4)]
     assert answered(asked(LENT, none_of(heaviest)), known_closed, rows) == [(0, 0)]
+    # What takes a subquery to tell is told of the row first: a window orders by columns alone.
+    sql = parse_one(differ(known_closed, asked(LENT, heaviest), rows).sql, read="duckdb")
+    assert sql.find(exp.Exists) and not any(w.find(exp.Select) for w in sql.find_all(exp.Window))
 
 
 def test_the_rows_of_another_table_are_kept_one_of_each_thing():
