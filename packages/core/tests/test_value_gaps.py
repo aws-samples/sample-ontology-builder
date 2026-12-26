@@ -169,6 +169,37 @@ def gaps(sql: str, known=KNOWN, executed=None, read=None) -> list[tuple]:
             f"SELECT SUM(CASE WHEN {SCALE} >= 2 THEN 1 ELSE 0 END) FROM inn.stays AS s",
             ({"dorm": 3}, 7),
         ),
+        # A condition of several: the rows the other sides leave to it to settle.
+        (
+            f"SELECT COUNT(*) FROM inn.stays AS s WHERE s.floor = 1 OR {SCALE} >= 2",
+            ({"dorm": 2}, 4),
+        ),
+        (
+            f"SELECT COUNT(*) FROM inn.stays AS s WHERE ({SCALE} >= 2 OR s.floor = 1) "
+            "AND s.city_cd = 'c2'",
+            ({"dorm": 1}, 2),
+        ),
+        (
+            f"SELECT COUNT(*) FROM inn.stays AS s WHERE s.room = 'loft' OR {SCALE} >= 2",
+            ({"dorm": 3}, 7),
+        ),
+        (
+            f"SELECT SUM(CASE WHEN s.nights > 1 AND {SCALE} >= 2 THEN 1 ELSE 0 END) "
+            "FROM inn.stays AS s",
+            ({"dorm": 2}, 4),
+        ),
+        (
+            f"SELECT SUM(CASE WHEN {SCALE} >= 2 AND s.nights > 1 THEN 1 ELSE 0 END) "
+            "FROM inn.stays AS s",
+            ({"dorm": 2}, 4),
+        ),
+        # A number written as the text of an exact one, as the compiler writes a fraction.
+        (
+            "SELECT SUM(s.nights * CASE s.room WHEN 'suite' THEN CAST('1.5' AS DECIMAL(2, 1)) "
+            "WHEN 'twin' THEN CAST('1' AS DECIMAL(1, 0)) WHEN 'single' THEN DECIMAL '0.5' END) "
+            "FROM inn.stays AS s",
+            ({"dorm": 3}, 7),
+        ),
         # What its number is compared with, value by value, is read of every row.
         (
             f"SELECT SUM(CASE {SCALE} WHEN 3 THEN s.nights ELSE 0 END) FROM inn.stays AS s",
@@ -868,6 +899,15 @@ def test_whichever_path_left_the_rows_out_the_person_is_asked(engine):
     last = found.fallthrough[-1]
     assert (last.engine, last.kind) == (engine, "value.unnumbered") and last.sql
     assert found.rows == [] and found.sql == "" and found.notes == []
+
+
+def test_a_scale_of_fractions_is_read_as_the_compiler_writes_it():
+    """A half is written as the text of an exact number, not as a number."""
+    fractions = mapped(suite=1.5, twin=1, single=0.5)
+    known = with_terms(("room points", "suite 1.5, twin 1, single 0.5"))
+    found = by_spec(known, by_city({**FIGURE, "right": fractions}))
+    assert found.status == "needs_clarification", (found.message, found.fallthrough)
+    assert found.clarification.term == "Room type 'dorm'"
 
 
 @pytest.mark.parametrize("engine", sorted(PATHS))

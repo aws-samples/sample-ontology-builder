@@ -138,6 +138,27 @@ def test_a_case_or_a_list_reading_a_columns_values_as_numbers_is_a_mapping():
     assert sql_mappings("SELECT CASE WHEN grade = 'A' THEN amt END FROM t") == []
 
 
+@pytest.mark.parametrize(
+    "half, read",
+    [
+        ("0.5", 0.5),
+        ("CAST('0.5' AS DECIMAL(2, 1))", 0.5),
+        ("DECIMAL '0.5'", 0.5),
+        ("-CAST('0.5' AS DECIMAL(2, 1))", -0.5),
+        ("TRY_CAST('0.5' AS DOUBLE)", 0.5),
+        ("CAST(CAST('0.5' AS VARCHAR) AS DOUBLE)", 0.5),
+        # A text is the text it is, whatever it looks like; and no number at all.
+        ("'0.5'", None),
+        ("CAST('0.5' AS VARCHAR)", None),
+        ("CAST('half' AS DOUBLE)", None),
+    ],
+)
+def test_a_number_is_read_however_the_query_writes_it(half, read):
+    sql = f"SELECT SUM(CASE grade WHEN 'A' THEN 3 WHEN 'B' THEN {half} END) FROM t"
+    found = [dict(m.pairs) for m in sql_mappings(sql)]
+    assert found == ([{"A": 3, "B": read}] if read is not None else []), found
+
+
 def test_a_number_is_given_only_by_a_text_that_writes_it_beside_what_it_maps():
     [scored] = sql_mappings(SCORED)
     assert unsourced([scored], [TOLD]) == []

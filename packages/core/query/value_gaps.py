@@ -50,6 +50,7 @@ from core.query.asked_words import asked
 from core.query.entity_grain import _bind, _Bound, _traced
 from core.query.held import HeldDefinition, held_id
 from core.query.notes import Note, note
+from core.query.rows_read import over_rows, reached, with_read
 from core.query.spec import (
     CASE_BRANCHES,
     Case,
@@ -222,93 +223,15 @@ def _uncovered(
 # Counting the rows a scale leaves without a number.
 
 
-def _taken(case: exp.Case | exp.If, part: exp.Expr, judged: bool) -> list[exp.Expr]:
-    """The condition of the rows a CASE (or an IF) reads `part` of on: one of its branches (its
-    result; `judged`, the condition itself, read where no branch before it holds) or its default.
-    None where every row does."""
-    if part is case.this:
-        return []
-    if isinstance(case, exp.If):
-        branches, at = [case], 0 if part is case.args.get("true") else 1
-        operand = None
-    else:
-        branches = case.args.get("ifs") or []
-        at = next((i for i, b in enumerate(branches) if b is part), len(branches))
-        operand = case.args.get("this")
-    if judged and at == 0:
-        return []
-
-    def branch(i: int, result: int) -> exp.If:
-        return exp.If(this=branches[i].this.copy(), true=exp.Literal.number(result))
-
-    before = [branch(i, 0) for i in range(at)]
-    taken = at < len(branches) and not judged
-    if taken:
-        before.append(branch(at, 1))
-    default = exp.Literal.number(0 if taken else 1)
-    one = exp.Case(this=operand.copy() if operand is not None else None, ifs=before)
-    one.set("default", default)
-    return [exp.EQ(this=one, expression=exp.Literal.number(1))]
-
-
-def _reached(case: exp.Case) -> list[exp.Expr] | None:
-    """The conditions of the rows a scale is read on within its select, beside its WHERE's: of
-    each branch of a CASE of the row's, and of each FILTER, it stands in. None where it is no
-    part of the rows kept (a join's condition), or another number stands in for one it lacks
-    (COALESCE)."""
-    found: list[exp.Expr] = []
-    grouped = False  # an aggregate holds it: what is around that is of the groups
-    part: exp.Expr = case
-    at = case.parent
-    while at is not None and not isinstance(at, exp.Select):
-        if isinstance(at, exp.Join):
-            return None
-        if isinstance(at, exp.Filter) and part is at.this:
-            found.append(at.expression.this.copy())
-        elif not grouped and isinstance(at, exp.Coalesce):
-            return None
-        elif not grouped and isinstance(at, exp.If) and isinstance(at.parent, exp.Case):
-            within, judged = at.parent, part is at.this
-            found += _taken(within, at, judged)
-            at = within
-        elif not grouped and isinstance(at, exp.Case | exp.If):
-            found += _taken(at, part, judged=False)
-        grouped = grouped or isinstance(at, exp.AggFunc)
-        part, at = at, at.parent
-    return found
-
-
-def _read_with(select: exp.Select) -> exp.With | None:
-    """The WITH queries a select may read: each written before the one it stands in, the
-    outermost first."""
-    found: list[exp.CTE] = []
-    recursive = False
-    inside: set[int] = set()
-    at: exp.Expr | None = select
-    while at is not None:
-        inside.add(id(at))
-        if (written := at.args.get("with_")) is not None:
-            here = []
-            for one in written.expressions:
-                if id(one) in inside:
-                    break
-                here.append(one.copy())
-            found = [*here, *found]
-            recursive = recursive or bool(written.args.get("recursive"))
-        at = at.parent
-    return exp.With(expressions=found, recursive=recursive) if found else None
-
-
 def _counting(level: Scope, case: exp.Case, thing: exp.Expr) -> str | None:
     """The query counting the rows a scale is read on that it gives no number, by value: each
     value, its rows, and all the rows read. None where they are not told apart from others."""
-    select = level.expression
-    conditions = _reached(case)
-    if conditions is None or level.external_columns or select.args.get("from_") is None:
+    conditions = reached(case)
+    if conditions is None:
         return None
-    where = select.args.get("where")
+    where = level.expression.args.get("where")
     kept = [
-        part.copy()
+        part
         for part in _conjuncts(where.this if where is not None else None)
         if not any(other == case for other in part.find_all(exp.Case))
     ]
@@ -317,27 +240,26 @@ def _counting(level: Scope, case: exp.Case, thing: exp.Expr) -> str | None:
         return cast(exp.Expr, exp.alias_(node, name, quoted=True))
 
     value = value_mappings._itself(thing) or thing
-    each = exp.select(
-        named(exp.cast(value.copy(), "VARCHAR"), "value"),
-        named(exp.Count(this=exp.Star()), "n"),
-        named(exp.Count(this=case.copy()), "given"),
-        named(exp.Window(this=exp.Sum(this=exp.Count(this=exp.Star()))), "of"),
+    each = over_rows(
+        level,
+        [
+            named(exp.cast(value.copy(), "VARCHAR"), "value"),
+            named(exp.Count(this=exp.Star()), "n"),
+            named(exp.Count(this=case.copy()), "given"),
+            named(exp.Window(this=exp.Sum(this=exp.Count(this=exp.Star()))), "of"),
+        ],
+        [*kept, *conditions],
     )
-    each.set("from_", select.args["from_"].copy())
-    for name in ("joins", "laterals"):
-        if found := select.args.get(name):
-            each.set(name, [part.copy() for part in found])
-    each = each.where(*kept, *conditions).group_by("1")
+    if each is None:
+        return None
     counted = (
         exp.select('"value"', '"n"', '"of"')
-        .from_(each.subquery("read"))
+        .from_(each.group_by("1").subquery("read"))
         .where('"given" = 0', '"value" IS NOT NULL')
         .order_by('"n" DESC', '"value"')
         .limit(_READ + 1)
     )
-    if (written := _read_with(select)) is not None:
-        counted.set("with_", written)
-    return cast(str, counted.sql(dialect="trino"))
+    return with_read(counted, level.expression)
 
 
 def _counted(

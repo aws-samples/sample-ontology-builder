@@ -152,12 +152,16 @@ def _itself(node: exp.Expr | None) -> exp.Expr | None:
 
 
 def _number(node: exp.Expr | None) -> float | None:
-    """A number written as itself (5, -5, 2.0, CAST(5 AS DOUBLE)); None otherwise."""
-    node = _itself(node)
+    """A number written as itself (5, -5, 2.0, CAST(5 AS DOUBLE)), or as the text of an exact
+    one (DECIMAL '0.5', CAST('0.5' AS DECIMAL(2, 1))); None otherwise."""
+    typed = False
+    while isinstance(node, _ITSELF):
+        typed = typed or (isinstance(node, exp.Cast) and node.is_type(*exp.DataType.NUMERIC_TYPES))
+        node = node.this
     if isinstance(node, exp.Neg):
         inner = _number(node.this)
         return -inner if inner is not None else None
-    if isinstance(node, exp.Literal) and not node.is_string:
+    if isinstance(node, exp.Literal) and (typed or not node.is_string):
         try:
             return float(str(node.this))
         except ValueError:
