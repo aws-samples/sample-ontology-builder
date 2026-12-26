@@ -324,6 +324,63 @@ def test_one_figure_by_two_relations_is_two_things():
     assert len(held_in(asked(ask, copy_, plain, view=single))) == 1
 
 
+# ---- what is made of such a word --------------------------------------------------------
+
+
+def gap_of(said: Said, *stated: DocumentDefinition) -> DocumentDefinition:
+    """A figure made of the word, read with what each document says of it."""
+    word, words = said.gap
+    of = {"derive": {"op": "difference", "of": 0, "other": 1}, "label": word}
+    price = over("avg", "a", where(">=", "2", "guests"), column="price")
+    wrote = measures(price, over("avg", "b", column="rebate"), of)
+    named, apart = dc.each_as_one(stated, lambda these: len(these) > 1)
+    assert apart == []
+    return read_to(definition(word, words), wrote, *named)
+
+
+@LANGUAGES
+@ORDERS
+def test_a_figure_made_of_the_word_is_read_with_it_as_its_documents_are(said, order):
+    ours, same, other = guide(said), memo(said, said.again), memo(said, said.other, "3")
+    beside = remark(said)
+    # Its definitions are those of the documents that define it.
+    [one], apart = dc.each_as_one([ours, beside][::order])
+    assert apart == [] and one.meaning == said.guide
+    assert dc.each_as_one([ours, same][::order]) == ([], [said.word])
+    [one], apart = dc.each_as_one([ours, same][::order], lambda _: True)
+    assert apart == [] and {part.document_id for part in one.parts} == {"guide", "memo"}
+    asked_of: list[list[str]] = []
+    dc.each_as_one([ours, same], lambda of: bool(asked_of.append([d.document_id for d in of])))
+    assert asked_of == [["guide", "memo"]]
+    # Read with both it stands while both say so, whichever comes first.
+    gap = gap_of(said, *[ours, same][::order])
+    assert dc.as_read(HOTEL, gap, [gap, ours, same]) is not None
+    assert dc.as_read(HOTEL, gap, [gap, same, ours]) is not None
+    for now in ([ours], [same], [ours, other], [ours, same, memo(said, said.other, "3", of=1)]):
+        assert dc.as_read(HOTEL, gap, [gap, *now]) is None
+    # Read again to another thing, or to nothing held, neither is sure of what the word is.
+    for one_, two in ((ours, same), (same, ours)):
+        now = one_.calculation.model_copy(update={"otherwise": [two.document_id]})
+        parted = one_.model_copy(update={"calculation": now})
+        assert dc.as_read(HOTEL, gap, [gap, parted, two]) is None
+    # A remark changes nothing of what was read, and one read as such at first may define it.
+    alone = gap_of(said, ours)
+    assert dc.as_read(HOTEL, alone, [alone, ours, beside][::order]) is not None
+    assert dc.as_read(HOTEL, alone, [alone, ours, same]) is None
+
+
+@LANGUAGES
+def test_a_word_written_alike_in_two_documents_is_one_whatever_was_read_of_it(said):
+    """The same sentence in two documents: read or not, it is one definition of the word."""
+    ours, copy_ = guide(said), in_words(said, said.guide)
+    [one], apart = dc.each_as_one([ours, copy_])
+    assert apart == [] and one.word == said.word
+    gap = gap_of(said, ours, copy_)
+    parted = ours.calculation.model_copy(update={"otherwise": ["memo"]})
+    now = ours.model_copy(update={"calculation": parted})
+    assert dc.as_read(HOTEL, gap, [gap, now, copy_]) is not None
+
+
 # ---- a person who may read some of the documents ----------------------------------------
 
 

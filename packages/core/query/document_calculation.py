@@ -85,7 +85,8 @@ document says of its word what it said then, in the same statements, every other
 whose calculation stands in it does too and is none over many rows that it takes of one
 (`taken_of_one`), no other document says its words but those it was read with the rules of,
 each still in that analysis, and none defines its word that was read to nothing held, or to
-another figure (`read_otherwise`).
+another figure (`read_otherwise`). A word of its that two documents define is one definition
+where each was read to one thing by itself, and as long as they are (`each_as_one`).
 """
 
 import hashlib
@@ -268,6 +269,8 @@ def as_read(
             stated[o.word].append(o)
     now = {word: defining(of) for word, of in stated.items()}
     if any(not now[word] or said_by(now[word]) != said for word, said in pinned.items()):
+        return None
+    if any(map(_read_apart, now.values())):
         return None
     # A word it is made of is a number over many rows, which it takes of one of them.
     if any(taken_of_one(d.calculation, o.calculation) for of in now.values() for o in of):
@@ -1045,18 +1048,20 @@ def named_in(
 
 def each_as_one(
     named: Sequence[DocumentDefinition],
+    read_as_one: Callable[[list[DocumentDefinition]], bool] = lambda _: False,
 ) -> tuple[list[DocumentDefinition], list[str]]:
     """Each word of `named` as the one definition its document's statements are (together),
     and the words two documents define otherwise: which is meant is not a reader's to choose.
-    Documents that write the same words of it define one. One that only rules of the word or
-    remarks on it ("the yard calls it so") defines none beside them."""
+    Documents that write the same words of it define one, and so do those whose own readings of
+    it come to one thing (`read_as_one`: definition_meaning.one_of_documents). One that only
+    rules of the word or remarks on it ("the yard calls it so") defines none beside them."""
     stated: dict[str, list[DocumentDefinition]] = defaultdict(list)
     for o in named:
         stated[o.word].append(o)
     found, apart = [], []
     for word, those in stated.items():
         of = defining(those)
-        if _one_in_words(of):
+        if _one_in_words(of) or read_as_one(of):
             found.append(together(of))
         else:
             apart.append(word)
@@ -1070,6 +1075,15 @@ def _one_in_words(stated: Sequence[DocumentDefinition]) -> bool:
         by_document[o.document_id].append(o)
     each = [together(those) for those in by_document.values()]
     return len({says(o) for o in each}) == 1 or len({_flat(quoted_words(o)) for o in each}) == 1
+
+
+def _read_apart(stated: Sequence[DocumentDefinition]) -> bool:
+    """Whether documents that define a word in words of their own are no longer one: one was
+    read to nothing held, or to another figure than another of them."""
+    of = {o.document_id for o in stated}
+    if not any(o.calculation and of.intersection(o.calculation.otherwise) for o in stated):
+        return False
+    return not _one_in_words(stated)
 
 
 def sentences(d: DocumentDefinition) -> list[DocumentDefinition]:

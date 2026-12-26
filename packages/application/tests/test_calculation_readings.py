@@ -57,6 +57,9 @@ from test_query_semantics import column, snapshot, table
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
 KNOWN = snapshot([table("dw.moves", [column("distance", "double", "measure")])])
+HILLS = snapshot(
+    [table("dw.moves", [column(n, "double", "measure") for n in ("distance", "climb")])]
+)
 WORDS = ["Reach", "Pace", "Load", "Wait", "Drift", "Yield"]
 
 
@@ -401,6 +404,18 @@ def test_the_rules_of_another_document_s_word_are_given_and_pinned(reader, monke
     assert asked == [("Reach", ["Span"], rules)]
     assert found.calculation is not None
     assert found.calculation.rules_of == {"guide": 1, "manual": 1}
+    # A person who may not read the manual is not given it; one it rules nothing of is.
+    ruled(reader, "manual", {})
+    [found] = reader(KNOWN, [reach], records)
+    assert found.calculation.rules_of == {"guide": 1, "manual": 1}
+
+
+def summed(d: DocumentDefinition, column: str = "distance", **more: Any) -> ReadCalculation:
+    """What a definition was read as: a column of the moves added up."""
+    made = {"table": "dw.moves", "aggregation": "sum", "label": d.word, "column": column}
+    held = {"id": module.dc.document_id(d.document_id, d.word), "term": d.word, "words": "-"}
+    held |= {"kind": "measures", "table": "dw.moves", "measures": [made], "whole": True}
+    return ReadCalculation(held=held, **more)
 
 
 def both_define_reach(reader: CalculationReader) -> dict[str, DocumentDefinition]:
@@ -464,27 +479,18 @@ def test_a_word_another_document_was_read_otherwise_of_waits_for_its_owner(reade
     """The guide's figure is held, and the memo's of the same word is not, or is another: the
     guide's is used once the memo's definition is settled, with no model asked again."""
     each = both_define_reach(reader)
-
-    def figure(of: DocumentDefinition, column: str) -> ReadCalculation:
-        by = module.dc.document_id(of.document_id, of.word)
-        summed = {"table": "dw.moves", "aggregation": "sum", "label": "Reach", "column": column}
-        held = {"id": by, "term": "Reach", "kind": "measures", "table": "dw.moves", "words": "-"}
-        return ReadCalculation(held=held | {"measures": [summed], "whole": True})
-
     asked = []
 
     def read(_client, _model, _snapshot, d, _others, _shown, _rules):
         asked.append(d.document_id)
-        return figure(d, "distance")
+        return summed(d)
 
     monkeypatch.setattr(module.dc, "read", read)
-    known = snapshot(
-        [table("dw.moves", [column(n, "double", "measure") for n in ("distance", "climb")])]
-    )
+    known = HILLS
     settled = [
         (ReadCalculation(why="open"), False),
-        (figure(each["memo"], "climb"), False),
-        (figure(each["memo"], "distance"), True),
+        (summed(each["memo"], "climb"), False),
+        (summed(each["memo"]), True),
         (ReadCalculation(why="read_together"), True),
         (None, True),
     ]
@@ -1068,22 +1074,12 @@ def test_a_reading_not_back_in_time_is_let_go_and_those_read_are_kept(reader, mo
         released.set()
 
 
-@pytest.mark.parametrize(
-    ("other", "meaning", "stood"),
-    [
-        ("Old way", "Reach was worked out by the old way.", False),
-        # It defines nothing of the figure: only its rule says the word.
-        ("Depot", "A depot is where the moves end.", True),
-    ],
-)
-def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(
-    reader, monkeypatch, other, meaning, stood
-):
-    """From the publication of one to that of the other: the guide's figure is held with its
-    own rules, is used no more once the memo's definitions say its word, and is held again
-    with both."""
+def publishing(
+    reader: CalculationReader, known: Any = KNOWN
+) -> tuple[DocumentPipeline, InMemoryExpansionRepository]:
+    """What follows the analysis of a document, no model asked but of the calculations."""
     artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
-    publish_version(artifacts, versions, KNOWN, origin="t", applied="automatic", replaces=None)
+    publish_version(artifacts, versions, known, origin="t", applied="automatic", replaces=None)
     records = InMemoryExpansionRepository()
     registry = ExpansionRegistry(records, artifacts)
 
@@ -1100,6 +1096,30 @@ def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(
         model_client=lambda: SimpleNamespace(converse=converse),
         expansion=ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions),
     )
+    return pipeline, records
+
+
+def noted(records: InMemoryExpansionRepository) -> list[DocumentDefinition]:
+    """The definitions as they are registered."""
+    notes = [n["definition"] for n in kept(records, PENDING)]
+    return [DocumentDefinition.model_validate(n, context=STORED) for n in notes]
+
+
+@pytest.mark.parametrize(
+    ("other", "meaning", "stood"),
+    [
+        ("Old way", "Reach was worked out by the old way.", False),
+        # It defines nothing of the figure: only its rule says the word.
+        ("Depot", "A depot is where the moves end.", True),
+    ],
+)
+def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(
+    reader, monkeypatch, other, meaning, stood
+):
+    """From the publication of one to that of the other: the guide's figure is held with its
+    own rules, is used no more once the memo's definitions say its word, and is held again
+    with both."""
+    pipeline, records = publishing(reader)
     asked = []
 
     def read(_client, _model, _snapshot, d, _others, _shown, rules, **_):
@@ -1118,9 +1138,7 @@ def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(
         pipeline._after_publish(reader.documents.get("p", document), analysis)
 
     def figures() -> dict[str, DocumentDefinition]:
-        notes = [n["definition"] for n in kept(records, PENDING)]
-        held = [DocumentDefinition.model_validate(n, context=STORED) for n in notes]
-        return {d.word: d for d in held}
+        return {d.word: d for d in noted(records)}
 
     off, may = "A move called off reaches nothing.", "From 1 May the reach is doubled."
     publish("guide", {off: "Reach"})
@@ -1143,8 +1161,10 @@ def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(
 # ---- a word a document says in several places -----------------------------------------
 
 
-def places(reader: CalculationReader, *each: tuple[int, str, str]) -> list[DocumentDefinition]:
-    """The guide as its analysis states it (segment, word, sentence), its own definitions."""
+def places(
+    reader: CalculationReader, *each: tuple[int, str, str], document: str = "guide"
+) -> list[DocumentDefinition]:
+    """The document as its analysis states it (segment, word, sentence), its own definitions."""
     statements = [
         DocumentStatement(
             id=f"s{i}",
@@ -1157,7 +1177,7 @@ def places(reader: CalculationReader, *each: tuple[int, str, str]) -> list[Docum
     ]
     analysis = DocumentAnalysis(
         project_id="p",
-        document_id="guide",
+        document_id=document,
         version=1,
         created_at=NOW,
         model="synthetic",
@@ -1166,10 +1186,10 @@ def places(reader: CalculationReader, *each: tuple[int, str, str]) -> list[Docum
     )
     save_analysis(reader.files, analysis)
     return [
-        definition(word, meaning=says).model_copy(
+        definition(word, document, says).model_copy(
             update={
                 "quotes": [says],
-                "citations": [f"document:guide#analysis-1/segment-{n}"],
+                "citations": [f"document:{document}#analysis-1/segment-{n}"],
                 "candidate_id": f"c{i}",
             }
         )
@@ -1299,6 +1319,181 @@ def test_a_word_two_documents_write_the_same_of_is_one_and_otherwise_none(reader
     apart = read_with("Reach is what the clerk says.")
     assert (apart.held, apart.why, apart.detail) == (None, "ambiguous_dependency", ["Reach"])
     assert [(a[0], a[2]) for a in asked] == [("Span", ["Reach"])]
+
+
+# ---- a word another document defines too -----------------------------------------------
+
+# A figure as a handbook makes it, as a memo words it, one made of it, and what a memo says of it
+# that makes nothing.
+TWO = {
+    "en": (
+        ("Reach", "Reach is how far a move gets."),
+        "The distance of a move is its Reach.",
+        ("Span", "Span is Reach, there and back."),
+        "The yard calls Reach the haul.",
+    ),
+    "ko": (
+        ("도달 거리", "도달 거리는 한 번의 이동이 간 거리이다."),
+        "이동마다 간 거리를 도달 거리로 본다.",
+        ("왕복 거리", "왕복 거리는 도달 거리의 두 배이다."),
+        "현장에서는 도달 거리를 뻗기라고 부른다.",
+    ),
+    "ja": (
+        ("到達距離", "到達距離は一回の移動で進んだ距離である。"),
+        "移動ごとに進んだ距離を到達距離とする。",
+        ("往復距離", "往復距離は到達距離の2倍である。"),
+        "現場では到達距離を伸びと呼ぶ。",
+    ),
+}
+
+
+def writes(
+    reader: CalculationReader, document: str, *each: tuple[str, str]
+) -> list[DocumentDefinition]:
+    """A document of these words, each in a sentence of its own, as candidates."""
+    if reader.documents.get("p", document) is None:
+        reader.documents.put_new(published(document))
+    found = places(reader, *((n, *one) for n, one in enumerate(each)), document=document)
+    return [d.model_copy(update={"candidate_id": f"{document}-{d.word}"}) for d in found]
+
+
+def read_as_sums(monkeypatch, column: str = "distance") -> list[tuple[str, str, dict]]:
+    """Every definition is read as the sum of `column`: whose, which, and what it was given of
+    the others, each by the documents that say it."""
+    asked: list[tuple[str, str, dict]] = []
+
+    def read(_client, _model, _snapshot, d, others, *_, **__):
+        of = {o.word: sorted({p.document_id for p in o.parts}) for o in others}
+        asked.append((d.document_id, d.word, of))
+        return summed(d, column)
+
+    monkeypatch.setattr(module.dc, "read", read)
+    return asked
+
+
+@pytest.mark.parametrize("lang", TWO)
+@pytest.mark.parametrize(
+    ("theirs", "is_one"),
+    [
+        (summed, True),
+        # It was found to differ from what this one was before: what it is now is read here.
+        (lambda d: summed(d, otherwise=["guide"]), True),
+        # From what the roster was too: that is told when it is read again, not here.
+        (lambda d: summed(d, otherwise=["guide", "roster"]), False),
+        (lambda d: summed(d, "climb"), False),
+        (lambda d: ReadCalculation(why="open"), False),
+        (lambda d: None, False),
+    ],
+)
+def test_what_is_made_of_a_word_several_documents_define_waits_for_what_each_is_read_to(
+    reader, monkeypatch, lang, theirs, is_one
+):
+    """2026-12-27: a memo that worded a handbook's rate in its own way, to the same figure, left
+    everything the handbook makes of the rate unread."""
+    (word, far), near, (made, twice), _ = TWO[lang]
+    ours = writes(reader, "guide", (made, twice), (word, far))
+    [memo], [roster] = (writes(reader, of, (word, near)) for of in ("memo", "roster"))
+    memo.calculation, roster.calculation = theirs(memo), summed(roster)
+    asked = read_as_sums(monkeypatch)
+    span, reach = reader(HILLS, ours, registered([*ours, memo, roster]))
+    assert reach.calculation is not None and reach.calculation.held is not None
+    first = ("guide", word, {})
+    if is_one:
+        # Read once each is known, with what they all say of it as one definition.
+        assert asked == [first, ("guide", made, {word: ["guide", "memo", "roster"]})]
+        assert span.calculation is not None and span.calculation.held is not None
+    else:
+        assert asked == [first]
+        assert span.calculation == ReadCalculation(why="ambiguous_dependency", detail=[word])
+    assert reader.apart is not is_one
+
+
+def test_each_is_read_once_what_it_is_made_of_is_known(reader, monkeypatch):
+    """A trip of two spans, a span of two reaches: the memo defines the last two as well."""
+    trip, *more = writes(
+        reader,
+        "guide",
+        ("Trip", "Trip is a Span, done twice."),
+        ("Span", "Span is Reach, there and back."),
+        ("Reach", FAR),
+        ("Pace", "Pace is how fast it goes."),
+    )
+    theirs = writes(
+        reader, "memo", ("Span", "Reach both ways is the Span."), ("Reach", "Reach: a move.")
+    )
+    for d in theirs:
+        d.calculation = summed(d)
+    asked = read_as_sums(monkeypatch)
+    ours = [trip, *more]
+    found = reader(HILLS, ours, registered([*ours, *theirs]))
+    assert sorted(word for _, word, _ in asked[:2]) == ["Pace", "Reach"]
+    both = ["guide", "memo"]
+    assert asked[2:] == [
+        ("guide", "Span", {"Reach": both}),
+        ("guide", "Trip", {"Span": both, "Reach": both}),
+    ]
+    assert all(d.calculation and d.calculation.held for d in found) and not reader.apart
+    # One it cannot tell leaves what is made of it, and nothing else.
+    theirs[0].calculation = summed(theirs[0], "climb")
+    asked.clear()
+    found = reader(HILLS, ours, registered([*ours, *theirs]))
+    assert [bool(d.calculation.held) for d in found] == [False, True, True, True]
+    assert found[0].calculation.detail == ["Span"] and reader.apart and asked == []
+
+
+@pytest.mark.parametrize("lang", TWO)
+@pytest.mark.parametrize("kind", ["remark", "rule"])
+def test_what_defines_no_word_is_no_second_definition_of_one(reader, monkeypatch, lang, kind):
+    """A memo that says what the yard calls the figure, or puts more rows in its class."""
+    (word, far), _, (made, twice), beside = TWO[lang]
+    ours = writes(reader, "guide", (made, twice), (word, far))
+    [memo] = writes(reader, "memo", (word, beside))
+    part = {"mapped": False, "left_out": [{"words": beside, "what": "remark"}]}
+    if kind == "rule":
+        part = left("condition") | {"assigns": word}
+    asked = read_as_sums(monkeypatch)
+    told = memo.model_copy(update={"kind": "definition", "partial": part})
+    span, reach = reader(HILLS, ours, registered([*ours, told]))
+    assert sorted(asked) == sorted(
+        [("guide", word, {}), ("guide", made, {word: ["guide"]})], key=str
+    )
+    assert span.calculation.held and reach.calculation.held and not reader.apart
+    # Not read yet, what it says is not known.
+    asked.clear()
+    span, _ = reader(HILLS, ours, registered([*ours, memo]))
+    assert span.calculation.why == "ambiguous_dependency" and reader.apart and asked == []
+
+
+@pytest.mark.parametrize("column", ["distance", "climb"])
+def test_a_document_is_read_once_more_when_those_that_define_its_word_were_read_with_it(
+    reader, monkeypatch, column
+):
+    """The memo is there first. What it says of Reach is to be read with the rules of the guide,
+    which is published now, before what the guide makes of Reach is known to be of one thing."""
+    pipeline, records = publishing(reader, HILLS)
+    asked: list[tuple[str, str, dict]] = []
+
+    def read(_client, _model, _snapshot, d, others, *_, **__):
+        of = {o.word: sorted({p.document_id for p in o.parts}) for o in others}
+        asked.append((d.document_id, d.word, of))
+        return summed(d, column if d.document_id == "memo" else "distance")
+
+    monkeypatch.setattr(module.dc, "read", read)
+    for document, each in (
+        ("memo", [("Reach", "Reach: the distance of a move.")]),
+        ("guide", [("Span", "Span is Reach, there and back."), ("Reach", FAR)]),
+    ):
+        writes(reader, document, *each)
+        analysis = load_analysis(reader.files, "p", document, 1)
+        pipeline._after_publish(reader.documents.get("p", document), analysis)
+    found = {(d.document_id, d.word): d for d in noted(records)}
+    span, every = found["guide", "Span"], list(found.values())
+    of_each = [("memo", "Reach", {}), ("guide", "Reach", {})]
+    if column == "distance":
+        assert asked == [*of_each, ("guide", "Span", {"Reach": ["guide", "memo"]})]
+        assert module.dc.as_read(HILLS, span, every) is not None
+    else:
+        assert asked == of_each and span.calculation is None
 
 
 # ---- read in the whole passage of the document ----------------------------------------

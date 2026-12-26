@@ -1586,15 +1586,17 @@ class DocumentPipeline:
     def _calculate(self, document: Document, remaining_s: Callable[[], float]) -> bool:
         """The document's calculations, read with what its rules bear on once that is read,
         onto its definitions as they are registered; then those of the documents it may
-        change, whose rules are read. Whether the time was too short for some. A read that
-        fails leaves the definitions their words."""
+        change, whose rules are read; and its own once more where one is made of a word that
+        they define too, now that they were read with its rules. Whether the time was too short
+        for some. A read that fails leaves the definitions their words."""
         from application.documents.calculation_readings import READING_S, REGISTER_RESERVE_S
 
         if self.expansion is None:
             return False
         left = 0
-        for at in [document.id, *self._changed_by(document)]:
-            if at != document.id and remaining_s() < REGISTER_RESERVE_S + READING_S:
+        each = [document.id, *self._changed_by(document)]
+        for n, at in enumerate(each):
+            if n and remaining_s() < REGISTER_RESERVE_S + READING_S:
                 return True
             of = self.documents.get(document.project_id, at)
             if of is None or of.status != "analyzed" or of.analysis_version is None:
@@ -1607,6 +1609,8 @@ class DocumentPipeline:
                 if at == document.id or not self._rules_ahead(of, analysis):
                     self.expansion.calculate(of, reader)
                     left += reader.left
+                    if n == 0 and reader.apart and len(each) > 1:
+                        each.append(document.id)
             except Exception as error:
                 log.warning("document.calculations_skipped error=%s", type(error).__name__)
         return left > 0

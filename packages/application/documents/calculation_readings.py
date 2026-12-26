@@ -7,7 +7,9 @@ its word themselves, and with the names the documents give the catalog's codes. 
 rules were not read is read by its definitions' own words. One that needs the rules of another
 document still to be read waits for them: it is read once they are (document_pipeline._calculate).
 Where another document defines the word and was read to nothing held, or to another figure, that
-is kept with the calculation, which is not used while the other says the word. One that takes of
+is kept with the calculation, which is not used while the other says the word. One made of such a
+word waits for what each of them was read to: read to one thing they are one definition of it,
+and else nobody knows which is meant (definition_meaning.one_of_documents). One that takes of
 one row the number a word of its makes of many is open: an average compared, or classed, is no
 condition of a row (document_calculation.taken_of_one).
 
@@ -90,7 +92,7 @@ from core.prompts import text
 from core.query import asked_relations
 from core.query import document_calculation as dc
 from core.query.definition_choice import definitions_said
-from core.query.definition_meaning import tells_rows
+from core.query.definition_meaning import one_of_documents, tells_rows
 from core.query.document_held import minted
 from core.query.plan.same_rows import Chain
 from core.query.read_again import standing
@@ -219,8 +221,10 @@ class CalculationReader:
     # Reads the tables' source, as the document's definitions are measured on it (document_
     # definitions.Comparer). None: a question of which relation is meant is asked as it stands.
     measure: Measure | None = None
-    # Of the last document read, how many the time was too short for.
+    # Of the last document read, how many the time was too short for, and whether one is made of
+    # a word another document defines too, not known to be one thing.
     left: int = field(default=0, init=False)
+    apart: bool = field(default=False, init=False)
 
     def __call__(
         self,
@@ -229,7 +233,7 @@ class CalculationReader:
         records: ExpansionRepository,
     ) -> list[DocumentDefinition]:
         """Keep original order and candidate identity. No question-time model calls."""
-        self.left = 0
+        self.left, self.apart = 0, False
         if not definitions or not snapshot.tables:
             return definitions
         project = snapshot.project_id
@@ -584,7 +588,25 @@ class CalculationReader:
             if any(map(is_read, those))
         ]
         asked: list[tuple[DocumentDefinition, list[DocumentDefinition]]] = []
-        for d in figures:
+        # Those made of a word that two documents define, each with these words.
+        waits_on: dict[int, list[str]] = {}
+
+        def one_thing(of: list[DocumentDefinition]) -> bool:
+            """Whether each document that defines a word was read to one thing of it: this one
+            now, the others before, whatever they were found to differ from in it then."""
+
+            def as_now(o: DocumentDefinition) -> DocumentDefinition:
+                read = readings.get(id(o), o.calculation)
+                if read is not None and document in read.otherwise:
+                    differing = [at for at in read.otherwise if at != document]
+                    read = read.model_copy(update={"otherwise": differing})
+                return o if read is o.calculation else o.model_copy(update={"calculation": read})
+
+            now = {id(o): as_now(o) for o in others}
+            return one_of_documents(snapshot, [now[id(o)] for o in of], [*now.values()]) is not None
+
+        def begin(d: DocumentDefinition, read_as_one: Callable[..., bool]) -> None:
+            nonlocal shown, basis, by_code, hits, waiting, failed
             try:
                 its_own = {id(part) for part in d.parts}
                 related = [o for o in others if id(o) not in its_own]
@@ -592,7 +614,7 @@ class CalculationReader:
                 # writes says nothing of the others (definition_choice.as_stated).
                 if one_passage(d.parts) and minted(snapshot, d, related).held is not None:
                     by_code += 1
-                    continue
+                    return
                 if shown is None:
                     shown = dc.catalog_text(known)
                     basis = fingerprint(
@@ -600,17 +622,17 @@ class CalculationReader:
                     )
                 # A reading can only pin one meaning per word. Two documents' own will
                 # never bind at query time, so do not pay for either interpretation.
-                named, apart = dc.each_as_one(named_by(d, related))
+                named, apart = dc.each_as_one(named_by(d, related), read_as_one)
                 if apart:
-                    keep(d, ReadCalculation(why="ambiguous_dependency", detail=apart))
-                    continue
+                    waits_on[id(d)] = apart
+                    return
                 asked.append((d, named))
                 parts = [p for o in [d, *named] for p in o.parts]
                 coded = telling_of(*(p.structure for p in parts), *(p.partial for p in parts))
                 one = _Asked(d, named, related, coded)
                 if (refused := prepared(one)) is not None:
                     keep(d, refused)
-                    continue
+                    return
                 done = settled(one, kept_of(one)) if one.key else None
                 if done is None:
                     waiting += 1
@@ -628,8 +650,6 @@ class CalculationReader:
             if any(figured(part) for part in one.d.parts):
                 return 0
             return 2 if all(map(says_less, one.d.parts)) else 1
-
-        to_read.sort(key=waits)
 
         def spare() -> float:
             return self.remaining_s() - REGISTER_RESERVE_S
@@ -654,33 +674,58 @@ class CalculationReader:
             return result
 
         left = 0
-        pool = ThreadPoolExecutor(READ_AT_ONCE)
-        try:
-            for _ in range(MOST_ROUNDS):
-                calls = [pool.submit(read, one) for one in to_read]
-                further: list[_Asked] = []
-                for one, call in zip(to_read, in_time(calls, spare), strict=True):
-                    try:
-                        result = call.result() if call else None
-                        done = settled(one, result) if result is not None else False
-                    except Exception as error:
-                        # The document is already published. Preserve its words and retry
-                        # transient failures on registration instead of caching an outage.
-                        failed += 1
-                        log.warning("document.calculation_failed error=%s", type(error).__name__)
-                        continue
-                    if result is None:
-                        left += 1
-                    elif done is None:
-                        waiting += 1
-                    elif not done:
-                        further.append(one)
-                to_read = further
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
-        for one in to_read:  # each reading reads another code, or limit, that is ruled of
-            words = sorted({word for _, word in one.coded})
-            keep(one.d, ReadCalculation(why="rules_unread", detail=words))
+
+        def read_all() -> None:
+            """Reads what was begun, each once more with the rules its last reading was found to
+            need."""
+            nonlocal to_read, left, failed, waiting
+            to_read.sort(key=waits)
+            pool = ThreadPoolExecutor(READ_AT_ONCE)
+            try:
+                for _ in range(MOST_ROUNDS):
+                    calls = [pool.submit(read, one) for one in to_read]
+                    further: list[_Asked] = []
+                    for one, call in zip(to_read, in_time(calls, spare), strict=True):
+                        try:
+                            result = call.result() if call else None
+                            done = settled(one, result) if result is not None else False
+                        except Exception as error:
+                            # The document is already published. Preserve its words and retry
+                            # transient failures on registration instead of caching an outage.
+                            failed += 1
+                            log.warning(
+                                "document.calculation_failed error=%s", type(error).__name__
+                            )
+                            continue
+                        if result is None:
+                            left += 1
+                        elif done is None:
+                            waiting += 1
+                        elif not done:
+                            further.append(one)
+                    to_read = further
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+            for one in to_read:  # each reading reads another code, or limit, that is ruled of
+                words = sorted({word for _, word in one.coded})
+                keep(one.d, ReadCalculation(why="rules_unread", detail=words))
+            to_read = []
+
+        # First those that wait on no word of two documents; then, what this one says of such a
+        # word read, those that do, while that lets one more be read.
+        these, read_as_one = figures, lambda _: False
+        while these:
+            waits_on.clear()
+            for d in these:
+                begin(d, read_as_one)
+            read_all()
+            still = [d for d in these if id(d) in waits_on]
+            if read_as_one is one_thing and len(still) == len(these):
+                break
+            these, read_as_one = still, one_thing
+        for d in these:
+            keep(d, ReadCalculation(why="ambiguous_dependency", detail=waits_on[id(d)]))
+        self.apart = bool(these)
         self.left = left
         # What is made of a word whose own statements were found against each other took one.
         against = {
