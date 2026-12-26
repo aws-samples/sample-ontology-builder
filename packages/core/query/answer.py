@@ -587,6 +587,14 @@ class _Compile:
 # These words are asked_words' plan_failed and plan_crashed, in the reader's language.
 
 
+# Refusals no other spec of the question answers: a later path does. A date of rows met on their
+# newest day alone is read so as a condition too; and the one row a definition keeps of each thing
+# (spec OneRow) is the code's: its writer could only leave the definition out.
+_NO_OTHER_SPEC = frozenset(
+    {"period.column_one_day", "condition.one_row_order", "condition.one_row_period"}
+)
+
+
 def _compiled(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -627,10 +635,8 @@ def _compiled(
             told=told,
             said=public_message() if record_shape else error.text,
             refusal=_refusal(UNVERIFIED, {}) if record_shape else _refusal(error.code, params),
-            # A date of rows met on their newest day alone (period.column_one_day) is read so
-            # as a condition too: no other spec says it, a later path does.
             ended=record_shape
-            or error.code == "period.column_one_day"
+            or error.code in _NO_OTHER_SPEC
             or (error.code == "plan.unplanned" and _kept_whole(spec, str(params.get("field")))),
             figures=error.figures if isinstance(error, plan_compiler.PartUnmet) else (),
         )
@@ -685,13 +691,14 @@ _ASKED_OF_A_FIGURE = (".repeats", ".when_missing")
 
 def _kept_whole(spec: QuerySpec, field: str) -> bool:
     """Whether the writer, told that `field` is not planned, could only leave out what was
-    asked: how a repeated subject counts (the code's to say, never the writer's: spec
-    Repeats), a figure unknown where one of its values is, a figure of every registered
-    thing. A later path answers it as asked. Every bucket of a period is read again (it may
-    be written another way), and so is a list, whose rows are all it shows."""
+    asked: how a repeated subject counts and the one row kept of each thing (the code's to
+    say, never the writer's: spec Repeats, OneRow), a figure unknown where one of its values
+    is, a figure of every registered thing. A later path answers it as asked. Every bucket of
+    a period is read again (it may be written another way), and so is a list, whose rows are
+    all it shows."""
     counted = [level for level in (spec, spec.over) if level is not None and level.measures]
     every = (d for level in counted for d in level.dimensions if d.fill and d.time_grain is None)
-    return field.endswith(_ASKED_OF_A_FIGURE) or any(every)
+    return field.endswith(_ASKED_OF_A_FIGURE) or "one_row" in field.split(".") or any(every)
 
 
 def _keys_compiled(
