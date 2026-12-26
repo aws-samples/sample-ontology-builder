@@ -37,7 +37,7 @@ from core.knowledge.document_definitions import (
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, SameRows
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.resolve_tables import join_path
-from core.query.plan.same_rows import Chain, as_read, reads, together
+from core.query.plan.same_rows import Chain, as_read, together
 
 # The relations a calculation reads another table by, each the ids of its joins, by the table
 # whose rows are read and the other.
@@ -66,7 +66,6 @@ def settled(
         name=lack.name,
         asks=lack.asks,
         ways=[[join.id for join in chain] for chain in chains],
-        read=[reads(chain) for chain in chains],
         fact=fact,
         analysis=_analysis(snapshot) if fact is not None else "",
     )
@@ -105,18 +104,18 @@ def one_of(
 def stand(
     snapshot: KnowledgeSnapshot, questions: Sequence[SettledRelation], read_by: ReadBy
 ) -> bool:
-    """Whether what settled each question does on `snapshot` too. A relation it no longer has
-    is none to choose; one whose joins read otherwise now is not the one that was asked about,
-    nor is one the calculation is read by now and was not then."""
+    """Whether what settled each question does on `snapshot` too, of its relations as they are
+    now. One the catalog no longer has is none to choose; one that goes to many rows now is, and
+    so is one the calculation is read by now that was not asked about."""
     return all(_stands(snapshot, question, read_by) for question in questions)
 
 
 def _stands(snapshot: KnowledgeSnapshot, question: SettledRelation, read_by: ReadBy) -> bool:
     joins = {join.id: join for join in snapshot.joins}
     chains: dict[tuple[str, ...], Chain] = {}
-    for way, read in zip(question.ways, question.read, strict=False):
+    for way in question.ways:
         if joins.keys() >= set(way):
-            if (chain := _chain(snapshot, joins, way)) is None or reads(chain) != read:
+            if (chain := _chain(snapshot, joins, way)) is None:
                 return False
             chains[tuple(way)] = chain
     now = {
@@ -195,7 +194,8 @@ def _turned(
     snapshot: KnowledgeSnapshot, joins: Mapping[str, JoinKnowledge], chain: Chain
 ) -> Chain | None:
     """A way from its other end, each of its joins the catalog's own of the same columns the
-    other way round: of a row to many of another table there is none."""
+    other way round: of a row to many of another table there is none, nor of one to those of a
+    condition alone, which the other rows are not met by."""
     back = []
     for join in reversed(chain):
         same = [
@@ -203,7 +203,7 @@ def _turned(
             for other in snapshot.joins
             if (other.child_table, other.parent_table) == (join.parent_table, join.child_table)
             and sorted((p, c) for c, p in other.pairs) == sorted(join.pairs)
-            and not (join.parent_conditions or other.parent_conditions)
+            and not join.parent_conditions
         ]
         if not same:
             return None

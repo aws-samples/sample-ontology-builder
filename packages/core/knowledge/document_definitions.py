@@ -91,10 +91,8 @@ class SettledRelation(BaseModel):
 
     name: str
     asks: str = ""
-    # Each relation by the ids of its joins, the one the calculation is read by first, and what
-    # each read as its joins were then (core.query.plan.same_rows.reads).
+    # Each relation by the ids of its joins, the one the calculation is read by first.
     ways: list[list[str]]
-    read: list[str]
     # What was read of them for this question, where the knowledge did not say it already, and
     # the analysis whose knowledge they were read beside: a later one reads them again.
     fact: SameRows | None = Field(default=None, exclude_if=lambda v: v is None)

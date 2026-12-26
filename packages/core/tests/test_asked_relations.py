@@ -136,7 +136,14 @@ def test_a_question_between_relations_that_reach_one_row_holds_nothing_back(lang
     kept = HeldDefinition.model_validate(found.held)
     read_by = dc._read_by(known, kept)
     assert read_by == {(LOANS, BRANCHES): {tuple(question.ways[0])}}
+    # What the knowledge says of them is not read once more.
+    again = once(known, asking(which(BY_COPY, BY_DESK, asks=asked)), charge(lang), unread)
+    assert again == found and question.fact is None
     assert run(known, dc.alone(kept), held) == [(2 * sum(i % 25 for i in range(60)) / 60,)]
+
+
+def unread(_chains):
+    raise AssertionError("nothing is to be read")
 
 
 def parted(kind):
@@ -183,6 +190,7 @@ def test_what_was_not_read_leaves_the_question():
         [which(["copy"], ["copy"])],
         # It asks another thing too, or another thing alone.
         [which(BY_COPY, BY_DESK), which(why="no_column")],
+        [which(BY_COPY, BY_DESK), which(BY_COPY, BY_FLOOR)],
         [which(BY_COPY, BY_DESK, why="which_rows")],
         [which(BY_COPY, BY_DESK), which()],
     ],
@@ -204,6 +212,25 @@ def test_the_relation_it_is_read_by_is_one_of_those_it_is_between():
     wrote = asking(which(BY_COPY, BY_DESK), sql="loans.days * own.rate") | {"through": [by]}
     assert once(known, wrote, d).why == "open"
     assert once(known, wrote | {"through": [by | {"via": BY_DESK}]}, d).held is not None
+    # Two of as many joins, neither the nearest: the words name one, and no one has read that
+    # the other is one with it.
+    other = joined("floor_other", FLOORS, BRANCHES, ("floor_id", "branch_id"))
+    view = library("desk_branch", floor_other=other)
+    asks = {"missing": [which(BY_FLOOR, ["desk", "floor", "floor_other"])]}
+    assert once(view, wrote | {"missing": []}, d).held is not None
+    assert once(view, wrote | asks, d).why == "open"
+
+
+def test_a_relation_the_plan_does_not_follow_is_none_that_was_read():
+    """A desk's branch is found by a number that is several branches' now: what was read of it
+    before, kept in the knowledge, says no more of which is meant."""
+    known = measured(library(), rows())
+    many = JOINS["desk_branch"].model_copy(update={"parent_unique": False})
+    now = library(desk_branch=many).model_copy(update={"same_rows": known.same_rows})
+    assert once(now, asking(which(BY_COPY, BY_DESK))).why == "open"
+    d = charge()
+    d.calculation = once(known, asking(which(BY_COPY, BY_DESK)))
+    assert dc.as_read(known, d, [d]) is not None and dc.as_read(now, d, [d]) is None
 
 
 def test_what_else_is_wrong_is_no_ones_to_hold():
@@ -243,12 +270,25 @@ def test_the_relations_are_the_same_ones_asked_from_the_other_table():
     other = once(known, asking(which(["loan"], ["charge"]), sql=sql), fee)
     assert one.held == other.held is not None
     assert sorted(one.settled[0].ways) == sorted(other.settled[0].ways)
-    # There and back again is no relation of a slip and its loan.
-    round_ = ["slip", "loan", "slip"]
-    assert once(known, asking(which(["slip"], ["charged"], round_), sql=sql), fee).why == "open"
-    # Of a relation the catalog has one way round alone there is no other end.
-    known = measured(library("copy", **{k: v for k, v in back.items() if k != "charged"}), held)
-    assert once(known, asking(which(["loan"], ["charge"]), sql=sql), fee).why == "open"
+    # There and back again is no relation of a slip and its loan, whatever its rows say.
+    round_, sent = ["slip", "loan", "slip"], []
+    read = by_rows(known, held, sent=sent)
+    for ways in ((["slip"], round_), (["slip"], ["charged"], round_)):
+        assert once(known, asking(which(*ways), sql=sql), fee, read).why == "open"
+    assert sent == []
+    # Of a relation the catalog has one way round alone, or of the rows of a condition alone,
+    # there is no other end: the rest may be one, and what was asked is not.
+    third = joined("third", LOANS, SLIPS, ("desk_id", "slip_id"))
+    main = back["loan"].model_copy(update={"parent_conditions": [("slip_id", "s1")]})
+    for more, ways in (
+        ({"third": third}, (["loan"], ["third"])),
+        ({"third": third}, (["loan"], ["charge"], ["third"])),
+        ({"loan": main}, (["loan"], ["charge"])),
+    ):
+        view = measured(library("copy", **{**back, **more}), held)
+        found = once(view, asking(which(*ways), sql=sql), fee, by_rows(view, held))
+        assert (found.held, found.why) == (None, "open"), ways
+        assert once(view, asking(which(["slip"], ["charged"]), sql=sql), fee).held is not None
 
 
 class Model:
@@ -288,6 +328,18 @@ def test_what_one_reading_asked_stays_with_the_one_that_is_held():
         assert (found.held, found.why, calls) == (None, "open", 1)
 
 
+def test_each_of_several_questions_is_to_stand():
+    known = measured(library(), rows())
+    [near] = known.same_rows
+    far_, _ = read_ways(known, chains_of(known, BY_COPY, BY_FLOOR), warehouse(known, rows()), 10**9)
+    both = known.model_copy(update={"same_rows": [near, far_]})
+    d = charge()
+    d.calculation = once(both, asking(which(BY_COPY, BY_DESK), which(BY_FLOOR, BY_COPY)))
+    assert len(d.calculation.settled) == 2 and dc.as_read(both, d, [d]) is not None
+    # The nearest are one still, and the floor's branch is another for a loan.
+    assert dc.as_read(known, d, [d]) is None
+
+
 def test_a_calculation_stands_while_its_relations_reach_one_row():
     known = measured(library(), rows())
     d = charge()
@@ -305,12 +357,24 @@ def test_a_calculation_stands_while_its_relations_reach_one_row():
     # One of them is a relation no longer: what is left is the only one, whichever it is.
     for gone in ("copy", "desk"):
         assert stands(measured(library(gone), rows())), gone
-    assert not stands(measured(library("copy", "desk_branch"), rows()))
+    # Neither is, and what is known is of other tables: it goes by one no one asked about.
+    [known_] = known.same_rows
+    of_desks = known_.model_copy(update={"table": DESKS, "paths": [["floor"], ["desk"]]})
+    neither = library("copy", "desk_branch")
+    for facts in ([], [of_desks]):
+        assert not stands(neither.model_copy(update={"same_rows": facts}))
     # One goes by other columns now, or the calculation by a relation that was not asked of.
     moved = joined("desk_branch", DESKS, BRANCHES, ("desk_id", "branch_id"))
     assert not stands(measured(library(desk_branch=moved), rows()))
+    # What the rows say of it is asked of it as it is now, and never of what it was.
+    moved, held = joined("desk_branch", DESKS, BRANCHES, ("floor_id", "branch_id")), rows()
+    held[DESKS] = [(desk, branch, branch) for desk, branch, _ in held[DESKS]]
+    now = measured(library(desk_branch=moved), held)
+    assert stands(now) and not stands(now.model_copy(update={"same_rows": known.same_rows}))
     nearer = joined("near", LOANS, BRANCHES, ("copy_id", "branch_id"))
-    assert not stands(measured(library(near=nearer), rows()))
+    now = library(near=nearer)
+    assert not stands(measured(now, rows()))
+    assert not stands(now.model_copy(update={"same_rows": known.same_rows}))
 
 
 # ---- relations of more joins than another, read for the question (same_rows.read_ways) -----
@@ -390,6 +454,16 @@ def test_a_longer_relation_that_parts_at_one_row_leaves_the_question(kind, ended
     read = by_rows(known, held)
     found = once(known, asking(which(BY_FLOOR, BY_COPY)), read=read)
     assert (found.held, found.why, found.settled, read.ended) == (None, "open", [], [ended])
+
+
+def test_two_of_three_that_are_one_leave_the_question():
+    known, held = library(), nearly("one side")
+    read = by_rows(known, held)
+    three = asking(which(BY_COPY, BY_DESK, BY_FLOOR))
+    assert once(measured(known, held), three, read=read).why == "open"
+    assert read.ended == ["apart"]
+    # Of the two that are one it was not asked.
+    assert once(measured(known, held), asking(which(BY_COPY, BY_DESK))).held is not None
 
 
 def test_a_row_neither_reaches_by_is_no_difference():
@@ -619,6 +693,9 @@ def test_an_analysis_of_another_source_keeps_it_and_reads_nothing():
     read, made = analysed(known, held, sent, source="o", **of(known, d, d))
     assert (read.same_rows, made, sent) == ([question.fact], [], [])
     assert dc.as_read(read, d, [d]) is not None
+    # Not known, they are no more read for being asked about: they are the other source's.
+    read, made = analysed(known, held, sent, source="o", asked=[question.ways])
+    assert (read.same_rows, made, sent) == ([], [], [])
 
 
 def test_what_several_ask_is_read_once_and_nothing_the_rest_tells():

@@ -1079,7 +1079,7 @@ def _but_for_relations(
     if found.why != "open":
         return found
     asked = _recorded(wrote).missing
-    if not asked or any(lack.why != "which_join" or not lack.ways for lack in asked):
+    if not asked or not all(lack.ways for lack in asked):
         return found
     whole = held_to_words(view, d, named, {**wrote, "missing": []}, rules, headings)
     if not isinstance(whole, ReadCalculation) or whole.held is None:

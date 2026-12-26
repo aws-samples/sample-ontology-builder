@@ -442,7 +442,7 @@ def test_what_a_definition_asks_between_is_read_with_the_relationships(
         )
 
     def asked(read_beside, **more):
-        return SettledRelation(name="b", ways=ways, read=fact.read, analysis=read_beside, **more)
+        return SettledRelation(name="b", ways=ways, analysis=read_beside, **more)
 
     _keep_pending(records, run.project_id, defined("Charge", asked(run.id, fact=fact)))
     _keep_pending(records, run.project_id, defined("Late charge", asked("before", fact=fact)))
