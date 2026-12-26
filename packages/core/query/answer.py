@@ -188,7 +188,15 @@ from core.query.service_choice import (
     service_gate,
     spec_columns,
 )
-from core.query.settle import SenseReading, by_sense, settle
+from core.query.settle import (
+    NO_TIME,
+    SenseReading,
+    by_sense,
+    on_which_date,
+    row_dates,
+    settle,
+    stated_on,
+)
 from core.query.shared_names import shared_name_notes
 from core.query.shown_reason import shown_clarification, shown_reason
 from core.query.shown_values import (
@@ -1297,7 +1305,8 @@ def _spec_path(
     # already and cannot be computed (proposals.asked_again): it takes no other check's turn.
     partial_spent = 0
     # The reading spent on a refusal for want of what the catalog or this conversation
-    # holds (_missing_found): once, taking no other check's turn.
+    # holds (_missing_found), or of the date a period is stated on where the rows counted have
+    # one (settle.on_which_date): once, taking no other check's turn.
     missing_spent = 0
     # Whether a reading was sent back for a value the person's answers quote that its labels
     # do not write (told_parts.spec_quotes_unheld): once, whichever reading it was.
@@ -2071,13 +2080,34 @@ def _spec_path(
                 spec, ended = _metric_asks(result, spec, state.snapshot, question, chosen)
         if sense_refused and (ended is None or ended[0].status != "needs_clarification"):
             result.spec = spec
-            return result.model_copy(
+            refused = result.model_copy(
                 update={
                     "status": "not_answerable",
                     "message": sense_refused,
                     "refusal": sense_refusal,
                 }
-            ), None
+            )
+            if reading.code != NO_TIME:
+                return refused, None
+            which = on_which_date(state.snapshot, spec)
+            if which and not (missing_spent or authored.replayed or state.via_repair):
+                again = replace(
+                    state.mend(attempt, spec, which, SENT_BACK, PERIOD_UNDATED),
+                    readings=state.readings + 1,
+                )
+                if again.can_read(attempt + 1):
+                    # A period of a table's own rows that names none of the dates they have (the
+                    # members of March): read once more, told which there are. None is taken for
+                    # it, were there one alone: those who joined in March are not its members.
+                    sent_back.append(note(PERIOD_UNDATED, measures=reading.params["measure"]))
+                    missing_spent, state = 1, again
+                    continue
+            if not row_dates(state.snapshot, spec) and stated_on(spec) is None:
+                # Rows of no date at all, and none said: refused, for every path.
+                return refused, None
+            # Read so again, or a total up to a day, or stated on a date these rows do not
+            # reach: a later path, told so, writes it in SQL.
+            return refused, _fell("compile", sense_refused, code=reading.code)
         if ended is not None:
             return ended
         from core.query.alike_tables import _read as spec_tables
@@ -2546,6 +2576,8 @@ def _left_unasked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[AskedOut
 # path writes the SQL.
 FORMULA_SHAPE = "definition.formula"
 FORMULA_SENT_BACK = "sent_back.formula_uncomputed"
+# The code a reading is sent back by whose period names no date of the rows it counts.
+PERIOD_UNDATED = "sent_back.period_undated"
 
 
 def _gate_code(shape: str) -> str:

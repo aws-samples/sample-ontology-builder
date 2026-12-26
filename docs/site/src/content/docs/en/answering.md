@@ -188,6 +188,14 @@ A question may name a period relative to today, such as "last week", but the dat
 
 For example, when the data ends on 14 February 2006 and "last week" is asked long after, the answer reads: "Counted for last week (2006-02-06~2006-02-12), back from the data's newest payment date, 2006-02-14." The first reading, counted from today, stays in the answer as a fall-through record of kind `period.data_clock`.
 
+### The Date a Period Is On
+
+A figure that counts a table's own rows has no date of its own when it is no metric and the table holds neither events nor daily states: a count of members, not of what they did. The spec then names the date its period is on (`period.column`), one of the rows counted or of the row each of them belongs to.
+
+- When it names none, or a date those rows do not have, the spec is sent back to the model once, with the dates they do have (`sent_back.period_undated`)
+- Knoria never takes a date for it, even when the rows have only one: the members of March are not the members who joined in March, and only the question says which is meant
+- When the date is still missing, the next path is tried (`sense.no_time`). Rows that have no date at all are refused with the same code
+
 ### A Period of Each Figure's Own
 
 When one period covers the whole question, the spec holds it once and the compiler applies it to every figure. When the periods differ ("the sign-ups of March and of April"), each figure holds its own as conditions on a date column. Code then checks those conditions against the words of the question that state a period, which the model lists in the spec:

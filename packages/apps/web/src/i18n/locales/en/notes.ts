@@ -502,6 +502,8 @@ export default {
       'The first reading said {{names}} were missing, which the catalog or this conversation holds, so it was read again.',
     formula_uncomputed:
       'The first reading did not compute {{words}} as the document defines it, so it was read again.',
+    period_undated:
+      'The first reading did not put the period of {{measures}} on a date of the rows it counts, so it was read again.',
   },
   figure: {
     document_definition_used:

@@ -875,6 +875,7 @@ SAID_NOTES = frozenset(
         "sent_back.condition_dropped",
         "sent_back.missing_found",  # the names a refusal said were missing
         "sent_back.formula_uncomputed",  # the documents' words a reading did not compute
+        "sent_back.period_undated",  # the figures whose period was on no date of their rows
         "figure.other_definition",
         "figure.project_definition",
         "table.alike",

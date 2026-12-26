@@ -28,6 +28,7 @@ from core.query.asked_words import READER
 from core.query.notes import Note, note
 from core.query.period_coverage import periods_said, unheld
 from core.query.spec import (
+    ColumnRef,
     Condition,
     ConditionTree,
     Measure,
@@ -207,6 +208,10 @@ def _senses(kinds: tuple[str, ...], language: str) -> str:
     return ", ".join(words)
 
 
+# A sense of time stated of figures none of which has a time to read it by.
+NO_TIME = "sense.no_time"
+
+
 @dataclass(frozen=True)
 class SenseReading:
     """The spec with each metric read as the question's sense of time says, what the
@@ -267,6 +272,88 @@ def _own_date(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) ->
     if table.id not in _reached(snapshot, measure.table):
         return None
     return f"{table_label(snapshot, table.id)}.{column.label or column.name}"
+
+
+@dataclass(frozen=True)
+class RowDate:
+    """A date a counted row has: a column of its own table, or of the table whose row it
+    belongs to; `clock` where it is only when the row was written (time_sense.py)."""
+
+    table: str
+    column: str
+    label: str
+    own: bool
+    clock: bool
+
+
+def row_dates(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[RowDate]:
+    """The dates a period over what happened could be stated on for the figures of `spec` that
+    count a table's own rows and have no time of their own (by_sense's sense.no_time): those of
+    the table counted, then those of each table its rows belong to, the nearest first. Any of
+    them named, _own_date reads it; none is taken unnamed (the members of March are not those
+    who joined in March unless the question says so). When a row was written is among them only
+    where it is the one date there is."""
+    counted = spec.over.measures if spec.over is not None else spec.measures
+    tables = {t.id: t for t in snapshot.tables}
+    found: dict[tuple[str, str], RowDate] = {}
+    for measure in counted:
+        if measure.metric or measure.table not in tables:
+            continue
+        for table in (tables[t] for t in _reached_in_turn(snapshot, measure.table) if t in tables):
+            own = table.id == measure.table
+            for column in filter(_dated, table.columns):
+                label = column.label or column.name
+                found.setdefault(
+                    (table.id, column.name),
+                    RowDate(
+                        table.id,
+                        column.name,
+                        label if own else f"{table_label(snapshot, table.id)}.{label}",
+                        own,
+                        record_keeping(table, column.name),
+                    ),
+                )
+    return [d for d in found.values() if not d.clock] or list(found.values())
+
+
+# The dates the writer is told of, the nearest first: enough to choose from, never the catalog
+# told again.
+_MOST_DATES = 20
+# What the writer is told of a period it stated on no date of the rows its figures count, where
+# they have dates (row_dates): the answer path sends that reading back once with it.
+_ON_WHICH_DATE = (
+    "이 수치는 지표가 아니라 테이블의 행을 셉니다. 그래서 질문이 말한 기간을 그 행의 어느 날짜로 "
+    "보는지 적어야 합니다.{named} 세는 행이 가진 날짜는 다음과 같습니다:\n{dates}\n"
+    "질문의 기간이 이 가운데 어느 날짜를 말하는지 정해, 그 컬럼을 기간의 column에 적어 다시 "
+    "답하세요(period.column, 상대로 말한 기간이면 period_relative.column). 질문과 정의로 정할 수 "
+    "없으면 어느 날짜인지 되물으세요. 질문이 기간을 말하지 않았다면 time_sense는 unstated입니다."
+)
+
+
+def stated_on(spec: QuerySpec) -> ColumnRef | None:
+    """The date `spec` states its period on (an inner question's own period first), if it names
+    one."""
+    asked = (spec.over.period if spec.over is not None else None) or spec.period
+    asked = asked or spec.period_relative
+    return asked.column if asked is not None else None
+
+
+def on_which_date(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str:
+    """What the writer of `spec`, refused as sense.no_time, is told of the dates its rows have,
+    where a period over what happened could be read on one of them; "" where none could."""
+    if spec.time_sense != "period" or not (dates := row_dates(snapshot, spec)):
+        return ""
+    named = stated_on(spec)
+    lines = [
+        f"- {d.table}.{d.column} ({d.label}): "
+        + ("세는 행의 날짜" if d.own else "세는 행이 속한 행의 날짜")
+        + (", 그 행이 기록된 때" if d.clock else "")
+        for d in dates[:_MOST_DATES]
+    ]
+    return _ON_WHICH_DATE.format(
+        named=f" 적은 {named.table}.{named.column}은(는) 그 행의 날짜가 아닙니다." if named else "",
+        dates="\n".join(lines),
+    )
 
 
 def _dated(column: ColumnKnowledge) -> bool:
@@ -611,17 +698,20 @@ def _history(
 
 def _reached(snapshot: KnowledgeSnapshot, start: str) -> set[str]:
     """The tables a table's rows reach N:1, itself among them."""
-    found, frontier = {start}, [start]
-    while frontier:
-        here = frontier.pop()
+    return set(_reached_in_turn(snapshot, start))
+
+
+def _reached_in_turn(snapshot: KnowledgeSnapshot, start: str) -> list[str]:
+    """The tables a table's rows reach N:1: itself, then the nearest before the farther."""
+    found = [start]
+    for here in found:  # those found on the way are read after it
         for j in snapshot.joins:
             if (
                 j.child_table == here
                 and j.cardinality in ("N:1", "1:1")
                 and j.parent_table not in found
             ):
-                found.add(j.parent_table)
-                frontier.append(j.parent_table)
+                found.append(j.parent_table)
     return found
 
 
@@ -787,7 +877,7 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         # A spec of no figure at all (its breakdowns listed) has none to name: the plan says it does
         # not plan a sense of time there yet (plan.unplanned time_sense), a later path tries.
         named = [m.label for m in spec.measures if not m.derive] or [spec.measures[0].label]
-        return _refused(spec, "sense.no_time", measure=", ".join(named))
+        return _refused(spec, NO_TIME, measure=", ".join(named))
     return SenseReading(
         spec.model_copy(update={"measures": measures}), tuple(notes), read=tuple(read)
     )

@@ -484,6 +484,8 @@ export default {
       '最初の解釈がないとした {{names}} がカタログまたはこの会話にあるため、解釈し直させました。',
     formula_uncomputed:
       '最初の解釈が文書の定義する {{words}} をその定義どおりに計算しなかったため、解釈し直させました。',
+    period_undated:
+      '最初の解釈が {{measures}} の期間を、数える行の日付で書かなかったため、解釈し直させました。',
   },
   figure: {
     document_definition_used:
