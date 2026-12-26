@@ -276,8 +276,9 @@ def as_read(
         return None
     if any(map(_read_apart, now.values())):
         return None
-    # What is made of a word its document counts from a day on is not told from which day on.
-    if any(_from_a_day(o.calculation) for of in now.values() for o in of):
+    # What its document counts from a day on, whatever is made of it is counted from that day too.
+    since = [None, held.since.rows] if held.since is not None else [None]
+    if any(_rows_since(o.calculation) not in since for of in now.values() for o in of):
         return None
     # A word it is made of is a number over many rows, which it takes of one of them.
     if any(taken_of_one(d.calculation, o.calculation) for of in now.values() for o in of):
@@ -1047,10 +1048,15 @@ def _from_one_day(a: HeldDefinition, b: HeldDefinition) -> bool:
     return (a.since and a.since.rows) == (b.since and b.since.rows)
 
 
-def _from_a_day(read: ReadCalculation | None) -> date | None:
-    """The day from which on what was read is counted so (HeldDefinition.since)."""
+def _rows_since(read: ReadCalculation | None) -> Condition | None:
+    """The rows of the day from which on what was read is counted so (HeldDefinition.since)."""
     since = (read.held or {}).get("since") if read is not None else None
-    return None if since is None else day_of(str(Since.model_validate(since).rows.value))
+    return Since.model_validate(since).rows if since is not None else None
+
+
+def _from_a_day(read: ReadCalculation | None) -> date | None:
+    rows = _rows_since(read)
+    return day_of(str(rows.value)) if rows is not None else None
 
 
 def _of_days(view: KnowledgeSnapshot, *read: HeldDefinition) -> set[tuple[str, str]]:

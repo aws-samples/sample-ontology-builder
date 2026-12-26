@@ -301,17 +301,34 @@ def test_a_sentence_read_with_no_day_says_less_than_the_calculation():
     assert short_of_rules(KENNEL, [plain]) == set()
 
 
-def test_a_question_is_given_one_and_nothing_made_of_it():
+def test_what_is_made_of_one_is_given_to_a_question_where_it_counts_from_the_same_day():
+    """Its rows before that day are its document's to say too, and the question asks of them."""
     d = defined(EN, record(EN))
     assert dc.as_read(KENNEL, d, [d]).since.rows.value == DAY
-    pinned = {EN.word: dc.says(d)}
     aside = [{"quote": EN.since, "why": "note"}]
     plain = defined(EN, {**record(EN), "from_day": None, "left_out": aside})
-    made = plain.model_copy(update={"word": "Load twice"})
-    kept = plain.calculation.held | {"id": document_id("guide", made.word), "term": made.word}
-    made.calculation = plain.calculation.model_copy(update={"held": kept, "written_with": pinned})
-    assert dc.as_read(KENNEL, made, [made, d]) is None
-    assert dc.as_read(KENNEL, made, [made, plain]) is not None
+    pinned = {EN.word: dc.says(d)}
+
+    def made(of_: DocumentDefinition) -> DocumentDefinition:
+        found = of_.model_copy(update={"word": "Load twice"})
+        kept = of_.calculation.held | {"id": document_id("guide", found.word), "term": found.word}
+        update = {"held": kept, "written_with": pinned}
+        found.calculation = of_.calculation.model_copy(update=update)
+        return found
+
+    each = {"dated": d, "plain": plain}
+    given = {
+        (a, b): dc.as_read(KENNEL, made(each[a]), [made(each[a]), each[b]]) is not None
+        for a in each
+        for b in each
+    }
+    assert given == {
+        ("dated", "dated"): True, ("dated", "plain"): True,
+        ("plain", "dated"): False, ("plain", "plain"): True,
+    }  # fmt: skip
+    later = d.model_copy(update={"calculation": d.calculation.model_copy(deep=True)})
+    later.calculation.held["since"]["rows"]["value"] = "2031-06-01"
+    assert dc.as_read(KENNEL, made(d), [made(d), later]) is None
 
 
 def test_a_formula_code_reads_is_none_where_its_document_counts_from_a_day():
