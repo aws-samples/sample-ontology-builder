@@ -172,6 +172,31 @@ def test_an_ad_hoc_figure_takes_the_named_date_then_its_trend_s_then_asks_which(
     assert "ordered_on" in asked.text and "shipped_on" in asked.text
 
 
+def test_the_rows_of_two_dates_are_asked_which_the_days_are_of():
+    """No figure: the users who ordered in July."""
+    who = Dimension(table="dw.orders", column="user_id", label="유저")
+    asked = refused("time.ambiguous", QuerySpec(answerable=True, dimensions=[who], period=JULY))
+    assert asked.params["table"] == asked.params["table_label"] == "dw.orders"
+    assert "ordered_on" in asked.text and "shipped_on" in asked.text
+
+
+def test_every_bucket_of_a_trend_reads_a_metric_by_its_own_date_beside_another_table_s():
+    """The year and the month of one day: of the metric's own, not a year of the one and a month
+    of the other."""
+    trend = [
+        Dimension(table="dw.orders", column="shipped_on", label=grain, time_grain=grain)
+        for grain in ("year", "month")
+    ]
+    logs = Measure(table="dw.logs", aggregation="count", label="접속")
+    for figure, day in (
+        (Measure(metric="dw.orders.ordered", label="주문액"), "ordered_on"),
+        (amount(), "shipped_on"),
+    ):
+        spec = QuerySpec(answerable=True, measures=[figure, logs], dimensions=trend)
+        read = [[d.column.name for d in part.dimensions] for part in bound(spec).parts]
+        assert read == [[day] * 2, ["event_dt"] * 2]
+
+
 def test_without_a_period_a_figure_of_two_dates_takes_none():
     [m] = bound(QuerySpec(answerable=True, measures=[amount()])).measures
     assert isinstance(m, TimelessMeasure)

@@ -320,6 +320,25 @@ def test_figures_of_two_tables_meet_on_the_same_month_whatever_their_times_are_w
     assert found == [("2026-07-01", 2.0), ("2026-08-01", 0.5)]
 
 
+def test_a_condition_on_one_side_of_a_shared_axis_keeps_both_tables_and_says_what_it_read():
+    """The channel of the campaigns alone is asked for: the purchases are kept by their own."""
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="g.purchases.revenue", label="매출"),
+            Measure(metric="g.campaigns.spend", label="광고비"),
+        ],
+        filters=[Condition(table="g.campaigns", column="channel", op="=", value="ads")],
+    )
+    rows = {
+        "g.purchases": [*MARKET_ROWS["g.purchases"], ("search", date(2026, 7, 5), 100.0)],
+        "g.campaigns": [*MARKET_ROWS["g.campaigns"], ("search", datetime(2026, 7, 5), 50.0)],
+    }
+    assert run(MARKET, spec, rows) == [(45.0, 30.0)]
+    [said] = [n for n in compiled(MARKET, spec).notes if n.code == "across.axis"]
+    assert said.params == {"a": "campaigns.channel", "b": "purchases.channel", "n": 2}
+
+
 def test_a_time_bucket_is_a_day_whatever_the_column_is_written_as():
     spec = QuerySpec(
         answerable=True,

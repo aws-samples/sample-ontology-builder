@@ -5,8 +5,8 @@ answer says once which was followed and what says they are one. One that names i
 followed as named. Synthetic tables only."""
 
 import random
-from collections import Counter
-from datetime import date, timedelta
+from collections import Counter, defaultdict
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -36,6 +36,7 @@ from test_same_rows import (
 from core.knowledge.model import (
     Concept,
     ConceptBinding,
+    JoinVerification,
     MetricKnowledge,
     SameRows,
 )
@@ -50,7 +51,10 @@ from core.query.spec import (
     Dimension,
     Expression,
     InnerQuery,
+    LabelBranch,
+    Labels,
     Measure,
+    Period,
     QuerySpec,
     Window,
 )
@@ -189,6 +193,22 @@ def test_one_column_s_joins_read_as_one_register_the_things_by_either():
     assert len(answered(known, rows, every(payer, of_region(BUYER)))) == 33
 
 
+@pytest.mark.parametrize(("lost", "left"), [(PAYER, CODE), (CODE, PAYER)])
+def test_the_things_are_kept_by_one_beside_another_no_reference_can_be_read_by(lost, left):
+    """Of three, one is not as its measurement says: a reference that names it is refused, and
+    one that names either of the others is of the one relationship still."""
+    known, rows = world(joins=(BUYER, PAYER, CODE))
+    rows[CUSTOMER] += [(f"c{i}", f"k{i}", f"name {i}", "r1") for i in range(30, 33)]
+    known = measured(known, rows)
+    proof = JoinVerification(
+        project_id="another", source_id="s", signature="", measured_at=datetime.now(UTC)
+    )
+    known = changed(known, lost, verification=proof)
+    assert refused(known, every(customer(), of_region(lost))) == "join.unverified_scope"
+    for via in ((), (BUYER,), (left,)):
+        assert answered(known, rows, every(customer(), of_region(*via))) == OF_R1
+
+
 def test_two_breakdowns_are_of_the_things_both_may_be_read_by():
     known, rows = listed()
     names = customer("name")
@@ -313,6 +333,20 @@ def test_the_name_beside_a_column_of_a_table_reached_is_that_column_s():
     assert answered(known, rows, asked) == [("r1", "region 1", 114)]
 
 
+def test_a_class_of_the_names_does_not_take_the_name_s_place():
+    """By customer and by whether it is one of two names: a class of a name is not the name."""
+    known, rows = world()
+    known = measured(called(known), rows)
+    two = LabelBranch(when=of_names(), label="one of the two")
+    of_two = Dimension(
+        table=INVOICE, label="class", labels=Labels(branches=[two], otherwise="another")
+    )
+    spec = by().model_copy(update={"dimensions": [customer(), of_two]})
+    got = {row[0]: row[1:] for row in answered(known, rows, spec)}
+    assert len(got) == 30
+    assert got["c1"] == ("name 1", "one of the two", 32) and got["c2"] == ("name 2", "another", 34)
+
+
 # ---- the relationship followed is said ----------------------------------------------------
 
 
@@ -336,6 +370,14 @@ def test_the_note_says_what_the_analysis_read_and_when():
         "어느 관계로 읽어도 같은 customer에 연결되어 invoice → customer(buyer) 관계로 "
         "읽었습니다. 그 뒤에 들어온 행은 확인하지 않았습니다."
     )
+
+
+def test_the_rows_read_are_said_by_what_their_table_is_called():
+    known, _ = told_on()
+    [told] = said(compile_plan(retabled(known, INVOICE, label="청구서"), by()))
+    assert told.params["seen"] == note("same_rows.counted", table="청구서", n=60)
+    [told] = said(compile_plan(retabled(known, INVOICE, label=""), by()))
+    assert told.params["seen"] == note("same_rows.counted", table="invoice", n=60)
 
 
 def test_only_the_rows_that_reach_one_are_counted():
@@ -450,6 +492,75 @@ def test_a_condition_on_figures_of_two_tables_says_it_once_with_the_breakdown():
     assert got == [("name 1", 32, 3), ("name 2", 34, 3)]
     # The condition alone.
     assert len(said(compile_plan(known, side_by_side(filters=[asked])))) == 1
+
+
+def test_a_condition_on_what_the_other_table_calls_it_says_it_too():
+    """The visits' own customer is no column of the invoices: they are kept by the customer both
+    tables name, read by the one followed."""
+    known, rows = visited(*world())
+    asked = Condition(table=VISIT, column="customer", op="in", value=["c1", "c2"])
+    assert refused(known, side_by_side(filters=[asked])) == "path.ambiguous"
+    known = measured(known, rows)
+    planned = compile_plan(known, side_by_side(filters=[asked]))
+    [told] = said(planned)
+    assert told.params["relationship"] == "invoice → customer(buyer)"
+    assert _ran(filled(known, rows), planned.sql) == [(66, 6)]
+    assert selected_notes(known, side_by_side(filters=[asked])) == []
+
+
+def test_what_two_tables_name_alike_is_asked_about_by_the_way_to_each():
+    """The visits' region is a region's and an area's, and the invoices lead to both: which of
+    them they are read by is asked, each by the tables and the columns it goes through."""
+    known, _ = visited(*world(joins=(BUYER,)))
+    area = known.table(REGION).model_copy(update={"id": "d.area", "name": "area", "label": "area"})
+    held = {t: [*known.table(t).columns, ident(c)] for t, c in ((VISIT, "at"), (INVOICE, "area"))}
+    known = known.model_copy(update={"tables": [*known.tables, area]})
+    for table_, columns in held.items():
+        known = retabled(known, table_, columns=columns)
+    more = [
+        joined("at_region", VISIT, REGION, ("at", "id")),
+        joined("at_area", VISIT, area.id, ("at", "id")),
+        joined("sold_in", INVOICE, area.id, ("area", "id")),
+    ]
+    known = known.model_copy(update={"joins": [*known.joins, *more]})
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(known, side_by_side(Dimension(table=VISIT, column="at", label="where")))
+    refusal = error.value
+    ways = "invoice → customer(buyer) → region(region), invoice → area(area)"
+    assert (refusal.code, refusal.params["routes"]) == ("path.ambiguous", ways)
+    assert ways in refusal.text
+    assert refusal.params["chains"] == "buyer → region, sold_in"
+
+
+def of_two_spans(*dimensions):
+    """Of the invoices of two weeks and of the two before them, each of its own days."""
+    start, end = (READ_ON + timedelta(days=days) for days in (14, 27))
+    before = AMOUNT.model_copy(update={"label": "before", "period_shift": "previous"})
+    spec = side_by_side(*dimensions, measures=(AMOUNT, before))
+    return spec.model_copy(update={"period": Period(start=start, end=end)})
+
+
+def test_a_relationship_named_is_followed_in_each_part():
+    """By the region of the payer, who is never the buyer here."""
+    known, rows = busy()
+    rows[INVOICE] = [(*r[:2], f"c{(i + 1) % 30}", *r[3:]) for i, r in enumerate(rows[INVOICE])]
+    region_of = {row[0]: row[3] for row in rows[CUSTOMER]}
+    expected = defaultdict(lambda: [0, 0])
+    for _, _, payer, _, amount, issued_on in rows[INVOICE]:
+        if (days := (issued_on - READ_ON).days) < 28:
+            expected[region_of[payer]][days < 14] += amount
+    asked = of_two_spans(customer("region", PAYER))
+    got = {row[0]: [n or 0 for n in row[1:]] for row in answered(known, rows, asked)}
+    assert got == expected
+
+
+def test_a_name_asked_beside_its_key_is_shown_once_in_figures_of_two_spans_too():
+    known, rows = busy()
+    known = measured(known, rows)
+    who = Dimension(table=VISIT, column="customer", label="who")
+    got = answered(known, rows, of_two_spans(who, customer("name", PAYER)))
+    assert {len(row) for row in got} == {4}
+    assert all(row[1] == f"name {row[0][1:]}" for row in got)
 
 
 @pytest.mark.parametrize("carrying", [("buyer", "payer"), ("payer", "buyer")])
@@ -690,6 +801,22 @@ def test_a_question_counts_as_by_one_relationship_alone_and_says_once_that_it_fo
         seen[shape, unnamed] += 1
     assert {shape for shape, how in seen if how is True} == set(SHAPES), seen
     assert sum(n for (_, how), n in seen.items() if how == "refused") < 10, seen
+
+
+def test_the_day_of_each_of_two_named_is_no_day_of_itself():
+    """The day the buyer joined, by the day the payer did: each is named, and the two that the
+    analysis read as one are two that the question tells apart. Named once, it is the one."""
+    known, rows = busy()
+    known = measured(known, rows)
+    day = ColumnRef(table=CUSTOMER, column="joined_on")
+    by_buyer, by_payer = (day.model_copy(update={"via": [role]}) for role in (BUYER, PAYER))
+
+    def within(anchor):
+        window = Window(column=by_buyer, anchor=anchor, start_days=0, end_days=1)
+        return by().model_copy(update={"dimensions": [], "windows": [window]})
+
+    assert answered(known, rows, within(by_payer)) == [(sum(range(60)),)]
+    assert refused(known, within(day)) == "window.anchor_self"
 
 
 def test_a_fact_kept_from_before_is_of_the_day_it_was_read():
