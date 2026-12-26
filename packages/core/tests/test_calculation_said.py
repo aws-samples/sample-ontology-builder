@@ -356,6 +356,14 @@ def test_a_number_written_in_letters_is_told_with_them(language):
     assert codes_of(read_as(d, twice)) == ["number_invented"]
 
 
+def test_digits_and_a_part_of_a_word_are_no_letters_of_a_number():
+    said = "A check is hot where its heat is over 80, and hottest over fourteen hundred."
+    d = definition("Hot check", said)
+    for letters in ("80", "four", "teen"):
+        found = codes_of(read_as(d, over_n("its heat is over 80", 12, (letters, 12))))
+        assert "number_invented" in found
+
+
 @pytest.mark.parametrize(
     ("said", "letters", "stand"),
     [
@@ -368,6 +376,8 @@ def test_a_number_written_in_letters_is_told_with_them(language):
         ("the weight of it", "eight", False),
         ("over 5 or five5", "five", False),
         ("五分以内に着く", "五", True),
+        ("ランクB五点以上", "五", True),
+        ("上限はtwelve度", "twelve", True),
         ("その三パーセントを足す", "三パーセント", True),
         ("十五分以内", "五", False),
         ("五十分以内", "五", False),
@@ -420,6 +430,16 @@ def test_a_share_is_the_part_it_is_and_the_whole_with_it_put_on(said, number, sq
     wrote["numbers"] = [{"words": number[0], "value": number[1]}] if number else []
     found = codes_of(read_as(definition("Wear", words, kind="metric"), wrote))
     assert found == [] if held else "number_invented" in found
+
+
+def test_a_number_beside_the_same_digits_put_on_the_whole_is_still_left_unsaid():
+    """1.05 is written itself: the 5 of 5 days is no share of 5% put on."""
+    words = "The wear is 1.05 of the heat, looked at for 5 days."
+    wrote = {"kind": "figure", "figure": "checks.heat * 1.05", "says_how": words}
+    wear = definition("Wear", words, kind="metric")
+    assert codes_of(read_as(wear, wrote)) == ["number_unused"]
+    share = definition("Wear", "The wear is 1.05 of the heat, 5% on top of it.", kind="metric")
+    assert codes_of(read_as(share, wrote | {"says_how": share.meaning})) == []
 
 
 def test_a_number_of_another_word_s_rule_is_that_word_s_in_letters_too():

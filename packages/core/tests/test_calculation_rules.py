@@ -305,6 +305,36 @@ def test_a_rule_of_kinds_of_the_word_that_says_the_word_may_be_of_the_word(
     ]
 
 
+@pytest.mark.parametrize(
+    ("says", "quote", "kinds", "of_the_word"),
+    [
+        # The word stands beside its kinds in the analysis's words, or in the document's.
+        ("From May takings count a cot.", "Old takings: a cot too.", ("Old takings",), True),
+        ("Old takings count a cot.", "Takings count a cot.", ("Old takings",), True),
+        ("Old takings count a cot.", "Old takings count a cot.", ("Old takings",), False),
+        ("OLD TAKINGS count a cot.", "", ("Old takings",), False),
+        # A longer kind is one, whatever shorter one it is made of.
+        (
+            "Old takings per new takings are worked out by hand.",
+            "",
+            ("Old takings", "Old takings per new takings"),
+            False,
+        ),
+        # Another word of the definition's is not the one they are kinds of.
+        ("Old takings are shown beside the rebate.", "", ("Old takings",), False),
+        ("Old takings are shown beside takings and the rebate.", "", ("Old takings",), True),
+    ],
+)
+def test_the_word_is_said_by_itself_beside_its_kinds(says, quote, kinds, of_the_word):
+    memo = [said(n, "metric", "18.", kind) for n, kind in enumerate(kinds)]
+    memo.append(said(7, "rule", says, quote=quote))
+    bearing = bears(Bearing(statement="s7", on=[f"s{n}" for n in range(len(kinds))]))
+    words = ["Takings", "Rebate"]
+    [rule] = rules_saying(memo, definitions_said(HOTEL, words), [], bearing, words)
+    named = ", ".join(kinds)
+    assert (rule.about, rule.kinds) == (("", named) if of_the_word else (named, ""))
+
+
 # ---- every rule given is answered ----------------------------------------------------
 
 TAKINGS = definition("Takings", "Takings are what the stays paid.")
