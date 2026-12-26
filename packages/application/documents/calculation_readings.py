@@ -61,7 +61,15 @@ from application.knowledge.document_definitions import (
 from application.knowledge.expansion_store import ExpansionRepository
 from core.analysis.athena import QueryResult
 from core.documents.bearings import DocumentBearings, parts_of
-from core.documents.definition_rules import Rule, rules_on, rules_saying, rulings, words_changed
+from core.documents.definition_rules import (
+    LimitSaid,
+    Rule,
+    rules_limiting,
+    rules_on,
+    rules_saying,
+    rulings,
+    words_changed,
+)
 from core.documents.given_rules import plain
 from core.documents.model import DocumentAnalysis
 from core.knowledge.codes_told import Place, places_read, places_told
@@ -189,13 +197,14 @@ class _Relations:
 @dataclass
 class _Asked:
     """A definition to be read, with those its words name, those it is held among, those that
-    say what its codes are (the document and the word of each), and where what is read of it
-    is kept."""
+    say what its codes are (the document and the word of each), the limits a reading of it took
+    from its rules, and where what is read of it is kept."""
 
     d: DocumentDefinition
     named: list[DocumentDefinition]
     related: list[DocumentDefinition]
     coded: frozenset[tuple[str, str]]
+    limits: frozenset[LimitSaid] = frozenset()
     key: str = ""
 
 
@@ -371,13 +380,15 @@ class CalculationReader:
             named: list[DocumentDefinition],
             related: list[DocumentDefinition],
             coded: frozenset[tuple[str, str]],
+            limits: frozenset[LimitSaid],
         ) -> tuple[list[Rule], dict[str, Any]] | ReadCalculation | None:
             """The rules a definition is read with, its own document's first, and what they
             were looked for by (ReadCalculation: the analysis of each document, the words its
             own word holds, those that say its codes: `coded`); none while its own document's
-            are not read. None: another document's, which may change it, are still to be read.
-            A reading of none: more documents may change it, or more rules bear on it, than are
-            read right for one definition."""
+            are not read. With them those of these documents that write one of `limits`. None:
+            another document's, which may change it, are still to be read. A reading of none:
+            more documents may change it, or more rules bear on it, than are read right for
+            one definition."""
             if stated(document) is None:
                 return [], {}
             built_on = [o.word for o in named]
@@ -437,6 +448,10 @@ class CalculationReader:
                     these = says_these if at in beyond else says
                     more = rules_saying(analysis.statements, these, said, bearings, mine)
                     found += [r for r in more if r.says not in placed]
+                if limits:
+                    placed = {r.says for r in found}
+                    more = rules_limiting(analysis.statements, limits, said)
+                    found += [r for r in more if r.says not in placed]
                 its = self.documents.get(project, at)
                 if at != document:
                     found = [r._replace(of=its.name if its else at) for r in found]
@@ -495,7 +510,7 @@ class CalculationReader:
             """Finds the rules a definition is read with, and where what is read of all that is
             kept. Why it is read with none, where it is not to be read; its key empty, where
             another document's are to be read first."""
-            found = ruled(one.d, one.named, one.related, one.coded)
+            found = ruled(one.d, one.named, one.related, one.coded, one.limits)
             if found is None or isinstance(found, ReadCalculation):
                 one.key = ""
                 return found
@@ -533,20 +548,24 @@ class CalculationReader:
 
         def settled(one: _Asked, result: ReadCalculation | None) -> bool | None:
             """Keeps what was read of a definition, once it was read with the rules of all that
-            says what its codes are: what is held may read one that nothing it was given is
-            of, and is read again with those. Whether it was; None: another document's rules
-            are to be read first."""
+            says what its codes are, and with all that is ruled by a limit it took from one of
+            them: what is held may read a code that nothing it was given is of, or one limit
+            of two rules, and is read again with those. Whether it was; None: another
+            document's rules are to be read first."""
             while result is not None and result.held is not None:
+                rules, _ = with_rules[id(one.d)]
                 coded = one.coded | telling_of(result.held)
-                if coded == one.coded:
+                taken = dc.limits_of_rules(result.held, [one.d, *one.named], rules)
+                limits = one.limits | taken
+                if (coded, limits) == (one.coded, one.limits):
                     break
-                one.coded, before = coded, one.key
+                one.coded, one.limits, before = coded, limits, one.key
                 if (refused := prepared(one)) is not None:
                     keep(one.d, refused)
                     return True
                 if not one.key:
                     return None
-                if one.key == before:  # nothing more is ruled of them
+                if one.key == before:  # nothing more is ruled of them, or by it
                     result = result.model_copy(update=with_rules[id(one.d)][1])
                     break
                 result = kept_of(one)
@@ -659,7 +678,7 @@ class CalculationReader:
                 to_read = further
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
-        for one in to_read:  # each reading reads another code that is ruled of
+        for one in to_read:  # each reading reads another code, or limit, that is ruled of
             words = sorted({word for _, word in one.coded})
             keep(one.d, ReadCalculation(why="rules_unread", detail=words))
         self.left = left

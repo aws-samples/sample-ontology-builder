@@ -133,6 +133,61 @@ def test_a_figure_built_on_one_that_reads_a_code_is_given_what_is_ruled_of_it(re
     assert dict(asked) == {"Share": [twice, STRUCK], PAID_BACK: [twice, STRUCK]}
 
 
+# What is paid back, how small one is counted, and what the page says of small ones elsewhere.
+SMALL = {
+    "en": (
+        "Only a sum of 3 coins or more is counted.",
+        "A sum of under 3 coins is none, nor is one struck out.",
+        "The till has 3 keys.",
+    ),
+    "ko": (
+        "3냥 이상인 것만 센다.",
+        "3냥 미만은 세지 않고, 지운 것도 세지 않는다.",
+        "계산대 열쇠는 3개다.",
+    ),
+    "ja": (
+        "3文以上だけを数える。",
+        "3文未満は数えず、消したものも数えない。",
+        "レジの鍵は3本ある。",
+    ),
+}
+
+
+@pytest.mark.parametrize("lang", SMALL)
+def test_what_else_is_ruled_by_a_limit_it_took_from_a_rule_is_read_with_it(
+    reader, monkeypatch, lang
+):
+    """The second was placed on the year's figure alone: this one was counted from 3 on, by the
+    first, with what was struck out (2026-12-27)."""
+    word, says, *_ = LINES[lang]
+    counted, struck, keys = SMALL[lang]
+    year = figure("Year's", "All of the year.")
+    ruled(reader, "guide", {counted: word, struck: year.word, keys: year.word}, says)
+    asked: list[list[str]] = []
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules):
+        if d.word == word:
+            asked.append([r.says for r in rules])
+        held = by_code(d, "R")
+        held.held["condition"] = {**KIND, "column": "amount", "op": ">=", "value": "3"}
+        return held
+
+    monkeypatch.setattr(module.dc, "read", read)
+    d = figure(word, says)
+    records = registered([d, year])
+    [found] = reader(KNOWN, [d], records)
+    assert asked == [[counted], [counted, struck]] and found.calculation.held
+    # Read once more, no model is asked, of the one reading or the other.
+    assert reader(KNOWN, [d], records) == [found] and len(asked) == 2
+    # A limit its own words say is its own, and one a word they name says is that word's.
+    named = figure("Small sum", "It is 3 at least.")
+    for d, beside in ((figure(word, f"{says} {counted}"), []), (figure(word, named.word), [named])):
+        asked.clear()
+        ruled(reader, "guide", {counted: word, struck: year.word}, d.meaning)
+        [found, *_] = reader(KNOWN, [d, *beside], registered([d, *beside, year]))
+        assert len(asked) == 1 and struck not in asked[0] and found.calculation.held
+
+
 def test_a_code_nothing_is_ruled_of_is_not_read_again(reader, monkeypatch):
     """Its document is one the reading was made with all the same: another that says what the
     code is, since, may rule of it."""

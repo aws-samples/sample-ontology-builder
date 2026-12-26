@@ -20,17 +20,28 @@ at; read as one, the 30 days were added to it (2026-12-25). Not where what it is
 the word itself: a memo that works one example by the old way and one by the new defines both,
 and its rules of the word hang on them. Told as another word's, what the memo changes was taken
 for no part of the figure it changes (`Rule.kinds`, 2026-12-26).
+
+A reading that takes a limit from one of its rules is given whatever else is ruled by that limit
+(`rules_limiting`). "A stay of under 3 nights is not counted, nor one called off" was placed on
+the year's figure alone, and the figure of one stay, which another rule gave the 3 nights, was
+made with those called off (2026-12-27).
 """
 
 import re
+import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence, Set
+from decimal import Decimal
 from types import MappingProxyType
 from typing import NamedTuple
 
 from core.documents.bearings import BEARING, DocumentBearings, Role
 from core.documents.given_rules import plain
 from core.documents.model import DocumentStatement
+
+# A number that words write of something, with the first letter of what it is of.
+type LimitSaid = tuple[Decimal, str]
+_LIMIT = re.compile(r"(?<![\w.])(\d+(?:,\d{3})*(?:\.\d+)?)[\s-]*([^\W\d_]|%)")
 
 
 class Rule(NamedTuple):
@@ -103,6 +114,24 @@ def words_changed(statements: Sequence[DocumentStatement], bearings: DocumentBea
     if any(b.every for b in changing):
         return {*of.values()}
     return {of[thing] for b in changing for thing in b.on if thing in of}
+
+
+def limits_said(words: str) -> set[LimitSaid]:
+    """The numbers words write, each with the first letter after it: "3 nights" and "a 3-night
+    stay" are of one thing, "60분" and "60장" of two."""
+    said = unicodedata.normalize("NFKC", words).casefold()
+    return {(Decimal(m[1].replace(",", "")), m[2]) for m in _LIMIT.finditer(said)}
+
+
+def rules_limiting(
+    statements: Sequence[DocumentStatement], limits: Set[LimitSaid], said: Collection[str]
+) -> list[Rule]:
+    """The rules of a document that write one of `limits`, whatever they were placed on. A fact
+    works an example by it, and is no rule of what is counted."""
+    ruling = [s for s in statements if s.kind == "rule"]
+    return _given(
+        [s for s in ruling if limits & limits_said(f"{s.text}\n{s.evidence.quote}")], said
+    )
 
 
 def rulings(statements: Sequence[DocumentStatement]) -> list[str]:

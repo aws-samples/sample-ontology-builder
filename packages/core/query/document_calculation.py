@@ -103,7 +103,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.bedrock import EXPLORING_ANSWER_TOKENS
-from core.documents.definition_rules import Rule
+from core.documents.definition_rules import LimitSaid, Rule, limits_said
 from core.knowledge.codes_told import places_read, places_told
 from core.knowledge.days import day_of
 from core.knowledge.definition_structure import _counts_rows, catalog_names
@@ -1003,6 +1003,23 @@ def sentences(d: DocumentDefinition) -> list[DocumentDefinition]:
         for i, p in enumerate(d.parts)
         if not any(said[i] in o and (said[i] != o or j < i) for j, o in enumerate(said) if j != i)
     ]
+
+
+def limits_of_rules(
+    held: dict[str, Any], given: Sequence[DocumentDefinition], rules: Sequence[Rule]
+) -> frozenset[LimitSaid]:
+    """The limits a calculation, as stored, keeps rows by that a rule it was read with writes and
+    no word of `given` does, the definition and those it names: what else is ruled by one of
+    them is ruled of the same rows (definition_rules.rules_limiting). None of one that is not
+    of the form of now, which computes nothing (as_read)."""
+    try:
+        read = HeldDefinition.model_validate(held)
+    except ValidationError:
+        return frozenset()
+    said = {Decimal(0), Decimal(1)}.union(*(_said(own_words(d)) for d in given))
+    taken = {*literals(read)} - said
+    each = (limit for rule in rules for limit in limits_said(rule.words()))
+    return frozenset((n, of) for n, of in each if taken & {n, n / 100})
 
 
 def own_words(d: DocumentDefinition) -> str:

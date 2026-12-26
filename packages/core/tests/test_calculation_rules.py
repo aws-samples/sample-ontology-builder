@@ -4,6 +4,7 @@ every answer. A hotel's stays; the models are fakes."""
 
 import json
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -12,7 +13,14 @@ from test_calculation_reading import Writes, col, num, op
 from test_query_semantics import column, run, snapshot, table
 
 from core.documents.bearings import Bearing, DocumentBearings
-from core.documents.definition_rules import Rule, rules_on, rules_saying, words_changed
+from core.documents.definition_rules import (
+    Rule,
+    limits_said,
+    rules_limiting,
+    rules_on,
+    rules_saying,
+    words_changed,
+)
 from core.documents.model import DocumentStatement, Evidence
 from core.knowledge.document_definitions import (
     DocumentDefinition,
@@ -200,6 +208,62 @@ def test_a_word_s_own_sentence_is_not_all_that_is_counted_of_it_where_a_rule_say
     # One of everything changes every word.
     every = bears(Bearing(statement="s0", every=True, role="once"))
     assert words_changed(BOOK, every) == {"takings", "late stay", "fill"}
+
+
+@pytest.mark.parametrize(
+    ("words", "limits"),
+    [
+        ("A stay of 3 nights, or 3 Nights.", {("3", "n")}),
+        ("A 3-night stay.", {("3", "n")}),
+        ("3박 이상이거나 3 박.", {("3", "박")}),
+        ("\uff13泊以上、\uff13 泊。", {("3", "泊")}),
+        # What it is of tells one number from another.
+        ("60분을 넘고 60장.", {("60", "분"), ("60", "장")}),
+        ("Over 1,200.50 euros, or 3% (3 %) of it.", {("1200.5", "e"), ("3", "%")}),
+        ("\uff13\uff05", {("3", "%")}),
+        # A number of a name, or of nothing said, is no limit.
+        ("Room B12, t0 and v2.5: 7.", set()),
+    ],
+)
+def test_a_limit_is_a_number_and_what_it_is_of(words, limits):
+    assert limits_said(words) == {(Decimal(n), of) for n, of in limits}
+
+
+def test_what_else_is_ruled_by_a_limit_taken_from_a_rule_is_a_rule_of_the_same_rows():
+    each = [
+        said(0, "rule", "Only stays of 3 nights or more are counted."),
+        said(1, "rule", "A 3-night stay is none.", quote="Under 3 nights is no stay, nor late."),
+        said(2, "fact", "In May one stayed 3 nights."),
+        said(3, "rule", "A room holds 3 guests."),
+        said(4, "rule", "Late ones are none.", quote="Late, or under 3 nights: none."),
+        said(5, "rule", "Under 3 nights is told by phone.", quote="Such ones we tell."),
+    ]
+    limits = {(Decimal(3), "n")}
+    found = [r.says for r in rules_limiting(each, limits, [])]
+    assert found == [each[n].text for n in (0, 1, 4, 5)]
+    # What is given already is said once.
+    assert [r.says for r in rules_limiting(each, limits, [each[4].text])] == [*found[:2], found[3]]
+    assert rules_limiting(each, set(), []) == []
+
+
+def test_the_limits_of_a_calculation_are_those_a_rule_of_it_says_and_its_words_do_not():
+    d = definition("Long stay", "A stay of more than 2 guests that is not short.")
+    of = {"id": dc.document_id(d.document_id, d.word), "term": d.word, "words": "-"}
+    of |= {"table": "hotel.stays", "whole": True}
+    each = [where(">", "2", "guests"), where(">=", "3", "beds"), where("<", "0.05", "rebate")]
+    held = {**of, "kind": "condition", "condition": {"all_of": [*each, where("=", "1", "sort")]}}
+    rules = [
+        Rule("Short is under 3 nights."),
+        Rule("One of over 2 guests.", "It has 5% off, 1 bed and 9 chairs."),
+    ]
+    limits = dc.limits_of_rules(held, [d], rules)
+    assert limits == {(Decimal(3), "n"), (Decimal(5), "%")}
+    assert not dc.limits_of_rules(held, [d], [])
+    assert not dc.limits_of_rules(held | {"kind": "of an older form"}, [d], rules)
+    # A word it is made of says it for it.
+    assert dc.limits_of_rules(held, [d, definition("Short", "Under 3 nights.")], rules) == {
+        (Decimal(5), "%")
+    }
 
 
 def test_another_document_s_rules_that_say_the_word_are_given_whatever_it_defines():
