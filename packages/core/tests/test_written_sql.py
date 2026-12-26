@@ -11,6 +11,7 @@ from test_query_semantics import _plain, _ran, column, join, loaded, run, snapsh
 
 from core.analysis.json_text import JsonField
 from core.knowledge.json_columns import with_field_columns
+from core.knowledge.model import ValueLabel
 from core.query.spec import (
     ColumnRef,
     Condition,
@@ -241,6 +242,45 @@ def test_what_is_not_so_keeps_the_rows_nothing_is_said_of():
     assert kept("NOT checks.state LIKE 'W%'") == {"c1", "c3", "c4", "c5"}
     assert kept("NOT (checks.state NOT LIKE 'W%')") == {"c2"}
     assert kept("NOT (checks.passed AND checks.heat > 10)") == {"c2", "c3", "c4", "c5"}
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "checks.turns <> 0",
+        "0 <> checks.heat",
+        "NOT checks.heat = 0.0",
+        "checks.heat NOT IN (0, 30)",
+        "checks.turns NOT IN (0)",
+        "CAST(checks.turns AS DOUBLE) <> 0 OR checks.state = 'broken'",
+        "checks.heat <> 0 AND checks.noise <> 0",
+    ],
+)
+def test_a_number_that_is_not_none_is_one_as_the_sql_has_it(sql):
+    """2026-12-27: rows with no number written were taken for rows with some."""
+    assert kept(sql) == {r[0] for r in raw(f"SELECT checks.check_id {FROM_ALL} WHERE {sql}")}
+
+
+def test_a_value_that_is_a_name_is_another_by_its_name():
+    """A row with none is of the others, 0 being what one of them is called."""
+    assert kept("checks.turns <> 3") == {"c2", "c3", "c4", "c5"}
+    for text in ("", "none"):  # no number at all: what a question of the column is refused by
+        said = Reader(PLANT).rows(f"checks.turns <> '{text}'")
+        assert isinstance(said, Condition) and (said.op, said.value) == ("!=", text)
+    none = {"0": ValueLabel(meaning="none")}
+    named = none | {"1": ValueLabel(meaning="begun")}
+    for known, name in (
+        ({"role": "code"}, True),
+        ({"role": "identifier"}, True),
+        ({"type": "string"}, True),
+        ({"value_labels": named}, True),
+        ({"value_labels": none}, False),  # what a document calls no number, and no list of codes
+    ):
+        turns = [c.model_copy(update=known) if c.name == "turns" else c for c in CHECKS.columns]
+        view = snapshot([CHECKS.model_copy(update={"columns": turns})])
+        for sql in ("checks.turns <> 0", "checks.turns NOT IN (0, 3)"):
+            assert isinstance(Reader(view).rows(sql), Condition) is name
+        assert isinstance(Reader(view).rows("checks.turns = 0"), Condition)
 
 
 def test_a_value_is_the_one_its_column_holds():

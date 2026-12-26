@@ -23,7 +23,8 @@ compiler's, and writing it again changes nothing.
 
 Where SQL and a spec part, a spec's own sense is kept: `<>` and NOT IN keep the rows of no value
 as a complement does (definition table cond.complement), a quotient is never a whole number cut
-short, and dividing by nothing gives no number, so `x / NULLIF(y, 0)` is x / y.
+short, and dividing by nothing gives no number, so `x / NULLIF(y, 0)` is x / y. Not so of a
+number that is not 0, which is a number, as SQL has it (`Reader._told_by`).
 """
 
 import math
@@ -44,6 +45,7 @@ from core.knowledge.days import day_of
 from core.knowledge.json_columns import field_of
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.knowledge.sql import date_form
+from core.literals import exact_literal
 from core.query.exact_numbers import SPREAD_FUNCTIONS
 from core.query.plan.expression import EXPRESSION_AGGREGATIONS, exact, value_kind
 from core.query.plan.held import case_mapping
@@ -982,14 +984,28 @@ class Reader:
         if _a_value(right) and column is not None:
             values = self._values(column, [right], folded=folded)
             if len(values) == 1:
-                return _condition(column, op, values[0])
+                return self._told_by(column, op, values[0])
             if op not in ("=", "!="):
                 raise NotRead(f"{self._written(left)} is compared with a value it does not hold")
-            return _condition(column, "in" if op == "=" else "not in", values)
+            return self._told_by(column, "in" if op == "=" else "not in", values)
         other = self._column(_uncast(right))
         if column is not None and other is not None:
             return ConditionTree(columns=ColumnsCompared(column=column, op=op, other=other))
         return compared(self._number(left), op, self._number(right))
+
+    def _told_by(self, column: ColumnRef, op: str, value: str | list[str]) -> Rows:
+        """The rows of a column's values. "A stay with children", `children <> 0`, is none of
+        those for which nobody wrote how many: a number other than 0 is a number (2026-12-27:
+        the rows of no number were counted as those with some). A code, of which more than what
+        0 is called is known, is another by its name, and a row with none is of the others."""
+        rows, known = _condition(column, op, value), self.known(column)
+        if op not in ("!=", "not in") or value_kind(known.type) != "number":
+            return rows
+        if known.role in ("code", "identifier") or known.value_labels.keys() - {"0"}:
+            return rows
+        if "0" not in map(exact_literal, [value] if isinstance(value, str) else value):
+            return rows
+        return _all([rows, _condition(column, "is not null", "")])
 
     def _values(
         self, column: ColumnRef, of: Sequence[exp.Expr], *, folded: bool = False
@@ -1024,8 +1040,8 @@ class Reader:
             return _any(each) if op == "in" else ConditionTree(none_of=each)
         values = self._values(column, e.expressions, folded=folded)
         if len(values) == 1:
-            return _condition(column, "=" if op == "in" else "!=", values[0])
-        return _condition(column, op, values)
+            return self._told_by(column, "=" if op == "in" else "!=", values[0])
+        return self._told_by(column, op, values)
 
     def _between(self, e: exp.Between) -> Rows:
         low, high = e.args["low"], e.args["high"]
