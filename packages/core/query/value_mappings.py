@@ -171,35 +171,35 @@ def _value(node: exp.Expr | None) -> str | None:
     return str(node.this) if isinstance(node, exp.Literal) else None
 
 
-def _tested(test: exp.Expr) -> tuple[exp.Column, list[str]] | None:
-    """The column a searched CASE branch compares with values, and those values (= or IN)."""
+def _tested(test: exp.Expr) -> tuple[exp.Expr, list[str]] | None:
+    """What a searched CASE branch compares with values, and those values (= or IN)."""
     if isinstance(test, exp.EQ):
         left, right = _itself(test.left), _itself(test.right)
-        if isinstance(left, exp.Column) and (value := _value(right)) is not None:
-            return left, [value]
-        if isinstance(right, exp.Column) and (value := _value(left)) is not None:
-            return right, [value]
+        for side, other in ((left, right), (right, left)):
+            if side is not None and _value(side) is None and (v := _value(other)) is not None:
+                return side, [v]
         return None
     if isinstance(test, exp.In):
         side = _itself(test.this)
         values = [_value(v) for v in test.expressions]
-        if isinstance(side, exp.Column) and values and None not in values:
+        if side is not None and values and None not in values:
             return side, [v for v in values if v is not None]
     return None
 
 
-def _same(one: exp.Column, other: exp.Column) -> bool:
-    return one.name.casefold() == other.name.casefold() and one.table == other.table
+def _same(one: exp.Expr, other: exp.Expr) -> bool:
+    if isinstance(one, exp.Column) and isinstance(other, exp.Column):
+        return one.name.casefold() == other.name.casefold() and one.table == other.table
+    return one == other
 
 
-def _case(case: exp.Case) -> Mapping | None:
-    """A CASE reading one column's values as numbers: each branch compares that column with
-    values (the simple CASE's operand with one value), each result a number, its default a
-    number or none."""
+def compared(case: exp.Case) -> tuple[exp.Expr, Mapping] | None:
+    """The one thing whose values a CASE reads as numbers (a column, a field of its JSON
+    text), and the numbers, named by the column where it is one: each branch compares that
+    thing with values (the simple CASE's operand with one value), each result a number, its
+    default a number or none."""
     operand = _itself(case.args.get("this"))
-    if case.args.get("this") is not None and not isinstance(operand, exp.Column):
-        return None
-    column = operand if isinstance(operand, exp.Column) else None
+    thing = operand
     pairs: list[tuple[str, float]] = []
     for branch in case.args.get("ifs") or []:
         number = _number(branch.args.get("true"))
@@ -215,12 +215,12 @@ def _case(case: exp.Case) -> Mapping | None:
             if tested is None:
                 return None
             side, values = tested
-            if column is None:
-                column = side
-            elif not _same(side, column):
+            if thing is None:
+                thing = side
+            elif not _same(side, thing):
                 return None
         pairs += [(v, number) for v in values]
-    if column is None or not pairs:
+    if thing is None or not pairs:
         return None
     default = case.args.get("default")
     otherwise = None
@@ -229,7 +229,15 @@ def _case(case: exp.Case) -> Mapping | None:
         if otherwise is None:
             return None
     # A SQL names its table by an alias, no name of the catalog's: the column alone.
-    return Mapping(column.name, "", tuple(pairs), otherwise, _multiplies(case), _averaged(case))
+    name = thing.name if isinstance(thing, exp.Column) else ""
+    read = Mapping(name, "", tuple(pairs), otherwise, _multiplies(case), _averaged(case))
+    return thing, read
+
+
+def _case(case: exp.Case) -> Mapping | None:
+    """A CASE reading one column's values as numbers (compared)."""
+    found = compared(case)
+    return found[1] if found is not None and isinstance(found[0], exp.Column) else None
 
 
 def _multiplies(node: exp.Expr) -> bool:
@@ -356,6 +364,24 @@ def _orders_only(tree: exp.Expr, node: exp.Case | exp.Values) -> bool:
         if passed <= names:
             return not _starred(tree, names)
         names |= passed
+
+
+def scales_in(tree: exp.Expr) -> Iterator[tuple[exp.Case, exp.Expr, Mapping]]:
+    """Each CASE of a query that reads one thing's values as numbers (compared), but for one
+    that only orders the rows: the CASE, the thing, the numbers."""
+    for case in tree.find_all(exp.Case):
+        if case.find_ancestor(exp.Order) is not None:
+            continue
+        found = compared(case)
+        if found is not None and not _orders_only(tree, case):
+            yield case, *found
+
+
+def marks_rows(mapping: Mapping) -> bool:
+    """Whether a mapping's numbers do no more than mark the rows it keeps (0 and 1, or 0 and
+    100 averaged): no scale of anyone's."""
+    numbers = set(mapping.numbers())
+    return numbers <= (_PERCENT_MARKS if mapping.averaged and 100 in numbers else _MARKS)
 
 
 def sql_mappings(sql: str) -> list[Mapping]:
@@ -613,7 +639,7 @@ def unsourced(
     found: list[Unsourced] = []
     for mapping in mappings:
         numbers = mapping.numbers()
-        if set(numbers) <= (_PERCENT_MARKS if mapping.averaged and 100 in numbers else _MARKS):
+        if marks_rows(mapping):
             continue
         names, own = column_names(mapping, snapshot), column_words(mapping, snapshot)
         values = list(dict.fromkeys(v for v, _ in mapping.pairs))

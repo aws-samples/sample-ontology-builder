@@ -619,6 +619,12 @@ KO = {
         "'{word}'의 정의는 {column}이(가) {values}인 행을 봅니다. 분석한 데이터에는 그런 행이 "
         "없어서, 이 조건에 맞는 것이 없습니다."
     ),
+    # Values a scale read of a column gives no number, held by rows its SQL read (query/
+    # value_gaps.py): how many of them what it counts from those numbers leaves out.
+    "figure.values_unnumbered": (
+        "{column}의 {values}에는 정해진 수가 없어, 읽은 {of}행 중 {rows}행이 이 수를 쓰는 "
+        "계산에서 빠졌습니다."
+    ),
     # How a document's average counted a subject its rows repeat in one group, and who
     # settled it (query/document_pairs.repeat_notes).
     "figure.repeated_once": (

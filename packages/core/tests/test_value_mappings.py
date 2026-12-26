@@ -1269,7 +1269,7 @@ def test_the_one_of_a_factor_leaves_a_figure_as_it_is_and_is_no_number_given():
 
 # What a text says in words, as a model reads it (given_numbers).
 
-IN_WORDS = "A review graded A counts double, one graded B as it is."
+IN_WORDS = "A review graded A counts double, one graded B as it is, and C or D is not scored."
 DOUBLED = {"A": 2, "B": 1}
 
 

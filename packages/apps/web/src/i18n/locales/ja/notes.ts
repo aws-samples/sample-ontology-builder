@@ -492,6 +492,8 @@ export default {
       "'{{word}}' は文書 '{{document}}' の定義(資料基準、未承認)で数えました: {{definition}}",
     definition_value_unseen:
       "'{{word}}' の定義は {{column}} が {{values}} の行を見ます。分析したデータにそのような行がないため、この条件に合うものはありません。",
+    values_unnumbered:
+      '{{column}}の{{values}}には決まった数値がないため、読み取った{{of}}行のうち{{rows}}行が、この数値を使う計算から外れています。',
     repeated_once:
       "'{{word}}': 同じ {{subject}} が 1 つの {{group}} に複数回あっても 1 回だけ数えました。{{by}}",
     repeated_each:

@@ -1323,14 +1323,24 @@ def _given(definitions: Sequence[Told], snapshot: KnowledgeSnapshot | None) -> l
     """What a value mapping's numbers may be said by: the person's own words (this question,
     those before it, their answers and the proposals they agreed to), the definitions in
     hand, the documents' statements its writer was given, the documents' definitions, the
-    terms' meanings, the metrics' descriptions."""
+    terms' meanings (a value's own number said with the value: value_gaps), the metrics'
+    descriptions."""
+    from core.query.value_gaps import said_of_values
+
     texts = [*_asked.get(), *(d.words for d in definitions), *(d.assumption for d in definitions)]
     if snapshot is not None:
         texts += [str(rule.get("says", "")) for rule in snapshot._document_rules]
         texts += [str(getattr(d, "meaning", "")) for d in snapshot._document_definitions]
-        texts += [t.meaning for t in snapshot.terms]
+        texts += [t.meaning for t in snapshot.terms] + said_of_values(snapshot.terms)
         texts += [m.description for m in snapshot.metrics]
     return [t for t in texts if t]
+
+
+def read_in_words(mapping: value_mappings.Mapping) -> bool:
+    """Whether a number of a mapping was read out of the words of the texts given of this
+    question, no text writing it as a figure (_no_ones' reader)."""
+    known = _numbers_read.get() or {}
+    return any(known.get(r, False) for n in mapping.numbers() for r in mapping.readings(n))
 
 
 def _no_ones(

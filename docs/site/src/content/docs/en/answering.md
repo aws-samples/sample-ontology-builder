@@ -234,6 +234,7 @@ Asking back is a question put to the person before an answer is given, when the 
 | A word of the question the knowledge does not know that the model read by a rule of its own: one number worked out of several columns, or rows kept by several columns at once or by what another word is defined as | What the model read it as, to take as it is. None when several words are asked at once |
 | A word that a document defines under another name, or that is the name of one class a document defines ("Watch" of a risk level) | That definition or class to confirm first, with its document and meaning shown in the question, then the other candidates |
 | A value left open (**Value left open**): which subject, which period or which item | The candidates |
+| A value of a column that has no number where each value counts as one: a definition says High is 3, Medium 2 and Low 1, and rows the question reads hold Critical | The number to count it as, in the person's own words, or one option: leave those rows out |
 | Several relationships between two tables that take some row to different rows, or that no analysis compared (`path.ambiguous`) | The join routes to pick from, which the server finds among the knowledge's joins |
 | No path could answer for want of a word's meaning | The word, with up to 4 options |
 | More independent calculations than are split automatically (4) | A scope selection (next section) |
@@ -247,6 +248,14 @@ Code also reads the spec itself. If the model calls a word another name but work
 - A word that names every column of its number ("the gap between the news score and the social score")
 - A word whose definition is named in its initials ("Vendor Network Centrality" read by the "VNC score")
 - A word that only the person's reply to a question back said
+
+Code reads the SQL of the answer as well, whichever path wrote it. Where it counts each value of a column as a number set for it (a weight, a score, a multiplier), rows of a value with no number would be left out of the sum or the average without a word. One query counts those rows, only among the rows the answer reads and never reading more than the answer did, and the person is asked what number the value counts as. Knoria never assumes one. It is not asked when any of these holds; the answer then says how many rows were left out (`figure.values_unnumbered`):
+
+- The text that gives the numbers names the value too ("Critical is not scored")
+- The person was asked about the value before in the conversation, and left it out or did not know
+- The rows holding it are less than 1% of the rows read, or more than 8 values have no number
+
+A number given in the reply is used from then on in the conversation, also inside a definition that is computed by its own calculation, and with `remember` it can be kept for the project. The question shows the numbers already set only when they come from the person's own words or from a document that person may open.
 
 ![A question asked back, with its options, a reply in the person's own words and the checkbox that keeps the meaning in the knowledge](../assets/clarification.png)
 

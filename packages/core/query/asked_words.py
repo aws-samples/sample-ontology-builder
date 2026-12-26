@@ -253,6 +253,62 @@ _SAID: dict[str, dict[str, str]] = {
             "ないため、計算していません。"
         ),
     },
+    # Values of a column that a scale gives no number, rows of them read (value_gaps).
+    # `given`: the values it gives one, with their numbers where those may be said; `values`:
+    # those it gives none; `rows` of `of` read hold them.
+    "unnumbered": {
+        "ko": (
+            "'{word}'은(는) 값마다 정해진 수로 계산합니다({given}). 그런데 {values}에는 정해진 "
+            "수가 없고, 이 질문이 읽는 {of}행 중 {rows}행이 이 값입니다. 얼마로 계산할까요? "
+            "계산에서 뺄 수도 있습니다."
+        ),
+        "en": (
+            "'{word}' counts as a number set for each value ({given}). None is set for {values}, "
+            "which {rows} of the {of} rows this question reads hold. What number should it count "
+            "as? Those rows can also be left out."
+        ),
+        "ja": (
+            "「{word}」は値ごとに決まった数値で計算します({given})。ただし{values}には決まった数値が"
+            "なく、この質問が読む{of}行のうち{rows}行がこの値です。いくつとして計算しますか? "
+            "計算から外すこともできます。"
+        ),
+    },
+    "unnumbered_each": {
+        "ko": (
+            "'{word}'은(는) 값마다 정해진 수로 계산합니다({given}). 그런데 {values}에는 정해진 "
+            "수가 없고, 이 질문이 읽는 {of}행 중 {rows}행이 이 값들입니다. 값마다 얼마로 "
+            "계산할까요? 계산에서 뺄 수도 있습니다."
+        ),
+        "en": (
+            "'{word}' counts as a number set for each value ({given}). None is set for {values}, "
+            "which {rows} of the {of} rows this question reads hold. What number should each of "
+            "them count as? Those rows can also be left out."
+        ),
+        "ja": (
+            "「{word}」は値ごとに決まった数値で計算します({given})。ただし{values}には決まった数値が"
+            "なく、この質問が読む{of}行のうち{rows}行がこれらの値です。それぞれいくつとして計算"
+            "しますか? 計算から外すこともできます。"
+        ),
+    },
+    "unnumbered_out": {
+        "ko": "계산에서 빼기",
+        "en": "Leave them out",
+        "ja": "計算から外す",
+    },
+    "unnumbered_out_described": {
+        "ko": "{values}인 행은 이 수를 쓰는 계산에 넣지 않습니다",
+        "en": "Rows holding {values} are not part of what this number is used in",
+        "ja": "{values}の行は、この数値を使う計算に含めません",
+    },
+    # What the pick says of the values, as the question is read again with it.
+    "unnumbered_out_meant": {
+        "ko": "'{word}'이(가) {values}인 행에는 수를 정하지 않고, 그 수를 쓰는 계산에서만 뺀다.",
+        "en": (
+            "Rows whose '{word}' is {values} get no number, and are left out only of what the "
+            "number is used in."
+        ),
+        "ja": ("「{word}」が{values}の行には数値を決めず、その数値を使う計算からだけ外す。"),
+    },
     # What a document says of the figure asked that its writer says it could not hold
     # (QuerySpec.rules_unheld): no answer of this path.
     "rule_unheld": {

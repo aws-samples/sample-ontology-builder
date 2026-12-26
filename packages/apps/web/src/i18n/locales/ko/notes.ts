@@ -499,6 +499,8 @@ export default {
       "'{{word}}'은(는) 문서 '{{document}}'의 정의(자료 기준, 미승인)로 셌습니다: {{definition}}",
     definition_value_unseen:
       "'{{word}}'의 정의는 {{column}}이(가) {{values}}인 행을 봅니다. 분석한 데이터에는 그런 행이 없어서, 이 조건에 맞는 것이 없습니다.",
+    values_unnumbered:
+      '{{column}}의 {{values}}에는 정해진 수가 없어, 읽은 {{of}}행 중 {{rows}}행이 이 수를 쓰는 계산에서 빠졌습니다.',
     repeated_once:
       "'{{word}}': 한 {{group}}에 같은 {{subject}}이(가) 여러 번 있어도 한 번만 셌습니다. {{by}}",
     repeated_each:

@@ -225,6 +225,7 @@ from core.query.spec_result import says_nothing as _says_nothing
 from core.query.spec_result import zero as _zero
 from core.query.spec_running import plans, spec_runs
 from core.query.terms import grounded_options
+from core.query.value_gaps import unnumbered
 from core.query.value_probe import (
     Probe,
     literals,
@@ -4507,6 +4508,19 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     prefixed, prefix_asks = prefix_reading(question, given.sql, given.rows, picked_words)
     if prefix_asks is not None:
         return _asked_after(given, prefix_asks)
+    # A value a scale it reads gives no number, held by rows it read (query/value_gaps.py).
+    number_asked, uncounted = unnumbered(
+        snapshot, given.sql, options.get("run_sql"), given.scanned_bytes
+    )
+    if number_asked is not None:
+        unread = Fallthrough(
+            engine=given.engine,
+            kind="value.unnumbered",
+            reason=f"{number_asked.term}에 정해진 수가 없어 그 행들이 계산에서 빠졌습니다.",
+            sql=given.sql,
+        )
+        asked_first = given.model_copy(update={"fallthrough": [*given.fallthrough, unread]})
+        return _asked_after(asked_first, number_asked)
     # A key another path grouped by, shown with its entity's name as the plan shows it
     # (query/key_names.py).
     given = named_keys(snapshot, given, options.get("run_sql"))
@@ -4549,6 +4563,7 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
             *documented,
             *repeated,
             *prefixed,
+            *uncounted,
         ]
         if n not in notes
     ]

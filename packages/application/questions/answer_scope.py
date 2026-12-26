@@ -625,6 +625,7 @@ COMPUTED_NOTES = frozenset(
         "measure.overall_within",
         "expression.mapped",
         "expression.mapped_unlisted",
+        "figure.values_unnumbered",  # and how many of the rows it read hold them
         "expression.divided",
         # A condition tree, a case's branches and labels, said in words (their phrases
         # are parts of the notes that hold them).
