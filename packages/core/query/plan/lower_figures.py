@@ -12,7 +12,7 @@ from sqlglot import exp
 from core.knowledge.row_identity import is_text, marker_literal, row_identity_of
 from core.query.plan.bound import BoundColumn
 from core.query.plan.errors import PlanBug
-from core.query.plan.lower_relations import _named, covered_name
+from core.query.plan.lower_relations import HAD, _named, covered_name
 from core.query.plan.lower_rows import _Query
 from core.query.plan.lower_values import formula_sql
 from core.query.plan.nodes import (
@@ -237,7 +237,9 @@ def _along(f: WindowFigure, spine: TimeSpine) -> exp.Expr:
         before = over(fragment("lag(:a)", a=of))
         return fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=before)
     if f.op == "running_total":
-        return over(fragment("sum(:a)", a=of), _rows_up_to("UNBOUNDED"))
+        held_rows = exp.EQ(this=col(None, HAD), expression=number(1))
+        own = exp.Case(ifs=[exp.If(this=held_rows, true=of)]) if f.observed else of
+        return over(fragment("sum(:a)", a=own), _rows_up_to("UNBOUNDED"))
     assert f.periods is not None
     # Of as many buckets as it says, all of them covered and of a value, or none: a window
     # holding a NULL bucket (an average's empty one) is NULL (§2.3).

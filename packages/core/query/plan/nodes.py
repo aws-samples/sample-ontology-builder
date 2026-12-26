@@ -1034,12 +1034,15 @@ WindowOp = Literal["previous", "change_rate", "moving_average", "running_total"]
 class WindowFigure:
     """A figure read along time over the calendar, within each group: the bucket
     before's value, the change from it, the average of `periods` buckets (only when all
-    of them are covered), or the total so far."""
+    of them are covered), or the total so far. `observed`: a total of the buckets the
+    group has rows in alone, as the answer shows them (D10): the 0 of a bucket laid for no
+    row is none of its values, so before the first one known there is no total."""
 
     name: str
     op: WindowOp
     of: str
     periods: int | None = None
+    observed: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1055,6 +1058,8 @@ class Window(Part):
         for f in self.figures:
             if (f.op == "moving_average") != (f.periods is not None and f.periods >= 1):
                 _refuse(self, "a moving average, and only one, reads a number of periods")
+            if f.observed and f.op != "running_total":
+                _refuse(self, "only a total so far leaves out the buckets of no row")
 
 
 @dataclass(frozen=True, kw_only=True)

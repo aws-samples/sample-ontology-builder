@@ -132,6 +132,8 @@ def test_i7_a_time_ordered_window_cannot_be_made_over_anything_but_a_calendar():
     assert isinstance(later.input, Trim)
     moving = WindowFigure(name="m1", op="moving_average", of="m0")
     refuses(lambda: Window(input=spine, figures=(moving,)), "number of periods")
+    rows_alone = WindowFigure(name="m1", op="previous", of="m0", observed=True)
+    refuses(lambda: Window(input=spine, figures=(rows_alone,)), "only a total so far")
 
 
 def _back(shown):

@@ -648,7 +648,14 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         )
     if question_start is not None or before_rows:
         rel = Trim(input=rel, start=question_start)
-    running = [_window_figure(d) for d in along if d.op == "running_total"]
+    observed = [d for d in spec.dimensions if d.observed]
+    # A sum alone is unknown in a bucket of rows: a count's total is the same either way.
+    sums = {b.output_of(m) for b, _ in base.parts for m in b.measures if m.agg == "sum"}
+    running = [
+        replace(_window_figure(d), observed=bool(observed) and f"m{d.of}" in sums)
+        for d in along
+        if d.op == "running_total"
+    ]
     if running:
         rel = Window(
             input=rel,
@@ -659,7 +666,6 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
     # time; of them, the rows are those a group has rows in unless fill asks for every one
     # (empty.zero, 2026-12-08 user ruling).
     shown: Relation = rel
-    observed = [d for d in spec.dimensions if d.observed]
     if observed:
         shown = Observed(input=rel, source=frozenset(d.source for d in observed))
     carried = (

@@ -164,6 +164,40 @@ def test_a_figure_read_back_adds_no_row_and_leaves_the_others():
     assert sorted(r[:-1] for r in within) == sorted(without)
 
 
+@pytest.mark.parametrize("by", [[], [KIND]])
+def test_a_running_total_adds_up_the_answer_s_rows_alone(by):
+    """D10: a bucket the calendar laid for no row is no row of the answer, and its 0 none of
+    what is added up. Of a first month whose amounts are not known there is no total yet: it
+    was 0, February's, which the answer does not show."""
+    spring = Period(start=date(2026, 2, 1), end=date(2026, 5, 31))
+    rows = {
+        "x.events": [
+            event(date(2026, 3, 3), "A", None),
+            event(date(2026, 5, 3), "A", 4.0),
+        ]
+    }
+    who = ["A" for _ in by]
+    asked = spec([TOTAL, ROWS, derived("running_total")], [month(), *by], period=spring)
+    counted = derived("running_total", of=1).model_copy(update={"label": "건수 누적"})
+    asked = asked.model_copy(update={"measures": [*asked.measures, counted]})
+    shown, _ = answer(asked, rows)
+    assert shown == [
+        (date(2026, 3, 1), *who, None, 1, None, 1),
+        (date(2026, 5, 1), *who, 4.0, 1, 4.0, 2),
+    ]
+    # A count is known in each bucket, so its total is the same either way and reads as it did.
+    read = [f.observed for w in nodes(compiled(asked), Window) for f in w.figures]
+    assert read == [True, False]
+    # Asked to fill, each month is a row of the answer, February's 0 the first added.
+    filled, _ = answer(asked.model_copy(update={"dimensions": [month(fill=True), *by]}), rows)
+    assert filled == [
+        (date(2026, 2, 1), *who, 0.0, 0, 0.0, 0),
+        (date(2026, 3, 1), *who, None, 1, 0.0, 1),
+        (date(2026, 4, 1), *who, 0.0, 0, 0.0, 1),
+        (date(2026, 5, 1), *who, 4.0, 1, 4.0, 2),
+    ]
+
+
 def test_a_calendar_of_the_rows_own_buckets_beside_a_figure_s_own_conditions_is_unplanned():
     # Of no measured first day, the calendar is the buckets of the rows a figure counts;
     # a figure's own conditions keep the groups of the question's rows, of more buckets.
