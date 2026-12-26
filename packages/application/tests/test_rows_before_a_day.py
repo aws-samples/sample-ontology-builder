@@ -107,6 +107,10 @@ class Conversation:
         self.runner.run({"project_id": "p", "question_id": id})
         return self.questions.get("p", id).answer
 
+    def wrote(self) -> int:
+        """How many times the SQL was written for the last question."""
+        return sum("record_sql" in json.dumps(c["toolConfig"]) for c in self.model.calls)
+
     def reply(self, sql: str = "", spec: dict | None = None, **said):
         """The last question replied to, and asked again with the reply."""
         id = f"q-{self.asked}"
@@ -207,6 +211,16 @@ def test_an_answer_of_sql_the_model_wrote_says_how_many_rows_are_from_before():
         given = talk.reply(option=option, sql=sql)
         assert given.engine == "direct" and loads(given) == comes_to
         assert said(given, "figure.definition_before_day") == []
+        # Written as the person said, it is never sent back for a day it does not write.
+        assert talk.wrote() == 1 and not [n for n in given.notes if n.code.startswith("told.")]
+
+
+def test_sql_that_keeps_those_the_person_left_out_is_sent_back_for_the_day():
+    talk = Conversation()
+    talk.ask()
+    given = talk.reply(option=0, sql=BY_SIZE)
+    assert talk.wrote() == 2 and given.engine == "direct"
+    assert {"term": WORD, "number": "2031"}.items() <= said(given, "told.number_unheld")[-1].items()
 
 
 def test_a_reply_kept_in_the_knowledge_is_the_project_s():

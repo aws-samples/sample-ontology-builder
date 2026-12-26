@@ -18,11 +18,13 @@ day are counted is nobody's word yet, and it is never filled in:
 The reply is the conversation's term of that day (`word_of`), or the project's where the person
 had it kept, and holds for every definition its document counts from that day by that date,
 whichever of them was asked about (`with_told`, held.held_in): left out, the day is a condition of
-the definition from then on (`only_from`); the same way, it is computed as it is; said otherwise,
-the definition is shown in its words, for the writer to write with theirs.
+the definition from then on (`only_from`); the same way, it is computed as it is, and the day in
+its words is no condition of a SQL written by them (`to_hold`); said otherwise, the definition is
+shown in its words, for the writer to write with theirs.
 """
 
 import logging
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
@@ -338,6 +340,34 @@ def _replied(snapshot: KnowledgeSnapshot, since: Since) -> TermKnowledge | None:
     word = word_of(**said_of(snapshot, since))
     replies = [t for t in snapshot.terms if t.term == word and not is_document(t)]
     return min(replies, key=lambda t: not is_session(t), default=None)
+
+
+def to_hold(snapshot: KnowledgeSnapshot, d: HeldDefinition, words: str) -> str:
+    """What the `words` of a document's definition ask of a SQL written by them: they, with the
+    day `d` is counted from left blank where their clause writes it, once the person said the rows
+    before it are counted the same way. Of words the clause is not found in, the year of that day
+    is left blank where they write it once: what else it may be of is not known."""
+    from core.query.document_calculation import day_places
+
+    if d.since is None or (told := _replied(snapshot, d.since)) is None:
+        return words
+    day = day_of(str(d.since.rows.value))
+    if day is None or not _picked(_THE_SAME, told.meaning, said_of(snapshot, d.since)):
+        return words
+    clause = r"\s+".join(map(re.escape, d.since.says.split()))
+    clauses = list(re.finditer(clause, words, re.IGNORECASE))
+    places = [
+        (m.start() + start, m.start() + end)
+        for m in clauses
+        for (start, end), said in day_places(m[0])
+        if said == day
+    ]
+    if not clauses:
+        years = [m.span() for m in re.finditer(rf"(?<!\d){day.year}(?!\d)", words)]
+        places = years if len(years) == 1 else []
+    for start, end in places:
+        words = words[:start] + " " * (end - start) + words[end:]
+    return words
 
 
 def _picked(way: str, meaning: str, said: Mapping[str, str]) -> bool:

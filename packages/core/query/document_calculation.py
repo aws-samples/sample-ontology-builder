@@ -3155,22 +3155,32 @@ def _days(words: str) -> set[date]:
 def _days_said(words: str) -> set[date]:
     """The days the words write, and the first of each month they write with its year and no
     day ("from April 2031")."""
+    return {day for _, day in day_places(words)}
+
+
+def day_places(words: str) -> list[tuple[tuple[int, int], date]]:
+    """Where the words write each of those days (_days_said)."""
+    found = [(m.span(), day) for m, day in _dated_at(words)]
     alone = words
-    for written_, _ in _dated(words):
-        alone = alone.replace(written_, " ")
-    months = [(int(m[1]), int(m[2])) for m in _MONTH_FIGURES.finditer(alone)]
-    months += [(int(m[2]), _month(m[1]) or 0) for m in _MONTH_LETTERS.finditer(alone)]
-    firsts = {date(year, month, 1) for year, month in months if 1 <= month <= 12 and year}
-    return _days(words) | firsts
+    for (start, end), _ in found:
+        alone = alone[:start] + " " * (end - start) + alone[end:]
+    months = [(m.span(), int(m[1]), int(m[2])) for m in _MONTH_FIGURES.finditer(alone)]
+    months += [(m.span(), int(m[2]), _month(m[1]) or 0) for m in _MONTH_LETTERS.finditer(alone)]
+    firsts = [(at, date(y, month, 1)) for at, y, month in months if 1 <= month <= 12 and y]
+    return [*found, *firsts]
 
 
 def _dated(words: str) -> Iterator[tuple[str, date]]:
     """Each day the words write, as it is written."""
-    found = [(m[0], int(m[1]), int(m[2]), int(m[3])) for m in _FIGURES.finditer(words)]
+    return ((m[0], day) for m, day in _dated_at(words))
+
+
+def _dated_at(words: str) -> Iterator[tuple[re.Match[str], date]]:
+    found = [(m, int(m[1]), int(m[2]), int(m[3])) for m in _FIGURES.finditer(words)]
     for m in _LETTERS.finditer(words):
         before, month, first, after, year = m.groups()
         if of := _month(month or first):
-            found.append((m[0], int(year), of, int(before or after)))
+            found.append((m, int(year), of, int(before or after)))
     for whole, y, month_, d in found:
         try:
             yield whole, date(y, month_, d)

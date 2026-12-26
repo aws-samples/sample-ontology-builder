@@ -216,6 +216,18 @@ class Told:
     document: bool = False
     # The 100 its words write says a share in percent: every one of them multiplies.
     percent: bool = False
+    # A document's words with a day left blank that the person said tells no rows apart
+    # (in_force.to_hold): what of them the SQL holds, each in its own place.
+    held_to: str = ""
+
+    def asks(self, part: ToldPart) -> ToldPart:
+        """A part with what of its quote the SQL holds."""
+        if not self.held_to:
+            return part
+        quote = r"\s+".join(map(re.escape, part.quote.split()))
+        at = re.search(quote, self.words, re.IGNORECASE)
+        kept = self.held_to[slice(*at.span())] if at is not None else part.quote
+        return part.model_copy(update={"quote": kept})
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -422,6 +434,9 @@ def in_hand(
     definitions read in as its terms (definition_choice.document_terms: added by the
     document, of this question only), each in the document's own words. One said twice is
     one."""
+    from core.query.held import held_of
+    from core.query.in_force import to_hold
+
     found: dict[str, Told] = {}
     for given in _answered.get():
         if given.earlier and not earlier:
@@ -449,13 +464,16 @@ def in_hand(
             own = t.source.removeprefix("document:")
             d = next((d for d in definitions if d.document_id == own and d.word == t.term), None)
             if d is not None and d.meaning.strip():
+                words, held = d.meaning.strip(), held_of(t)
+                left = to_hold(snapshot, held, words) if held is not None else words
                 told = Told(
                     t.term,
-                    d.meaning.strip(),
+                    words,
                     tuple(r.column for r in t.refers if r.column),
                     formula=formula_said(d.formula),
                     document=True,
                     percent=_in_percent(d),
+                    held_to=left if left != words else "",
                 )
                 found.setdefault(_flat(d.meaning), told)
     return list(found.values())
@@ -1111,12 +1129,14 @@ def _shows(read: _Read, output: str) -> bool:
     )
 
 
-def _piece(text: str, number: float | str) -> str:
+def _piece(text: str, number: float | str, held_to: str = "") -> str:
     """The part of `text` (a sentence, a line) its first `number` (or quoted value) is
-    written in."""
-    for piece in _PIECE.split(text):
+    written in, and not left blank there (Told.held_to)."""
+    ends = [m.span() for m in _PIECE.finditer(text)]
+    for start, end in pairwise([0, *chain.from_iterable(ends), len(text)]):
+        piece = (held_to or text)[start:end]
         if number in (numbers(piece) if isinstance(number, float) else quoted(piece)):
-            piece = " ".join(piece.split())
+            piece = " ".join(text[start:end].split())
             return piece if len(piece) <= _SHOWN else piece[: _SHOWN - 1] + "…"
     return ""
 
@@ -1189,24 +1209,25 @@ def _unheld(
         if told.document and _flat(told.term) in read.columns:
             named |= set(numbers(told.words))
         for _, part in own:
-            covered.update(numbers(part.quote))
+            asks = told.asks(part)
+            covered.update(numbers(asks.quote))
             said |= {f for v in quoted(part.quote) for f in _forms(v)}
             if not part.applied:
                 declined |= {c.rsplit(".", 1)[-1].casefold() for c in part.columns}
                 found.append(Unheld("declined", told.term, part.quote, why=part.why_not.strip()))
                 continue
             held = replace(read, numbers=read.numbers | _counted_part(read, told, part))
-            if missing := _unwritten(held, part, named, names_only):
+            if missing := _unwritten(held, asks, named, names_only):
                 found.append(Unheld("part", told.term, part.quote, ", ".join(missing)))
         if told.earlier and asked and not _asks_for(told.term, asked[0]):
             # Told in a turn before it, of a word this question does not say: what its
             # writer applies of it is checked above, the rest is no part of this question.
             continue
         written = read.numbers | _counted_in(told.words, days)
-        for n in stated(told.words):
+        for n in stated(told.held_to or told.words):
             if n not in covered and n not in named and n not in written:
-                shown = f"{n:g}"
-                found.append(Unheld("number", told.term, _piece(told.words, n), shown))
+                shown, said_in = f"{n:g}", _piece(told.words, n, told.held_to)
+                found.append(Unheld("number", told.term, said_in, shown))
         # A value it writes between quote marks (a label to put on rows, a value to keep
         # rows by) is written by the SQL as it is told, never another of its own.
         for value in quoted(told.words):

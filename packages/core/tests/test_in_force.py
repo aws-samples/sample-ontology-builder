@@ -22,6 +22,7 @@ from core.query.in_force import (
     asked_before,
     only_from,
     rows_before,
+    to_hold,
     with_told,
     word_of,
 )
@@ -29,6 +30,7 @@ from core.query.plan.held import placed
 from core.query.row_policy import require_row_policies
 from core.query.spec import Clarification, QuerySpec
 from core.query.terms import term_from_option
+from core.query.told_parts import stated
 
 STAY, WALK = "kennel.stays", "kennel.walks"
 STAYS = table(
@@ -653,6 +655,57 @@ def test_nothing_else_is_a_reply_of_the_rows_before_the_day():
 def test_a_view_without_the_date_s_table_is_read_all_the_same():
     narrow = given(whole()).model_copy(update={"tables": [WALKS]})
     assert held_in(narrow)[whole().id].since == whole().since
+
+
+# Words that write a number of the day in two other conditions, and the day as it stands in them.
+SHORT = {
+    "en": ("A stay of 5 nights or fewer, from 1 May 2031, with 1 walk or more.", "1 May 2031"),
+    "ko": ("2031년 5월 1일부터, 5박 이하이고 산책이 1번 이상인 숙박.", "2031년 5월 1"),
+    "ja": ("2031年5月1日以降の、5泊以下で、1回以上散歩した宿泊。", "2031年5月1"),
+}
+MONTH = ("A stay of 5 nights or fewer, from May 2031, with 1 walk or more.", "May 2031")
+
+
+def replying(words: str) -> KnowledgeSnapshot:
+    return KENNEL.model_copy(update={"terms": [told(words)]})
+
+
+@pytest.mark.parametrize(("words", "day"), [*SHORT.values(), MONTH])
+def test_a_day_said_to_tell_no_rows_apart_is_none_its_sql_must_write(words, day):
+    clause = words[max(words.index(day) - 5, 0) : words.index(day) + len(day) + 1].upper()
+    d = stays("condition", condition=SMALL.condition, since={**SINCE, "says": clause})
+    for text in (words, f"{words} {words}", words.replace(" ", "\n")):
+        for language in SAID:
+            [out, same] = (
+                in_force._SAID[f"before_day_{way}"][language].format(day=DAY) for way in WAYS
+            )
+            left = to_hold(replying(same), d, text)
+            # Where the day stands, and nowhere else: 5 and 1 are of two other conditions.
+            assert left == text.replace(day, " " * len(day)).replace(
+                day.replace(" ", "\n"), " " * len(day)
+            )
+            assert left != text and sorted(stated(left)) == [1, 5]
+            assert to_hold(replying(out), d, text) == text
+        assert to_hold(replying("Count half of them"), d, text) == text
+        assert to_hold(KENNEL, d, text) == text
+    plain = d.model_copy(update={"since": None})
+    assert to_hold(replying(same), plain, words) == words
+
+
+@pytest.mark.parametrize("day", ["1 May 2031", "May 2031"])
+def test_another_day_of_its_clause_is_still_its_own_to_write(day):
+    said = f"A stay booked by 3 June 2031 counts from {day}."
+    d = stays("condition", condition=SMALL.condition, since={**SINCE, "says": said})
+    same = replying(in_force._SAID["before_day_same"]["en"].format(day=DAY))
+    assert to_hold(same, d, said) == said.replace(day, " " * len(day))
+
+
+def test_of_words_without_the_clause_the_year_is_none_where_they_write_it_once():
+    same = replying(in_force._SAID["before_day_same"]["en"].format(day=DAY))
+    once = "In 2031 it is of walks of 1 minute or more, and never above 12031 or 20310."
+    assert to_hold(same, whole(), once) == once.replace("In 2031", "In     ")
+    for unknown in (f"{once} So was it before 2031.", "From 1 June 2032, of 5 minutes or more."):
+        assert to_hold(same, whole(), unknown) == unknown
 
 
 def test_each_class_of_a_definition_is_counted_from_its_day():

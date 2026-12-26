@@ -85,6 +85,42 @@ def test_a_part_the_writer_lists_holds_its_own_values_as_the_sql_writes_them():
     assert [u.kind for u in unheld([share], [], sql)] == ["number"]
 
 
+def test_a_day_a_person_said_tells_no_rows_apart_is_nothing_the_sql_must_hold():
+    """Where its words write it, and nowhere else (in_force.to_hold)."""
+    words = "It holds from 1 May 2031. Big spenders are sales of 1 item or more, out by 2 June."
+    day = "1 May 2031"
+    asked = Told("big spenders", words, document=True)
+    left = Told("big spenders", words, document=True, held_to=words.replace(day, " " * len(day)))
+    clause = ToldPart(quote="holds from 1 may  2031", applied=True, values=["2031-05-01"])
+
+    def lacking(told_, *parts, sql=UNFILTERED):
+        return [(u.kind, u.missing, u.words) for u in unheld([told_], parts, sql)]
+
+    since, said_in = words.split(". ")
+    assert lacking(asked) == [
+        *(("number", n, f"{since}.") for n in ("1", "2031")), ("number", "2", said_in),
+    ]  # fmt: skip
+    assert lacking(left) == [("number", n, said_in) for n in ("1", "2")]
+    # A part the writer says of that day asks for none, nor does it hold the other condition's 1.
+    two = " WHERE t.amt > 2"
+    assert lacking(asked, clause, sql=UNFILTERED.replace(" GROUP", f"{two} GROUP")) == [
+        ("part", "1, 2031", clause.quote)
+    ]
+    assert lacking(left, clause, sql=UNFILTERED.replace(" GROUP", f"{two} GROUP")) == [
+        ("number", "1", said_in)
+    ]
+    both = UNFILTERED.replace(" GROUP", f"{two} AND t.qty >= 1 GROUP")
+    assert lacking(left, clause, sql=both) == lacking(left, sql=both) == []
+    # Of a part said not applied, its own words are shown.
+    declined = clause.model_copy(update={"applied": False, "why_not": "every row counts"})
+    assert lacking(left, declined, sql=both) == [("declined", "", clause.quote)]
+    # Any other part is read as it is quoted.
+    other = ToldPart(quote="sales of 1 item or more", applied=True)
+    assert lacking(left, other, sql=UNFILTERED.replace(" GROUP", f"{two} GROUP")) == [
+        ("part", "1", other.quote)
+    ]
+
+
 def test_a_part_said_applied_whose_output_or_column_the_sql_lacks_is_unheld():
     shown = ToldPart(
         quote="show the average amount as its own column",
