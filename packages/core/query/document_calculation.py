@@ -1971,7 +1971,10 @@ def _names(
     """The tables and columns the written formula names that the calculation does not read,
     and those of each definition a name of it stands for; of a definition of no formula,
     the columns its words were found to name (`named`: a word of prose is a column's name by
-    chance, "total", "account")."""
+    chance, "total", "account"). One that is named in no clause but those it quotes as left
+    out is answered for; not so one its own word names: a class of that column ("Grade:
+    Low") is told by no other column alone."""
+
     tables, read_ = {held.table, *_through(view, held)}, set()
     for p in reading.parts():
         for _, m in _walk(p):
@@ -1983,11 +1986,22 @@ def _names(
     if (pair := reading.record.pair) is not None:
         tables.add(pair.table)
         read_.update((pair.group_key.casefold(), pair.subject_reference.casefold()))
-    sides = _written(d, named, read_)
-    words = "\n".join(sides) if sides else " ".join(column for _, column in d.named)
-    for clause in reading.record.left_out:
-        words = words.replace(clause.quote, " ")
-    said = {t.casefold() for t in _NAME.findall(words.replace("\\_", "_"))}
+
+    def names_of(words: str) -> set[str]:
+        return {t.casefold() for t in _NAME.findall(words.replace("\\_", "_"))}
+
+    aside = [clause.quote for clause in reading.record.left_out]
+    if sides := _written(d, named, read_):
+        words = "\n".join(sides)
+        for clause in aside:
+            words = words.replace(clause, " ")
+        said = names_of(words)
+    else:
+        rest = own_words(d)
+        for clause in aside:
+            rest = rest.replace(clause, " ")
+        said = names_of(" ".join(column for _, column in d.named))
+        said -= names_of(" ".join(aside)) - names_of(f"{d.word}\n{rest}")
     keys = _keys(view)
     lacking = []
     for t in view.tables:
@@ -2005,7 +2019,9 @@ def _names(
         Fault(
             "name_unread",
             f"the words name these of the catalog, and it reads none of them: {names}. Read "
-            "each, or quote the clause that names it in left_out",
+            "each as the words use it. Where they limit one and do not say to what, ask that; "
+            "where they name it and set nothing on it, there is nothing to ask: quote the "
+            "clause that names it in left_out",
         )
     ]
 

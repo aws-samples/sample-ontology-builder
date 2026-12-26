@@ -276,6 +276,41 @@ def test_the_number_in_what_the_catalog_calls_a_column_is_said_by_reading_it(fir
         assert reads("t1", named_motors("Warmth", "Warmth", **more)).held
 
 
+@pytest.mark.parametrize(
+    ("words", "clause"),
+    [
+        ("A check is loud when its noise is above 40, whatever the heat.", "whatever the heat"),
+        ("noise가 40을 넘으면 시끄러운 검사다. heat는 상관없다.", "heat는 상관없다"),
+        ("noiseが40を超える検査は騒がしい。heatは問わない。", "heatは問わない"),
+    ],
+)
+def test_a_column_the_words_name_and_set_nothing_on_is_answered_for_by_its_clause(words, clause):
+    columns = [("plant.checks", "noise"), ("plant.checks", "heat")]
+    loud = definition("Loud", words, named=columns, read_as_words=True)
+    above = {"kind": "condition", "condition": "checks.noise > 40"}
+
+    def reads(d: DocumentDefinition, *quotes: str) -> ReadCalculation | list[dc.Fault]:
+        return dc.held_to_words(
+            PLANT, d, [], above | {"left_out": [left_out(q, "note") for q in quotes]}
+        )
+
+    [fault] = reads(loud)
+    assert fault.code == "name_unread" and ": heat. " in fault.said
+    found = reads(loud, clause)
+    assert isinstance(found, ReadCalculation) and found.held and found.left_out == [clause]
+    # A clause that names another column answers for none but that one, and one of two that
+    # name it for itself alone.
+    other = words.replace(clause, "").strip(" .,\u3002")
+    assert [f.code for f in reads(loud, other)] == ["name_unread"]
+    twice = definition("Loud", words, f"{words} (heat)", named=columns, read_as_words=True)
+    assert [f.code for f in reads(twice, clause)] == ["name_unread"]
+    assert reads(twice, clause, "(heat)").held
+    # A class of a column, by its own word, is told by no other column alone.
+    of_heat = definition("heat: Loud", words, named=columns, read_as_words=True)
+    assert [f.code for f in reads(of_heat, clause)] == ["name_unread"]
+    assert [f.code for f in reads(of_heat, clause, "heat: Loud")] == ["name_unread"]
+
+
 def test_the_numbers_of_a_sign_taken_off_and_of_a_mark_need_no_words():
     drift = definition("Drift", "Drift is the absolute difference of the heat and the noise.")
     apart = op("-", col("heat"), col("noise"))
