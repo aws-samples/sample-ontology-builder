@@ -291,6 +291,86 @@ def test_the_relations_are_the_same_ones_asked_from_the_other_table():
         assert once(view, asking(which(["slip"], ["charged"]), sql=sql), fee).held is not None
 
 
+FLOOR_DESK = joined("floor_desk", FLOORS, DESKS, ("floor_id", "floor_id"))
+SLIP = {
+    "slip": joined("slip", SLIPS, LOANS, ("loan_id", "loan_id")),
+    "loan": joined("loan", LOANS, SLIPS, ("loan_id", "loan_id")),
+}
+
+
+def test_a_step_named_from_its_other_end_is_the_relation_it_is():
+    """A desk has a floor of its own and a floor one desk: the catalog joins them both ways, and
+    a way from a loan by its desk's floor may name the one from the floor to its desk."""
+    known = measured(library("desk_branch", floor_desk=FLOOR_DESK), held := rows())
+    named = ["desk", "floor_desk", "floor_branch"]
+    [question] = once(known, asking(which(named, BY_COPY)), read=by_rows(known, held)).settled
+    assert question.ways == [BY_COPY, BY_FLOOR]
+    # The first of a way too, told by where the second goes on from.
+    slips = measured(library("desk_branch", **SLIP), held)
+    fee = definition("Slip charge", "The fee of a slip times the daily rate of its branch.")
+    wrote = asking(which(["loan", *BY_FLOOR], ["slip", *BY_COPY]), sql="slips.fee * branches.rate")
+    [question] = once(slips, wrote, fee, by_rows(slips, held)).settled
+    assert question.ways == [["slip", *BY_COPY], ["slip", *BY_FLOOR]]
+
+
+@pytest.mark.parametrize(
+    ("changed", "named"),
+    [
+        # A floor of many desks: there is no way from it to one of them, nor from the desk
+        # by another column, nor where it is one of the desks of a condition alone.
+        ({"floor": None, "floor_desk": FLOOR_DESK}, "floor_desk"),
+        ({"floor": ("floor_id", "branch_id"), "floor_desk": FLOOR_DESK}, "floor_desk"),
+        (
+            {
+                "floor_desk": FLOOR_DESK.model_copy(
+                    update={"parent_conditions": [("branch_id", "b1")]}
+                )
+            },
+            "floor_desk",
+        ),
+        # A join of neither table the way has come to.
+        ({"slip": SLIP["slip"], "loan": SLIP["loan"]}, "slip"),
+    ],
+)
+def test_a_step_that_goes_nowhere_from_its_other_end_leaves_the_question(changed, named):
+    joins = {
+        name: joined(name, DESKS, FLOORS, join) if isinstance(join, tuple) else join
+        for name, join in changed.items()
+        if join is not None
+    }
+    gone = [name for name, join in changed.items() if join is None]
+    known = library("desk_branch", *gone, **joins)
+    sent = []
+    read = by_rows(known, rows(), sent=sent)
+    wrote = asking(which(["desk", named, "floor_branch"], BY_COPY))
+    assert once(known, wrote, read=read).why == "open" and sent == []
+
+
+def test_a_step_that_goes_nowhere_is_not_passed_over():
+    """What is left of the way without it is another way, which no one asked about."""
+    slip_floor = joined("slip_floor", SLIPS, FLOORS, ("slip_id", "floor_id"))
+    known = library("desk_branch", slip_floor=slip_floor)
+    read = by_rows(known, rows())
+    wrote = asking(which(["desk", "floor", "slip_floor", "floor_branch"], BY_COPY))
+    assert once(known, wrote, read=read).why == "open" and read.ended == []
+    assert once(known, asking(which(BY_FLOOR, BY_COPY)), read=read).held is not None
+
+
+def test_a_way_from_the_other_table_is_turned_whole_or_not_at_all():
+    """A slip is read with its loan by the loan's number and by the desk it names. Asked from the
+    loan's side, one of the ways goes by a desk that has many loans: what is left of it, turned,
+    leads to the desk, and what that comes to says nothing of the loan."""
+    slip_desk = joined("slip_desk", SLIPS, DESKS, ("slip_id", "desk_id"))
+    desk_slip = joined("desk_slip", DESKS, SLIPS, ("desk_id", "slip_id"))
+    held = rows()
+    held[SLIPS] = [(f"d{i}", f"l{i}", 1.0) for i in range(50)]
+    known = library("copy", "floor", **SLIP, slip_desk=slip_desk, desk_slip=desk_slip)
+    fee = definition("Fee per day", "The fee of a loan's slip over the days of the loan.")
+    wrote = asking(which(["loan"], ["desk", "desk_slip"]), sql="slips.fee / loans.days")
+    read = by_rows(known, held)
+    assert once(known, wrote, fee, read).why == "open" and read.ended == []
+
+
 class Model:
     """A model that writes one record after another."""
 

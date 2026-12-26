@@ -20,6 +20,10 @@ be read by:
 - ways between other tables than the calculation relates, or of two ends each;
 - one way alone: what it is asked against is not said.
 
+Two tables of one row each for each other are joined both ways round, by the same columns, and a
+reader names either for a step of a way: it is the relation of those columns, read the way the
+others go on (`_onward`).
+
 What was settled so is kept with the calculation (SettledRelation), what was read for it too, and
 asked again of each knowledge it is given on (`stand`): rows that come later may part them. What
 was read for it says no more than an analysis would: it holds until the next one, which reads
@@ -153,7 +157,7 @@ def _between(
     the other table's side, they are the same ones the other way round, where the catalog has
     them so."""
     joins = {join.id: join for join in snapshot.joins}
-    asked = [_chain(snapshot, joins, way) for way in ways]
+    asked = [_chain(snapshot, joins, _onward(snapshot, joins, way)) for way in ways]
     chains = [chain for chain in asked if chain is not None]
     ends = {(chain[0].child_table, chain[-1].parent_table) for chain in chains}
     if len(chains) < len(asked) or len(ends) != 1:
@@ -190,25 +194,48 @@ def _chain(
     return chain
 
 
+def _onward(
+    snapshot: KnowledgeSnapshot, joins: Mapping[str, JoinKnowledge], way: Sequence[str]
+) -> list[str]:
+    """A way as it goes on from one table to the next: a join the reader names from its other
+    end is the relation it is, by the catalog's own join that way round. As it was written where
+    there is none."""
+    steps = [joins[ident] for ident in way if ident in joins]
+    if len(steps) < len(way) or len(steps) < 2:
+        return list(way)
+    first, second = steps[:2]
+    met = {second.child_table, second.parent_table}
+    here = first.child_table if first.parent_table in met else first.parent_table
+    onward = []
+    for join in steps:
+        ident = join.id if join.child_table == here else _other_way(snapshot, join)
+        if ident is None:
+            return list(way)
+        onward.append(ident)
+        here = joins[ident].parent_table
+    return onward
+
+
+def _other_way(snapshot: KnowledgeSnapshot, join: JoinKnowledge) -> str | None:
+    """The catalog's own join of the same columns the other way round: of a row to many of
+    another table there is none, nor of one to those of a condition alone, which the other rows
+    are not met by."""
+    same = [
+        other.id
+        for other in snapshot.joins
+        if (other.child_table, other.parent_table) == (join.parent_table, join.child_table)
+        and sorted((p, c) for c, p in other.pairs) == sorted(join.pairs)
+        and not join.parent_conditions
+    ]
+    return min(same, default=None)
+
+
 def _turned(
     snapshot: KnowledgeSnapshot, joins: Mapping[str, JoinKnowledge], chain: Chain
 ) -> Chain | None:
-    """A way from its other end, each of its joins the catalog's own of the same columns the
-    other way round: of a row to many of another table there is none, nor of one to those of a
-    condition alone, which the other rows are not met by."""
-    back = []
-    for join in reversed(chain):
-        same = [
-            other.id
-            for other in snapshot.joins
-            if (other.child_table, other.parent_table) == (join.parent_table, join.child_table)
-            and sorted((p, c) for c, p in other.pairs) == sorted(join.pairs)
-            and not join.parent_conditions
-        ]
-        if not same:
-            return None
-        back.append(min(same))
-    return _chain(snapshot, joins, back)
+    """A way from its other end, where each of its joins has another way round (_other_way)."""
+    back = [_other_way(snapshot, join) for join in reversed(chain)]
+    return _chain(snapshot, joins, [ident for ident in back if ident]) if all(back) else None
 
 
 def one_row(
