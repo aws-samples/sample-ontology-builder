@@ -141,6 +141,9 @@ class ReadCalculation(BaseModel):
     # column found by what its source says of it, with those words, and each code read as the
     # short form of a word of the document's. For whoever reviews it, never part of the number.
     grounds: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # The numbers its words write in letters, each by those letters ("twelve": 12), as two
+    # readings took them.
+    in_letters: dict[str, float] = Field(default={}, exclude_if=lambda v: not v)
     # The questions of which relation is meant that it was read with and that the data left
     # nothing of: it stands while they do.
     settled: list[SettledRelation] = Field(default=[], exclude_if=lambda v: not v)

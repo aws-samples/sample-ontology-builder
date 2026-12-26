@@ -45,7 +45,9 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   them all; two against each other are its owner's to settle, both shown (`_apart`);
 - every number it writes is one the words write, or a rule it carries out, and every number the
   words write is in it or in a clause it quotes exactly as no part of the calculation
-  (`_numbers`); where code reads the written formula itself, both compute one value (`_formula`);
+  (`_numbers`); where code reads the written formula itself, both compute one value (`_formula`).
+  Of one written in letters ("twelve") it quotes the letters, with what they come to: they
+  stand in the words (`_in_letters`), and two readings take them for one number (`_one_number`);
 - every column and table the written formula names is read by it, a key aside: a key is the
   group the words compute it for, which is the question's to say (`_names`);
 - every value it reads as a number, or keeps rows by, is one the words write (a day, however
@@ -435,6 +437,15 @@ class StatementUse(BaseModel):
     )
 
 
+class NumberSaid(BaseModel):
+    """A number the words write in letters, and what it comes to."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    words: str = Field(description="the letters that write it and no more, copied exactly")
+    value: float = Field(description="the number they come to; a share as the part it is")
+
+
 class CodeSaid(BaseModel):
     """A code of the catalog, and the words that mean it."""
 
@@ -538,6 +549,11 @@ class Record(BaseModel):
     rules: list[RuleUse] = Field(default=[], description="every rule given, by its number")
     codes: list[CodeSaid] = Field(
         default=[], description="each code used that the words do not write as the code itself"
+    )
+    numbers: list[NumberSaid] = Field(
+        default=[],
+        description="each number written in the SQL that the words write in letters and not in "
+        "digits (`twelve` is 12, `three per cent` 0.03)",
     )
     divisor_said: str | None = Field(
         default=None,
@@ -761,6 +777,8 @@ def read(
         for other in held:
             if other.pair != found.pair:
                 return ReadCalculation(why="readings_apart", written_with=other.written_with)
+            if not _one_number(other, found):
+                continue
             one, two = (HeldDefinition.model_validate(x.held) for x in (other, found))
             if alike(view, one, two):
                 return _with_settled(min((other, found), key=_ever), other, found)
@@ -843,6 +861,12 @@ def _asks(about: Sequence[OpenClass]) -> list[CalculationLack]:
     return [
         CalculationLack(name=c.name, why="no_numbers_given", asks=c.asks or c.says) for c in about
     ]
+
+
+def _one_number(a: ReadCalculation, b: ReadCalculation) -> bool:
+    """Whether two readings take the same letters for the same number."""
+    one, other = ({_letters(k): v for k, v in x.in_letters.items()} for x in (a, b))
+    return all(other.get(letters, value) == value for letters, value in one.items())
 
 
 def _with_settled(read: ReadCalculation, *of: ReadCalculation) -> ReadCalculation:
@@ -1293,6 +1317,7 @@ def held_to_words(
         held=held.model_dump(mode="json"),
         left_out=_left_out(reading),
         grounds=_grounds(view, d, named, reading, shortened),
+        in_letters=_in_letters(reading, whole, _needed(reading, meant)),
         written_with=written_with,
     )
     if record.pair is not None:
@@ -1852,6 +1877,8 @@ _PLACED = re.compile(r"[_^]\s*\{?\s*(?:[a-z]\s*=\s*)?-?\d+(?:\.\d+)?\s*\}?")
 # ("85 per cent", "3퍼센트", "3パーセント"). Which word is a percentage no list here says: a
 # hundredth of the number is taken for one the words write, and two readings agree on it.
 _SHARE = re.compile(r"(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)\s*(?:\\?%|[^\W\d_])")
+# One with the sign alone, which is a share whatever stands after it.
+_SIGNED_SHARE = re.compile("(?<![A-Za-z0-9_.])(\\d+(?:\\.\\d+)?)\\s*\\\\?[%\uff05]")
 # A number of a name with the word before it ("Joint 1", "PHQ-9").
 _NUMBERED = re.compile(r"([^\W\d_]+)([\s-]*)(\d+(?:\.\d+)?)")
 # A number of what a column is called: with the word before it, or of a script that writes no
@@ -1989,8 +2016,13 @@ def _numbers(
     if any(any_or_none(x) for x in reading.limits):
         written |= {_ZERO, _ONE}  # "at least 1" is "more than 0"
     faults = []
-    if invented := sorted(_needed(reading, meant) - _said("\n".join([own, *theirs, *done]))):
-        told = f"numbers the words do not write: {_listed(invented)}"
+    if invented := sorted(
+        _needed(reading, meant) - _says(reading, "\n".join([own, *theirs, *done]))
+    ):
+        told = (
+            f"numbers the words do not write: {_listed(invented)}. One they write in letters is "
+            "told in `numbers`, and a share is the part it is: 3% is 0.03, not times 100 to show it"
+        )
         if any(_is_number(v) and Decimal(v) in invented for _, _, v in named_codes):
             told += f". {_QUOTE_IT}"
         faults.append(Fault("number_invented", told))
@@ -2032,10 +2064,14 @@ def _numbers(
     asked = _unlisted(asked, own)
     asked = _off_units(_without_written(view, _in_digits(_powers(asked)), reading, written))
     percent = {Decimal(n): Decimal(n) / 100 for n in _SHARE.findall(asked)}
+    put_on = _signed_shares(asked)
     unused = sorted(
         n
         for n in written_numbers(_PLACED.sub(" ", asked))
-        if n not in written and -n not in written and percent.get(n) not in written
+        if n not in written
+        and -n not in written
+        and percent.get(n) not in written
+        and not (n / 100 in put_on and 1 + n / 100 in written)
     )
     if unused:
         faults.append(
@@ -2046,6 +2082,73 @@ def _numbers(
             )
         )
     return faults
+
+
+def _says(reading: Reading, words: str) -> set[Decimal]:
+    """The numbers words write, in digits or in the letters a reading tells (a hundredth of
+    each too, as of one in digits); and of a share, the whole with it put on ("3% on top of
+    it": 1.03 of it). What is left with it taken off is another share, which "85% of it" does
+    not write: that is written as one less it (_structural)."""
+    letters = {exact(n.value) for n in _spelled(reading, words)}
+    shares = _signed_shares(words) | {n for n in letters if 0 < n < 1}
+    return _said(words) | letters | {n / 100 for n in letters} | {1 + n for n in shares}
+
+
+def _signed_shares(words: str) -> set[Decimal]:
+    return {n for x in _SIGNED_SHARE.findall(words) if 0 < (n := Decimal(x) / 100) < 1}
+
+
+def _spelled(reading: Reading, words: str) -> list[NumberSaid]:
+    """The numbers a reading says the words write in letters, whose letters they do write: as a
+    word by itself, not within a longer one ("one" of "none", "five" of "twenty-five"), with no
+    digit, which code reads, and for one number wherever they stand. Which letters are a number
+    no list here says, in any language: two readings agree on it (`_one_number`). Not 1: its
+    letters are those of a thing of no number too ("one of them", "a belt")."""
+    values: dict[str, set[float]] = defaultdict(set)
+    for n in reading.record.numbers:
+        values[_letters(n.words)].add(n.value)
+    return [
+        n
+        for n in reading.record.numbers
+        if len(values[said := _letters(n.words)]) == 1
+        and n.value != 1
+        and said
+        and not any(map(str.isdecimal, said))
+        and _stands(n.words.strip(), words)
+    ]
+
+
+def _in_letters(reading: Reading, words: str, needed: Set[Decimal]) -> dict[str, float]:
+    """Of the numbers it writes that words have to say, those they say in letters."""
+    return {
+        n.words: n.value
+        for n in _spelled(reading, words)
+        if needed & {v := exact(n.value), v / 100, 1 + v}
+    }
+
+
+def _stands(letters: str, words: str) -> bool:
+    """Whether letters stand in words as a word by itself. After them another word may be
+    written on ("五分", "세시간", "five-minute"); before them none, where a script leaves spaces
+    between its words, and no numeral where it leaves none ("三" of "十三")."""
+    written_so = r"\s+".join(map(re.escape, letters.split()))
+    for m in re.finditer(written_so, words, re.IGNORECASE):
+        before, after = words[: m.start()][-2:], words[m.end() :][:1]
+        joined = before[-1:].isalpha() or (before[-1:] == "-" and before[:1].isalpha())
+        if _SPACED.match(letters[0]) and joined and not _UNSPACED.match(before[-1:]):
+            continue
+        if _LATIN.match(letters[-1]) and _LATIN.match(after):
+            continue
+        if any(unicodedata.numeric(x, None) is not None for x in (before[-1:], after) if x):
+            continue
+        return True
+    return False
+
+
+# Scripts that leave spaces between their words, and those that leave none.
+_LATIN = re.compile(r"[A-Za-z\u00c0-\u024f]")
+_SPACED = re.compile(r"[A-Za-z\u00c0-\u024f\uac00-\ud7a3]")
+_UNSPACED = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
 
 
 def _said(words: str) -> set[Decimal]:
@@ -2607,7 +2710,8 @@ def _of_another(
     def lacking(words: str) -> tuple[set[Decimal], dict[str, None]]:
         shortened = _shortened(view, reading, named_codes, words)
         meant = _meant(reading, named_codes, words) | shortened.keys()
-        return _needed(reading, meant) - _said(words), _unsaid(view, reading, words, meant)
+        numbers = _needed(reading, meant) - _says(reading, words)
+        return numbers, _unsaid(view, reading, words, meant)
 
     its_own = [own_words(o) for o in defined]
     its_own += [r.words() for n, r in carried.items() if n not in theirs]

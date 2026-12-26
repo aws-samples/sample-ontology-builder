@@ -188,6 +188,141 @@ def test_one_column_of_the_rows_a_rule_leaves_in_is_that_column_alone(then, alon
     assert codes_of(read_as(metric, wrote)) == []
 
 
+# ---- numbers written in letters ----------------------------------------------------------
+
+LETTERS = {
+    "en": ("A check is hot where its heat is over twelve.", "twelve"),
+    "ko": ("열이 열두 도를 넘는 점검이 뜨거운 점검이다.", "열두"),
+    "ja": ("熱が十二度を超える点検を熱い点検という。", "十二"),
+}
+
+
+def over_n(said: str, n: float, *numbers: tuple[str, float]) -> dict:
+    told = [{"words": letters, "value": value} for letters, value in numbers]
+    return {
+        "kind": "condition",
+        "condition": f"checks.heat > {n}",
+        "says_how": said,
+        "numbers": told,
+    }
+
+
+@pytest.mark.parametrize("language", LETTERS)
+def test_a_number_written_in_letters_is_told_with_them(language):
+    said, letters = LETTERS[language]
+    d = definition("Hot check", said)
+    assert codes_of(read_as(d, over_n(said, 12))) == ["number_invented"]
+    found = read_as(d, over_n(said, 12, (letters, 12)))
+    assert found.held and found.in_letters == {letters: 12}
+    # What it comes to is what is written, and only of the letters the words write.
+    for n, told in ((12, (letters, 13)), (13, (letters, 12)), (12, ("fifteen", 12))):
+        assert codes_of(read_as(d, over_n(said, n, told))) == ["number_invented"]
+    # Two numbers of the same letters are none of either.
+    twice = over_n(said, 12, (letters, 12), (letters.upper(), 13))
+    assert codes_of(read_as(d, twice)) == ["number_invented"]
+
+
+@pytest.mark.parametrize(
+    ("said", "letters", "stand"),
+    [
+        ("over twelve degrees", "twelve", True),
+        ("over Twelve, or", "twelve", True),
+        ("a twelve-degree limit", "twelve", True),
+        ("over one\nhundred and five", "one hundred and five", True),
+        ("over twenty-five", "five", False),
+        ("over fourteen", "four", False),
+        ("the weight of it", "eight", False),
+        ("over 5 or five5", "five", False),
+        ("五分以内に着く", "五", True),
+        ("その三パーセントを足す", "三パーセント", True),
+        ("十五分以内", "五", False),
+        ("五十分以内", "五", False),
+        ("세시간 안에", "세", True),
+        ("약 오퍼센트를 더한다", "오퍼센트", True),
+        ("마흔다섯 건", "다섯", False),
+    ],
+)
+def test_letters_are_a_word_of_the_words_and_no_part_of_one(said, letters, stand):
+    assert dc._stands(letters, said) is stand
+
+
+@pytest.mark.parametrize(
+    ("said", "letters"),
+    [
+        ("A hot check is one of those whose heat is over the limit.", "one"),
+        ("A hot check is one that was too warm for a second.", "a second"),
+        ("뜨거운 점검은 그런 점검 가운데 하나이다.", "하나"),
+        ("熱い点検はその一つである。", "一"),
+    ],
+)
+def test_a_thing_of_no_number_is_not_one(said, letters):
+    d = definition("Hot check", said)
+    assert codes_of(read_as(d, over_n(said, 1, (letters, 1)))) == ["number_invented"]
+
+
+@pytest.mark.parametrize(
+    ("said", "number", "sql", "held"),
+    [
+        ("with three per cent on top", ("three per cent", 0.03), "* 0.03", True),
+        ("with three per cent on top", ("three per cent", 0.03), "* 1.03", True),
+        ("with three per cent on top", ("three per cent", 0.03), "* (1 + 0.03)", True),
+        ("less three per cent", ("three per cent", 0.03), "* (1 - 0.03)", True),
+        # What is left of the whole is a share the words do not write.
+        ("less three per cent", ("three per cent", 0.03), "* 0.97", False),
+        ("with three per cent on top", ("three", 3), "* 0.03", True),
+        ("with three per cent on top", ("three", 3), "* 1.03", False),
+        ("with three per cent on top", ("three per cent", 0.03), "* 3 / 100", False),
+        ("with 3% on top", None, "* 1.03", True),
+        ("less 3%", None, "* 0.97", False),
+        ("with 3% on top", None, "* 1.04", False),
+        # A number of days is no share of anything.
+        ("with 3 days on top", None, "* 1.03", False),
+        ("with three days on top", ("three", 3), "* 1.03", False),
+    ],
+)
+def test_a_share_is_the_part_it_is_and_the_whole_with_it_put_on(said, number, sql, held):
+    words = f"The wear is the heat {said}."
+    wrote = {"kind": "figure", "figure": f"checks.heat {sql}", "says_how": words}
+    wrote["numbers"] = [{"words": number[0], "value": number[1]}] if number else []
+    found = codes_of(read_as(definition("Wear", words, kind="metric"), wrote))
+    assert found == [] if held else "number_invented" in found
+
+
+def test_a_number_of_another_word_s_rule_is_that_word_s_in_letters_too():
+    d = definition("Hot check", "A check is hot where its heat is over twelve.")
+    look = Rule("Look at a hot check of a heat over fifteen.", of="Memo.pdf", about="Looks")
+    wrote = over_n(d.meaning, 12, ("twelve", 12), ("fifteen", 15)) | {"rules": uses("computed")}
+    assert codes_of(read_as(d, wrote, look)) == []
+    more = wrote | {"condition": "checks.heat > 12 OR checks.heat > 15"}
+    assert codes_of(read_as(d, more, look)) == ["rule_of_another"]
+    assert codes_of(read_as(d, more, look._replace(about=""))) == []
+
+
+def test_two_readings_take_the_same_letters_for_one_number():
+    said = "A check is hot where its heat is over twelve and its noise over four."
+    d = definition("Hot check", said)
+
+    def reading(twelve: float, four: float) -> dict:
+        wrote = over_n(said, 12, ("twelve", twelve), ("four", four))
+        return wrote | {"condition": "checks.heat > 12 AND checks.noise > 4"}
+
+    def read(*records: dict):
+        model = Writes()
+        model.records = list(records)
+        return dc.read(model, "m", PLANT, d, [], "the catalog"), len(model.records)
+
+    right, wrong = reading(12, 4), reading(4, 12)
+    found, left = read(right, right)
+    assert found.held and left == 0 and found.in_letters == {"twelve": 12, "four": 4}
+    # One that writes the same for other letters read them otherwise: a third tells.
+    found, left = read(right, wrong, right)
+    assert found.held and left == 0 and found.in_letters == {"twelve": 12, "four": 4}
+    # A number told and not written says nothing of the calculation.
+    idle = right | {"numbers": [*right["numbers"], {"words": "is", "value": 7}]}
+    found, left = read(idle, right)
+    assert found.held and "is" not in found.in_letters
+
+
 def test_what_is_asked_first_is_the_clause():
     fields = dc.tool_spec()["toolSpec"]["inputSchema"]["json"]["properties"]
     assert next(iter(fields)) == "says_how"
