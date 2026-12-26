@@ -714,12 +714,17 @@ def read(
 
     held: list[ReadCalculation] = []
     lost: list[ReadCalculation] = []
-    while len(held) + len(lost) < _READINGS and len(lost) < _READINGS - 1:
+    asking: ReadCalculation | None = None
+    while len(held) + len(lost) + bool(asking) < _READINGS and len(lost) < _READINGS - 1:
         paired = bool(held) and held[0].pair is not None
         found = _once(ask, view, d, named, rules, under, check_repeats=paired)
         if found.held is None:
             if found.why in _SETTLED:
-                return found
+                # One reading answered it by the words, and this one asks: a third tells.
+                if found.why != "open" or not held or asking or asks_of(held[0], found):
+                    return asking or found
+                asking = found
+                continue
             lost.append(found)
             continue
         for other in held:
@@ -732,6 +737,8 @@ def read(
                 if alike(view, _as_open(told, less), less):
                     return reading
         held.append(found)
+    if asking:
+        return asking
     # Of a class without a limit its owner is asked, though no two readings hold one thing.
     if asked := next((x for x in map(_limits_asked, [*held, *lost]) if x), None):
         said = {o.word: says(o) for o in named}
@@ -750,6 +757,26 @@ _READINGS = 3
 _SETTLED = frozenset(
     {"open", "statements_apart", "unwritten", "pair_unverified", "pair_weight_unconfirmed"}
 )
+
+
+# What a reading leaves open that no other reading of the words answers: which of several
+# relations or rows is meant they do not say, so one that reads one of them took it for granted.
+_NOT_SAID = frozenset({"which_join", "which_rows"})
+
+
+def asks_of(held: ReadCalculation, asking: ReadCalculation) -> bool:
+    """Whether a reading that holds nothing finds what `held`, another of the same words, took
+    for granted: which of several relations or rows is meant, or a number the words state and
+    it does not use (left_out: a scale no column holds). Any other question the words had
+    answered; and one lost by how it was written (a fault told and not mended) asks nothing.
+    What the document says against itself, or rules and no SQL computes, stands as well."""
+    if asking.why != "open":
+        return asking.why in _SETTLED
+    unused = {n for clause in held.left_out for n in _said(clause)}
+    return any(
+        lack.why in _NOT_SAID or unused & _said(f"{lack.name}\n{lack.asks}")
+        for lack in asking.lacks
+    )
 
 
 def _as_open(told: HeldDefinition, less: HeldDefinition) -> HeldDefinition:

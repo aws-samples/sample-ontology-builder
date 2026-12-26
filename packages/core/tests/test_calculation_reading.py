@@ -897,10 +897,49 @@ def test_what_does_not_hold_is_told_once_and_what_the_words_leave_open_is_not_to
     found = read(model)
     assert (found.held, found.why, len(model.asked)) == (None, "open", 1)
     assert found.lacks == [CalculationLack(**lack)]
-    # Nor is it a reading's to say after another held: what is open is its owner's.
-    model = Writes(GOOD, {"kind": "none", "missing": [lack]})
-    found = read(model)
-    assert (found.held, found.why, len(model.asked)) == (None, "open", 2)
+
+
+def asks(why: str, words: str) -> dict:
+    return {"kind": "none", "missing": [{"name": "a", "why": why, "asks": words}]}
+
+
+ASKED = {
+    "en": ("Which column holds a?", "Is a check above 40 another figure?"),
+    "ko": ("a는 어느 컬럼입니까?", "40을 넘는 검사는 다른 수입니까?"),
+    "ja": ("aはどの列ですか。", "40を超える検査は別の数ですか。"),
+}
+
+
+@pytest.mark.parametrize("lang", ASKED)
+def test_a_question_after_a_reading_that_held_is_settled_by_a_third(lang):
+    """What one reading answered by the words and the next asks of (2026-12-26: three of 403
+    were let go so): a third that answers it as the first did holds it, no other."""
+    asked, of_unused = ASKED[lang]
+    swapped = op("+", col("noise"), op("*", num(0.5), col("heat")))
+    other = figure(capped(swapped, 90), left_out=GOOD["left_out"])
+    wrong = figure(capped(op("+", col("heat"), op("*", num(0.6), col("noise"))), 90))
+    question = asks("no_column", asked)
+    for third, why in (
+        ([GOOD], ""),
+        ([asks("no_column", f"{asked} b")], "open"),
+        ([other], "open"),
+        ([wrong] * 2, "open"),
+    ):
+        model = Writes(GOOD, question, *third)
+        found = read(model)
+        assert (found.why, found.held is None) == (why, bool(why))
+        assert len(model.asked) == 2 + len(third) and not model.records
+        assert [x.asks for x in found.lacks] == ([asked] if why else [])
+    # What the words do not say is no reading's to answer: which relation, which rows, and
+    # what a number is that the first left unused ("Above 40 is worn").
+    for question in (
+        asks("which_join", asked),
+        asks("which_rows", asked),
+        asks("other", of_unused),
+    ):
+        model = Writes(GOOD, question, GOOD)
+        found = read(model)
+        assert (found.held, found.why, len(model.asked)) == (None, "open", 2)
 
 
 def test_a_count_of_every_row_and_of_its_key_is_one_count():
