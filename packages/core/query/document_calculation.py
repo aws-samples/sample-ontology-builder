@@ -981,6 +981,20 @@ def _under(statement: DocumentDefinition, headings: Mapping[str, str]) -> str:
     return next((at for c in statement.citations if (at := headings.get(c))), "")
 
 
+def _as_told(unread: NotRead, named: Sequence[DocumentDefinition]) -> str:
+    """What could not be read, and of a column that is none but the word of another definition
+    ("SRP > 20") that it is: the catalog's nearest names say nothing of it."""
+    from core.query.definition_choice import word_forms
+
+    called = {unread.column.casefold(), unread.column.casefold().rpartition(".")[2]} - {""}
+    if any(called & {f.casefold() for f in word_forms(o.word)} for o in named):
+        return (
+            f"{unread.column} is no column: it is the word of a definition in `others`. Write "
+            "what the words of that one compute, by the catalog's columns, in its place"
+        )
+    return str(unread)
+
+
 def _once(
     ask: Callable[[list[dict[str, Any]]], dict[str, Any] | None],
     view: KnowledgeSnapshot,
@@ -1137,7 +1151,7 @@ def held_to_words(
         lacks = [CalculationLack(name=lacking.operation, why="operation"), *limits]
         return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
     except NotRead as unread:
-        return [Fault("sql", f"the SQL is not read: {unread}")]
+        return [Fault("sql", f"the SQL is not read: {_as_told(unread, named)}")]
     if reading is None:
         return [Fault("form", f"kind is {record.kind}, but its field is not written")]
     things = None

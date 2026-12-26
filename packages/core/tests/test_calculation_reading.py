@@ -985,6 +985,24 @@ def test_what_does_not_hold_is_told_once_and_what_the_words_leave_open_is_not_to
     assert found.lacks == [CalculationLack(**lack)]
 
 
+def test_the_word_of_another_definition_written_as_a_column_is_told_to_be_one():
+    wear = definition("Wear Index (WI)", "Wear Index is the heat of a check less its noise.")
+    worn = definition("Worn", "A check is worn when its WI is above 20.")
+
+    def told(sql: str, *named: DocumentDefinition) -> str:
+        [fault] = dc.held_to_words(PLANT, worn, named, {"kind": "condition", "condition": sql})
+        assert fault.code == "sql"
+        return fault.said
+
+    for name in ("WI", "wi", "checks.WI", '"Wear Index"', '"Wear Index (WI)"'):
+        said = told(f"{name} > 20", wear)
+        assert "the word of a definition in `others`" in said, name
+        assert name.strip('"') in said and "is it" not in said, name
+    # Of none that is given, the catalog's own names near it are told.
+    assert "the catalog has no column heatt: is it" in told("heatt > 20", wear)
+    assert "the catalog has no column WI" in told("WI > 20")
+
+
 def test_each_kind_of_fault_of_a_reading_is_told_once_and_no_more_than_two():
     """What mending one fault brings to light is told too: a name no column has is mended by
     writing what it stands for, and only then is what else is wrong found."""

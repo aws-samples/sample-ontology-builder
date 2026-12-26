@@ -76,7 +76,12 @@ type Rows = Condition | ConditionTree
 
 
 class NotRead(Exception):
-    """What is no SQL expression over this catalog, in the words its writer is told."""
+    """What is no SQL expression over this catalog, in the words its writer is told. `column`:
+    the name it writes as a column's, of none the catalog holds."""
+
+    def __init__(self, told: str, column: str = ""):
+        super().__init__(told)
+        self.column = column
 
 
 class NotComputed(Exception):
@@ -398,7 +403,8 @@ class Reader:
             named = ", ".join(f"{self._name(r.table)}.{r.column}" for r in found[:6])
             raise NotRead(f"{path} is a column of several tables: write which ({named})")
         near = self._near(path)
-        raise NotRead(f"the catalog has no column {path}" + (f": is it {near}?" if near else ""))
+        told = f"the catalog has no column {path}" + (f": is it {near}?" if near else "")
+        raise NotRead(told, column=path)
 
     def _found(self, path: str) -> list[ColumnRef]:
         folded = path.casefold()
