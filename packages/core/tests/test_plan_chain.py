@@ -22,6 +22,7 @@ from core.query.plan.nodes import (
     TimeSpine,
     Trim,
     Window,
+    WindowFigure,
     walk,
 )
 from core.query.plan.render import describe
@@ -77,6 +78,29 @@ def test_each_is_made_after_what_it_reads_wherever_it_is_written():
     _, after = answered(spec(*last))
     assert [(rep, q, s) for rep, q, s, *_ in before] == [(rep, q, s) for rep, _, _, s, q in after]
     assert before[0] == ("R1", 51.0, 102.0, 100.0, 2)
+
+
+def test_a_formula_is_made_after_the_last_figure_it_reads_as_after_the_first():
+    part = computed(("m0", "/", "m2"), "part")
+    planned, got = answered(spec(total(), DEALS, two("sum", 0, 1), part, dimensions=[TEAM]))
+    assert layers(planned) == [["m2"], ["m3"]]
+    assert got == [
+        ("A", 350.0, 5, 355.0, pytest.approx(350 / 355)),
+        ("B", 210.0, 4, 214.0, pytest.approx(210 / 214)),
+    ]
+
+
+def test_each_step_is_made_once_however_many_are_made_of_it():
+    """Each of the two before it: written into one another, the last would be two million
+    sums. A layer for each is one select for each."""
+    steps = [two("sum", n, n + 1) for n in range(DERIVE_STEPS)]
+    planned, got = answered(spec(WON, DEALS, *steps, dimensions=[TEAM]))
+    a, b = [4, 5], [2, 4]
+    for made in (a, b):
+        while len(made) < DERIVE_STEPS + 2:
+            made.append(made[-2] + made[-1])
+    assert sorted(got) == [("A", *a), ("B", *b)]
+    assert planned.sql.count("SELECT") <= DERIVE_STEPS + 4
 
 
 def test_no_value_where_a_figure_under_it_has_none_or_a_divisor_is_0():
@@ -401,6 +425,7 @@ def test_each_refusal_is_said_by_its_code_and_what_it_names():
 
 
 def test_as_many_steps_as_a_formula_holds_operations_are_made():
+    assert DERIVE_STEPS == 32
     planned, got = answered(long(DERIVE_STEPS))
     assert len(layers(planned)) == DERIVE_STEPS
     assert by_rep(got)["R1"] == 100 + 2 * DERIVE_STEPS
@@ -445,6 +470,36 @@ def test_the_plan_adds_up_no_figure_that_is_no_amount():
         assert (bug.value.code, bug.value.params["measure"]) == ("bug.additive", "m3")
 
 
+def test_the_plan_adds_to_its_own_row_what_an_amount_was_before_and_so_far():
+    """And no rate or mean of it, and shares none of them out: over other rows those are of
+    other buckets (I5)."""
+    along = [two("previous", 0), two("running_total", 0), two("change_rate", 0)]
+    mean = total("mean", aggregation="avg")
+    rolled = [two("moving_average", 0, periods=2), mean, two("previous", 6)]
+    asked = spec(total(), DEALS, *along, *rolled, dimensions=[DAY], period=MONTH)
+    planned, _ = answered(asked)
+    below = next(n for n in walk(planned.plan) if isinstance(n, Window))
+
+    def over(op: str, of: str, other: str | None = None) -> Derive:
+        figures = (DerivedFigure(name="x", op=op, of=of, other=other),)
+        return Derive(input=below, figures=figures)
+
+    for right in (("m2", "m0"), ("m1", "m3"), ("m2", "m3")):
+        check_i5(over("sum", *right))
+    again = WindowFigure(name="x", op="running_total", of="m2")
+    for wrong, said in (
+        (over("sum", "m4", "m0"), "m4"),
+        (over("sum", "m0", "m5"), "m5"),
+        (over("sum", "m7", "m0"), "mean"),
+        (over("share", "m2"), "m2"),
+        (over("share", "m3"), "m3"),
+        (Window(input=below, figures=(again,)), "m2"),
+    ):
+        with pytest.raises(PlanBug) as bug:
+            check_i5(wrong)
+        assert (bug.value.code, bug.value.params["measure"]) == ("bug.additive", said)
+
+
 def test_a_figure_is_no_part_of_the_same_step_as_what_it_reads():
     planned, _ = answered(spec(total(), DEALS, two("sum", 0, 1)))
     [below] = [n for n in walk(planned.plan) if isinstance(n, Derive)]
@@ -467,9 +522,13 @@ def test_only_what_a_row_computes_of_itself_is_made_on_every_bucket():
     assert bug.value.code == "bug.node"
     [trim] = [n for n in walk(planned.plan) if isinstance(n, Trim)]
     shares = Derive(input=trim, figures=(share,))
-    with pytest.raises(PlanBug) as bug:
-        Window(input=shares, figures=window.figures)
-    assert bug.value.code == "bug.node"
+    # Rows of no calendar are in no order of time, whatever is computed on each.
+    planned, _ = answered(spec(total(), DEALS, two("sum", 0, 1)))
+    [of_no_calendar] = [n for n in walk(planned.plan) if isinstance(n, Derive)]
+    for rows in (shares, of_no_calendar):
+        with pytest.raises(PlanBug) as bug:
+            Window(input=rows, figures=window.figures)
+        assert bug.value.code == "bug.node"
 
 
 # ---- what a figure is made from ------------------------------------------------------
@@ -495,4 +554,4 @@ def test_what_a_figure_is_made_from_is_found_once_as_it_is_first_read():
     assert comes_to(measures, 3, through=("share", "ratio")) == [1, 4]
     # A place there is none of is no figure, and one that comes to itself is read once.
     assert made_from(measures, 5) == [5, 7, 6]
-    assert comes_to(measures, 7) == [] and made_from(measures, 99, -1) == []
+    assert comes_to(measures, 7) == [] and made_from(measures, len(measures), -1) == []
