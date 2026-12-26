@@ -16,7 +16,7 @@ from core.query.plan.errors import PlanBug
 from core.query.plan.nodes import TimeSpine, walk
 from core.query.plan.periods import buckets_in
 from core.query.spec import Condition, Derived, Dimension, Measure, Period, QuerySpec
-from packages.core.tests.test_query_semantics import column, snapshot, table
+from packages.core.tests.test_query_semantics import column, join, snapshot, table
 
 ORDERS = "d.orders"
 T = date(2026, 9, 27)
@@ -313,3 +313,130 @@ def test_rows_are_outside_a_calendar_of_the_measured_days_alone():
 )
 def test_how_many_buckets_a_run_holds(first, last, grain, many):
     assert buckets_in(date.fromisoformat(first), date.fromisoformat(last), grain) == many
+
+
+VISITS, STOCK = "d.visits", "d.stock"
+
+
+def _two_tables(period: Period | None = None):
+    """Orders of three weeks, visits measured from the second of them on, by the week."""
+    seen = [column("seen", "date", "time"), column("shop", "string", "code")]
+    known = snapshot(
+        [
+            *orders(earliest_date="2026-07-06", newest_date="2026-07-26").tables,
+            table(VISITS, seen, earliest_date="2026-07-13", newest_date="2026-07-26"),
+        ]
+    )
+    held = {
+        ORDERS: [(date(2026, 7, d), None, "a", 1.0) for d in (7, 8, 22)],
+        VISITS: [(date(2026, 7, 14), "a")],
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[total("count"), Measure(table=VISITS, aggregation="count", label="visits")],
+        dimensions=[Dimension(table=ORDERS, column="placed", time_grain="week", label="week")],
+        period=period,
+    )
+    return known, spec, held
+
+
+@pytest.mark.parametrize("period", [None, Period(start=date(2026, 7, 6), end=date(2026, 7, 26))])
+def test_a_table_measured_from_a_later_day_has_no_count_before_it(period):
+    """Orders: two in the first week, none in the second (measured, so 0), one in the third.
+    Visits: nothing is known of the first week, before the data; one in the second, none (0) in the
+    third."""
+    out = differ(*_two_tables(period))
+    assert out.kind == "match", (out.kind, out.detail, out.refusal)
+    assert [row[-2:] for row in sorted(out.actual)] == [(2, None), (0, 1), (1, 0)]
+
+
+def test_a_period_begun_before_any_table_was_measured_is_unknown_there():
+    """A visit written since in a week before either table's data: of that week's orders nothing is
+    known, though no other table was measured any earlier."""
+    known, spec, held = _two_tables(Period(start=date(2026, 6, 29), end=date(2026, 7, 26)))
+    held[VISITS] = [*held[VISITS], (date(2026, 6, 30), "a")]
+    out = differ(known, spec, held)
+    assert out.kind == "match", (out.kind, out.detail, out.refusal)
+    rows = [row[-2:] for row in sorted(out.actual)]
+    assert rows == [(None, 1), (2, None), (0, 1), (1, 0)]
+
+
+# A shelf counted on two of three days, each item with the day it was put there; the items, each
+# with the day it was listed (a column of the shelf's day's name); an order of an item a day.
+ITEMS = "d.items"
+SHELVES = snapshot(
+    [
+        table(
+            ORDERS,
+            [
+                column("placed", "date", "time"),
+                column("item", "string", "identifier"),
+                column("amount", "double", "measure"),
+            ],
+            earliest_date="2026-07-06",
+            newest_date="2026-07-08",
+        ),
+        table(
+            STOCK,
+            [
+                column("day", "date", "time", partition_key=True),
+                column("item", "string", "identifier"),
+                column("put_on", "date", "time"),
+            ],
+            "snapshot",
+            temporal_partition_keys=["day"],
+            earliest_partition={"day": "2026-07-06"},
+            latest_partition={"day": "2026-07-08"},
+            key_columns=["day", "item"],
+            key_verified=True,
+        ),
+        table(
+            ITEMS,
+            [column("item", "string", "identifier"), column("day", "date", "time")],
+            "dimension",
+            key_columns=["item"],
+            key_verified=True,
+        ),
+    ],
+    [join(ORDERS, ITEMS, ["item", "item"]), join(STOCK, ITEMS, ["item", "item"])],
+)
+ON_SHELVES = {
+    ORDERS: [
+        (date(2026, 7, 6), "x", 1.0),
+        (date(2026, 7, 7), "y", 1.0),
+        (date(2026, 7, 8), "x", 1.0),
+    ],
+    STOCK: [
+        (date(2026, 7, 6), "x", date(2026, 7, 6)),
+        (date(2026, 7, 8), "x", date(2026, 7, 6)),
+        (date(2026, 7, 8), "z", date(2026, 7, 8)),
+    ],
+    ITEMS: [("x", date(2026, 7, 6)), ("y", date(2026, 7, 7)), ("z", date(2026, 7, 8))],
+}
+THREE_DAYS = Period(start=date(2026, 7, 6), end=date(2026, 7, 8))
+
+
+@pytest.mark.parametrize("period", [None, THREE_DAYS])
+@pytest.mark.parametrize(
+    ("of", "day", "each"),
+    [
+        # By the day it was counted: of a day it was not, nothing is known.
+        (ORDERS, "placed", [(1, 1), (1, None), (1, 2)]),
+        (STOCK, "day", [(1, 1), (1, None), (1, 2)]),
+        # By the day each was put there, of the newest count: none on the seventh.
+        (STOCK, "put_on", [(1, 1), (1, 0), (1, 1)]),
+        # By the day its item was listed, that column named as the shelf's own day: the item of
+        # the seventh is ordered and is on no shelf; that of the eighth is there and not ordered.
+        (ITEMS, "day", [(2, 1), (1, 0), (0, 1)]),
+    ],
+)
+def test_a_day_no_count_was_taken_is_unknown_and_one_nothing_is_of_is_none(of, day, each, period):
+    spec = QuerySpec(
+        answerable=True,
+        measures=[total("count"), Measure(table=STOCK, aggregation="count", label="items")],
+        dimensions=[Dimension(table=of, column=day, time_grain="day", label="day")],
+        period=period,
+    )
+    out = differ(SHELVES, spec, ON_SHELVES)
+    assert out.kind == "match", (out.kind, out.detail, out.refusal, out.undefined)
+    assert [row[-2:] for row in sorted(out.actual)] == each
