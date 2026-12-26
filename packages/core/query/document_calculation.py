@@ -37,7 +37,9 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   holds it measures, is quoted of the words it is written by, and is none that it leaves out:
   of words that only say what a thing is, or tell it from another figure, the readers wrote a
   count of the nearest table's rows, all three alike (2026-12-26). A formula written is that
-  clause, and so are the names of its classes (`_how_said`);
+  clause, and so are the names of its classes (`_how_said`). Rows told by no more than that
+  something is recorded of them ("a changed belt is one with the day of its change") are held
+  where every reading says the clause tells rows by it, and not what a value is (`_filled`);
 - every rule given is answered, by its number: carried out by the calculation, the question's
   to say (its period, its groups, how it is shown), or of no effect on the number; one that has
   an effect and is not written leaves the definition its words (`_unanswered`, `_unwritten`).
@@ -522,6 +524,12 @@ class Record(BaseModel):
     condition: str | None = Field(
         default=None, description="of a condition: the rows it means, one SQL condition"
     )
+    filled: Literal["which_rows", "what_it_is"] | None = Field(
+        default=None,
+        description="only of a condition that is no more than a column holding something (IS NOT "
+        "NULL): `which_rows` where the clause in `says_how` says a row is meant because that is "
+        "recorded of it, `what_it_is` where it says what a value is, what it is called or is for",
+    )
     classes: list[Class] = Field(
         default=[],
         description="of classes: each the words name, in their order; a row is of the first "
@@ -802,9 +810,17 @@ _READINGS = 3
 # Why one reading that holds nothing is enough: what the words leave open is its owner's to
 # say, whoever reads them, and a repeated subject's weight is never taken from a majority. Any
 # other is of the writing (a number no words write, SQL that does not read), told once and not
-# mended: another reading may write it.
+# mended: another reading may write it. One that says the words tell no rows, and writes some
+# all the same, has said what they are.
 _SETTLED = frozenset(
-    {"open", "statements_apart", "unwritten", "pair_unverified", "pair_weight_unconfirmed"}
+    {
+        "open",
+        "statements_apart",
+        "unwritten",
+        "pair_unverified",
+        "pair_weight_unconfirmed",
+        "only_filled",
+    }
 )
 
 
@@ -818,9 +834,13 @@ def asks_of(held: ReadCalculation, asking: ReadCalculation) -> bool:
     for granted: which of several relations or rows is meant, or a number the words state and
     it does not use (left_out: a scale no column holds). Any other question the words had
     answered; and one lost by how it was written (a fault told and not mended) asks nothing.
-    What the document says against itself, or rules and no SQL computes, stands as well."""
+    What the document says against itself, or rules and no SQL computes, stands as well; and
+    of rows told by no more than that something is recorded of them, whether the words tell any
+    is what every reading is to agree on (_filled)."""
     if asking.why != "open":
         return asking.why in _SETTLED
+    if _held_by_what_is_filled(held):
+        return True
     unused = {n for clause in held.left_out for n in _said(clause)}
     return any(
         lack.why in _NOT_SAID or unused & _said(f"{lack.name}\n{lack.asks}")
@@ -1091,6 +1111,9 @@ def _once(
             return ReadCalculation(why="unwritten")
         found = held_to_words(view, d, named, wrote, rules, headings)
         if isinstance(found, ReadCalculation):
+            if _ONLY_FILLED.code in told and _held_by_what_is_filled(found):
+                # That the words tell rows by it after all is said for having been told.
+                return ReadCalculation(why=_ONLY_FILLED.code, detail=[_ONLY_FILLED.said])
             found = _but_for_relations(view, d, named, wrote, rules, headings, found, read_rows)
             if found.pair is not None:
                 # A repeated first answer cannot itself confirm the counterfactual.
@@ -1294,7 +1317,7 @@ def held_to_words(
         ),
         *([] if same is not False else [_FORMULA_APART]),
         *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
-        *([_ONLY_FILLED] if _only_filled(reading) else []),
+        *_filled(reading),
         *_numbers(view, d, named, reading, same is True, rules, done, named_codes, meant),
         *([] if held is None else _names(view, d, named, reading, held)),
         *_called(reading, whole),
@@ -1542,20 +1565,49 @@ def _letters(words: str) -> str:
     return re.sub(r"[\W_]", "", unicodedata.normalize("NFKC", words)).casefold()
 
 
+_FILLED_UNSAID = Fault(
+    "filled_unsaid",
+    "all the condition says is that something is recorded in a column, and `filled` does not say "
+    "whether the words tell rows by it. It is `which_rows` where the clause in `says_how` says "
+    "that a row is meant because that is recorded of it. Where the words only say what a value "
+    "is, what it is called or what it is for, it is `what_it_is`, and there is no such "
+    "condition: kind is none",
+)
 _ONLY_FILLED = Fault(
     "only_filled",
-    "all the condition says is that a column holds something, as every row of the thing does: it "
-    "tells no rows apart as the words do. Write what they say of the rows; where no column holds "
-    "it, ask in `missing` which rows are meant",
+    "the words say what a value is, and that something is recorded there tells no rows apart as "
+    "they do. Write what they say of the rows; where they say nothing of which rows are meant, "
+    "kind is none, and `missing` asks it",
 )
 
 
-def _only_filled(reading: Reading) -> bool:
-    """Whether the rows a word means are only those with something in one column ("whatever a
-    smith mends", read as the repairs that name a smith): what stands in every row tells none
-    apart. One with nothing in it is another thing: what is open has no closing date."""
-    c = reading.condition
-    return isinstance(c, Condition) and c.op == "is not null" and not reading.limits
+def _filled(reading: Reading) -> list[Fault]:
+    """What is wrong with rows told by no more than that something is recorded of them: the
+    reading does not say that the words tell rows by it, or says that they do not. "A changed
+    belt is one with the day of its change" tells which belts are; "the belt note is what the
+    fitter writes of it" says what a value is, and was read as the belts with a note."""
+    if reading.condition is None or reading.limits or not _by_what_is_filled(reading.condition):
+        return []
+    says = reading.record.filled
+    return [] if says == "which_rows" else [_ONLY_FILLED if says else _FILLED_UNSAID]
+
+
+def _by_what_is_filled(rows: Condition | ConditionTree, so: bool = True) -> bool:
+    """Whether all that tells rows apart is that columns hold something (`so`), or that they
+    hold nothing: an empty text is nothing too."""
+    if isinstance(rows, Condition):
+        ways = (("is not null", ""), ("!=", "")) if so else (("is null", ""), ("=", ""))
+        return (rows.op, rows.value) in ways
+    each = [*rows.all_of, *rows.any_of, *rows.none_of]
+    return bool(each) and all(_by_what_is_filled(x, so != bool(rows.none_of)) for x in each)
+
+
+def _held_by_what_is_filled(read: ReadCalculation) -> bool:
+    if read.held is None:
+        return False
+    held = HeldDefinition.model_validate(read.held)
+    rows = held.condition
+    return rows is not None and not held.rows_in and _by_what_is_filled(rows)
 
 
 # ---- the rules -----------------------------------------------------------------------

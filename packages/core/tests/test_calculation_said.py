@@ -9,10 +9,12 @@ import pytest
 from figure_sql import as_written
 from test_calculation_reading import PLANT, READ_STRAIN, STRAIN, Writes, definition, figure
 from test_calculation_rules import HOTEL, over, quoted, uses, where
+from test_query_semantics import column, run, snapshot, table
 
 from core.documents.definition_rules import Rule
 from core.knowledge.document_definitions import ReadCalculation
 from core.query import document_calculation as dc
+from core.query.held import HeldDefinition
 
 HOT = definition("Hot check", "A check is hot where its heat is over 80.")
 OVER = {"kind": "condition", "condition": "checks.heat > 80"}
@@ -135,23 +137,155 @@ def test_a_word_the_catalog_calls_a_code_says_which_rows_it_means():
 # ---- a column by itself ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("condition", "code"),
+HIVES = table(
+    "yard.hives",
     [
-        ("checks.machine_id IS NOT NULL", "only_filled"),
-        ("checks.machine_id IS NULL", None),
-        ("checks.machine_id IS NOT NULL AND checks.heat > 80", None),
-        ("checks.heat > 80", None),
+        column("hive_id", "string", "identifier"),
+        column("moved_on", "date", "attribute"),
+        column("queen_mark", "string", "attribute"),
+        column("tasted_on", "date", "attribute"),
+        column("taster", "string", "attribute"),
+        column("note", "string", "attribute"),
+        column("lid_no", "string", "attribute"),
+        column("honey_on", "date", "attribute"),
+    ],
+    key_columns=["hive_id"],
+)
+YARD = snapshot([HIVES], [])
+# Which hives are meant: those of which something is recorded.
+ROWS = {
+    "moved": {
+        "en": ("Moved hive", "A moved hive is one with a moving day written down."),
+        "ko": ("옮긴 벌통", "옮긴 벌통은 옮긴 날이 적혀 있는 벌통이다."),
+        "ja": ("移した巣箱", "移した巣箱とは、移した日が記録されている巣箱をいう。"),
+    },
+    "queen": {
+        "en": ("Marked queen", "A hive has a marked queen where the colour of her mark is noted."),
+        "ko": (
+            "표시한 여왕벌",
+            "여왕벌의 표시 색이 기록된 벌통을 표시한 여왕벌이 있는 벌통으로 본다.",
+        ),
+        "ja": ("印付きの女王", "女王の印の色が書かれている巣箱を、印付きの女王がいる巣箱とする。"),
+    },
+    "tasted": {
+        "en": ("Tasted hive", "Tasted means both the tasting day and the taster are filled in."),
+        "ko": ("맛본 벌통", "맛본 날과 맛본 사람이 모두 채워진 벌통이 맛본 벌통이다."),
+        "ja": ("味見済み", "味見の日と味見をした人の両方が記入された巣箱が味見済みである。"),
+    },
+}
+# What a value is, what it is called or what it is for: no hives are meant by it.
+VALUES = {
+    "note": {
+        "en": ("Hive note", "The hive note is what the keeper writes down about a hive."),
+        "ko": ("벌통 메모", "벌통 메모는 돌보는 사람이 벌통마다 적어 두는 말이다."),
+        "ja": ("巣箱メモ", "巣箱メモとは、世話をする人が巣箱について書いておく言葉である。"),
+    },
+    "lid": {
+        "en": ("Lid number", "The lid number is painted on the lid and is called out on a round."),
+        "ko": ("뚜껑 번호", "뚜껑 번호는 뚜껑에 칠해 두고 돌 때 부르는 번호이다."),
+        "ja": ("ふた番号", "ふた番号は、ふたに塗ってあり、見回りのときに呼ぶ番号のことである。"),
+    },
+    "honey": {
+        "en": ("Honey day", "The honey day is the day on which the honey is taken out."),
+        "ko": ("꿀 뜨는 날", "꿀 뜨는 날은 벌통에서 꿀을 떠내는 날을 말한다."),
+        "ja": ("採蜜日", "採蜜日とは、巣箱から蜜を取り出す日のことをいう。"),
+    },
+}
+FILLED = {
+    "moved": "hives.moved_on IS NOT NULL",
+    "queen": "hives.queen_mark IS NOT NULL AND hives.queen_mark <> ''",
+    "tasted": "hives.tasted_on IS NOT NULL AND hives.taster IS NOT NULL",
+    "note": "hives.note IS NOT NULL",
+    "lid": "NOT (hives.lid_no IS NULL)",
+    "honey": "hives.honey_on IS NOT NULL",
+}
+
+
+def filled(what: str, said: str, says: str | None) -> dict:
+    wrote = {"kind": "condition", "condition": FILLED[what], "says_how": said}
+    return wrote | ({"filled": says} if says else {})
+
+
+@pytest.mark.parametrize("language", ["en", "ko", "ja"])
+@pytest.mark.parametrize("what", ROWS)
+def test_rows_the_words_tell_by_what_is_recorded_of_them_are_held(what, language):
+    word, said = ROWS[what][language]
+    d = definition(word, said)
+    told = filled(what, said, "which_rows")
+    assert codes_of(read_as(d, told, view=YARD)) == []
+    # Unsaid, code does not take it for granted: it is told, and the reading says it.
+    assert codes_of(read_as(d, filled(what, said, None), view=YARD)) == ["filled_unsaid"]
+    model = Writes()
+    model.records = [filled(what, said, None), told, told]
+    found = dc.read(model, "m", YARD, d, [], "the catalog")
+    kept = HeldDefinition.model_validate(found.held)
+    rows = {
+        "yard.hives": [
+            ("h1", "2026-04-02", "blue", "2026-05-01", "Ann", "calm", "7", "2026-07-01"),
+            ("h2", None, None, "2026-05-02", None, "cross", "8", None),
+        ]
+    }
+    assert run(YARD, dc.alone(kept), rows) == [(1,)]
+
+
+@pytest.mark.parametrize("language", ["en", "ko", "ja"])
+@pytest.mark.parametrize("what", VALUES)
+def test_what_a_value_is_means_no_rows_though_it_is_recorded_of_some(what, language):
+    word, said = VALUES[what][language]
+    d = definition(word, said)
+    assert codes_of(read_as(d, filled(what, said, "what_it_is"), view=YARD)) == ["only_filled"]
+    assert codes_of(read_as(d, filled(what, said, None), view=YARD)) == ["filled_unsaid"]
+    none = {"kind": "none", "missing": [{"name": word, "why": "other", "asks": f"{word}?"}]}
+    model = Writes()
+    model.records = [filled(what, said, "what_it_is"), none]
+    found = dc.read(model, "m", YARD, d, [], "the catalog")
+    assert (found.held, found.why, [x.asks for x in found.lacks]) == (None, "open", [f"{word}?"])
+
+
+def test_rows_told_by_what_is_recorded_are_held_where_every_reading_says_they_are():
+    word, said = ROWS["moved"]["en"]
+    d = definition(word, said)
+    rows, value = (filled("moved", said, x) for x in ("which_rows", "what_it_is"))
+    none = {"kind": "none", "missing": [{"name": word, "why": "other", "asks": "Which?"}]}
+
+    def read(*records: dict):
+        model = Writes()
+        model.records = list(records)
+        found = dc.read(model, "m", YARD, d, [], "the catalog")
+        return bool(found.held), found.why, len(model.records)
+
+    assert read(rows, rows) == (True, "", 0)
+    # One that finds no rows meant is not outvoted by a third, whichever way it says so.
+    assert read(rows, none, rows) == (False, "open", 1)
+    assert read(rows, value, none, rows) == (False, "open", 1)
+    assert read(rows, value, value, rows) == (False, "only_filled", 1)
+    # Nor does it say otherwise for having been told.
+    assert read(value, rows, rows) == (False, "only_filled", 1)
+    # What it writes in place of it is read as any other is.
+    other = {"kind": "condition", "condition": "hives.moved_on IS NULL", "says_how": said}
+    assert read(value, other, other) == (True, "", 0)
+
+
+@pytest.mark.parametrize(
+    ("condition", "alone"),
+    [
+        ("checks.machine_id IS NOT NULL", True),
+        ("checks.machine_id IS NOT NULL OR checks.noise IS NOT NULL", True),
+        ("NOT (checks.machine_id IS NULL OR checks.machine_id = '')", True),
+        ("checks.machine_id IS NULL", False),
+        ("NOT (checks.machine_id IS NOT NULL)", False),
+        ("checks.machine_id <> 'm1'", False),
+        ("checks.machine_id IS NOT NULL AND checks.heat > 80", False),
+        ("checks.machine_id IS NOT NULL AND checks.noise > checks.heat", False),
+        ("checks.heat > 80", False),
     ],
 )
-def test_rows_with_something_in_a_column_are_no_rows_told_apart(condition, code):
-    d = definition(
-        "Round", "What the fitters check on a machine: its heat over 80, or nothing yet."
-    )
+def test_only_what_says_no_more_than_that_a_column_is_filled_is_asked_of(condition, alone):
+    said = "What the fitters check on machine m1: its heat over 80, or nothing yet."
     wrote = {"kind": "condition", "condition": condition, "says_how": "What the fitters check"}
-    if "80" not in condition:
-        wrote["left_out"] = [{"quote": "its heat over 80", "why": "note"}]
-    assert codes_of(read_as(d, wrote)) == ([code] if code else [])
+    wrote["left_out"] = [{"quote": "its heat over 80", "why": "note"}] * ("80" not in condition)
+    found = codes_of(read_as(definition("Round", said), wrote))
+    assert found == (["filled_unsaid"] if alone else [])
 
 
 def test_a_number_of_each_thing_held_to_a_limit_is_no_filled_column():
@@ -162,7 +296,7 @@ def test_a_number_of_each_thing_held_to_a_limit_is_no_filled_column():
         "AND EACH(checks.machine_id, COUNT(checks.*)) >= 1",
         "says_how": "checked at least once",
     }
-    assert "only_filled" not in codes_of(read_as(d, wrote))
+    assert "filled_unsaid" not in codes_of(read_as(d, wrote))
 
 
 @pytest.mark.parametrize(
