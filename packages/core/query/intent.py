@@ -1097,7 +1097,9 @@ def written(
         # The writer's own order by that dimension says what follows it too.
         if order and not (spec.sort and spec.sort.dimension == order.dimension):
             spec = spec.model_copy(update={"dimension_order": order, "sort": None})
-        return spec, tokens, edit
+        from core.query.shown_places import places_shown
+
+        return places_shown(spec), tokens, edit
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
         diagnostic = _validation_diagnostic(error)

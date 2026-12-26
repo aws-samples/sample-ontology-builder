@@ -151,7 +151,7 @@ PLAIN = snapshot(
 # Repinned 2026-12-26 for intent: a number brought to a unit on each row, before the rows are
 # added up, is the expression `rounded`.
 BEFORE = {
-    intent: "136c5ee1595e69d442e277f8203995d2b2bad2622d4eeff8a83e18c787f4f837",
+    intent: "3b632bc13898606495f15e26415a00ecb6cc09edf69af799d0d0d6430f74a777",
     sparql: "508a0845efdfc624c3c4b585993317dee2d6584a0d7c0f217c6e88e5d763df30",
     direct: "e48d605ec1e710964e65ee762c33fb429eaebf5d3195561494cee3936b727657",
 }

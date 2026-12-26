@@ -267,7 +267,7 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-26: a number brought to a unit on each row before the rows are added
         # up is the expression `rounded`, which a document that says so was left to another
         # path for (`rules_unheld`).
-        == "84d22ca9f55430152ea9f5f444d451a040c0aecbd4d148516ff08d09fca39287"
+        == "e40434137aca719009b1267892bb06505956bf1f47560acb9be40bde42ccc060"
     )
 
 

@@ -206,7 +206,13 @@ never force a question into fields that do not mean it.
 - What the question or a document says is done to each row's number before the rows are
   added up (each line's tax cut to the whole cent, every kilogram begun charged as a whole
   one) is that number in `rounded`, inside its expression: `way` down, up or nearest, and
-  `unit` what it becomes a multiple of. How a total is shown is `decimals`, never this.
+  `unit` what it becomes a multiple of.
+- The places a figure is given in ("round it to 2 decimal places"), though its definition
+  says it as the formula's last step, are how it is shown: its measure's `decimals` alone,
+  never `rounded`; one the answer does not show has no places to say. Write each condition,
+  label, rank, order and other figure of it over the number as calculated: "below 0.5" holds
+  for 0.497, shown as 0.50. Only words that put the limit on the rounded number itself ("80
+  or more once rounded") put `rounded` in a condition.
 - Conditions joined by or, or a not, across columns, and a number computed on each row
   compared (`compared`: an `expression` and `op` against a `value` or an `other`
   expression), are a condition tree in `filters`, the question's or a measure's own:
