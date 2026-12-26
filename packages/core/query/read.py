@@ -9,16 +9,17 @@ when the answer was read: a later version does not rename what an answer read.
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Literal
 
 import sqlglot
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 from sqlglot import exp
 
-from core.knowledge.identifiers import column_parts, on_source, physical_ids
+from core.knowledge.identifiers import column_parts, on_source, physical_ids, table_names
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.knowledge.sql import entity_rules
 from core.query.firewall import Refused, reads, source_columns
 from core.query.notes import Note
 from core.query.ratios import Counted, ratios
@@ -180,6 +181,14 @@ class Read(BaseModel):
     ratios: list[ReadRatio] = []
     population: ReadPopulation | None = Field(default=None, exclude_if=lambda value: value is None)
     membership: ReadMembership | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The columns its rules leave rows out by, as SQL writes them (_ruled): never stored.
+    _ruled: tuple[str, ...] = PrivateAttr(default=())
+
+    def rule_columns(self) -> list[str]:
+        """The columns its rules leave rows out by (database.table.column), each by every name
+        its table is written by: none of a rule the person may not see."""
+        named = [r for r in self.rules or [] if r.how != "hidden" and r.column]
+        return [*(f"{r.table}.{r.column}" for r in named), *self._ruled]
 
 
 def _joined_containing_record(
@@ -431,7 +440,7 @@ def answer_read(
         log.warning("answer.read_unread reason=%s", type(refused).__name__)
         return None
     said = list(notes) if notes is not None else []
-    return Read(
+    read = Read(
         knowledge_version=snapshot.version,
         population=read_population(snapshot, sql, question),
         tables=[ReadTable(id=t, label=table_label(snapshot, t)) for t in sorted(found.tables)],
@@ -453,6 +462,8 @@ def answer_read(
             for r in ratios(sql)
         ],
     )
+    read._ruled = tuple(_ruled(snapshot, read.rules or []))
+    return read
 
 
 def _counted(snapshot: KnowledgeSnapshot, counted: Counted) -> ReadCounted:
@@ -554,6 +565,19 @@ def _rules(notes: list[Note]) -> list[ReadRule]:
         if rule not in found:
             found.append(rule)
     return found
+
+
+def _ruled(snapshot: KnowledgeSnapshot, rules: Iterable[ReadRule]) -> Iterator[str]:
+    """The columns `rules` leave rows out by, by every name of their tables: SQL writes no
+    table's id. A parent's rule is said with no column (rows.inherited): those of its table
+    that pass down."""
+    tables = {t.id: t for t in snapshot.tables}
+    for rule in rules:
+        if rule.how == "hidden" or (table := tables.get(rule.table)) is None:
+            continue
+        columns = [rule.column] if rule.column else [c.name for c in entity_rules(table)]
+        for name in table_names(table):
+            yield from (f"{name}.{column}" for column in columns)
 
 
 def _period(

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
-    from core.knowledge.model import KnowledgeSnapshot
+    from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 
 IdentifierFormat = Literal["legacy", "scoped-v1"]
 TABLE_ID = re.compile(r"table_[0-9a-f]{32}")
@@ -35,6 +35,12 @@ def physical_ids(snapshot: KnowledgeSnapshot) -> dict[str, str]:
     for table in snapshot.tables:
         found.setdefault(f"{table.database}.{table.name}".lower(), []).append(table.id)
     return {name: ids[0] for name, ids in found.items() if len(ids) == 1}
+
+
+def table_names(table: TableKnowledge) -> list[str]:
+    """The names a table is written by: its id, and the one its source has for it, which is
+    what SQL writes. One name, where they are one."""
+    return list(dict.fromkeys([table.id, f"{table.database}.{table.name}"]))
 
 
 def on_source(snapshot: KnowledgeSnapshot, source_id: str) -> KnowledgeSnapshot:

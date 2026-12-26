@@ -4170,12 +4170,13 @@ def _written_in(text: str) -> str | None:
 
 def _not_a_rule(column: str, read: Read | None) -> bool:
     """Whether a condition on `column` (database.table.column, or its tail) is surely none
-    of the rules the answer applied."""
+    of the rules the answer applied, by every name their tables are written by: the review
+    writes the SQL's, a rule is kept with the table's id."""
     if not column or read is None or read.rules is None:
         return False
     if any(rule.how == "hidden" for rule in read.rules):
         return False
-    return not any(same_column(column, f"{rule.table}.{rule.column}") for rule in read.rules)
+    return not any(same_column(column, named) for named in read.rule_columns())
 
 
 def unresolved_empty_answer(answer: Answer) -> Answer:
