@@ -4,13 +4,18 @@ computes is held where every row reaches one row by each. Where one row parts th
 was read of them, the question stands. Synthetic tables and definitions; the models are fakes."""
 
 import json
+import re
 
 import pytest
 from test_calculation_reading import definition
 from test_query_semantics import column, run, snapshot, table
+from test_same_rows import asked as warehouse
 from test_same_rows import joined, measured
 
+from core.analysis.athena import QueryFailed
 from core.knowledge.document_definitions import CalculationLack, ReadCalculation
+from core.knowledge.same_rows import MOST, read_ways
+from core.query import asked_relations
 from core.query import document_calculation as dc
 from core.query.held import HeldDefinition
 
@@ -96,9 +101,13 @@ def asking(*missing, sql=CHARGE):
     return {"kind": "figure", "figure": sql, "missing": list(missing)}
 
 
-def once(view, wrote, d=None):
+def once(view, wrote, d=None, read=None):
     """One reading of a definition by a model that writes `wrote`, whatever it is told."""
-    found = dc._once(lambda _: json.loads(json.dumps(wrote)), view, d or charge(), [], [], {})
+
+    def ask(_messages):
+        return json.loads(json.dumps(wrote))
+
+    found = dc._once(ask, view, d or charge(), [], [], {}, read_rows=read)
     assert isinstance(found, ReadCalculation)
     return found
 
@@ -291,3 +300,193 @@ def test_a_calculation_stands_while_its_relations_reach_one_row():
     assert not stands(measured(library(desk_branch=moved), rows()))
     nearer = joined("near", LOANS, BRANCHES, ("copy_id", "branch_id"))
     assert not stands(measured(library(near=nearer), rows()))
+
+
+# ---- relations of more joins than another, read for the question (same_rows.read_ways) -----
+
+
+def by_rows(known, held, budget=10**9, sent=None, **more):
+    """Reads the relations asked about on these rows, the outcome of each read in `ended`."""
+    ended = []
+
+    def read(chains):
+        fact, made = read_ways(known, chains, warehouse(known, held, sent), budget, **more)
+        ended.append(made.outcome)
+        return fact
+
+    read.ended = ended
+    return read
+
+
+def far():
+    """Of the two ways to a branch one is longer: by the floor of the desk."""
+    return library("desk_branch")
+
+
+@pytest.mark.parametrize("lang", SAID)
+def test_a_longer_relation_is_read_beside_the_one_it_is_read_by(lang):
+    known = measured(far(), held := rows())
+    # The analysis compares the nearest alone, and one of them is.
+    assert known.same_rows == []
+    wrote = asking(which(BY_FLOOR, BY_COPY, asks=SAID[lang][1]))
+    assert once(known, wrote, charge(lang)).why == "open"
+    read = by_rows(known, held, sent=(sent := []))
+    found = once(known, wrote, charge(lang), read)
+    assert (found.why, read.ended) == ("", ["same"])
+    [question] = found.settled
+    assert question.ways == [BY_COPY, BY_FLOOR] == question.fact.paths
+    assert (question.fact.table, question.fact.other_table) == (LOANS, BRANCHES)
+    assert (question.fact.rows, question.fact.met, bool(question.fact.read_on)) == (60, 60, True)
+    # The columns they are joined by, and no other, are read, in one query.
+    [sql] = sent
+    assert not {"days", "rate", "loan_id"} & set(re.findall(r"\w+", sql))
+    kept = HeldDefinition.model_validate(found.held)
+    assert run(known, dc.alone(kept), held) == [(2 * sum(i % 25 for i in range(60)) / 60,)]
+
+
+def nearly(kind):
+    """The library's rows, one of which leaves the longer way elsewhere than the shorter."""
+    held = rows()
+    if kind == "one row":  # the last loan alone is at a desk of another branch
+        held[LOANS][59] = ("l59", "c9", "d10", 2.0)
+    elif kind == "one side":  # a floor of no branch: the longer way finds none
+        held[FLOORS][7] = ("f7", None)
+    elif kind == "no key":  # a loan at no desk
+        held[LOANS][7] = ("l7", "c7", None, 2.0)
+    elif kind == "many":  # a floor's number is two floors', both of the branch
+        held[FLOORS].append(("f7", "b7"))
+    elif kind == "many of the last":  # a branch's number is two branches'
+        held[BRANCHES].append(("b7", 7.0))
+    elif kind == "few":  # both ways reach the same, and no more than a few branches
+        held[COPIES] = [(f"c{i}", f"b{i % 19}") for i in range(50)]
+        held[FLOORS] = [(f"f{i}", f"b{i % 19}") for i in range(50)]
+    return held
+
+
+@pytest.mark.parametrize(
+    ("kind", "ended"),
+    [
+        ("one row", "apart"),
+        ("one side", "apart"),
+        ("no key", "apart"),
+        ("many", "apart"),
+        ("many of the last", "apart"),
+        ("few", "same_rows.few"),
+    ],
+)
+def test_a_longer_relation_that_parts_at_one_row_leaves_the_question(kind, ended):
+    known = measured(far(), held := nearly(kind))
+    read = by_rows(known, held)
+    found = once(known, asking(which(BY_FLOOR, BY_COPY)), read=read)
+    assert (found.held, found.why, found.settled, read.ended) == (None, "open", [], [ended])
+
+
+def test_a_row_neither_reaches_by_is_no_difference():
+    held = rows()
+    held[LOANS] += [("l60", None, None, 2.0), ("l61", "gone", "gone", 2.0)]
+    known = measured(far(), held)
+    found = once(known, asking(which(BY_FLOOR, BY_COPY)), read=by_rows(known, held))
+    assert (found.settled[0].fact.rows, found.settled[0].fact.met) == (62, 60)
+
+
+def test_what_may_not_be_read_or_is_not_answered_leaves_the_question():
+    known = measured(far(), held := rows())
+    wrote = asking(which(BY_FLOOR, BY_COPY))
+
+    def fails(_cap):
+        def query(_sql):
+            raise QueryFailed("stopped", scanned_bytes=7)
+
+        return query
+
+    def unanswered(chains):
+        fact, read = read_ways(known, chains, fails, 10**9)
+        assert (read.outcome, read.scanned_bytes) == ("same_rows.failed", 7)
+        return fact
+
+    late = by_rows(known, held, time_left=lambda: 0.0)
+    spent = by_rows(known, held, budget=0)
+    for read in (late, spent, unanswered):
+        assert once(known, wrote, read=read).why == "open"
+    assert (late.ended, spent.ended) == (["same_rows.over_time"], ["same_rows.over_budget"])
+    # What it may scan is what the warehouse is told.
+    caps = []
+
+    def within(cap):
+        caps.append(cap)
+        return warehouse(known, held)(cap)
+
+    fact, _ = read_ways(known, chains_of(known, BY_COPY, BY_FLOOR), within, 123)
+    assert fact is not None and caps == [123]
+
+
+def chains_of(view, *ways):
+    joins = {j.id: j for j in view.joins}
+    return [tuple(joins[i] for i in way) for way in ways]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        # The parent holds the same key twice at times, or is met on the child's own day.
+        {"parent_unique": False, "parent_repeats": 2},
+        {"aligned_on": ("branch_id", "branch_id")},
+        # It is the row of a key under a condition alone.
+        {"parent_conditions": [("branch_id", "b1")]},
+    ],
+)
+def test_relations_whose_columns_do_not_tell_the_row_alone_are_not_read(changed):
+    floor = JOINS["floor_branch"].model_copy(update=changed)
+    known = library("desk_branch", floor_branch=floor)
+    sent = []
+    chains = chains_of(known, BY_COPY, BY_FLOOR)
+    fact, read = read_ways(known, chains, warehouse(known, rows(), sent), 10**9)
+    assert (fact, read.outcome, sent) == (None, "same_rows.refused", [])
+
+
+def test_more_relations_than_a_question_offers_are_not_read():
+    keys = [f"k{i}" for i in range(MOST + 1)]
+    stays = table("lib.stays", [ident("id"), *map(ident, keys)], key_columns=["id"])
+    joins = [joined(k, "lib.stays", BRANCHES, (k, "branch_id")) for k in keys]
+    known = snapshot([stays, *(t for t in TABLES if t.id == BRANCHES)], joins)
+    held = {
+        "lib.stays": [(f"s{i}", *[f"b{i % 25}"] * len(keys)) for i in range(50)],
+        BRANCHES: rows()[BRANCHES],
+    }
+    ways = [[key] for key in keys]
+    fact, read = read_ways(known, chains_of(known, *ways), warehouse(known, held), 10**9)
+    assert (fact, read.outcome) == (None, "same_rows.many")
+    fact, read = read_ways(known, chains_of(known, *ways[1:]), warehouse(known, held), 10**9)
+    assert (len(fact.paths), read.outcome) == (MOST, "same")
+
+
+def test_what_was_read_for_a_question_holds_until_the_next_analysis():
+    known = measured(far(), held := rows())
+    known.analysis_runs = ["first", "second"]
+    d = charge()
+    model = Model(asking(which(BY_FLOOR, BY_COPY)), asking())
+    d.calculation = dc.read(model, "m", known, d, [], "the catalog", read_rows=by_rows(known, held))
+    d.calculation = ReadCalculation.model_validate_json(d.calculation.model_dump_json())
+    [question] = d.calculation.settled
+    assert question.analysis == "second" and question.fact is not None
+
+    def stands(view):
+        return dc.as_read(view, d, [d]) is not None
+
+    assert stands(known) and stands(known.model_copy(update={"version": known.version + 1}))
+    assert asked_relations.read_for(known, [d, charge()]) == [question.fact]
+    # A later analysis read the rows anew; a person kept to some rows may miss one of a way.
+    later = known.model_copy(update={"analysis_runs": ["first", "second", "third"]})
+    theirs = known.model_copy()
+    theirs._scoped = True
+    for view in (later, theirs):
+        assert not stands(view) and asked_relations.read_for(view, [d]) == []
+    # The later one says it of them too, as part of its knowledge.
+    told = later.model_copy(update={"same_rows": [question.fact]})
+    assert stands(told)
+    told._scoped = True
+    assert stands(told)
+    # One of their joins goes by other columns now.
+    moved = joined("floor", DESKS, FLOORS, ("desk_id", "floor_id"))
+    joins = [moved if j.id == "floor" else j for j in told.joins]
+    assert not stands(told.model_copy(update={"joins": joins}))

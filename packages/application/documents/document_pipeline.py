@@ -1829,7 +1829,20 @@ class DocumentPipeline:
             self._model_for(document),
             lambda: self._counted(document),
             remaining_s,
+            self._measure(document),
         )
+
+    def _measure(self, document: Document) -> Callable[[str, str, int], QueryResult]:
+        """What a document's definitions are measured by: a query on one source of the
+        project, stopped by the engine past `cap`, beside a bound checked before it."""
+
+        def measure(source_id: str, sql: str, cap: int) -> QueryResult:
+            source = self.sources.get(document.project_id, source_id) if self.sources else None
+            if source is None:
+                raise LookupError(f"소스 {source_id}가 없습니다.")
+            return self.query_factory(source, lambda _: None, cap)(sql)
+
+        return measure
 
     def _comparer(
         self,
@@ -1857,13 +1870,6 @@ class DocumentPipeline:
                 # may be. One it cannot read however often it is asked is kept by its words.
                 raise OutOfTime(document.id) from error
 
-        def measure(source_id: str, sql: str, cap: int) -> QueryResult:
-            source = self.sources.get(document.project_id, source_id) if self.sources else None
-            if source is None:
-                raise LookupError(f"소스 {source_id}가 없습니다.")
-            # Stopped past `cap` by the engine too, beside the bound checked before it.
-            return self.query_factory(source, lambda _: None, cap)(sql)
-
         def words(index: int) -> str | None:
             segment = self._segment(document, index)
             return segment.text if segment is not None else None
@@ -1871,7 +1877,7 @@ class DocumentPipeline:
         calculations = None if rules_ahead else self._calculations(document, remaining_s)
         return Comparer(
             structure=structure,
-            measure=measure,
+            measure=self._measure(document),
             calculations=calculations,
             text=words,
             current=lambda: self._is_current(document, document.analysis_version),

@@ -9,46 +9,89 @@ whole were let go for it alone).
 
 So the reader writes the relations it asks between by their joins (CalculationLack.ways), and
 code looks whether they are one, the relation the calculation itself is read by among them. That
-is told by what the analysis read of every row (KnowledgeSnapshot.same_rows), never by how many
-rows meet or by how short a way is. The question stands where one row parts them, where nothing
-was read of them, and where what it is between is no relation the calculation could be read by:
+is told by what was read of every row, never by how many rows meet or by how short a way is: by
+the analysis (KnowledgeSnapshot.same_rows), or for this question, of ways the analysis did not
+compare (knowledge.same_rows.read_ways, given as `read`). The question stands where one row parts
+them, where they were not read, and where what it is between is no relation the calculation could
+be read by:
 
 - a way that is not the catalog's, or goes from a row to many of another table: which of those is
   meant is another question;
 - ways between other tables than the calculation relates, or of two ends each;
 - one way alone: what it is asked against is not said.
 
-What was settled so is kept with the calculation (SettledRelation) and asked again of each
-knowledge it is given on (`stand`): rows that come later may part them.
+What was settled so is kept with the calculation (SettledRelation), what was read for it too, and
+asked again of each knowledge it is given on (`stand`): rows that come later may part them. What
+was read for it says no more than an analysis would: it holds until the next one, and for no one
+who may see a part of the rows alone.
 """
 
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 
-from core.knowledge.document_definitions import CalculationLack, SettledRelation
-from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
+from core.knowledge.document_definitions import (
+    CalculationLack,
+    DocumentDefinition,
+    SettledRelation,
+)
+from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, SameRows
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.resolve_tables import join_path
-from core.query.plan.same_rows import Chain, reads, together
+from core.query.plan.same_rows import Chain, as_read, reads, together
 
 # The relations a calculation reads another table by, each the ids of its joins, by the table
 # whose rows are read and the other.
 type ReadBy = Mapping[tuple[str, str], Set[tuple[str, ...]]]
+# Follows every row of a table along several ways to another: the one fact of them all where
+# they take each to one row, else None.
+type ReadRows = Callable[[Sequence[Chain]], SameRows | None]
 
 
 def settled(
-    snapshot: KnowledgeSnapshot, lack: CalculationLack, read_by: ReadBy
+    snapshot: KnowledgeSnapshot,
+    lack: CalculationLack,
+    read_by: ReadBy,
+    read: ReadRows | None = None,
 ) -> SettledRelation | None:
     """What a question of which relation is meant comes to where each it is between takes every
-    row to one row; None where it stands."""
+    row to one row; None where it stands. `read`: reads the rows of those the knowledge says
+    nothing of; none given, they are not read."""
     if lack.why != "which_join" or (chains := _between(snapshot, lack.ways, read_by)) is None:
         return None
-    if not _one_row(snapshot, chains):
+    known = _one_row(snapshot, chains)
+    fact = None if known or read is None else read(chains)
+    if not known and fact is None:
         return None
     return SettledRelation(
         name=lack.name,
         asks=lack.asks,
         ways=[[join.id for join in chain] for chain in chains],
         read=[reads(chain) for chain in chains],
+        fact=fact,
+        analysis=_analysis(snapshot) if fact is not None else "",
+    )
+
+
+def read_for(
+    snapshot: KnowledgeSnapshot, definitions: Iterable[DocumentDefinition]
+) -> list[SameRows]:
+    """What was read for the questions of these definitions since the analysis `snapshot` holds:
+    known already, so not read again for another's."""
+    questions = [q for d in definitions if d.calculation for q in d.calculation.settled]
+    return [fact for question in questions for fact in _since(snapshot, question)]
+
+
+def one_of(
+    snapshot: KnowledgeSnapshot, facts: Iterable[SameRows], chains: Sequence[Chain]
+) -> SameRows | None:
+    """The fact that holds each of the ways, their joins as they were when it was read."""
+    ways = {tuple(join.id for join in chain) for chain in chains}
+    return next(
+        (
+            fact
+            for fact in facts
+            if ways <= {tuple(join.id for join in chain) for chain in as_read(snapshot, fact)}
+        ),
+        None,
     )
 
 
@@ -75,7 +118,25 @@ def _stands(snapshot: KnowledgeSnapshot, question: SettledRelation, read_by: Rea
         for way in by
         if any((c[0].child_table, c[-1].parent_table) == (start, goal) for c in chains.values())
     }
-    return bool(now) and now <= chains.keys() and _one_row(snapshot, list(chains.values()))
+    since = _since(snapshot, question)
+    return bool(now) and now <= chains.keys() and _one_row(snapshot, [*chains.values()], since)
+
+
+def _since(snapshot: KnowledgeSnapshot, question: SettledRelation) -> list[SameRows]:
+    """What was read for a question itself, while the knowledge is of the analysis it was read
+    beside. None of it on a view of a part of the rows (`_scoped`): a row kept from someone may
+    be the one that one of the ways goes through."""
+    fact = question.fact
+    return (
+        [fact]
+        if fact is not None and not snapshot._scoped and question.analysis == _analysis(snapshot)
+        else []
+    )
+
+
+def _analysis(snapshot: KnowledgeSnapshot) -> str:
+    """The latest analysis of the knowledge: what is said of its rows was read by then."""
+    return snapshot.analysis_runs[-1] if snapshot.analysis_runs else ""
 
 
 def _between(
@@ -143,10 +204,14 @@ def _turned(
     return _chain(snapshot, joins, back)
 
 
-def _one_row(snapshot: KnowledgeSnapshot, chains: Sequence[Chain]) -> bool:
-    """Whether the analysis read each of the ways, all between the same two tables, to take
-    every row to the same row. Two of more joins than another are not told by what it read of
-    the nearest."""
+def _one_row(
+    snapshot: KnowledgeSnapshot, chains: Sequence[Chain], since: Sequence[SameRows] = ()
+) -> bool:
+    """Whether each of the ways, all between the same two tables, was read to take every row to
+    the same row: together, in one fact of the knowledge or of those read `since`, or, of as
+    many joins each, by what was read of them and of their stretches."""
     if len(chains) == 1:
         return True
-    return len({len(chain) for chain in chains}) == 1 and len(together(snapshot, chains)) == 1
+    if len({len(chain) for chain in chains}) == 1 and len(together(snapshot, chains)) == 1:
+        return True
+    return one_of(snapshot, [*snapshot.same_rows, *since], chains) is not None

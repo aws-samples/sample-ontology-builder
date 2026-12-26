@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, PrivateAttr, field_validator
 from core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
+    SameRows,
     TableKnowledge,
     TermKnowledge,
     TextForm,
@@ -94,6 +95,10 @@ class SettledRelation(BaseModel):
     # each read as its joins were then (core.query.plan.same_rows.reads).
     ways: list[list[str]]
     read: list[str]
+    # What was read of them for this question, where the knowledge did not say it already, and
+    # the analysis whose knowledge they were read beside: a later one reads them again.
+    fact: SameRows | None = Field(default=None, exclude_if=lambda v: v is None)
+    analysis: str = Field(default="", exclude_if=lambda v: not v)
 
 
 class PairWords(BaseModel):

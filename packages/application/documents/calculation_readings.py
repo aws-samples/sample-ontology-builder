@@ -13,16 +13,23 @@ condition of a row (document_calculation.taken_of_one).
 
 What a document says of one word in several statements is read as one definition, each of them
 answered for (core.knowledge.document_definitions.together), and every one of them keeps what was
-read: it has one id, and stands while the document says of the word what it said then."""
+read: it has one id, and stands while the document says of the word what it said then.
+
+Where all that a reading asks is which of several relations is meant, and the knowledge does not
+say whether they take each row to one row, the rows are read by them (_Relations), as the
+analysis reads those it compares: with the source's own access, stopped at what one measuring
+query of a document may scan, the columns the tables are joined by alone. What is found is kept
+with the calculation, and serves the next one that asks between the same."""
 
 import logging
 import math
 import time
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, partial
+from threading import Lock
 from typing import Any
 
 from application.artifacts import ArtifactNotFound
@@ -36,6 +43,7 @@ from application.documents.passages import Passages
 from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings, sections_of
 from application.knowledge.document_definitions import (
+    MEASURE_SCAN_BYTES,
     computed,
     figured,
     listed,
@@ -43,6 +51,7 @@ from application.knowledge.document_definitions import (
     set_aside,
 )
 from application.knowledge.expansion_store import ExpansionRepository
+from core.analysis.athena import QueryResult
 from core.documents.bearings import DocumentBearings, parts_of
 from core.documents.definition_rules import Rule, rules_on, rules_saying
 from core.documents.model import DocumentAnalysis
@@ -56,12 +65,15 @@ from core.knowledge.document_definitions import (
     with_document_labels,
 )
 from core.knowledge.figures_named import built_on
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, SameRows
 from core.knowledge.proposal_identity import fingerprint
+from core.knowledge.same_rows import SETTLED, read_ways
 from core.prompts import text
+from core.query import asked_relations
 from core.query import document_calculation as dc
 from core.query.definition_choice import definitions_said
 from core.query.document_held import minted
+from core.query.plan.same_rows import Chain
 from core.query.read_again import standing
 
 log = logging.getLogger(__name__)
@@ -97,6 +109,63 @@ def _together(
     return together(sorted(stated, key=lambda d: min((at.get(q, 0) for q in d.quotes), default=0)))
 
 
+# (the source's id, the SQL, the most it may scan): its result.
+type Measure = Callable[[str, str, int], QueryResult]
+
+
+@dataclass
+class _Relations:
+    """Whether the relations a question is between take every row to one row, each question
+    read once: as another definition's was, or by a query of its own."""
+
+    snapshot: KnowledgeSnapshot
+    measure: Measure
+    remaining_s: Callable[[], float]
+    # What was read for the questions of the project's definitions.
+    known: list[SameRows]
+    # Of each question read here, by its ways: the fact, and whether another day's read would
+    # say no more.
+    _read: dict[tuple[tuple[str, ...], ...], tuple[SameRows | None, bool]] = field(
+        default_factory=dict, init=False
+    )
+    _one_at_once: Lock = field(default_factory=Lock, init=False)
+
+    def __call__(self, unread: list[str], chains: Sequence[Chain]) -> SameRows | None:
+        """The fact of them all, None where the question stands. Into `unread`, the table whose
+        rows were not read for want of time or of an answer: another day's read may tell."""
+        if (fact := asked_relations.one_of(self.snapshot, self.known, chains)) is not None:
+            return fact
+        ways = tuple(sorted(tuple(join.id for join in chain) for chain in chains))
+        with self._one_at_once:
+            if ways not in self._read:
+                self._read[ways] = self._by_rows(chains)
+            fact, answered = self._read[ways]
+        if not answered:
+            unread.append(chains[0][0].child_table)
+        return fact
+
+    def _by_rows(self, chains: Sequence[Chain]) -> tuple[SameRows | None, bool]:
+        source = self.snapshot.table(chains[0][0].child_table).source_id
+
+        def within(cap: int) -> Callable[[str], QueryResult]:
+            return lambda sql: self.measure(source, sql, cap)
+
+        try:
+            fact, read = read_ways(
+                self.snapshot,
+                chains,
+                within,
+                MEASURE_SCAN_BYTES,
+                time_left=lambda: self.remaining_s() - REGISTER_RESERVE_S,
+            )
+        except Exception as error:
+            # The source gone, or its engine: the definition is read all the same, and asks.
+            log.warning("document.relations_unread error=%s", type(error).__name__)
+            return None, False
+        log.info("document.relations_read %s", read.model_dump_json())
+        return fact, read.outcome in SETTLED
+
+
 @dataclass
 class CalculationReader:
     files: JsonFiles
@@ -105,6 +174,9 @@ class CalculationReader:
     client: Callable[[], Any]
     # The seconds left of the invocation.
     remaining_s: Callable[[], float] = lambda: math.inf
+    # Reads the tables' source, as the document's definitions are measured on it (document_
+    # definitions.Comparer). None: a question of which relation is meant is asked as it stands.
+    measure: Measure | None = None
     # Of the last document read, how many the time was too short for.
     left: int = field(default=0, init=False)
 
@@ -286,6 +358,12 @@ class CalculationReader:
             at = f"{own}#analysis-{analysis.version}/segment-"
             return {f"{at}{n}": title for n, title in sections_of(self.files, analysis).items()}
 
+        asked_before = asked_relations.read_for(snapshot, [*others, *beside])
+        relations = (
+            None
+            if self.measure is None
+            else _Relations(known, self.measure, self.remaining_s, asked_before)
+        )
         prefix = document_prefix(project, document)
         shown = None
         basis = ""
@@ -399,11 +477,15 @@ class CalculationReader:
             if shown is None or time.monotonic() >= until:
                 return None
             rules, looked_for = with_rules[id(d)]
-            under = {"headings": headings()} if len(d.parts) > 1 else {}
-            result = dc.read(self.client(), self.model, known, d, named, shown, rules, **under)
+            more: dict[str, Any] = {"headings": headings()} if len(d.parts) > 1 else {}
+            unread: list[str] = []
+            if relations is not None:
+                more["read_rows"] = partial(relations, unread)
+            result = dc.read(self.client(), self.model, known, d, named, shown, rules, **more)
             if result.held is not None:
                 result = result.model_copy(update=looked_for)
-            if result.why != "unwritten":
+            # One asked for want of a read alone is read again, as one no model answered is.
+            if result.why != "unwritten" and (result.held is not None or not unread):
                 self.files.put_json(key, result.model_dump_json())
             return result
 

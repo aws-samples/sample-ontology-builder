@@ -25,6 +25,11 @@ relationships, asked about as before. So are those not read:
   one of five regions may agree by chance, or hold one value throughout;
 - more of them than a question offers to choose between (MOST).
 
+What a document asks may be between relationships of more joins than another: a loan's branch by
+its copy, or by the floor of the desk it was made at. Those are compared by the same query and
+under the same conditions, only where they are asked about (read_ways): from most tables there
+are many longer ways round, which no question is between.
+
 Tables further apart are read only where what was read of closer ones does not say it already:
 two chains that part and meet between two tables read as one are one. So the closest are read
 first, which are also those most questions join by. Those published before, of joins and files
@@ -158,6 +163,39 @@ def measure_same_rows(
     return snapshot.model_copy(update={"same_rows": facts, "same_rows_read": known}), made
 
 
+def read_ways(
+    snapshot: KnowledgeSnapshot,
+    chains: Sequence[Chain],
+    query_within: Callable[[int], Callable[[str], QueryResult]],
+    budget_bytes: int,
+    *,
+    time_left: Callable[[], float] = lambda: math.inf,
+    read_on: date | None = None,
+) -> tuple[SameRows | None, SameRowsRead]:
+    """Whether the relationships a question is between, of as many joins each or not, take every
+    row to one row, and how the read ended: one fact of them all, or none, since one that goes
+    elsewhere leaves the question. Read as a publish reads those of two tables (module doc)."""
+    compared = [(chain,) for chain in chains]
+    read = SameRowsRead(
+        table=chains[0][0].child_table, other_table=chains[0][-1].parent_table, paths=len(chains)
+    )
+    named = Counter(join.id for join in snapshot.joins)
+    if (
+        not all(_read_alone(snapshot, named, chain) for chain in chains)
+        or len({_codes_met(chain) for chain in chains}) > 1
+    ):
+        return None, read.model_copy(update={"outcome": "same_rows.refused"})
+    counts, read = _read(snapshot, compared, ReadBudget(budget_bytes, query_within), {}, time_left)
+    if not counts:
+        return None, read
+    found = _facts(snapshot, compared, counts)
+    read = read.model_copy(update={"outcome": _outcome(compared, counts, found)})
+    of_all = next((fact for fact in found if len(fact.paths) == len(chains)), None)
+    if of_all is None:
+        return None, read
+    return of_all.model_copy(update={"read_on": read_on or today()}), read
+
+
 def never_read(snapshot: KnowledgeSnapshot) -> dict[str, int]:
     """By source, how many pairs of its tables several relationships go between that no read
     has compared: knowledge from before they were read (application/knowledge/readiness.py),
@@ -195,12 +233,22 @@ def _compared(
     under: dict[tuple[tuple[str, str], ...], list[tuple[Chain, ...]]] = {}
     for group in relationships(snapshot.model_copy(update={"same_rows": facts}), start, goal):
         chain = standing_for(snapshot, group)
-        # Two joins under one id are not told apart by a path, which names its joins by it.
-        if not in_part(snapshot, chain) and all(
-            named[join.id] == 1 and _settled(snapshot, join) for join in chain
-        ):
-            under.setdefault(tuple(sorted(chain[-1].parent_conditions)), []).append(group)
+        if _read_alone(snapshot, named, chain):
+            under.setdefault(_codes_met(chain), []).append(group)
     return [compared for compared in under.values() if len(compared) > 1]
+
+
+def _read_alone(snapshot: KnowledgeSnapshot, named: Mapping[str, int], chain: Chain) -> bool:
+    """Whether the columns of a chain's joins alone tell the row each row meets by it."""
+    # Two joins under one id are not told apart by a path, which names its joins by it.
+    return not in_part(snapshot, chain) and all(
+        named[join.id] == 1 and _settled(snapshot, join) for join in chain
+    )
+
+
+def _codes_met(chain: Chain) -> tuple[tuple[str, str], ...]:
+    """The group of the other table's codes a chain meets its rows by: two meet one by one."""
+    return tuple(sorted(chain[-1].parent_conditions))
 
 
 def _settled(snapshot: KnowledgeSnapshot, join: JoinKnowledge) -> bool:

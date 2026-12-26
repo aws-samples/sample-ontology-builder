@@ -704,6 +704,7 @@ def read(
     shown: str,
     rules: Sequence[Rule] = (),
     headings: Mapping[str, str] | None = None,
+    read_rows: asked_relations.ReadRows | None = None,
 ) -> ReadCalculation:
     """`d`'s words read onto `snapshot` (module doc): held where two readings hold and
     compute one thing, else why not and what its owner is to say. `others`: the project's
@@ -711,7 +712,8 @@ def read(
     catalog as the model reads it (catalog_text). `rules`: those that bear on it
     (definition_rules), none for a document whose rules were not read. `headings`: what each
     citation of a definition of several statements stands under, as far as its document has
-    headings."""
+    headings. `read_rows`: reads the rows by the relations a question is between, where the
+    knowledge does not say whether they are one (asked_relations)."""
     view = with_field_columns(snapshot)
     named, apart = each_as_one(named_in(snapshot, d, others))
     if apart:
@@ -726,7 +728,7 @@ def read(
     asking: ReadCalculation | None = None
     while len(held) + len(lost) + bool(asking) < _READINGS and len(lost) < _READINGS - 1:
         paired = bool(held) and held[0].pair is not None
-        found = _once(ask, view, d, named, rules, under, check_repeats=paired)
+        found = _once(ask, view, d, named, rules, under, check_repeats=paired, read_rows=read_rows)
         if found.held is None:
             if found.why in _SETTLED:
                 # One reading answered it by the words, and this one asks: a third tells.
@@ -1022,6 +1024,7 @@ def _once(
     headings: Mapping[str, str],
     *,
     check_repeats: bool = False,
+    read_rows: asked_relations.ReadRows | None = None,
 ) -> ReadCalculation:
     """One reading, each kind of fault of it told once: what comes to light when one is
     mended was not told, and what is written again after it was told is not mended by
@@ -1043,7 +1046,7 @@ def _once(
             return ReadCalculation(why="unwritten")
         found = held_to_words(view, d, named, wrote, rules, headings)
         if isinstance(found, ReadCalculation):
-            found = _but_for_relations(view, d, named, wrote, rules, headings, found)
+            found = _but_for_relations(view, d, named, wrote, rules, headings, found, read_rows)
             if found.pair is not None:
                 # A repeated first answer cannot itself confirm the counterfactual.
                 effect = wrote.get("repeat_weight")
@@ -1068,6 +1071,7 @@ def _but_for_relations(
     rules: Sequence[Rule],
     headings: Mapping[str, str],
     found: ReadCalculation,
+    read_rows: asked_relations.ReadRows | None = None,
 ) -> ReadCalculation:
     """What a reading holds where all it asks is which relation is meant, of relations that
     every one take each row to one row (core.query.asked_relations): what it computes is told
@@ -1081,7 +1085,7 @@ def _but_for_relations(
     if not isinstance(whole, ReadCalculation) or whole.held is None:
         return found
     read_by = _read_by(view, HeldDefinition.model_validate(whole.held))
-    settled = [asked_relations.settled(view, lack, read_by) for lack in asked]
+    settled = [asked_relations.settled(view, lack, read_by, read_rows) for lack in asked]
     told = [question for question in settled if question is not None]
     return whole.model_copy(update={"settled": told}) if len(told) == len(asked) else found
 

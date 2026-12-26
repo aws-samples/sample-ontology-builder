@@ -845,7 +845,7 @@ def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(reader, monke
     )
     asked = []
 
-    def read(_client, _model, _snapshot, d, _others, _shown, rules):
+    def read(_client, _model, _snapshot, d, _others, _shown, rules, **_):
         asked.append((d.word, [(r.says, r.of) for r in rules]))
         distance = {"expression": {"column": {"table": "dw.moves", "column": "distance"}}}
         made = {"table": "dw.moves", "aggregation": "sum", "label": d.word} | distance
