@@ -18317,6 +18317,17 @@
       "title": "Values",
       "default": []
      },
+     "empty_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Empty Share"
+     },
      "value_labels": {
       "additionalProperties": {
        "$ref": "#/components/schemas/ValueLabel"
@@ -27848,6 +27859,17 @@
       "type": "boolean",
       "title": "Numeric Text",
       "default": false
+     },
+     "empty_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Empty Share"
      }
     },
     "type": "object",

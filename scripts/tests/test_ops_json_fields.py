@@ -275,6 +275,10 @@ def test_prepared_the_fields_wait_as_a_candidate_and_a_run_again_reads_nothing(
     assert fields["tags"] == _fields(deployed, 1)["tags"]
     assert fields["point[0]"].path == ["point", 0] and fields["point[0]"].values_complete
     assert fields["channel->via"].values == ["web", "app"]
+    # Every sampled row holds a value of each field; a list is none, and is not measured.
+    assert {n: f.empty_share for n, f in fields.items()} == {
+        n: None if f.kind == "array" else 0.0 for n, f in fields.items()
+    }
     [attrs] = [
         c
         for v in deployed.knowledge.list("p")

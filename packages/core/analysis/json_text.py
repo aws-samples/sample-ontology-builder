@@ -132,6 +132,9 @@ class JsonField(BaseModel):
     # what the JSON holds (text), and a release that knows no such flag reads the field as
     # the text it is (a kind it does not know it could not read at all).
     numeric_text: bool = Field(default=False, exclude_if=lambda v: not v)
+    # The share of its table's sampled rows with no value of it, as its profile measured them
+    # (profile.empty_share): of an object without it, or of no object. None: not measured.
+    empty_share: float | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _a_path(self) -> JsonField:

@@ -216,6 +216,10 @@ class ColumnKnowledge(Persisted):
     # Values seen in the profile sample, most frequent first, for a column with few of
     # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
     values: list[str] = []
+    # The share of the rows its analysis sampled, of the newest partition where there are any,
+    # that hold no value here (analysis/profile.empty_share): 0, a value on every one of them.
+    # None: not measured (knowledge from before, a column the profile cannot read).
+    empty_share: float | None = Field(default=None, exclude_if=lambda v: v is None)
     # Each value's label, by value, where an approved source context's code table or the
     # catalog comment's code list gives it (ValueLabel): what a question saying the
     # meaning or the screen label means.

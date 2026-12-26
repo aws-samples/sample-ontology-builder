@@ -5744,6 +5744,8 @@ export interface components {
              * @default []
              */
             values: string[];
+            /** Empty Share */
+            empty_share?: number | null;
             /** Value Labels */
             value_labels?: {
                 [key: string]: components["schemas"]["ValueLabel"];
@@ -10113,6 +10115,8 @@ export interface components {
              * @default false
              */
             numeric_text: boolean;
+            /** Empty Share */
+            empty_share?: number | null;
         };
         /** JsonImport */
         JsonImport: {

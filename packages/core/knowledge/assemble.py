@@ -21,6 +21,7 @@ from core.analysis.profile import (
     ColumnProfile,
     FieldProfile,
     TableProfile,
+    empty_share,
     names_nothing,
     no_value_marker,
     out_of_shape,
@@ -63,7 +64,8 @@ def _json_fields(profile: TableProfile | None, column: str) -> list[JsonField]:
     found = next((c for c in profile.columns if c.name == column), None) if profile else None
     if profile is None or found is None:
         return []
-    return measured_fields(column, found.json_fields, profile.json_field_profiles)
+    fields, rows = profile.json_field_profiles, profile.sample_rows
+    return measured_fields(column, found.json_fields, fields, rows)
 
 
 def _beyond_keys_read(profile: TableProfile | None, column: str) -> bool:
@@ -73,17 +75,17 @@ def _beyond_keys_read(profile: TableProfile | None, column: str) -> bool:
 
 
 def measured_fields(
-    column: str, fields: Sequence[JsonField], profiles: Sequence[FieldProfile]
+    column: str, fields: Sequence[JsonField], profiles: Sequence[FieldProfile], rows: int
 ) -> list[JsonField]:
     """`fields` of the JSON column, each known by its profile among `profiles` (json_
-    values.measured): its values listed as a column's are (_listed). A field with no
-    profile there is as it was."""
+    values.measured): its values listed as a column's are (_listed), and the share of the
+    `rows` they were sampled over that hold none. A field with no profile there is as it was."""
     profiled = {tuple(f.path): f for f in profiles if f.name == column}
     known = []
     for field in fields:
         measured_by = profiled.get(tuple(field.path))
         listed = _listed(measured_by) if measured_by is not None else None
-        known.append(measured(field, measured_by, listed))
+        known.append(measured(field, measured_by, listed, rows))
     return known
 
 
@@ -102,6 +104,13 @@ def _listed(found: ColumnProfile) -> list[str] | None:
     # Observations are not a confirmed rule. In particular a punctuation code must
     # remain available even while its proposed meaning is being reviewed.
     return list(dict.fromkeys(values))
+
+
+def _empty_share(profile: TableProfile | None, column: str) -> float | None:
+    """The share of the sampled rows with no value of the column (profile.empty_share); None
+    of one the profile did not read."""
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    return empty_share(found, profile.sample_rows) if profile and found is not None else None
 
 
 def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
@@ -661,6 +670,7 @@ def assemble(
                     partition_key=column in source_table.partition_keys,
                     code_domain=code_of.get((table_id, column.name)),
                     values=_observed_values(profile, column.name),
+                    empty_share=_empty_share(profile, column.name),
                     # The code list its catalog comment carries; a source context's code
                     # table, applied after, wins code by code (apply_context).
                     value_labels=comment_value_labels(

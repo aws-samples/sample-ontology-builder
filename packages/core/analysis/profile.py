@@ -376,6 +376,17 @@ def sample_read_whole(profile: TableProfile) -> bool:
     return profile.partition_rows is not None and profile.sample_rows >= profile.partition_rows
 
 
+def empty_share(column: ColumnProfile, rows: int) -> float | None:
+    """The share of the sample's `rows` that hold no value of the column; None where the
+    sample read none. An empty text is no value, and a text too long to be read as one
+    (MAX_VALUE_LENGTH) counts with those: 0 is said only of a column every sampled row holds a
+    value of, and one row without it is never rounded away."""
+    if rows <= 0:
+        return None
+    empty = max(rows - column.non_null, 0)
+    return max(round(empty / rows, 4), 0.0001) if empty else 0.0
+
+
 def few(column: ColumnProfile) -> bool:
     """Whether every value of the column's sample is listed, and at most FEW_VALUES."""
     return column.values_complete and 1 <= column.distinct <= FEW_VALUES

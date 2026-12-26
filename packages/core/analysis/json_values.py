@@ -26,6 +26,7 @@ from core.analysis.profile import (
     FieldProfile,
     column_profile_of,
     dominant,
+    empty_share,
 )
 from core.sqltree import column, render
 
@@ -106,16 +107,18 @@ def numbers_as_text(profile: ColumnProfile) -> bool:
 
 
 def measured(
-    field: JsonField, profile: ColumnProfile | None, listed: list[str] | None
+    field: JsonField, profile: ColumnProfile | None, listed: list[str] | None, rows: int = 0
 ) -> JsonField:
     """`field` known by its profile (None: not profiled, the field as its objects showed
-    it): numeric_text where its text holds numbers (numbers_as_text), and its values all
-    of them when `listed` (knowledge.assemble's listing of the profile: None, not listed)."""
+    it): numeric_text where its text holds numbers (numbers_as_text), its values all of them
+    when `listed` (knowledge.assemble's listing of the profile: None, not listed), and the
+    share of the `rows` its sample read that hold none (0: not known)."""
     if profile is None:
         return field
-    numeric = field.kind == "text" and numbers_as_text(profile)
+    known = {
+        "numeric_text": field.kind == "text" and numbers_as_text(profile),
+        "empty_share": empty_share(profile, rows),
+    }
     if listed is None:
-        return field.model_copy(update={"numeric_text": numeric, "values_complete": False})
-    return field.model_copy(
-        update={"numeric_text": numeric, "values_complete": True, "values": listed}
-    )
+        return field.model_copy(update={**known, "values_complete": False})
+    return field.model_copy(update={**known, "values_complete": True, "values": listed})

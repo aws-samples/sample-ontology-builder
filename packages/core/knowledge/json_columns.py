@@ -73,6 +73,7 @@ def field_column(source: ColumnKnowledge, field: JsonField) -> ColumnKnowledge:
         + (f" ({origin})" if origin else ""),
         role=role,
         values=list(field.values) if listed else [],
+        empty_share=field.empty_share,
         value_labels=dict(source._field_labels.get(field.name, {})),
     )
     if origin.startswith("document:"):

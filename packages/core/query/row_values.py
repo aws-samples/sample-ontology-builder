@@ -394,9 +394,12 @@ def _column(names: RowNames, table: str, column: ColumnKnowledge) -> ColumnKnowl
                 "value_observations": [],
                 "no_value_groups": _groups(names, table, column.no_value_groups),
                 "json_fields": [
-                    f.model_copy(update={"values": [], "values_complete": None})
+                    f.model_copy(
+                        update={"values": [], "values_complete": None, "empty_share": None}
+                    )
                     for f in column.json_fields
                 ],
+                "empty_share": None,
             }
         )
     return column.model_copy(
@@ -406,6 +409,7 @@ def _column(names: RowNames, table: str, column: ColumnKnowledge) -> ColumnKnowl
             "value_dynamics": {v: d for v, d in column.value_dynamics.items() if v in kept},
             "value_observations": [o for o in column.value_observations if o.value in kept],
             "no_value_groups": _groups(names, table, column.no_value_groups),
+            "empty_share": None,
         }
     )
 

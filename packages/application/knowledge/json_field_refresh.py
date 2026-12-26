@@ -199,7 +199,9 @@ def measure(snapshot: KnowledgeSnapshot, profile: Profile, *, source_revision: i
                 and f.values_complete is None
                 and (c.name, tuple(f.path)) not in read
             ]
-            now = measured_fields(c.name, fields, measured.json_field_profiles)
+            now = measured_fields(
+                c.name, fields, measured.json_field_profiles, measured.sample_rows
+            )
             columns.append(
                 c.model_copy(update={"json_fields": now, "json_beyond_keys_read": known})
             )
