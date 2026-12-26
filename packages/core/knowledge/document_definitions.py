@@ -113,6 +113,14 @@ class ReadCalculation(BaseModel):
     # The analysis of each other document whose rules it was read with: one analysed again
     # makes this one not read.
     rules_of: dict[str, int] = Field(default={}, exclude_if=lambda v: not v)
+    # The file of each of those, by its hash: analysed again, it rules what it did.
+    rules_in: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
+    # The digest of all the words it was read from, its own and those given beside them: read
+    # again from the same, another figure is another reading of them, no news.
+    given: str = Field(default="", exclude_if=lambda v: not v)
+    # What a later reading of the same words computes, where that is another thing: neither is
+    # surer, so this one stands (core.query.read_again) with the other kept beside it.
+    read_anew: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: v is None)
     # The words of other definitions that its own word holds ("Fleet load": "Load"): what is
     # ruled of them it was read with too.
     of_words: list[str] = Field(default=[], exclude_if=lambda v: not v)

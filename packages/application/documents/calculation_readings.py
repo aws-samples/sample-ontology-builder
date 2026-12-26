@@ -62,6 +62,7 @@ from core.prompts import text
 from core.query import document_calculation as dc
 from core.query.definition_choice import definitions_said
 from core.query.document_held import minted
+from core.query.read_again import standing
 
 log = logging.getLogger(__name__)
 
@@ -246,6 +247,7 @@ class CalculationReader:
             says = definitions_said(snapshot, [d.word, *built_on])
             rules: list[Rule] = []
             read_in: dict[str, int] = {}
+            files: dict[str, str] = {}
             for at in dict.fromkeys(of):
                 if (held := stated(at)) is None:
                     return None
@@ -266,14 +268,15 @@ class CalculationReader:
                     placed = {r.says for r in found}
                     more = rules_saying(analysis.statements, says, said, bearings, mine)
                     found += [r for r in more if r.says not in placed]
+                its = self.documents.get(project, at)
                 if at != document:
-                    name = self.documents.get(project, at)
-                    found = [r._replace(of=name.name if name else at) for r in found]
+                    found = [r._replace(of=its.name if its else at) for r in found]
                 rules += [r for r in dict.fromkeys(found) if r not in rules]
                 read_in[at] = analysis.version
+                files[at] = its.sha256 if its else ""
             if len(rules) > MOST_RULES:
                 return ReadCalculation(why="rules_many", detail=[f"{len(rules)} rules"])
-            return rules, {"rules_of": read_in, "of_words": of_words}
+            return rules, {"rules_of": read_in, "rules_in": files, "of_words": of_words}
 
         @cache
         def headings() -> dict[str, str]:
@@ -289,6 +292,8 @@ class CalculationReader:
         with_rules: dict[int, tuple[list[Rule], dict[str, Any]]] = {}
         readings: dict[int, ReadCalculation] = {}
         to_read: list[tuple[DocumentDefinition, list[DocumentDefinition], str]] = []
+        # What each is held among, for what was read of it before to stand (read_again).
+        among: dict[int, list[DocumentDefinition]] = {}
         hits = by_code = failed = waiting = 0
 
         def keep(d: DocumentDefinition, result: ReadCalculation) -> None:
@@ -297,6 +302,13 @@ class CalculationReader:
             for part in d.parts:
                 once = part is d.parts[0] or result.held is not None
                 readings[id(part)] = result if once else ReadCalculation(why="read_together")
+
+        def stands_still(d: DocumentDefinition, result: ReadCalculation) -> ReadCalculation:
+            """What was read of it now, or what was before where that stands."""
+            _, looked_for = with_rules[id(d)]
+            now = result.model_copy(update=looked_for)
+            stood = standing(snapshot, d, now, among[id(d)])
+            return result if stood is now else stood
 
         def over_many(held: ReadCalculation, o: DocumentDefinition) -> bool:
             """Whether what was read takes of one row the number `o`, which its words name,
@@ -343,17 +355,14 @@ class CalculationReader:
                     keep(d, found)
                     continue
                 rules, looked_for = with_rules[id(d)] = found
-                digest = fingerprint(
-                    [
-                        basis,
-                        [
-                            (o.document_id, o.word, o.meaning, o.formula, dc.own_words(o))
-                            for o in [d, *named]
-                        ],
-                        rules,
-                        *([headings()] if len(d.parts) > 1 else []),
-                    ]
-                )
+                among[id(d)] = related
+                words = [
+                    (o.document_id, o.word, o.meaning, o.formula, dc.own_words(o))
+                    for o in [d, *named]
+                ]
+                under = [headings()] if len(d.parts) > 1 else []
+                looked_for["given"] = fingerprint([words, rules, *under])
+                digest = fingerprint([basis, words, rules, *under])
                 key = f"{prefix}/calculations/{digest}.json"
                 try:
                     result = ReadCalculation.model_validate_json(self.files.get_json(key))
@@ -370,7 +379,7 @@ class CalculationReader:
                     to_read.append((d, named, key))
                 else:
                     hits += 1
-                    keep(d, result)
+                    keep(d, stands_still(d, result))
             except Exception as error:
                 failed += 1
                 log.warning("document.calculation_failed error=%s", type(error).__name__)
@@ -414,7 +423,7 @@ class CalculationReader:
                 if result is None:
                     left += 1
                 else:
-                    keep(d, result)
+                    keep(d, stands_still(d, result))
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         self.left = left

@@ -1207,6 +1207,141 @@ def test_a_definition_whose_document_is_gone_or_unreadable_has_no_passage(reader
     assert passages.analysis("unread") is None
 
 
+def held_over(d: DocumentDefinition, limit: str, **more: Any) -> ReadCalculation:
+    """What `d` was read as: the moves longer than `limit`."""
+    over = {"table": "dw.moves", "column": "distance", "op": ">", "value": limit}
+    of = {"id": module.dc.document_id(d.document_id, d.word), "term": d.word, "words": "-"}
+    whole = {**of, "kind": "condition", "table": "dw.moves", "condition": over, "whole": True}
+    return ReadCalculation(held=whole, **more)
+
+
+def asking(why: str, asks: str = "Of which kind of move?") -> ReadCalculation:
+    return ReadCalculation(why="open", lacks=[{"name": "-", "why": why, "asks": asks}])
+
+
+FAR_MOVES = {
+    "en": ("Far move", "A move over 5 far. 9 is a day's drive.", "Is 9 a limit of it too?"),
+    "ko": ("먼 이동", "5를 넘게 간 이동. 9는 하루 운전 거리다.", "9도 그 기준입니까?"),
+    "ja": ("遠い移動", "5を超えて動いた移動。9は一日の運転だ。", "9も基準ですか。"),
+}
+
+
+@pytest.mark.parametrize("lang", FAR_MOVES)
+@pytest.mark.parametrize(
+    ("after", "stands"),
+    [
+        (asking("no_column"), True),
+        (asking("other"), True),
+        (asking("no_numbers_given"), True),
+        # What the words do not say, whoever reads them: the first took one for granted.
+        (asking("which_join"), False),
+        (asking("which_rows"), False),
+        # Lost by how it was written, or by two readings that part.
+        (ReadCalculation(why="number_unused", detail=["-"]), True),
+        (ReadCalculation(why="readings_apart"), True),
+        # The document says one thing two ways, or a rule no SQL writes.
+        (ReadCalculation(why="statements_apart"), False),
+        (ReadCalculation(why="unwritten"), False),
+    ],
+)
+def test_what_was_held_stands_over_a_later_reading_that_holds_nothing(
+    reader, monkeypatch, lang, after, stands
+):
+    """2026-12-26: four definitions were read, held to their words, and let go when another
+    document was published and the words were read once more."""
+    word, says, number = FAR_MOVES[lang]
+    d = said(word, says, partial=left("condition"), candidate_id="c1")
+    clause = says.split(".")[1] if lang == "en" else says.split("。" if lang == "ja" else ". ")[1]
+    before = held_over(d, "5", left_out=[clause])
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: after)
+    given = d.model_copy(update={"calculation": before})
+    for _ in range(2):  # and read from what was kept of that reading
+        [found] = reader(KNOWN, [given], registered([given]))
+        assert (found.calculation.held == before.held) is stands
+        assert stands or found.calculation.why == after.why
+    # A number of its words that it left unused is asked of: nothing else tells what it is.
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: asking("no_column", number))
+    reader.files = InMemoryDocumentFiles()
+    [found] = reader(KNOWN, [given], registered([given]))
+    assert found.calculation.held is None
+
+
+@pytest.mark.parametrize(
+    ("changed", "stands"),
+    [
+        (None, True),
+        # The word it names says something else, or its document's rules were of another file.
+        ("named", False),
+        ("again", True),
+        ("file", False),
+        # Another document rules of the word since; or its own does, not read then.
+        ("unseen", False),
+        ("unruled", False),
+    ],
+)
+def test_it_stands_while_all_it_was_read_with_is_what_it_was(reader, monkeypatch, changed, stands):
+    reach = definition("Reach", meaning="Reach is how far a move gets.")
+    far = said("Far", "Far is a Reach over 5.", partial=left("condition"), candidate_id="c1")
+    ruled(reader, "guide", {"A move called off is not far.": "Far"}, far.meaning)
+    before = held_over(
+        far,
+        "5",
+        written_with={"Reach": module.dc.says(reach)},
+        rules_of={"guide": 1},
+        rules_in={"guide": "a" * 64},
+    )
+    if changed == "unruled":
+        before = before.model_copy(update={"rules_of": {}, "rules_in": {}})
+    far, elsewhere = far.model_copy(update={"calculation": before}), []
+    stated = [far, reach.model_copy(update={"candidate_id": "c2"})]
+    if changed == "named":
+        stated[1] = stated[1].model_copy(update={"meaning": "Reach is the farthest a move gets."})
+    if changed in ("again", "file"):
+        now = {"analysis_version": 2, **({"sha256": "b" * 64} if changed == "file" else {})}
+        reader.documents.put(published("guide").model_copy(update=now))
+        analysis = load_analysis(reader.files, "p", "guide", 1).model_copy(update={"version": 2})
+        save_analysis(reader.files, analysis)
+        said_of = reader.files.get_json(bearings_key("p", "guide", 1))
+        reader.files.put_json(
+            bearings_key("p", "guide", 2),
+            said_of.replace('"analysis_version":1', '"analysis_version":2'),
+        )
+    if changed == "unseen":
+        reader.documents.put_new(published("memo"))
+        ruled(reader, "memo", {"A Far move of a holiday is none.": "Far"}, "Far is a long way.")
+        elsewhere = [said("Far", "Far is a long way.", document_id="memo", candidate_id="c3")]
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: asking("no_column"))
+    found, _ = reader(KNOWN, stated, registered([*stated, *elsewhere]))
+    assert (found.calculation.held is not None) is stands
+    if changed == "again":
+        assert found.calculation.rules_of == {"guide": 2}
+
+
+def test_two_readings_of_the_same_words_that_part_leave_the_first(reader, monkeypatch):
+    """Nothing it was read with is new, only who reads it: which is right the words tell no
+    surer than before, and what was answered with is not changed in silence."""
+    d = said("Far", "Far is over 5.", partial=left("condition"), candidate_id="c1")
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: held_over(d, "5"))
+    [first] = reader(KNOWN, [d], registered([d]))
+    now = held_over(d, "7")
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: now)
+    reader.model = "another"
+    [found] = reader(KNOWN, [first], registered([first]))
+    assert found.calculation.held == first.calculation.held
+    assert found.calculation.read_anew == now.held
+    # The same number written another way is no other reading.
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: held_over(d, "5.0"))
+    reader.model = "a third"
+    [found] = reader(KNOWN, [first], registered([first]))
+    assert found.calculation.held["condition"]["value"] == "5.0"
+    # Read with more than it was, the later one is what the word is computed by.
+    more = said("Far", "Far is over 5. Or 7 by sea.", partial=left("condition"))
+    more = more.model_copy(update={"candidate_id": "c1", "calculation": first.calculation})
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: now)
+    [found] = reader(KNOWN, [more], registered([more]))
+    assert found.calculation.held == now.held and found.calculation.read_anew is None
+
+
 @pytest.mark.parametrize(
     ("figure", "says_figure", "word", "says", "plain"),
     [
