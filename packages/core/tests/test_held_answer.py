@@ -24,6 +24,7 @@ from core.knowledge.model import TermKnowledge
 from core.query.answer import answer
 from core.query.engines import Authored, SpecRequest
 from core.query.held import HeldDefinition
+from core.query.path import Path, PathAnswer
 from core.query.plan.held import parts_of
 from core.query.spec import QuerySpec
 
@@ -56,6 +57,7 @@ def asked(
     words: str = SCORE_WORDS,
     name: str = "risk score",
     question: str = "average risk score by customer",
+    **more,
 ):
     term = TermKnowledge(
         term=name,
@@ -75,8 +77,8 @@ def asked(
         run_sql=on_duck(snap, ROWS),
         today=TODAY,
         answered=[{"term": name, "meaning": words, "asked": "formula"}],
-        later=(),
         check=False,
+        **{"later": (), **more},
     )
 
 
@@ -95,6 +97,15 @@ def test_a_reference_is_answered_as_defined_on_the_first_reading():
     assert found.status == "answered" and rows(found) == RIGHT
     assert len(engine.asked) == 1  # the told numbers are found once it is placed
     assert "held.applied" in [n.code for n in found.notes]
+    assert found.spec.measures[0].expression.held == d.tag()
+
+
+def test_a_reference_by_the_definition_s_word_is_one_by_its_id():
+    """Its writer gave the word where the id goes, and the question ended unanswered."""
+    d = score()
+    engine = Writes([by_customer({"definition": "Risk score"})])
+    found = asked(engine, d)
+    assert rows(found) == RIGHT and len(engine.asked) == 1
     assert found.spec.measures[0].expression.held == d.tag()
 
 
@@ -174,6 +185,48 @@ def test_a_number_held_in_parts_written_elsewhere_is_sent_back_then_said():
     found = asked(engine, parts)
     assert len(engine.asked) == 2 and "[told.misbound]" in str(engine.asked[1].failed[1])
     assert "told.misbound" in [n.code for n in found.notes]
+
+
+def test_a_definition_of_a_turn_before_is_checked_only_where_the_spec_says_it_is_used():
+    """BIRD-Interact r1t virtual_10: one group of fans was defined, the next question asked of
+    another by a number of its own, and was sent back for the first's."""
+    whole = score()
+    parts = whole.model_copy(update={"whole": False, "parts": parts_of(whole.figure)})
+    before = {"told_earlier": ["risk score"]}
+    engine = Writes([by_customer(SWAPPED)])
+    found = asked(engine, parts, question="average of 0.4 behaviour and 0.6 relation", **before)
+    assert found.status == "answered" and len(engine.asked) == 1
+    assert "told.misbound" not in [n.code for n in found.notes]
+    # Said to be used, however it is written, it is.
+    for used in ("risk score", "Risk  Score"):
+        engine = Writes([by_customer(SWAPPED) | {"used_terms": [used]}])
+        found = asked(engine, parts, **before)
+        assert len(engine.asked) == 2 and "[told.misbound]" in str(engine.asked[1].failed[1])
+        assert "told.misbound" in [n.code for n in found.notes]
+
+
+@pytest.mark.parametrize(
+    ("measures", "code"),
+    [
+        ([avg_of(SWAPPED), avg_of(SWAPPED, "again")], "held.unapplied"),
+        ([avg_of({"definition": "d00000000"})], "held.unknown"),
+    ],
+)
+def test_a_question_its_writer_wrote_against_its_definition_twice_is_a_later_path_s(measures, code):
+    """Three questions of BIRD-Interact r1t ended so, the paths after it never asked."""
+    took = []
+
+    def run(question, known, periods):
+        took.append(question)
+        return PathAnswer(status="answered", sql="SELECT 1 AS n", columns=["n"], rows=[["1"]])
+
+    spec = {"answerable": True, "measures": measures, "dimensions": BY_CUSTOMER}
+    engine = Writes([spec])
+    found = asked(engine, score(), later=[Path("direct", run)])
+    assert found.status == "answered" and found.engine == "direct"
+    assert took == ["average risk score by customer"] and len(engine.asked) == 2
+    [left] = [f for f in found.fallthrough if f.engine == "queryspec"]
+    assert (left.kind, left.code) == ("compile", code)
 
 
 def test_no_definition_held_reads_as_before():

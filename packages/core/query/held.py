@@ -201,11 +201,15 @@ def held_id(source: str, term: str) -> str:
     return SESSION_PREFIX + hashlib.sha256(key.encode()).hexdigest()[:8]
 
 
+def word_key(word: str) -> str:
+    """A word as two are read as one: whatever its case and its spaces."""
+    return " ".join(word.casefold().split())
+
+
 def class_id(definition: str, name: str) -> str:
     """The id of the rows of the class `name` that a definition puts the rows in: the same
     whatever the limits of the class, and whichever of the classes it is."""
-    key = " ".join(name.casefold().split())
-    return f"{definition}{_CLASS_OF}{hashlib.sha256(key.encode()).hexdigest()[:6]}"
+    return f"{definition}{_CLASS_OF}{hashlib.sha256(word_key(name).encode()).hexdigest()[:6]}"
 
 
 def definition_of(held_id: str) -> str:

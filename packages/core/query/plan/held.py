@@ -29,12 +29,16 @@ wrote by hand in their place.
   refusing a cycle, and is bounded by the spec's own sizes (EXPRESSION_NODES,
   CONDITION_NODES).
 - `hand_written`: a figure or a condition the model wrote where a definition is held,
-  compared by structure (`canonical`): equal, it is that definition (placed, said);
-  different, it is sent back once, then applied over when the pairing is one definition
-  and one node, else refused (`held.unapplied`). Never silent. In a figure that reads a
-  column the definition does not (`Unequal.more`), it may be a part of another number: its
-  writer is asked which, and what it writes again is its own. Where the spec refers to that
-  definition elsewhere, a node that reads the column more is not asked of at all.
+  compared by structure (`canonical`), then by what the two compute (`one_thing`): equal, it
+  is that definition (placed, said), or it stays as written where it names a relationship the
+  definition does not; different, it is sent back once, then applied over when the pairing is
+  one definition and one node, else refused (`held.unapplied`). Never silent. In a figure that
+  reads another set of columns than the definition (`Unequal.more`), it may be another number
+  made of some of them, or a part of one: its writer is asked which, and what it writes again
+  is its own. Where the spec refers to that definition elsewhere, a node that reads other
+  columns than it (a ratio of them and one more, the index the score is made of) is not asked
+  of at all, nor anywhere a condition held to a number the question itself writes ("tighten
+  it to 0.95").
 
 `canonical` is structure only: + and * chains flattened and sorted, numbers exact, columns
 as (table, column, via), all_of and any_of as sets (one of a single condition, written once
@@ -42,7 +46,10 @@ or more, that condition), an in list as a set, - and / in order, a number compar
 written as a value or as a number alone alike (`compared_with`), a column's values read as
 numbers as the set of its value -> number pairs, whether written as `mapped` or as a CASE
 testing each value of one column (`case_mapping`): A=1 .. D=4 is not A=4 .. D=1, nor any
-pair moved. No algebra beyond that.
+pair moved. No algebra beyond that: what two writings compute is told on rows made for them
+(`one_thing`, core.query.same_figures), a distance written as a CASE and as the root of its
+square, and only where both read the same columns. By which relationship a column is reached
+is no part of either (`without_routes`): a definition names none, its writer the one it takes.
 
 The numbers a structure writes are read off its models' fields (`own_numbers`), never a
 list of them: a field of a number a model gains later is read too. A number of words (the
@@ -76,6 +83,7 @@ from core.query.held import (
     over_many_rows,
     split_tag,
     tag_of,
+    word_key,
 )
 from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal, Unsupported
@@ -122,6 +130,8 @@ _TREE_FIELDS = frozenset(
     for name, info in cls.model_fields.items()
     if "ConditionTree" in str(info.annotation)
 )
+# What names a column a number or a condition is read from.
+_READS = (ColumnRef, Mapped, Condition)
 # A number as a person writes it (told_parts' reading, but a letter of another script after
 # it ends it: Korean and Japanese write a particle or a counter right after a number).
 _WRITTEN = re.compile(
@@ -186,9 +196,18 @@ class Placed:
     def _unheld(self, held: Mapping[str, HeldDefinition]) -> str:
         """Of the ids no definition of that kind holds: the ids held, each with its word and
         kind."""
-        listed = ", ".join(f"{d.id} ('{d.term}', {d.kind})" for d in held.values())
+        listed = ", ".join(f"{d.id} ('{d.term}', {d.kind})" for d in held.values() if d.whole)
+        in_words = {x for d in held.values() if not d.whole for x in (d.id, word_key(d.term))}
         said = [
-            *(f'- {{"definition": "{i}"}}: 이 id의 정의가 없습니다' for i in self.unknown),
+            *(
+                f'- {{"definition": "{i}"}}: '
+                + (
+                    "id로 가리킬 수 없는 정의입니다. answered의 그 말대로 식이나 조건을 직접 쓰세요"
+                    if i in in_words or word_key(i) in in_words
+                    else "이 id의 정의가 없습니다"
+                )
+                for i in self.unknown
+            ),
             *(
                 f'- {{"definition": "{i}"}}: 다른 종류(figure·condition)의 자리에 썼습니다'
                 for i in self.misplaced
@@ -202,8 +221,12 @@ class Placed:
         return (
             "[held.unknown] 스펙이 쓴 정의 id가 대화의 정의와 맞지 않습니다:\n"
             + "\n".join(said)
-            + f"\n이 대화의 정의: {listed}. figure는 식(expression)의 자리에, condition은 "
-            "조건의 자리에 그 id를 그대로 쓰세요."
+            + (
+                f"\n이 대화의 정의: {listed}. figure는 식(expression)의 자리에, condition은 "
+                "조건의 자리에 그 id를 그대로 쓰세요."
+                if listed
+                else ""
+            )
             + (_MEASURES_STAND if over_many_rows(held.values()) else "")
             + (_CLASSES_STAND if names_classes(held.values()) else "")
         )
@@ -892,7 +915,7 @@ def _expanded(
         if isinstance(node, Condition) or node.definition is None:
             return None
         d = held.get(node.definition)
-        if d is None:
+        if d is None or not d.whole:  # in parts, some of it is no one's: the words say it
             if found is None:
                 raise HeldRefused("held.unknown", definition=node.definition)
             found.unknown.append(node.definition)
@@ -1464,11 +1487,47 @@ def parts_of(structure: BaseModel) -> list[HeldPart]:
 # The hand-written check.
 
 
+def without_routes[T: BaseModel](x: T) -> T:
+    """`x` with no relationship named on any column it reads (every `via` empty)."""
+
+    def f(value: Any) -> Any:
+        if isinstance(value, BaseModel):
+            update = {}
+            for name in type(value).model_fields:
+                old = getattr(value, name)
+                new = [] if name == "via" else f(old)
+                if new is not old and (new or old):
+                    update[name] = new
+            return value.model_copy(update=update) if update else value
+        if isinstance(value, list):
+            items = [f(v) for v in value]
+            return items if any(a is not b for a, b in zip(items, value, strict=True)) else value
+        return value
+
+    return cast(T, f(x))
+
+
+def one_thing(a: Node, b: Node) -> bool:
+    """Whether two numbers of a row are one number, or two conditions keep the same rows,
+    however each is written: alike in structure, or reading the same columns and coming to the
+    same on rows made for them (core.query.same_figures). Never of a column or a number alone,
+    nor of a part those rows do not compute: there, alike in structure only."""
+    if canonical(a) == canonical(b):
+        return True
+    if isinstance(a, Expression) != isinstance(b, Expression) or _columns_in(a) != _columns_in(b):
+        return False
+    from core.query.same_figures import conditions_alike, figures_alike
+
+    if isinstance(a, Expression) and isinstance(b, Expression):
+        return figures_alike(a, b)
+    return conditions_alike(cast(Condition | ConditionTree, a), cast(Condition | ConditionTree, b))
+
+
 @dataclass(frozen=True)
 class Unequal:
     """A node the model wrote where a held definition is, other than it. `more`: the figure it
-    is written in, itself or around it, reads a column the definition does not, so it may
-    compute another number of the same columns."""
+    is written in, itself or around it, reads other columns than the definition, one more or
+    not all of them, so it may compute another number of the same columns."""
 
     definition: str
     term: str
@@ -1507,19 +1566,38 @@ def _numbers_in(x: Any) -> set[Decimal]:
     return set(literals(x))
 
 
-def _columns_in(x: Any) -> set[tuple[str, str, tuple[str, ...]]]:
-    found = set()
-    for _, m in _walk(x):
-        if isinstance(m, ColumnRef | Mapped | Condition):
-            found.add((m.table, m.column, tuple(m.via)))
-    return found
+def _columns_in(x: Any) -> set[tuple[str, str]]:
+    """The columns `x` reads, by whichever relationship."""
+    return {(m.table, m.column) for _, m in _walk(x) if isinstance(m, _READS)}
+
+
+def _routes_in(x: Any) -> set[tuple[str, str, tuple[str, ...]]]:
+    """The columns `x` reads by a relationship it names, with it."""
+    return {
+        (m.table, m.column, tuple(m.via)) for _, m in _walk(x) if isinstance(m, _READS) and m.via
+    }
+
+
+def _by_its_routes(named: set[tuple[str, str, tuple[str, ...]]], h: _Held) -> bool:
+    """Whether what is written by the relationships `named` may be `h`: a column `h` names one
+    for is reached by that alone, any other by whichever its writer names."""
+    own = {(table, column) for table, column, _ in h.routes}
+    return all(r in h.routes for r in named if r[:2] in own)
 
 
 def _operand(leaf: Condition | ConditionTree) -> Hashable:
     if isinstance(leaf, Condition):
-        return ("column", leaf.table, leaf.column, tuple(leaf.via))
+        return ("column", leaf.table, leaf.column, ())
     assert leaf.compared is not None
-    return canonical(leaf.compared.expression)
+    return canonical(without_routes(leaf.compared.expression))
+
+
+def _limit(leaf: Condition | ConditionTree) -> set[Decimal]:
+    """The numbers a condition holds its operand to, none of those the operand is made with."""
+    if isinstance(leaf, Condition):
+        return _numbers_in(leaf)
+    assert leaf.compared is not None
+    return _numbers_in(compared_with(leaf.compared))
 
 
 def _leaves(c: Any) -> list[Condition | ConditionTree]:
@@ -1535,8 +1613,11 @@ def _leaves(c: Any) -> list[Condition | ConditionTree]:
 @dataclass(frozen=True)
 class _Held:
     d: HeldDefinition
+    # As it is computed, no relationship named (without_routes), and those it names itself.
+    whole: Expression | ConditionTree
+    routes: frozenset[tuple[str, str, tuple[str, ...]]]
     shape: Hashable
-    columns: frozenset[tuple[str, str, tuple[str, ...]]]
+    columns: frozenset[tuple[str, str]]
     numbers: frozenset[Decimal]
     operands: frozenset[Hashable]
     # An all_of of several conditions: its items, matched among a list's.
@@ -1553,9 +1634,10 @@ def _held_shapes(held: Mapping[str, HeldDefinition]) -> list[_Held]:
         if not d.whole or many or d.id != definition_of(d.id):
             continue
         try:
-            whole = expanded(d, held)
+            routed = expanded(d, held)
         except HeldRefused:
             continue
+        whole = without_routes(routed)
         shape = canonical(whole)
         items = (
             frozenset(cast(tuple[Hashable, ...], shape[1]))
@@ -1565,6 +1647,8 @@ def _held_shapes(held: Mapping[str, HeldDefinition]) -> list[_Held]:
         found.append(
             _Held(
                 d,
+                whole,
+                frozenset(_routes_in(routed)),
                 shape,
                 frozenset(_columns_in(whole)),
                 frozenset(_numbers_in(whole)),
@@ -1580,11 +1664,12 @@ def _held_shapes(held: Mapping[str, HeldDefinition]) -> list[_Held]:
 def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: str) -> HandWritten:
     """`spec`'s hand-written figures and conditions held to the definitions held whole
     (module doc). A figure attempts a definition when it reads every column the definition
-    reads, or shares a column and a number with it, but one that reads a column more where
-    the spec refers to the definition itself; a condition's leaf when it writes a
-    number of the definition that the question does not itself write, or shares the
-    definition's operand and one of its numbers. The code's own nodes (tagged) and the
-    references are not read."""
+    reads, or shares a column and a number with it, but, where the spec refers to the
+    definition itself, one that reads other columns than it; a condition's leaf when it
+    writes a number of the definition that the question does not itself write, or shares the
+    definition's operand and one of its numbers, but one held to a number of the question's
+    own, or, beside a reference to the definition, one on another operand. The code's own nodes
+    (tagged) and the references are not read."""
     shapes = _held_shapes(held)
     if not shapes:
         return HandWritten(spec)
@@ -1594,17 +1679,26 @@ def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: 
     referred = set(referenced(spec))
     unequal: list[Unequal] = []
     # The outermost figure being read, by its place, and the columns it reads.
-    figure: tuple[str, set[tuple[str, str, tuple[str, ...]]]] = ("", set())
+    figure: tuple[str, set[tuple[str, str]]] = ("", set())
+
+    def equal(node: Node, among: list[_Held]) -> _Held | None:
+        bare, named = without_routes(node), _routes_in(node)
+        return next(
+            (h for h in among if _by_its_routes(named, h) and one_thing(bare, h.whole)), None
+        )
 
     def holds_equal(x: Any, among: list[_Held]) -> bool:
         for _, m in _walk(x):
             if isinstance(m, Expression | ConditionTree) and m.held is not None:
                 continue
-            if isinstance(m, Expression | ConditionTree | Condition) and any(
-                canonical(m) == h.shape for h in among
-            ):
+            if isinstance(m, Expression | ConditionTree | Condition) and equal(m, among):
                 return True
         return False
+
+    def as_defined(node: Node, h: _Held, reference: Expression | ConditionTree) -> Node:
+        """`node`, equal to `h`, as its reference; as written where it names a relationship
+        the definition leaves to its writer."""
+        return reference if _routes_in(node) <= h.routes else node
 
     def f(at: str, node: Node, tree: bool) -> Node | None:
         nonlocal figure
@@ -1613,51 +1707,59 @@ def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: 
         if isinstance(node, Expression):
             if not at.startswith(f"{figure[0]}."):
                 figure = (at, _columns_in(node))
-            shape = canonical(node)
-            for h in figures:
-                if shape == h.shape:
-                    return Expression(definition=h.d.id)
+            if (h := equal(node, figures)) is not None:
+                return as_defined(node, h, Expression(definition=h.d.id))
             if holds_equal(node, figures):
                 return None
+            columns, written = _columns_in(node), _numbers_in(node)
             for h in figures:
-                columns, written = _columns_in(node), _numbers_in(node)
-                if h.d.id in referred and columns - h.columns:
+                if h.d.id in referred and columns != h.columns:
                     # A ratio of the columns a definition reads and one more, beside that
                     # definition (BIRD-Interact m1 disaster_1: a utilization ratio over the
-                    # storage whose share is defined): no writing of it.
+                    # storage whose share is defined), or a figure of some of them (r1t
+                    # disaster_7: the index its score is made of): no writing of it.
                     continue
-                if h.columns <= columns or (columns & h.columns and written & h.numbers):
-                    more = bool(figure[1] - h.columns)
-                    unequal.append(Unequal(h.d.id, h.d.term, at, more))
-                    return node
+                if not (h.columns <= columns or (columns & h.columns and written & h.numbers)):
+                    continue
+                unequal.append(Unequal(h.d.id, h.d.term, at, figure[1] != h.columns))
+                return node
             return None
         if not tree:
             return None
-        shape = canonical(node)
-        for h in conditions:
-            if shape == h.shape:
-                return ConditionTree(definition=h.d.id)
+        if canonical(node) in as_written:
+            return node
+        if (h := equal(node, conditions)) is not None:
+            return as_defined(node, h, ConditionTree(definition=h.d.id))
         if holds_equal(node, conditions):
             return None
         if isinstance(node, Condition) or node.compared is not None:
-            written = _numbers_in(node)
-            operand = _operand(node)
+            written, operand, limit = _numbers_in(node), _operand(node), _limit(node)
             for h in conditions:
+                if h.d.id in referred and operand not in h.operands:
+                    # Beside that definition, a limit on something else (r1t archeology_4: a
+                    # level of confidence, on a ratio of the columns a threshold is on).
+                    continue
+                if limit and limit <= asked and not limit & h.numbers:
+                    # A limit of the question's own (r1t vaccine_5: "tighten it to 0.95").
+                    continue
                 if (written & h.numbers) - asked or (operand in h.operands and written & h.numbers):
                     unequal.append(Unequal(h.d.id, h.d.term, at))
                     return node
         return None
 
-    out = cast(QuerySpec, _rewritten(_lists_matched(spec, conditions), f))
+    matched, as_written = _lists_matched(spec, conditions)
+    out = cast(QuerySpec, _rewritten(matched, f))
     return HandWritten(out, tuple(unequal))
 
 
-def _lists_matched(spec: QuerySpec, conditions: list[_Held]) -> QuerySpec:
+def _lists_matched(spec: QuerySpec, conditions: list[_Held]) -> tuple[QuerySpec, set[Hashable]]:
     """`spec` with the conditions of a list that together are a held all_of of several
-    taken out, its reference written once in their place."""
+    taken out, its reference written once in their place; and those that are it and stay as
+    written, naming a relationship it does not."""
     several = [h for h in conditions if len(h.items) > 1]
+    stay: set[Hashable] = set()
     if not several:
-        return spec
+        return spec, stay
 
     def matched(value: Any, tree: bool) -> Any:
         if isinstance(value, BaseModel):
@@ -1672,13 +1774,19 @@ def _lists_matched(spec: QuerySpec, conditions: list[_Held]) -> QuerySpec:
             return value
         items = [matched(x, tree) for x in value]
         if tree and items and all(isinstance(x, Condition | ConditionTree) for x in items):
-            shapes = [canonical(x) for x in items]
+            shapes = [canonical(without_routes(x)) for x in items]
             for h in several:
-                if h.items <= set(shapes):
-                    first = next(i for i, s in enumerate(shapes) if s in h.items)
-                    kept = [x for x, s in zip(items, shapes, strict=True) if s not in h.items]
-                    kept.insert(first, ConditionTree(definition=h.d.id))
-                    items, shapes = kept, [canonical(x) for x in kept]
+                if not h.items <= set(shapes):
+                    continue
+                its = [x for x, s in zip(items, shapes, strict=True) if s in h.items]
+                named = {r for x in its for r in _routes_in(x)}
+                if not named <= h.routes:
+                    stay.update(canonical(x) for x in its if _by_its_routes(named, h))
+                    continue
+                first = next(i for i, s in enumerate(shapes) if s in h.items)
+                kept = [x for x, s in zip(items, shapes, strict=True) if s not in h.items]
+                kept.insert(first, ConditionTree(definition=h.d.id))
+                items, shapes = kept, [canonical(without_routes(x)) for x in kept]
         return (
             items
             if any(a is not b for a, b in zip(items, value, strict=False))
@@ -1686,7 +1794,7 @@ def _lists_matched(spec: QuerySpec, conditions: list[_Held]) -> QuerySpec:
             else value
         )
 
-    return cast(QuerySpec, matched(spec, False))
+    return cast(QuerySpec, matched(spec, False)), stay
 
 
 def applied_over(spec: QuerySpec, unequal: Sequence[Unequal]) -> QuerySpec:
@@ -1701,6 +1809,34 @@ def applied_over(spec: QuerySpec, unequal: Sequence[Unequal]) -> QuerySpec:
         return ConditionTree(definition=at[place])
 
     return cast(QuerySpec, _rewritten(spec, f))
+
+
+def named_by_word[T: BaseModel](spec: T, held: Mapping[str, HeldDefinition]) -> T:
+    """`spec` with each reference that writes a definition's word where its id goes, by its id:
+    the word of one definition held whole, and of no other."""
+    ids: dict[str, list[str]] = {}
+    for d in held.values():
+        if d.whole:
+            ids.setdefault(word_key(d.term), []).append(d.id)
+    alone = {word: found[0] for word, found in ids.items() if len(found) == 1}
+
+    def f(value: Any) -> Any:
+        if isinstance(value, BaseModel):
+            update = {}
+            for name in type(value).model_fields:
+                old = getattr(value, name)
+                new = f(old)
+                if name == "definition" and isinstance(old, str) and old not in held:
+                    new = alone.get(word_key(old), old)
+                if new is not old:
+                    update[name] = new
+            return value.model_copy(update=update) if update else value
+        if isinstance(value, list):
+            items = [f(v) for v in value]
+            return items if any(a is not b for a, b in zip(items, value, strict=True)) else value
+        return value
+
+    return cast(T, f(spec))
 
 
 def one_pairing(unequal: Sequence[Unequal]) -> bool:

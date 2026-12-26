@@ -25,7 +25,7 @@ from core.query.default_filter import (
 )
 from core.query.engines import Authored, SpecEngine, SpecRequest
 from core.query.execution_trace import span
-from core.query.held import HeldDefinition, held_in
+from core.query.held import HeldDefinition, held_in, word_key
 from core.query.intent import SpecFailure
 from core.query.matched_values import (
     RunSpec,
@@ -45,6 +45,7 @@ from core.query.plan.held import (
     Placed,
     applied_over,
     hand_written,
+    named_by_word,
     one_pairing,
     placed,
     tagged,
@@ -58,6 +59,7 @@ from core.query.settle import SenseReading, by_sense, settle
 from core.query.spec import Clarification, Condition, ConditionTree, QuerySpec
 from core.query.stated_scopes import read_as
 from core.query.stated_sum import stated_sum
+from core.query.told_parts import in_hand
 from core.query.via_repair import ViaRepair
 
 if TYPE_CHECKING:
@@ -73,6 +75,10 @@ type Outcome = tuple[Answer, Fallthrough | None]
 # gave, another service's table, a question back the scope or a value settles), never for
 # a compiler's refusal it never had (answer._spec_path; its cause, AttemptState.sent).
 SENT_BACK = "sent_back"
+# A definition of this conversation the writer twice wrote otherwise, or named by no id: its
+# own failure to write it, none of the question's. A later path writes its own query, told the
+# person's words (answer._by_spec).
+UNWRITTEN = ("held.unapplied", "held.unknown")
 
 
 @dataclass(frozen=True)
@@ -278,7 +284,7 @@ def read_held(
     held = held_in(snapshot)
     if not held and not tagged(spec) and not unplaced(spec):
         return HeldReading(spec)
-    spec = canonical_tables(spec, snapshot.table_aliases)
+    spec = named_by_word(canonical_tables(spec, snapshot.table_aliases), held)
     needed = open_classes.needs(snapshot, spec, held, question)
     if isinstance(needed, Unsupported):
         return HeldReading(spec, unplanned=needed)
@@ -348,11 +354,25 @@ def read_held(
         found.spec,
         (*notes, *found.notes, *beside.notes),
         "\n".join(repairs) or None,
-        misbound=tuple(misbound(found.spec, held.values())),
+        misbound=tuple(_of_this_question(snapshot, spec, misbound(found.spec, held.values()))),
         restated=beside.restated,
         conditions=beside.conditions,
         rows_told=beside.told,
     )
+
+
+def _of_this_question(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, found: list[Misbound]
+) -> list[Misbound]:
+    """Those of `found` of a definition this question is read by: one its answer to what was
+    asked back gave, or one its writer says it used. A number of one given in a turn before,
+    and used by nothing here, is no number of this question (BIRD-Interact r1t virtual_10: one
+    group of fans was defined, the next question asked of another)."""
+    if not found:
+        return found
+    told = (t.term for t in in_hand(snapshot, documents=False, earlier=False))
+    read_by = {word_key(w) for w in (*told, *spec.used_terms)}
+    return [m for m in found if word_key(m.term) in read_by]
 
 
 def _undated(snapshot: KnowledgeSnapshot, d: HeldDefinition) -> tuple[str, dict[str, Any]]:

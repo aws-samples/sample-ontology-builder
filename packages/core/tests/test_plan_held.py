@@ -34,7 +34,9 @@ from core.query.plan.held import (
     hand_written,
     literals,
     minted,
+    named_by_word,
     one_pairing,
+    one_thing,
     own_numbers,
     parts_of,
     placed,
@@ -987,10 +989,12 @@ def test_a_definition_held_in_parts_is_never_compared_by_hand():
 
 
 def test_a_figure_sharing_a_column_and_a_number_or_reading_every_column_is_an_attempt():
+    """One that reads only some of its columns may be another number, a part of it."""
     d = score()
-    for figure in (times(num(0.6), col("behaviour")), plus(col("behaviour"), col("relation"))):
+    part, every = times(num(0.6), col("behaviour")), plus(col("behaviour"), col("relation"))
+    for figure, more in ((part, True), (every, False)):
         out = hand_written(spec(measures=[avg_of(figure)]), {d.id: d}, "q")
-        assert out.unequal == (Unequal(d.id, "risk score", "measures[0].expression"),)
+        assert out.unequal == (Unequal(d.id, "risk score", "measures[0].expression", more),)
 
 
 def test_a_condition_attempts_one_by_its_numbers_and_is_said_by_the_definition_and_place():
@@ -1541,3 +1545,195 @@ def test_placement_reports_each_missing_and_misused_reference_without_committing
     assert result.unknown == ("doc:first", "doc:second")
     assert result.misplaced == (d.id,)
     assert result.spec == request
+
+
+# What two writings compute, and by which relationship.
+
+
+def of(name: str, *via: str) -> dict:
+    return {"column": {"table": "bank.risk", "column": name, "via": list(via)}}
+
+
+def distance(op: str = "<", sign: float = -1.0) -> dict:
+    """|behaviour - relation| as a CASE of the difference and it turned about."""
+    apart = {"op": "-", "left": col("behaviour"), "right": col("relation")}
+    turned = times(num(sign), apart)
+    when = {"compared": {"expression": apart, "op": op, "value": 0}}
+    then, otherwise = (turned, apart) if op == "<" else (apart, turned)
+    return {"case": {"branches": [{"when": when, "then": then}], "otherwise": otherwise}}
+
+
+ROOT = {
+    "sqrt": times(
+        {"op": "-", "left": col("behaviour"), "right": col("relation")},
+        {"op": "-", "left": col("behaviour"), "right": col("relation")},
+    )
+}
+
+
+def test_two_numbers_are_one_thing_when_they_come_to_the_same_however_each_is_written():
+    def one(a: dict, b: dict) -> bool:
+        return one_thing(Expression.model_validate(a), Expression.model_validate(b))
+
+    assert one(distance(), ROOT) and one(distance(">="), distance()) and one(ROOT, distance(">="))
+    # The difference with its sign, or a distance of a part of it: other numbers.
+    assert not one(distance(), {"op": "-", "left": col("behaviour"), "right": col("relation")})
+    assert not one(distance(sign=-0.5), ROOT)
+    # Other columns are never one number, whatever the rows made for them come to.
+    assert not one(col("behaviour"), col("relation")) and one(col("behaviour"), col("behaviour"))
+    assert not one(times(num(0), col("behaviour")), times(num(0), col("relation")))
+    # A number and a condition are not one thing.
+    assert not one_thing(Expression.model_validate(col("behaviour")), Condition(**OVERDUE))
+    above = {"compared": {"expression": col("overdue_ratio"), "op": ">", "other": num(0.3)}}
+    assert one_thing(ConditionTree.model_validate(above), Condition(**OVERDUE))
+    assert not one_thing(ConditionTree.model_validate(above), Condition(**{**OVERDUE, "op": ">="}))
+
+
+def test_a_definition_written_another_way_that_computes_it_is_that_definition():
+    d = score("gap = |behaviour - relation|", ROOT)
+    out = hand_written(spec(measures=[avg_of(distance())]), {d.id: d}, "q")
+    assert out.unequal == ()
+    assert out.spec.measures[0].expression == Expression(definition=d.id)
+    # Of half the distance on one side it is another number of the same columns: asked of.
+    out = hand_written(spec(measures=[avg_of(distance(sign=-0.5))]), {d.id: d}, "q")
+    assert [u.definition for u in out.unequal] == [d.id]
+
+
+def test_by_a_relationship_the_definition_leaves_open_it_is_that_definition_as_written():
+    """BIRD-Interact r1t: a formula written as defined, reached by the relationship its writer
+    named, was sent back as another."""
+    d, h, both = score(), high(), watch_list()
+    held = {d.id: d, h.id: h, both.id: both}
+    by = plus(times(num(0.6), of("behaviour", "j1")), times(num(0.4), col("relation")))
+    written = spec(measures=[avg_of(by)], filters=[{**OVERDUE, "via": ["j1"]}])
+    out = hand_written(written, {d.id: d, h.id: h}, "q")
+    assert out.unequal == () and out.spec == written
+    # The conditions of an all_of too, one of them alone among a list's others.
+    several = spec(measures=COUNT, filters=[{**OVERDUE, "via": ["j1"]}, MONTH, SEGMENT_A])
+    out = hand_written(several, {both.id: both}, "q")
+    assert out.unequal == () and out.spec == several
+    # Written otherwise it is another whatever it is reached by.
+    turned = plus(times(num(0.4), of("behaviour", "j1")), times(num(0.6), col("relation")))
+    out = hand_written(spec(measures=[avg_of(turned)]), held, "q")
+    assert [(u.definition, u.more) for u in out.unequal] == [(d.id, False)]
+
+
+def test_a_definition_that_names_its_relationship_is_reached_by_no_other():
+    d, both = score(), watch_list()
+    by = plus(times(num(0.6), col("behaviour")), times(num(0.4), of("relation", "j1")))
+    named = d.model_copy(update={"figure": Expression.model_validate(by)})
+    same = hand_written(spec(measures=[avg_of(by)]), {d.id: named}, "q")
+    assert same.unequal == ()
+    assert same.spec.measures[0].expression == Expression(definition=d.id)
+    other = plus(times(num(0.6), col("behaviour")), times(num(0.4), of("relation", "j2")))
+    out = hand_written(spec(measures=[avg_of(other)]), {d.id: named}, "q")
+    assert [(u.definition, u.more) for u in out.unequal] == [(d.id, False)]
+    # From the other end of it: its own columns reached, the related one where it stands.
+    turned = plus(times(num(0.6), of("behaviour", "j9")), times(num(0.4), col("relation")))
+    written = spec(measures=[avg_of(turned)])
+    out = hand_written(written, {d.id: named}, "q")
+    assert out.unequal == () and out.spec == written
+    # The conditions of an all_of alike: by its own relationship the definition, by another not.
+    of_a = {**SEGMENT_A, "via": ["j1"]}
+    routed = both.model_copy(
+        update={"condition": ConditionTree.model_validate({"all_of": [of_a, OVERDUE]})}
+    )
+    out = hand_written(spec(measures=COUNT, filters=[OVERDUE, of_a]), {both.id: routed}, "q")
+    assert out.unequal == () and out.spec.filters == [ConditionTree(definition=both.id)]
+    by_other = spec(measures=COUNT, filters=[OVERDUE, {**SEGMENT_A, "via": ["j2"]}])
+    assert hand_written(by_other, {both.id: routed}, "q").unequal != ()
+
+
+def test_beside_a_reference_to_a_definition_only_what_it_reads_is_held_to_it():
+    d, h = score(), high()
+    held = {d.id: d, h.id: h}
+    # The index the score is made of, shown beside it.
+    part = spec(measures=[avg_of({"definition": d.id}), avg_of(times(num(0.6), col("behaviour")))])
+    assert hand_written(part, held, "q").unequal == ()
+    # Another weighting of its own columns is still asked of.
+    twice = spec(measures=[avg_of({"definition": d.id}), avg_of(SWAPPED, "again")])
+    assert [u.at for u in hand_written(twice, held, "q").unequal] == ["measures[1].expression"]
+    # A condition: on another column by its number, no; on its own, asked of.
+    level = {**OVERDUE, "column": "utilization_ratio"}
+    beside = spec(measures=COUNT, filters=[{"definition": h.id}, {"any_of": [level, SEGMENT_A]}])
+    assert hand_written(beside, held, "q").unequal == ()
+    again = spec(measures=COUNT, filters=[{"definition": h.id}, {**OVERDUE, "op": ">="}])
+    assert [u.at for u in hand_written(again, held, "q").unequal] == ["filters[1]"]
+
+
+def test_a_limit_the_question_writes_on_a_definition_s_own_figure_is_the_question_s():
+    """BIRD-Interact r1t vaccine_5: "tighten it to 0.85" was to be the definition's 0.8, or
+    refused, for the 100 the figure is divided by."""
+    share = {"op": "/", "left": col("behaviour"), "right": num(100)}
+    over = {"compared": {"expression": share, "op": ">", "value": 0.8}}
+    d = minted(
+        SNAP,
+        term="stable",
+        source=SOURCE,
+        words="stable: behaviour / 100 over 0.8",
+        table="bank.risk",
+        figure=None,
+        condition=ConditionTree.model_validate(over),
+        others={},
+    )
+    assert d is not None and d.whole
+    tighter = {"compared": {"expression": share, "op": ">", "value": 0.85}}
+    written = spec(measures=COUNT, filters=[tighter])
+    own = hand_written(written, {d.id: d}, "tighten it to 0.85")
+    assert own.unequal == () and own.spec == written
+    # A limit no one wrote is its writer's attempt at the definition.
+    out = hand_written(written, {d.id: d}, "how many are stable")
+    assert [u.at for u in out.unequal] == ["filters[0]"]
+    # The definition's own number is the definition's, though the question writes it too, and
+    # by whichever relationship its columns are reached.
+    routed = {"op": "/", "left": of("behaviour", "j1"), "right": num(100)}
+    for figure in (share, routed):
+        other = {"compared": {"expression": figure, "op": ">=", "value": 0.8}}
+        by_other = spec(measures=COUNT, filters=[other])
+        out = hand_written(by_other, {d.id: d}, "over 0.8, of 100")
+        assert [u.at for u in out.unequal] == ["filters[0]"]
+
+
+def test_a_definition_named_by_its_word_where_its_id_goes_is_that_definition():
+    d, h = score(), high()
+    held = {d.id: d, h.id: h}
+    written = spec(
+        measures=[avg_of({"definition": "Risk  Score"})], filters=[{"definition": "high risk"}]
+    )
+    out = named_by_word(written, held)
+    assert referenced(out) == [d.id, h.id]
+    assert named_by_word(out, held) is out
+    # A word of two definitions, of one held in parts, or of none, names none.
+    twin = d.model_copy(update={"id": "d00000001"})
+    assert named_by_word(written, {**held, twin.id: twin}).measures == written.measures
+    in_parts = d.model_copy(update={"whole": False})
+    assert named_by_word(written, {**held, d.id: in_parts}).measures == written.measures
+    other = spec(measures=[avg_of({"definition": "loss score"})])
+    assert named_by_word(other, held) is other
+
+
+def test_a_definition_held_in_parts_is_written_out_not_named():
+    d, h = score(), high()
+    in_parts = d.model_copy(update={"whole": False})
+    held = {d.id: in_parts, h.id: h}
+    for name in (d.id, "Risk Score"):
+        said = placed(spec(measures=[avg_of({"definition": name})]), held).repair(held)
+        assert said is not None
+        assert f'"{name}"}}: id로 가리킬 수 없는 정의입니다' in said
+        assert f"이 대화의 정의: {h.id} ('high risk', condition)." in said
+    alone = placed(spec(measures=[avg_of({"definition": d.id})]), {d.id: in_parts})
+    assert "이 대화의 정의" not in str(alone.repair({d.id: in_parts}))
+    # Nor is a definition made of it held whole: what it is made of is not all the person's.
+    made = {"op": "*", "left": {"definition": d.id}, "right": num(2)}
+    for of, whole in ((d, True), (in_parts, False)):
+        twice = minted(
+            SNAP,
+            term="double risk",
+            source=SOURCE,
+            words="double risk: 2 times the risk score",
+            table="bank.risk",
+            figure=Expression.model_validate(made),
+            condition=None,
+            others={d.id: of},
+        )
+        assert (twice is not None and twice.whole) is whole

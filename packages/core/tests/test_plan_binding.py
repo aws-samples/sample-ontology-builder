@@ -1,12 +1,12 @@
 """Where a spec writes each number of a definition held in parts (plan/binding.py)."""
 
 import pytest
-from test_plan_held import COUNT, SNAP, SOURCE, avg_of, col, num, plus, score, spec, times
+from test_plan_held import COUNT, SCORE, SNAP, SOURCE, avg_of, col, num, plus, score, spec, times
 
 from core.query.held import HeldDefinition
 from core.query.plan.binding import misbound, repair, said
-from core.query.plan.held import minted, placed
-from core.query.spec import Condition, ConditionTree, Expression
+from core.query.plan.held import minted, parts_of, placed
+from core.query.spec import Condition, ConditionTree, Expression, QuerySpec
 
 
 def parts(
@@ -186,6 +186,13 @@ def test_an_addend_binds_on_either_side_of_a_plus_and_after_its_figure_for_a_min
     turned = {"op": "-", "left": num(3), "right": col("behaviour")}
     [m] = misbound(spec(measures=[avg_of(turned)]), [less])
     assert (m.part.role, m.told(), m.written) == ("addend", "behaviour - 3", "(3 - behaviour)")
+    # Added where it is taken away, or taken away where it is added, it is another number.
+    [m] = misbound(spec(measures=[avg_of(plus(num(3), col("behaviour")))]), [less])
+    assert (m.told(), m.written) == ("behaviour - 3", "(3 + behaviour)")
+    [m] = misbound(
+        spec(measures=[avg_of({"op": "-", "left": col("behaviour"), "right": num(3)})]), [added]
+    )
+    assert (m.told(), m.written) == ("behaviour + 3", "(behaviour - 3)")
 
 
 @pytest.mark.parametrize(
@@ -280,7 +287,8 @@ def test_a_weight_on_a_mapping_is_bound_by_the_product_never_by_the_mapping_writ
 
 
 def test_a_number_beside_the_code_s_own_node_or_a_case_is_said_by_its_word_or_as_a_case():
-    d = score()
+    ratios = plus(times(num(0.7), col("overdue_ratio")), times(num(0.3), col("relation")))
+    d = score("risk score = 0.7 x overdue ratio + 0.3 x relation", ratios)
     kept = placed(spec(measures=[avg_of(times({"definition": d.id}, num(0.6)))]), {d.id: d}).spec
     [m] = misbound(kept, [WEIGHT, d])
     assert m.written == "('risk score' * 0.6)"
@@ -468,3 +476,168 @@ def test_a_definition_on_either_side_of_a_number_written_elsewhere_is_said_by_it
     twice = double_score(RATIO)
     [m] = misbound(spec(measures=measures, filters=filters), [RATIO, twice])
     assert (m.term, m.told(), m.written) == ("double score", "'risk score' * 2", written)
+
+
+# The number a part is on, however it is written and reached.
+
+
+def by(node: dict) -> dict:
+    """`node`, a number or a condition, its column reached by a relationship the writer took."""
+    if "column" in node and isinstance(node["column"], dict):
+        return {"column": {**node["column"], "via": ["bank.risk.seller"]}}
+    if "mapped" in node:
+        return {"mapped": {**node["mapped"], "via": ["bank.risk.seller"]}}
+    return {**node, "via": ["bank.risk.seller"]}
+
+
+def test_a_number_applies_where_it_was_told_by_whichever_relationship_the_column_is_reached():
+    """BIRD-Interact r1t: 15 of 37 definitions sent back were written as told, their columns
+    by the relationship the question takes."""
+    assert misbound(spec(measures=COUNT, filters=[by(threshold())]), [HIGH]) == []
+    compared = {"compared": {"expression": by(col("overdue_ratio")), "op": ">", "value": 0.3}}
+    assert misbound(spec(measures=COUNT, filters=[compared]), [HIGH]) == []
+    weighed = plus(times(num(0.6), by(col("behaviour"))), times(by(col("relation")), num(0.4)))
+    assert misbound(spec(measures=[avg_of(weighed)]), [WEIGHTS]) == []
+    told = parts(figure=_segment(1, 2), words="segment A is 1, B is 2")
+    assert misbound(spec(measures=[avg_of(by(_segment(1, 2)))]), [told]) == []
+    # Of another column it is another number's by any.
+    other = spec(measures=COUNT, filters=[by(threshold(on="utilization_ratio"))])
+    assert [m.part.number for m in misbound(other, [HIGH])] == ["0.3"]
+    # So too where the definition was written with one: its number is on the column's figure.
+    figure = Expression.model_validate(times(num(0.6), by(col("behaviour"))))
+    routed = WEIGHT.model_copy(update={"figure": figure, "parts": parts_of(figure)})
+    for written in (col("behaviour"), by(col("behaviour"))):
+        assert misbound(spec(measures=[avg_of(times(written, num(0.6)))]), [routed]) == []
+    [m] = misbound(spec(measures=[avg_of(times(num(0.6), col("relation")))]), [routed])
+    assert (m.told(), m.written) == ("behaviour * 0.6", "(0.6 * relation)")
+
+
+def less(a: dict, b: dict) -> dict:
+    return {"op": "-", "left": a, "right": b}
+
+
+def distance(to: float, op: str = ">=") -> dict:
+    """How far the behaviour score is from a number, as a CASE that asks on which side it is."""
+    x, n = col("behaviour"), num(to)
+    after, before = less(x, n), less(n, x)
+    first, rest = (after, before) if op.startswith(">") else (before, after)
+    side = {"compared": {"expression": x, "op": op, "value": to}}
+    return {"case": {"branches": [{"when": side, "then": first}], "otherwise": rest}}
+
+
+def root(to: float) -> dict:
+    """The same distance as the root of its square."""
+    apart = less(col("behaviour"), num(to))
+    return {"sqrt": times(apart, apart)}
+
+
+FAR = parts(figure=times(num(0.2), distance(50)), words="0.2 for each point from 50")
+
+
+@pytest.mark.parametrize(
+    "written",
+    [distance(50), distance(50, "<"), distance(50, ">"), root(50)],
+    ids=["as told", "the other side first", "past it", "the root of its square"],
+)
+def test_a_distance_is_the_number_told_however_it_is_written(written):
+    for figure in (times(num(0.2), written), times(written, num(0.2))):
+        assert misbound(spec(measures=[avg_of(figure)]), [FAR]) == []
+    # The weight on another number is on none of it.
+    moved = plus(times(num(0.2), col("relation")), times(num(0.5), written))
+    [m] = misbound(spec(measures=[avg_of(moved)]), [FAR])
+    assert (m.part.role, m.part.number, m.written) == ("weight", "0.2", "(0.2 * relation)")
+
+
+def test_a_distance_from_another_number_is_another():
+    """Its 50 is written, from where nothing is measured."""
+    other = plus(times(num(0.2), root(40)), times(num(50), col("relation")))
+    found = {(m.part.role, m.part.number) for m in misbound(spec(measures=[avg_of(other)]), [FAR])}
+    assert found == {("weight", "0.2"), ("threshold", "50"), ("addend", "50")}
+
+
+@pytest.mark.parametrize(
+    ("op", "ends", "bound"),
+    [
+        (">=", ["0.3", "0.9"], True),
+        ("<=", ["0.1", "0.3"], True),
+        (">=", ["0.1", "0.3"], False),
+        ("<=", ["0.3", "0.9"], False),
+        (">", ["0.3", "0.9"], False),
+        ("<", ["0.1", "0.3"], False),
+        ("=", ["0.3", "0.3"], False),
+    ],
+)
+def test_an_end_of_a_range_is_the_limit_that_keeps_what_is_just_at_it(op, ends, bound):
+    told = parts(condition=threshold(op), words="overdue ratio to 0.3")
+    ranged = {**threshold("between"), "value": ends}
+    found = misbound(spec(measures=COUNT, filters=[ranged]), [told])
+    assert (found == []) is bound
+    # A list of values has no ends.
+    listed = {**threshold("in"), "value": ends}
+    assert misbound(spec(measures=COUNT, filters=[listed]), [told]) != []
+
+
+BY_CUSTOMER = [{"table": "bank.risk", "column": "customer_id", "label": "customer"}]
+
+
+def grouped(measure: dict, op: str = ">", **more) -> QuerySpec:
+    limit = {"measure": 0, "op": op, "value": 0.3}
+    return spec(measures=[measure], dimensions=BY_CUSTOMER, compare=[limit], **more)
+
+
+def test_a_limit_on_the_figure_of_a_group_is_one_on_what_the_figure_is_made_of():
+    """ "The highest it has been is over 0.3": the words name the number, not that each group's
+    highest is taken."""
+    of_column = {
+        "table": "bank.risk",
+        "column": "overdue_ratio",
+        "aggregation": "max",
+        "label": "m",
+    }
+    of_number = avg_of(col("overdue_ratio"))
+    for measure in (of_column, of_number):
+        assert misbound(grouped(measure), [HIGH]) == []
+        assert [m.written for m in misbound(grouped(measure, ">="), [HIGH])] == ["compare[0]"]
+    # In the groups an outer query reads, and in the classes of a figure.
+    inner = {"dimensions": BY_CUSTOMER, "measures": [of_column]}
+    inner["compare"] = [{"measure": 0, "op": ">", "value": 0.3}]
+    outer = [{"table": "over", "aggregation": "count", "label": "n"}]
+    assert misbound(spec(measures=outer, over=inner), [HIGH]) == []
+    over = {"figure": {"measure": 0, "op": ">", "value": 0.3}}
+    level = {"labels": {"branches": [{"when": over, "label": "high"}]}, "label": "level"}
+    assert misbound(spec(measures=[of_column, level], dimensions=BY_CUSTOMER), [HIGH]) == []
+    # Not on another column's, nor on a number of rows.
+    other = {**of_column, "column": "utilization_ratio"}
+    assert [m.written for m in misbound(grouped(other), [HIGH])] == ["compare[0]"]
+    assert [m.written for m in misbound(grouped(COUNT[0]), [HIGH])] == ["compare[0]"]
+
+
+def test_a_limit_on_a_number_as_it_is_shown_is_one_on_the_number():
+    def shown(way: str, unit: float) -> dict:
+        return {"rounded": {"of": col("overdue_ratio"), "way": way, "unit": unit}}
+
+    def over(figure: dict) -> QuerySpec:
+        return spec(
+            measures=COUNT, filters=[{"compared": {"expression": figure, "op": ">", "value": 0.3}}]
+        )
+
+    assert misbound(over(shown("nearest", 0.01)), [HIGH]) == []
+    # Brought to whole units, or up, it is another number.
+    for figure in (shown("nearest", 1), shown("up", 0.01)):
+        assert [m.part.number for m in misbound(over(figure), [HIGH])] == ["0.3"]
+
+
+def test_a_number_the_code_placed_from_the_definition_it_is_also_a_part_of_is_where_it_applies():
+    """ "High risk: a score over 0.3, the score being 0.6 x behaviour ..." told of the limit and
+    of the score: the 0.6 the code wrote for the score is the one told here too."""
+    ratio = score()
+    both = parts(
+        condition={
+            "compared": {"expression": SCORE, "op": ">", "value": 0.3},
+        },
+        words="0.6 x behaviour + 0.4 x relation over 0.3",
+    )
+    held = {ratio.id: ratio, both.id: both}
+    limit = {"compared": {"expression": ON_RATIO, "op": ">", "value": 0.3}}
+    kept = placed(spec(measures=COUNT, filters=[limit, {**threshold(), "value": "0.6"}]), held).spec
+    assert misbound(kept, held.values()) == []

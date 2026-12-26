@@ -6,11 +6,14 @@ utilization ratio, or `>=` for `>`, holds the number but not the definition.
 Each part is a number with its role, read from the mint's typed output (never from the
 words), and checked against what the writer wrote: the placed spec collapsed
 (held.collapsed), each node the code placed from a held definition its reference again, so
-a number on a definition binds to its reference and the code's own numbers are not read:
+a number on a definition binds to its reference and the code's own numbers are not said to be
+elsewhere; and the spec as placed, so a number of this definition that another one referred
+to applies where this one does is where it belongs:
 
-- a weight n on X: a `*` of n and X, in either order;
-- a divisor n of X: a `/` of X by n;
-- an addend n to X: a `+` of n and X, in either order, or X `-` n;
+- a weight n on X, a divisor n of X, an addend n to X: the number it makes of X (n `*` X,
+  X `/` n, X `+` n, X `-` n), or any of the definition's that one is a piece of, computed
+  somewhere in the spec, however it is written (`_computed_around`): a sum written the other
+  way round, a distance as a CASE on the other side of 0 or as the root of its square;
 - a threshold `op` n on X: a condition on X's column, or a number computed as X compared,
   by `op` exactly, with n as a value or as a number alone (held.compared_with) (`>` is not
   `>=`; a none_of of `x <= n` is not `x > n`, the rows of no value differ);
@@ -18,6 +21,12 @@ a number on a definition binds to its reference and the code's own numbers are n
   a CASE testing that column's values (held.case_mapping): the pair exactly, so told
   A=1 .. D=4, a mapping writing A=4 .. D=1 (or any pair moved) holds each number on
   another value, and is sent back.
+
+X is that number however it is written (held.one_thing) and by whichever relationship its
+columns are reached: a definition names none, its writer the one it takes. A limit on the
+figure of a group (`compare`, a label's) is one on what the figure is made of ("the most hours
+it has run is over 1000"), and one on X as shown to some decimal places is one on X
+(query/shown_places.py).
 
 A number the spec writes nowhere is told_parts.spec_unheld's (its presence); one written,
 but not where it applies, is sent back once with the other repairs (`repair`), and said
@@ -33,7 +42,7 @@ its word, or by its place in the spec (`measures[1]`) where no node says it.
 from collections.abc import Hashable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel
 
@@ -41,6 +50,7 @@ from core.query.held import HeldDefinition, HeldPart
 from core.query.notes import Note, note
 from core.query.plan.expression import exact
 from core.query.plan.held import (
+    _walk,
     canonical,
     case_mapping,
     collapsed,
@@ -48,15 +58,23 @@ from core.query.plan.held import (
     decimal_of,
     field_values,
     literals,
+    one_thing,
     own_numbers,
+    parts_of,
+    without_routes,
 )
+from core.query.shown_places import places_of
 from core.query.spec import (
     Case,
     CaseBranch,
+    ColumnRef,
     Condition,
     Expression,
+    InnerQuery,
     Mapped,
+    MeasureCompare,
     NumbersCompared,
+    QuerySpec,
     Stated,
 )
 
@@ -115,26 +133,23 @@ def _mapping(node: BaseModel) -> Mapped | None:
     return None
 
 
-def _bound(node: BaseModel, part: HeldPart, n: Decimal, operand: Hashable) -> bool:
-    if isinstance(node, Expression) and node.op is not None and node.left and node.right:
-        left, right = node.left, node.right
-        if (part.role == "weight" and node.op == "*") or (part.role == "addend" and node.op == "+"):
-            return (_number(left) == n and canonical(right) == operand) or (
-                _number(right) == n and canonical(left) == operand
-            )
-        if (part.role == "divisor" and node.op == "/") or (
-            part.role == "addend" and node.op == "-"
-        ):
-            return _number(right) == n and canonical(left) == operand
-        return False
+def _as_calculated(e: Expression) -> Expression:
+    """`e` without the decimal places it is shown to."""
+    return e.rounded.of if e.rounded is not None and places_of(e) is not None else e
+
+
+def _bound(node: BaseModel, part: HeldPart, n: Decimal, operand: Expression) -> bool:
+    """Whether `node` is the threshold, or the value read as a number, that `part` is."""
     if part.role == "threshold":
         if isinstance(node, Condition):
-            return _column(node) == operand and node.op == part.op and _value(node) == n
+            if _column(node) != canonical(operand):
+                return False
+            return (node.op == part.op and _value(node) == n) or _end(node, part.op) == n
         if isinstance(node, NumbersCompared):
             return (
-                canonical(node.expression) == operand
-                and node.op == part.op
+                node.op == part.op
                 and _number(compared_with(node)) == n
+                and one_thing(_as_calculated(node.expression), _as_calculated(operand))
             )
     mapping = _mapping(node) if part.role == "mapped" else None
     if mapping is not None and part.operand.mapped is not None:
@@ -146,6 +161,46 @@ def _bound(node: BaseModel, part: HeldPart, n: Decimal, operand: Hashable) -> bo
             told.via,
         ) and any(m.value == pair.value and exact(m.number) == n for m in mapping.numbers)
     return False
+
+
+def _end(c: Condition, op: str | None) -> Decimal | None:
+    """The end of a range ("between a and b", both of them in it) that a limit by `op` is."""
+    at = {">=": 0, "<=": 1}.get(op or "")
+    if c.op != "between" or at is None or not isinstance(c.value, list) or len(c.value) != 2:
+        return None
+    return decimal_of(c.value[at])
+
+
+def _group_limits(spec: BaseModel) -> list[NumbersCompared]:
+    """The limits a spec puts on the figures of its groups (`compare`, a label's), each as one
+    on the number its figure is made of. None of a figure with no number of its own: a count, a
+    metric, one derived of others."""
+    found = []
+    for q in (spec, getattr(spec, "over", None)):
+        if not isinstance(q, QuerySpec | InnerQuery):
+            continue
+        own = q.model_copy(update={"over": None}) if isinstance(q, QuerySpec) else q
+        for _, c in _free(own):
+            if not isinstance(c, MeasureCompare) or c.value is None:
+                continue
+            m = q.measures[c.measure] if 0 <= c.measure < len(q.measures) else None
+            made = m.expression if m is not None else None
+            if m is not None and made is None and m.table and m.column and m.aggregation:
+                made = Expression(column=ColumnRef(table=m.table, column=m.column))
+            if made is not None:
+                found.append(NumbersCompared(expression=made, op=c.op, value=c.value))
+    return found
+
+
+def _computed_around(d: HeldDefinition, part: HeldPart, places: list[BaseModel]) -> bool:
+    """Whether a spec computes, in one of its `places`, a number `d` is made of that holds
+    `part`: it stands there as told, however that number is written (a distance by a CASE on
+    the other side of 0, a figure of two cases by one of the distance). A condition is where
+    it applies or it is not: the rows its complement keeps are more, those of no value."""
+    whole = without_routes(d.figure if d.figure is not None else cast(BaseModel, d.condition))
+    pieces = [m for _, m in _walk(whole) if isinstance(m, Expression) and part in parts_of(m)]
+    figures = [node for node in places if isinstance(node, Expression)]
+    return any(one_thing(node, piece) for piece in pieces for node in figures)
 
 
 def _written(node: BaseModel) -> set[Decimal]:
@@ -160,8 +215,16 @@ def misbound(spec: BaseModel, held: Iterable[HeldDefinition]) -> list[Misbound]:
     """Each part of the definitions held in parts that `spec` writes elsewhere than where
     it applies (module doc)."""
     definitions = list(held)
+    if all(d.whole for d in definitions):
+        return []
     terms = {d.id: d.term for d in definitions}
-    nodes = list(_free(collapsed(spec)))
+    bare = without_routes(spec)
+    referring = collapsed(bare)
+    nodes = list(_free(referring))
+    # Where a number may belong: in what the writer wrote, in what the code put in its place,
+    # and in what the limits of a group are on.
+    places = [node for x in (referring, bare) for _, node in _free(x)]
+    places += [limit for x in (referring, bare) for limit in _group_limits(x)]
     found: list[Misbound] = []
     for d in definitions:
         if d.whole:
@@ -169,8 +232,10 @@ def misbound(spec: BaseModel, held: Iterable[HeldDefinition]) -> list[Misbound]:
         for part in d.parts:
             n = Decimal(part.number)
             # A column's condition and a column compared read one operand alike.
-            operand = canonical(part.operand)
-            if any(_bound(node, part, n, operand) for _, node in nodes):
+            operand = without_routes(part.operand)
+            if any(_bound(node, part, n, operand) for node in places):
+                continue
+            if _computed_around(d, part.model_copy(update={"operand": operand}), places):
                 continue
             where = _holder_of(nodes, n, terms)
             if where is not None:

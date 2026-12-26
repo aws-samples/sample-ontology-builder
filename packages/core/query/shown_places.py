@@ -15,19 +15,24 @@ hour begun, a hundred), one down or up, and an inner query's, whose figure is re
 
 import math
 
-from core.query.spec import Measure, QuerySpec
+from core.query.spec import Expression, Measure, QuerySpec
 
 # The aggregations that keep one row's value of a group: of a rounded value, that value rounded.
 _ONE_VALUE = frozenset({"max", "min", "first", "last"})
 
 
-def _places(measure: Measure) -> int | None:
-    """The decimal places a measure's value is rounded to as its last step, or None."""
-    rounded = measure.expression.rounded if measure.expression is not None else None
-    if rounded is None or rounded.way != "nearest" or measure.aggregation not in _ONE_VALUE:
+def places_of(figure: Expression | None) -> int | None:
+    """The decimal places a number is rounded to as its last step, or None."""
+    rounded = figure.rounded if figure is not None else None
+    if rounded is None or rounded.way != "nearest":
         return None
     places = -math.log10(rounded.unit)
     return round(places) if places >= 1 and math.isclose(places, round(places)) else None
+
+
+def _places(measure: Measure) -> int | None:
+    """The decimal places a measure's value is rounded to as its last step, or None."""
+    return places_of(measure.expression) if measure.aggregation in _ONE_VALUE else None
 
 
 def places_shown(spec: QuerySpec) -> QuerySpec:

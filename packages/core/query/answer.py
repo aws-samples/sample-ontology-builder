@@ -1238,6 +1238,7 @@ def _spec_path(
     from core.query.membership_intent import refused as membership_refused
     from core.query.refusals import KO
     from core.query.spec_attempt import (
+        UNWRITTEN,
         FinishedReading,
         RetryReading,
         StoppedReading,
@@ -1508,14 +1509,16 @@ def _spec_path(
         )
         if held.refused is not None:
             code, params = held.refused
-            return result.model_copy(
+            said = KO[code].format(**params)
+            refused = result.model_copy(
                 update={
                     "spec": spec,
                     "status": "not_answerable",
-                    "message": KO[code].format(**params),
+                    "message": said,
                     "refusal": _refusal(code, params),
                 }
-            ), None
+            )
+            return refused, _fell("compile", said, code=code) if code in UNWRITTEN else None
         if held.asking is not None:
             # A class its document gives no limit decides this question: asked, never filled in.
             result.spec = spec
