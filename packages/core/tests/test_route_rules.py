@@ -719,6 +719,94 @@ def test_two_things_a_question_tells_apart_are_never_made_one_by_the_rule(asked,
         assert rows == expected and said <= {"document.route"}
 
 
+def of_each(*figures, **more) -> QuerySpec:
+    """The rentals counted of the conditions of each of `figures`, or what is computed of them."""
+    measures = [
+        f if isinstance(f, Measure) else COUNT.model_copy(update={"label": f"n{i}", "filters": f})
+        for i, f in enumerate(figures)
+    ]
+    return by_store(**({"filters": [], "measures": measures} | more))
+
+
+def share(of_, other, **more) -> Measure:
+    return Measure(label="비율", derive={"op": "ratio", "of": of_, "other": other}, **more)
+
+
+def its_part(place, *filters) -> Measure:
+    """One of the figures a document's number is computed of."""
+    return COUNT.model_copy(update={"filters": [*filters], "held": f"{A_NUMBER}#{place}"})
+
+
+STORE_2 = of(OF_COPY, 2)
+OF_TWO = [*OF_STORE_1, STORE_2]
+AT_THE_COUNTER = Condition(table="dw.rental", column="channel", op="=", value="counter")
+SINCE = Condition(table="dw.rental", column="rental_id", op=">=", value="1000")  # the 50
+A_NUMBER = "doc:0a1b2c3d@1234"
+# Where one figure is of two stores: what each is of, and its rentals after the rows part.
+EACH_OF_ITS_OWN = {
+    "store 1, and the two": (of_each([of(OF_COPY, 1)], OF_TWO), [(60, 50)]),
+    "store 1, the two, and store 2": (
+        of_each([of(OF_COPY, 1)], OF_TWO, [STORE_2]),
+        [(60, 50, 10)],
+    ),
+    "the staff's 1, the copy's 1, and store 2": (
+        of_each(OF_STORE_1, [of(OF_COPY, 1)], [STORE_2]),
+        [(60, 10, 10)],
+    ),
+    "the staff's 1, the copy's 1, and all but store 2": (
+        of_each(OF_STORE_1, [of(OF_COPY, 1)], [Condition(**OF_COPY, op="!=", value="2")]),
+        [(60, 10, 440)],
+    ),
+    # Computed of the one of two: of the copy's store 2, how many are the staff's store 1's.
+    "a share of the copy's store 2": (
+        of_each([of(OF_COPY, 1)], OF_TWO, [STORE_2], share(1, 2)),
+        [(60, 50, 60, 50 / 60)],
+    ),
+    "two shares of the copy's store 2": (
+        of_each(OF_TWO, [STORE_2], [STORE_2, AT_THE_COUNTER], share(2, 1), share(0, 1)),
+        [(50, 60, 50, 50 / 60, 50 / 60)],
+    ),
+    "a document's number of the copy's store 2": (
+        of_each(
+            [of(OF_COPY, 1)],
+            share(2, 3, held=A_NUMBER),
+            its_part(0, *OF_TWO),
+            its_part(1, STORE_2),
+        ),
+        [(60, 50 / 60, 50, 60)],
+    ),
+    # What the question says of a store is said of all its figures.
+    "of the staff's store 1": (
+        of_each([STORE_2], [of(OF_COPY, 1)], filters=OF_STORE_1),
+        [(50, 10)],
+    ),
+    "by the copy's store, of those since": (
+        of_each(OF_TWO, [of(OF_COPY, 1)], dimensions=[BY_THE_COPY], filters=[SINCE]),
+        [(2, 50, 0)],
+    ),
+    # A figure of other rows is of none of these.
+    "beside the copies of store 2": (
+        of_each(OF_STORE_1, [of(OF_COPY, 1)], COPIES.model_copy(update={"filters": [STORE_2]})),
+        [(60, 10, 2)],
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+@pytest.mark.parametrize("asked", EACH_OF_ITS_OWN)
+def test_a_figure_is_of_two_stores_by_what_is_said_of_it_alone(asked, rule):
+    """2026-12-26: "the rentals of store 1, and those of the staff's store 1 and the copy's store
+    2" were 10 and 50: the first was read by the copy's, for the second's sake."""
+    told, parted, tables = rented()
+    spec, expected = EACH_OF_ITS_OWN[asked]
+    for known in (told, parted):
+        known = ruled(known, BY_THE_STAFF[rule])
+        rows, _ = answered(known, tables, spec)
+        assert rows == [pytest.approx(row) for row in expected]
+        read, _ = routed(known, spec)
+        assert routed(known, read)[0] == read
+
+
 BY_NET = Condition(table="dw.rental", column="channel", op="=", value="online")
 ONE_STORE = {
     # Added to what the rule had read of the question before: "and store 1 too".

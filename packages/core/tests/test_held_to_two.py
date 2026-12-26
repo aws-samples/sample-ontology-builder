@@ -174,6 +174,21 @@ def test_the_two_said_again_by_the_column_it_was_told_of_are_the_two(named, rule
 
 
 @FACT
+@RULE
+def test_the_figures_beside_the_one_of_two_are_of_one(rule, fact):
+    """Of store 1, of those the ones of copies of store 2, and of store 2. 2026-12-26: 10, 50 and
+    60, each by the copy's for the second's sake, where it was told of the second alone."""
+    known = known_by(rule, fact)
+    each = rentals_of([of(OF_COPY, 1)], held(1, 2).filters, [of(OF_COPY, 2)])
+    for figures, count in ((each, (60, 50, 10)), (each[:2], (60, 50))):
+        spec = by_store(filters=[], measures=figures)
+        found, sent = asked(known, "?", spec)
+        assert (counts(found), len(sent)) == ([count], 2)
+        again, _ = asked(known, "?", engine=ReplayEngine(found.spec))
+        assert counts(again) == [count]
+
+
+@FACT
 def test_a_figure_of_other_rows_beside_the_two_said_again_is_as_it_is(fact):
     """The staff of store 2, who are no rentals: the rule says nothing of whose store theirs is."""
     known, column = known_by("the staff's", fact), its_column("the staff's")
@@ -260,9 +275,13 @@ def test_two_relations_named_to_the_rules_own_column_are_two_things_said(rule, f
         of_the_store(*way).model_copy(update={"value": str(store)})
         for store, way in ((1, TO_STORE), (2, BY_COPY))
     ]
-    known = known_by(rule, fact)
+    known, turns = known_by(rule, fact), 1 if rule == "the store's" else 2
     found, sent = asked(known, "?", by_store(filters=named))
-    assert (counts(found), len(sent)) == ([(50,)], 1 if rule == "the store's" else 2)
+    assert (counts(found), len(sent)) == ([(50,)], turns)
+    # Named in one figure, the copy's is what that one calls the store, and it says 2 of it twice.
+    each = rentals_of([of(OF_COPY, 1)], [*named, of(OF_COPY, 2)])
+    found, sent = asked(known, "?", by_store(filters=[], measures=each))
+    assert (counts(found), len(sent)) == ([(60, 50)], turns)
 
 
 def test_a_store_that_names_no_relation_is_asked_about_and_nothing_is_told_of():

@@ -31,12 +31,14 @@ it was 10 rentals of 60). However its conditions lie to each other: "of stores 1
 of 2", or "of store 2 or online", then "or of store 1". It is two things only where it cannot be
 one: broken down by both, two figures alike but for it, the two compared with each other, or one
 row held to what no one store is (the staff's store 1, and the copy's store 2). Those are each
-read as written, the last once its writer was told that no one store is both (held_to_two). One
-that asks for both of a store each could be ("the staff's store 1, and the copy's too") says the
-same as one store said twice, and is read so. What other rows are required by is none of theirs
-("paid at store 2": the payment's own store, rows_in). One that reads it by one other thing alone
-is read as the rule says, whatever its words mean by it ("the rentals of the customers who belong
-to store 1"): they are not read here.
+read as written, the last once its writer was told that no one store is both (held_to_two). All
+it says of the store is of two then, where its own conditions or breakdowns say any of it; where
+its figures alone do, only that figure and what is computed with it (_two). One that asks for both
+of a store each could be ("the staff's store 1, and the copy's too") says the same as one store
+said twice, and is read so. What other rows are required by is none of theirs ("paid at store 2":
+the payment's own store, rows_in). One that reads it by one other thing alone is read as the rule
+says, whatever its words mean by it ("the rentals of the customers who belong to store 1"): they
+are not read here.
 
 A rule the document says of some of its rows ("온라인 대여의 지점은 …") is applied where every
 row the question's figures count is one of them ("the online rentals at store 1"), told by its
@@ -317,7 +319,7 @@ class _Ruling:
     def by_it[R: (Condition, Dimension)](self, ref: R, of: Measure | None) -> R | None:
         """A reference to the rule's concept, said of `of` (one of the question's figures, or all
         of them: None), as the rule reads it. None where it is left as it is."""
-        return None if self._left(ref, of, self._two) else self._ruled(ref)
+        return None if self._left(ref, of, self._two(of)) else self._ruled(ref)
 
     def _left(self, ref: Reference, of: Measure | None, two: bool) -> bool:
         """Whether the rule leaves a reference as it is, of a question of `two` things or of one:
@@ -338,7 +340,7 @@ class _Ruling:
         passed over is still to be said of it. Not one the question names a relation for."""
         if self._read(ref) == self.own:
             return False
-        return self.by_it(ref, of) is not None or (self._two and not self._named(ref, of))
+        return self.by_it(ref, of) is not None or (self._two(of) and not self._named(ref, of))
 
     @cached_property
     def _unasked(self) -> bool:
@@ -418,47 +420,85 @@ class _Ruling:
         applied = [r.rule for r in of_it if concept == self.rule.concept or r.of_them]
         return all((r.table, r.column) == at for r in applied)
 
+    def _two(self, of: Measure | None) -> bool:
+        """Whether the question means two things by the rule's concept in what it says of `of`, for
+        it cannot mean one. What its own conditions and breakdowns say of the concept is said of
+        all its figures: where one of those means two, the question does. Where they say nothing
+        of it, each figure means what is said of itself: "the rentals of store 1, and those of the
+        staff's store 1 and the copy's store 2" are 60 and 50 (2026-12-26: 10, by the copy's, for
+        the second's sake)."""
+        if self._said_of_all or not any(m is of for m in self.figures):
+            return self.told_apart or bool(self._of_two)
+        return id(of) in self._of_two
+
     @cached_property
-    def _two(self) -> bool:
-        """Whether the question means two things by the rule's concept, for it cannot mean one."""
-        return self.told_apart or any(self._unmet(lambda _: self._ruled))
+    def _said_of_all(self) -> bool:
+        """Whether the question's own conditions or breakdowns say anything of the concept."""
+        return bool(self._things([*self.asked.spec.filters, *self.asked.spec.dimensions]))
+
+    @cached_property
+    def _of_two(self) -> set[int]:
+        """Its figures that mean two things of the rule's concept by what is said of each: they tell
+        them apart, or hold one row to what no one of it is. So does all that one is computed with:
+        a share of the rentals of the copy's store 2 is of the copy's, above and below."""
+        two = {
+            id(m)
+            for m in self.figures
+            if self._tells_apart(m) or self._unmet(m, lambda _: self._ruled)
+        }
+        figures = [{id(m) for m in figure} for figure in figures_asked(self.asked.spec)]
+        while any(two & figure and not figure <= two for figure in figures):
+            two = two.union(*(figure for figure in figures if two & figure))
+        return two
 
     @cached_property
     def told_apart(self) -> bool:
         """Whether the question tells two things of the rule's concept apart: as of one it would
         break down by it twice, count one figure twice, or compare it with itself."""
         spec = self.asked.spec
-        if len(self._things(spec.dimensions)) > 1:
-            return True
-        conditions = [*spec.filters, *(c for m in self.figures for c in m.filters)]
-        if any(len(self._things([x])) > 1 for c in conditions for x in condition_leaves(c)):
-            return True
+        broken_down = len(self._things(spec.dimensions)) > 1
+        return (
+            broken_down or self._compared(spec.filters) or any(map(self._tells_apart, self.figures))
+        )
+
+    def _compared(self, conditions: Iterable[Condition | ConditionTree]) -> bool:
+        return any(len(self._things([x])) > 1 for c in conditions for x in condition_leaves(c))
+
+    def _tells_apart(self, m: Measure) -> bool:
+        """Whether one of its figures does: it compares them, or is another of its figures but for
+        which of them it is of."""
+        return self._compared(m.filters) or len(self._alike[self._but_for_it(m)]) > 1
+
+    @cached_property
+    def _alike(self) -> dict[str, set[frozenset[Held]]]:
+        """What the figures that are one but for the concept say of it."""
         alike: dict[str, set[frozenset[Held]]] = defaultdict(set)
         for m in self.figures:
-            ruled = [with_leaves(f, self._ruled) for f in m.filters]
-            as_one = m.model_copy(update={"label": "", "filters": ruled}).model_dump_json()
-            alike[as_one].add(self._things(m.filters))
-        return any(len(things) > 1 for things in alike.values())
+            alike[self._but_for_it(m)].add(self._things(m.filters))
+        return alike
+
+    def _but_for_it(self, m: Measure) -> str:
+        ruled = [with_leaves(f, self._ruled) for f in m.filters]
+        return m.model_copy(update={"label": "", "filters": ruled}).model_dump_json()
 
     @cached_property
     def unmet(self) -> list[OneRow]:
         """The conditions on one row, of two things of the rule's concept, that no row meets as the
         rule reads them in a question of one: those of each such figure."""
-        return [*self._unmet(self._as_one)]
+        return [row for m in self.figures if (row := self._unmet(m, self._as_one))]
 
     def _unmet(
-        self, read: Callable[[Measure | None], Callable[[Condition], Condition]]
-    ) -> Iterator[OneRow]:
-        """The conditions on one row, of two things of the rule's concept, that no row meets as
-        `read` has them: those of each such figure, the question's among them."""
+        self, m: Measure, read: Callable[[Measure | None], Callable[[Condition], Condition]]
+    ) -> OneRow:
+        """The conditions on a row one of its figures counts, the question's among them, where they
+        are of two things of the rule's concept, and no row meets them as `read` has them."""
         from core.query.restated_rows import none_left  # as of_them does
 
-        for m in self.figures:
-            said = ((self.asked.spec.filters, read(None)), (m.filters, read(m)))
-            now = [with_leaves(c, by) for filters, by in said for c in self._of_it(filters)]
-            of_it = self._on_a_row(m)
-            if len(self._things(of_it)) > 1 and none_left(self.asked.snapshot, self.rule.rows, now):
-                yield of_it
+        said = ((self.asked.spec.filters, read(None)), (m.filters, read(m)))
+        now = [with_leaves(c, by) for filters, by in said for c in self._of_it(filters)]
+        of_it = self._on_a_row(m)
+        two = len(self._things(of_it)) > 1
+        return of_it if two and none_left(self.asked.snapshot, self.rule.rows, now) else []
 
     def _on_a_row(self, m: Measure) -> OneRow:
         """The conditions on the rule's concept that every row a figure counts meets."""
