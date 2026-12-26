@@ -553,6 +553,47 @@ def test_a_code_named_in_a_clause_left_out_is_named_in_passing_however_the_analy
     assert "rule_uncounted" in faults(takings, aside, Rule("One called off is out.", clause))
 
 
+@pytest.mark.parametrize(
+    ("says", "quote", "clauses"),
+    [
+        (
+            "Special cases: a late stay pays in full; one called off is told by phone.",
+            "1. Late. The full price is due. 2. Called off. The desk tells the guest by phone.",
+            ("one called off is told by phone", "2. Called off."),
+        ),
+        (
+            "특별한 경우: 늦은 숙박은 전액을 낸다; called off는 전화로 알린다.",
+            "1. 늦음. 전액을 받는다. 2. called off. 손님에게 전화로 알린다.",
+            ("called off는 전화로 알린다", "2. called off."),
+        ),
+        (
+            "例外は二つ。遅い宿泊は全額を払う。called offは電話で知らせる。",
+            "1. 遅れ。全額を受け取る。2. called off。客に電話で知らせる。",
+            ("called offは電話で知らせる", "2. called off。"),
+        ),
+    ],
+)
+def test_a_code_named_in_a_clause_left_out_of_one_wording_of_a_rule_is_in_the_other_s_too(
+    says: str, quote: str, clauses: tuple[str, str]
+):
+    """2026-12-27: a rule of several cases is said in the analysis's words and in the document's.
+    The clause left out of the one names the code by the case, and the other still did."""
+    takings = definition("Takings", "Takings are what the stays paid.")
+    both = Rule(says, quote)
+    total = measures(over("sum", "takings", column="price"), rules=uses("computed"))
+    assert faults(takings, total, both) == ["rule_uncounted"]
+    for clause in clauses:
+        held(takings, total | {"left_out": [{"quote": clause, "why": "note"}]}, both)
+    # Said in another clause of each as well, it is not all of it that is left out.
+    more = Rule(f"{says} A stay called off pays nothing.", f"{quote} One called off is free.")
+    aside = total | {"left_out": [{"quote": clause, "why": "note"} for clause in clauses]}
+    assert faults(takings, aside, more) == ["rule_uncounted"]
+    # Nor is a code that no clause left out names, whichever of the two names it.
+    free = "One still booked pays nothing."
+    for other in (Rule(f"{says} {free}", quote), Rule(says, f"{quote} {free}")):
+        assert faults(takings, aside, other) == ["rule_uncounted"]
+
+
 def test_a_rule_that_changes_the_number_and_is_not_written_leaves_it_its_words():
     dropped = measures(over("sum", "Takings", column="price"), rules=uses("unwritten"))
     found = read_as(TAKINGS, dropped, OFF)

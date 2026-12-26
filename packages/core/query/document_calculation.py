@@ -1321,17 +1321,9 @@ def held_to_words(
         *_undated("`definition`", [(own_words(p),) * 2 for p in told], reading),
         *_undated("`rules`", [(r.words(), r.quote or r.says) for r in rules], reading),
         *_uncounted(
-            view, "`definition`", [own_words(p) for p in told], answered, (d, *named), reading
+            view, "`definition`", [(own_words(p), "") for p in told], answered, (d, *named), reading
         ),
-        *_uncounted(
-            view,
-            "`rules`",
-            [r.words() for r in rules],
-            use,
-            (d, *named),
-            reading,
-            own=[r.quote for r in rules],
-        ),
+        *_uncounted(view, "`rules`", [(r.says, r.quote) for r in rules], use, (d, *named), reading),
         *([] if same is not False else [_FORMULA_APART]),
         *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
         *_filled(reading),
@@ -1740,18 +1732,18 @@ def _undated(where: str, given: Sequence[tuple[str, str]], reading: Reading) -> 
 def _uncounted(
     view: KnowledgeSnapshot,
     where: str,
-    given: Sequence[str],
+    given: Sequence[tuple[str, str]],
     use: dict[int, str],
     defined: Sequence[DocumentDefinition],
     reading: Reading,
-    own: Sequence[str] = (),
 ) -> list[Fault]:
     """The rules (or statements) said to be carried out that name a code as the documents
     call it, where the calculation reads no column holding a code of that name: "those
     called off are left out" is not done by one that never looks whether a stay was. What a
-    word `defined` says is the word ("Repair cost" names no code called repair). `own`: the
-    document's own words of each, where `given` holds the analysis's beside them: a name
-    those do not say is in the clause left out that says it, however the analysis words it."""
+    word `defined` says is the word ("Repair cost" names no code called repair). `given`: each
+    as the analysis words it, and in the document's own words where those are others: two ways
+    to say one thing. A name that a clause left out says, and one of the two says nowhere else,
+    is in that clause in the other too."""
     from core.query.definition_choice import definitions_said
 
     read_ = {column for p in reading.parts() for column in _read_columns(p)}
@@ -1772,14 +1764,15 @@ def _uncounted(
 
     in_passing = {*said("\n".join(x.quote for x in reading.record.aside))}
 
-    def named(words: str, theirs: str) -> list[str]:
-        found, rest = said(left(words)), left(theirs)
-        if not in_passing or not re.search(r"\w", rest):
+    def named(ways: tuple[str, str]) -> list[str]:
+        rest = [left(words) for words in ways if words]
+        found = said("\n".join(rest))
+        if not in_passing or not all(re.search(r"\w", words) for words in rest):
             return found  # the whole rule left out is not carried out
-        return [n for n in found if n not in in_passing or n in said(rest)]
+        still = [{*said(words)} for words in rest]
+        return [n for n in found if n not in in_passing or all(n in each for each in still)]
 
-    each = zip(given, own or given, strict=True)
-    found = {n: named(*words) for n, words in enumerate(each, 1) if use[n] == "computed"}
+    found = {n: named(ways) for n, ways in enumerate(given, 1) if use[n] == "computed"}
     told = "; ".join(f"{n} of {where}: {', '.join(names)}" for n, names in found.items() if names)
     if not told:
         return []
