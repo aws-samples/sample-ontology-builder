@@ -7,7 +7,9 @@ weight on the wrong column would pass.
 The rows (`_Rows`) hold, for each column either calculation reads, the values that tell its
 readings apart: on both sides of every number it is compared with, each value a condition or
 a mapping names and one none does, text on each side of what a pattern says, and numbers spread
-over sizes; some the same in two columns compared with each other. The times of a row are near
+over sizes; some the same in two columns compared with each other. A number computed of them is,
+on some rows, just what it is held against, a little under it and a little over it (x / 100 over
+0.8 is not x / 100 over 0.85). The times of a row are near
 one another: about each day a calculation names, as far apart as it holds two of them to be,
 and a second more or less. They are told to the second, so 24 hours counted whole, which are up
 to an hour more, are told from 24 hours by the clock; a second counted whole is a second.
@@ -26,6 +28,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import pairwise
 from typing import Any, Protocol
 
 from core.knowledge.days import day_of
@@ -58,6 +61,11 @@ _SETS = 6
 _ROWS = 40
 # The rows more for each length of time two times are held apart by: a few just that long.
 _FOR_EACH = 12
+# The rows made at each number a computed one is held against, how far from it those beside it
+# are, and the numbers a column is tried with to find where it is passed.
+_AT_EACH = 4
+_BESIDE = 1e-6
+_TRIED = tuple(sign * 10.0**n for sign in (1, -1) for n in range(-3, 13))
 # The things the rows of a table are of where a figure is made of a number of each, by how many
 # of so many rows each has.
 _OF_EACH = (1, 1, 2, 3, 5, 8, 13)
@@ -287,6 +295,8 @@ class _Rows:
         self._about: set[date] = set()
         self._apart = {0}
         self._together: list[tuple[_Column, _Column]] = []
+        # The computed numbers that are held against another.
+        self._limits: list[NumbersCompared] = []
         for x in read:
             for _, m in _walk(x):
                 self._see(m)
@@ -330,6 +340,9 @@ class _Rows:
             for side in (m.expression, m.other):
                 if side is not None and m.value is not None and side.column is not None:
                     self._at(side.column.table, side.column.column).near |= {m.value}
+            plain = m.expression.column is not None and m.value is not None
+            if not plain and m not in self._limits:
+                self._limits.append(m)
             self._see_length(m)
         elif isinstance(m, Measure):
             for c in (m.column, m.by):
@@ -377,7 +390,9 @@ class _Rows:
             count = _ROWS + self._seed
             count += 7 * sorted({t for t, _ in order} | {table}).index(table)
             count += _FOR_EACH * (len(self._apart) - 1)
-            self._made[table] = [self._row(order, at) for _ in range(count)]
+            rows = [self._row(order, at) for _ in range(count)]
+            made = [x for m in self._limits for x in _at_limit(m, rows, at, self._limits)]
+            self._made[table] = rows + made
         return self._made[table]
 
     def _row(self, order: Sequence[Key], at: random.Random) -> Row:
@@ -405,6 +420,69 @@ class _Rows:
         size = at.choice(_SIZES) * at.uniform(0.5, 1.5)
         spread = [size, size, -size]
         return at.choice([*near, *spread] if near else spread)
+
+
+def _at_limit(
+    m: NumbersCompared, rows: Sequence[Row], at: random.Random, every: Sequence[NumbersCompared]
+) -> Iterator[Row]:
+    """Some of `rows`, each with another number in a column `m` computes with: the one that makes
+    what it computes just what that is held against, one a little under and one a little over.
+    One no such number is found for, or on which one of `every` such number is told of by how it
+    is computed (`_told`), is as it was, so as many are made whatever is found."""
+    named = (x.column for _, x in _walk(m) if isinstance(x, Expression) and x.column)
+    columns = sorted({(c.table, c.column) for c in named})
+    for row in at.sample(rows, _AT_EACH):
+        tried = ((key, _where_passed(m, row, key)) for key in at.sample(columns, len(columns)))
+        key, x = next(((key, x) for key, x in tried if x is not None), (None, 0.0))
+        for beside in (0, -_BESIDE, _BESIDE):
+            there = row if key is None else row | {key: x + beside * (abs(x) + 1)}
+            # (Where it only jumps from one side to the other, at a step or a divisor of 0, no
+            # row is just there.)
+            sure = (beside or _just_at(m, there)) and all(_told(each, there) for each in every)
+            yield there if sure else row
+
+
+def _where_passed(m: NumbersCompared, row: Row, key: Key) -> float | None:
+    """What `key` holds where the number `m` computes passes what it is held against, the rest of
+    the row being as it is; None where nothing tried comes to either side of it."""
+
+    def over(x: float) -> float | None:
+        a, b = _held_against(m, row | {key: x})
+        return None if a is None or b is None else a - b
+
+    for (low, under), (high, above) in pairwise((x, over(x)) for x in _TRIED):
+        if under is None or above is None or low * high < 0 or (under > 0) == (above > 0):
+            continue
+        # Most pass it where a line from the one to the other does, the rest where halving
+        # between them comes to.
+        found = low - under * (high - low) / (above - under)
+        while not _just_at(m, row | {key: found}):
+            found = (low + high) / 2
+            now = over(found)
+            if now is None or found in (low, high):
+                break
+            low, high = (found, high) if (now > 0) == (under > 0) else (low, found)
+        # (As it would be written: 80, not 80.00000000000001.)
+        written = float(f"{found:.12g}")
+        return written if _just_at(m, row | {key: written}) else found
+    return None
+
+
+def _just_at(m: NumbersCompared, row: Row) -> bool:
+    a, b = _held_against(m, row)
+    return a is not None and b is not None and math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12)
+
+
+def _told(m: NumbersCompared, row: Row) -> bool:
+    """Whether the number `m` computes is just what it is held against, or further from it than
+    a hair: that near, it is on one side of it computed one way, and on the other another."""
+    a, b = _held_against(m, row)
+    near = a is not None and b is not None and math.isclose(a, b, rel_tol=1e-7, abs_tol=1e-7)
+    return not near or _just_at(m, row)
+
+
+def _held_against(m: NumbersCompared, row: Row) -> tuple[float | None, float | None]:
+    return _number(m.expression, row), m.value if m.other is None else _number(m.other, row)
 
 
 class _Read(Protocol):
@@ -554,9 +632,11 @@ def _holds(c: Condition | ConditionTree, row: Row) -> bool:
     if c.none_of:
         return not any(_holds(x, row) for x in c.none_of)
     if c.compared is not None:
-        a = _number(c.compared.expression, row)
-        b = c.compared.value if c.compared.other is None else _number(c.compared.other, row)
-        return a is not None and b is not None and _COMPARED[c.compared.op](a, b)
+        a, b = _held_against(c.compared, row)
+        if a is None or b is None:
+            return False
+        # (0.1 + 0.2 is 0.3, whatever order it is computed in.)
+        return _COMPARED[c.compared.op](b if _near(a, b) else a, b)
     if c.columns is not None:
         one, two = (row[x.table, x.column] for x in (c.columns.column, c.columns.other))
         if isinstance(one, _Time) and isinstance(two, _Time):

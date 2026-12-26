@@ -443,3 +443,149 @@ def test_a_time_begun_is_counted_whole():
     whole = Expression.model_validate(between("made_at", "done_at", "hour", whole=True))
     assert figures_alike(Expression.model_validate(down), whole)
     assert not figures_alike(Expression.model_validate(up), whole)
+
+
+A, B = ({"column": {"table": "t.a", "column": name}} for name in ("a", "b"))
+
+
+def made(op: str, left: dict, right: dict | float) -> dict:
+    right = right if isinstance(right, dict) else {"number": right}
+    return {"op": op, "left": left, "right": right}
+
+
+def held_to(number: dict, op: str, limit: float | dict) -> ConditionTree:
+    against = {"other": limit} if isinstance(limit, dict) else {"value": limit}
+    return ConditionTree.model_validate({"compared": {"expression": number, "op": op, **against}})
+
+
+SHARE = made("/", A, 100)
+SCORE = made("+", made("*", A, 0.6), made("*", B, 0.4))
+RATE = made("/", A, B)
+TO_CENTS = {"rounded": {"of": RATE, "way": "nearest", "unit": 0.01}}
+APART = {
+    "case": {
+        "branches": [{"when": {"compared": {"expression": A, "op": ">=", "other": B}}}],
+        "otherwise": made("-", B, A),
+    }
+}
+APART["case"]["branches"][0]["then"] = made("-", A, B)
+
+
+@pytest.mark.parametrize(
+    ("number", "near"),
+    [
+        (SHARE, (0.8, 0.85)),
+        (SHARE, (0.8, 0.8001)),
+        (SHARE, (5_000_000, 5_000_100)),
+        (SHARE, (-0.8, -0.85)),
+        (SCORE, (50, 51)),
+        (RATE, (0.5, 0.50001)),
+        (made("*", A, A), (2, 2.1)),
+        (made("-", A, B), (10, 10.5)),
+        ({"sqrt": A}, (3, 3.1)),
+        (TO_CENTS, (0.8, 0.85)),
+        (APART, (7, 8)),
+    ],
+)
+def test_two_limits_on_a_computed_number_are_two_however_near(number, near):
+    """x / 100 over 0.8 was x / 100 over 0.85: no row made held a number between them, so a
+    question's own limit was taken for a definition's (2026-12-26)."""
+    low, high = near
+    for op in (">", ">=", "<", "<="):
+        assert conditions_alike(held_to(number, op, low), held_to(number, op, low))
+        assert not conditions_alike(held_to(number, op, low), held_to(number, op, high))
+    # Between the two, neither is at a limit.
+    assert not conditions_alike(held_to(number, ">", low), held_to(number, ">=", high))
+    assert not conditions_alike(held_to(number, "<=", low), held_to(number, "<", high))
+    # Nor is one that keeps what is just at it the one that does not.
+    assert not conditions_alike(held_to(number, ">", low), held_to(number, ">=", low))
+    assert not conditions_alike(held_to(number, "<", low), held_to(number, "<=", low))
+
+
+def test_one_limit_on_a_number_computed_in_another_order_or_unit_is_one():
+    """What a number comes to at its limit differs in the last digit by how it is computed."""
+    turned = made("+", made("*", B, 0.4), made("*", A, 0.6))
+    tenths = made("/", made("+", made("*", A, 6), made("*", B, 4)), 10)
+    for op in (">", ">=", "<", "<="):
+        for limit in (0.7, 50, 1234.5):
+            assert conditions_alike(held_to(SCORE, op, limit), held_to(turned, op, limit))
+            assert conditions_alike(held_to(SCORE, op, limit), held_to(tenths, op, limit))
+        in_percent = Condition.model_validate({**rows("a", op, "80"), "table": "t.a"})
+        assert conditions_alike(held_to(SHARE, op, 0.8), held_to(A, op, 80))
+        assert conditions_alike(held_to(SHARE, op, 0.8), in_percent)
+    # Of numbers that all but cancel out, what is left is a hair from the limit, on one side of
+    # it or the other by the unit it is told in.
+    left = made("+", A, made("*", A, made("+", {"number": 1.5}, B)))
+    for op in (">", ">=", "<", "<="):
+        assert conditions_alike(held_to(left, op, 0.3), held_to(made("*", left, 100), op, 30))
+    # A number held against another of the row is so on either side.
+    assert conditions_alike(held_to(A, ">", made("*", B, 2)), held_to(made("/", A, 2), ">", B))
+    assert not conditions_alike(
+        held_to(A, ">", made("*", B, 2)), held_to(A, ">", made("*", B, 2.01))
+    )
+    assert not conditions_alike(held_to(A, ">", made("*", B, 2)), held_to(A, ">=", made("*", B, 2)))
+
+
+C = {"column": {"table": "t.a", "column": "c"}}
+
+
+@pytest.mark.parametrize(
+    ("number", "other", "op", "limit"),
+    [
+        # What is left of numbers that all but cancel out, a hair from the limit.
+        (
+            made(
+                "-", made("+", made("*", A, A), 0.3), made("*", made("*", A, B), made("*", C, 0.1))
+            ),
+            made(
+                "-", made("+", made("*", A, A), 0.3), made("*", C, made("*", made("*", A, B), 0.1))
+            ),
+            "<=",
+            85.5,
+        ),
+        # Where the divisor passes 0, from far under the limit to far over it.
+        (
+            made("/", A, made("+", made("/", C, 10), made("+", A, C))),
+            made("/", A, made("+", C, made("+", A, made("/", C, 10)))),
+            ">=",
+            1.2,
+        ),
+        (
+            made("*", made("*", made("/", A, B), made("+", A, B)), made("+", C, made("+", A, B))),
+            made("*", made("+", B, made("+", A, C)), made("*", made("/", A, B), made("+", B, A))),
+            ">=",
+            85.5,
+        ),
+    ],
+    ids=["cancelled", "a divisor of 0", "two numbers of 0"],
+)
+def test_a_row_near_a_limit_by_how_it_is_computed_tells_nothing(number, other, op, limit):
+    assert conditions_alike(held_to(number, op, limit), held_to(other, op, limit))
+    assert not conditions_alike(held_to(number, op, limit), held_to(other, op, limit * 1.05))
+
+
+def test_a_class_or_a_figure_by_a_computed_limit_is_told_by_it():
+    def named(limit: float) -> Labels:
+        over = held_to(SCORE, ">", limit).model_dump(mode="json", exclude_defaults=True)
+        return classes(("high", over), rest="low")
+
+    assert classes_alike(named(0.8), named(0.8))
+    assert not classes_alike(named(0.8), named(0.85))
+
+    def counted(limit: float) -> list[Measure]:
+        over = held_to(SHARE, ">", limit)
+        return [Measure(label="n", table="t.a", aggregation="count", filters=[over])]
+
+    assert measures_alike(counted(0.8), counted(0.8))
+    assert not measures_alike(counted(0.8), counted(0.85))
+
+
+def test_a_number_nothing_brings_to_its_limit_is_left_as_its_rows_tell_it():
+    """A square is never under 0, and a number of a column's values is one of those."""
+    square = made("*", A, A)
+    assert conditions_alike(held_to(square, "<", -1), held_to(square, "<", -2))
+    values = {
+        "mapped": {"table": "t.a", "column": "kind", "numbers": [{"value": "x", "number": 1}]}
+    }
+    assert conditions_alike(held_to(values, ">", 0.5), held_to(values, ">", 0.6))
+    assert not conditions_alike(held_to(values, ">", 0.5), held_to(values, ">", 1.5))
