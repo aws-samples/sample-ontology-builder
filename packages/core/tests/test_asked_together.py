@@ -7,6 +7,7 @@ code's); its question says every word. Fake models return the structure; synthet
 import json
 from datetime import date
 
+import pytest
 from test_computed_asked import _answer
 from test_document_formulas import SHOT
 from test_query import FakeModel
@@ -50,13 +51,40 @@ def test_two_computed_figures_are_asked_in_one_question_back_holding_both():
     assert asking is not None
     assert asking.term == WORD and [w.term for w in asking.also] == [OTHER]
     assert asking.options == []
-    listed = f"'{WORD}', '{OTHER}'"
-    assert (
-        found.message
-        == asking.question
-        == asked("formulas", options="", words=listed, language="en")
-    )
+    # In the writer's own words, then the one they leave out: a figure, by its formula.
+    assert found.message == asking.question
+    left_out = asked("formula", options="", word=OTHER, language="en")
+    assert asking.question == f"How are {WORD} and the others computed? {left_out}"
     assert len(model.calls) == 1  # one reading, one question back
+
+
+def test_the_writer_s_question_is_asked_whole_with_what_else_it_asks():
+    # The order, the day and how many are no words to define: only its own text asks them.
+    raw = _clarify([{"term": OTHER, "reads_as": "computed"}])
+    raw["clarify"]["question"] = whole = (
+        f"(1) How is {WORD} computed? (2) How is {OTHER} computed? (3) Which day is current? "
+        "(4) How many signals, and in which order?"
+    )
+    found, _ = _answer(raw)
+    assert found.message == found.clarification.question == whole
+    alone = _clarify([])
+    alone["clarify"]["question"] = whole
+    found, _ = _answer(alone)
+    assert found.message == found.clarification.question == whole
+
+
+def test_figures_offered_columns_are_asked_how_they_are_computed_in_the_code_s_sentence():
+    columns = [{"label": "SnrDb", "refers": [{"table": "lab.signals", "column": "SnrDb"}]}] * 2
+    raw = _clarify([{"term": OTHER, "reads_as": "computed"}], options=columns)
+    found, _ = _answer(raw)
+    listed = f"'{WORD}', '{OTHER}'"
+    assert found.clarification.options == []
+    assert found.message == asked("formulas", options="", words=listed, language="en")
+    # A word of another reading asked with them is named after that sentence.
+    raw = _clarify([{"term": THIRD, "reads_as": "condition"}], options=columns)
+    found, _ = _answer(raw)
+    alone = asked("formula", options="", word=WORD, language="en")
+    assert found.message == f"{alone} Please also clarify what you mean by '{THIRD}'."
 
 
 def test_words_of_other_readings_are_asked_together_by_the_writer_s_question_with_no_options():
@@ -129,8 +157,11 @@ def test_every_word_asked_how_it_is_computed_counts_as_asked_so():
     assert formula_asked([back]) == {WORD.casefold(), OTHER.casefold()}
 
 
-def test_the_model_is_shown_the_field_and_the_api_schema_is_not():
-    model_schema = tool_spec()["toolSpec"]["inputSchema"]["json"]
+@pytest.mark.parametrize("membership", [False, True])
+def test_the_model_is_shown_the_field_and_the_api_schema_is_not(membership):
+    # Either writer is told to name the other words there (the prompt is one): shown to one
+    # alone, the other's 239 questions back named none (2026-12-26).
+    model_schema = tool_spec(membership=membership)["toolSpec"]["inputSchema"]["json"]
     also = model_schema["$defs"]["Clarification"]["properties"]["also"]
     assert also["items"] == {"$ref": "#/$defs/AlsoAsked"}
     assert model_schema["$defs"]["AlsoAsked"]["additionalProperties"] is False

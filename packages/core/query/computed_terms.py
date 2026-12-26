@@ -2,14 +2,19 @@
 index, a rate) and that nothing in the knowledge defines: asked how it is computed, never
 which column it is, and asked so once.
 
-The intent model says what a word it asks about reads as (Clarification.reads_as); the
-question back's form follows from it here, not from the model's wording. Asked "which
-column should I use for [score]?", a person who meant a calculation answers "none of
-those, it is calculated", and the word was then refused for want of a formula they were
-never asked for (2026-12-04, BIRD-Interact lite: 29 first and 44 follow-up turns refused,
-most after one such question). Each word the person answered is sent back with what they
-were asked of it (`asked`): a computed word answered without its formula, never asked for
-it, is asked once more; asked for it and still unsaid, it is refused, said so.
+The intent model says what a word it asks about reads as (Clarification.reads_as), and
+asks it so in its own words. Asked "which column should I use for [score]?", a person who
+meant a calculation answers "none of those, it is calculated", and the word was then
+refused for want of a formula they were never asked for (2026-12-04, BIRD-Interact lite:
+29 first and 44 follow-up turns refused, most after one such question): a computed figure
+offered columns to choose from is asked in the code's sentence instead (as_asked). Every
+other question back is asked as it was written, for it may ask more than its word (a
+cut-off, an order, a day). Put in the code's sentence too, a run's 121 of them asked for one
+formula each, though 91 were written as two questions or more, and what they went on to ask
+was never heard (2026-12-26, BIRD-Interact lite). Each word the person answered is sent back
+with what they were asked of it (`asked`): a computed word answered without its formula,
+never asked for it, is asked once more; asked for it and still unsaid, it is refused, said
+so.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -111,41 +116,48 @@ def formula_unsaid(asking: Clarification, answered: Sequence[Mapping[str, str]] 
 
 
 def as_asked(spec: QuerySpec, answered: Sequence[Mapping[str, str]] | None) -> QuerySpec:
-    """The spec's question back in the form its words read as: a computed figure is asked
-    how it is computed, with no options (columns offered for a calculation are none of
-    them); asked so already in this question (`answered`), it is refused instead, its
-    reason saying the formula is unsaid, never asked a third time. The other words it asks
-    about together are kept to those still to ask (_together); several computed figures
-    alone are asked their formulas in one sentence. Any other spec is returned as it is."""
-    asking = spec.clarify
-    if spec.answerable or asking is None:
+    """The spec's question back as the person is asked it: in the writer's own words, which
+    may ask more than its words (an order, a day, how many), then the words it asks with them
+    (`also`, kept to those still to ask: _together) that its text leaves out. A computed
+    figure offered options (columns, none of them the calculation) is asked in the code's
+    words instead, with none; asked so already in this question (`answered`), it is refused,
+    its reason saying the formula is unsaid, never asked a third time. Any other spec is
+    returned as it is."""
+    first = spec.clarify
+    if spec.answerable or first is None:
         return spec
-    asking = _together(asking, _given(answered))
+    asking = _together(first, _given(answered))
     if word := formula_unsaid(asking, answered):
         return spec.model_copy(
             update={"clarify": None, "reason": asked("formula_unsaid", options="", word=word)}
         )
     words = words_asked(asking)
-    if asking.also:
-        if all(w.reads_as == "computed" for w in words):
-            listed = quoted_words([w.term.strip() for w in words])
-            asking = asking.model_copy(
-                update={"question": asked("formulas", options="", words=listed)}
-            )
-        else:
-            visible = " ".join(asking.question.casefold().split())
-            missing = [
-                word.term.strip()
-                for word in asking.also
-                if " ".join(word.term.casefold().split()) not in visible
-            ]
-            if missing:
-                reminder = asked("also_clarify", options="", words=quoted_words(missing))
-                asking = asking.model_copy(update={"question": f"{asking.question} {reminder}"})
-        return spec.model_copy(update={"clarify": asking})
-    if not asks_formula(asking):
-        return spec if asking is spec.clarify else spec.model_copy(update={"clarify": asking})
-    question = asked("formula", options="", word=asking.term.strip())
-    return spec.model_copy(
-        update={"clarify": asking.model_copy(update={"question": question, "options": []})}
-    )
+    if asks_formula(asking) and (first.options or not first.question.strip()):
+        asked_in = _asking(words)
+    else:
+        said = _flat(asking.question)
+        asked_in = [asking.question, *_asking([w for w in words[1:] if _flat(w.term) not in said])]
+    question = " ".join(asked_in)
+    if question != asking.question:
+        options = [] if asks_formula(asking) else asking.options
+        asking = asking.model_copy(update={"question": question, "options": options})
+    return spec if asking is first else spec.model_copy(update={"clarify": asking})
+
+
+def _flat(words: str) -> str:
+    return " ".join(words.casefold().split())
+
+
+def _asking(words: Sequence[AlsoAsked]) -> list[str]:
+    """The code's sentences asking these words: how the computed figures of them are
+    computed, and what the others mean."""
+    figures = [w.term.strip() for w in words if w.reads_as == "computed"]
+    others = [w.term.strip() for w in words if w.reads_as != "computed"]
+    found = []
+    if len(figures) == 1:
+        found.append(asked("formula", options="", word=figures[0]))
+    elif figures:
+        found.append(asked("formulas", options="", words=quoted_words(figures)))
+    if others:
+        found.append(asked("also_clarify", options="", words=quoted_words(others)))
+    return found

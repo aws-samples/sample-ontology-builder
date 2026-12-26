@@ -567,10 +567,10 @@ def tool_spec(
     derived.pop("formula")
     derived["op"]["enum"] = [op for op in derived["op"]["enum"] if op != "formula"]
     definitions.pop("FigureFormula")
-    # The other words one question back asks about: the model's to write, left out of the
-    # API's schema (Clarification.also), so a screen reading `question` alone is unchanged.
-    if not membership:
-        _with_also(definitions)
+    # The other words one question back asks about: the model's to write (the prompt asks
+    # either writer for them), left out of the API's schema (Clarification.also), so a screen
+    # reading `question` alone is unchanged.
+    _with_also(definitions)
     # What it takes to read a word by a guess is asked with each one (assumed_words); a spec
     # written before it was asked for reads without it.
     guess = definitions["AssumedTerm"]

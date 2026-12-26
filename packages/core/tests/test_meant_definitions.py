@@ -244,7 +244,7 @@ def test_a_formula_found_is_offered_to_confirm_and_never_applied():
     asking = found.clarification
     assert asking is not None and asking.kind == "term" and asking.term == WORD
     assert asking.reads_as == "computed"
-    before = asked("formula", options="", word=WORD, language="en")
+    before = ASKED["clarify"]["question"]  # as the writer asked it
     shown_meaning = f"{YIELD.meaning} (formula: {YIELD.formula})"
     assert asking.question == (
         f"The document '{HANDBOOK}' defines '{YIELD.word}': {shown_meaning} "

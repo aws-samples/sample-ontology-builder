@@ -76,6 +76,17 @@ def test_a_computed_figure_is_asked_how_it_is_computed_never_which_column():
     )
 
 
+def test_a_computed_figure_offered_nothing_is_asked_in_the_writer_s_words():
+    spec = _clarify("computed", options=[])
+    spec["clarify"]["question"] = whole = f"How is {WORD} computed, and above which value is it?"
+    found, _ = _answer(spec)
+    assert found.status == "needs_clarification"
+    assert found.message == found.clarification.question == whole
+    spec["clarify"]["question"] = " "  # nothing written: the code asks
+    found, _ = _answer(spec)
+    assert found.message == asked("formula", options="", word=WORD, language="en")
+
+
 def test_a_stored_field_is_still_offered_the_columns_it_could_be():
     found, _ = _answer(_clarify("stored"))
     assert found.status == "needs_clarification"
