@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass, field
 from datetime import date
 
+from core.knowledge.labels import table_label
 from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
@@ -250,17 +251,22 @@ def _own_sense(snapshot: KnowledgeSnapshot, table_id: str | None) -> str | None:
 
 
 def _own_date(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> str | None:
-    """The label of the counted table's own date a period over what happened is stated
-    on, for a figure of its own rows (no metric); None otherwise."""
+    """The label of the date a period over what happened is stated on, for a figure of a
+    table's own rows (no metric): the counted table's own, or (with its table) that of the row
+    each of them belongs to (definition table period.parent); None otherwise."""
     asked = spec.period or spec.period_relative
     on = asked.column if asked is not None else None
-    if spec.time_sense != "period" or measure.metric or on is None or on.table != measure.table:
+    if spec.time_sense != "period" or measure.metric or on is None or measure.table is None:
         return None
-    table = next((t for t in snapshot.tables if t.id == measure.table), None)
+    table = next((t for t in snapshot.tables if t.id == on.table), None)
     column = next((c for c in table.columns if c.name == on.column), None) if table else None
-    if column is None or not _dated(column):
+    if table is None or column is None or not _dated(column):
         return None
-    return column.label or column.name
+    if table.id == measure.table:
+        return column.label or column.name
+    if table.id not in _reached(snapshot, measure.table):
+        return None
+    return f"{table_label(snapshot, table.id)}.{column.label or column.name}"
 
 
 def _dated(column: ColumnKnowledge) -> bool:

@@ -615,6 +615,8 @@ class Empty:
     # it) is said.
     covered_from: date | None = None
     before_data: date | None = None
+    # The table those two days are of, when not the counted rows' own (period.parent).
+    of: BoundTable | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

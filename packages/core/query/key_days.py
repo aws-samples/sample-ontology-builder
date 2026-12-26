@@ -219,7 +219,9 @@ def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q)
             update={
                 "filters": [f for f in spec.filters if f != c],
                 "period": Period(
-                    start=start, end=end, column=ColumnRef(table=c.table, column=c.column)
+                    start=start,
+                    end=end,
+                    column=ColumnRef(table=c.table, column=c.column, via=c.via),
                 ),
             }
         )
@@ -272,7 +274,7 @@ def _lifted[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) ->
             "filters": [f for f in spec.filters if f != c],
             "measures": measures,
             "period": Period(
-                start=start, end=end, column=ColumnRef(table=c.table, column=c.column)
+                start=start, end=end, column=ColumnRef(table=c.table, column=c.column, via=c.via)
             ),
         }
     )

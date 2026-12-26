@@ -33,6 +33,7 @@ from oracle.generator import (
     LIST_KINDS,
     OVER_CONDITION_KINDS,
     OVERALL_KINDS,
+    PARENT_DATE_KINDS,
     PAY,
     PAY_COPY,
     RANK_KINDS,
@@ -65,6 +66,7 @@ from oracle.generator import (
     over_condition_example,
     over_example,
     overall_example,
+    parent_date_example,
     partitioned_example,
     population_example,
     ranged_example,
@@ -767,6 +769,33 @@ def test_a_number_of_a_row_brought_to_a_unit_answers_as_the_interpreter_counts(k
             wrong.append((i, out.kind, out.detail[:200]))
     print(kind, dict(kinds))
     assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", PARENT_DATE_KINDS)
+def test_a_period_on_the_date_of_the_row_each_belongs_to_answers_as_the_interpreter_counts(kind):
+    """Definition table period.parent (D54): lines counted by the day of the head each belongs
+    to, or of its player; beside their heads' own figures, with dates of their own to be grouped
+    by, cut by day on either side, by one of two ways, in an inner query, moved back; 0 only where
+    both tables' data holds a day of the period; its refusals refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = parent_date_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        # A figure read along the rows' own dates, the period on another: not planned, whatever
+        # the grammar draws of it.
+        along = kind == "grammar" and out.kind == "unplanned"
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned") and not along:
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        least = n // 3 if kind == "grammar" else n // 2
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, least), dict(kinds)
     assert not wrong, wrong[:5]
 
 

@@ -84,6 +84,7 @@ GATED = [
     ),
     "period",
     "period.column",
+    "period.column.parent",
     "rows_in.has",
     "rows_in.lacks",
     "rows_in.within.ever",

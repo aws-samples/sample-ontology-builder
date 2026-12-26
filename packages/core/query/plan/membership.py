@@ -361,6 +361,10 @@ def bind(
     for predicate in (*(p for _, p in base.filters), *counted.metric_filters, *counted.filters):
         assert isinstance(predicate, BoundPredicate)  # no tree beside membership (above)
         _check_predicate(evidence, predicate, source)
+    if base.period is not None and base.period.column is not None:
+        # The date of the row each fact belongs to (period.parent) is read the same way.
+        for join in base.period.column.via:
+            _strict_join(evidence, join.id, source)
     return replace(
         base,
         measures=(replace(counted, additivity=Additivity("non_additive")),),

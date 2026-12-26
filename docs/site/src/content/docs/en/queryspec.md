@@ -186,9 +186,9 @@ The result holds `sql` (what runs), `checked_sql` (the same query without the ru
 
 | Decision | Rule |
 |----------|------|
-| The date column a figure is counted by | The first of these that applies: the metric's own date, the date the spec's period names (`period.column`), the date of a time bucket on its table, a snapshot table's day, the table's one date. With none of them the spec is refused as `time.ambiguous` or `period.no_time` |
+| The date column a figure is counted by | The first of these that applies: the metric's own date, the date the spec's period names (`period.column`: a date of the counted rows, or of the row each of them belongs to, such as the payment date of an order line's order), the date of a time bucket on its table, a snapshot table's day, the table's one date. With none of them the spec is refused as `time.ambiguous` or `period.no_time` |
 | The join chain | The unique shortest chain between the two tables. Two shortest chains are ambiguous even when their coverage (the share of child rows that find their parent) differs |
-| Partitions read | A period on the partition key reads only that period's partitions. A period on another date column, of a table that is not a snapshot, reads the partitions its rows can be in: the range is widened by the lag the analysis measured (the distance between that date and the partition's date), or is every partition when no lag was measured. With no period the newest partition is read (every partition where the knowledge holds no newest one), unless a time bucket reads the whole series |
+| Partitions read | A period on the partition key reads only that period's partitions. A period on another date column, of a table that is not a snapshot, reads the partitions its rows can be in: the range is widened by the lag the analysis measured (the distance between that date and the partition's date), or is every partition when no lag was measured. So is it for a period on the date of the row each counted row belongs to. With no period the newest partition is read (every partition where the knowledge holds no newest one), unless a time bucket reads the whole series |
 | A snapshot table's days | The newest day, the days within the period, or each day. A count reads one day per bucket and never adds its days up |
 | Groups with no rows | A sum or a count is 0 where the data covers the group, and NULL where it does not (before the data's first bucket or past its newest day) |
 
@@ -254,7 +254,7 @@ A refusal is the compiler declining to turn a spec into SQL and saying why with 
 - One part of side-by-side figures that the data does not link. The spec is not refused as a whole: the other figures are still answered and a note names the ones left out (`across.figures_unmet`)
 - A plan that breaks an invariant. On the answer path it is handled as a crash of the compiler
 
-The refusal codes are a closed set. There are 216 of them: 186 of the plan compiler (21 are `bug.*`, the compiler's own mistakes), 20 of the answer path's checks of a spec, 5 of its checks of the sense of time and 5 of the review. A code that is not listed cannot be raised. Each code has a text a person reads, in Korean, English and Japanese.
+The refusal codes are a closed set: those of the plan compiler (`bug.*` are the compiler's own mistakes), of the answer path's checks of a spec, of its checks of the sense of time and of the review. A code that is not listed cannot be raised. Each code has a text a person reads, in Korean, English and Japanese.
 
 | Code | Raised when | English text |
 |------|-------------|--------------|
@@ -269,7 +269,7 @@ The refusal codes are a closed set. There are 216 of them: 186 of the plan compi
 
 ### What Happens on a Refusal
 
-1. The code and its text are given to the model, and the question is read again. A question is read twice by default.
+1. The code and its text are given to the model, and the question is read again. A question is read twice by default. A refusal that another spec could avoid only by leaving out what was asked goes to the next answer path at once. One is a period on the date of a table that is divided by day and joined on its newest day alone (`period.column_one_day`).
 2. If the spec still does not compile, the QuerySpec path leaves a fall-through record (the record of why this path did not answer) of kind `compile` with the code, and the question moves to the next answer path. For `plan.unplanned` the record also keeps the place in the spec that is not planned (`shape`), never a value, so that the shapes not supported yet can be counted.
 3. `path.ambiguous` and `path.invalid` are handled apart. First, the model may rewrite the one invalid `via` of a `path.invalid` once, when the knowledge holds exactly one path between the two tables; the server never supplies the replacement. After that, where there are relationships to offer, the answer asks which one to use. With none to offer, the question moves on with the kind `spec.route_unwritten`.
 4. Any other exception is a crash of the compiler (`plan.crash`). It is logged as an error with a digest of the spec (a hash that stands for its content), the exception's type and the places in Knoria's code where it was raised. The JSON log line also carries the exception's own message (up to 1,000 characters) and the end of its trace (4,000 characters), so the line is not guaranteed to be free of names and values. The fall-through record is kept with the question, and the next answer path is tried.

@@ -355,7 +355,8 @@ def test_a_relative_period_is_found_on_the_calendar_and_its_coverage_measured():
     assert (period.clock, period.covered_until) == (T, date(2026, 7, 29))
 
 
-def test_a_period_named_on_a_date_is_a_date_of_the_counted_rows_that_a_figure_counts_by():
+def test_a_period_named_on_a_date_is_one_the_counted_rows_have_or_refer_to():
+    """Their own that a figure counts by, or that of the row each belongs to (period.parent)."""
     on = lambda table_id, name: JULY.model_copy(  # noqa: E731
         update={"column": ColumnRef(table=table_id, column=name)}
     )
@@ -365,9 +366,16 @@ def test_a_period_named_on_a_date_is_a_date_of_the_counted_rows_that_a_figure_co
         QuerySpec(answerable=True, measures=metric, period=on("dw.orders", "shipped_on")),
     )
     assert "ordered_on" in unused.text
+    joined = bound(
+        QuerySpec(answerable=True, measures=[amount()], period=on("dw.users", "signup_on"))
+    )
+    assert joined.period.on_parent
+    assert [j.parent.id for j in joined.period.column.via] == ["dw.users"]
+    assert joined.measures[0].time == joined.period.column
+    users = Measure(table="dw.users", aggregation="count", label="사용자 수")
     refused(
         "period.column_elsewhere",
-        QuerySpec(answerable=True, measures=[amount()], period=on("dw.users", "signup_on")),
+        QuerySpec(answerable=True, measures=[users], period=on("dw.orders", "ordered_on")),
     )
     refused(
         "period.column_not_time",

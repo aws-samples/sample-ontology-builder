@@ -129,6 +129,7 @@
   "path.invalid": "The relationship specified for the calculation from {{start_label}} to {{goal_label}} is not valid in the current knowledge. Clarify the relationship in your question and try again.",
   "period.column_elsewhere": "The requested date {{column_label}} is not the date of the rows being counted. In your question, distinguish the counting period from date conditions on other data.",
   "period.column_not_time": "{{column_label}} was chosen as the date for the period but is not a date, so it was not calculated. Please say which date ({{dates}}) to use.",
+  "period.column_one_day": "The period cannot be counted by {{column_label}}. {{table_label}} is divided by day, and no relationship joining it day by day to the rows being counted was confirmed, so only its newest day's ({{newest}}) rows are joined. Please ask for the period by a date of the counted rows themselves.",
   "period.column_unused": "{{measure}} uses {{own}} to calculate the period, so the requested {{column_label}} is not used as its date. Say whether this date should be an additional condition or replace the date used for the counting period.",
   "period.from_day_named": "A reference day was read with a named period ({{relative}}), so it was not calculated.",
   "period.from_day_range": "The reference day of the relative period was read as {{start}} to {{end}} instead of one day, so it was not calculated.",

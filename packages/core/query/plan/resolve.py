@@ -1027,6 +1027,20 @@ def _share_held_apart(
     )
 
 
+def _counted_by(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, table: str, counted: list[str]
+) -> bool:
+    """Whether a part's rows are counted by the date the period is named on. One of a table
+    that is counted too is that table's own, each other table counted by its own (D12): but a
+    table of no date, whose rows belong to one of that table's in one way, by that row's
+    (definition table period.parent). One of no counted table is every part's."""
+    on = spec.period.column if spec.period is not None else None
+    if on is None or on.table == table or on.table not in counted:
+        return True
+    dateless = time_of(spec, _table(snapshot, table), None) == (None, [])
+    return dateless and len(relationships(snapshot, table, on.table)) == 1
+
+
 def _part_spec(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -1038,9 +1052,9 @@ def _part_spec(
 ) -> tuple[QuerySpec, list[int], dict[SpecPath, OneOf]]:
     """A part as a spec of its own: its measures, the breakdown read on its table (the
     trend along its own date), the conditions its rows reach, the period (named on
-    another table's date: read on its own); what is made after the parts meet left out.
-    With each condition's place in the whole spec, and by their places the breakdowns and
-    conditions read by a relationship followed for several (_Found.one_of)."""
+    another counted table's date: read on its own, _counted_by); what is made after the parts
+    meet left out. With each condition's place in the whole spec, and by their places the
+    breakdowns and conditions read by a relationship followed for several (_Found.one_of)."""
     table, along, _ = part
     counted = _counted(snapshot, spec)
     own_dated = any(
@@ -1105,7 +1119,7 @@ def _part_spec(
         )
         paths.append(i)
     period: Period | RelativePeriod | None = moved or spec.period
-    if period is not None and period.column is not None and period.column.table != table:
+    if period is not None and not _counted_by(snapshot, spec, table, counted):
         period = period.model_copy(update={"column": None})
     asked = spec.model_copy(
         update={

@@ -222,6 +222,8 @@ def _read_columns(plan: Part) -> Iterable[BoundColumn]:
             n.predicate, BoundPredicate | BoundCompared | BoundTree
         ):
             yield from condition_columns(n.predicate)
+        elif isinstance(n, Filter) and isinstance(n.predicate, InPeriod):
+            yield n.predicate.column
         elif isinstance(n, GrainKey) and n.labels is not None:
             yield from (x for c, _ in n.labels.branches for x in condition_columns(c))
         elif isinstance(n, GrainKey):

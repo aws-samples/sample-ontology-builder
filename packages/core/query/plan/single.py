@@ -16,7 +16,7 @@ shown. What the rows are read over is decided here once:
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import date, timedelta
 from itertools import pairwise
 from typing import Literal
 
@@ -212,6 +212,8 @@ def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]
     if spec.during is not None:
         # The row's own date a period holds it by (its column, or one it reaches N:1).
         columns.append(spec.during.inside.own)
+    # The date the question's period is on, when of the row each belongs to (period.parent).
+    columns += _period_times(spec)
     found: list[tuple[BoundJoin, ...]] = []
     for c in columns:
         if c.via and c.via[0].id == "during":
@@ -298,8 +300,8 @@ def _partition(
     spec: BoundSpec, rows: Plan, days: DaySelection, times: list[BoundColumn], keys: list[GrainKey]
 ) -> tuple[Plan, bool]:
     """The partitions read, said by a node over `rows`: pinned, ranged by the period (on
-    the key, or widened by the lag of the dates it is on), or all; and whether that range
-    is the period itself."""
+    the key, or widened by the lag of the dates it is on), or all (the date of the row each
+    belongs to bounds none: period.parent); and whether that range is the period itself."""
     table = spec.tables[0]
     if not table.partition_keys:
         return rows, False
@@ -307,14 +309,16 @@ def _partition(
     period = spec.period
     reason: Literal["series", "period_elsewhere", "no_newest"]
     source = frozenset({"period"})
-    if isinstance(days, Within) or (period is not None and [t.name for t in times] == [key]):
+    own = not any(t.via for t in times)
+    on_key = own and [t.name for t in times] == [key]
+    if isinstance(days, Within) or (period is not None and on_key):
         assert period is not None
         ranged = InPeriod(bound_column(table.knowledge, key), period.start, period.end)
         # The period itself, unless the days are those a count along another date is
         # read on one of (snap.as_of): its date takes the period then.
         itself = {t.name for t in times} == {key}
         return Filter(input=rows, predicate=ranged, scope="partition", source=source), itself
-    if period is not None and table.day_key is None:
+    if own and period is not None and table.day_key is None:
         window = _window(spec, key, times)
         return Filter(input=rows, predicate=window, scope="partition", source=source), False
     if period is not None:
@@ -336,14 +340,24 @@ def _empty(
     m: BoundMeasure, period: BoundPeriod | None, keys: list[GrainKey], axis: GrainKey | None
 ) -> Empty:
     """§2.3 empty values and 0, for an adding figure: 0 where the data covers its group,
-    NULL where it does not."""
-    until = period.covered_until if period is not None else None
-    since = period.covered_from if period is not None else None
+    NULL where it does not. Over a period on the date of the row each belongs to
+    (period.parent) both tables' data covers it: the counted rows' own is said where it holds
+    no day of the period, and is a bucket's of their own date."""
+    until, since = period.rows_held if period is not None else (None, None)
+    of = None
+    if (
+        period is not None
+        and period.on_parent
+        and axis is None
+        and _holds_a_day(period, until, since)
+    ):
+        assert period.column is not None
+        of, until, since = period.column.table, period.covered_until, period.covered_from
     past = until if period is not None and until is not None and until < period.end else None
     before = since if period is not None and since is not None and period.start < since else None
     if m.agg not in _ADDING:
         # Empty in a group of none of its rows whatever covers it: only its notes.
-        return Empty(past_data=past, before_data=before)
+        return Empty(past_data=past, before_data=before, of=of)
     if axis is not None:
         snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
         assert axis.grain is not None
@@ -358,11 +372,14 @@ def _empty(
         )
     dated = tuple(k.name for k in keys if k.grain)
     if period is not None and (until is not None or since is not None):
-        covered = (until is None or period.start <= until) and (
-            since is None or period.end >= since
-        )
-        return Empty(covered=covered, dated=dated, past_data=past, before_data=before)
+        covered = _holds_a_day(period, until, since)
+        return Empty(covered=covered, dated=dated, past_data=past, before_data=before, of=of)
     return Empty(dated=dated)
+
+
+def _holds_a_day(period: BoundPeriod, until: date | None, since: date | None) -> bool:
+    """Whether data from `since` to `until` (None: not known) holds a day of the period."""
+    return (until is None or period.start <= until) and (since is None or period.end >= since)
 
 
 def _alone(spec: BoundSpec) -> bool:

@@ -432,3 +432,35 @@ their repairs and visits), read against the definition row, and one re-recorded:
   explain and the figures are unchanged.
 - e83f2ba2a19f7659: `fill.no_time` is said of a date by no time unit as well as of a
   number's ranges, and says what to write for each. Its code and values are unchanged.
+
+## Added and re-recorded for a period on another table's date (period.parent)
+
+Ten cases, read against the definition row, and one re-recorded. Nine are over the synthetic
+world of test_plan_period_of_parent.py (orders with a payment date, their lines and fees with
+no date of their own):
+
+- 3efb61d881278763 (re-recorded): the amount of the orders of the users who signed up in
+  July. It was refused (`period.column_elsewhere`), the sentence of a date the counted rows
+  do not have. The orders are now counted by the sign-up date of the user each belongs to,
+  every partition of theirs read (`scan.all_partitions`), and the period's note names the
+  users' date (`period.on`). The order's own status rule and the guild's are kept.
+- b55c1da6cff0ba21: the same period asked of the users by the date of their orders. A user
+  has many orders, so no one of them dates the user, and the refusal stands
+  (`period.column_elsewhere`): the sentence this record held in 3efb61d881278763.
+- 012df0b1315d973e: line amounts by item, of the orders paid in June. The explain reads the
+  order as a parent of the line and filters by its date.
+- fb6bbca4a4202d02: the period is after the orders' newest day, while the lines go on. No
+  data for the period is said of the orders (`period.no_data`, `empty.after_newest`), whose
+  date it is.
+- 2ce1ad9cd31e26c3: the orders cover June and the lines hold no day of it. The total of an
+  item no line has is blank, and the note names the lines (`empty.before_earliest`).
+- f4ca9959fe45cb60: orders beside the fees of their orders. The fees have no date, so they
+  are counted by their order's, and the period is said once.
+- 50ad9d00a97a04e2: lines cut by the day they were loaded. Every partition is read.
+- 815496e3b749d1a8 and ad193d4edca1fe02: orders cut by day and not joined day by day, so
+  read on their newest day. The partition's own date of a register kept whole, and any date
+  of a table of events, would count that one day alone: `period.column_one_day`.
+- 0f6d2cbbbc404927: orders and fees by month of payment. A table with no date is not laid
+  on another's axis (`period.no_time`).
+- 72d2d4ceaaeaa7f8: `fill` over the months of the order's date. The calendar is of the
+  counted rows' own date (`plan.unplanned`).

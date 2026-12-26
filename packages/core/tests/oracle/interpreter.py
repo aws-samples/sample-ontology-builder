@@ -221,11 +221,11 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # the subject's previous
 # row among the rows the rules and conditions keep, before the period (lookback) and
 # before the breakdown. A row of NULL subject has no previous row. count counts the gaps.
-# D14 = P1 (decided) Period.column must name a time column of a measured table (a
-# parent's date, a date only a rows_in reads, is refused), and some figure must take its
-# time from it (a metric of its own date does not); otherwise the spec is refused (I1,
-# M6). The period means the figures' dates; the partitions are read in full (the
-# compiler's same-range pruning of another date is a pending definition, a reading).
+# D14 = P1 (decided) Period.column must name a time column of a measured table, or of one
+# whose row the counted rows belong to (D54; a date only a rows_in reads is refused), and
+# some figure must take its time from it (a metric of its own date does not); otherwise the
+# spec is refused (I1, M6). The period means the figures' dates; the partitions are read in
+# full (the compiler's same-range pruning of another date is a pending definition, a reading).
 # D15 A question condition on a table a measure cannot reach through N:1 joins: not
 # covered (the doc does not say whether it applies to the other measures only).
 # D16 = H4 (decided) Snapshot additivity (§3): a running total along the snapshot's day of
@@ -475,6 +475,21 @@ JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in
 # 0). It is read as the decimal it stands for first: of a DOUBLE its 15 significant digits, and
 # of any 12 places after the point, half away from 0. What comes of it is exact, a DECIMAL of the
 # places its unit has. No number, or one of more digits than a DECIMAL holds, no value.
+
+# D54 (definition table period.parent) A period may be named on a date of another table, one whose
+# row each counted row belongs to (N:1, by the one relationship there is (D50) or the one written:
+# the lines of the orders paid in June). A counted row's day is then that row's: one that belongs
+# to no row, or to one of no date, has no day and is in no period. Every partition of the counted
+# table is read, as for a period on any date (D4). Its own dates still group its rows (D12): a
+# bucket of one is of its own column, and the calendar of no period on another date. Beside a
+# figure of the table the date is of, a table is counted by its own date (D12), and by that one
+# only where it has none of its own and one way there. A group no counted row is of is read as D6
+# says, covered where the data of both tables, the counted one's and the date's, holds a day of
+# the period. Refused: a metric or a denominator of its own date (D18), a table no way leads to,
+# two ways and none written, the rows of a daily snapshot (a day's state), a funnel's steps, and a
+# table on the way that is read on its newest partition alone (D30), unless that holds every row
+# of it there is (a dimension's or a dictionary's) and the date is not the partition's own, one
+# value there.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -1693,6 +1708,15 @@ def in_code_set(data: Data, table_id: str, row: dict, cond: Condition) -> bool:
 # ======================================================================================
 
 
+@dataclass(frozen=True)
+class ParentDate:
+    """D54: the date of the row of `table` a counted row belongs to."""
+
+    table: str
+    column: str
+    via: tuple[str, ...] = ()
+
+
 @dataclass
 class Figure:
     """A base measure as the definitions read it."""
@@ -1704,8 +1728,12 @@ class Figure:
     column: str | None
     conditions: list[Written]
     rows_in: list[RowsIn]
-    time: str | None  # the aggregation time column (§2.1), None: timeless
+    # The aggregation time (§2.1): a column of its table, or that of the row each of its rows
+    # belongs to (D54). None: timeless.
+    time: str | ParentDate | None
     time_ambiguous: list[str] = field(default_factory=list)
+    # The date of its own table a time bucket meets it on (D12); another only by D54.
+    grouped_on: str | None = None
     divide_by: Figure | None = None
     gap: contract.Gap | None = None
     key_target: bool = False  # count_distinct over a verified one-column key
@@ -1821,6 +1849,57 @@ def resolve_time(
     if snapshot_day(t):
         return snapshot_day(t), []
     return meant_date(t)
+
+
+def counted_tables(data: Data, spec: QuerySpec) -> set[str]:
+    """The tables whose rows the question's figures count, its denominators' too."""
+    found = set()
+    for m in spec.measures:
+        if m.derive is not None or m.labels is not None:
+            continue
+        metric = _metric(data.snapshot, m.metric) if m.metric else None
+        found.add(metric.table if metric else m.table or "")
+        below = m.divide_by or (metric.divide_by if metric else None)
+        if below:
+            found.add(_metric(data.snapshot, below).table)
+    return found
+
+
+def belongs_on(
+    data: Data, spec: QuerySpec, table_id: str, own: tuple[str | None, list[str]]
+) -> ParentDate | None:
+    """D54: the date the period is named on, where it is of the row each row of `table_id`
+    belongs to; None where the figure is counted by a date of its own (`own`: D12)."""
+    ref = spec.period.column if spec.period is not None else None
+    if ref is None or ref.table == table_id:
+        return None
+    data.column(ref.table, ref.column)
+    if ref.table in counted_tables(data, spec) and (
+        own != (None, []) or not data.reaches(table_id, ref.table)
+    ):
+        return None  # beside the figure the date is of, by its own (D12)
+    chain = data.path(table_id, ref.table, ref.via)
+    named = f"{ref.table}.{ref.column}"
+    if chain is None or snapshot_day(data.table(table_id)):
+        raise Undefined("period.column_elsewhere", named)
+    for join in chain:
+        parent = data.table(join.parent_table)
+        if join.aligned_on or not parent.temporal_partition_keys or not parent.latest_partition:
+            continue  # met by its own day, or whole
+        if snapshot_day(parent):
+            raise Undefined("join.day_unmatched", f"{table_id} -> {parent.id}")  # D30
+        its_partition = ref.table == parent.id and ref.column in parent.temporal_partition_keys
+        if its_partition or parent.role not in ("dimension", "dictionary"):
+            raise Undefined("period.column_one_day", f"{named}: the newest partition alone")
+    return ParentDate(ref.table, ref.column, tuple(ref.via))
+
+
+def row_day(data: Data, f: Figure, row: dict) -> date | None:
+    """The day a counted row is of: its own column's, or its parent's (D54)."""
+    on = f.time
+    if isinstance(on, ParentDate):
+        return day(data.value(f.table, row, on.table, on.column, on.via))
+    return day(row.get(on)) if on else None
 
 
 def meant_date(t: TableKnowledge) -> tuple[str | None, list[str]]:
@@ -1996,7 +2075,10 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         data.column(table, m.gap.per)
         column = None
     kind = _expression_checked(data, table, m, column, agg) if m.expression is not None else ""
-    time, candidates = resolve_time(data, spec, table, metric_time=metric_time)
+    own, candidates = resolve_time(data, spec, table, metric_time=metric_time)
+    time: str | ParentDate | None = own
+    if not metric_time and (belongs := belongs_on(data, spec, table, (own, candidates))):
+        time = belongs
     figure = Figure(
         index=i,
         label=m.label,
@@ -2007,6 +2089,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         rows_in=list(m.rows_in),
         time=time,
         time_ambiguous=candidates,
+        grouped_on=own,
         gap=m.gap,
         key_target=agg == "count_distinct" and _key_target(data.table(table), column),
         who=row_identity(data.table(table), column),
@@ -2410,12 +2493,17 @@ def _defined(
     return [Condition(table=table, column=c, op="is not null") for c in columns]
 
 
-def need_time(f: Figure) -> str:
-    if f.time is None:
+def need_time(f: Figure) -> str | ParentDate:
+    return f.time if isinstance(f.time, ParentDate) else need_own_time(f)
+
+
+def need_own_time(f: Figure) -> str:
+    """The date of its own table a figure is grouped by, beside a bucket of another's (D12)."""
+    if f.grouped_on is None:
         if f.time_ambiguous:
             raise Undefined("time.ambiguous", f"{f.table}: {f.time_ambiguous}")
         raise Undefined("period.no_time", f.table)
-    return f.time
+    return f.grouped_on
 
 
 # ======================================================================================
@@ -2440,8 +2528,22 @@ def coverage_start(t: TableKnowledge) -> date | None:
     return day(first) if first else None
 
 
+def holds_a_day(data: Data, f: Figure, period: Range) -> bool:
+    """D6: whether the data of the figure's table holds a day of the period, as far as the
+    knowledge says; of a period on another table's date, that table's too (D54)."""
+    assert period.start is not None and period.end is not None
+    for table in {f.table, *([f.time.table] if isinstance(f.time, ParentDate) else [])}:
+        end, start = coverage_end(data.table(table)), coverage_start(data.table(table))
+        if (end is not None and period.start > end) or (start is not None and period.end < start):
+            return False
+    return True
+
+
 def pinned_rows(
-    data: Data, table_id: str, period_on: str | None, bucketed: frozenset = frozenset()
+    data: Data,
+    table_id: str,
+    period_on: str | ParentDate | None,
+    bucketed: frozenset = frozenset(),
 ) -> list[dict]:
     """D4: the newest partition unless the question has a period or a time bucket
     dimension groups by the key."""
@@ -3150,7 +3252,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     later, bucket by bucket, so lookbacks can read before it."""
     data, spec = ctx.data, ctx.spec
     period_on = f.time if ctx.period is not None else None
-    bucketed = _bucketed(ctx, f.table, f.time)
+    bucketed = _bucketed(ctx, f.table, f.grouped_on)
     rows = pinned_rows(data, f.table, period_on, bucketed)
     if f.gap is not None:
         # §2.3.2: a gap reads the rows before the reporting range; the newest partition
@@ -3200,11 +3302,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         dates = time_columns(data.table(f.table))
         keep = [all(ctx.period.holds(day(r.get(c))) for c in dates) for r in rows]
         own = [o and k for o, k in zip(own, keep, strict=True)]
-    time = f.time
-    counted = [
-        Counted(r, day(r.get(time)) if time else None, own=o)
-        for r, o in zip(rows, own, strict=True)
-    ]
+    counted = [Counted(r, row_day(data, f, r), own=o) for r, o in zip(rows, own, strict=True)]
     if f.between is not None:
         points = Points(ctx)
         for p in (f.between.start, f.between.end):
@@ -3771,7 +3869,7 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         return None if p is None else ("있음" if p else "없음")
     if dr.kind == "own_time":
         # D12 (B1): each figure on its own date.
-        on = _own_time_column(data, dr, f) or need_time(f)
+        on = _own_time_column(data, dr, f) or need_own_time(f)
         v = day(c.row.get(on))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column, d.via)
@@ -4222,7 +4320,7 @@ def _key_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
                 for m in spec.measures
             ],
             "period": Period(
-                start=start, end=end, column=ColumnRef(table=c.table, column=c.column)
+                start=start, end=end, column=ColumnRef(table=c.table, column=c.column, via=c.via)
             ),
         }
     )
@@ -4575,12 +4673,15 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
             # that table's own date: the rows dated in it.
             stated = spec.period or spec.period_relative
             on = stated.column if stated is not None else None
-            own_dates = {
-                c.name
-                for c in t.columns
-                if c.role == "time" or c.type.lower().startswith(("date", "timestamp"))
-            }
-            if asked == "period" and on is not None and on.table == t.id and on.column in own_dates:
+            of = tables.get(on.table) if on is not None else None
+            if (
+                asked == "period"
+                and on is not None
+                and of is not None
+                and on.column in dated_columns(of)
+                # That of the row each belongs to says when as well (D54).
+                and (of.id == t.id or _leads(snapshot, t.id, of.id))
+            ):
                 read = True
             continue
         a_day = (
@@ -4606,6 +4707,14 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
     if not read and asked != "day_state":
         # A day's state of figures of no time is their current rows.
         raise Undefined("sense.no_time", asked)
+
+
+def _leads(snapshot: KnowledgeSnapshot, start: str, goal: str) -> bool:
+    """Whether N:1 joins lead from a table's rows to another's, one way or several."""
+    try:
+        return Data(snapshot, {}).path(start, goal) is not None
+    except Undefined:
+        return True
 
 
 def _of_the_days(
@@ -4689,7 +4798,7 @@ def _states_of_its_day(
 def _refuse_other_days(data: Data, spec: QuerySpec | contract.InnerQuery) -> None:
     """D30: over a period, a condition, a breakdown or a figure's column read from a daily
     snapshot through a join not aligned by day would be its newest day's state, not the
-    counted row's day's: refused."""
+    counted row's day's: refused. (The period's own date read so: belongs_on.)"""
     if spec.period is None:
         return
     metrics = {x.id: x.table for x in data.snapshot.metrics}
@@ -4836,7 +4945,10 @@ def shifted_answer(ctx: Context) -> Answer:
                     spec.measures[f.index].model_copy(update={"period_shift": None})
                     for f in figures
                 ],
-                "period": contract.Period(start=period.start, end=period.end),
+                # On the date the question names, moved or not.
+                "period": contract.Period(
+                    start=period.start, end=period.end, column=spec.period.column
+                ),
                 "top": None,
                 "offset": 0,
                 "top_per_group": None,
@@ -4857,11 +4969,7 @@ def shifted_answer(ctx: Context) -> Answer:
                 if key in found:
                     values[key][f.index] = found[key][n]
                     continue
-                t = data.table(f.table)
-                end, start = coverage_end(t), coverage_start(t)
-                covered = (end is None or period.start <= end) and (
-                    start is None or period.end >= start
-                )
+                covered = holds_a_day(data, f, period)
                 values[key][f.index] = 0 if f.agg in ADDING and covered else None
     required = [k for k, req in keys.items() if req]
     for d in _places_last(derived):
@@ -4954,12 +5062,14 @@ def over_answer(ctx: Context) -> Answer:
             if m.derive is not None:
                 continue  # of the others' tables
             table = _metric(data.snapshot, m.metric).table if m.metric else m.table
-            t = data.table(table or "")
-            end, start = coverage_end(t), coverage_start(t)
-            if (end is not None and inner_spec.period.start > end) or (
-                start is not None and inner_spec.period.end < start
-            ):
-                raise uncovered("over.uncovered_period")
+            on = inner_spec.period.column
+            for name in {table or "", *([on.table] if on is not None else [])}:
+                t = data.table(name)
+                end, start = coverage_end(t), coverage_start(t)
+                if (end is not None and inner_spec.period.start > end) or (
+                    start is not None and inner_spec.period.end < start
+                ):
+                    raise uncovered("over.uncovered_period")
     names = [f"d{i}" for i in range(len(over.dimensions))] + [
         f"m{i}" for i in range(len(over.measures))
     ]
@@ -5464,22 +5574,26 @@ def _refuse_unread(spec: QuerySpec) -> None:
 
 
 def _check_period_column(ctx: Context, figures: list[Figure]) -> None:
-    """D14 (M6): Period.column names a time column a figure takes its time from."""
+    """D14 (M6): Period.column names a time column a figure takes its time from, its own
+    or its rows' parent's (D54)."""
     period = ctx.spec.period
     if period is None or period.column is None:
         return
     ref = period.column
-    if ref.via:
-        raise Undefined("period.column.via_unsupported", "a period is on a figure's own date")
+    counted = any(f.table == ref.table for f in figures)
+    if ref.via and counted:
+        raise Undefined("period.column.via_unsupported", "a way to a figure's own date")
     col = ctx.data.column(ref.table, ref.column)
     if not (col.role == "time" or col.type in ("date", "timestamp")):
         raise Undefined("period.column_not_time", f"{ref.table}.{ref.column}")
-    if not any(f.table == ref.table and f.time == ref.column for f in figures):
+    named = ParentDate(ref.table, ref.column, tuple(ref.via))
+    if not any(f.time == named or (f.table, f.time) == (ref.table, ref.column) for f in figures):
         raise Undefined("period.column_unused", f"{ref.table}.{ref.column}")
     for f in figures:
         # D18 (C7, O5): a metric of its own date on that table would not use it, beside
-        # a figure that does: refused as phase 1 refuses it, not left unused for one.
-        if f.own_date and f.table == ref.table and f.own_date != ref.column:
+        # a figure that does: refused as phase 1 refuses it, not left unused for one. Of a
+        # table no figure counts (D54), no metric of a date of its own does.
+        if f.own_date and (f.own_date != ref.column if f.table == ref.table else not counted):
             raise Undefined("period.column_unused", f"{f.label}: {f.own_date}")
 
 
@@ -5576,6 +5690,8 @@ def aggregated_answer(ctx: Context) -> Answer:
             and (ctx.period or calendar_walked)
         ):
             need_time(f)
+            if _bucket_column(dims[t_i], f, data.readings) is None:
+                need_own_time(f)  # counted by its parent's date (D54), and met on none
             if calendar_walked and _bucket_column(dims[t_i], f, data.readings) != f.time:
                 # A calendar over one date, the period over another: not defined here.
                 raise uncovered("spine.other_column", f.table)
@@ -5689,11 +5805,7 @@ def aggregated_answer(ctx: Context) -> Answer:
         """D6 (F2) for a group of no time bucket: its bucket is the question's period."""
         if "missing_as_zero" in data.readings or ctx.period is None:
             return True
-        t = data.table(f.table)
-        end, start = coverage_end(t), coverage_start(t)
-        return (end is None or ctx.period.start <= end) and (
-            start is None or ctx.period.end >= start
-        )
+        return holds_a_day(data, f, ctx.period)
 
     def no_rows(f: Figure, key: tuple) -> Any:
         """D6 (F2): the figure in a group it has no rows of."""
@@ -5956,7 +6068,7 @@ def _same_reading(a: Any, b: Any) -> bool:
 def _own_time_column(data: Data, dr: DimRead, f: Figure) -> str | None:
     """The column an own-time bucket groups the figure's rows by (dim_value's); None: the
     figure has no time."""
-    on = _bucket_column(dr, f, data.readings) or f.time
+    on = _bucket_column(dr, f, data.readings) or f.grouped_on
     if on is not None and "axis_ignores_period_column" in data.readings:
         return time_columns(data.table(f.table))[0]
     return on
@@ -6040,7 +6152,7 @@ def _bucket_column(dr: DimRead, f: Figure, readings: frozenset = NO_READINGS) ->
         return f.own_date
     if dr.dim.table == f.table:
         return dr.dim.column
-    return f.time
+    return f.grouped_on
 
 
 def _along_days(data: Data, dims: list[DimRead], summed: Iterable[int], f: Figure) -> bool:

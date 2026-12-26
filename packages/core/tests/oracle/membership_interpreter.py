@@ -18,6 +18,7 @@ from oracle.interpreter import (
     Answer,
     Context,
     Data,
+    ParentDate,
     Range,
     Row,
     Undefined,
@@ -295,6 +296,9 @@ def evaluate(
         if path is None:
             raise Undefined("membership.unsupported", "a condition is outside the population")
         used.update(relation.parent_table for relation in path)
+    if isinstance(figure.time, ParentDate):  # D54: the date of the row each fact belongs to
+        way = data.path(fact.id, figure.time.table, figure.time.via) or []
+        used.update(relation.parent_table for relation in way)
     for table in tuple(used):
         used.update(_rule_dependencies(data, table))
     if not fact.source_id or any(

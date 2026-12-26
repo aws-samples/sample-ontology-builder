@@ -399,6 +399,11 @@ PLAN = {
         "기간을 거는 컬럼 {column_label}은(는) 날짜가 아닙니다. 날짜 컬럼({dates}) 중에서 "
         "적어 주세요."
     ),
+    "period.column_one_day": (
+        "{table_label}은(는) 날짜별로 나뉘어 있고, 세는 행과 같은 날끼리 잇는 조인이 측정되지 않아 "
+        "최신일({newest})의 행만 이어집니다. {column_label}({column})(으)로 기간을 걸면 그 하루에 "
+        "이어진 행만 세어집니다."
+    ),
     "period.column_unused": (
         "{measure}은(는) 제 날짜 {own}(으)로 기간을 세어, 기간을 건 {column_label}은(는) 쓰이지 "
         "않습니다. {own}(으)로 세려면 period.column을 비우고, {column_label}(으)로 거르려면 조건에 "
@@ -746,6 +751,7 @@ PERSON = frozenset(
         "over.period",
         "period.column_elsewhere",
         "period.column_not_time",
+        "period.column_one_day",
         "period.column_unused",
         "period.from_day_named",
         "period.from_day_range",

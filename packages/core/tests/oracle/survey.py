@@ -28,6 +28,8 @@ PAIRS = [
     ("rule", "measure.gap"),
     ("filter.!=", "null_keys"),
     ("shape.across", "period.column"),
+    ("period.column.parent", "dimension.time"),
+    ("shape.across", "period.column.parent"),
     ("pay_time.compact", "dimension.time"),
     ("pay_time.partition", "period"),
     ("composite_key", "dimension.composite"),

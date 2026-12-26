@@ -254,7 +254,13 @@ def world(c: Chooser) -> World:
         role="dimension",
         key_columns=["player_id"],
         key_verified=True,
+        # Known in every other world, drawing nothing more: a period on the day they signed up
+        # is of the days this table's data holds too (D54, D6).
+        newest_date=max(r[3] for r in player_rows).isoformat() if n_players % 2 else None,
+        earliest_date=min(r[3] for r in player_rows).isoformat() if n_players % 2 else None,
     )
+    if n_players % 2:
+        features.add("players_covered")
 
     ids = (
         PLAYER_IDS[: max(n_players, 1)]
@@ -1535,8 +1541,10 @@ def _period(c: Chooser, w: World, table: str, feats: set[str]) -> Period:
             ref = ColumnRef(table=table, column="member_id" if table == MEMBERS else "player_id")
             feats.add("period.column.invalid")
         else:
+            # Of the player each purchase or login belongs to (D54); a day's state has none.
             ref = ColumnRef(table=PLAYERS, column="signup_on")
-            feats.add("period.column.invalid")
+            belongs = table in (PAY, LOGINS)
+            feats.add("period.column.parent" if belongs else "period.column.invalid")
         p = p.model_copy(update={"column": ref})
     return p
 
@@ -5147,6 +5155,501 @@ def joined_day_example(c: Chooser, kind: str | None = None, shape: str | None = 
         period=period,
     )
     return Example(w, spec, feats)
+
+
+# ======================================================================================
+# A period on a date of the row each counted row belongs to (definition table period.parent, D54)
+# ======================================================================================
+
+# The kinds drawn: any question of `example` on the day its players signed up; lines that have no
+# date of their own, by their head's day or its player's; beside their heads' own figures; lines
+# of a date of their own as well, or cut by the day they were loaded; heads cut by day, met whole
+# or each by the line's own day; a table of dates two ways lead to, one written; the period of an
+# inner query; one moved back; and each refusal, by both.
+PARENT_DATE_KINDS = (
+    "grammar",
+    "undated",
+    "beside",
+    "dated",
+    "loaded",
+    "cut",
+    "roles",
+    "inner",
+    "shifted",
+    "refused",
+)
+HEADS, LINES = "o.heads", "o.lines"
+HEAD_IDS = ["h1", "h2", "h3", "h4", "h5"]
+# Those of `example`, one across the end of July and one no row is dated in.
+_PARENT_PERIODS = [
+    *PERIODS,
+    (date(2026, 7, 31), date(2026, 8, 2)),
+    (date(2026, 9, 1), date(2026, 9, 20)),
+]
+
+
+def lines_world(
+    c: Chooser,
+    *,
+    dated: bool = False,
+    loaded: bool = False,
+    cut: str = "",
+    aligned: bool = False,
+) -> World:
+    """Lines (a good, a quantity) of heads (a day, a state) of players (a signup day, a country):
+    some lines of a head not there or of none, some heads of no day or of no player. `dated`: a
+    line has a date of its own besides; `loaded`: the lines are cut by the day they were loaded;
+    `cut`: the heads are cut by day, a table of that role, met by the lines' own day where
+    `aligned`. How far each table's data goes is known in some worlds, and not in others."""
+    form = c.pick(["date", "iso", "compact", "timestamp"])
+    ruled, inherited = c.chance(0.3), c.chance(0.3)
+    head_scope = c.pick(["entity", "row"]) if ruled else None
+    features = {f"head_time.{form}"}
+
+    def written(d: date | None) -> Any:
+        if d is None or form == "date":
+            return d
+        if form == "timestamp":
+            return datetime(d.year, d.month, d.day, c.pick([0, 13]), c.pick([0, 30]))
+        return _text_day(d, form)
+
+    player_rows = [
+        (
+            p,
+            c.pick(["KR", "JP", None]),
+            c.pick(["N", "Y", None]) if inherited else "N",
+            c.pick([*DAYS, None]),
+        )
+        for p in PLAYER_IDS[: c.int(1, 4)]
+    ]
+    cut_days = sorted(c.subset(JOIN_DAYS, 1, 3)) if cut else [None]
+    head_rows = []
+    for base in cut_days:
+        for head in c.subset(HEAD_IDS, 1, 5):
+            row = (
+                head,
+                written(c.pick([*DAYS, None])),
+                c.pick([*(r[0] for r in player_rows), "p9", None]),
+                c.pick(["P", "X", None]) if ruled else c.pick(["P", "Q", None]),
+            )
+            head_rows.append(row if base is None else (*row, base.isoformat()))
+    line_rows = []
+    for i in range(c.int(1, 16)):
+        line = (
+            f"l{i}",
+            c.pick([*HEAD_IDS, "h9", None]),
+            c.pick(["a", "b", None]),
+            c.pick([1, 2, 5, 10, None]),
+            *([c.pick([*DAYS, None])] if dated else []),
+            *([c.pick(JOIN_DAYS).isoformat()] if loaded else []),
+        )
+        line_rows.append(line)
+
+    def held(days: list[date], known: float) -> dict[str, Any]:
+        """The newest and the oldest day a table with no partition is known to hold."""
+        if not days or not c.chance(known):
+            return {}
+        first = {"earliest_date": min(days).isoformat()} if c.chance(0.6) else {}
+        return {"newest_date": max(days).isoformat(), **first}
+
+    def partitioned(column: str, days: list[str]) -> dict[str, Any]:
+        first = {"earliest_partition": {column: min(days)}} if c.chance(0.6) else {}
+        return {
+            "temporal_partition_keys": [column],
+            "latest_partition": {column: max(days)},
+            **first,
+        }
+
+    players = _table(
+        PLAYERS,
+        [
+            _col("player_id", "string", "identifier"),
+            _col("country", "string", "code"),
+            _col("test_yn", "string", "code", excludes_rows_when="Y" if inherited else None),
+            _col("signup_on", "date", "time"),
+        ],
+        role="dimension",
+        key_columns=["player_id"],
+        key_verified=True,
+        **held([r[3] for r in player_rows if r[3]], 0.5),
+    )
+    time_type = {"date": "date", "timestamp": "timestamp"}.get(form, "string")
+    heads = _table(
+        HEADS,
+        [
+            _col("head_id", "string", "identifier"),
+            _col("paid_on", time_type, "time"),
+            _col("player_id", "string", "identifier"),
+            _col(
+                "state",
+                "string",
+                "code",
+                excludes_rows_when="X" if ruled else None,
+                exclusion_scope=head_scope,
+            ),
+            *([_col("base_dt", "string", "time", partition_key=True)] if cut else []),
+        ],
+        role=cut or c.pick(["event", "other", "dimension"]),
+        key_columns=["base_dt", "head_id"] if cut else ["head_id"],
+        key_verified=True,
+        **(
+            partitioned("base_dt", [r[4] for r in head_rows])
+            if cut
+            else held([day_of(r[1]) for r in head_rows if r[1]], 0.5)
+        ),
+    )
+    lines = _table(
+        LINES,
+        [
+            _col("line_id", "string", "identifier"),
+            _col("head_id", "string", "identifier"),
+            _col("goods", "string", "code"),
+            _col("qty", "bigint", "measure"),
+            *([_col("made_on", "date", "time")] if dated else []),
+            *([_col("load_dt", "string", "time", partition_key=True)] if loaded else []),
+        ],
+        key_columns=["load_dt", "line_id"] if loaded else ["line_id"],
+        key_verified=True,
+        **(
+            partitioned("load_dt", [r[-1] for r in line_rows])
+            if loaded
+            else held([r[4] for r in line_rows if r[4]], 0.5)
+            if dated
+            else {}
+        ),
+    )
+    to_heads = _join(LINES, HEADS, [("head_id", "head_id")], False)
+    if aligned:
+        to_heads = to_heads.model_copy(update={"aligned_on": ("load_dt", "base_dt")})
+    metrics = [
+        MetricKnowledge(
+            id="o.heads.heads",
+            name="heads",
+            label="주문",
+            table=HEADS,
+            aggregation="count",
+            target_column=None,
+            time_column="paid_on",
+        )
+    ]
+    if dated:
+        metrics.append(
+            MetricKnowledge(
+                id="o.lines.made",
+                name="made",
+                label="제작",
+                table=LINES,
+                aggregation="sum",
+                target_column="qty",
+                time_column="made_on",
+            )
+        )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 9, 27, tzinfo=UTC),
+        analysis_runs=[],
+        tables=[lines, heads, players],
+        joins=[to_heads, _join(HEADS, PLAYERS, [("player_id", "player_id")], False)],
+        code_domains=[],
+        concepts=[],
+        metrics=metrics,
+    )
+    for flag, name in [
+        (ruled, "rule"),
+        (inherited, "inherited_rule"),
+        (dated, "parent_date.own_date"),
+        (loaded, "parent_date.loaded"),
+        (bool(cut), f"parent_date.cut.{cut}"),
+        (aligned, "parent_date.aligned"),
+        (heads.newest_date is not None, "parent_date.covered"),
+    ]:
+        if flag:
+            features.add(name)
+    return World(snapshot, {LINES: line_rows, HEADS: head_rows, PLAYERS: player_rows}, features)
+
+
+def _line_condition(c: Chooser) -> Condition:
+    return c.pick(
+        [
+            Condition(table=LINES, column="goods", op="=", value="a"),
+            Condition(table=LINES, column="goods", op="!=", value="a"),
+            Condition(table=LINES, column="qty", op=">=", value="2"),
+            Condition(table=HEADS, column="state", op="=", value="P"),
+            Condition(table=HEADS, column="state", op="is null", value=""),
+            Condition(table=PLAYERS, column="country", op="=", value="KR"),
+            Condition(table=PLAYERS, column="country", op="not in", value=["KR"]),
+        ]
+    )
+
+
+def _line_figure(c: Chooser, label: str = "줄") -> Measure:
+    aggregation = c.pick(["sum", "sum", "count", "avg", "min", "max", "count_distinct"])
+    column = {"count": None, "count_distinct": c.pick(["head_id", "goods"])}
+    m = Measure(
+        table=LINES,
+        aggregation=aggregation,
+        column=column.get(aggregation, "qty"),
+        label=label,
+    )
+    return m.model_copy(update={"filters": [_line_condition(c)]}) if c.chance(0.25) else m
+
+
+def _dated_by_parent(c: Chooser, column: ColumnRef | None = None) -> Period:
+    start, end = c.pick(_PARENT_PERIODS)
+    on = column or c.pick(
+        [
+            ColumnRef(table=HEADS, column="paid_on"),
+            ColumnRef(table=HEADS, column="paid_on"),
+            ColumnRef(table=PLAYERS, column="signup_on"),
+        ]
+    )
+    return Period(start=start, end=end, column=on)
+
+
+def _line_groups(c: Chooser, *own: tuple[str, str], most: int = 2) -> list[Dimension]:
+    """Breakdowns of the lines: their own column, their head's or its player's, a day of either
+    as the column it is (no calendar), and the `own` dates of the lines (one)."""
+    grain = c.pick(["month", "week", "day", "year"])
+    options = [
+        Dimension(table=LINES, column="goods", label="상품"),
+        Dimension(table=HEADS, column="state", label="상태"),
+        Dimension(table=PLAYERS, column="country", label="국가"),
+        Dimension(table=HEADS, column="paid_on", label="결제", time_grain=grain),
+        Dimension(table=PLAYERS, column="signup_on", label="가입", time_grain="month"),
+    ]
+    picked = c.subset(options, 0, most)
+    if own and c.chance(0.5):
+        table, column = c.pick(own)
+        picked = [
+            Dimension(table=table, column=column, label="기간", time_grain=grain),
+            *[d for d in picked[:1] if not d.time_grain],
+        ]
+    return picked
+
+
+def _cut_and_ordered(c: Chooser, spec: dict[str, Any]) -> None:
+    """A share, a line on a figure, the first n, an order: what stands on any figures."""
+    figures = len(spec["measures"])
+    if not spec.get("dimensions"):
+        return
+    if c.chance(0.2):
+        spec["measures"].append(Measure(label="비중", derive=Derived(op="share", of=0)))
+    if c.chance(0.2):
+        op = c.pick([">", "<=", "!="])
+        spec["compare"] = [MeasureCompare(measure=c.int(0, figures - 1), op=op, value=2)]
+    if c.chance(0.25):
+        spec["top"] = Top(n=c.int(1, 3), measure=c.int(0, figures - 1), lowest=c.chance(0.3))
+    elif c.chance(0.25):
+        spec["sort"] = Sort(measure=c.int(0, figures - 1), lowest=c.chance(0.5))
+
+
+def _grammar_by_parent(c: Chooser) -> Example:
+    """A question of `example` whose rows belong to a player each, on the day the player signed
+    up; its metrics written as the figures they are (a metric has a date of its own: D18)."""
+    plain = {
+        "o.pay.revenue": ("sum", "amt"),
+        "o.pay.payers": ("count_distinct", "player_id"),
+        "o.pay.paid": ("avg", "amt"),
+        "o.pay.shipped": ("count", None),
+        "o.logins.logins": ("count", None),
+        "o.logins.dau": ("count_distinct", "player_id"),
+    }
+    ex = example(c)
+    for _ in range(40):
+        counted = {m.table or (m.metric or "").rpartition(".")[0] for m in ex.spec.measures}
+        if ex.spec.funnel is None and not counted & {DAILY, MEMBERS}:
+            break
+        ex = example(c)
+    measures = []
+    for m in ex.spec.measures:
+        if m.metric:
+            aggregation, column = plain[m.metric]
+            table = m.metric.rpartition(".")[0]
+            written = {"metric": None, "table": table, "aggregation": aggregation, "column": column}
+            m = m.model_copy(update=written)
+        measures.append(m)
+    period = _dated_by_parent(c, ColumnRef(table=PLAYERS, column="signup_on"))
+    spec = ex.spec.model_copy(update={"measures": measures, "period": period})
+    return Example(ex.world, spec, ex.features)
+
+
+def _lines_refused(c: Chooser) -> Example:
+    """A period no counted row is dated by: each reason in turn."""
+    on_heads = ColumnRef(table=HEADS, column="paid_on")
+    why = c.pick(
+        [
+            "own_metric",
+            "child",
+            "two_ways",
+            "snapshot",
+            "funnel",
+            "cut_event",
+            "cut_day",
+            "cut_state",
+            "no_date",
+            "not_time",
+        ]
+    )
+    spec: dict[str, Any] = {"measures": [_line_figure(c)], "period": _dated_by_parent(c, on_heads)}
+    if why == "own_metric":
+        w = lines_world(c, dated=True)
+        spec["measures"].append(Measure(metric="o.lines.made", label="제작"))
+        if c.chance(0.5):
+            spec["measures"].reverse()
+    elif why == "child":  # a head has no one line
+        w = lines_world(c, dated=True)
+        spec["measures"] = [Measure(table=HEADS, aggregation="count", label="주문")]
+        spec["period"] = _dated_by_parent(c, ColumnRef(table=LINES, column="made_on"))
+    elif why == "two_ways":
+        ex = role_example(c, c.pick(["both", "filters", "mixed"]))
+        on = ColumnRef(table=LOCATIONS, column="opens_on")
+        spec, w = ex.spec.model_dump(), ex.world
+        spec["period"] = _dated_by_parent(c, on)
+    elif why in ("snapshot", "funnel"):
+        w = world(c)
+        on = ColumnRef(table=PLAYERS, column="signup_on")
+        spec["period"] = _dated_by_parent(c, on)
+        if why == "snapshot":
+            spec["measures"] = [Measure(table=DAILY, aggregation="count", label="상태")]
+        else:
+            spec["measures"] = []
+            spec["funnel"] = _funnel(c, w, set(), c.pick([PAY, LOGINS])).funnel
+    elif why == "cut_event":  # the newest day's heads alone are met
+        w = lines_world(c, cut=c.pick(["event", "other"]), loaded=c.chance(0.5))
+    elif why == "cut_day":  # one day for all of them
+        w = lines_world(c, cut=c.pick(["dimension", "dictionary"]))
+        spec["period"] = _dated_by_parent(c, ColumnRef(table=HEADS, column="base_dt"))
+    elif why == "cut_state":
+        w = lines_world(c, cut="snapshot", loaded=c.chance(0.5))
+    elif why == "no_date":  # lines met on the heads' day, of which they have none of their own
+        w = lines_world(c)
+        spec["measures"].append(Measure(table=HEADS, aggregation="count", label="주문"))
+        spec["dimensions"] = [
+            Dimension(table=HEADS, column="paid_on", label="기간", time_grain="month")
+        ]
+        spec["measures"].reverse()
+    else:
+        w = lines_world(c)
+        spec["period"] = _dated_by_parent(c, ColumnRef(table=HEADS, column="state"))
+    return Example(w, QuerySpec(**{"answerable": True, **spec}), {f"parent_date.refused.{why}"})
+
+
+def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
+    """A period named on a date of the row each counted row belongs to (D54): the lines of the
+    heads paid in July, the purchases of the players who signed up in it."""
+    kind = kind or c.pick(PARENT_DATE_KINDS)
+    if kind == "refused":
+        ex = _lines_refused(c)
+        return Example(ex.world, ex.spec, ex.features | {f"parent_date.{kind}"})
+    if kind == "grammar":
+        ex = _grammar_by_parent(c)
+        return Example(ex.world, ex.spec, ex.features | {f"parent_date.{kind}"})
+    on_heads = ColumnRef(table=HEADS, column="paid_on")
+    own: list[tuple[str, str]] = []
+    spec: dict[str, Any] = {}
+    if kind == "roles":
+        ex = role_example(c, c.pick(["both", "filters", "mixed"]))
+        on = ColumnRef(table=LOCATIONS, column="opens_on", via=[c.pick([ORIGIN, DESTINATION])])
+        start = c.pick([date(2026, 7, 1), date(2026, 7, 2), date(2026, 7, 5), date(2026, 8, 1)])
+        period = Period(start=start, end=start + timedelta(days=c.pick([0, 2, 30])), column=on)
+        spec_of = ex.spec.model_copy(update={"period": period})
+        return Example(ex.world, spec_of, ex.features | {f"parent_date.{kind}"})
+    if kind == "cut":
+        aligned = c.chance(0.6)
+        whole = ["dimension", "dictionary"]
+        role = c.pick([*whole, "event", "other", "snapshot"] if aligned else whole)
+        w = lines_world(c, cut=role, aligned=aligned, loaded=aligned or c.chance(0.3))
+        its_day = aligned and c.chance(0.3)
+        on = ColumnRef(table=HEADS, column="base_dt") if its_day else on_heads
+        spec["period"] = _dated_by_parent(c, on)
+        if its_day:
+            start, end = c.pick(JOIN_PERIODS)
+            spec["period"] = Period(start=start, end=end, column=on)
+    else:
+        dated = kind == "dated" or (kind in ("beside", "shifted", "inner") and c.chance(0.4))
+        loaded = kind == "loaded" or (kind == "shifted" and c.chance(0.2))
+        w = lines_world(c, dated=dated, loaded=loaded)
+        if dated:
+            own.append((LINES, "made_on"))
+        elif loaded:
+            own.append((LINES, "load_dt"))
+        spec["period"] = _dated_by_parent(c, on_heads if kind == "beside" else None)
+    spec["measures"] = [_line_figure(c)]
+    if kind == "inner":
+        each = c.pick(
+            [
+                Dimension(table=LINES, column="head_id", label="주문"),
+                Dimension(table=HEADS, column="player_id", label="회원"),
+                Dimension(table=LINES, column="goods", label="상품"),
+            ]
+        )
+        aggregation = c.pick(["avg", "sum", "max", "min", "count"])
+        over = InnerQuery(
+            measures=[_line_figure(c)],
+            dimensions=[each],
+            period=spec["period"],
+            filters=[_line_condition(c)] if c.chance(0.3) else [],
+        )
+        again = Measure(
+            table="over",
+            aggregation=aggregation,
+            column=None if aggregation == "count" else "m0",
+            label="다시",
+        )
+        spec = {"over": over, "measures": [again]}
+        if c.chance(0.3):
+            spec["filters"] = [Condition(table="over", column="m0", op=">", value="1")]
+    elif kind == "shifted":
+        start, end = c.pick(PERIODS[:5])
+        spec["period"] = spec["period"].model_copy(update={"start": start, "end": end})
+        moved = {"period_shift": c.pick(["previous", "year_ago"]), "label": "전"}
+        spec["measures"].append(spec["measures"][0].model_copy(update=moved))
+        if c.chance(0.4):
+            rate = Derived(op=c.pick(["change_rate", "difference"]), of=0, other=1)
+            spec["measures"].append(Measure(label="증감", derive=rate))
+        spec["dimensions"] = [d for d in _line_groups(c, most=1) if not d.time_grain]
+    elif kind == "beside":
+        heads = c.pick(
+            [
+                Measure(table=HEADS, aggregation="count", label="주문"),
+                Measure(metric="o.heads.heads", label="주문"),
+                Measure(
+                    table=HEADS, aggregation="count_distinct", column="player_id", label="회원"
+                ),
+            ]
+        )
+        spec["measures"].append(heads)
+        if c.chance(0.5):
+            spec["measures"].reverse()
+        both = [
+            Dimension(table=HEADS, column="state", label="상태"),
+            Dimension(table=PLAYERS, column="country", label="국가"),
+        ]
+        spec["dimensions"] = c.subset(both, 0, 2)
+        if own and c.chance(0.5):
+            day_kept = c.pick([(HEADS, "paid_on"), (LINES, "made_on")])
+            grain = c.pick(["month", "week", "day"])
+            spec["dimensions"] = [
+                Dimension(table=day_kept[0], column=day_kept[1], label="기간", time_grain=grain)
+            ]
+        if c.chance(0.3):
+            made = Derived(op=c.pick(["ratio", "difference"]), of=0, other=1)
+            spec["measures"].append(Measure(label="주문당", derive=made))
+    else:
+        if c.chance(0.35):
+            spec["measures"].append(_line_figure(c, "또"))
+        spec["dimensions"] = _line_groups(c, *own)
+        if c.chance(0.35):
+            spec["filters"] = [_line_condition(c)]
+        _cut_and_ordered(c, spec)
+    feats = w.features | {f"parent_date.{kind}", f"parent_date.on.{_dated_on(spec)}"}
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+def _dated_on(spec: dict[str, Any]) -> str:
+    period = spec["over"].period if "over" in spec else spec["period"]
+    return f"{period.column.table}.{period.column.column}"
 
 
 # Definition table over.inner_cut: the inner query a question of its own. Figures of two

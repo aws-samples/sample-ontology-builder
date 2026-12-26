@@ -253,6 +253,31 @@ def test_i6_a_table_reached_two_ways_in_one_plan_is_a_bug():
     )
 
 
+def test_i6_the_date_the_period_is_on_is_read_by_the_way_the_rest_is():
+    """The parent's date a period is named on (period.parent) is a reading of that parent too."""
+    signed_up = ColumnRef(table="dw.users", column="signup_on")
+    _, plan = planned(
+        measures=[amount()],
+        dimensions=[Dimension(table="dw.users", column="guild_id", label="길드")],
+        period=JULY.model_copy(update={"column": signed_up}),
+    )
+    check_i6(plan)
+    held = next(
+        n
+        for n in walk(plan)
+        if isinstance(n, Filter) and isinstance(n.predicate, InPeriod) and n.scope == "row"
+    )
+    on = held.predicate.column
+    other = replace(on, via=(replace(on.via[0], id="another way"),))
+    moved = replace(held, predicate=replace(held.predicate, column=other))
+    bug(
+        "bug.path",
+        check_i6,
+        _replace_node(plan, held, moved),
+        said={"table": "dw.users", "chains": "another way | dw.orders->dw.users"},
+    )
+
+
 def test_i8_a_snapshot_count_over_several_days_without_one_day_each_is_a_bug():
     _, plan = planned(
         measures=[Measure(table="dw.daily", aggregation="count", label="유저")], period=JULY
@@ -1131,6 +1156,23 @@ def plan_refusals() -> set[str]:
     orders = "dw.orders"
     spec = lambda **f: QuerySpec(answerable=True, **f)  # noqa: E731
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
+    loaded_by_day = SHOP.model_copy(
+        update={
+            "tables": [
+                t
+                if t.id != "dw.users"
+                else t.model_copy(
+                    update={
+                        "role": "event",
+                        "columns": [*t.columns, column("loaded", "date", "time")],
+                        "temporal_partition_keys": ["loaded"],
+                        "latest_partition": {"loaded": "2026-07-31"},
+                    }
+                )
+                for t in SHOP.tables
+            ]
+        }
+    )
     moved_join = SHOP.model_copy(deep=True)
     moved_join.joins[0].verification = JoinVerification(
         signature="outdated-comparison",
@@ -1297,11 +1339,19 @@ def plan_refusals() -> set[str]:
         ),
         _refusal(
             spec(
+                measures=[Measure(table="dw.users", aggregation="count", label="x")],
+                period=JULY.model_copy(update={"column": ORDERED_ON}),
+            )
+        ),
+        # Users kept by day and met by no day of the orders': their newest day's alone.
+        _refusal(
+            spec(
                 measures=[amount()],
                 period=JULY.model_copy(
                     update={"column": ColumnRef(table="dw.users", column="signup_on")}
                 ),
-            )
+            ),
+            loaded_by_day,
         ),
         _refusal(
             spec(

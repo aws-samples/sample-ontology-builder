@@ -5,7 +5,9 @@ one table bound whole (`one`).
 
 A measure's time dimension is its metric's own date, else the date the period is named
 on, else the time bucket of its table, else a snapshot's day, else the table's one date:
-a dated partition is the meaning of a period only when the table has no other date.
+a dated partition is the meaning of a period only when the table has no other date. The
+date a period is named on is the counted rows' own, or that of the row each belongs to
+(definition table period.parent: the lines of the orders paid in June).
 """
 
 import re
@@ -564,7 +566,14 @@ def _measure(
                 divided, defined_on=tuple(bound_column(table, c.column) for c in defined)
             )
     whole = _whole(m, source, agg, target is not None or expression is not None, divided)
-    time, candidates = time_of(spec, table, metric_time)
+    dated, candidates = time_of(spec, table, metric_time)
+    time = bound_column(table, dated) if dated is not None else None
+    own_date = time if metric_time and dated == metric_time else None
+    named = _period_column(spec)
+    if named is not None and (not metric_time or record_keeping(table, metric_time)):
+        # Of no date of its own: counted by the one the period is named on, its own rows'
+        # or that of the row each belongs to (definition table period.parent).
+        time, own_date = _named_column(snapshot, spec, [table.id]), None
     common: dict[str, Any] = dict(
         index=index,
         name=name,
@@ -590,7 +599,7 @@ def _measure(
         source=source,
         metric=metric.id if metric else None,
         metric_filters=metric_filters,
-        own_date=bound_column(table, metric_time) if metric_time and time == metric_time else None,
+        own_date=own_date,
         caveats=caveats,
         divided_by=divided,
         whole=whole,
@@ -605,7 +614,7 @@ def _measure(
         weighed=m.repeats is not None,
     )
     if time is not None:
-        return TimedMeasure(time=bound_column(table, time), **common)
+        return TimedMeasure(time=time, **common)
     if period:
         if candidates:
             raise ResolveError(
@@ -930,9 +939,16 @@ def naming_domain(snapshot: KnowledgeSnapshot, domain_id: str | None) -> bool:
     return not (table.key_verified and table.key_columns and not keyed and row_name)
 
 
-def _covered_until(tables: list[TableKnowledge]) -> date | None:
+def _covered(tables: list[TableKnowledge], today: date) -> tuple[date | None, date | None]:
+    """The newest day the tables all hold and the first one (None: not known). A partition
+    past today (9999-12-31, a common sentinel) holds no data through that day: coverage is
+    said up to today at most."""
     newest = [d for d in (newest_day(t) for t in tables) if d is not None]
-    return min(newest) if newest else None
+    firsts = [d for d in (earliest_day(t) for t in tables) if d is not None]
+    return (
+        min(*newest, today) if newest else None,
+        max(firsts) if firsts and len(firsts) == len(tables) else None,
+    )
 
 
 def _period(
@@ -945,11 +961,6 @@ def _period(
     asked = spec.period
     if asked is None:
         return None
-    covered = _covered_until(counted)
-    if covered is not None and covered > today:
-        # A partition past today (9999-12-31, a common sentinel) holds no data through
-        # that day: coverage is said up to today at most.
-        covered = today
     clock = today
     if isinstance(asked, RelativePeriod):
         clock = clock_from(asked, today, question)
@@ -962,37 +973,41 @@ def _period(
         if start > end:
             raise ResolveError("period.order", start=str(start), end=str(end))
     named = _named_column(snapshot, spec, [t.id for t in counted])
-    firsts = [earliest_day(t) for t in counted]
-    return BoundPeriod(
+    until, since = _covered(counted, today)
+    period = BoundPeriod(
         start=start,
         end=end,
         asked=kind,
         clock=clock,
         relative=relative,
-        covered_until=covered,
+        covered_until=until,
         column=named,
-        covered_from=max(firsts) if firsts and all(firsts) else None,  # type: ignore[type-var]
+        covered_from=since,
+    )
+    if named is None or not named.via:
+        return period
+    theirs = _covered([named.table.knowledge], today)
+    return replace(
+        period, covered_until=theirs[0], covered_from=theirs[1], rows_until=until, rows_from=since
     )
 
 
 def _named_column(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: list[str]
 ) -> BoundColumn | None:
-    """The date a period is named on: a date of the counted rows."""
-    ref = spec.period.column if spec.period is not None else None
+    """The date a period is named on: a date of the counted rows, or of the row each of
+    them belongs to (_parents)."""
+    ref = _period_column(spec)
     if ref is None:
         return None
-    if ref.via:
-        raise Unsupported("plan.unplanned", field="period.column.via")
     # A table the knowledge does not hold is refused by its name (table.unknown) before
     # it is told to be another table's date.
     table = _table(snapshot, ref.table)
+    path: tuple[BoundJoin, ...] = ()
     if ref.table not in counted:
-        raise ResolveError(
-            "period.column_elsewhere",
-            column=f"{ref.table}.{ref.column}",
-            column_label=labelled(snapshot, ref.table, ref.column),
-        )
+        path = _parents(snapshot, spec, ref, counted)
+    elif ref.via:
+        raise Unsupported("plan.unplanned", field="period.column.via")
     known = next((c for c in table.columns if c.name == ref.column), None)
     if known is None:
         raise ResolveError("column.unknown", table=ref.table, column=ref.column)
@@ -1003,7 +1018,63 @@ def _named_column(
             column_label=known.label or known.name,
             dates=", ".join(sorted(_time_columns(table))),
         )
-    return bound_column(table, ref.column)
+    return bound_column(table, ref.column, path, via_selected=bool(ref.via))
+
+
+def _parents(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: ColumnRef, counted: list[str]
+) -> tuple[BoundJoin, ...]:
+    """Definition table period.parent: the joins from the counted rows to the one row each
+    belongs to, whose date `ref` is their time. The rows of every counted table reach it
+    (each part is bound on its own way there, the first's returned). Refused where they do
+    not (their rows elsewhere are many: rows_in), of a funnel's steps, each timed by a date
+    of its own, of a daily snapshot, whose rows are a day's state and no events of the
+    period, and by its own code where a day's rows alone would be met there (_of_one_day)."""
+    elsewhere = ResolveError(
+        "period.column_elsewhere",
+        column=f"{ref.table}.{ref.column}",
+        column_label=labelled(snapshot, ref.table, ref.column),
+    )
+    tables = [bound_table(_table(snapshot, t)) for t in counted]
+    if spec.funnel is not None or any(t.day_key is not None for t in tables):
+        raise elsewhere
+    found: list[tuple[BoundJoin, ...]] = []
+    unmet = None
+    for table in tables:
+        try:
+            found.append(join_path(snapshot, table.id, ref.table, via=ref.via))
+        except ResolveError as error:
+            if error.code == "path.none":
+                raise elsewhere from error
+            if error.code in {"path.ambiguous", "path.invalid"}:
+                raise ResolveError(error.code, **error.params, field="period.column") from error
+            unmet = error  # measured of these rows alone: their part's to say (part_unmet)
+    if unmet is not None and not found:
+        raise unmet
+    for join in (j for path in found for j in path):
+        if _of_one_day(join, ref):
+            raise Unsupported(
+                "period.column_one_day",
+                column=f"{ref.table}.{ref.column}",
+                column_label=labelled(snapshot, ref.table, ref.column),
+                table_label=join.parent.label or join.parent.name,
+                newest=str(join.parent.newest),
+            )
+    return found[0]
+
+
+def _of_one_day(join: BoundJoin, ref: ColumnRef) -> bool:
+    """Whether the rows a join meets are one day's of all there are: a table cut by day and not
+    joined by it is read on its newest partition where that is known (lower_rows._join_on),
+    which holds a registry whole, but only the last day's of what happened, and one value of
+    the partition's own date. (A daily snapshot is refused by its name: join.day_unmatched.)"""
+    parent = join.parent
+    if join.aligned_on is not None or parent.day_key is not None:
+        return False
+    if not parent.partition_keys or not parent.latest:
+        return False
+    itself = ref.table == parent.id and ref.column in parent.partition_keys
+    return itself or parent.role not in {"dimension", "dictionary"}
 
 
 def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
@@ -1020,39 +1091,23 @@ def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     return found
 
 
-def _period_column_used(
-    spec: QuerySpec, period: BoundPeriod, measures: Sequence[BoundMeasure]
-) -> None:
-    """P1 (§2.3): a period named on a date is the time of the figures of its table; a
-    metric counted by a date of its own would leave it unused, and is refused, naming
-    that date, rather than counted by one and said to be by the other."""
+def _period_column_used(period: BoundPeriod, measures: Sequence[BoundMeasure]) -> None:
+    """P1 (§2.3): a period named on a date is the time of every figure; a metric counted by
+    a date of its own would leave it unused, and is refused, naming that date, rather than
+    counted by one and said to be by the other."""
     named = period.column
-    if named is None or not measures:
+    if named is None:
         return
-    everything = [*measures, *(m.divided_by for m in measures if m.divided_by)]
-    for m in everything:
-        own = m.own_date
-        if own is not None and m.table.id == named.table.id and own.name != named.name:
+    for m in [*measures, *(m.divided_by for m in measures if m.divided_by)]:
+        its = m.time if isinstance(m, TimedMeasure) else None
+        if its != named:
             raise ResolveError(
                 "period.column_unused",
                 column=named.name,
                 column_label=named.label,
                 measure=m.label,
-                own=own.label,
+                own=its.label if its is not None else "-",
             )
-    if not any(
-        isinstance(m, TimedMeasure) and m.time.name == named.name and m.table.id == named.table.id
-        for m in everything
-    ):
-        other = everything[0]
-        its = other.time.label if isinstance(other, TimedMeasure) else "-"
-        raise ResolveError(
-            "period.column_unused",
-            column=named.name,
-            column_label=named.label,
-            measure=other.label,
-            own=its,
-        )
 
 
 def _moved(
@@ -1192,9 +1247,9 @@ def _one(
     for p in [*presences, *(r for m in measures for r in m.rows_in)]:
         _next_period_held(p, period)
     if period is not None:
-        _period_column_used(spec, period, measures)
-        _states_of_the_rows_days(measures, dimensions, filters)
-        if not measures:
+        _period_column_used(period, measures)
+        _states_of_the_rows_days(period, measures, dimensions, filters)
+        if not measures and period.column is None:
             time, candidates = time_of(spec, counted[0], None)
             if time is None:
                 if candidates:
@@ -1205,8 +1260,7 @@ def _one(
                         candidates=", ".join(candidates),
                     )
                 raise ResolveError("period.no_time", measure="-", table=counted[0].id)
-            if period.column is None:
-                period = replace(period, column=bound_column(counted[0], time))
+            period = replace(period, column=bound_column(counted[0], time))
     ranked, shown_in = ranking(spec)
     dimensions, picked = picked_rows(spec, counted[0], dimensions, measures)
     one_row_each(measures, dimensions, [bound for _, bound in filters])
@@ -1245,16 +1299,18 @@ def _one(
 
 
 def _states_of_the_rows_days(
+    period: BoundPeriod,
     measures: Iterable[BoundMeasure],
     dimensions: Iterable[BoundDimension],
     filters: Iterable[tuple[SpecPath, BoundCondition]],
 ) -> None:
-    """Definition table join.snapshot_day: a condition, a breakdown or a figure read from a daily
-    snapshot the counted rows reach is its state on each row's own day, met by a join
-    aligned by day. Over a period the rows have days of their own: through a join not
-    aligned it would be read on the snapshot's newest day instead (another day's state),
-    refused."""
-    columns = [x for _, p in filters for x in condition_columns(p)]
+    """Definition table join.snapshot_day: a condition, a breakdown, a figure or the date the
+    period is on read from a daily snapshot the counted rows reach is its state on each row's
+    own day, met by a join aligned by day. Over a period the rows have days of their own:
+    through a join not aligned it would be read on the snapshot's newest day instead (another
+    day's state), refused."""
+    columns = [period.column] if period.column is not None else []
+    columns += [x for _, p in filters for x in condition_columns(p)]
     columns += [d.column for d in dimensions if d.labels is None]
     for d in dimensions:
         if d.labels is not None:

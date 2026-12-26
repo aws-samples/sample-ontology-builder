@@ -321,6 +321,60 @@ def test_current_membership_still_respects_the_facts_requested_period():
     assert counts(ran(spec=spec)[1]) == {"a": 1, "b": 1}
 
 
+J_FT, BATCHES = "fact_batch", "m.batches"
+
+
+def batched():
+    """The world whose every fact is of a batch, and the day each batch was made."""
+    known = world()
+    facts = known.table(F)
+    facts = facts.model_copy(
+        update={"columns": [*facts.columns, column("batch", "string", "identifier")]}
+    )
+    batches = table(
+        BATCHES,
+        [column("batch", "string", "identifier"), column("made", "date", "time")],
+        role="dimension",
+        key_columns=["batch"],
+        key_verified=True,
+    )
+    known = known.model_copy(
+        update={
+            "tables": [facts, *(t for t in known.tables if t.id != F), batches],
+            "joins": [*known.joins, verified(facts, batches, [("batch", "batch")], J_FT)],
+        }
+    )
+    data = rows()
+    data[F] = [(*row, of) for row, of in zip(data[F], ("early", "late", "late"), strict=True)]
+    data[BATCHES] = [("early", date(2026, 7, 5)), ("late", date(2026, 7, 20))]
+    return known, data
+
+
+def made(first: int, last: int) -> Period:
+    on = ColumnRef(table=BATCHES, column="made")
+    return Period(start=date(2026, 7, first), end=date(2026, 7, last), column=on)
+
+
+def test_the_period_on_the_date_of_the_row_each_fact_belongs_to_keeps_those_facts():
+    known, data = batched()
+    assert counts(ran(known, asked(period=made(1, 10)), data)[1]) == {"a": 1, "b": 1}
+    assert counts(ran(known, asked(period=made(11, 31)), data)[1]) == {"a": 2, "b": 1}
+
+
+@pytest.mark.parametrize(
+    "change", [{"verification": None}, {"parent_unique": None}, {"parent_repeats": 1}]
+)
+def test_the_period_s_relationship_is_verified_as_every_other_the_facts_are_read_by(change):
+    known, data = batched()
+    known = changed_join(known, J_FT, **change)
+    with pytest.raises(PlanRefusal) as caught:
+        ran(known, asked(period=made(1, 10)), data)
+    assert_unverified(caught, J_FT)
+    # Asked by the facts' own day, that relationship is not read.
+    own = Period(start=date(2026, 7, 2), end=date(2026, 7, 2))
+    assert counts(ran(known, asked(period=own), data)[1]) == {"a": 1, "b": 1}
+
+
 def test_metric_and_user_conditions_filter_facts_before_any_category_group_is_created():
     known, data = world(), rows()
     metric = MetricKnowledge(

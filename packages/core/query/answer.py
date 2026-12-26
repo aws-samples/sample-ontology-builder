@@ -616,7 +616,10 @@ def _compiled(
             told=told,
             said=public_message() if record_shape else error.text,
             refusal=_refusal(UNVERIFIED, {}) if record_shape else _refusal(error.code, params),
+            # A date of rows met on their newest day alone (period.column_one_day) is read so
+            # as a condition too: no other spec says it, a later path does.
             ended=record_shape
+            or error.code == "period.column_one_day"
             or (error.code == "plan.unplanned" and _kept_whole(spec, str(params.get("field")))),
             figures=error.figures if isinstance(error, plan_compiler.PartUnmet) else (),
         )

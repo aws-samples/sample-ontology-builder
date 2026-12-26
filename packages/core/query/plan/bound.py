@@ -842,6 +842,22 @@ class BoundPeriod:
     covered_from: date | None = None
     # A part's period moved from the question's (definition table shift.period).
     shift: Shift | None = None
+    # On the date of the row each counted row belongs to (definition table period.parent),
+    # the days above are of that date's table; the counted rows' own table holds these.
+    rows_until: date | None = None
+    rows_from: date | None = None
+
+    @property
+    def on_parent(self) -> bool:
+        """Whether its date is that of the row each counted row belongs to."""
+        return self.column is not None and bool(self.column.via)
+
+    @property
+    def rows_held(self) -> tuple[date | None, date | None]:
+        """The newest and the first day the counted rows' own table holds."""
+        if self.on_parent:
+            return self.rows_until, self.rows_from
+        return self.covered_until, self.covered_from
 
 
 @dataclass(frozen=True)

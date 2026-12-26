@@ -162,9 +162,13 @@ def _overlapping(
     """The members a question's period reads of a table cut by time (time_partitions):
     those whose measured range on the period's column overlaps it, and every one whose
     range is not known; all of them for a question of no period, or of a period on
-    another column. Never none: the first member stays, its rows held to the period."""
-    ranges, column = _ranged(snapshot, [t.id for t in every])
+    another column or another table's (period.parent: the date of the row each belongs to
+    bounds no member). Never none: the first member stays, its rows held to the period."""
+    ids = [t.id for t in every]
+    ranges, column = _ranged(snapshot, ids)
     if not ranges or spec.period is None or _period_column(snapshot, spec) != column:
+        return every
+    if spec.period.column is not None and spec.period.column.table not in ids:
         return every
     start, end = spec.period.start.isoformat(), spec.period.end.isoformat()
     kept = tuple(

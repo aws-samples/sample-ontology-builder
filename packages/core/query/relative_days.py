@@ -24,7 +24,7 @@ from datetime import date, timedelta
 
 from core.documents.evidence import of_tables
 from core.knowledge.days import newest_day
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.sql import coverage
 from core.query.asked_words import READER
 from core.query.asked_words import asked as asked_sentence
@@ -201,16 +201,24 @@ def as_carried(question: str, spec: QuerySpec) -> QuerySpec:
     return spec.model_copy(update={"period": period.model_copy(update={"quote": None})})
 
 
-def data_clock(snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> date:
-    """The newest data of the first measure's table, for availability notes only."""
+def _dated_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[TableKnowledge]:
+    """The tables whose data says which days of the spec's period there are: those its figures
+    count, in their order; for a period named on another table's date (that of the row each
+    counted row belongs to, the definition table's period.parent), the table of that date."""
     metrics = {m.id: m for m in snapshot.metrics}
-    for m in spec.measures:
-        table_id = metrics[m.metric].table if m.metric in metrics else m.table
-        table = next((t for t in snapshot.tables if t.id == table_id), None)
-        newest = newest_day(table) if table is not None else None
-        if newest is not None:
-            return newest
-    return today
+    counted = [metrics[m.metric].table if m.metric in metrics else m.table for m in spec.measures]
+    named = spec.period or spec.period_relative
+    on = named.column if named is not None else None
+    if on is not None and on.table not in counted:
+        counted = [on.table]
+    tables = {t.id: t for t in snapshot.tables}
+    return [tables[t] for t in counted if t is not None and t in tables]
+
+
+def data_clock(snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> date:
+    """The newest day of the data its period is bounded by, for availability notes only."""
+    newest = (newest_day(table) for table in _dated_tables(snapshot, spec))
+    return next((day for day in newest if day is not None), today)
 
 
 _TODAY_REFERENCE = re.compile(
@@ -724,18 +732,13 @@ def told_lengths(notes: Sequence[Note]) -> list[str]:
 
 
 def data_span(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[date | None, date] | None:
-    """The first and newest days the spec's measured tables hold (the first unknown:
+    """The first and newest days the tables its period is bounded by hold (the first unknown:
     None), measured; None when no newest day is known."""
     from core.knowledge.days import earliest_day
 
-    metrics = {m.id: m for m in snapshot.metrics}
-    tables = {t.id: t for t in snapshot.tables}
     firsts: list[date] = []
     newests: list[date] = []
-    for m in spec.measures:
-        table = tables.get(metrics[m.metric].table if m.metric in metrics else m.table or "")
-        if table is None:
-            continue
+    for table in _dated_tables(snapshot, spec):
         if (newest := newest_day(table)) is not None:
             newests.append(newest)
             if (first := earliest_day(table)) is not None:

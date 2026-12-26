@@ -312,6 +312,39 @@ def test_no_pruning_without_a_recorded_column_or_on_another_time_column():
     assert read_months(got.sql) == ["2023_02"]
 
 
+def test_a_period_on_the_date_of_the_row_each_belongs_to_leaves_no_member_out():
+    """Definition table period.parent: the payments of the customers first paid for in February,
+    whatever month each was made in. The customers' date has the name the months are cut by, and
+    bounds no payment table."""
+    from datetime import date
+
+    from test_query_semantics import join
+
+    from core.query.plan import compile_plan
+    from core.query.spec import ColumnRef, Measure, Period, QuerySpec
+
+    snap, lead = ranged()
+    customers = table(
+        "tpch.customers",
+        [column("customer_id", "bigint", "identifier"), column("payment_date", "date", "time")],
+        role="dimension",
+        key_columns=["customer_id"],
+        key_verified=True,
+        label="고객",
+    )
+    ties = [join(t.id, customers.id, ("customer_id", "customer_id")) for t in snap.tables]
+    known = snap.model_copy(update={"tables": [*snap.tables, customers], "joins": ties})
+    period = Period(
+        start=date(2023, 2, 1),
+        end=date(2023, 2, 28),
+        column=ColumnRef(table=customers.id, column="payment_date"),
+        quote="2023년 2월",
+    )
+    amount = Measure(table=lead, aggregation="sum", column="amount", label="금액")
+    spec = QuerySpec(answerable=True, measures=[amount], period=period, combined=[lead])
+    assert read_months(compile_plan(known, spec, today_is=date(2026, 10, 26)).sql) == MONTHS
+
+
 def test_a_confirmed_familys_members_move_with_their_tables_ids():
     # The analysis confirms on its tables' physical names; the registry then gives every
     # table its id (identifier_source.registered_source): the family must move with them,

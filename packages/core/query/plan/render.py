@@ -852,6 +852,8 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
         and n.scope in ("partition", "row")
         and not isinstance(n.predicate, BoundPredicate)
     }
+    # The dates of a parent's row the period is on for some figure (period.parent).
+    theirs = {(c.table.id, c.name) for c in _period_columns(plan) if c.via}
     for moved in (p.period for p in (spec.parts or (spec,))):
         if moved is not None and moved.shift is not None:
             # Definition table shift.period: the days a moved figure was counted over.
@@ -977,7 +979,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     # The dates of this table the period is on (a part met beside it
                     # counts its own table on its own).
                     columns = sorted(
-                        {t.label for t in _period_columns(plan) if t.table.id == p.table.id}
+                        {
+                            _column_label(t) if t.via else t.label
+                            for t in _period_columns(plan)
+                            if p.table.id == (t.via[0].child if t.via else t.table.id)
+                        }
                     )
                     said.add(
                         n,
@@ -995,7 +1001,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 parts = [p] if isinstance(p, InPeriod) else list(p.parts)
                 for part in parts:
                     _unmeasured(said, n, part.column)
-                if isinstance(p, InPeriod) and len(_own_dates(table)) > 1:
+                if isinstance(p, InPeriod) and (p.column.table.id, p.column.name) in theirs:
+                    # The date of the row each belongs to, named with its table
+                    # (period.parent): by one name for the rows it is of too, met beside.
+                    said.add(n, note("period.on", column=_column_label(p.column)))
+                elif isinstance(p, InPeriod) and len(_own_dates(table)) > 1:
                     said.add(n, note("period.on", column=p.column.label))
             if isinstance(p, BoundPredicate):
                 _null_kept(said, n, p)
@@ -1013,12 +1023,13 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     _null_kept(said, n, own)
                 else:
                     _tree_notes(said, n, own, m.label)
+            held = n.empty.of or m.table
             if n.empty.past_data is not None:
-                named = m.table.label or m.table.name
+                named = held.label or held.name
                 newest = str(n.empty.past_data)
                 said.add(n, note("empty.after_newest", table=named, newest=newest))
             if n.empty.before_data is not None:
-                named = m.table.label or m.table.name
+                named = held.label or held.name
                 earliest = str(n.empty.before_data)
                 said.add(n, note("empty.before_earliest", table=named, earliest=earliest))
             if isinstance(n, TimedAgg) and n.period is not None:
