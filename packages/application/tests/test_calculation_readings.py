@@ -31,6 +31,7 @@ from application.knowledge.document_definitions import (
     _keep_pending,
     computed,
     counted_with,
+    pending,
     with_calculations,
 )
 from application.knowledge.expansion_intake import ExpansionIntake
@@ -48,7 +49,7 @@ from core.documents.model import (
     Segment,
 )
 from core.knowledge.definition_structure import read_definition
-from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation, for_questions
 from core.knowledge.model import STORED
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
@@ -97,10 +98,16 @@ def reader() -> CalculationReader:
 
 
 def ruled(
-    reader: CalculationReader, document: str, rules: dict[str, str], meaning: str = ""
+    reader: CalculationReader,
+    document: str,
+    rules: dict[str, str],
+    meaning: str = "",
+    role: str = "counts",
+    every: bool = False,
 ) -> None:
     """The document as its analysis states it (each word and `rules`, by what they say: the
-    word each bears on), and what its rules bear on kept beside it."""
+    word each bears on), and what its rules bear on kept beside it: each what `role` says of
+    the computing, of everything the document defines where it is of `every`."""
     words = {w: f"s{i}" for i, w in enumerate(dict.fromkeys(rules.values()))}
 
     def said(at: str, kind: str, text: str, term: str = "") -> DocumentStatement:
@@ -130,7 +137,7 @@ def ruled(
         model="synthetic",
         created_at=NOW,
         bearings=[
-            Bearing(statement=f"r{i}", on=[words[w]], role="counts")
+            Bearing(statement=f"r{i}", on=[] if every else [words[w]], every=every, role=role)
             for i, w in enumerate(rules.values())
         ],
     )
@@ -1647,3 +1654,136 @@ def test_rows_read_by_the_name_of_another_documents_figure_are_read_as_a_calcula
     # Told by the page that says the figure, published after it.
     assert counted_with(records, published("manual"), KNOWN, unplaced) == ["guide"]
     assert counted_with(registered([alone, usual]), published("manual"), KNOWN, unplaced) == []
+
+
+OVER_5 = {"table": "dw.moves", "column": "distance", "op": ">", "value": "5"}
+FAR_ROWS = {"mapped": True, "table": "dw.moves", "aggregation": "count", "conditions": [OVER_5]}
+OFF_MOVES = {**MOVES, "value": "XX", "label": "called off"}
+WHOLE = {
+    "en": ("Far move", "A move over 5.", "A move called off counts in nothing."),
+    "ko": ("먼 이동", "5를 넘는 이동.", "취소한 이동은 어떤 수에도 넣지 않는다."),
+    "ja": ("遠い移動", "5を超える移動。", "取り消した移動はどの数にも入れない。"),
+}
+
+
+@pytest.mark.parametrize("lang", WHOLE)
+def test_rows_a_sentence_says_whole_are_read_with_the_rule_said_of_them_elsewhere(
+    reader, monkeypatch, lang
+):
+    """2026-12-27: 76 definitions of eight businesses' documents were counted by their sentence
+    alone, each with a rule elsewhere in its document of what is counted, or of what a value
+    nobody wrote is taken for."""
+    word, says, rule = WHOLE[lang]
+    given = rules_given(monkeypatch)
+    far = said(word, says, structure=FAR_ROWS, usable=True)
+    ruled(reader, "guide", {rule: word}, says)
+    reader(KNOWN, [far], InMemoryExpansionRepository())
+    assert given == {word: [rule]}
+
+
+@pytest.mark.parametrize(
+    ("role", "is_read"),
+    [
+        ("counts", True),
+        ("once", True),
+        ("missing", True),
+        ("computes", True),
+        # Of the period or the group a question asks for, or of how it is shown.
+        ("date", False),
+        ("belongs", False),
+        ("empty", False),
+        ("shown", False),
+        ("holds", False),
+        (None, False),
+    ],
+)
+@pytest.mark.parametrize("every", [False, True])
+def test_a_rule_that_changes_the_number_alone_has_a_whole_sentence_read(
+    reader, monkeypatch, role, is_read, every
+):
+    word, says, rule = WHOLE["en"]
+    given = rules_given(monkeypatch)
+    far = said(word, says, structure=FAR_ROWS, usable=True)
+    ruled(reader, "guide", {rule: word}, says, role, every)
+    reader(KNOWN, [far], InMemoryExpansionRepository())
+    assert bool(given) is is_read
+
+
+@pytest.mark.parametrize(
+    ("structure", "is_read"),
+    [
+        (FAR_ROWS, True),
+        ({"mapped": True, "table": "dw.moves", "aggregation": "avg", "column": "distance"}, True),
+        # The rows of the one code it names; what each of several is called; a column.
+        ({"mapped": True, "code_labels": [OFF_MOVES]}, True),
+        ({"mapped": True, "code_labels": [OFF_MOVES, {**OFF_MOVES, "value": "OK"}]}, False),
+        ({"mapped": True, "table": "dw.moves", "column": "distance"}, False),
+    ],
+)
+def test_what_a_code_is_called_or_a_column_holds_is_no_rows_a_rule_changes(
+    reader, monkeypatch, structure, is_read
+):
+    word, says, rule = "Far move", "It is as the sheet says.", "A move called off counts for none."
+    given = rules_given(monkeypatch)
+    ruled(reader, "guide", {rule: word}, says)
+    reader(CODED, [said(word, says, structure=structure, usable=True)], registered([]))
+    assert bool(given) is is_read
+
+
+def test_a_rule_of_another_word_or_said_of_none_leaves_a_sentence_as_it_is(reader, monkeypatch):
+    word, says, rule = WHOLE["en"]
+    given = rules_given(monkeypatch)
+    far = said(word, says, structure=FAR_ROWS, usable=True)
+    ruled(reader, "guide", {rule: "Near move"}, says)
+    reader(KNOWN, [far], InMemoryExpansionRepository())
+    assert not given
+    # One no reading has placed yet says nothing of which it is of, and the words are read.
+    ruled(reader, "guide", {rule: word}, says)
+    del reader.files.items[bearings_key("p", "guide", 1)]
+    assert reader(KNOWN, [far], InMemoryExpansionRepository()) == [far] and not given
+
+
+def test_the_figures_come_first_then_the_words_and_last_what_a_sentence_says_whole(
+    reader, monkeypatch
+):
+    monkeypatch.setattr(module, "READ_AT_ONCE", 1)
+    given = rules_given(monkeypatch)
+    word, says, rule = WHOLE["en"]
+    part = {"mapped": False, "unmapped": ["-"], **left("condition")}
+    each = [
+        said(word, says, structure=FAR_ROWS, usable=True),
+        said("Odd move", "One nobody planned.", partial=part),
+        definition("Reach"),
+    ]
+    ruled(reader, "guide", {rule: word, "It is as it is.": "Reach"}, says)
+    reader(KNOWN, each, InMemoryExpansionRepository())
+    assert list(given) == ["Reach", "Odd move", word]
+
+
+@pytest.mark.parametrize("lang", WHOLE)
+def test_what_is_read_with_the_rule_is_what_a_question_is_given(reader, monkeypatch, lang):
+    """Held, it computes the word; held by nothing, the words are asked with, and the sentence
+    alone never again. Where the rule changes nothing the sentence stands."""
+    word, says, rule = WHOLE[lang]
+    far = said(word, says, structure=FAR_ROWS, usable=True, candidate_id="c1")
+    ruled(reader, "guide", {rule: word}, says)
+    less = {"all_of": [OVER_5, {**OVER_5, "op": "<", "value": "90"}]}
+    asked = {"asks": "Which are they?", "name": "-", "why": "no_column"}
+    for read, by_sentence in (
+        (held_over(far, "5"), True),
+        (held_over(far, "5").model_copy(), False),
+        (ReadCalculation(why="open", lacks=[asked]), False),
+        (ReadCalculation(why="readings_apart"), False),
+    ):
+        if not by_sentence and read.held:
+            read.held = {**read.held, "condition": less}
+        records = registered([far])
+        assert for_questions(KNOWN, pending(records, "p")) == [far]
+        monkeypatch.setattr(module.dc, "read", lambda *_a, _read=read, **_k: _read)
+        files = reader.files.items
+        reader.files.items = {at: kept for at, kept in files.items() if "/calculations/" not in at}
+        assert with_calculations(records, published("guide"), KNOWN, reader) == 1
+        [now] = for_questions(KNOWN, pending(records, "p"))
+        assert (now.structure is not None, now.usable) == (by_sentence, by_sentence)
+        assert now.read_as_words is not by_sentence
+        assert (now.calculation is not None and now.calculation.held) == read.held

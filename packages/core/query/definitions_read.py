@@ -207,7 +207,7 @@ def read_with(
                 holding[key].add(b.table)
 
     def labels_read(d: DocumentDefinition) -> bool:
-        for c in (d.structure or {}).get("code_labels") or []:
+        for c in d.said_whole.get("code_labels") or []:
             place = (c.get("table", ""), c.get("column", ""))
             if place[0] in tables or holding.get(concept_of.get(place, ""), set()) & tables:
                 return True

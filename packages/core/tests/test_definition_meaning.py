@@ -10,8 +10,19 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, snapshot, table
 
-from core.knowledge.document_definitions import DocumentDefinition
-from core.query.definition_meaning import compared, forms_of
+from core.analysis.json_text import JsonField
+from core.documents.given_rules import tables_read
+from core.knowledge.codes_told import places_told
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    ReadCalculation,
+    for_questions,
+    scoped,
+    with_document_labels,
+)
+from core.query.definition_meaning import compared, forms_of, short_of_rules, tells_rows
+from core.query.definitions_read import read_with
+from core.query.document_held import document_id
 
 CALLS, PAPERS, SHIPS = "port.calls", "port.papers", "port.ships"
 PORT = snapshot(
@@ -24,6 +35,12 @@ PORT = snapshot(
                 column("hours", "double", "measure"),
                 column("planned", "double", "measure"),
                 column("state", "string", "code", values=["IN", "OUT", "OFF"]),
+                column(
+                    "sheet",
+                    "string",
+                    "attribute",
+                    json_fields=[JsonField(path=["draft"], kind="number", seen=3)],
+                ),
             ],
             grain_columns=["call_id"],
         ).model_copy(update={"key_columns": ["call_id"]}),
@@ -156,3 +173,168 @@ def test_a_word_of_several_statements_means_what_all_of_them_say():
     assert compared(PORT, read(LONG), both) == "fewer"
     assert compared(PORT, both, read(STATES, LONG)) == "same"
     assert read() == [] and forms_of(PORT, [], []) == []
+
+
+# ======================================================================================
+# A sentence, and what its document rules of it elsewhere
+# ======================================================================================
+
+NOT_OFF = {"table": CALLS, "column": "state", "op": "!=", "value": "OFF"}
+HOURS = {"aggregation": "avg", "table": CALLS, "column": "hours", "label": "hours"}
+OPEN = {"why": "open", "lacks": [{"name": "-", "why": "no_column", "asks": "Which are they?"}]}
+
+
+def ruled(structure, calculation, word="Long call", says="A call of over 12 hours."):
+    """A definition its sentence was read to whole, and what was read of it with its rules."""
+    of = {"id": document_id("rules", word), "term": word, "words": "-", "table": CALLS}
+    if "kind" in (calculation or {}):
+        calculation = {"held": {**of, "whole": True, **calculation}}
+    d = DocumentDefinition(
+        document_id="rules",
+        document_name="Rules.pdf",
+        word=word,
+        meaning=says,
+        citations=["document:rules#analysis-1/segment-1"],
+        quotes=[says],
+        usable=True,
+        structure={"mapped": True, **structure} if structure else None,
+    )
+    d.calculation = ReadCalculation.model_validate(calculation) if calculation else None
+    return d
+
+
+def rows_of(*conditions):
+    [first, *more] = conditions
+    return {"kind": "condition", "condition": {"all_of": [first, *more]} if more else first}
+
+
+@pytest.mark.parametrize(
+    ("structure", "calculation", "is_short"),
+    [
+        # What the rules change, and what they leave as the sentence says it.
+        (LONG, rows_of(over("12"), NOT_OFF), True),
+        (LONG, rows_of(over("12.0")), False),
+        (LONG | {"table": PAPERS}, rows_of(over("12")), False),
+        # The rows of another table: of no one meaning that these rows tell.
+        (LONG | {"table": SHIPS}, rows_of(over("12")), True),
+        (COUNT | {"aggregation": "avg", "column": "hours"}, None, False),
+        (
+            COUNT | {"aggregation": "avg", "column": "hours"},
+            {"kind": "measures", "measures": [HOURS | {"filters": [NOT_OFF]}]},
+            True,
+        ),
+        (
+            COUNT | {"aggregation": "avg", "column": "hours"},
+            {"kind": "measures", "measures": [HOURS]},
+            False,
+        ),
+        # The rows of the one code it names.
+        ({"code_labels": [code("IN")]}, rows_of(over("IN", "state", "="), over("0")), True),
+        # Read with them to nothing that could be held, for whatever reason, by this release or
+        # by another.
+        (LONG, OPEN, True),
+        (LONG, {"why": "readings_apart"}, True),
+        (LONG, {"why": "read_together"}, True),
+        (LONG, {"held": {"kind": "of another release"}}, True),
+        # Not read with any: its sentence is all that is known of it.
+        (LONG, None, False),
+        # What codes are called, and which column a word is, stand whatever is counted.
+        (STATES, rows_of(NOT_OFF), False),
+        ({"table": CALLS, "column": "hours"}, rows_of(over("12")), False),
+        ({"table": CALLS, "column": "hours"}, OPEN, False),
+        # Read in part, or not at all, there is no structure to fall short.
+        (LONG | {"mapped": False}, rows_of(over("12"), NOT_OFF), False),
+        (None, OPEN, False),
+    ],
+)
+def test_a_structure_falls_short_where_the_rules_make_it_another_thing(
+    structure, calculation, is_short
+):
+    before = ruled(LONG, None, word="Other")
+    d = ruled(structure, calculation)
+    assert short_of_rules(PORT, [before, d]) == ({1} if is_short else set())
+    assert short_of_rules(PORT, []) == short_of_rules(PORT, [before]) == set()
+    # And so it is told from what is read of it later: by the calculation, or by nothing, never
+    # by the sentence.
+    if is_short:
+        kind = {"condition": ["rows"], "measures": ["figure"]}.get(calculation.get("kind"), [])
+        assert [f.kind for f in forms_of(PORT, [d], [])] == kind
+
+
+def test_a_field_of_a_json_column_is_a_column_both_may_read():
+    deep = over("9", "sheet.draft")
+    sentence = COUNT | {"conditions": [deep]}
+    assert short_of_rules(PORT, [ruled(sentence, rows_of(deep))]) == set()
+    assert short_of_rules(PORT, [ruled(sentence, rows_of(deep, NOT_OFF))]) == {0}
+
+
+SAID = {
+    "en": ("Long call", "A call of over 12 hours."),
+    "ko": ("긴 기항", "12시간을 넘게 머문 기항."),
+    "ja": ("長い寄港", "12時間を超えた寄港。"),
+}
+
+
+@pytest.mark.parametrize("lang", SAID)
+def test_a_question_is_given_what_was_read_of_all_the_document_says(lang):
+    """2026-12-27: rows were counted by the one sentence that names them, with those that the
+    same document leaves out a page on: 191 for 170."""
+    word, says = SAID[lang]
+    with_rules = rows_of(over("12"), NOT_OFF)
+    for calculation in (with_rules, OPEN):
+        d = ruled(LONG, calculation, word, says)
+        [asked] = for_questions(PORT, [d])
+        assert (asked.structure, asked.usable, asked.read_as_words) == (None, False, True)
+        assert (asked.word, asked.meaning, asked.calculation) == (word, says, d.calculation)
+    # One its rules leave as it is, and one of no rule, are what they were.
+    for calculation in (rows_of(over("12")), None):
+        d = ruled(LONG, calculation, word, says)
+        assert for_questions(PORT, [d]) == [d]
+
+
+def test_what_a_code_is_called_stands_whatever_is_counted_of_its_rows():
+    called = {"code_labels": [code("IN", "alongside")]}
+    by_state = f"SELECT state, COUNT(*) AS n FROM {CALLS} GROUP BY 1"
+    for calculation in (rows_of(over("IN", "state", "="), over("0")), OPEN, None):
+        port = PORT.model_copy()
+        d = ruled(called, calculation, says="It lies at the quay.")
+        port._document_definitions = held = for_questions(PORT, [d])
+        [state] = [c for c in with_document_labels(port).tables[0].columns if c.name == "state"]
+        assert state.value_labels["IN"].meaning == "alongside"
+        # So does which code and which table its document tells of, and the answers it named
+        # the codes of were read with it.
+        assert places_told(held[0]) == {(CALLS, "state", "IN")} and tables_read(held[0]) == {CALLS}
+        assert len(read_with(port, held, "How many by state?", by_state)) == 1
+    # What a reading in part puts beside a code is no name of it: a number each value takes.
+    partial = {**called, "mapped": False}
+    d = ruled(None, OPEN).model_copy(
+        update={"partial": partial, "usable": False, "read_as_words": True}
+    )
+    port._document_definitions = for_questions(PORT, [d])
+    [state] = [c for c in with_document_labels(port).tables[0].columns if c.name == "state"]
+    assert not state.value_labels
+
+
+@pytest.mark.parametrize("calculation", [rows_of(over("12"), NOT_OFF), OPEN])
+def test_one_given_in_its_words_is_still_of_the_columns_it_was_read_to(calculation):
+    """A person kept from a column its sentence, or what was read of the rules with it, is of is
+    given none of it."""
+    d = ruled(LONG, calculation, says="It stays past noon, 12 hours or more.")
+    _, given = scoped(PORT, [d], lambda _document: True)
+    assert [g.word for g in given] == [d.word]
+    [calls, *others] = PORT.tables
+    for kept in ("hours", "state"):
+        left = [c for c in calls.columns if c.name != kept]
+        view = PORT.model_copy(
+            update={"tables": [calls.model_copy(update={"columns": left}), *others]}
+        )
+        _, given = scoped(view, [d], lambda _document: True)
+        assert bool(given) is (kept == "state" and "kind" not in calculation)
+
+
+def test_rows_are_told_by_a_whole_structure_alone():
+    assert tells_rows(PORT, ruled(LONG, None))
+    assert tells_rows(PORT, ruled(COUNT | {"aggregation": "avg", "column": "hours"}, None))
+    assert tells_rows(PORT, ruled({"code_labels": [code("IN")]}, None))
+    for other in (STATES, {"table": CALLS, "column": "hours"}, LONG | {"mapped": False}, None):
+        assert not tells_rows(PORT, ruled(other, None))

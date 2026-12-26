@@ -343,6 +343,15 @@ class DocumentDefinition(BaseModel):
         return self.structure or self.partial or self._read_to
 
     @property
+    def said_whole(self) -> dict[str, Any]:
+        """The structure its sentence was read as whole, where a question is given its words in
+        its place too (_as_words): what is counted of its rows is another thing then, and what
+        its codes are called and which tables it is about are the same. A reading in part says
+        neither: the number each value takes stands there for a name."""
+        read = self.structure or self._read_to or {}
+        return read if self.structure or read.get("mapped") else {}
+
+    @property
     def by_rule(self) -> bool:
         """Whether a rule says it, for the rows it puts in the word's class: a definition's
         own reading assigns none (definition_structure.StructuredDefinition.assigns)."""
@@ -714,16 +723,18 @@ def still_held(
     (metric_names). One pending of a metric is told by its calculation where that was read
     since (metrics_told), and so is one a metric may count. One read as rows where its words
     name a figure another defines, whatever document says it, is no more than its words
-    (figures_named.built_on)."""
+    (figures_named.built_on); nor is one whose document rules more of its rows than its own
+    sentence says, but for what was read of both (definition_meaning.short_of_rules)."""
     from core.knowledge.definition_structure import StructuredDefinition, compare
     from core.knowledge.figures_named import built_on
     from core.knowledge.metric_names import MetricNames
+    from core.query.definition_meaning import short_of_rules
     from core.query.metrics_told import told_by_calculation
 
     if snapshot is None:
         return list(held)
-    built = built_on(snapshot, held)
-    held = [_as_words(snapshot, d) if i in built else d for i, d in enumerate(held)]
+    aside = built_on(snapshot, held).keys() | short_of_rules(snapshot, held)
+    held = [_as_words(snapshot, d) if i in aside else d for i, d in enumerate(held)]
     names, kept = MetricNames(snapshot), []
     by_id = names.valid
     for d in held:
@@ -1350,16 +1361,16 @@ def _names_given(
     lists, one that writes the code beside its name comes before a sentence only read to be
     of it. A code its list calls by itself is shown so, what a definition says of it its
     meaning alone."""
-    from core.knowledge.definition_structure import StructuredDefinition, says
+    from core.knowledge.definition_structure import CodeLabel, says
 
     best: dict[tuple[str, str], dict[str, dict[str, tuple[bool, bool, bool, str]]]] = {}
     called: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     itself: set[tuple[tuple[str, str], str, str]] = set()
     for d in held:
-        if not d.structure:
+        labels = [CodeLabel.model_validate(c) for c in d.said_whole.get("code_labels") or []]
+        if not labels:
             continue
         by = d.document_name or d.document_id
-        labels = StructuredDefinition.model_validate(d.structure).code_labels
         of = Counter((c.table, c.column) for c in labels)
         written = "\n".join([d.meaning, *d.items])
         for c in labels:

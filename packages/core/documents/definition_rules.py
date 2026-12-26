@@ -28,7 +28,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from types import MappingProxyType
 from typing import NamedTuple
 
-from core.documents.bearings import BEARING, DocumentBearings
+from core.documents.bearings import BEARING, DocumentBearings, Role
 from core.documents.given_rules import plain
 from core.documents.model import DocumentStatement
 
@@ -85,6 +85,24 @@ def rules_on(
     taken = {*met, *(b.statement for b in bearings.bearings if b.every), *bearings.unread}
     taken -= {s.id for s in stated if s.kind not in BEARING and plain(s.term) not in asked}
     return _given([s for s in statements if s.id in taken], said)
+
+
+# What a rule says that makes the number another whatever is asked of it: what is counted and
+# what never is, what counts once, what a value nobody wrote down is taken for, and how it is
+# made. The day or the group a row is in, and how a figure is shown, are a question's to have.
+_CHANGES: frozenset[Role] = frozenset({"counts", "once", "missing", "computes"})
+
+
+def words_changed(statements: Sequence[DocumentStatement], bearings: DocumentBearings) -> set[str]:
+    """The words (plain) that a document defines and whose own sentence is not all it says of
+    what is counted: a rule bears on that very sentence, or on everything the document defines,
+    and the number is another without it. "A long call: over 12 hours" is one condition, and a
+    page on, a call that was called off counts for nothing."""
+    of = {s.id: plain(s.term) for s in statements if s.term.strip()}
+    changing = [b for b in bearings.bearings if b.role in _CHANGES]
+    if any(b.every for b in changing):
+        return {*of.values()}
+    return {of[thing] for b in changing for thing in b.on if thing in of}
 
 
 def rulings(statements: Sequence[DocumentStatement]) -> list[str]:

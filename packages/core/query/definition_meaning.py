@@ -11,11 +11,17 @@ A word is computed by one form, or by several of its statements' (its column, an
 it). Two sets of them are `same`; one says `more` where it holds all of the other's and another
 beside; they are `apart` where what each has alone is another thing, told on rows; and what these
 rows do not tell is `untold`, never taken for a second meaning.
+
+A structure is read of a definition's own sentence, a calculation of that and of every rule of
+its documents that bears on it (application/documents/calculation_readings). Where the two are
+not one thing, the sentence was not the whole of it (`short_of_rules`).
 """
 
 from collections.abc import Sequence, Set
 from dataclasses import dataclass
 from typing import Literal
+
+from pydantic import ValidationError
 
 from core.knowledge.definition_structure import StructuredDefinition, _counts_rows, places_of
 from core.knowledge.document_definitions import DocumentDefinition, one_passage, together
@@ -73,20 +79,64 @@ class Form:
         return found
 
 
+def tells_rows(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> bool:
+    """Whether the structure a definition was read as whole says which rows its word means, or a
+    figure of them: what a rule said elsewhere may change. What a code is called, and which
+    column a word is, stand whatever is counted of its rows."""
+    if not d.structure or not d.structure.get("mapped"):
+        return False
+    read = StructuredDefinition.model_validate(d.structure)
+    return _of_structure(snapshot, read).kind in ("rows", "figure")
+
+
+def short_of_rules(snapshot: KnowledgeSnapshot, found: Sequence[DocumentDefinition]) -> set[int]:
+    """The definitions, by their place in `found`, whose structure is less than what their
+    documents say: read with the rules that bear on them they compute another thing, or
+    nothing that could be held. A question is given such a one by its words and by what was
+    read of all of it, never by its sentence alone (still_held)."""
+    read = [i for i, d in enumerate(found) if d.calculation is not None and d.structure]
+    if not read:
+        return set()
+    view = with_field_columns(snapshot)
+    return {i for i in read if tells_rows(view, found[i]) and not _says_as_much(view, found[i])}
+
+
+def _says_as_much(view: KnowledgeSnapshot, d: DocumentDefinition) -> bool:
+    """Whether a structure is the calculation read of the same definition; not where either reads
+    a column that is not in `view`."""
+    if d.calculation is None or d.calculation.held is None:
+        return False
+    try:
+        held = _of_held(HeldDefinition.model_validate(d.calculation.held))
+    except ValidationError:
+        return False
+    sentence = _of_structure(view, StructuredDefinition.model_validate(d.structure))
+    there = {(t.id, c.name) for t in view.tables for c in t.columns}
+    seen = held.columns() | sentence.columns() <= there
+    return seen and _means(view, sentence, held) == "same"
+
+
 def forms_of(
     snapshot: KnowledgeSnapshot,
     stated: Sequence[DocumentDefinition],
     others: Sequence[DocumentDefinition],
 ) -> list[Form]:
     """What the statements of one word of one document are computed by: the calculation read of
-    them all or its formula, else the structures they were read as whole. None of a word that
-    is its words alone. `others`: the definitions they are held among."""
+    them all or its formula, else the structures they were read as whole, none of them less than
+    what the document rules of it. None of a word that is its words alone. `others`: the
+    definitions they are held among."""
     if not stated:
         return []
     whole = together(stated)
     by_code = minted(snapshot, whole, others).held if one_passage(whole.parts) else None
     if held := by_code or as_read(snapshot, whole, others):
         return [_of_held(held)]
+    short = short_of_rules(snapshot, stated)
+    return by_structure(snapshot, [d for i, d in enumerate(stated) if i not in short])
+
+
+def by_structure(snapshot: KnowledgeSnapshot, stated: Sequence[DocumentDefinition]) -> list[Form]:
+    """What statements of one word are computed by as each sentence was read, by itself."""
     view = with_field_columns(snapshot)
     found: list[Form] = []
     for d in stated:

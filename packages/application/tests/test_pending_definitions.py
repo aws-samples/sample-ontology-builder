@@ -13,7 +13,7 @@ from application.knowledge.expansion_models import ReviewCase
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
-from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
 
 PROJECT = "p"
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
@@ -170,3 +170,19 @@ def test_the_same_documents_registered_twice_are_listed_alike():
         ("Rates.pdf", "Late stay"),
     ]
     assert first[-1][2] == "A late stay leaves after noon."
+
+
+def test_what_was_read_and_not_held_is_told_of_a_sentence_said_whole_alone():
+    """A definition of its words alone is that whatever was read of them. Of one its sentence
+    says whole, a reading of its document's rules that held nothing tells that it is less than
+    what the document says."""
+    records = InMemoryExpansionRepository()
+    unheld = ReadCalculation(why="readings_apart")
+    whole, words = definition("handbook", 1), definition("handbook", 2)
+    whole.structure = {"mapped": True, "table": "library.loan", "aggregation": "count"}
+    for d in (whole, words):
+        body = {"definition": d.model_dump(mode="json")}
+        body["calculation_diagnostic"] = unheld.model_dump(mode="json")
+        put(records, {f"{PENDING}handbook#{d.candidate_id}": body})
+        put(records, {f"CANDIDATE#{d.candidate_id}": {"status": "open"}})
+    assert [d.calculation for d in pending(records, PROJECT)] == [unheld, None]

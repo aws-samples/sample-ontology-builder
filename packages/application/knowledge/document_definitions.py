@@ -1665,8 +1665,11 @@ def pending(
 
     for row in every(records, project, PENDING):
         d = DocumentDefinition.model_validate(row.data["definition"], context=STORED)
-        if held(d):
-            found.append(d)
+        if not held(d):
+            continue
+        # A structure is less than what its document says where no calculation of all of it
+        # could be held (definition_meaning.short_of_rules); one of words alone is its words.
+        found += _of_row(row.key, row.data) if d.structure else [d]
     for row in every(records, project, CONTEXT):
         if not (alternatives := _held(row.data)):
             continue

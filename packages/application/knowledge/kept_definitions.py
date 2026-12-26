@@ -13,7 +13,8 @@ the catalog, held to its words by every check, stands while what it was read fro
 - the checks of now, which may be stricter than those it was read by (`_whole`; a calculation,
   core.query.document_calculation.as_read).
 
-Then, by the new analysis's own reading of the word: where it holds nothing, the earlier one
+Then, by the new analysis's own reading of the word (one whose rules are not read yet is read
+by its sentence, and says what that said before): where it holds nothing, the earlier one
 stands, unless it rests on a value its words do not say (`_assumed`: then what the new one
 leaves open is a question, once answered by a guess). Where it means the same, or less, the
 earlier one stands too, its candidate and whatever was decided of it with it. Where it says
@@ -35,7 +36,7 @@ from core.knowledge.document_definitions import DocumentDefinition, ReadFrom, on
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint, word
-from core.query.definition_meaning import compared, forms_of
+from core.query.definition_meaning import by_structure, compared, forms_of
 from core.query.document_calculation import unsaid_values
 
 type Column = tuple[str, str]
@@ -102,6 +103,10 @@ def kept(
         elif (means := compared(view, read, forms)) == "more":
             continue
         else:
+            # Its rules still to be read with it, its sentence says what it said before.
+            if not any(d.calculation for d in again):
+                sentence = by_structure(snapshot, stated)
+                means = "same" if compared(view, read, sentence) == "same" else means
             anew = [_as_read(d) for d in again] if means in ("apart", "untold") else []
             stated = [stated[0].model_copy(update={"read_anew": anew}), *stated[1:]]
         stand += stated

@@ -120,7 +120,7 @@ def tables_read(definition: DocumentDefinition) -> set[str]:
     """The tables a definition's reading reads: its structure's, each column its words name,
     its calculation's and those whose rows it keeps that one's by."""
     read = {table for table, _ in definition.named}
-    structure: dict[str, Any] = definition.structure or {}
+    structure = definition.said_whole
     read.add(structure.get("table") or "")
     for part in ("conditions", "comparisons", "related_rows", "code_labels", "reads"):
         for one in structure.get(part) or []:

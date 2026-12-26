@@ -11,6 +11,12 @@ is kept with the calculation, which is not used while the other says the word. O
 one row the number a word of its makes of many is open: an average compared, or classed, is no
 condition of a row (document_calculation.taken_of_one).
 
+A definition whose sentence says its rows whole is read too where a rule of its document said
+elsewhere changes what is counted of them (definition_rules.words_changed): "a long call: over 12
+hours" was counted with the calls called off, which a page on count for nothing (2026-12-27: of
+78 such in eight businesses, 76 had a rule on them). What is read of all of it decides then, and
+not what its sentence says alone (definition_meaning.short_of_rules).
+
 What a document says of one word in several statements is read as one definition, each of them
 answered for (core.knowledge.document_definitions.together), and every one of them keeps what was
 read: it has one id, and stands while the document says of the word what it said then.
@@ -55,7 +61,8 @@ from application.knowledge.document_definitions import (
 from application.knowledge.expansion_store import ExpansionRepository
 from core.analysis.athena import QueryResult
 from core.documents.bearings import DocumentBearings, parts_of
-from core.documents.definition_rules import Rule, rules_on, rules_saying, rulings
+from core.documents.definition_rules import Rule, rules_on, rules_saying, rulings, words_changed
+from core.documents.given_rules import plain
 from core.documents.model import DocumentAnalysis
 from core.knowledge.codes_told import Place, places_read, places_told
 from core.knowledge.document_definitions import (
@@ -75,6 +82,7 @@ from core.prompts import text
 from core.query import asked_relations
 from core.query import document_calculation as dc
 from core.query.definition_choice import definitions_said
+from core.query.definition_meaning import tells_rows
 from core.query.document_held import minted
 from core.query.plan.same_rows import Chain
 from core.query.read_again import standing
@@ -273,9 +281,31 @@ class CalculationReader:
         # its words alone (still_held), and what those compute is read as of any other's.
         known_of = [*(d for d in undecided if d.document_id != document), *stands]
         aside = {id(known_of[i]) for i in built_on(snapshot, known_of)}
+        analysed = passages.analysis
+
+        @cache
+        def stated(document_id: str) -> tuple[DocumentAnalysis, DocumentBearings | None] | None:
+            """What a document states and what its rules bear on (nothing, of one with no rule
+            to ask of, or read by code); None while that is still to be read."""
+            if (analysis := analysed(document_id)) is None:
+                return None
+            bearings = load_bearings(self.files, project, document_id, analysis.version)
+            if bearings is None and parts_of(analysis.statements):
+                its = self.documents.get(project, document_id)
+                if its is None or its.source is None or its.source.reading not in CODE_TIERS:
+                    return None
+            return analysis, bearings
+
+        ours = stated(document)
+        changed = words_changed(ours[0].statements, ours[1]) if ours and ours[1] else set()
+
+        def says_less(d: DocumentDefinition) -> bool:
+            """Whether a sentence says its rows whole, but for a rule said elsewhere that
+            changes what is counted of them."""
+            return plain(d.word) in changed and tells_rows(snapshot, d)
 
         def is_read(d: DocumentDefinition) -> bool:
-            return computed(d) or id(d) in aside
+            return computed(d) or id(d) in aside or says_less(d)
 
         if not any(map(is_read, stands)):
             return definitions
@@ -294,8 +324,6 @@ class CalculationReader:
         labelled._document_definitions = others
         known = with_document_labels(labelled)
 
-        analysed = passages.analysis
-
         def named_by(
             d: DocumentDefinition, related: list[DocumentDefinition]
         ) -> list[DocumentDefinition]:
@@ -303,19 +331,6 @@ class CalculationReader:
             while passages.place(found := dc.named_in(snapshot, d, related, words_said)):
                 pass
             return found
-
-        @cache
-        def stated(document_id: str) -> tuple[DocumentAnalysis, DocumentBearings | None] | None:
-            """What a document states and what its rules bear on (nothing, of one with no rule
-            to ask of, or read by code); None while that is still to be read."""
-            if (analysis := analysed(document_id)) is None:
-                return None
-            bearings = load_bearings(self.files, project, document_id, analysis.version)
-            if bearings is None and parts_of(analysis.statements):
-                its = self.documents.get(project, document_id)
-                if its is None or its.source is None or its.source.reading not in CODE_TIERS:
-                    return None
-            return analysis, bearings
 
         @cache
         def ruling() -> dict[str, list[str]]:
@@ -588,8 +603,14 @@ class CalculationReader:
                 failed += 1
                 log.warning("document.calculation_failed error=%s", type(error).__name__)
 
-        # A figure first: what rows a word means is often its structure's already.
-        to_read.sort(key=lambda one: not any(figured(part) for part in one.d.parts))
+        def waits(one: _Asked) -> int:
+            """A figure first: what rows a word means is often its structure's already, and
+            last those said whole."""
+            if any(figured(part) for part in one.d.parts):
+                return 0
+            return 2 if all(map(says_less, one.d.parts)) else 1
+
+        to_read.sort(key=waits)
 
         def spare() -> float:
             return self.remaining_s() - REGISTER_RESERVE_S

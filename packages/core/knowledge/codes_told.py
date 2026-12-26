@@ -43,7 +43,7 @@ def places_read(part: Any, table: str = "") -> Iterator[Place]:
 def places_told(d: DocumentDefinition) -> set[Place]:
     """The codes a definition says the meaning of, whole or in part, and the table each row of
     which is what it is of."""
-    read = d.structure or d.partial or {}
+    read = d.said_whole or d.partial or {}
     told: set[Place] = {
         (c["table"], c["column"], str(c["value"])) for c in read.get("code_labels") or []
     }

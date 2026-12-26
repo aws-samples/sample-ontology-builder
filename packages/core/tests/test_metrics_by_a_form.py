@@ -139,13 +139,17 @@ def test_what_its_calculation_does_not_tell_is_said_beside_the_metrics_answer():
     structure = structure_of(of("mark", "=", "bad"))
     d = as_registered(rows_of(of("mark", "=", "bad")), structure=structure)
     assert read(d, held) == ([], [], ["bad"])
-    # With no calculation held of it, its structure tells: as when a document is registered.
-    for without in (None, ReadCalculation(why="open")):
-        d.calculation = without
-        assert read(d, held) == ([], ["bad"], [])
-        assert read(d, called("Damaged crate")) == (["bad"], [], [])
+    # With no calculation read of it, its structure tells: as when a document is registered.
+    d.calculation = None
+    assert read(d, held) == ([], ["bad"], [])
+    assert read(d, called("Damaged crate")) == (["bad"], [], [])
     [found] = still_held(known(held), [d])
     assert "kilos" in found.reasons["yard.crate.bad"]
+    # Read with all its document says of it and not held, its sentence by itself tells nothing.
+    d.calculation = ReadCalculation(why="open")
+    [found] = still_held(known(held), [d])
+    assert (found.structure, found.read_as_words) == (None, True)
+    assert (found.equivalent, found.metrics, found.pending) == ([], [], [held.id])
     # Another column of the same rows was measured then, and is not here.
     weighed = structure_of(of("mark", "=", "bad"), aggregation="sum", column="kilos")
     late = metric("bad", "sum", "late_h", ("mark", "=", "bad"), label="Damaged crate")
@@ -156,10 +160,11 @@ def test_a_metric_of_another_subject_or_beside_words_alone_is_left():
     """The same word of a table nothing joins is no second definition of it."""
     apart = metric("lines", "count", None, at="yard.code", label="Damaged crate")
     structure = structure_of(of("mark", "=", "bad"))
-    for form in (None, rows_of(EITHER)):
+    marked = rows_of(of("mark", "=", "bad"))
+    for form in (None, marked):
         assert read(as_registered(form, structure=structure), apart) == ([], [], [])
     joined = metric("lines", "count", None, at=LINE, label="Damaged crate")
-    assert read(as_registered(rows_of(EITHER), structure=structure), joined) == ([], [], ["lines"])
+    assert read(as_registered(marked, structure=structure), joined) == ([], [], ["lines"])
     assert read(as_registered(None), called("Damaged crate")) == ([], [], [])
 
 
@@ -177,8 +182,9 @@ def test_a_question_computing_the_metric_is_asked_and_is_given_what_it_was(quest
     result, ran, _ = answered(view, question, by_metric)
     assert (result.status, ran) == ("needs_clarification", [])
     assert result.clarification.term == WORD and len(result.clarification.options) == 2
-    result, _, _ = answered(before, question, by_metric)
-    assert (result.status, result.rows) == ("answered", [["1"]]), result.message
+    # No metric's word, it is the document's: the rows its sentence was read as are not all.
+    result, ran, _ = answered(before, question, by_metric)
+    assert (result.status, ran) == ("not_answerable", [])
     # The document's, computed by its id, is asked of nowhere.
     [mine] = held_in(view)
     by_document = wrote({"aggregation": "count", "table": CRATE}, {"definition": mine})

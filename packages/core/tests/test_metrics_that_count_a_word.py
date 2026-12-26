@@ -168,5 +168,6 @@ def test_a_question_counting_by_the_metric_is_asked_which_is_meant(language):
     result, ran, _ = answered(view, question, by_metric)
     assert (result.status, ran) == ("needs_clarification", [])
     assert result.clarification.term == word and len(result.clarification.options) == 2
-    result, _, _ = answered(before, question, by_metric)
-    assert (result.status, result.rows) == ("answered", [["1"]]), result.message
+    # No metric's word, it is the document's: the rows its sentence was read as are not all.
+    result, ran, _ = answered(before, question, by_metric)
+    assert (result.status, ran) == ("not_answerable", [])

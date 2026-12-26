@@ -12,7 +12,7 @@ from test_calculation_reading import Writes, col, num, op
 from test_query_semantics import column, run, snapshot, table
 
 from core.documents.bearings import Bearing, DocumentBearings
-from core.documents.definition_rules import Rule, rules_on, rules_saying
+from core.documents.definition_rules import Rule, rules_on, rules_saying, words_changed
 from core.documents.model import DocumentStatement, Evidence
 from core.knowledge.document_definitions import (
     DocumentDefinition,
@@ -186,6 +186,20 @@ def test_a_word_the_document_does_not_state_has_no_rules():
     assert mine not in beside
     assert beside == [r for r in rules_on(BOOK, KNOWN, ["Takings"], []) if r != mine]
     assert mine in rules_on(BOOK, KNOWN, ["Takings"], [], ["takings"])
+
+
+def test_a_word_s_own_sentence_is_not_all_that_is_counted_of_it_where_a_rule_says_more():
+    # The rules that bear on the very sentence: of no word, of another, of the word itself.
+    assert words_changed(BOOK, KNOWN) == {"takings", "fill"}
+    own = said(9, "rule", "A bed nobody made is no bed.", "Fill")
+    of_it = bears(Bearing(statement="s9", on=["s5"], role="counts"))
+    assert words_changed([*BOOK, own], of_it) == {"fill"}
+    # Which day a row is of is a question's to ask for; what a rule says of a rule is its own.
+    assert not words_changed(BOOK, bears(Bearing(statement="s4", on=["s3", "s1"], role="date")))
+    assert not words_changed(BOOK, bears(Bearing(statement="s4", on=["s2"], role="counts")))
+    # One of everything changes every word.
+    every = bears(Bearing(statement="s0", every=True, role="once"))
+    assert words_changed(BOOK, every) == {"takings", "late stay", "fill"}
 
 
 def test_another_document_s_rules_that_say_the_word_are_given_whatever_it_defines():

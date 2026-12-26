@@ -8,7 +8,13 @@ from datetime import UTC, datetime
 import pytest
 
 from application.artifacts import InMemoryArtifactStore
-from application.knowledge.document_definitions import CONTEXT, PENDING, Comparer, pending
+from application.knowledge.document_definitions import (
+    CONTEXT,
+    PENDING,
+    Comparer,
+    pending,
+    with_calculations,
+)
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_models import Candidate
 from application.knowledge.expansion_registry import ExpansionRegistry
@@ -18,7 +24,11 @@ from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, p
 from core.analysis.interpret import Filter
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
 from core.knowledge.definition_structure import CodeLabel, DefinedCondition, StructuredDefinition
-from core.knowledge.document_definitions import DocumentDefinition, for_questions
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    ReadCalculation,
+    for_questions,
+)
 from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
@@ -26,6 +36,7 @@ from core.knowledge.model import (
     TableKnowledge,
     ValueLabel,
 )
+from core.query.document_held import document_id
 
 NOW = datetime(2026, 12, 26, tzinfo=UTC)
 PROJECT, LOANS = "p", "library.loan"
@@ -100,9 +111,12 @@ class Library:
             replaces=active.version if active else None,
         )
 
-    def analysed(self, *said, text=None, anew=True, **document) -> list[DocumentDefinition]:
+    def analysed(
+        self, *said, text=None, anew=True, calculations=None, **document
+    ) -> list[DocumentDefinition]:
         """`said`: each statement's word, its words, and the structure they are read as.
-        What a question is read with after it. Not `anew`: the same analysis registered again."""
+        What a question is read with after it. Not `anew`: the same analysis registered again.
+        `calculations`: what is read of them with the rules, where those are known already."""
         if anew:
             self.version, self.read_on = self.version + 1, self.snapshot.version
         read = {words: structure for _, words, structure in said}
@@ -126,7 +140,7 @@ class Library:
                 for i, (term, words, _) in enumerate(said)
             ],
         )
-        of = Document(
+        self.document = of = Document(
             id="handbook",
             project_id=PROJECT,
             name="Handbook.pdf",
@@ -140,9 +154,27 @@ class Library:
         comparer = Comparer(
             structure=lambda _snapshot, _tables, _word, words: read.get(words),
             text=lambda n: page if n == 0 else None,
+            calculations=calculations,
         )
         self.intake.document(of, analysis, comparer=comparer)
         return self.asked()
+
+    def ruled(self, word: str, *conditions) -> list[DocumentDefinition]:
+        """What was read since of a word with the rules of the handbook, onto its definitions: the
+        loans of `conditions`, or nothing that could be held."""
+        read = self.reads(word, *conditions)
+        with_calculations(self.registry.records, self.document, self.snapshot, read)
+        return self.asked()
+
+    def reads(self, word: str, *conditions):
+        """Who reads a word so, with the rules."""
+        each = [{"table": LOANS, "column": c, "op": op, "value": v} for c, op, v in conditions]
+        of = {"id": document_id("handbook", word), "term": word, "words": "-", "table": LOANS}
+        held = {**of, "kind": "condition", "whole": True, "condition": {"all_of": each}}
+        read = ReadCalculation(held=held) if each else ReadCalculation(why="readings_apart")
+        return lambda _known, found, _records: [
+            d.model_copy(update={"calculation": read}) for d in found
+        ]
 
     def asked(self) -> list[DocumentDefinition]:
         return for_questions(self.snapshot, pending(self.registry.records, PROJECT))
@@ -288,6 +320,37 @@ def test_read_as_another_thing_it_stands_with_what_the_other_says(lang, said_as)
     library.decide(before.candidate_id, "rejected")
     [after] = library.analysed((word, otherwise, longer))
     assert limits([after]) == [(word, ["days > 28"])] and not after.read_anew
+
+
+@pytest.mark.parametrize("lang", WORDS)
+def test_a_sentence_read_as_before_is_no_news_while_its_rules_are_still_to_be_read(lang):
+    """Which rules bear on a word is read after its sentence, and its calculation of both: until
+    then the new analysis has read what the old one had first, and there is nothing to choose."""
+    word, words, otherwise = WORDS[lang]
+    library = Library()
+    [before] = library.analysed((word, words, OVERDUE))
+    [before] = library.ruled(word, ("days", ">", "21"), ("state", "!=", "lost"))
+    assert before.structure is None and before.calculation.held
+    for again in (words, otherwise):
+        [after] = library.analysed((word, again, OVERDUE))
+        assert (after.candidate_id, after.meaning) == (before.candidate_id, words)
+        assert after.calculation == before.calculation and not after.read_anew
+    # Read as another thing, it is kept beside it; and so is what the sentence says alone, once
+    # that is all that is read of it with the rules.
+    [after] = library.analysed((word, otherwise, rows(("days", ">", "28"))))
+    assert after.calculation == before.calculation
+    assert [anew["structure"]["conditions"][0]["value"] for anew in after.read_anew] == ["28"]
+    alone = library.reads(word, ("days", ">", "21"))
+    [after] = library.analysed((word, otherwise, OVERDUE), calculations=alone)
+    assert after.calculation == before.calculation
+    [anew] = after.read_anew
+    assert [c["value"] for c in anew["calculation"]["held"]["condition"]["all_of"]] == ["21"]
+    # Where nothing could be held with the rules there is nothing to keep: the new analysis is
+    # read by itself, its rules to be read with it as the first one's were.
+    [after] = library.ruled(word)
+    assert (after.structure, after.usable, after.read_as_words) == (None, False, True)
+    [after] = library.analysed((word, otherwise, OVERDUE))
+    assert (after.meaning, limits([after])) == (otherwise, [(word, ["days > 21"])])
 
 
 def test_one_a_person_adopted_stands_as_it_was_read():
