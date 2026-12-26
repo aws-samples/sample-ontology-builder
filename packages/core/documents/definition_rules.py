@@ -16,9 +16,13 @@ the rules that say the word, summed every move (2026-12-24). They are asked of i
 (`rules_on`'s `beside`), as its own reading asks them. One that says the word and is of another
 its document defines is told as that (`Rule.about`): "clean it at a loss of 5%, or 30 days after
 the last time" is when a cleaning is due, and no part of what a glossary calls the loss to clean
-at; read as one, the 30 days were added to it (2026-12-25).
+at; read as one, the 30 days were added to it (2026-12-25). Not where what it is of are kinds of
+the word itself: a memo that works one example by the old way and one by the new defines both,
+and its rules of the word hang on them. Told as another word's, what the memo changes was taken
+for no part of the figure it changes (`Rule.kinds`, 2026-12-26).
 """
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from types import MappingProxyType
@@ -40,6 +44,9 @@ class Rule(NamedTuple):
     # What its document states it of, where the definition is neither that nor says it: it is a
     # rule of that, and says this one's word in passing.
     about: str = ""
+    # The same, where each of those is the definition's word told apart ("load by the old way")
+    # and the rule says the word by its own name: it may be a rule of the word itself.
+    kinds: str = ""
 
     def words(self) -> str:
         return f"{self.says}\n{self.quote}" if self.quote else self.says
@@ -100,20 +107,35 @@ def rules_saying(
     saying = [
         s for s in statements if s.kind in BEARING and (says(s.text) or says(s.evidence.quote))
     ]
-    return _given(saying, said, _of_others(statements, bearings, words))
+    of = _of_others(statements, bearings, words)
+    mine = {plain(w) for w in words}
+
+    def named(text: str) -> set[str]:
+        return mine & {plain(w) for w in says(text)}
+
+    def names_the_word(s: DocumentStatement) -> bool:
+        """Whether what a rule is of are kinds of the word, and it says the word beside them."""
+        kinds = of.get(s.id, [])
+        rest = f"{s.text}\n{s.evidence.quote}"
+        for kind in sorted(kinds, key=len, reverse=True):
+            rest = re.sub(re.escape(kind), " ", rest, flags=re.IGNORECASE)
+        every = [named(kind) for kind in kinds]
+        return all(every) and bool(named(rest) & set().union(*every))
+
+    return _given(saying, said, of, {s.id for s in saying if names_the_word(s)})
 
 
 def _of_others(
     statements: Sequence[DocumentStatement],
     bearings: DocumentBearings | None,
     words: Collection[str],
-) -> dict[str, str]:
+) -> dict[str, list[str]]:
     """What each rule is of, by the word it defines itself and those of what it bears on (of a
     rule, what that one is of), where none of them is one of `words`. One of no word, and one
     of everything its document defines, may be of any."""
     mine, terms = {plain(w) for w in words}, {s.id: s.term.strip() for s in statements}
     on = {b.statement: b.on for b in bearings.bearings} if bearings is not None else {}
-    found: dict[str, str] = {}
+    found: dict[str, list[str]] = {}
     for s in statements:
         if s.kind not in BEARING:
             continue
@@ -122,21 +144,25 @@ def _of_others(
             met += [x for x in on.get(thing, ()) if x not in met]
         of = dict.fromkeys(term for x in met if (term := terms.get(x)))
         if of and not mine & {plain(term) for term in of}:
-            found[s.id] = ", ".join(of)
+            found[s.id] = list(of)
     return found
 
 
 def _given(
     statements: Sequence[DocumentStatement],
     said: Collection[str],
-    about: Mapping[str, str] = MappingProxyType({}),
+    about: Mapping[str, Sequence[str]] = MappingProxyType({}),
+    kinds: Collection[str] = (),
 ) -> list[Rule]:
-    """Statements as rules, one said twice once, those said by what is given already left."""
+    """Statements as rules, one said twice once, those said by what is given already left.
+    `about`: the words each is of, where the definition is of none of them; `kinds`: those of
+    which these are kinds of its word."""
     whole = [plain(x) for x in said]
     given: dict[str, Rule] = {}
     for s in statements:
         text, quote = plain(s.text), s.evidence.quote.strip()
         if text not in given and not any(text in x for x in whole):
             words = "" if plain(quote) == text else quote
-            given[text] = Rule(s.text.strip(), words, about=about.get(s.id, ""))
+            of = {"kinds" if s.id in kinds else "about": ", ".join(about.get(s.id, ()))}
+            given[text] = Rule(s.text.strip(), words, **of)
     return list(given.values())

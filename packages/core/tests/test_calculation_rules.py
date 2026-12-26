@@ -228,16 +228,81 @@ def test_a_rule_of_what_another_document_defines_says_what_it_is_of():
 
     def about(*words: str, read: DocumentBearings | None = bearings) -> dict[str, str]:
         rules = rules_saying(memo, says, [], read, words)
-        return {r.says.split()[-1]: r.about for r in rules}
+        return {r.says.split()[-1]: r.about or (r.kinds and f"kinds {r.kinds}") for r in rules}
 
     # One of nothing the memo defines, or of all of it, may be of any word.
     of_none = {"cot.": "", "euros.": ""}
-    of_others = {"none.": "Old takings", "apart.": "Old takings", "900.": "Good day"}
+    # What it calls the old takings are takings: a rule of them that says the word may be its.
+    old = "kinds Old takings"
+    of_others = {"none.": old, "apart.": old, "900.": "Good day"}
     assert about("Takings", "price") == of_none | of_others | {"price.": ""}
     assert about("Takings") == of_none | of_others | {"price.": "Old takings, Price"}
     assert about("good  day", "Old takings", "Price") == dict.fromkeys(about("Takings"), "")
     # What its rules bear on not read, the words they define themselves are known.
     assert {k for k, of in about("Takings", read=None).items() if of} == {"900."}
+
+
+@pytest.mark.parametrize(
+    ("word", "old", "new", "rule", "alone", "another"),
+    [
+        (
+            "Takings",
+            "Takings by the old way",
+            "Takings by the new way",
+            "From 1 May 2026 takings count a cot.",
+            "Takings by the new way are 18.",
+            "Good day",
+        ),
+        (
+            "매출",
+            "옛 방식 매출",
+            "새 방식 매출",
+            "2026년 5월 1일부터 매출을 낼 때 간이침대도 센다.",
+            "새 방식 매출은 18이다.",
+            "좋은 날",
+        ),
+        (
+            "売上",
+            "旧方式の売上",
+            "新方式の売上",
+            "2026年5月1日から売上には簡易ベッドも数える。",
+            "新方式の売上は18である。",
+            "良い日",
+        ),
+    ],
+)
+def test_a_rule_of_kinds_of_the_word_that_says_the_word_may_be_of_the_word(
+    word, old, new, rule, alone, another
+):
+    """A memo works an example by the old way and one by the new, and its rules hang on both."""
+    memo = [said(0, "metric", "18.", old), said(1, "metric", "20.", new)]
+    memo += [said(2, "rule", rule), said(3, "rule", alone)]
+    memo.append(said(4, "metric", "900.", another))
+    says = definitions_said(HOTEL, [word])
+
+    def given(*on: str) -> dict[str, tuple[str, str]]:
+        read = bears(Bearing(statement="s2", on=list(on)), Bearing(statement="s3", on=["s1"]))
+        return {r.says: (r.about, r.kinds) for r in rules_saying(memo, says, [], read, [word])}
+
+    assert given("s0", "s1")[rule] == ("", f"{old}, {new}")
+    # One that says the kind alone says nothing of the word, and is that kind's.
+    assert given("s0", "s1")[alone] == (new, "")
+    # Nor is one of another word beside them.
+    assert given("s0", "s4")[rule] == (f"{old}, {another}", "")
+    assert given()[rule] == ("", "")
+    # What it says is told as of kinds, and is carried out as a rule of the word is.
+    of = Rule(rule, of="Memo.pdf", kinds=f"{old}, {new}")
+    [told] = dc._given(definition(word, "."), [], [of], {})["rules"]
+    assert (told["kinds"], "about" in told) == (f"{old}, {new}", False)
+    many = where(">", "5", "guests")
+    counts = {"kind": "condition", "condition": many, "rules": uses("computed")}
+    rows = definition("Full stay", FULL)
+    more = Rule("A full stay has more than 5 guests.", of="Memo.pdf")
+    aside = {"left_out": [{"quote": "more than 3 guests", "why": "note"}]}
+    assert held(rows, counts | aside, more._replace(kinds="Full stay of the old way")).whole
+    assert faults(rows, counts | aside, more._replace(about="Stays to look at")) == [
+        "rule_of_another"
+    ]
 
 
 # ---- every rule given is answered ----------------------------------------------------

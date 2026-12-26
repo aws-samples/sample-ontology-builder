@@ -1012,6 +1012,7 @@ def _given(
             | ({"quote": r.quote} if r.quote else {})
             | ({"document": r.of} if r.of else {})
             | ({"about": r.about} if r.about else {})
+            | ({"kinds": r.kinds} if r.kinds else {})
             for n, r in enumerate(rules, 1)
         ]
     return given
