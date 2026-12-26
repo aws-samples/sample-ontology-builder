@@ -460,6 +460,15 @@ JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in
 # the question asks of (its conditions, its days, its rows elsewhere and what is said beside
 # the id) and then the number of those. Beside it stands only what is computed of it.
 
+# D52 (definition table agg.spread) How far apart the values of a figure lie: the square of how far
+# each is from their average, added up and divided by how many values there are (var_pop) or by
+# one less (var_samp), or the square root of that (stddev_pop, stddev_samp). The values are those
+# an average reads (D33, D46): a column's or one computed on each row, of a number type, a row
+# of none left out. No value, no spread; one value alone lies 0 from itself, and tells nothing of
+# the values it would be a sample of: no var_samp and no stddev_samp. No group's is made of its
+# parts' (D11, I5): each is of the rows it counts.
+SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
+
 # D55 (definition table order.asked) A question may order its rows by several things: by the
 # first; those alike in it by the next; those alike in every one of them as the breakdown's keys
 # put them (D11). A measure is highest first (`lowest`: the other way); a dimension by its values
@@ -1949,7 +1958,8 @@ def _unknown_if_missing(m: Measure, agg: str, column: str | None, divide: str | 
     read = column is not None or m.expression is not None
     if agg == "count" and not (read or divide or m.denominator_scope or m.repeats):
         return False
-    if agg not in ("sum", "avg", "min", "max") or not read or divide or m.denominator_scope:
+    reads_each = agg in ("sum", "avg", "min", "max") or agg in SPREADS
+    if not reads_each or not read or divide or m.denominator_scope:
         raise uncovered("plan.unplanned", "a figure left unknown of this kind")
     return True
 
@@ -2049,7 +2059,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
             data.column(table, column)
         elif agg not in ("count",) and m.gap is None and m.between is None and not m.expression:
             raise Undefined("measure.column", f"{agg} needs a column")
-    numbers = ("sum", "avg", "median", "p90", "p95", "p99")
+    numbers = ("sum", "avg", "median", "p90", "p95", "p99", *SPREADS)
     if agg in numbers and column and not _numeric(data.column(table, column).type):
         # Of numbers only: Trino has no sum, average or percentile of text, a date or a
         # boolean (conformance/trino.json: FUNCTION_NOT_FOUND).
@@ -2163,7 +2173,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
 # D33: a number computed on each row
 # ======================================================================================
 
-_EXPRESSION_AGGREGATIONS = ("sum", "avg", "min", "max")
+_EXPRESSION_AGGREGATIONS = ("sum", "avg", "min", "max", *SPREADS)
 _INTEGERS = ("tinyint", "smallint", "int", "integer", "bigint")
 
 
@@ -3493,7 +3503,19 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
         return min(values)
     if agg == "max":
         return max(values)
+    if agg in SPREADS:
+        return _spread(agg, [Fraction(v) for v in values])
     raise uncovered("measure.aggregation", agg)
+
+
+def _spread(agg: str, values: list[Fraction]) -> float | None:
+    """D52, exact until it is told."""
+    among = len(values) - 1 if agg.endswith("_samp") else len(values)
+    if not among:
+        return None
+    average = sum(values) / Fraction(len(values))
+    squared = float(sum((v - average) ** 2 for v in values) / among)
+    return math.sqrt(squared) if agg.startswith("stddev") else squared
 
 
 def _order_value(v: Any) -> Any:

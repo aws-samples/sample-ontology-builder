@@ -120,12 +120,14 @@ from core.query.plan.held import _walk, literals, own_numbers, said_numbers, wri
 from core.query.same_figures import (
     classes_alike,
     conditions_alike,
+    digits_lost,
     figures_alike,
     measures_alike,
     one_name,
 )
 from core.query.spec import (
     CASE_BRANCHES,
+    SPREADS,
     Case,
     ColumnRef,
     ColumnsCompared,
@@ -507,6 +509,11 @@ class Record(BaseModel):
     codes: list[CodeSaid] = Field(
         default=[], description="each code used that the words do not write as the code itself"
     )
+    divisor_said: str | None = Field(
+        default=None,
+        description="only of a variance or a standard deviation: the words that tell whether it "
+        "is divided by how many values there are or by one less, copied exactly",
+    )
     left_out: list[LeftOut] = []
     missing: list[CalculationLack] = []
 
@@ -549,6 +556,11 @@ class Reading:
         """What it computes, to be walked."""
         one = (self.figure, self.condition, self.labels, self.over)
         return [x for x in (*one, *self.limits, *self.measures) if x is not None]
+
+    def of_many(self) -> list[Sequence[Measure]]:
+        """The numbers of many rows it computes, with those they are made of: its own, and those
+        of each thing they are of."""
+        return [self.measures, *([self.over.measures] if self.over is not None else [])]
 
 
 def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
@@ -1141,6 +1153,8 @@ def held_to_words(
         *_unheld(view, reading),
         *astray,
         *_ever_unsaid(reading, whole),
+        *([_ROUNDED] if any(map(digits_lost, reading.of_many())) else []),
+        *([_DIVISOR_UNSAID] if _divisor_unsaid(reading, whole) else []),
     ]
     if held is not None and (refused := unbound(view, held)) is not None:
         faults.append(Fault(refused[0], f"the catalog does not compute it: {refused[1]}"))
@@ -1474,7 +1488,8 @@ def _column_alone(d: DocumentDefinition, reading: Reading) -> bool:
     is computed: what they say of it (its sizes, its rows) is not in it. An aggregate is so
     where the reading leaves some of the words out ("0 to 90, above 40 is worn", all of it
     added up): "the average price of a stay" is one, whatever kind of statement it was kept
-    as, and so are words that say how often each one counts (`pair`)."""
+    as, and so are words that say how often each one counts (`pair`), or what a variance is
+    divided by."""
     if any(figured(p) or (p.partial or {}).get("aggregation") for p in d.parts):
         return False
     if reading.figure is not None:
@@ -1485,7 +1500,8 @@ def _column_alone(d: DocumentDefinition, reading: Reading) -> bool:
     ):
         return False
     (only,) = reading.measures
-    values = only.column is not None and only.aggregation not in ("count", "count_distinct")
+    said = {"count", "count_distinct"} | SPREADS
+    values = only.column is not None and only.aggregation not in said
     return values and not only.filters and reading.record.pair is None
 
 
@@ -2088,6 +2104,32 @@ def _ever_unsaid(reading: Reading, whole: str) -> list[Fault]:
             "row counts whenever it is of, nothing stands there",
         )
     ]
+
+
+_ROUNDED = Fault(
+    "rounding",
+    "it takes one total or average of many rows from another as large, and where the values lie "
+    "near one another and far from 0 what is left is how the two were rounded. How far apart "
+    "values lie is written by its own function: VAR_POP or STDDEV_POP where the words divide by "
+    "how many there are, VAR_SAMP or STDDEV_SAMP where by one less",
+)
+_DIVISOR_UNSAID = Fault(
+    "divisor",
+    "it computes a variance or a standard deviation, and `divisor_said` quotes no words that tell "
+    "whether that is divided by how many values there are or by one less: copy them exactly, or "
+    "where the words do not tell, ask in `missing` whether the values are all there are or some "
+    "taken from more",
+)
+
+
+def _divisor_unsaid(reading: Reading, whole: str) -> bool:
+    """Whether a variance is computed, or its square root, and what it is divided by is quoted
+    from none of the words (`whole`): of the two there are, which one is not the model's to
+    choose."""
+    if not any(m.aggregation in SPREADS for totals in reading.of_many() for m in totals):
+        return False
+    said = reading.record.divisor_said or ""
+    return not said.strip() or not _written_in(said, _flat(whole))
 
 
 # A code: its table, its column, and the value as the column holds it.

@@ -1236,3 +1236,112 @@ def test_a_relation_is_written_with_the_words_that_tell_it_or_none():
     del wrote["through"][0]["said"]
     [fault] = dc.held_to_words(told, LOAD, [], wrote)
     assert fault.code == "form" and "through.0.said" in fault.said
+
+
+# ---- how far apart many values lie ---------------------------------------------------
+
+
+def spread_by(sql: str, said: str | None = None, **more) -> dict:
+    """A measure over many rows, with what is quoted for the divisor of a variance in it."""
+    measures = [{"label": "Heat spread", "sql": sql}]
+    return {"kind": "measures", "measures": measures, "divisor_said": said, **more}
+
+
+def writes_sql(*records: dict) -> Writes:
+    """A model that writes these as they stand."""
+    model = Writes()
+    model.records = list(records)
+    return model
+
+
+@pytest.mark.parametrize(
+    ("words", "said", "sql", "aggregation"),
+    [
+        (
+            "Heat spread is the population standard deviation of the heat of the checks.",
+            "population standard deviation",
+            "STDDEV_POP(checks.heat)",
+            "stddev_pop",
+        ),
+        (
+            "열 편차는 점검에서 잰 열의 표본표준편차로 본다.",
+            "표본표준편차",
+            "STDDEV_SAMP(checks.heat)",
+            "stddev_samp",
+        ),
+        ("熱のばらつきは点検の熱の母分散とする。", "母分散", "VAR_POP(checks.heat)", "var_pop"),
+        # The SQL function its document writes says it.
+        ("Heat spread is STDDEV(heat).", "STDDEV(heat)", "STDDEV(checks.heat)", "stddev_samp"),
+        # As its formula does: the square's 2 and the 1 of "n - 1" are the variance's own.
+        (
+            "Heat spread is SUM((heat - mean)^2) / (n - 1), over the n checks of a machine.",
+            "/ (n - 1)",
+            "VAR_SAMP(checks.heat)",
+            "var_samp",
+        ),
+        (
+            "Heat spread is the mean of POWER(heat - mean, 2) over all checks.",
+            "the mean of POWER(heat - mean, 2)",
+            "VAR_POP(checks.heat)",
+            "var_pop",
+        ),
+    ],
+)
+def test_a_variance_is_held_by_the_words_that_say_what_it_is_divided_by(
+    words, said, sql, aggregation
+):
+    of = definition("Heat spread", words)
+    found = dc.held_to_words(PLANT, of, [], spread_by(sql, said))
+    assert isinstance(found, ReadCalculation) and found.held, found
+    [measure] = HeldDefinition.model_validate(found.held).measures
+    assert (measure.aggregation, measure.column, found.left_out) == (aggregation, "heat", [])
+    # What its sizes are called is left out of it, as of any number the words compute.
+    of_sizes = definition("Heat spread", f"{words} Above 7 is uneven.")
+    aside = spread_by(sql, said, left_out=[left_out("Above 7 is uneven.")])
+    found = dc.held_to_words(PLANT, of_sizes, [], aside)
+    assert isinstance(found, ReadCalculation) and found.left_out == ["Above 7 is uneven."]
+    # Quoted from no words, or from others than its own, which of the two it is was chosen.
+    for unsaid in (None, "", "  ", "divided by the number of machines"):
+        [fault] = dc.held_to_words(PLANT, of, [], spread_by(sql, unsaid))
+        assert fault.code == "divisor" and "`missing`" in fault.said
+
+
+def test_a_variance_with_no_words_for_its_divisor_is_asked_about():
+    """Told once that nothing says it, the model asks, and its owner answers in plain words."""
+    of = definition("Heat spread", "Heat spread is the standard deviation of the heat.")
+    asks = "Are these checks all there are (divide by how many), or some of them (by one less)?"
+    lack = {"name": "standard deviation", "why": "other", "asks": asks}
+    asked_back = {"kind": "none", "missing": [lack]}
+    model = writes_sql(spread_by("STDDEV_POP(checks.heat)"), asked_back)
+    found = read(model, of)
+    assert (found.held, found.why, len(model.asked)) == (None, "open", 2)
+    assert [x.asks for x in found.lacks] == [asks]
+    # Of two readings that each take another for said, neither is held until a third is made.
+    of = definition("Heat spread", "Heat spread is the standard deviation, by n or by n less 1.")
+    by_all, by_less = (
+        spread_by(f"STDDEV_{which}(checks.heat)", said, left_out=[left_out("by n or by n less 1")])
+        for which, said in (("POP", "by n"), ("SAMP", "by n less 1"))
+    )
+    model = writes_sql(by_all, by_less, by_all)
+    assert read(model, of).held is not None and len(model.asked) == 3
+
+
+def test_the_words_of_a_rule_it_carries_out_say_a_divisor_too():
+    of = definition("Heat spread", "Heat spread is the standard deviation of the heat.")
+    rule = Rule("A standard deviation divides by one less than the number of checks.")
+    wrote = spread_by("STDDEV_SAMP(checks.heat)", "one less than the number of checks")
+    for use, held_ in (("computed", True), ("unchanged", False)):
+        found = dc.held_to_words(PLANT, of, [], wrote | {"rules": [{"n": 1, "use": use}]}, [rule])
+        assert isinstance(found, ReadCalculation) is held_
+        assert held_ or [f.code for f in found] == ["divisor"]
+
+
+def test_a_variance_made_of_averages_is_told_to_be_written_by_its_own_function():
+    of = definition("Heat spread", "Heat spread is the population variance of the heat.")
+    by_sums = "AVG(checks.heat * checks.heat) - AVG(checks.heat) * AVG(checks.heat)"
+    [fault] = dc.held_to_words(PLANT, of, [], spread_by(by_sums))
+    assert fault.code == "rounding" and "VAR_POP" in fault.said
+    written_again = spread_by("VAR_POP(checks.heat)", "population variance")
+    model = writes_sql(*[spread_by(by_sums), written_again] * 2)
+    found = read(model, of)
+    assert found.held is not None and len(model.asked) == 4

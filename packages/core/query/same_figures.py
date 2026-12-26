@@ -20,6 +20,8 @@ out: 2026-12-24). A figure made of a number of each thing by itself is computed 
 have few of the rows and many (`_Things`): the average of their averages is not that of all the
 rows. A calculation that uses what is not computed here (Uncomputed) is the same only as one
 written the same (core.query.plan.held.canonical).
+
+Whether a calculation keeps its digits is told on such rows too (`digits_lost`).
 """
 
 import math
@@ -28,18 +30,23 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import date
+from fractions import Fraction
+from functools import cache
 from itertools import pairwise
 from typing import Any, Protocol
 
 from core.knowledge.days import day_of
 from core.query.plan.expression import as_written, brought_to, exact
-from core.query.plan.held import _walk, canonical
+from core.query.plan.held import _rewritten, _walk, canonical
 from core.query.spec import (
+    SPREADS,
     Between,
+    ColumnRef,
     ColumnsCompared,
     Condition,
     ConditionTree,
     DatePoint,
+    Derived,
     ElapsedTime,
     Expression,
     FigureFormula,
@@ -81,6 +88,13 @@ _SECONDS = {"second": 1, "minute": 60, "hour": 3_600, "day": _DAY}
 _APART = 2 * _DAY
 # The day a question is asked of, on the line of all days: past any a document names.
 _TODAY = date(2222, 2, 2)
+# A number whose values lie near one another and far from 0 (`digits_lost`): its column here,
+# where they are, and how far from there.
+_CLOSE = "\x00close"
+_FAR, _NEAR = 1_000_000.0, 0.01
+# What the last digit of a double is of it; and how much of a step may be off before it is lost.
+_LAST_DIGIT = Fraction(1, 2**52)
+_GONE = Fraction(1, 1000)
 
 
 class _Time(int):
@@ -164,6 +178,126 @@ def _figures(
             for made, of in zip((a, b), of_each, strict=True)
         )
         yield one, other
+
+
+def digits_lost(measures: Sequence[Measure]) -> bool:
+    """Whether a figure takes a total of many rows from one so near it that what is left is how
+    the two were rounded, where the values of one number lie near one another and far from 0. The
+    average of their squares less the square of their average is how far apart they lie: of a
+    million and a few hundredths the two are one number to the last digit a double holds. One
+    total less another, a share or a growth keep their digits there. Each number that is added up
+    is taken so in turn, the others of every size."""
+    if all(m.derive is None for m in measures):
+        return False
+    read = [_on_each_row(m) for m in measures]
+    summed: list[tuple[str, Expression]] = []
+    for m in read:
+        if m.aggregation in ("sum", "avg") and m.expression is not None:
+            for x in (m.expression, *_read_of_a_row(m.expression)):
+                summed += [(m.table or "", x)] if (m.table or "", x) not in summed else []
+    try:
+        return any(_a_step_lost(_close(read, table, number)) for table, number in summed)
+    except Uncomputed:
+        return False
+
+
+def _on_each_row(m: Measure) -> Measure:
+    """`m` with what it adds up, or picks from, as a number computed on each row, though it is a
+    column's or the time between two dates."""
+    if m.aggregation in (None, "count", "count_distinct", "first", "last"):
+        return m
+    if m.column is not None:
+        number = Expression(column=ColumnRef(table=m.table or "", column=m.column))
+    elif m.between is not None and not any(map(_picked, (m.between.start, m.between.end))):
+        start, end = (
+            Moment(column=ColumnRef(table=p.table, column=p.column))
+            for p in (m.between.start, m.between.end)
+        )
+        unit = m.between.unit
+        number = Expression(
+            elapsed=ElapsedTime(start=start, end=end, unit=unit, whole=unit != "day")
+        )
+    else:
+        return m
+    return m.model_copy(update={"column": None, "between": None, "expression": number})
+
+
+def _read_of_a_row(e: Expression) -> Iterator[Expression]:
+    """The numbers a row holds that `e` computes with."""
+    for _, x in _walk(e):
+        if isinstance(x, Expression) and (x.column or x.mapped or x.elapsed):
+            yield x
+
+
+def _close(measures: Sequence[Measure], table: str, number: Expression) -> list[Measure]:
+    """The measures with `number` read, wherever they compute with it, as one whose values lie
+    near one another. A condition keeps the rows it kept."""
+    close = Expression(column=ColumnRef(table=table, column=_CLOSE))
+
+    def read(_: str, x: Expression | Condition | ConditionTree, __: bool) -> Any:
+        if not isinstance(x, Expression):
+            return x
+        return close if x == number else None
+
+    return [m.model_copy(update={"expression": _rewritten(m.expression, read)}) for m in measures]
+
+
+def _a_step_lost(measures: Sequence[Measure]) -> bool:
+    """Whether of a figure made of others a step is lost to rounding on every set of rows it has
+    a value on. On some alone it is a set's own: where a condition keeps every row of one, the
+    average of those it keeps less that of all is nothing."""
+    sets = [_in_doubles(measures, _Rows(measures, seed, frozenset())) for seed in range(_SETS)]
+    each = ([x for x in figure if x is not None] for figure in zip(*sets, strict=True))
+    return any(told and all(x.lost for x in told) for told in each)
+
+
+def _in_doubles(measures: Sequence[Measure], rows: _Read) -> list[_Double | None]:
+    """What each figure made of others comes to on `rows`, made of each as a double holds it."""
+
+    @cache
+    def of(at: int) -> _Double | None:
+        if (made := measures[at].derive) is not None:
+            return _made(made, at, of, lambda n: _Double(Fraction(exact(n))))
+        try:
+            value = _figure(measures, at, rows)
+        except Uncomputed:
+            value = 1.0  # any number: it is none of those that lie near one another
+        if value is None or not math.isfinite(value):
+            return None
+        return _Double(Fraction(value), Fraction(abs(value)) * _LAST_DIGIT)
+
+    return [of(at) for at, m in enumerate(measures) if m.derive is not None]
+
+
+@dataclass(frozen=True)
+class _Double:
+    """A number as a double holds it: what it is told as, how far from that it may be, and
+    whether a step to it left nothing else."""
+
+    told: Fraction
+    off: Fraction = Fraction(0)
+    lost: bool = False
+
+    def _then(self, other: _Double, told: Fraction, off: Fraction) -> _Double:
+        gone = told != 0 and off > _GONE * abs(told)
+        return _Double(told, off, self.lost or other.lost or gone)
+
+    def __bool__(self) -> bool:
+        return self.told != 0
+
+    def __add__(self, other: _Double) -> _Double:
+        return self._then(other, self.told + other.told, self.off + other.off)
+
+    def __sub__(self, other: _Double) -> _Double:
+        return self._then(other, self.told - other.told, self.off + other.off)
+
+    def __mul__(self, other: _Double) -> _Double:
+        off = abs(self.told) * other.off + abs(other.told) * self.off
+        return self._then(other, self.told * other.told, off)
+
+    def __truediv__(self, other: _Double) -> _Double:
+        told = self.told / other.told
+        return self._then(other, told, (self.off + abs(told) * other.off) / abs(other.told))
 
 
 def classes_alike(
@@ -405,6 +539,8 @@ class _Rows:
     def _value(self, key: Key, at: random.Random, times: list[int]) -> Value:
         """What a row holds in a column. `times`: its own moment, and the times it holds."""
         column = self._columns[key]
+        if key[1] == _CLOSE:
+            return _FAR + at.uniform(-_NEAR, _NEAR)
         if column.missing and at.random() < _MISSING:
             return None
         if column.time:
@@ -584,10 +720,14 @@ _COMPARED: dict[str, Callable[[Any, Any], bool]] = {
 }
 
 
+def _picked(p: DatePoint) -> bool:
+    return bool(p.pick or p.filters or p.per)
+
+
 def _between(between: Between, row: Row) -> float | None:
     """The time between two dates of a row; not one picked among other rows."""
     ends = (between.start, between.end)
-    if any(p.pick or p.filters or p.per for p in ends):
+    if any(map(_picked, ends)):
         raise Uncomputed("picked date")
     start, end = (_at_time(row[p.table, p.column]) for p in ends)
     return _lasted(start, end, between.unit, whole=True)
@@ -700,39 +840,56 @@ def _paired(held: Value, value: Value) -> tuple[Any, Any]:
     return (a, b) if a is not None and b is not None else (str(held), str(value))
 
 
-def _computed(e: FigureFormula, figure: Callable[[int], float | None]) -> float | None:
+def _computed[N: (float, _Double)](
+    e: FigureFormula, figure: Callable[[int], N | None], written: Callable[[float], N]
+) -> N | None:
     """Definition table derive.formula, on the figures of one group."""
     if e.measure is not None:
         return figure(e.measure)
     if e.number is not None:
-        return e.number
+        return written(e.number)
     assert e.left is not None and e.right is not None
-    a, b = _computed(e.left, figure), _computed(e.right, figure)
+    a, b = _computed(e.left, figure, written), _computed(e.right, figure, written)
     if a is None or b is None:
         return None
     if e.op == "/":
-        return None if b == 0 else a / b
+        return a / b if b else None
     return a * b if e.op == "*" else a + b if e.op == "+" else a - b
+
+
+def _made[N: (float, _Double)](
+    d: Derived, at: int, figure: Callable[[int], N | None], written: Callable[[float], N]
+) -> N | None:
+    """What the measure at `at`, made of those before it, comes to; `figure`: what one of them
+    does, `written`: a number of the formula."""
+    if not all(0 <= i < at for i in d.reads()):
+        raise Uncomputed("order")
+    if d.formula is not None:
+        return _computed(d.formula, figure, written)
+    if d.op not in ("ratio", "sum", "difference") or d.other is None:
+        raise Uncomputed(d.op)
+    a, b = figure(d.of), figure(d.other)
+    if a is None or b is None:
+        return None
+    if d.op == "ratio":
+        return a / b if b else None
+    return a + b if d.op == "sum" else a - b
+
+
+def _spread(aggregation: str, values: Sequence[float]) -> float | None:
+    """Definition table agg.spread."""
+    among = len(values) - 1 if aggregation.endswith("_samp") else len(values)
+    if not among:
+        return None
+    average = math.fsum(values) / len(values)
+    squared = math.fsum((v - average) ** 2 for v in values) / among
+    return math.sqrt(squared) if aggregation.startswith("stddev") else squared
 
 
 def _figure(measures: Sequence[Measure], at: int, rows: _Read) -> float | None:
     m = measures[at]
     if m.derive is not None:
-        d = m.derive
-        if d.formula is not None:
-            if not all(i < at for i in d.reads()):
-                raise Uncomputed("order")
-            return _computed(d.formula, lambda i: _figure(measures, i, rows))
-        if d.op not in ("ratio", "sum", "difference") or d.other is None:
-            raise Uncomputed(d.op)
-        if not (0 <= d.of < at and 0 <= d.other < at):
-            raise Uncomputed("order")
-        a, b = _figure(measures, d.of, rows), _figure(measures, d.other, rows)
-        if a is None or b is None:
-            return None
-        if d.op == "ratio":
-            return None if b == 0 else a / b
-        return a + b if d.op == "sum" else a - b
+        return _made(m.derive, at, lambda i: _figure(measures, i, rows), float)
     if m.table is None or m.aggregation is None:
         raise Uncomputed("measure")
     kept = [r for r in rows.of(m.table) if all(_holds(f, r) for f in m.filters)]
@@ -767,4 +924,6 @@ def _figure(measures: Sequence[Measure], at: int, rows: _Read) -> float | None:
         return math.fsum(held)
     if m.aggregation in ("min", "max"):
         return min(held) if m.aggregation == "min" else max(held)
+    if m.aggregation in SPREADS:
+        return _spread(m.aggregation, held)
     raise Uncomputed(m.aggregation)

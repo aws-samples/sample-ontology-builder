@@ -50,6 +50,7 @@ from core.query.plan.resolve_tables import _condition, _reached, _typed_check, k
 from core.query.spec import (
     CONDITION_DEPTH,
     CONDITION_NODES,
+    SPREADS,
     ColumnsCompared,
     Condition,
     ConditionTree,
@@ -62,8 +63,9 @@ from core.query.spec import (
 )
 from core.query.stored_values import stored_forms
 
-# What a number on each row is aggregated by: an adding or ordering figure of numbers.
-EXPRESSION_AGGREGATIONS = frozenset({"sum", "avg", "min", "max"})
+# What a number on each row is aggregated by: an adding or ordering figure of numbers, or how far
+# apart they lie.
+EXPRESSION_AGGREGATIONS = frozenset({"sum", "avg", "min", "max"}) | SPREADS
 # The most digits after the point an exact number of Trino's holds (DECIMAL(38, s)).
 MOST_SCALE = 38
 # What a number rounded on its row is read as first: the digits a DECIMAL holds, this many of

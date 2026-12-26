@@ -44,9 +44,11 @@ from core.knowledge.days import day_of
 from core.knowledge.json_columns import field_of
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.knowledge.sql import date_form
+from core.query.exact_numbers import SPREAD_FUNCTIONS
 from core.query.plan.expression import EXPRESSION_AGGREGATIONS, exact, value_kind
 from core.query.plan.held import case_mapping
 from core.query.spec import (
+    SPREADS,
     Between,
     Case,
     CaseBranch,
@@ -65,6 +67,7 @@ from core.query.spec import (
     Measure,
     Moment,
     NumbersCompared,
+    Spread,
 )
 from core.query.text_match import said_not
 
@@ -166,13 +169,17 @@ _NAMED_SHARES: dict[Decimal, Literal["median", "p90", "p95", "p99"]] = {
     Decimal("0.95"): "p95",
     Decimal("0.99"): "p99",
 }
-_AGGREGATES: dict[type[exp.Expr], Literal["sum", "avg", "min", "max", "median"]] = {
+type _Aggregate = Literal["sum", "avg", "min", "max", "median"] | Spread
+_AGGREGATES: dict[type[exp.Expr], _Aggregate] = {
     exp.Sum: "sum",
     exp.Avg: "avg",
     exp.Min: "min",
     exp.Max: "max",
     exp.Median: "median",
+    **SPREAD_FUNCTIONS,
 }
+# The standard deviation the square root of a variance is.
+_ROOTS: dict[str, Spread] = {"var_pop": "stddev_pop", "var_samp": "stddev_samp"}
 # What the rows a thing has elsewhere can come to (spec.RowsHaving), and those of them a thing
 # of no such row has: 0.
 _COMES_TO = frozenset({"sum", "count", "count_distinct", "avg", "min", "max"})
@@ -1067,6 +1074,8 @@ class _Figures:
             return named
         if _aggregate(e):
             return self._put(self._aggregate(e), label or self.reader._written(e))
+        if isinstance(e, exp.Sqrt) and (root := self._deviation(e.this)) is not None:
+            return self._put(root, label or self.reader._written(e))
         if isinstance(e, exp.Neg) or type(e) in _SIGNS:
             made = Measure(label="", derive=self._derived(e))
             return self._put(made, label or self.reader._written(e))
@@ -1086,6 +1095,16 @@ class _Figures:
                 "made of measures before it, each by its label in double quotes"
             )
         raise NotComputed(self.reader._written(e))
+
+    def _deviation(self, e: exp.Expr) -> Measure | None:
+        """The standard deviation the square root of `e`, a variance, is."""
+        e = self._itself(e)
+        at = self._named(e)
+        of = self.out[at] if at is not None else self._aggregate(e) if _aggregate(e) else None
+        root = _ROOTS.get(of.aggregation or "") if of is not None else None
+        if of is None or root is None:
+            return None
+        return of.model_copy(update={"aggregation": root})
 
     def _itself(self, e: exp.Expr) -> exp.Expr:
         """`e` with nothing around it that a figure does not say: a cast to a number, and
@@ -1196,6 +1215,10 @@ class _Figures:
         aggregation = _AGGREGATES[type(e)]
         if distinct:
             raise NotComputed(read._written(e))
+        if aggregation in SPREADS:  # the 2 of the words' squares, and the 1 of their "n - 1"
+            read.numbers |= {Decimal(2)} | (
+                {Decimal(1)} if aggregation.endswith("_samp") else set()
+            )
         if (lasting := self._lasting(inside)) is not None:
             return self._over(lasting.start.table, kept, aggregation=aggregation, between=lasting)
         number = read._number(inside)
@@ -1225,9 +1248,7 @@ class _Figures:
             e = _open(e.this)
         return e
 
-    def _of_each(
-        self, e: exp.Expr, aggregation: Literal["sum", "avg", "min", "max", "median"]
-    ) -> Measure:
+    def _of_each(self, e: exp.Expr, aggregation: _Aggregate) -> Measure:
         """An aggregate of the numbers of each thing: of one row a thing, that number on it."""
         each = _some(self.reader._each(e))
         if each.ever:

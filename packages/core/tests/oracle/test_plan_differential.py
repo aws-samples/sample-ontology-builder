@@ -45,6 +45,7 @@ from oracle.generator import (
     SAME_ROWS_KINDS,
     SENSE_KINDS,
     SHAPES,
+    SPREAD_KINDS,
     TIED_ROWS_KINDS,
     TOP_SHARE_KINDS,
     WHEN_MISSING_KINDS,
@@ -80,6 +81,7 @@ from oracle.generator import (
     same_rows_example,
     sense_example,
     shaped_example,
+    spread_example,
     tied_rows_example,
     top_share_example,
     typed_world,
@@ -769,6 +771,37 @@ def test_a_number_of_a_row_brought_to_a_unit_answers_as_the_interpreter_counts(k
             wrong.append((i, out.kind, out.detail[:200]))
     print(kind, dict(kinds))
     assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", SPREAD_KINDS)
+def test_how_far_apart_values_lie_answers_as_the_interpreter_counts(kind):
+    """Definition table agg.spread (D52): a variance or a standard deviation, over how many values
+    there are or one less, of a column, a number of each row or the time between two dates,
+    wherever a figure stands; of values a million times as far from 0 as from one another to
+    the same digits; of a text or a day refused by both, by the same code."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = spread_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        # (The main grammar draws shapes no plan has, and what `known` names.)
+        apart = ("mismatch", "compiled_undefined", "crash")
+        if kind == "drawn":
+            if out.kind in apart and not _known(ex, out):
+                wrong.append((i, out.kind, out.detail[:200]))
+        elif out.kind in (*apart, "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+        elif kind == "refused" and out.refusal.split(":")[0] != out.undefined:
+            wrong.append((i, "refused_apart", f"{out.refusal[:80]} != {out.undefined}"))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        least = n // 4 if kind == "drawn" else n // 2
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, least), dict(kinds)
     assert not wrong, wrong[:5]
 
 

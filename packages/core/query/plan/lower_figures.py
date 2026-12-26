@@ -25,6 +25,7 @@ from core.query.plan.nodes import (
     TimeSpine,
     WindowFigure,
 )
+from core.query.spec import SPREADS
 from core.sqltree import all_of, cast, fragment, number, string
 from core.sqltree import column as col
 
@@ -112,6 +113,11 @@ def _aggregate(
         # Native decimal AVG rounds at its input scale. Conversion must happen
         # before averaging; casting its rounded result cannot recover the fraction.
         return fragment("avg(CAST(:x AS DOUBLE))", x=target)
+    if kind in SPREADS:
+        # Definition table agg.spread. Trino keeps a running average and the squares of the
+        # distances from it, so values far from 0 and near one another lose no digits; of a
+        # REAL it answers a REAL, of fewer.
+        return fragment(f"{kind}(CAST(:x AS DOUBLE))", x=target)
     return fragment(f"{kind}(:x)", x=target)
 
 

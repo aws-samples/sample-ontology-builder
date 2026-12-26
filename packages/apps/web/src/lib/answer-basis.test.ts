@@ -184,3 +184,29 @@ test('a ratio the answer computed says what it divided by, read off its SQL', ()
     answerBasis({ spec: null, read: before } as unknown as Answer, undefined).read!.ratios,
   ).toEqual([]);
 });
+
+test('how far apart values lie is told by what it is divided by, never by its code', () => {
+  const side = (aggregation: string) => ({
+    aggregation,
+    column: 'plant.checks.heat',
+    column_label: '열',
+    tables: [{ id: 'plant.checks', label: '점검' }],
+    condition: '',
+    sql: '',
+  });
+  const told = (aggregation: string) => {
+    const ratio = { column: 'm0', numerator: side(aggregation), denominator: side('avg') };
+    const read = { knowledge_version: 3, tables: [], joins: [], joins_complete: true };
+    const answer = {
+      spec: null,
+      read: { ...read, rules: [], periods: [], filters: [], ratios: [ratio] },
+    };
+    return answerBasis(answer as unknown as Answer, undefined).read!.ratios[0].numerator;
+  };
+  expect(['var_pop', 'var_samp', 'stddev_pop', 'stddev_samp'].map(told)).toEqual([
+    '분산(개수로 나눔) 열 · 점검',
+    '분산(개수보다 하나 적은 수로 나눔) 열 · 점검',
+    '표준편차(개수로 나눔) 열 · 점검',
+    '표준편차(개수보다 하나 적은 수로 나눔) 열 · 점검',
+  ]);
+});

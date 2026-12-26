@@ -7,7 +7,7 @@ languages; what is held is computed on rows and compared with numbers counted he
 import json
 import operator
 from datetime import date
-from statistics import mean
+from statistics import mean, pvariance
 
 import pytest
 from test_query_semantics import column, join, run, snapshot, table
@@ -760,6 +760,26 @@ POTS = "EACH(firings.kiln_id, SUM(firings.pots))"
 )
 def test_the_numbers_of_each_are_aggregated_as_the_words_say(said, sql, number):
     assert counted(held(defined("Load", said), made(*sql))) == pytest.approx(number)
+
+
+def test_how_far_apart_the_numbers_of_each_lie_is_held_to_the_words_for_its_divisor():
+    """The deviation of the kilns' own averages, and the average of each kiln's own variance."""
+    by_n = "divided by how many there are"
+    among = defined("Kiln gap", f"The variance of the average heats of the kilns, {by_n}.")
+    within = defined("Unevenness", f"The variance of the heats of a kiln, {by_n}, on average.")
+    sql = "VAR_POP(EACH(firings.kiln_id, AVG(firings.heat)))"
+    found = held(among, made(sql, divisor_said=by_n))
+    assert counted(found) == pytest.approx(pvariance([mean(h) for h in HEATS.values()]))
+    sql = "AVG(EACH(firings.kiln_id, VAR_POP(firings.heat)))"
+    found = held(within, made(sql, divisor_said=by_n))
+    assert counted(found) == pytest.approx(mean(pvariance(h) for h in HEATS.values()))
+    assert faults(within, made(sql)) == ["divisor"]
+    squares = "AVG(firings.heat * firings.heat) - AVG(firings.heat) * AVG(firings.heat)"
+    assert faults(within, made(f"AVG(EACH(firings.kiln_id, {squares}))")) == ["rounding"]
+    # One made of the numbers of each is read as any is.
+    of_each_ = "EACH(firings.kiln_id, AVG(firings.heat))"
+    squares = f"AVG({of_each_}) * AVG({of_each_})"
+    assert open_for(among, made(f"AVG({of_each_} * {of_each_}) - {squares}"))[0][1] == "operation"
 
 
 def test_the_things_no_row_is_of_are_not_left_out_of_an_average_unsaid():

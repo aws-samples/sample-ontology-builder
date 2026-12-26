@@ -19,7 +19,7 @@ from sqlglot import exp, parse_one
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import Scope, build_scope
 
-from core.query.exact_numbers import at_double_digits, decimal_rounded
+from core.query.exact_numbers import SPREAD_FUNCTIONS, at_double_digits, decimal_rounded
 from core.sqltree import DIALECT
 
 # How deep a column is followed through subqueries and CTEs.
@@ -295,6 +295,7 @@ def _aggregate(node: exp.AggFunc, scope: Scope) -> Counted:
         exp.Avg: "avg",
         exp.Min: "min",
         exp.Max: "max",
+        **SPREAD_FUNCTIONS,
     }
     kind = next((k for t, k in kinds.items() if isinstance(node, t)), "")
     column = ""

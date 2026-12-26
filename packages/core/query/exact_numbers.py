@@ -53,6 +53,7 @@ from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.spec import Spread
 from core.sqltree import DIALECT, fragment
 
 INTEGER, DECIMAL, DOUBLE = "integer", "decimal", "double"
@@ -79,7 +80,16 @@ _COMPARED = (exp.GT, exp.GTE, exp.LT, exp.LTE)
 _ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
 _SAME_KIND = (exp.Abs, exp.Sum, exp.Min, exp.Max, exp.Round)
 _WHOLE = (exp.Count, exp.DateDiff, exp.Length, exp.RowNumber, exp.Rank, exp.DenseRank)
-_FRACTION = (exp.Pow, exp.Sqrt, exp.Ln, exp.Log, exp.Exp, exp.Stddev, exp.StddevSamp)
+# How far apart many values lie (definition table agg.spread), by the function that gives it:
+# VARIANCE and STDDEV are SQL's other names for a sample's.
+SPREAD_FUNCTIONS: dict[type[exp.Expr], Spread] = {
+    exp.VariancePop: "var_pop",
+    exp.Variance: "var_samp",
+    exp.StddevPop: "stddev_pop",
+    exp.StddevSamp: "stddev_samp",
+    exp.Stddev: "stddev_samp",
+}
+_FRACTION = (exp.Pow, exp.Sqrt, exp.Ln, exp.Log, exp.Exp, *SPREAD_FUNCTIONS)
 _CHOICE = (exp.Coalesce, exp.Greatest, exp.Least)
 # Where a quotient stays a value on its way to the query's clause.
 _VALUE_HOLDERS = (

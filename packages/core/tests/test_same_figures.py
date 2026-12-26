@@ -1,17 +1,20 @@
 """Two readings of a document's words compared by what they compute (core.query.
 same_figures): a pattern by the texts it keeps, the classes of a row by the rows of each, a time
-by how long it is from another."""
+by how long it is from another. And whether what one computes keeps its digits."""
 
 import pytest
+from test_written_sql import PLANT
 
 from core.query.same_figures import (
     classes_alike,
     conditions_alike,
+    digits_lost,
     figures_alike,
     measures_alike,
     one_name,
 )
 from core.query.spec import Condition, ConditionTree, Expression, Labels, Measure
+from core.query.written_sql import Reader
 
 
 def rows(column: str, op: str, value: str | list[str] | None = None) -> dict:
@@ -589,3 +592,142 @@ def test_a_number_nothing_brings_to_its_limit_is_left_as_its_rows_tell_it():
     }
     assert conditions_alike(held_to(values, ">", 0.5), held_to(values, ">", 0.6))
     assert not conditions_alike(held_to(values, ">", 0.5), held_to(values, ">", 1.5))
+
+
+# ---- how far apart many values lie ---------------------------------------------------
+
+
+def figures(*sql: str) -> list[Measure]:
+    return Reader(PLANT).figures([(f"m{i}", s) for i, s in enumerate(sql)])
+
+
+def test_a_variance_is_told_from_the_other_and_from_its_root():
+    names = ("VAR_POP", "VAR_SAMP", "STDDEV_POP", "STDDEV_SAMP")
+    written = [figures(f"{name}(checks.heat)") for name in names]
+    assert [[measures_alike(a, b) for b in written] for a in written] == [
+        [a == b for b in range(4)] for a in range(4)
+    ]
+    # Of the same values, however it is written.
+    by_hand = "(AVG(checks.heat * checks.heat) - AVG(checks.heat) * AVG(checks.heat))"
+    assert measures_alike(written[0], figures(by_hand))
+    less_one = f"{by_hand} * COUNT(checks.heat) / (COUNT(checks.heat) - 1)"
+    assert measures_alike(written[1], figures(less_one))
+    assert not measures_alike(written[0], figures("VAR_POP(checks.noise)"))
+
+
+HEAT_SQUARED = "checks.heat * checks.heat"
+OK = "FILTER (WHERE checks.state = 'ok')"
+SUM_OF_OK, NUMBER_OK = (
+    "SUM(CASE WHEN checks.state = 'ok' THEN {} ELSE 0 END)",
+    f"COUNT(checks.*) {OK}",
+)
+MEAN_OF_OK = f"({SUM_OF_OK.format('checks.heat')} / {NUMBER_OK})"
+# The rows kept by the very number: near values of it are none of these.
+SUM_OF_COOL = "SUM(CASE WHEN checks.heat * checks.turns < 100 THEN {} ELSE 0 END)"
+NUMBER_COOL = SUM_OF_COOL.format("1")
+MEAN_OF_COOL = f"({SUM_OF_COOL.format('checks.heat')} / {NUMBER_COOL})"
+MINUTES = "DATE_DIFF('minute', checks.made_at, checks.left_at)"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        [f"AVG({HEAT_SQUARED}) - AVG(checks.heat) * AVG(checks.heat)"],
+        [
+            f"SUM({HEAT_SQUARED}) / COUNT(checks.*) - (SUM(checks.heat) / COUNT(checks.*))"
+            " * (SUM(checks.heat) / COUNT(checks.*))"
+        ],
+        [
+            f"(SUM({HEAT_SQUARED}) - SUM(checks.heat) * SUM(checks.heat) / COUNT(checks.heat))"
+            " / (COUNT(checks.heat) - 1)"
+        ],
+        # A step before the last, and one of several added up.
+        [f"AVG({HEAT_SQUARED})", "AVG(checks.heat)", '"m0" - "m1" * "m1"'],
+        [
+            f"AVG({HEAT_SQUARED}) - AVG(checks.heat) * AVG(checks.heat)",
+            "AVG(checks.noise)",
+            '"m0" + "m1"',
+        ],
+        # Of some rows, however they are kept.
+        [f"AVG({HEAT_SQUARED}) {OK} - AVG(checks.heat) {OK} * AVG(checks.heat) {OK}"],
+        [f"{SUM_OF_OK.format(HEAT_SQUARED)} / {NUMBER_OK} - {MEAN_OF_OK} * {MEAN_OF_OK}"],
+        [f"{SUM_OF_COOL.format(HEAT_SQUARED)} / {NUMBER_COOL} - {MEAN_OF_COOL} * {MEAN_OF_COOL}"],
+        # Of a number computed on each row.
+        [
+            "AVG((checks.heat - checks.noise) * (checks.heat - checks.noise))"
+            " - AVG(checks.heat - checks.noise) * AVG(checks.heat - checks.noise)"
+        ],
+        [f"AVG({MINUTES} * {MINUTES}) - AVG({MINUTES}) * AVG({MINUTES})"],
+        # As a part of the average, and under a slope.
+        [f"AVG({HEAT_SQUARED}) / (AVG(checks.heat) * AVG(checks.heat)) - 1"],
+        [
+            f"(AVG(checks.heat * checks.noise) - AVG(checks.heat) * AVG(checks.noise))"
+            f" / (AVG({HEAT_SQUARED}) - AVG(checks.heat) * AVG(checks.heat))"
+        ],
+    ],
+)
+def test_a_spread_made_of_sums_is_what_their_rounding_leaves(sql):
+    assert digits_lost(figures(*sql))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        ["VAR_POP(checks.heat)"],
+        ["STDDEV_POP(checks.heat) / AVG(checks.heat)"],
+        ["VAR_POP(checks.heat) + VAR_POP(checks.noise)"],
+        # How two numbers go together, and one with a function of its own for its spread.
+        ["AVG(checks.heat * checks.noise) - AVG(checks.heat) * AVG(checks.noise)"],
+        [
+            "(AVG(checks.heat * checks.noise) - AVG(checks.heat) * AVG(checks.noise))"
+            " / VAR_POP(checks.heat)"
+        ],
+        # One total, average or extreme less another.
+        ["SUM(checks.heat) - SUM(checks.noise)"],
+        [f"AVG(checks.heat) {OK} - AVG(checks.heat)"],
+        ["SUM(checks.heat * checks.turns) / SUM(checks.turns) - AVG(checks.heat)"],
+        ["(MAX(checks.heat) - MIN(checks.heat)) / AVG(checks.heat)"],
+        ["MEDIAN(checks.heat) - AVG(checks.heat)"],
+        # A growth, a share, what is left of one.
+        [f"SUM(checks.heat) {OK} / SUM(checks.heat) FILTER (WHERE checks.state = 'Worn') - 1"],
+        ["1 - SUM(checks.heat) / SUM(checks.noise)"],
+        [f"1 - SUM({HEAT_SQUARED}) / (SUM(checks.heat) * SUM(checks.heat))"],
+        # The same total less itself is 0, however it is told.
+        ["SUM(checks.heat) - SUM(checks.heat)"],
+        ["COUNT(checks.*) - COUNT(checks.heat)"],
+        # Of no row there can be.
+        [
+            "AVG(checks.heat) FILTER (WHERE checks.turns = 3 AND checks.turns = 4)"
+            " - AVG(checks.heat)"
+        ],
+        # Squares alone, and squares less a number.
+        [f"AVG({HEAT_SQUARED})"],
+        [f"AVG({HEAT_SQUARED}) - 1000000000000"],
+    ],
+)
+def test_a_figure_of_totals_that_differ_keeps_its_digits(sql):
+    assert not digits_lost(figures(*sql))
+
+
+# Rows that some of the sets a figure is told on have none of.
+FEW = "checks.state = 'ok' AND checks.turns = 3"
+FEWER = f"{FEW} AND checks.noise = 7"
+
+
+@pytest.mark.parametrize("kept", ["", f"FILTER (WHERE {FEW})", f"FILTER (WHERE {FEWER})"])
+def test_a_figure_lost_beside_the_last_is_lost(kept):
+    """Each thing may have several numbers, the last of them made of none before it."""
+    average = f"AVG(checks.heat) {kept}"
+    lost = figures(f"AVG({HEAT_SQUARED}) {kept} - {average} * {average}")
+    share = figures("SUM(checks.noise) / SUM(checks.turns)")
+    after = [m.model_copy() for m in share]
+    after[-1].derive = share[-1].derive.moved(lambda at: at + len(lost))
+    assert not digits_lost(share)
+    assert digits_lost([*lost, *after])
+
+
+@pytest.mark.parametrize("few", [FEW, FEWER])
+def test_a_figure_lost_where_a_condition_keeps_every_row_keeps_its_digits(few):
+    """The average without the few less that of all is nothing where there are none of them."""
+    but_few = f"AVG(checks.heat) FILTER (WHERE NOT ({few}))"
+    assert not digits_lost(figures(f"{but_few} - SUM(checks.heat) / COUNT(checks.heat)"))

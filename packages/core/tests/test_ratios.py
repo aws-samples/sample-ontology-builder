@@ -2,6 +2,7 @@
 in the answer's read on every path: "X인 Y의 비율" over every Y and over a part of them
 are two answers, and the read tells them apart whatever the question's words."""
 
+import pytest
 from sqlglot import exp
 from test_query_semantics import column, compiled, join, snapshot, table
 
@@ -157,6 +158,25 @@ def test_the_plans_ratio_metric_is_read_from_the_sql_it_compiled():
         "column": "club.visits.member_id",
         "tables": ["club.visits"],
     }
+
+
+@pytest.mark.parametrize(
+    ("sql", "aggregation"),
+    [
+        ("VAR_POP(fee)", "var_pop"),
+        ("VAR_SAMP(fee)", "var_samp"),
+        ("VARIANCE(fee)", "var_samp"),
+        ("STDDEV_POP(fee)", "stddev_pop"),
+        ("STDDEV_SAMP(CAST(fee AS DOUBLE))", "stddev_samp"),
+        ("STDDEV(fee)", "stddev_samp"),
+    ],
+)
+def test_how_far_apart_values_lie_is_said_as_what_it_is_beside_their_average(sql, aggregation):
+    """Not as the column alone, which read "fee over average fee"."""
+    [ratio] = ratios(f"SELECT {sql} / NULLIF(AVG(fee), 0) AS share FROM club.visits")
+    side = ratio.numerator
+    assert (side.aggregation, side.column, side.sql) == (aggregation, "club.visits.fee", "")
+    assert ratio.denominator.aggregation == "avg"
 
 
 def test_a_division_the_outer_select_passes_on_is_read_where_it_is_computed():

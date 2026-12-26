@@ -12,6 +12,7 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from trino_duckdb import to_duckdb
 
 from core.query.exact_numbers import as_short_decimal, shown_in_double
@@ -67,6 +68,23 @@ def test_a_figure_computed_in_double_from_decimals_is_read_back_at_its_15_digits
     assert _read(_spec(dimensions=[UNIT], measures=[_figure("max")]), [ROW]) == [["u1", 1.155]]
     for agg in ("sum", "avg"):
         assert _read(_spec(measures=[_figure(agg)]), [ROW]) == [[1.155]]
+
+
+def test_how_far_apart_decimals_lie_is_read_back_at_its_15_digits():
+    values = [Decimal("1.1"), Decimal("2.2")]
+    rows = [(f"u{i}", v, 0, float(v), "{}") for i, v in enumerate(values)]
+    figure = {"table": READINGS.id, "aggregation": "var_pop", "column": "base", "label": "v"}
+    # 0.55 * 0.55; in DOUBLE the squares of how far each is come to a little more.
+    average = (1.1 + 2.2) / 2
+    in_double = ((1.1 - average) ** 2 + (2.2 - average) ** 2) / 2
+    assert in_double != 0.3025
+    assert _read(_spec(measures=[figure]), rows) == [[0.3025]]
+    # Of a DOUBLE the data stores, as computed.
+    of_doubles = {**figure, "column": "drift"}
+    assert _read(_spec(measures=[of_doubles]), rows) == [[pytest.approx(0.3025, rel=1e-12)]]
+    for of, exact in ((figure, True), (of_doubles, False)):
+        plan = compile_plan(KNOWN, _spec(measures=[of]), today_is=TODAY)
+        assert plan.double_digits == (frozenset({0}) if exact else frozenset())
 
 
 def test_a_figure_of_a_double_the_data_stores_is_shown_as_computed():

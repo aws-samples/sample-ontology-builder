@@ -290,6 +290,23 @@ def test_a_value_is_the_one_its_column_holds():
             "(MAX(checks.heat) - MIN(checks.heat)) / (MAX(checks.noise) - MIN(checks.noise))",
             None,
         ),
+        # How far apart they lie, by how many there are or by one less.
+        ("VAR_POP(checks.heat)", None),
+        ("VAR_SAMP(checks.heat)", None),
+        ("STDDEV_POP(checks.heat) FILTER (WHERE checks.heat >= 0)", None),
+        ("STDDEV_SAMP(CASE WHEN checks.heat >= 0 THEN checks.heat END)", None),
+        ("STDDEV_POP(checks.heat * 2 - checks.noise)", None),
+        ("VAR_SAMP(CAST(checks.turns AS DOUBLE))", None),
+        ("VAR_POP(DATE_DIFF('minute', checks.made_at, checks.left_at))", None),
+        ("STDDEV_POP(checks.heat) / NULLIF(AVG(checks.heat), 0) * 100", None),
+        ("(MAX(checks.heat) - AVG(checks.heat)) / STDDEV_SAMP(checks.heat)", None),
+        # The names SQL has for a sample's beside its own.
+        ("VARIANCE(checks.heat)", None),
+        ("STDDEV(checks.heat)", None),
+        # The square root of a variance.
+        ("SQRT(VAR_POP(checks.heat))", None),
+        ("SQRT(CAST(VAR_SAMP(checks.heat) FILTER (WHERE checks.heat >= 0) AS DOUBLE))", None),
+        ("SQRT(VARIANCE(checks.heat)) / AVG(checks.heat)", None),
     ],
 )
 def test_an_aggregate_is_what_the_sql_gives(sql, as_run):
@@ -391,11 +408,35 @@ def test_the_rows_an_aggregate_is_of_are_those_each_other_table_is_reached_from(
         ("APPROX_PERCENTILE(checks.heat, 0.9)", "p90"),
         ("PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY checks.heat)", "p95"),
         ("MIN_BY(checks.heat, checks.made_at)", "first"),
+        ("VARIANCE(checks.heat)", "var_samp"),
+        ("STDDEV(checks.heat)", "stddev_samp"),
+        ("SQRT(VAR_POP(checks.heat))", "stddev_pop"),
+        ("SQRT(VAR_SAMP(checks.heat))", "stddev_samp"),
     ],
 )
 def test_an_aggregate_a_spec_names_otherwise(sql, aggregation):
     [measure] = Reader(PLANT).figures([("n", sql)])
     assert (measure.aggregation, measure.column) == (aggregation, "heat")
+
+
+def test_the_square_root_of_a_variance_before_it_is_the_deviation_of_its_values():
+    """By its name, as written again; and the root of any other figure is what no spec has."""
+    written = [("Spread", "VAR_SAMP(checks.heat)"), ("Deviation", 'SQRT("Spread")')]
+    [deviation] = Reader(PLANT).figures(written)
+    assert (deviation.label, deviation.aggregation) == ("Deviation", "stddev_samp")
+    both = Reader(PLANT).figures([*written, ("n", '"Deviation" / "Spread"')])
+    assert [m.aggregation for m in both] == ["var_samp", "stddev_samp", None]
+    for sql in ("SQRT(AVG(checks.heat))", "SQRT(STDDEV_POP(checks.heat))", 'SQRT("Mean")'):
+        with pytest.raises(NotComputed, match="SQRT"):
+            Reader(PLANT).figures([("Mean", "AVG(checks.heat)"), ("n", sql)])
+
+
+def test_the_numbers_of_a_variances_own_formula_are_written_by_its_name():
+    """The 2 of "the mean of (x - mean)^2", and of a sample the 1 of "n - 1"."""
+    for sql, numbers in (("VAR_POP(checks.heat)", {2}), ("STDDEV(checks.heat)", {1, 2})):
+        read = Reader(PLANT)
+        read.figures([("n", sql)])
+        assert ({float(n) for n in read.numbers}, read.free) == (numbers, set())
 
 
 # ---- names ---------------------------------------------------------------------------
@@ -500,8 +541,9 @@ def read(kind: str, sql: str):
         ("rows", "checks.left_at > checks.made_at + INTERVAL '1' MONTH"),
         ("rows", "checks.heat > (SELECT AVG(heat) FROM checks)"),
         ("rows", "REGEXP_LIKE(checks.state, 'o.*')"),
-        ("figures", "STDDEV(checks.heat)"),
         ("figures", "SUM(DISTINCT checks.heat)"),
+        ("figures", "VAR_POP(DISTINCT checks.heat)"),
+        ("figures", "STDDEV_SAMP(1)"),
         ("figures", "COUNT(DISTINCT CONCAT(checks.state, checks.machine_id))"),
         ("figures", "SUM(checks.heat) OVER (PARTITION BY checks.machine_id)"),
         ("figures", "APPROX_PERCENTILE(checks.heat, 0.33)"),
@@ -707,6 +749,11 @@ def test_a_figure_of_the_numbers_of_each_thing_reads_them_by_their_places():
     measures, numbers = read(("n", f"AVG({rate}) / AVG({total})"))
     assert [m.column for m in measures] == ["m2", "m0", None]
     assert [m.aggregation for m in numbers] == ["sum", "count", None]
+    # How far apart the numbers of the things lie, and the average of how far each one's rows do.
+    [among], [mean] = read(("n", f"STDDEV_SAMP({HEAT})"))
+    assert (among.aggregation, among.column, mean.aggregation) == ("stddev_samp", "m0", "avg")
+    [mean], [within] = read(("n", "AVG(EACH(checks.machine_id, VAR_SAMP(checks.heat)))"))
+    assert (mean.aggregation, within.aggregation, within.column) == ("avg", "var_samp", "heat")
     # Read alone, no number of each thing is one of all.
     assert Reader(PLANT).figures([("n", "AVG(checks.heat)")]) and Reader(PLANT).over is None
 
@@ -734,7 +781,7 @@ def test_a_figure_no_query_of_each_computes_is_not_computed(sql):
 def test_of_things_none_of_whose_rows_is_kept_a_count_is_none_left_out():
     """SQL has such a thing among those averaged, at 0; a query of each has none."""
     worn = "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE checks.state = 'Worn'))"
-    for sql in (f"AVG({worn})", f"MIN({worn})", f"MEDIAN({worn})"):
+    for sql in (f"AVG({worn})", f"MIN({worn})", f"MEDIAN({worn})", f"VAR_POP({worn})"):
         with pytest.raises(NotComputed, match="EACH"):
             Reader(PLANT).figures([("n", sql)])
     of_all = "EACH(checks.machine_id, COUNT(checks.*))"

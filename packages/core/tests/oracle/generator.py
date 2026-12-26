@@ -3240,6 +3240,158 @@ def rounded_example(c: Chooser, kind: str | None = None) -> Example:
 
 
 # ======================================================================================
+# How far apart a figure's values lie (definition table agg.spread, D52)
+# ======================================================================================
+
+# The kinds drawn: the main grammar's figures as spreads of their columns; values far from 0 and
+# close together, whose squares' average less their average's square is rounding alone; a number
+# computed on each row; one made into a figure with others (a share of the average, so many of it
+# over the average); beside the same of every row; unknown where a value is missing; along a
+# calendar and read back in it; of the time between two dates; of an inner query's figures, or
+# one of those; beside another table's figure; and one of a text or a day, refused by both.
+SPREAD_KINDS = (
+    *("drawn", "near", "row", "made", "whole", "unknown", "bucket", "between", "over", "tables"),
+    "refused",
+)
+_SPREAD_AGGS = ("var_pop", "var_samp", "stddev_pop", "stddev_samp")
+
+
+def spread_world(c: Chooser) -> World:
+    """`expression_world`, its purchases holding besides two numbers of a million and a few
+    thousandths, a DOUBLE and a DECIMAL."""
+    w = expression_world(c)
+    pay = w.snapshot.table(PAY)
+    more = [_col("heat", "double", "measure"), _col("load", "decimal(14,3)", "measure")]
+    w.rows[PAY] = [
+        (
+            *r,
+            c.pick([1_000_000 + c.int(-9, 9) / 256, 1_000_000 + c.int(-9, 9) / 256, None]),
+            c.pick([Decimal(1_000_000_000 + c.int(-90, 90)) / 1000, None]),
+        )
+        for r in w.rows[PAY]
+    ]
+    held = pay.model_copy(update={"columns": [*pay.columns, *more]})
+    tables = [held if t.id == PAY else t for t in w.snapshot.tables]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    w.features.add("spread")
+    return w
+
+
+def _spread(c: Chooser, column: str | None = None, label: str = "퍼짐") -> Measure:
+    column = column or c.pick(["amt", "qty", "price"])
+    return Measure(table=PAY, aggregation=c.pick(_SPREAD_AGGS), column=column, label=label)
+
+
+def spread_example(c: Chooser, kind: str | None = None) -> Example:
+    """A variance or a standard deviation (D52) of purchases, broken down, compared, ordered and
+    made into others as any figure is."""
+    kind = kind or c.pick(SPREAD_KINDS)
+    if kind == "drawn":
+        ex = example(c)
+        measures = [
+            m.model_copy(update={"aggregation": c.pick(_SPREAD_AGGS)})
+            if m.aggregation in ("sum", "avg", "min", "max") and m.column and c.chance(0.8)
+            else m
+            for m in ex.spec.measures
+        ]
+        spec = ex.spec.model_copy(update={"measures": measures})
+        return Example(ex.world, spec, ex.features | {"agg.spread.drawn"})
+    w = spread_world(c)
+    feats = set(w.features) | {f"agg.spread.{kind}"}
+    figure = _spread(c)
+    choices = [
+        Dimension(table=PAY, column="platform", label="플랫폼"),
+        Dimension(table=PAY, column="player_id", label="대상"),
+        Dimension(table=PLAYERS, column="country", label="국가"),
+    ]
+    dims = c.subset(choices, 0, 2)
+    spec_: dict[str, Any] = {}
+    measures = [figure]
+    if kind == "near":
+        measures = [_spread(c, c.pick(["heat", "load"])) for _ in range(c.int(1, 2))]
+        measures = [m.model_copy(update={"label": f"퍼짐{i}"}) for i, m in enumerate(measures)]
+        if len(measures) > 1 and measures[0] == measures[1].model_copy(update={"label": "퍼짐0"}):
+            measures.pop()
+    elif kind == "row":
+        term = _combined(c, _own_number(c), _number(c), "*")
+        score = Expression(column=ColumnRef(table=PLAYERS, column="score"))
+        by = c.pick([_own_number(c), _tier(c), score])
+        e = _combined(c, term, by, "+-*/")
+        measures = [figure.model_copy(update={"column": None, "expression": e})]
+    elif kind == "made":
+        average = Measure(table=PAY, aggregation="avg", column=figure.column, label="평균")
+        beside = c.pick([average, _spread(c, label="다른 퍼짐"), _spread(c, "heat", "먼 퍼짐")])
+        measures = [figure, beside, _computed(c, [0, 1])]
+        if c.chance(0.4):
+            op = c.pick(["ratio", "difference", "change_rate"])
+            measures[2] = Measure(label="둘로", derive=Derived(op=op, of=0, other=1))
+    elif kind == "whole":
+        dims = c.subset(choices, 1, 2)
+        keeps = [c.int(0, 1)] if len(dims) > 1 and c.chance(0.5) else []
+        measures.append(
+            figure.model_copy(update={"label": "전체", "overall": Overall(within=keeps)})
+        )
+    elif kind == "unknown":
+        measures.insert(0, figure.model_copy(update={"label": "다", "when_missing": "unknown"}))
+    elif kind == "bucket":
+        time = _time_column(w, PAY)
+        grain = c.pick(["day", "week", "month"])
+        when = Dimension(table=PAY, column=time, label="때", time_grain=grain, fill=c.chance(0.4))
+        dims = [when] if when.fill else [when, *dims[:1]]
+        start, end = c.pick(PERIODS[:4])
+        spec_["period"] = Period(start=start, end=end)
+        op = c.pick(["previous", "change_rate", "moving_average", None])
+        if op is not None:
+            periods = {"periods": 2} if op == "moving_average" else {}
+            measures.append(Measure(label="이어서", derive=Derived(op=op, of=0, **periods)))
+    elif kind == "between":
+        between = Between(
+            start=DatePoint(table=PLAYERS, column="signup_on"),
+            end=DatePoint(table=PAY, column=_time_column(w, PAY)),
+            unit="day",
+        )
+        measures = [figure.model_copy(update={"column": None, "between": between})]
+    elif kind == "over":
+        inner_agg, outer_agg = c.pick(_SPREAD_AGGS), c.pick(["max", "avg", "count", "sum"])
+        if c.chance(0.6):
+            inner_agg, outer_agg = c.pick(["sum", "avg", "count"]), c.pick(_SPREAD_AGGS)
+        column = None if inner_agg == "count" else c.pick(["amt", "qty"])
+        inner = InnerQuery(
+            measures=[Measure(table=PAY, aggregation=inner_agg, column=column, label="안")],
+            dimensions=[choices[1], *([choices[0]] if c.chance(0.4) else [])],
+        )
+        outer = Measure(table="over", aggregation=outer_agg, column="m0", label="밖")
+        by = [Dimension(table="over", column="d1", label="기준")]
+        dims = by if len(inner.dimensions) > 1 and c.chance(0.6) else []
+        return Example(
+            w, QuerySpec(answerable=True, over=inner, measures=[outer], dimensions=dims), feats
+        )
+    elif kind == "tables":
+        measures.append(Measure(table=LOGINS, aggregation="count", label="접속"))
+        dims = [Dimension(table=PLAYERS, column=c.pick(["player_id", "country"]), label="대상")]
+    elif kind == "refused":
+        measures = [
+            figure.model_copy(update={"column": c.pick(["platform", _time_column(w, PAY)])})
+        ]
+    if kind != "bucket" and c.chance(0.3):
+        spec_["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if kind != "refused" and c.chance(0.3):
+        t, col, k = c.pick(_conditions_for(w, PAY))
+        condition = _cond(c, t, col, k)
+        if c.chance(0.5) and measures[0].table == PAY:
+            measures[0] = measures[0].model_copy(update={"filters": [condition]})
+        else:
+            spec_["filters"] = [condition]
+    if dims and kind not in ("bucket", "tables") and c.chance(0.4):
+        spec_["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<=", "!="]), value=0.5)]
+    if dims and kind != "bucket" and c.chance(0.4):
+        spec_["sort"] = Sort(measure=0, lowest=c.chance(0.5))
+    return Example(
+        w, QuerySpec(answerable=True, measures=measures, dimensions=dims, **spec_), feats
+    )
+
+
+# ======================================================================================
 # The time from one moment of a row to another (definition table expression.elapsed, D48)
 # ======================================================================================
 

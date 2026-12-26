@@ -128,6 +128,7 @@ from core.query.plan.same_rows import standing_for, together, told_of
 from core.query.requested_entity import document_name_permitted, requested_in_words
 from core.query.spec import (
     RANK_OPS,
+    SPREADS,
     Between,
     ColumnRef,
     Condition,
@@ -488,7 +489,8 @@ def _measure(
         else None
     )
     target = bound_column(table, column) if column else None
-    if agg in NUMBER_AGGREGATIONS and target is not None and not is_number(target.type):
+    of_numbers = agg in NUMBER_AGGREGATIONS or agg in SPREADS
+    if of_numbers and target is not None and not is_number(target.type):
         raise ResolveError(
             "measure.not_number",
             measure=m.label,
@@ -629,7 +631,9 @@ def _measure(
 
 # The figures a row of no value can leave unknown (definition table measure.when_missing):
 # those that read a value of every row they count.
-_READS_EVERY_VALUE = frozenset({"sum", "avg", "min", "max", "median", "p90", "p95", "p99"})
+_READS_EVERY_VALUE = (
+    frozenset({"sum", "avg", "min", "max", "median", "p90", "p95", "p99"}) | SPREADS
+)
 
 
 def _whole(

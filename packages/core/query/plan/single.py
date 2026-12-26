@@ -89,7 +89,7 @@ from core.query.plan.nodes import (
 )
 from core.query.plan.periods import bucket_start
 from core.query.plan.resolve_tables import bound_column
-from core.query.spec import ROWS_SHOWN
+from core.query.spec import ROWS_SHOWN, SPREADS
 
 _ADDING = frozenset({"sum", "count", "count_distinct"})
 _SQL_TYPES = {
@@ -132,7 +132,7 @@ def sql_type(knowledge_type: str) -> str:
 
 
 def _measure_type(m: BoundMeasure) -> str:
-    if m.divided_by is not None or m.agg == "avg":
+    if m.divided_by is not None or m.agg == "avg" or m.agg in SPREADS:
         return "DOUBLE"
     if m.agg in ("count", "count_distinct"):
         return "BIGINT"

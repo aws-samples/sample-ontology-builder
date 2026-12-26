@@ -12,7 +12,17 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Literal, Self, cast, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationInfo, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    TypeAdapter,
+    ValidationInfo,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 
@@ -1142,6 +1152,17 @@ class Repeats(BaseModel):
     count: Literal["once", "each"]
 
 
+# How far apart a figure's values lie (definition table agg.spread): the squares of how far each is
+# from their average, added up and divided by how many there are (`pop`) or by one less (`samp`),
+# or the square root of that. The code writes one for a definition whose words say which. The
+# writer is shown the others alone (_Shown): a spread it writes is refused as any word is that is
+# no aggregation.
+Spread = Literal["var_pop", "var_samp", "stddev_pop", "stddev_samp"]
+SPREADS: frozenset[str] = frozenset(get_args(Spread))
+_Shown = Aggregation | Literal["first", "last", "list"] | None
+_SHOWN: TypeAdapter[_Shown] = TypeAdapter(_Shown)
+
+
 class Measure(BaseModel):
     """A published metric, an ad-hoc aggregate over one mapped column, a figure derived
     from the other measures, or a label chosen by its group's figures."""
@@ -1156,7 +1177,7 @@ class Measure(BaseModel):
         description="지표의 조건이 dynamics가 sticky인 값을 거를 때만 반드시: entries(그날 새로 "
         "그 값이 된 대상) 또는 holders(그날 그 값인 대상). 그 밖에는 비움",
     )
-    aggregation: Aggregation | Literal["first", "last", "list"] | None = Field(
+    aggregation: _Shown | SkipJsonSchema[Spread] = Field(
         default=None,
         description="지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 "
         "column 값 (예: 첫 결제의 유형). list: 그룹마다(차원이 없으면 전체) 행들의 column "
@@ -1306,6 +1327,16 @@ class Measure(BaseModel):
     narrowed: SkipJsonSchema[Narrowed | None] = Field(default=None, exclude_if=_unset)
     # Set by the code on a definition's average over rows that repeat its subject.
     repeats: SkipJsonSchema[Repeats | None] = Field(default=None, exclude_if=_unset)
+
+    @field_validator("aggregation", mode="wrap")
+    @classmethod
+    def _spread_by_the_code(
+        cls, value: Any, read: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> Any:
+        """What the writer wrote is one of those it is shown, and told back as before."""
+        if (info.context or {}).get("model"):
+            return _SHOWN.validate_python(value)
+        return read(value)
 
     @model_validator(mode="after")
     def _weighed_by_the_code(self, info: ValidationInfo) -> Self:

@@ -271,6 +271,41 @@ def test_average_precision_matches_its_declared_numeric_input(kind, values, expe
     assert [row.values for row in out.expected.rows] == [(expected,)]
 
 
+@pytest.mark.parametrize("kind", ["double", "real", "bigint", "decimal(14,2)", "decimal(38,18)"])
+@pytest.mark.parametrize(
+    ("agg", "several", "one"),
+    [
+        ("var_pop", 14 / 9, 0.0),
+        ("var_samp", 7 / 3, None),
+        ("stddev_pop", (14 / 9) ** 0.5, 0.0),
+        ("stddev_samp", (7 / 3) ** 0.5, None),
+    ],
+)
+def test_several_values_lie_apart_one_as_far_as_its_kind_says_and_none_nowhere(
+    kind, agg, several, one
+):
+    """Definition table agg.spread (D52), by the interpreter and by SQL: 1, 2 and 4; 7 alone,
+    whose variance is 0 and of a sample unknown; and no value."""
+    ex = numeric_example(RandomChooser(1), "binary_integer", "avg")
+    snapshot = _declared_amount(ex.world.snapshot, kind)
+    group = snapshot.tables[0].columns[0].name
+    rows = {NUMBERS: [(1, 1), (1, 2), (1, None), (1, 4), (2, 7), (3, None), (3, None)]}
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=NUMBERS, aggregation=agg, column="amount", label="spread")],
+        dimensions=[Dimension(table=NUMBERS, column=group, label="group")],
+    )
+    out = differ(snapshot, spec, rows)
+    assert out.kind == "match", (kind, out.kind, out.detail, out.sql)
+    told = {group: figure for group, figure in out.actual}
+    assert told == {1: pytest.approx(several), 2: one, 3: None}
+    assert dict(row.values for row in out.expected.rows) == {
+        1: pytest.approx(several),
+        2: one,
+        3: None,
+    }
+
+
 @pytest.mark.parametrize("kind", ["real", "float"])
 @pytest.mark.parametrize("op", ["=", "<", "<=", "in"])
 @pytest.mark.parametrize(
