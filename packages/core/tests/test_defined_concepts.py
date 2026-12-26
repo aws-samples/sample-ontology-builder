@@ -671,6 +671,21 @@ def test_a_figure_of_its_own_value_beside_a_concept_of_the_whole_question_is_cou
     assert (whole.op, whole.value, whole.defined) == ("between", ["4.99", "4.99"], "프리미엄 영화")
 
 
+@pytest.mark.parametrize("via", [[], ["x.rentals->x.films"]], ids=["left out", "named"])
+def test_another_value_by_the_relation_to_a_concept_s_rows_is_counted_empty_too(via):
+    # The rentals of 프리미엄 films, and of them those of 0.99: named, the relation the plan
+    # follows anyway made it two values of one column at once, an internal error (2026-12-26).
+    rate = Condition(table="x.films", column="rate", op="=", value="0.99", via=via)
+    rentals = Measure(table="x.rentals", aggregation="count", label="대여 수")
+    cheap = rentals.model_copy(update={"label": "0.99", "filters": [rate]})
+    for figures, whole, counts in (([cheap, rentals], [], (0, 3)), ([rentals], [rate], (0,))):
+        spec = QuerySpec(
+            answerable=True, used_terms=["프리미엄 영화"], measures=figures, filters=whole
+        )
+        rows, _, notes = counted(spec, "프리미엄 영화의 대여 수와 그중 대여료 0.99인 것")
+        assert rows == [counts] and "defined.empty" in notes
+
+
 def test_a_listed_name_another_term_goes_by_is_that_term_and_an_unlisted_one_is_said():
     from core.knowledge.model import TermKnowledge as Term
 

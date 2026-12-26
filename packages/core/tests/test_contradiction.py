@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from test_route_rules import BY_COPY, COUNT, TO_STORE, by_store, rented
 
-from core.query.contradiction import contradiction, in_spec
+from core.query.contradiction import contradiction, in_spec, unnamed
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.resolve_tables import candidate_paths
 from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec, RecordSource
@@ -69,6 +69,8 @@ def test_in_of_one_value_written_alone_is_that_value_beside_another():
 
 STAFFS_STORE = {"table": "dw.staff", "column": "store_id"}
 A_CITY = {"table": "dw.store", "column": "city"}
+A_RENTAL = Dimension(table="dw.rental", column="rental_id", label="대여")
+GROUPS = Measure(table="over", aggregation="count", label="groups")
 
 
 def of_two(at, ways):
@@ -108,17 +110,28 @@ def test_a_column_by_two_relations_is_two_and_by_one_the_plan_asks_about_is_of_n
     assert error.value.code == "path.ambiguous"
 
 
+def test_a_relation_named_is_left_out_where_the_plan_follows_that_one_and_no_other():
+    told, parted, _ = rented()
+    [followed] = candidate_paths(told, "dw.rental", "dw.store")
+    [other] = {tuple(TO_STORE), tuple(BY_COPY)} - {followed}
+    plain, by_it, by_other = (of_two(A_CITY, (way, way))[0] for way in ((), followed, other))
+    each = InnerQuery(measures=[COUNT], dimensions=[A_RENTAL])
+    for spec in (by_store(), QuerySpec(answerable=True, over=each, measures=[GROUPS])):
+        assert unnamed(told, spec, by_it) == plain == unnamed(told, spec, plain)
+        assert unnamed(told, spec, by_other) == by_other
+        # The plan would ask which of the two is meant: neither is left out.
+        assert (unnamed(parted, spec, by_it), unnamed(parted, spec, by_other)) == (by_it, by_other)
+
+
 def test_a_relation_goes_from_the_rows_counted_or_listed_or_counted_within():
     known, _, _ = rented()
     both, one = of_two(STAFFS_STORE, ((), TO_STORE[:1])), "dw.staff.store_id"
-    a_rental = Dimension(table="dw.rental", column="rental_id", label="대여")
-    groups = Measure(table="over", aggregation="count", label="groups")
-    within = InnerQuery(measures=[COUNT], dimensions=[a_rental], filters=both)
-    listed = {"records_from": RecordSource(table="dw.rental"), "dimensions": [a_rental]}
+    within = InnerQuery(measures=[COUNT], dimensions=[A_RENTAL], filters=both)
+    listed = {"records_from": RecordSource(table="dw.rental"), "dimensions": [A_RENTAL]}
     for spec in (
         by_store(filters=both),
         QuerySpec(answerable=True, filters=both, **listed),
-        QuerySpec(answerable=True, over=within, measures=[groups]),
+        QuerySpec(answerable=True, over=within, measures=[GROUPS]),
     ):
         assert in_spec(known, spec) == one
     # From the staff themselves none does: beside the rentals, those are held to both.

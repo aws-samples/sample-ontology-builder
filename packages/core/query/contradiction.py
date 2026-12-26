@@ -157,6 +157,16 @@ def _figures(snapshot: KnowledgeSnapshot, spec) -> Iterator[tuple[str, list[Cond
         yield listed.table if listed is not None else "", []
 
 
+def unnamed(snapshot: KnowledgeSnapshot, spec, c: Condition) -> Condition:
+    """A condition as one that names no relation, where the plan reads such a one by the relation
+    it names, of the rows some figure counts: of the same column however it is written (in_spec)."""
+    asked = [one for one in (spec, getattr(spec, "over", None)) if one is not None]
+    counted = {rows for one in asked for rows, _ in _figures(snapshot, one)}
+    bare = c.model_copy(update={"via": []})
+    same = c.via and any(_read_by(snapshot, rows, bare) == tuple(c.via) for rows in counted)
+    return bare if same else c
+
+
 def in_spec(snapshot, spec) -> str | None:
     """The column a question requires to equal two values: by two of its conditions, by two
     of a figure's own (its conditions, and its metric's), or by one of the question's and

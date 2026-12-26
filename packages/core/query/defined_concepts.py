@@ -71,6 +71,7 @@ from core.knowledge.model import (
     normalized,
 )
 from core.knowledge.sql import date_form
+from core.query.contradiction import unnamed
 from core.query.defined_near import DefinitionTarget, Reading, realized
 from core.query.notes import Note, note
 from core.query.spec import (
@@ -860,6 +861,8 @@ def with_definitions(
                 for c in required(m.filters)
                 if c.defined != use.term.term
             ]
+        # One that names the relation to the definition's rows asks of the same column of them.
+        question = [unnamed(snapshot, spec, c) for c in question]
         if not use.out and (met := next((c for c in question if _disjoint(whole, c)), None)):
             # Within it, a condition none of its things meets: an empty set, by the definition,
             # counted (a count 0, an average none) and said; never refused as undecidable.
