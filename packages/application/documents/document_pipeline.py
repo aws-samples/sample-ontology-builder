@@ -1864,11 +1864,16 @@ class DocumentPipeline:
             # Stopped past `cap` by the engine too, beside the bound checked before it.
             return self.query_factory(source, lambda _: None, cap)(sql)
 
+        def words(index: int) -> str | None:
+            segment = self._segment(document, index)
+            return segment.text if segment is not None else None
+
         calculations = None if rules_ahead else self._calculations(document, remaining_s)
         return Comparer(
             structure=structure,
             measure=measure,
             calculations=calculations,
+            text=words,
             current=lambda: self._is_current(document, document.analysis_version),
         )
 

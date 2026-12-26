@@ -36,6 +36,7 @@ from application.knowledge.expansion_store import (
     ExpansionRepository,
     every,
 )
+from application.knowledge.kept_definitions import kept, with_basis
 from core.analysis.athena import QueryResult
 from core.documents.listed_values import of_their_lists
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement
@@ -124,6 +125,8 @@ _NOT_OBSERVED: dict[str, Any] = {
     "calculation": True,
     "partial": True,
     "structure": {"left_out"},
+    "read_from": True,
+    "read_anew": True,
 }
 
 
@@ -469,6 +472,9 @@ class Comparer:
     # upper_bound) is past it, or not known, is not run; the comparison stays pending.
     scan_limit_bytes: int = MEASURE_SCAN_BYTES
     calculations: Calculations | None = None
+    # The words of a segment of the analysis read: where the quotes of an earlier reading are
+    # looked for (kept_definitions). None: no earlier reading is kept.
+    text: Callable[[int], str | None] | None = None
     # Whether the analysis read is still the document's: asked once all is read, before any
     # of it is written, and again before anything is taken for gone (None: never asked).
     current: Callable[[], bool] | None = None
@@ -1368,6 +1374,9 @@ def register(
             found = comparer.calculations(current, found, registry.records)
         except Exception as error:
             log.warning("document.calculations_skipped error=%s", type(error).__name__)
+    if current is not None and comparer is not None and comparer.text is not None:
+        found = _with_kept(registry.records, current, document, analysis, found, comparer)
+        found = with_basis(current, document, found)
     _still_current(document, comparer)
     for definition in found:
         definition = rebased(definition)
@@ -1425,6 +1434,70 @@ def register(
     _prune(registry.records, document, carded, current)
     _prune_pending(registry.records, document, kept)
     return ids
+
+
+def _with_kept(
+    records: ExpansionRepository,
+    snapshot: KnowledgeSnapshot,
+    document: Document,
+    analysis: DocumentAnalysis,
+    found: list[DocumentDefinition],
+    comparer: Comparer,
+) -> list[DocumentDefinition]:
+    """`found` with what the document's analysis before read that stands (kept_definitions),
+    each compared with the metrics of now as one read now is. One a person decided against is
+    none of them, one adopted is."""
+    assert comparer.text is not None
+    project = document.project_id
+    decided = {
+        row.key.removeprefix(CANDIDATE): row.data.get("status")
+        for row in every(records, project, CANDIDATE)
+    }
+    every_one = [d for _, those in _rows(records, project, PENDING) for d in those]
+    before = [
+        d
+        for d in every_one
+        if d.document_id == document.id and decided.get(d.candidate_id) in ("open", "adopted")
+    ]
+    if not before:
+        return found
+    others = [
+        d
+        for d in every_one
+        if d.document_id != document.id and decided.get(d.candidate_id) == "open"
+    ]
+    stand, read = kept(snapshot, document, analysis, found, before, others, comparer.text)
+    if stand:
+        log.info(
+            "document.definitions_kept %s",
+            json.dumps(
+                {
+                    "document": document.id,
+                    "kept": sorted({d.word for d in stand}),
+                    "read_anew": sorted({d.word for d in stand if d.read_anew}),
+                },
+                ensure_ascii=False,
+            ),
+        )
+    return [*read, *(_compared_now(snapshot, d, comparer) for d in stand)]
+
+
+def _compared_now(
+    snapshot: KnowledgeSnapshot, d: DocumentDefinition, comparer: Comparer
+) -> DocumentDefinition:
+    """A definition read before beside the metrics and terms its word names now."""
+    named = metrics_named(snapshot, d.word)
+    terms = terms_against(snapshot, d.word, d.meaning)
+    plain = d.model_copy(
+        update={"terms": terms, "metrics": [], "equivalent": [], "pending": [], "reasons": {}}
+    )
+    if not named:
+        return plain
+    if d.structure is None:
+        why = dict.fromkeys((m.id for m in named), "비교 보류: 정의를 구조로 읽지 못함")
+        return plain.model_copy(update={"pending": [m.id for m in named], "reasons": why})
+    structure = StructuredDefinition.model_validate(d.structure)
+    return _against(snapshot, plain, structure, named, comparer)
 
 
 def _still_current(document: Document, comparer: Comparer | None) -> None:
@@ -2063,7 +2136,10 @@ def with_calculations(
 
     def calculated(d: DocumentDefinition) -> DocumentDefinition:
         found = read.get(_said(d)) if d.document_id == document.id else None
-        return d if found is None else d.model_copy(update={"calculation": found})
+        if found is None:
+            return d
+        [based] = with_basis(current, document, [d.model_copy(update={"calculation": found})])
+        return based
 
     count = 0
     for key, found in rows:

@@ -161,6 +161,15 @@ class ReviewedWeight(BaseModel, frozen=True):
     wordings: list[str]
 
 
+class ReadFrom(BaseModel, frozen=True):
+    """What a definition was read onto the catalog from (application/knowledge/
+    kept_definitions): its document's file, and each column it is computed by as it was then
+    ("table.column": the digest of its type, its source's words and the values compared)."""
+
+    file: str
+    columns: dict[str, str]
+
+
 class DocumentDefinition(BaseModel):
     """One document's definition of a word, held against the data's while undecided."""
 
@@ -264,6 +273,13 @@ class DocumentDefinition(BaseModel):
     calculation: ReadCalculation | None = Field(
         default=None, exclude_if=lambda v: v is None or v.held is None
     )
+    # What it was read from, where it is computed: analysed again from the same, it stands. No
+    # part of what was observed. Additive: absent, read again as if never read.
+    read_from: ReadFrom | None = Field(default=None, exclude_if=lambda v: v is None)
+    # What a later analysis read of its word, where that means another thing: neither is surer,
+    # so this one stands with the other kept beside it. No question is read with it, and it is
+    # no part of what was observed. Additive: absent, none.
+    read_anew: list[dict[str, Any]] = Field(default=[], exclude_if=lambda v: not v)
     # How many rules its meaning is: the word is a document's own name, and what it means
     # every rule the document states, as written (core.documents.rule_sets). Read for the
     # question that names it, never registered. Additive: absent, a word's definition.

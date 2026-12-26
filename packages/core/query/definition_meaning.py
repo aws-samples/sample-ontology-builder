@@ -1,0 +1,222 @@
+"""What a document's definition is computed by, and whether two readings of it mean one thing.
+
+Read again, a definition is written another way nearly every time: the rows of a condition as a
+structure or as a calculation, a count of them or of their keys, a column with its codes beside
+it or without. By how they are written, 64 to 96 of 403 paragraphs built twice were read two
+ways, right both times (2026-12-26). They are told here by what they keep and compute, on rows
+made for the two (core.query.same_figures), as two readings of one definition are when it is
+read (core.query.document_calculation.alike).
+
+A word is computed by one form, or by several of its statements' (its column, and the codes of
+it). Two sets of them are `same`; one says `more` where it holds all of the other's and another
+beside; they are `apart` where what each has alone is another thing, told on rows; and what these
+rows do not tell is `untold`, never taken for a second meaning.
+"""
+
+from collections.abc import Sequence, Set
+from dataclasses import dataclass
+from typing import Literal
+
+from core.knowledge.definition_structure import StructuredDefinition, _counts_rows, places_of
+from core.knowledge.document_definitions import DocumentDefinition, one_passage, together
+from core.knowledge.json_columns import with_field_columns
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.document_calculation import _of_days, _rows_counted, alike, as_read
+from core.query.document_held import minted
+from core.query.held import HeldDefinition
+from core.query.plan.held import _walk
+from core.query.same_figures import (
+    conditions_alike,
+    conditions_apart,
+    measures_alike,
+    measures_apart,
+)
+from core.query.spec import (
+    ColumnRef,
+    Condition,
+    ConditionTree,
+    DatePoint,
+    Expression,
+    Measure,
+    NumbersCompared,
+)
+from core.query.written_sql import told_as
+
+type Column = tuple[str, str]
+type Meaning = Literal["same", "more", "fewer", "apart", "untold"]
+
+
+@dataclass(frozen=True)
+class Form:
+    """One thing a word is computed by: the rows a condition keeps, a figure of rows, the codes
+    of a column, a column as it is, or what none of these says (`held`: a calculation)."""
+
+    kind: Literal["rows", "figure", "codes", "column", "held", "other"]
+    table: str = ""
+    condition: Condition | ConditionTree | None = None
+    measure: Measure | None = None
+    codes: tuple[tuple[str, str, str], ...] = ()
+    column: str = ""
+    held: HeldDefinition | None = None
+    said: str = ""
+
+    def columns(self) -> set[Column]:
+        """The columns it reads."""
+        found = {(t, c) for t, c, _ in self.codes}
+        if self.column:
+            found.add((self.table, self.column))
+        parts = [x for x in (self.condition, self.measure) if x is not None]
+        for part in [*parts, *(self.held.each_part() if self.held else [])]:
+            for _, m in _walk(part):
+                if isinstance(m, ColumnRef | Condition | DatePoint | Measure) and m.column:
+                    found.add((m.table or "", m.column))
+        return found
+
+
+def forms_of(
+    snapshot: KnowledgeSnapshot,
+    stated: Sequence[DocumentDefinition],
+    others: Sequence[DocumentDefinition],
+) -> list[Form]:
+    """What the statements of one word of one document are computed by: the calculation read of
+    them all or its formula, else the structures they were read as whole. None of a word that
+    is its words alone. `others`: the definitions they are held among."""
+    if not stated:
+        return []
+    whole = together(stated)
+    by_code = minted(snapshot, whole, others).held if one_passage(whole.parts) else None
+    if held := by_code or as_read(snapshot, whole, others):
+        return [_of_held(held)]
+    view = with_field_columns(snapshot)
+    found: list[Form] = []
+    for d in stated:
+        if d.members:
+            form = Form("other", said=str(sorted(m.get("word", "") for m in d.members)))
+        elif d.usable and d.structure:
+            form = _of_structure(view, StructuredDefinition.model_validate(d.structure))
+        else:
+            continue
+        if all(_means(view, form, other) != "same" for other in found):
+            found.append(form)
+    return found
+
+
+def compared(view: KnowledgeSnapshot, now: Sequence[Form], before: Sequence[Form]) -> Meaning:
+    """What `now` is beside `before` (module doc). `view`: with its JSON columns' fields."""
+    more = [f for f in now if not _said_by(view, f, before)]
+    fewer = [f for f in before if not _said_by(view, f, now)]
+    if not more and not fewer:
+        return "same"
+    if not more or not fewer:
+        return "more" if more else "fewer"
+    apart = all(any(_means(view, f, g) == "apart" for g in fewer) for f in more)
+    return "apart" if apart else "untold"
+
+
+def _said_by(view: KnowledgeSnapshot, f: Form, others: Sequence[Form]) -> bool:
+    """Whether a form is one of `others`, or a column one of them reads and says more of."""
+    if f.kind == "column":
+        return any((f.table, f.column) in g.columns() for g in others)
+    return any(_means(view, f, g) == "same" for g in others)
+
+
+def _of_held(held: HeldDefinition) -> Form:
+    if held.kind == "condition" and held.condition is not None and not held.rows_in:
+        return Form("rows", held.table, condition=held.condition)
+    if held.figure is not None and (column := held.figure.column) is not None and not column.via:
+        return Form("column", column.table, column=column.column)
+    if held.over is None and len(held.measures) == 1 and held.measures[0].derive is None:
+        return Form("figure", held.table, measure=held.measures[0])
+    return Form("held", held.table, held=held)
+
+
+def _of_structure(view: KnowledgeSnapshot, s: StructuredDefinition) -> Form:
+    beside = [r for r in s.related_rows if r.absent or r.within_days or not r.conditions]
+    if beside:
+        return Form("other", said=s.model_dump_json(exclude={"left_out", "unmapped", "assigns"}))
+    each: list[Condition | ConditionTree] = [
+        Condition(table=c.table, column=c.column, op=c.op, value=c.value)
+        for c in [*s.conditions, *(c for r in s.related_rows for c in r.conditions)]
+    ]
+    for c in s.comparisons:
+        one, other = (
+            Expression(column=ColumnRef(table=c.table, column=name)) for name in (c.column, c.other)
+        )
+        scaled = Expression(op="*", left=Expression(number=c.factor), right=other)
+        held_to = NumbersCompared(expression=one, op=c.op, other=scaled)
+        each.append(ConditionTree(compared=held_to))
+    counts = s.table and s.aggregation and _counts_rows(view, s.table, s.aggregation, s.column)
+    codes = {(c.table, c.column, c.value) for c in s.code_labels}
+    if not each and len(codes) == 1 and (counts or not s.aggregation):
+        # The name of one value is the rows that hold it.
+        [(table, column, value)] = codes
+        each = [Condition(table=table, column=column, op="=", value=value)]
+    rows = None if not each else each[0] if len(each) == 1 else ConditionTree(all_of=each)
+    if s.table and s.aggregation and not counts:
+        kept = [rows] if rows is not None else []
+        figure = Measure(
+            table=s.table, aggregation=s.aggregation, column=s.column, filters=kept, label=s.table
+        )
+        return Form("figure", s.table, measure=figure)
+    if rows is not None:
+        return Form("rows", s.table or next(iter(_read(rows)))[0], condition=rows)
+    if codes:
+        return Form("codes", codes=tuple(sorted(codes)))
+    if not s.aggregation and (places := places_of(s)):
+        return Form("column", places[0][0], column=places[0][1])
+    return Form("other", said=s.model_dump_json(exclude={"left_out", "unmapped", "assigns"}))
+
+
+def _read(rows: Condition | ConditionTree) -> list[Column]:
+    return [(m.table, m.column) for _, m in _walk(rows) if isinstance(m, Condition | ColumnRef)]
+
+
+def _days(view: KnowledgeSnapshot, *parts: Condition | ConditionTree | Measure) -> Set[Column]:
+    read = {
+        (m.table or "", m.column)
+        for part in parts
+        for _, m in _walk(part)
+        if isinstance(m, Condition | ColumnRef | DatePoint)
+    }
+    return {(t, c) for t, c in read if told_as(view, t, c) == "day"}
+
+
+def _means(view: KnowledgeSnapshot, a: Form, b: Form) -> Literal["same", "apart", "untold"]:
+    """Whether two forms are one thing, or two, told on rows."""
+    if a == b:
+        return "same"
+    if a.condition is not None and b.condition is not None:
+        days = _days(view, a.condition, b.condition)
+        if conditions_alike(a.condition, b.condition, days):
+            return "same" if _one_each(view, a.table, b.table) else "untold"
+        return "apart" if conditions_apart(a.condition, b.condition, days) else "untold"
+    if a.measure is not None and b.measure is not None:
+        one, other = ([_rows_counted(view, m)] for m in (a.measure, b.measure))
+        days = _days(view, *one, *other)
+        if measures_alike(one, other, days):
+            return "same"
+        return "apart" if measures_apart(one, other, days) else "untold"
+    if a.held is not None and b.held is not None:
+        if alike(view, a.held, b.held):
+            return "same"
+        plain = a.held.over is None and b.held.over is None
+        if a.held.measures and b.held.measures and plain:
+            one, other = ([_rows_counted(view, m) for m in x.measures] for x in (a.held, b.held))
+            apart = measures_apart(one, other, _of_days(view, a.held, b.held))
+            return "apart" if apart else "untold"
+        return "apart"
+    if a.kind == "codes" and b.kind == "codes":
+        return "apart"
+    return "untold" if "other" in (a.kind, b.kind) else "apart"
+
+
+def _one_each(view: KnowledgeSnapshot, a: str, b: str) -> bool:
+    """Whether the rows of two tables are one each of the same things: one table, or two a
+    relation of one row to one ties, through others as well."""
+    met = [a]
+    for t in met:
+        for j in view.joins:
+            ends = (j.child_table, j.parent_table)
+            if j.cardinality == "1:1" and t in ends:
+                met += [x for x in ends if x not in met]
+    return b in met

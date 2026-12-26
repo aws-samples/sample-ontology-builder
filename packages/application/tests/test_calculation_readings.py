@@ -680,7 +680,7 @@ def test_the_calculations_read_after_the_registration_are_carried_onto_its_defin
     card = _context(KNOWN, "case", [load, theirs])
     records.transact("p", {CONTEXT + "case": None}, {CONTEXT + "case": card})
     held = ReadCalculation.model_validate(
-        {"held": {"id": "x", "table": "dw.moves", "expression": {"column": "distance"}}}
+        {"held": {"id": "x", "figure": {"column": {"table": "dw.moves", "column": "distance"}}}}
     )
     open_ = ReadCalculation(why="open", detail=["which move is counted"])
     asked = []
@@ -697,6 +697,8 @@ def test_the_calculations_read_after_the_registration_are_carried_onto_its_defin
     notes = {n["definition"]["word"]: n for n in kept(records, PENDING)}
     assert notes["Reach"]["definition"]["calculation"]["held"]["id"] == "x"
     assert "calculation_diagnostic" not in notes["Reach"]
+    # With what it is computed by, for the next analysis to keep it by (kept_definitions).
+    assert list(notes["Reach"]["definition"]["read_from"]["columns"]) == ["dw.moves.distance"]
     # One not held stays its words, what is asked of it beside them.
     assert "calculation" not in notes["Pace"]["definition"]
     assert notes["Pace"]["calculation_diagnostic"] == open_.model_dump(mode="json")

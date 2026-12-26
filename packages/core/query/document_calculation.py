@@ -2296,6 +2296,31 @@ def _values(
     ]
 
 
+def unsaid_values(
+    view: KnowledgeSnapshot, values: Iterable[tuple[str, str, str]], words: str
+) -> list[str]:
+    """Of the values (table, column, value) rows are kept by, those that `words` neither write
+    nor mean: by what the catalog or a document calls the code, or by the name of a yes or no
+    column. A number's are not looked at: a limit is held to the numbers of the words."""
+    said, days = _flat(words), _days(words)
+    columns = {(t.id, c.name): c for t in view.tables for c in t.columns}
+    unsaid = []
+    for table, column, value in values:
+        c = columns.get((table, column))
+        if not value or _is_number(value) or (c is not None and yes_or_no(c)):
+            continue
+        label = c.value_labels.get(value) if c is not None else None
+        called = [label.meaning, label.display] if label is not None else []
+        held = Condition(table=table, column=column, op="=", value=value)
+        if not (
+            _written_in(value.strip(), said)
+            or any(_flat(name) in said for name in called if _flat(name))
+            or _a_day_said(held, value, days)
+        ):
+            unsaid.append(value)
+    return unsaid
+
+
 def _unsaid(
     view: KnowledgeSnapshot, reading: Reading, whole: str, meant: Set[Code]
 ) -> dict[str, None]:
