@@ -5074,6 +5074,8 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
         agg, table, target = m.aggregation, m.table, m.column
     if agg in ("count", "count_distinct"):
         return "bigint"
+    if agg == "list":
+        return "string"  # its values joined are a text
     if agg in ("min", "max", "first", "last") and table and target:
         # A row's own value (a first purchase's platform), typed as its column.
         return data.column(table, target).type

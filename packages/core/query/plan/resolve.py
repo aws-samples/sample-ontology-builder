@@ -856,7 +856,7 @@ def _said_of(
     counted table is that table's figures': of these rows it says nothing, and they are read by
     the one relationship they have, or refused where they have several (definition table
     across.via). One from no counted table stays, and is refused."""
-    start = next((j.child_table for j in snapshot.joins if via and j.id == via[0]), part)
+    start = next((j.child_table for j in snapshot.joins if via and j.id == via[0]), None)
     return () if start != part and start in counted else via
 
 
@@ -1063,7 +1063,6 @@ def _part_spec(
     spec: QuerySpec,
     part: Part,
     figures: list[Placed],
-    axis: Dimension | None,
     axes: list[tuple[str, str, int]],
     among: Collection[str],
     moved: Period | None = None,
@@ -1117,9 +1116,6 @@ def _part_spec(
             # A label of each part's own rows, by what its conditions find there.
             labels = of_part(d.labels, f"dimensions[{i}].labels")
             dimensions.append(d.model_copy(update={"labels": labels}))
-            continue
-        if d is axis and along is not None:
-            dimensions.append(d.model_copy(update={"table": table, "column": along}))
             continue
         timed = d.time_grain and d.column and d.table in counted and not d.via
         if along is not None and timed and d.column in _time_columns(_table(snapshot, d.table)):
@@ -1198,9 +1194,7 @@ def _met(
         shift = key[2]
         moved = _moved(snapshot, spec, tables, today, shift) if shift else None
         try:
-            asked, paths, followed = _part_spec(
-                snapshot, spec, key, figures, axis, axes, among, moved
-            )
+            asked, paths, followed = _part_spec(snapshot, spec, key, figures, axes, among, moved)
             found = _one(
                 # The part's paths avoid the joins of the scope it holds, not another's.
                 with_scope_orphans(snapshot, asked.defaulted, held_on(snapshot, asked)),

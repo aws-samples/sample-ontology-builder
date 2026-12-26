@@ -192,9 +192,10 @@ def _source(column: BoundColumn, inner: BoundSpec | None) -> BoundColumn | None:
     result's column holds as it is; None for its figure, or a breakdown made of one."""
     if inner is None or column.table.id != "over":
         return column
-    d, named = _inner_breakdown(column, inner)
-    if d is None or not _plain(d):
+    found = _inner_breakdown(column, inner)
+    if found is None or not _plain(found[0]):
         return None
+    d, named = found
     return d.name if named else d.column
 
 
@@ -205,21 +206,20 @@ def _made_of(column: BoundColumn, inner: BoundSpec | None) -> list[BoundColumn]:
     its figure."""
     if inner is None or column.table.id != "over":
         return [column]
-    d, _ = _inner_breakdown(column, inner)
-    if d is None:
+    found = _inner_breakdown(column, inner)
+    if found is None:
         return []
+    d, _ = found
     if d.labels is not None:
         return [c for when, _ in d.labels.branches for c in condition_columns(when)]
     return [d.column]
 
 
-def _inner_breakdown(column: BoundColumn, inner: BoundSpec) -> tuple[BoundDimension | None, bool]:
-    """The inner breakdown an inner result's column holds (None: a figure), and whether it is
-    the name shown beside it."""
+def _inner_breakdown(column: BoundColumn, inner: BoundSpec) -> tuple[BoundDimension, bool] | None:
+    """The inner breakdown an inner result's column holds, and whether it is the name shown
+    beside it; None for a figure."""
     found = _INNER.fullmatch(column.name)
-    if found is None:
-        return None, False
-    return inner.dimensions[int(found[1])], found[2] is not None
+    return found and (inner.dimensions[int(found[1])], found[2] is not None)
 
 
 def _whose(r: BoundRowsIn) -> Iterator[BoundColumn]:

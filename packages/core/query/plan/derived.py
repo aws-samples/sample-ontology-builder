@@ -286,7 +286,7 @@ def _meet(
     )
 
 
-def _across(spec: BoundSpec, inner: bool = False) -> _Aggregated:
+def _across(spec: BoundSpec, inner: bool) -> _Aggregated:
     # An inner query's rows are the subjects its figures count (over.population): where each
     # has conditions of its own, those of each table that a figure of it counts, met.
     kept = inner and spec.counted_apart

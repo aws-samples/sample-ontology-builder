@@ -1135,7 +1135,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             else:
                 said.add(n, note("across.dates", table=n.tables[0] if n.tables else ""))
         elif isinstance(n, Rank):
-            labels = _inner_labels(plan) if id(n) in under else _output_labels(plan)
+            labels = _output_labels(plan)
             said.add(
                 n,
                 note(

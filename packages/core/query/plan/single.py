@@ -744,8 +744,7 @@ def _inner_part(inner: BoundSpec) -> Project | Limit:
 
     # Its time bucket walks the calendar of each group (D9 by over.inner, Q1), an empty bucket
     # a row the question over it counts.
-    rows = derived.derived_rows if derived.made_after(inner) else part
-    shown, keys = rows(inner, inner=True)
+    shown, keys = derived.derived_rows(inner, inner=True)
     if inner.top is None:
         return shown
     grain = tuple(k.name for k in keys)

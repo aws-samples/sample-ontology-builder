@@ -834,6 +834,42 @@ def test_each_table_of_a_split_population_is_held_to_its_own_default_by_hand(
     assert _region_counted(known, asked) == unscoped
 
 
+def test_a_part_that_names_its_customer_as_another_table_does_is_held_to_the_scope():
+    # Region b's customer is a registered one, and a ticket's is too: the tickets counted are
+    # those of the asker's, though they are of neither region. Region a's customer is related
+    # to nothing, and says nothing of them.
+    customers = table(
+        "dw.customers",
+        [column("customer_id", "string", "identifier"), column("name", "string", "attribute")],
+        role="dimension",
+        key_columns=["customer_id"],
+        key_verified=True,
+    )
+    tickets = next(t for t in _tables() if t.id == TICKETS)
+    by_id = ("customer_id", "customer_id")
+    known = snapshot(
+        [_region(REGION_A), _region(REGION_B), tickets, customers],
+        [join(of, "dw.customers", by_id) for of in (REGION_B, TICKETS)],
+        terms=[ours(refers=[_refer(REGION_A), _refer(REGION_B)])],
+    )
+    spec = _each_region()
+    spec.measures.append(Measure(table=TICKETS, aggregation="count", label="t"))
+    applied = with_default_filters(known, spec, "지역별 디바이스와 티켓 수")
+    assert [c.table for c in applied.filters] == [REGION_A, REGION_B]
+    rows = {
+        REGION_A: [("a1", "c-001", "x"), ("a2", "c-002", "x")],
+        REGION_B: [("b1", "c-001", "x"), ("b2", "c-001", "y"), ("b3", "c-002", "x")],
+        TICKETS: [
+            ("t1", "a1", "c-001"), ("t2", "b1", "c-001"), ("t3", "b2", "c-001"),
+            ("t4", "b3", "c-002"),
+        ],
+        "dw.customers": [("c-001", "one"), ("c-002", "two")],
+    }  # fmt: skip
+    planned = compile_plan(known, applied, today_is=T)
+    got, _ = answer_rows(planned, _ran(loaded(known, rows), planned.sql))
+    assert [tuple(_plain(v) for v in r) for r in got] == [(1, 2, 3)]
+
+
 def test_a_table_out_of_reach_of_the_default_is_still_refused_not_dropped():
     from core.query.plan import PlanRefusal
 

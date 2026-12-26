@@ -476,6 +476,32 @@ def test_every_week_of_the_first_question_is_a_row_only_where_it_is_asked_for():
 # ======================================================================================
 
 
+def test_which_registered_subjects_are_asked_for_is_said_or_refused():
+    kept = ("plan.unplanned", {"field": "dimensions[0].fill"})
+    # A reading that says a region of its own: whether the plots are to be of it is not said,
+    # of the question and of one within it.
+    regional = READINGS.model_copy(
+        update={"columns": [*READINGS.columns, column("region", "string", "code")]}
+    )
+    known = snapshot([PLOTS, regional, HARVESTS], [OF_PLOT, CUT_AT])
+    said = cond("readings", "region", "=", "north")
+    assert refused(two(READ, by=[EVERY_PLOT], filters=[said]), known) == kept
+    assert refused(over(READ, each=[EVERY_PLOT], filters=[said]), known) == kept
+    # A condition the harvests read of the plots, by the values both hold, and the readings of
+    # themselves: which plots there are is not one answer for both.
+    alike = SharedAxis(
+        id="axis",
+        table="farm.readings",
+        column="state",
+        other_table="farm.plots",
+        other_column="region",
+        shared=2,
+        overlap=1.0,
+    )
+    known = KNOWN.model_copy(update={"shared_axes": [alike]})
+    assert refused(two(READ, KILOS, by=[EVERY_PLOT], filters=[WET]), known) == kept
+
+
 def test_a_tree_of_the_question_is_read_from_each_table_s_own_rows():
     south_or_large = {
         "any_of": [cond("plots", "region", "=", "south"), cond("plots", "hectares", ">", "9")]
@@ -589,9 +615,9 @@ def test_a_tree_and_labels_find_a_column_of_another_table_by_the_values_both_hol
     # What the values do not say of the rain is of no row of it.
     hectares = {"column": {"table": "farm.plots", "column": "hectares"}}
     compared = {"compared": {"expression": hectares, "op": ">", "other": {"number": 7}}}
-    for large in (cond("plots", "hectares", ">", "7"), compared):
-        asked = two(KILOS, fell, filters=[{"any_of": [north, large]}])
-        code, params = refused(asked, known)
+    plain = cond("plots", "hectares", ">", "7")
+    for large in (plain, {"any_of": [north, plain]}, {"any_of": [north, compared]}):
+        code, params = refused(two(KILOS, fell, filters=[large]), known)
         assert (code, params["what"]) == ("across.unreachable", "farm.plots.hectares")
 
 
@@ -748,6 +774,57 @@ def test_the_top_percents_of_the_subjects_take_no_tree_yet():
     ranked = again("m0", ranked_by="m0")
     asked = over(KILOS, outer=[ranked]).model_dump() | share
     assert refused(QuerySpec.model_validate(asked)) == ("plan.unplanned", {"field": "filters[0]"})
+
+
+def test_what_follows_a_tree_or_labels_of_two_tables_is_read_too():
+    either = {
+        "any_of": [cond("plots", "region", "=", "north"), cond("plots", "hectares", ">", "7")]
+    }
+    size = labelled((cond("plots", "hectares", ">", "7"), "large"), otherwise="small", of="plots")
+    # p1 is of 10 hectares and p4 of the south's 2; p2 of 5 and p3 of 8 are left.
+    kept = [either, cond("plots", "hectares", "<", "9")]
+    asked = two(KILOS, READ, by=[size, REGION], filters=kept)
+    assert answer(asked) == [("large", "south", 200, 1), ("small", "north", 30, 2)]
+    # Whether a plot has rows elsewhere is each table's to ask, and so is what comes after it.
+    wet = {"table": "farm.readings", "subject": "farm.plots", "filters": [WET]}
+    once = {"table": "farm.plots", "label": "wet once", "rows_in": wet}
+    assert answer(two(KILOS, READ, by=[once, REGION])) == [
+        ("없음", "north", 30, 2),
+        ("있음", "north", 150, 2),
+        ("있음", "south", 200, 1),
+    ]
+
+
+def test_a_rate_of_the_rows_a_condition_keeps_is_of_the_subjects_it_keeps():
+    # Wet: one reading of p1 at 55, one of p3 at 80. p2 has readings, none of them wet.
+    moisture = {**figure("readings", "sum", "moisture"), "filters": [WET]}
+    rate = {"label": "a reading", "derive": {"op": "ratio", "of": 0, "other": 1}}
+    asked = over(moisture, WET_READ, rate, outer=[COUNTED, again("m2", "min")])
+    assert answer(asked) == [(2, 55)]
+
+
+def test_the_values_a_first_question_lists_are_read_again_as_the_text_they_are():
+    # p1 grew both, p2 rye, p3 corn.
+    crops = figure("harvests", "list", "crop")
+    by = [{"table": "over", "column": "m0", "label": "crops"}]
+    assert answer(over(crops, by=by)) == [("corn", 1), ("corn, rye", 1), ("rye", 1)]
+    assert answer(over(crops, kept=[made("m0", "=", "rye")])) == [(1,)]
+    assert answer(over(crops, outer=[again("m0", "max")])) == [("rye",)]
+
+
+def test_a_day_of_the_first_question_written_as_text_is_still_a_day():
+    written = [
+        column("cut_on", "string", "time", values=["20260702"]) if c.name == "cut_on" else c
+        for c in HARVESTS.columns
+    ]
+    as_text = HARVESTS.model_copy(update={"columns": written})
+    known = snapshot([PLOTS, as_text], [CUT_AT])
+    cuts = [(*cut, day.strftime("%Y%m%d")) for *cut, day in ROWS["farm.harvests"]]
+    day = {"table": "farm.harvests", "column": "cut_on", "label": "day"}
+    week = {"table": "over", "column": "d1", "label": "week", "time_grain": "week"}
+    asked = over(KILOS, each=[PLOT, day], by=[week])
+    rows = {"farm.plots": ROWS["farm.plots"], "farm.harvests": cuts}
+    assert answer(asked, known, rows) == [(date(2026, 6, 29), 3), (date(2026, 7, 6), 1)]
 
 
 # ======================================================================================
