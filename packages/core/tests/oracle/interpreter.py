@@ -163,6 +163,9 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # (a DATE) is reached on the day of the step before, not before it, whatever that step is
 # written as; a repeat of it needs another day (decided, §2.3, C9). A list of values is
 # the set of them (`= [buy, gift, buy]` is `in [gift, buy]`).
+# Two steps whose subjects are known to name one table's rows by different columns of it, its
+# code and its id, follow nobody from one to the next (definition table funnel.subject):
+# refused, unless the two columns were measured to hold the same values.
 # D8 rows_in: the counted row and the other table's rows are tied by the key of their
 # common N:1 parent (the subject). A counted row whose key has a NULL is neither present
 # nor absent (decided): `present=false` does not keep it; as a breakdown it is in no
