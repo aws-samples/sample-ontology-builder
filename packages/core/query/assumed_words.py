@@ -33,7 +33,12 @@ A name read as what no one column holds ("automated bots" as the accounts of one
 score as the one a document computes) comes with no column named. It was asked for that alone,
 though its writer saw no rule to set and nothing else it could be: of the 78 guesses of a full
 BIRD-Interact run asked again with those two marks (2026-12-25), all 5 of this kind were right.
-It is read as any other name is.
+It is read as any other name is. Where its writer did name what else it could be, it is read so
+all the same if its reading says something already defined, by a document, by the knowledge or
+by the person in this conversation: "delay" as the glossary's "Days Overdue", "position value"
+as what "your leverage ratio formula" multiplies. Of the words four full runs asked back
+(2026-12-26), what the person then said was the writer's reading for all 13 of this kind, for 8
+of the 12 others of no column and for 54 of the 97 tied to one: those are asked.
 
 What the writer calls a name can be a rule all the same, and the spec it wrote says so: it
 works one number out of several columns for the word ("adjusted bounce ratio" as the bounce
@@ -63,6 +68,7 @@ from core.knowledge.semantics import _norm
 from core.knowledge.sql import is_time
 from core.query.asked_words import asked, quoted_words
 from core.query.computed_terms import ASKED_TOGETHER
+from core.query.definition_choice import definition_said_at
 from core.query.document_statements import said, statements
 from core.query.held import class_names, held_in
 from core.query.notes import Note, note
@@ -379,6 +385,29 @@ def _ref(snapshot: KnowledgeSnapshot, ref: TermRef) -> tuple[str, str, tuple[str
     return (table, column, tuple(sorted(ref.values)))
 
 
+def _by_a_definition(
+    snapshot: KnowledgeSnapshot,
+    word: AssumedTerm,
+    answered: Sequence[Mapping[str, str]] | None,
+) -> bool:
+    """Whether what a word was read as names something defined that the word itself does not: by
+    a document, by a term of the knowledge, or by the person when it was asked back."""
+    documented = getattr(snapshot, "_document_definitions", None) or []
+    names = {name for d in documented for name in called(d)}
+    for term in snapshot.terms:
+        names |= {term.term, *term.synonyms}
+        names |= {name for form in term.i18n.values() for name in (form.label, *form.synonyms)}
+    names |= {str(given.get("term", "")) for given in answered or ()}
+
+    def says(text: str, name: str) -> bool:
+        return definition_said_at(snapshot, name, text, names={}) is not None
+
+    word_alone = _bare(word)
+    return any(
+        says(word.meaning, name) and not says(word_alone, name) for name in names if name.strip()
+    )
+
+
 def _plain(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -387,7 +416,8 @@ def _plain(
     person: Sequence[str] | None,
 ) -> bool:
     """A word that calls something the data holds by another name and could name nothing else
-    of it, or one the person never wrote: read as it was read, and said with the answer."""
+    of it, one read as what something already defined says, or one the person never wrote: read
+    as it was read, and said with the answer."""
     by_rule = word.needs_rule is not False or _rule_guessed(
         snapshot, spec, word, _asked_in(person, answered)
     )
@@ -395,6 +425,8 @@ def _plain(
         return True
     if by_rule:
         return False
+    if not word.refers and _by_a_definition(snapshot, word, answered):
+        return True
     # Read as something the catalog does not hold: no reading at all.
     if word.refers and not (columns_of(snapshot, word.refers) or _tables_read(snapshot, word)):
         return False

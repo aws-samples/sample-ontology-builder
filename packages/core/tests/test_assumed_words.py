@@ -350,6 +350,72 @@ def test_a_name_no_one_column_holds_is_read_where_its_writer_saw_nothing_else_it
         assert unasked(SNAPSHOT, by_country(assumed_terms=[guess]), None, ASKED_FOR)
 
 
+def read_so(meaning: str, *refers: TermRef, term: str = "거래액", **extra) -> QuerySpec:
+    """The word read as `meaning`, which its writer says could be the amount of a sale too."""
+    [guess] = read_as_no_column(term, *refers, could_be=(AMOUNT,)).assumed_terms
+    return by_country(assumed_terms=[guess.model_copy(update={"meaning": meaning, **extra})])
+
+
+def documented(*defined: DocumentDefinition):
+    given = SNAPSHOT.model_copy()
+    given._document_definitions = [*defined]
+    return given
+
+
+def test_a_name_read_as_what_is_defined_already_is_read_and_said_whatever_else_it_could_be():
+    """A document, the knowledge or the person has said what it means: asked again, the person
+    can only point at it ("delay" as the glossary's "Days Overdue")."""
+    form = TextForm(label="Settled Sales", synonyms=[], origin="generated", basis="b")
+    by_document = documented(
+        DocumentDefinition(
+            word="확정 매출 (CTV)", meaning="m", document_id="d", i18n={"en": form}
+        )
+    )  # fmt: skip
+    for meaning in (
+        "용어집의 확정매출로 읽음",
+        "읽은 뜻: CTV",
+        "Read as the glossary's settled sales, less refunds",
+    ):
+        spec = read_so(meaning)
+        assert [w.term for w in unasked(SNAPSHOT, spec, None, ASKED_FOR)] == ["거래액"], meaning
+        assert unasked(by_document, spec, None, ASKED_FOR) == [], meaning
+        [note] = read_as(by_document, spec, None, ASKED_FOR)
+        assert note.params == {"word": "거래액", "meaning": meaning}
+
+    term = TermKnowledge(
+        term="순매출", meaning="m", synonyms=["실매출"], source="s", added_by="a",
+        added_at=datetime.now(UTC), i18n={"en": form},
+    )  # fmt: skip
+    known = SNAPSHOT.model_copy(update={"terms": [*SNAPSHOT.terms, term]})
+    for meaning in ("순매출과 같은 수", "실매출", "the settled sales"):
+        assert unasked(SNAPSHOT, read_so(meaning), None, ASKED_FOR), meaning
+        assert unasked(known, read_so(meaning), None, ASKED_FOR) == [], meaning
+
+    told = [{"term": "수익률", "meaning": "거래액에서 원가를 빼고 거래액으로 나눈 값"}]
+    said = person_said("국가별 거래액과 수익률은?", None, told)
+    spec = read_so("말씀하신 수익률이 나누는 금액")
+    assert unasked(SNAPSHOT, spec, None, said) and not unasked(SNAPSHOT, spec, told, said)
+
+
+def test_what_is_defined_already_settles_no_word_that_is_read_as_anything_more():
+    ctv = documented(DocumentDefinition(word="확정 매출", meaning="m", document_id="d"))
+    by_it = "용어집의 확정 매출"
+
+    def asks(spec: QuerySpec, person=ASKED_FOR) -> bool:
+        return bool(unasked(ctv, spec, None, person))
+
+    assert not asks(read_so(by_it))
+    # Tied to a column, it is that column: one it could be instead is asked.
+    assert asks(read_so(by_it, KIND)) and asks(read_so(by_it, TermRef(table="dw.sales")))
+    # One that needs a rule is the person's to set, whatever its writer read it as.
+    assert asks(read_so(by_it, needs_rule=True)) and asks(read_so(by_it, needs_rule=None))
+    # A name the word itself says is no reading of it.
+    big = person_said("확정 매출이 큰 국가는?", None, None)
+    assert asks(read_so("확정 매출이 큰 국가: 상위 셋", term="확정 매출이 큰 국가"), big)
+    # A longer word that only holds the name is another word.
+    assert asks(read_so("미확정매출액의 합계"))
+
+
 def test_a_table_read_is_known_by_its_key_wherever_that_is_written():
     """The servers, read as their table: the code a sale names its server by is no other one."""
 
