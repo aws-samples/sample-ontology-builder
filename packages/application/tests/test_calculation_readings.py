@@ -40,6 +40,7 @@ from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from core.documents.bearings import Bearing, DocumentBearings
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence, Segment
+from core.knowledge.definition_structure import read_definition
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
 from core.knowledge.model import STORED
 
@@ -184,6 +185,10 @@ def one_of(*limits: int, **read: Any) -> dict[str, Any]:
 
 
 OVER_3 = {k: v for k, v in one_of(3).items() if k in ("table", "conditions")}
+# What one of two readings that part leaves: a remark beside it, and what the other said.
+APART = {"mapped": False, "unmapped": ["-"], **left("remark")}
+FURTHER = {"table": "dw.moves", "column": "distance", "op": ">", "other": "planned"}
+A_LOAD = {"table": "dw.loads", "conditions": []}
 
 
 @pytest.mark.parametrize(
@@ -215,6 +220,19 @@ OVER_3 = {k: v for k, v in one_of(3).items() if k in ("table", "conditions")}
         (said("Far", partial={"mapped": False, "column": "distance", **OVER_3}), True),
         (said("Far", partial={"mapped": False, "column": "load", **OVER_3}), False),
         (said("Far", partial={"mapped": False, **OVER_3}), False),
+        # Its two readings part on which rows it means, only one of them holding any apart.
+        (said("Far", partial={**APART, **OVER_3}), True),
+        (said("Far", partial={**APART, **OVER_3, "aggregation": "count"}), True),
+        (said("Far", partial={**APART, "comparisons": [FURTHER]}), True),
+        (said("Far", partial={**APART, "related_rows": [A_LOAD]}), True),
+        (said("Far", partial=APART), False),
+        (said("Far", partial={**APART, "aggregation": "count"}), False),
+        # They part on a column: what its numbers are called, by its words alone.
+        (
+            said("Far", "Below 3 is near, 3 to 6 far.", partial={**APART, "column": "distance"}),
+            True,
+        ),
+        (said("Far", "How far it went.", partial={**APART, "column": "distance"}), False),
         (said("Far", "Far is above 3."), False),
         (said("", partial=left("condition")), False),
         (said("Key figures", partial=left("condition"), members=[{"word": "Reach"}]), False),
@@ -222,6 +240,46 @@ OVER_3 = {k: v for k, v in one_of(3).items() if k in ("table", "conditions")}
 )
 def test_a_calculation_is_read_of_a_number_and_of_rows_no_structure_holds_whole(d, is_read):
     assert computed(d) is is_read
+
+
+class TwoReaders:
+    """A model that reads a definition twice, each time as the next of `wrote`."""
+
+    def __init__(self, *wrote: dict[str, Any]) -> None:
+        self.wrote = list(wrote)
+
+    def converse(self, **_asked: Any) -> dict[str, Any]:
+        use = {"toolUseId": "1", "name": "record_definition", "input": self.wrote.pop(0)}
+        return {"output": {"message": {"content": [{"toolUse": use}]}}, "stopReason": "tool_use"}
+
+
+@pytest.mark.parametrize(
+    ("word", "says", "remark"),
+    [
+        ("알맞은 거리", "2에서 8 사이는 알맞은 거리로, 기사가 쉬기 좋다.", "기사가 쉬기 좋다"),
+        ("Good way", "Between 2 and 8 is a good way to go, easy on the crew.", "easy on the crew"),
+        ("適切な距離", "2から8の間は適切な距離で、乗務員が休みやすい。", "乗務員が休みやすい"),
+    ],
+)
+def test_a_definition_two_readers_took_for_other_rows_is_read_as_a_calculation(word, says, remark):
+    """2026-12-26: "between 2 and 8 is safe" was read once as the rows between, counted, and
+    once as what a size of the column is called. Neither was kept, and no calculation was read:
+    the definition held nothing, where the same document read once more held it whole."""
+    beside = {"left_out": [{"words": remark, "what": "remark"}]}
+    between = {"table": "dw.moves", "column": "distance", "op": "between", "value": ["2", "8"]}
+    rows = {"table": "dw.moves", "aggregation": "count", "conditions": [between]}
+    size = {"table": "dw.moves", "column": "distance", "conditions": [between]}
+    named = {"table": "dw.moves", "column": "distance"}
+    for wrote in ((rows, size), (rows, named), (named, rows)):
+        model = TwoReaders(*(w | beside for w in wrote))
+        found = read_definition(model, "synthetic", KNOWN, [], word, says)
+        assert not model.wrote and not found.mapped
+        assert computed(said(word, says, partial=found.model_dump(mode="json")))
+    # The two agree: it is whole, and says no more than its rows.
+    found = read_definition(
+        TwoReaders(rows | beside, rows | beside), "synthetic", KNOWN, [], word, says
+    )
+    assert found.mapped and not computed(said(word, says, structure=found.model_dump(mode="json")))
 
 
 BANDS = "Reach\nHow far it went, in miles.\nBelow 3 is near, 3 to 6 is far."
@@ -233,6 +291,7 @@ BANDS = "Reach\nHow far it went, in miles.\nBelow 3 is near, 3 to 6 is far."
         (BANDS, {"structure": {"column": "distance"}}, True),
         # Read to nothing but a remark, and to nothing at all.
         (BANDS, {"partial": left("remark")}, True),
+        (BANDS, {"partial": {**APART, "column": "distance"}}, True),
         (BANDS, {}, True),
         ("Reach\nHow far it went, in miles.", {"structure": {"column": "distance"}}, False),
         ("", {"structure": {"column": "distance"}}, False),

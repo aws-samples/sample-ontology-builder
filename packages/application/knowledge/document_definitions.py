@@ -2108,10 +2108,11 @@ def counted_with(
 def computed(d: DocumentDefinition) -> bool:
     """Whether a definition's words say what a calculation is read from: a number (figured), or
     rows its structure does not hold whole (partial, or held against a metric so), by another
-    definition's figure, by one of several conditions that is enough, or as one of several
-    classes. Said of a column alone, what it says of the column's numbers ("below 3 is poor")
-    is classes too, and so are the numbers of its passage that nothing read of it says. Not
-    where all a reading left out is a remark: it computes nothing."""
+    definition's figure, by one of several conditions that is enough, as one of several
+    classes, or as rows its two readings part on (read_definition). Said of a column alone, as
+    a whole or in part, what it says of the column's numbers ("below 3 is poor") is classes
+    too, and so are the numbers of its passage that nothing read of it says. Not where all a
+    reading left out is a remark and it holds no rows apart: it computes nothing."""
     if figured(d):
         return True
     if not d.word or d.members:
@@ -2123,6 +2124,8 @@ def computed(d: DocumentDefinition) -> bool:
             return True
         if any(p.what != "remark" for p in told.left_out):
             return True
+        if told.unmapped and (told.conditions or told.comparisons or told.related_rows):
+            return True
         read = part
     counts = ("aggregation", "conditions", "comparisons", "related_rows", "code_labels")
     if any(read.get(key) for key in counts):
@@ -2130,7 +2133,7 @@ def computed(d: DocumentDefinition) -> bool:
     said = written_numbers("\n".join([*d.quotes, d.meaning]))
     if written_numbers(d._passage or "") - said:
         return True
-    return bool(said and (d.structure or {}).get("column"))
+    return bool(said and read.get("column"))
 
 
 def _rows(
