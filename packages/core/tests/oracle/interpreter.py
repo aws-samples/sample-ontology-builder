@@ -7282,7 +7282,10 @@ def funnel_answer(ctx: Context) -> Answer:
                     if strict and moment == after:
                         continue
                 else:
-                    if (table, i) in used or (again is not None and moment <= again):
+                    # Of a step written as a day by the day: a step of another table between
+                    # the two lifts the moment of a row of that same day, and not its day.
+                    same_day = by_day[n] and again is not None and moment.date() == again.date()
+                    if (table, i) in used or (again is not None and moment <= again) or same_day:
                         continue
                 candidates.append((moment, ident, i))
             if not candidates:

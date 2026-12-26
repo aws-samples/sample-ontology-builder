@@ -7,7 +7,7 @@ interpreter and the compiler alike; part of the normal suite.
 Drawn by the base-world oracle (seed 7944): an unread platform column, NULL on one of
 two rows of a day, decided which the middle step took."""
 
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -121,6 +121,34 @@ def test_tied_values_are_ordered_by_their_type():
         ("t2", date(2026, 7, 6), "p1", "aos", 5.0),
     ]
     assert _reached(_pay(), spec, rows) == _all([1, 1])
+
+
+def test_a_step_written_as_a_day_is_taken_again_on_another_day_whatever_came_between():
+    """Seed 1227003779: paid on a day, called at 23:00 of it, and paid once more on that day. The
+    second payment is on the day of the call, and on that of the first: it is no payment again."""
+    calls = TableKnowledge(
+        id="f.calls",
+        source_id="s",
+        database="f",
+        name="calls",
+        role="event",
+        columns=[
+            ColumnKnowledge(name="called_at", type="timestamp", role="time"),
+            ColumnKnowledge(name="player_id", type="string", role="identifier"),
+        ],
+    )
+    known = _pay()
+    known = known.model_copy(update={"tables": [*known.tables, calls]})
+    paid, called = Step(label="paid"), Step(label="called", table=calls.id, time="called_at")
+    funnel = Funnel(table=PAY, subject="player_id", time="paid_on", steps=[paid, called, paid])
+    days = [("p1", 6), ("p1", 6), ("p2", 6), ("p2", 8)]
+    data = {
+        PAY: [(f"t{i}", date(2026, 7, d), p, "aos", 1.0) for i, (p, d) in enumerate(days)],
+        calls.id: [(datetime(2026, 7, 6, 23), "p1"), (datetime(2026, 7, 8, 23), "p2")],
+    }
+    spec = QuerySpec(answerable=True, funnel=funnel)
+    assert [r.values[2] for r in interpret(known, spec, data).rows] == [2, 2, 1]
+    assert [r[2] for r in execute(known, spec, data)[0]] == [2, 2, 1]
 
 
 def test_the_question_s_own_conditions_narrow_the_rows_and_order_none():
