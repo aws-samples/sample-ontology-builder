@@ -84,6 +84,7 @@ from core.query.execution_trace import mark, span
 from core.query.explored import Explored
 from core.query.grounding import MissingEvidence
 from core.query.grounding import check as grounding_check
+from core.query.in_force import rows_before
 from core.query.intent import IntentError
 from core.query.key_names import named_keys
 from core.query.knowledge_use import used as knowledge_used
@@ -4586,6 +4587,24 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
         )
         asked_first = given.model_copy(update={"fallthrough": [*given.fallthrough, unread]})
         return _asked_after(asked_first, number_asked)
+    # Rows from before the day a definition is counted from (query/in_force.py).
+    days_asked, earlier = rows_before(
+        snapshot,
+        own_spec,
+        given.sql,
+        options.get("run_sql"),
+        given.scanned_bytes,
+        options.get("today"),
+    )
+    if days_asked is not None:
+        unsaid = Fallthrough(
+            engine=given.engine,
+            kind="definition.before_day",
+            reason=f"{days_asked.term}인 행을 어떻게 세는지 문서에 적혀 있지 않습니다.",
+            sql=given.sql,
+        )
+        asked_first = given.model_copy(update={"fallthrough": [*given.fallthrough, unsaid]})
+        return _asked_after(asked_first, days_asked)
     # A key another path grouped by, shown with its entity's name as the plan shows it
     # (query/key_names.py).
     given = named_keys(snapshot, given, options.get("run_sql"))
@@ -4629,6 +4648,7 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
             *repeated,
             *prefixed,
             *uncounted,
+            *earlier,
         ]
         if n not in notes
     ]

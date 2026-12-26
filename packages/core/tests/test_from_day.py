@@ -301,10 +301,9 @@ def test_a_sentence_read_with_no_day_says_less_than_the_calculation():
     assert short_of_rules(KENNEL, [plain]) == set()
 
 
-def test_no_question_is_given_one_while_none_asks_of_the_rows_before():
+def test_a_question_is_given_one_and_nothing_made_of_it():
     d = defined(EN, record(EN))
-    assert dc.as_read(KENNEL, d, [d]) is None
-    # Nor one made of it.
+    assert dc.as_read(KENNEL, d, [d]).since.rows.value == DAY
     pinned = {EN.word: dc.says(d)}
     aside = [{"quote": EN.since, "why": "note"}]
     plain = defined(EN, {**record(EN), "from_day": None, "left_out": aside})
@@ -345,4 +344,4 @@ def test_documents_that_count_from_other_days_say_two_things():
     assert dc.read_otherwise(KENNEL, a, a.calculation, [b]) == []
     assert dc.read_otherwise(KENNEL, a, a.calculation, [c]) == ["memo"]
     assert one_of_documents(KENNEL, [a, c], [a, c]) is None
-    assert forms_of(KENNEL, [a], [a]) == []  # given to no question yet
+    assert [f.since.value for f in forms_of(KENNEL, [a], [a])] == [DAY]

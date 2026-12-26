@@ -518,6 +518,8 @@ export default {
       '{{column}}: no number is set for {{values}}, so {{rows}} of the {{of}} rows read are left out of what is computed with it.',
     rows_left_out:
       '{{rows}} of the {{of}} rows read have no figure here because one of the values added or subtracted is empty, and totals and averages leave them out. Empty there: {{items}}.',
+    definition_before_day:
+      "The document applies its definition of '{{word}}' to rows whose '{{name}}' is {{day}} or later. {{rows}} of the {{of}} rows this answer reads are earlier, and it does not say how to count them.",
     repeated_once:
       "'{{word}}': a {{subject}} that appears more than once in a {{group}} was counted once. {{by}}",
     repeated_each:

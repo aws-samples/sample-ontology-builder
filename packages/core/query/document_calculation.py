@@ -276,8 +276,9 @@ def as_read(
         return None
     if any(map(_read_apart, now.values())):
         return None
-    if held.since is not None or any(_from_a_day(o.calculation) for of in now.values() for o in of):
-        return None  # no question asks yet how the rows before that day are counted
+    # What is made of a word its document counts from a day on is not told from which day on.
+    if any(_from_a_day(o.calculation) for of in now.values() for o in of):
+        return None
     # A word it is made of is a number over many rows, which it takes of one of them.
     if any(taken_of_one(d.calculation, o.calculation) for of in now.values() for o in of):
         return None

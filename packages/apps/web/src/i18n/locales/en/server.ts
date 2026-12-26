@@ -1005,6 +1005,8 @@ export default {
     'No number is given for {{value0}}, so those rows were left out of the calculation.',
   '질문이 고르지 않은 서비스의 {{value0}}을(를) 읽었습니다.':
     'It read {{value0}} of a service the question did not choose.',
+  '{{value0}}인 행을 어떻게 세는지 문서에 적혀 있지 않습니다.':
+    'The document does not say how to count the rows where {{value0}}.',
   '모델이 SQL을 쓰지 않았습니다.': 'The model did not write SQL.',
   '모델이 SQL을 다 쓰기 전에 출력 한도에 닿았습니다.':
     'The model reached its output limit before it finished the SQL.',

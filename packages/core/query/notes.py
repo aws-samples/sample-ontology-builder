@@ -636,6 +636,12 @@ KO = {
         "읽은 {of}행 중 {rows}행은 더하거나 빼는 값 가운데 하나가 비어 있어 계산되지 않았고, "
         "합계와 평균에도 들어가지 않습니다. 값이 없는 항목: {items}."
     ),
+    # A definition its document counts rows by from a day on, and rows its SQL read from before
+    # it (query/in_force_sql.py): how those are counted is said nowhere.
+    "figure.definition_before_day": (
+        "문서에는 '{word}'의 정의가 '{name}'이(가) {day} 이후인 행에 적용된다고 적혀 있습니다. 이 "
+        "답이 읽은 {of}행 중 {rows}행은 그보다 앞이고, 그 행을 어떻게 세는지는 적혀 있지 않습니다."
+    ),
     # How a document's average counted a subject its rows repeat in one group, and who
     # settled it (query/document_pairs.repeat_notes).
     "figure.repeated_once": (

@@ -295,7 +295,8 @@ def held_in(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
     """The definitions this conversation holds, by id, and the rows of each class they name
     (class_rows.each_class), by its own; a class a document gives no limit by the one a person
     gave it here (open_classes.with_told), a value its scale gives no number by the one they
-    gave that (value_gaps.with_numbers)."""
+    gave that (value_gaps.with_numbers), and the rows before the day a document counts from as
+    they said those are counted (in_force.with_told)."""
     from core.query.value_gaps import told_values, with_numbers
 
     found = {}
@@ -304,6 +305,10 @@ def held_in(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
             found[held.id] = held
     if found and (told := told_values(snapshot)):
         found = {i: with_numbers(d, told, snapshot) for i, d in found.items()}
+    if any(d.since is not None for d in found.values()):
+        from core.query import in_force
+
+        found = {i: in_force.with_told(d, snapshot) for i, d in found.items()}
     if any(d.labels is not None for d in found.values()):
         from core.query.class_rows import each_class, number_places
         from core.query.open_classes import with_told

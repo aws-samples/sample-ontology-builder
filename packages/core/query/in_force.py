@@ -11,13 +11,15 @@ day are counted is nobody's word yet, and it is never filled in:
   read; where they cannot be counted, nothing is asked;
 - where there are some, the person is asked once how they are counted, in the reader's language
   (`asked_before`): left out, the same way, or otherwise, in their own words. The code asks and
-  the code reads the reply (Clarification kind "value"): no model call.
+  the code reads the reply (Clarification kind "value"): no model call. SQL written by a model,
+  or by Ontop, does not say which definition it computes: of its rows it is only said
+  (in_force_sql).
 
-The reply is the conversation's term of that day (`word_of`), and holds for every definition its
-document counts from that day by that date, whichever of them was asked about (`with_told`): left
-out, the day is a condition of the definition from then on (`only_from`); the same way, it is
-computed as it is; said otherwise, the definition is shown in its words, for the writer to write
-with theirs.
+The reply is the conversation's term of that day (`word_of`), or the project's where the person
+had it kept, and holds for every definition its document counts from that day by that date,
+whichever of them was asked about (`with_told`, held.held_in): left out, the day is a condition of
+the definition from then on (`only_from`); the same way, it is computed as it is; said otherwise,
+the definition is shown in its words, for the writer to write with theirs.
 """
 
 import logging
@@ -29,8 +31,8 @@ from typing import Any
 from pydantic import BaseModel
 
 from core.knowledge.days import day_of
-from core.knowledge.json_columns import with_field_columns
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.json_columns import field_column, field_of, with_field_columns
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.asked_words import _SAID, asked
 from core.query.held import (
     HeldDefinition,
@@ -38,9 +40,11 @@ from core.query.held import (
     definition_of,
     held_id,
     held_in,
+    is_document,
     is_session,
     split_tag,
 )
+from core.query.notes import Note
 from core.query.open_classes import _documents
 from core.query.plan.held import _walk, referenced
 from core.query.spec import (
@@ -102,6 +106,24 @@ def only_from(d: HeldDefinition) -> HeldDefinition:
 
 
 # What an answer needs of the rows before the day: the question back.
+
+
+def rows_before(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec | None,
+    sql: str,
+    run_sql: Callable[..., Any] | None,
+    scanned: int = 0,
+    today_is: date | None = None,
+) -> tuple[Clarification | None, list[Note]]:
+    """What an answer needs of the rows it reads from before the day a definition is counted
+    from (module doc): the question back of one computed by `spec`, or what one of `sql`
+    written otherwise says of them. `scanned`: the bytes the answer read."""
+    from core.query.in_force_sql import said_before
+
+    if spec is None:
+        return None, said_before(snapshot, sql, run_sql, scanned)
+    return asked_before(snapshot, spec, run_sql, scanned, today_is), []
 
 
 def asked_before(
@@ -246,11 +268,15 @@ def word_of(name: str, day: str) -> str:
     return f"{name} < {day}"
 
 
-def _said(snapshot: KnowledgeSnapshot, since: Since) -> dict[str, str]:
+def said_of(snapshot: KnowledgeSnapshot, since: Since) -> dict[str, str]:
     """The date that tells the rows, as it is called, and the day."""
     at = since.rows
-    columns = (c for t in snapshot.tables if t.id == at.table for c in t.columns)
-    name = next((c.label or c.name for c in columns if c.name == at.column), at.column)
+    table = next((t for t in snapshot.tables if t.id == at.table), None)
+    columns = table.columns if table is not None else []
+    column = next((c for c in columns if c.name == at.column), None)
+    if column is None and table is not None and (field := field_of(table, at.column)) is not None:
+        column = field_column(*field)
+    name = (column.label or column.name) if column is not None else at.column
     return {"name": name, "day": str(at.value)}
 
 
@@ -258,7 +284,7 @@ def _asking(
     snapshot: KnowledgeSnapshot, d: HeldDefinition, since: Since | None, rows: int, of: int
 ) -> Clarification:
     assert since is not None
-    said = _said(snapshot, since)
+    said = said_of(snapshot, since)
     counts = {"rows": f"{rows:,}", "of": f"{of:,}"}
     return Clarification(
         kind="value",
@@ -283,20 +309,17 @@ def _asking(
 
 def with_told(d: HeldDefinition, snapshot: KnowledgeSnapshot) -> HeldDefinition:
     """`d` with the rows before the day its document counts from counted as the person said they
-    are in this conversation (module doc), said as theirs (open_classes.told_notes)."""
-    if d.since is None:
+    are (module doc), in this conversation before one kept in the project, said as theirs
+    (open_classes.told_notes)."""
+    if d.since is None or (told := _replied(snapshot, d.since)) is None:
         return d
-    said = _said(snapshot, d.since)
-    word = word_of(**said)
-    told = next((t for t in snapshot.terms if is_session(t) and t.term == word), None)
-    if told is None:
-        return d
+    said = said_of(snapshot, d.since)
     if _picked(_LEFT_OUT, told.meaning, said):
         found = only_from(d)
     elif _picked(_THE_SAME, told.meaning, said):
         found = d.model_copy(update={"since": None})
     else:
-        return d.model_copy(update={"whole": False})
+        return d.model_copy(update={"since": None, "whole": False})
     theirs = HeldDefinition(
         id=held_id(told.source, told.term),
         term=told.term,
@@ -308,6 +331,13 @@ def with_told(d: HeldDefinition, snapshot: KnowledgeSnapshot) -> HeldDefinition:
     )
     found._told = (*d._told, theirs)
     return found
+
+
+def _replied(snapshot: KnowledgeSnapshot, since: Since) -> TermKnowledge | None:
+    """The person's reply to how the rows before a day are counted."""
+    word = word_of(**said_of(snapshot, since))
+    replies = [t for t in snapshot.terms if t.term == word and not is_document(t)]
+    return min(replies, key=lambda t: not is_session(t), default=None)
 
 
 def _picked(way: str, meaning: str, said: Mapping[str, str]) -> bool:

@@ -235,6 +235,7 @@ Asking back is a question put to the person before an answer is given, when the 
 | A word that a document defines under another name, or that is the name of one class a document defines ("Watch" of a risk level) | That definition or class to confirm first, with its document and meaning shown in the question, then the other candidates |
 | A value left open (**Value left open**): which subject, which period or which item | The candidates |
 | A value of a column that has no number where each value counts as one: a definition says High is 3, Medium 2 and Low 1, and rows the question reads hold Critical | The number to count it as, in the person's own words, or one option: leave those rows out |
+| Rows from before the day a document applies its definition from ("this holds for every visit made from 1 May 2031"), where it does not say how they are counted | Only the rows from that day on, or the earlier ones by the same definition |
 | Several relationships between two tables that take some row to different rows, or that no analysis compared (`path.ambiguous`) | The join routes to pick from, which the server finds among the knowledge's joins |
 | No path could answer for want of a word's meaning | The word, with up to 4 options |
 | More independent calculations than are split automatically (4) | A scope selection (next section) |
@@ -256,6 +257,8 @@ Code reads the SQL of the answer as well, whichever path wrote it. Where it coun
 - The rows holding it are less than 1% of the rows read, or more than 8 values have no number
 
 A number given in the reply is used from then on in the conversation, also inside a definition that is computed by its own calculation, and with `remember` it can be kept for the project. The question shows the numbers already set only when they come from the person's own words or from a document that person may open.
+
+A document may apply a definition from one day on and say nothing of the rows before it. Knoria never assumes how those are counted. When a figure is computed by the calculation read from that definition, one query counts the rows of the answer from before the day, never reading more than the answer did, and the person is asked once when there are some. Nothing is asked, and no query is run, when the question's own period or condition begins on that day or later by the same date. The reply holds for every definition the document applies from that day, for the rest of the conversation and, with `remember`, for the project. SQL that the model or Ontop wrote does not say which definition it computes, so such an answer is given and says how many of its rows are from before the day (`figure.definition_before_day`).
 
 ![A question asked back, with its options, a reply in the person's own words and the checkbox that keeps the meaning in the knowledge](../assets/clarification.png)
 

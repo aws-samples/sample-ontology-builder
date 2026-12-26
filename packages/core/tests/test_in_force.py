@@ -10,14 +10,21 @@ from typing import Any, NamedTuple
 import pytest
 from test_query_semantics import TODAY, column, join, on_duck, run, snapshot, table
 
-from core.knowledge.model import FamilyPartition, KnowledgeSnapshot, TermKnowledge
+from core.knowledge.json_columns import with_field_columns
+from core.knowledge.model import FamilyPartition, JsonField, KnowledgeSnapshot, TermKnowledge
 from core.query import in_force
 from core.query.asked_words import READER
 from core.query.class_rows import each_class, number_places
 from core.query.document_held import document_id
 from core.query.firewall import DataScope, visible
-from core.query.held import HeldDefinition, Since, class_id, held_id
-from core.query.in_force import asked_before, only_from, with_told, word_of
+from core.query.held import HeldDefinition, Since, class_id, held_id, held_in
+from core.query.in_force import (
+    asked_before,
+    only_from,
+    rows_before,
+    with_told,
+    word_of,
+)
 from core.query.plan.held import placed
 from core.query.row_policy import require_row_policies
 from core.query.spec import Clarification, QuerySpec
@@ -253,7 +260,9 @@ def before(
     every = {x.id: x for one in each for x in [one, *each_class(one, numbers)]}
     asked_ = placed(spec or asking(each[0], **extra), every).spec
     ran = ran or Ran()
-    return asked_before(given(*each, view=ran.view), asked_, ran, 100, today)
+    back, told_of = rows_before(given(*each, view=ran.view), asked_, "", ran, 100, today)
+    assert told_of == []  # what is asked is not said beside
+    return back
 
 
 ASKED = {
@@ -560,6 +569,8 @@ def test_rows_that_cannot_be_counted_are_not_asked_of():
 
 # ---- told --------------------------------------------------------------------------------
 
+WAYS = ("out", "same")
+
 
 def told(meaning: str, term: str = "Last day < 2031-05-01", source: str = "conversation:c1"):
     return TermKnowledge(
@@ -598,9 +609,30 @@ def test_the_reply_picked_holds_for_every_definition_counted_from_that_day(langu
 
 
 def test_a_reply_in_words_of_ones_own_leaves_the_definition_its_words():
+    """Its writer computes it with theirs: the day is no more of it to ask of."""
     d = whole()
     found = after(d, told("Count half of the time for those"))
-    assert not found.whole and found.structure() == d.structure()
+    assert not found.whole and found.since is None and found.structure() == d.structure()
+
+
+def test_a_reply_the_project_keeps_holds_where_the_conversation_says_none():
+    d = whole()
+    out, same = (in_force._SAID[f"before_day_{way}"]["en"].format(day=DAY) for way in WAYS)
+    kept = told(out, source="human")
+    assert after(d, kept).structure() == only_from(d).structure()
+    for terms in ((kept, told(same)), (told(same), kept)):
+        found = after(d, *terms)
+        assert found.since is None and found.structure() == d.structure()
+
+
+def test_a_field_of_a_json_text_is_asked_by_its_label():
+    fields = [JsonField(path=["ended"], kind="text", seen=2)]
+    card = column("detail", "string", "dimension", label="Card", json_fields=fields)
+    view = snapshot([table("kennel.cards", [column("fee", "double", "measure"), card])])
+    rows = of("detail.ended", ">=", DAY, "kennel.cards")
+    since = Since.model_validate({"rows": rows, "says": EN.since})
+    for known in (view, with_field_columns(view)):
+        assert in_force.said_of(known, since) == {"name": "Card: ended", "day": DAY}
 
 
 def test_nothing_else_is_a_reply_of_the_rows_before_the_day():
@@ -610,13 +642,17 @@ def test_nothing_else_is_a_reply_of_the_rows_before_the_day():
         told(out, term="Last day < 2031-06-01"),
         told(out, term="came_on < 2031-05-01"),
         told(out, source="document:guide"),
-        told(out, source="glossary"),
     ):
         assert after(d, term) is d
     plain = d.model_copy(update={"since": None})
     assert after(plain, told(out)) is plain
     # A date with no label of its own is asked by its name.
     assert word_of("came_on", DAY) == "came_on < 2031-05-01"
+
+
+def test_a_view_without_the_date_s_table_is_read_all_the_same():
+    narrow = given(whole()).model_copy(update={"tables": [WALKS]})
+    assert held_in(narrow)[whole().id].since == whole().since
 
 
 def test_each_class_of_a_definition_is_counted_from_its_day():
