@@ -354,7 +354,8 @@ def _usable(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefiniti
 def _as_structured(
     snapshot: KnowledgeSnapshot, held: Sequence[DocumentDefinition]
 ) -> DocumentDefinition | None:
-    """The one structure the definitions of a word are read as (_usable), or None."""
+    """The one structure the definitions of a word are read as (_usable), or None: none where
+    another document's words are computed, which the two are then held together by (_in_words)."""
     from core.knowledge.definition_structure import StructuredDefinition
 
     # One of codes alone (its code_labels, no rows counted) is shown as value labels
@@ -362,11 +363,26 @@ def _as_structured(
     usable = _counted(held) or [
         d for d in held if d.usable and d.structure and _names_no_code(d.structure)
     ]
+    if _computed_elsewhere(snapshot, usable, held):
+        return None
     ways = {_way(snapshot, StructuredDefinition.model_validate(d.structure)) for d in usable}
     codes = [d.structure for d in held if d.usable and d.structure and _codes_alone(d.structure)]
     if len(ways) == 1 and all(_codes_within(c, usable[0].structure) for c in codes):
         return usable[0]
     return None
+
+
+def _computed_elsewhere(
+    snapshot: KnowledgeSnapshot,
+    whole: Sequence[DocumentDefinition],
+    held: Sequence[DocumentDefinition],
+) -> bool:
+    """Whether what another document than one that says a word whole by its sentence says of it in
+    words is computed (_executable): given beside, that would stand under the first one's name."""
+    if not whole or len({d.document_id for d in held}) < 2:
+        return False
+    computed = {d.document_id for d in held if _read_in_words(d) and _executable(snapshot, d)}
+    return bool(computed) and len(computed | {d.document_id for d in whole}) > 1
 
 
 def _counted(held: Sequence[DocumentDefinition]) -> list[DocumentDefinition]:
@@ -437,10 +453,13 @@ def _names_no_code(structure: dict[str, Any]) -> bool:
 
 def _listings(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefinition]:
     """The documents' definitions of a list of figures (members) whose words the question
-    says, one per word: a word two documents list otherwise is read with neither."""
+    says, one per word: a word two documents list otherwise, or that one lists and another
+    computes, is read with neither."""
     found = []
     for _, held in _held_by_word(snapshot, question):
         listing = [d for d in held if d.usable and d.members]
+        if _computed_elsewhere(snapshot, listing, held):
+            continue
         if listing and all(d.members == listing[0].members for d in listing):
             found.append(listing[0])
     return found
@@ -567,20 +586,26 @@ def _in_words(
     word was given nothing its document says of it (2026-12-24: one sentence says what a late
     stay is, the next that the rooms of one booking count once). Two documents' are not one,
     however alike their words, but where each was read to one thing (definition_meaning.
-    one_of_documents): each means its own columns (_usable)."""
-    held: list[DocumentDefinition] = snapshot._document_definitions
-    if _counted(defined) and _as_structured(snapshot, defined) is None:
-        # A code list of the word is one more thing said of it, a route rule is not.
-        said = [
-            d for d in defined if read_as_term(d) or (d.usable and _codes_alone(d.structure or {}))
-        ]
-        one = len({d.document_id for d in said}) == 1
-        if one and (stated := as_stated(said, held)) is not None:
-            return stated.model_copy(update={"usable": False, "structure": None})
-    said = [d for d in defined if _read_in_words(d)]
-    if len({d.document_id for d in said}) > 1:
-        from core.query.definition_meaning import one_of_documents
+    one_of_documents): each means its own columns (_usable). One that says it whole by its
+    sentence is held against what another's words are computed by as well, and is given with it
+    or not at all: the calculation of the one stood under the name of the other (2026-12-27)."""
+    from core.query.definition_meaning import one_of_documents
 
+    held: list[DocumentDefinition] = snapshot._document_definitions
+    said = [d for d in defined if _read_in_words(d)]
+    whole = [*_counted(defined), *(d for d in defined if d.usable and d.members)]
+    # A code list of the word is one more thing said of it, a route rule is not.
+    every = [
+        d for d in defined if read_as_term(d) or (d.usable and _codes_alone(d.structure or {}))
+    ]
+    if _computed_elsewhere(snapshot, whole, defined):
+        one = one_of_documents(snapshot, every, held)
+        return one and one.model_copy(update={"usable": False, "structure": None})
+    if _counted(defined) and _as_structured(snapshot, defined) is None:
+        single = len({d.document_id for d in every}) == 1
+        if single and (stated := as_stated(every, held)) is not None:
+            return stated.model_copy(update={"usable": False, "structure": None})
+    if len({d.document_id for d in said}) > 1:
         return as_stated(said, held) or one_of_documents(snapshot, said, held)
     return as_stated(said, held)
 

@@ -32,6 +32,7 @@ from core.query import definition_meaning
 from core.query import document_calculation as dc
 from core.query.definition_choice import (
     document_terms,
+    formulas_of,
     used_definition_notes,
     with_document_held,
 )
@@ -371,6 +372,160 @@ def test_whether_two_documents_say_one_thing_is_told_once_for_what_it_is_told_fr
     monkeypatch.setattr(definition_meaning, "_TOLD_MOST", 1)
     assert told(other)[0] is False and told(other) == (False, [])
     assert len(definition_meaning._TOLD) == 1 and told()[1] == ["guide", "memo"]
+
+
+# ---- one that says it whole by its sentence, and one that is read with rules -----------
+
+
+def in_full(said: Said, words: str, of: str = "guide", **extra: Any) -> DocumentDefinition:
+    """One whose sentence alone, read whole, says what the word is."""
+    structure = {
+        "mapped": True, "table": "hotel.stays", "aggregation": "avg", "column": "price",
+        "conditions": [where(">=", "2", "guests")],
+    }  # fmt: skip
+    return definition(said.word, words, of=of, usable=True, structure=structure, **extra)
+
+
+def ruled(d: DocumentDefinition, guests: str) -> DocumentDefinition:
+    """The definition as a rule of its document changes it: from other guests on."""
+    held = json.loads(json.dumps(d.calculation.held))
+    held["measures"][0]["filters"][0]["value"] = guests
+    return d.model_copy(update={"calculation": d.calculation.model_copy(update={"held": held})})
+
+
+@LANGUAGES
+@ORDERS
+def test_a_sentence_that_is_whole_is_held_against_what_another_document_is_read_to(said, order):
+    """2026-12-27: the handbook's sentence was given with the memo's calculation, under the
+    handbook's name."""
+    ours = in_full(said, said.guide)
+    view = asked(said.ask, *[ours, memo(said, said.again)][::order])
+    assert list(held_in(view)) == [document_id("memo", said.word)]
+    # It is each of theirs, and the one it is computed by is told first.
+    [term] = view.terms
+    assert (term.source, term.documents) == ("document:memo", ["memo", "guide"])
+    assert said.guide in term.meaning and said.again in term.meaning
+    assert noted(view, said.ask) == ["memo.pdf, guide.pdf"]
+    # Read to another thing, of other words or by the memo's rules of the same, neither is given.
+    for theirs in (memo(said, said.other, "3"), ruled(memo(said, said.guide), "3")):
+        view = asked(said.ask, *[ours, theirs][::order])
+        assert held_in(view) == {} and view.terms == [] and noted(view, said.ask) == []
+    # Where all the handbook says was read to the same too, it is computed by the first of them.
+    mine = ours.model_copy(update={"calculation": guide(said).calculation})
+    both = [mine, memo(said, said.again)][::order]
+    view = asked(said.ask, *both)
+    assert list(held_in(view)) == [document_id(both[0].document_id, said.word)]
+    assert view.terms[0].documents == [d.document_id for d in both]
+    [given] = formulas_of(view, said.ask)
+    assert (given.usable, given.structure) == (False, None)
+
+
+@LANGUAGES
+@ORDERS
+def test_what_another_document_says_of_it_that_is_not_computed_is_said_beside_it(said, order):
+    """Each by its own document's name, as before."""
+    unread = in_words(said, said.other)
+    # A calculation of the word as it was said before is none of what the memo says now.
+    before = memo(said, said.other, "3").calculation
+    pinned = {document_id("memo", said.word): said.again}
+    for calculation in (
+        None,
+        ReadCalculation(why="open"),
+        before.model_copy(update={"written_with": pinned}),
+    ):
+        theirs = unread.model_copy(update={"calculation": calculation})
+        view = asked(said.ask, *[in_full(said, said.guide), theirs][::order])
+        [term] = view.terms
+        assert term.source == "document:guide" and held_in(view) == {}
+        assert "guests" in {r.column for r in term.refers}
+        first, _, after = term.meaning.partition("memo.pdf")
+        assert said.guide in first and said.other in after
+
+
+@LANGUAGES
+@ORDERS
+def test_a_document_that_says_it_both_ways_says_what_all_of_it_is_read_to(said, order):
+    """Two documents say it whole and alike, and one more sentence of the handbook was read with
+    the first, or was not."""
+    both = [in_full(said, said.guide), in_full(said, said.again, of="memo")][::order]
+    more = in_words(said, said.other, of="guide")
+    view = asked(said.ask, *both, more)
+    [term] = view.terms
+    assert held_in(view) == {} and term.source == f"document:{both[0].document_id}"
+    assert "guests" in {r.column for r in term.refers} and said.other in term.meaning
+    again = guide(said)
+    view = asked(said.ask, *both, again)
+    assert list(held_in(view)) == [document_id("guide", said.word)]
+    assert view.terms[0].documents == ["guide", "memo"]
+    view = asked(said.ask, *both, ruled(again, "3"))
+    assert held_in(view) == {} and view.terms == []
+    # Of the handbook alone it is as it was: its structure, and what it is read to; and so beside
+    # what the memo says and nothing computes.
+    mine = both[both[0].document_id != "guide"]
+    [term] = asked(said.ask, mine, again).terms
+    assert term.source == "document:guide" and term.held is not None
+    assert "guests" in {r.column for r in term.refers}
+    [term] = asked(said.ask, mine, again, in_words(said, said.other)).terms
+    assert term.source == "document:guide" and "guests" in {r.column for r in term.refers}
+    # Two that say it whole and nothing more are as their sentences say, whatever is held of one.
+    read = mine.model_copy(update={"calculation": again.calculation})
+    [term] = asked(said.ask, *(read if d is mine else d for d in both)).terms
+    assert term.documents == [] and "guests" in {r.column for r in term.refers}
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_list_of_figures_is_none_where_another_document_computes_the_word(order):
+    ask = "What are the takings?"
+    words = "The takings: the room price and the rebate."
+    members = [{"word": "Room price"}, {"word": "Rebate"}]
+    listed = definition("Takings", words, usable=True, members=members)
+    theirs = definition("Takings", "The takings are the price of all stays.", of="memo", **WORDS)
+    read = read_to(theirs, measures(over("sum", "takings", column="price")))
+    for one, given in ((None, 1), (theirs, 1), (read, 0)):
+        view = asked(ask, *[d for d in (listed, one) if d][::order])
+        assert held_in(view) == {}
+        assert [t.source for t in view.terms] == ["document:guide"] * given
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_codes_listed_beside_a_sentence_are_one_more_thing_said_of_the_word(order):
+    """The rows of one code, and in the memo what the code is called: the same rows. The code of
+    another column is another thing."""
+    called_off = {"table": "hotel.stays", "column": "state", "value": "X", "label": "Called off"}
+    said = "A stay called off is one in state X."
+    rows = {"mapped": True, "table": "hotel.stays", "aggregation": "count"}
+    in_state = rows | {"conditions": [where("=", "X")]}
+    wrote = {"kind": "condition", "condition": where("=", "X")}
+    theirs = read_to(definition("Called off", "In state X it was called off.", of="memo"), wrote)
+    ask = "How many stays were called off?"
+    for labels, is_one in (
+        ([], True),
+        ([called_off], True),
+        ([called_off | {"column": "sort", "value": "3"}], False),
+    ):
+        ours = [definition("Called off", said, usable=True, structure=in_state)]
+        if labels:
+            codes = {"mapped": True, "code_labels": labels}
+            ours.append(definition("Called off", "X: called off.", usable=True, structure=codes))
+        view = asked(ask, *[*ours, theirs][::order])
+        assert [sorted(t.documents) for t in view.terms] == [["guide", "memo"]] * is_one
+        assert list(held_in(view)) == [document_id("memo", "Called off")] * is_one
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_column_s_codes_named_by_themselves_say_nothing_beside_what_another_computes(order):
+    codes = [{"table": "hotel.stays", "column": "sort", "value": v, "label": v} for v in "123"]
+    structure = {"mapped": True, "code_labels": codes}
+    listed = definition("Sort", "A sort is 1, 2 or 3.", usable=True, structure=structure)
+    theirs = definition("Sort", "The sort is a stay in state X.", of="memo", read_as_words=True)
+    read = read_to(theirs, {"kind": "condition", "condition": where("=", "X")})
+    ask = "How many stays of each sort?"
+    for one, source in ((None, "guide"), (theirs, "guide"), (read, "memo")):
+        view = asked(ask, *[d for d in (listed, one) if d][::order])
+        [term] = view.terms
+        assert term.source == f"document:{source}"
+        assert ("1, 2 or 3" in term.meaning) is (source == "guide")
+        assert list(held_in(view)) == [document_id("memo", "Sort")] * (source == "memo")
 
 
 # ---- what is made of such a word --------------------------------------------------------
