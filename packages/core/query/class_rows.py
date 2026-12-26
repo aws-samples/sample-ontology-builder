@@ -92,6 +92,7 @@ def each_class(held: HeldDefinition, numbers: Container[tuple[str, str]]) -> lis
             kind="condition",
             table=held.table,
             condition=condition,
+            since=held.since,
             words=held.words,
             whole=held.whole,
         )

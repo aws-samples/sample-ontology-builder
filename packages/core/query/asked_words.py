@@ -165,6 +165,73 @@ _SAID: dict[str, dict[str, str]] = {
             "書かれています。どの値からどの値までを「{name}」としますか?"
         ),
     },
+    # The rows from before the day a document counts from, where it says nothing of them
+    # (in_force). `name`: the date that tells them; `rows` of the `of` read are earlier.
+    "before_day": {
+        "ko": (
+            "문서에는 '{word}'의 정의가 '{name}'이(가) {day} 이후인 행에 적용된다고 적혀 있습니다"
+            '("{quote}"). 이 질문이 읽는 {of}행 중 {rows}행은 그보다 앞이고, 그 행을 어떻게 '
+            "세는지는 적혀 있지 않습니다. 어떻게 할까요?"
+        ),
+        "en": (
+            "The document applies its definition of '{word}' to rows whose '{name}' is {day} or "
+            'later ("{quote}"). {rows} of the {of} rows this question reads are earlier, and it '
+            "does not say how to count them. How should they be counted?"
+        ),
+        "ja": (
+            "文書では「{word}」の定義は「{name}」が{day}以降の行に適用するとされています"
+            "(「{quote}」)。この質問が読む{of}行のうち{rows}行はそれより前で、その数え方は"
+            "書かれていません。どのように数えますか?"
+        ),
+    },
+    "before_day_out": {
+        "ko": "{day} 이후의 행만",
+        "en": "Only rows from {day} on",
+        "ja": "{day}以降の行のみ",
+    },
+    "before_day_out_described": {
+        "ko": "'{name}'이(가) 그보다 앞이거나 비어 있는 행은 넣지 않습니다",
+        "en": "Rows whose '{name}' is earlier or empty are left out",
+        "ja": "「{name}」がそれより前の行と空の行は含めません",
+    },
+    # What each pick says of the rows, as the question is read again with it.
+    "before_day_out_meant": {
+        "ko": (
+            "'{name}'이(가) {day}보다 앞이거나 비어 있는 행은, 문서가 {day} 이후에 적용한다고 적은 "
+            "정의로 세지 않고 뺀다."
+        ),
+        "en": (
+            "Rows whose '{name}' is before {day}, or empty, are left out of what the document "
+            "defines for rows from {day} on."
+        ),
+        "ja": (
+            "「{name}」が{day}より前の行と空の行は、文書が{day}以降に適用するとした定義では"
+            "数えず、除く。"
+        ),
+    },
+    "before_day_same": {
+        "ko": "그 전 행도 같은 정의로",
+        "en": "Earlier rows by the same definition",
+        "ja": "それより前の行も同じ定義で",
+    },
+    "before_day_same_described": {
+        "ko": "읽은 행을 모두 문서의 정의대로 셉니다",
+        "en": "Every row read is counted as the document defines it",
+        "ja": "読んだ行をすべて文書の定義どおりに数えます",
+    },
+    "before_day_same_meant": {
+        "ko": (
+            "'{name}'이(가) {day}보다 앞인 행도, 문서가 {day} 이후에 적용한다고 적은 정의와 같은 "
+            "방법으로 센다."
+        ),
+        "en": (
+            "Rows whose '{name}' is before {day} are counted the same way as the document "
+            "defines for rows from {day} on."
+        ),
+        "ja": (
+            "「{name}」が{day}より前の行も、文書が{day}以降に適用するとした定義と同じ方法で数える。"
+        ),
+    },
     # A word the reading tied to the data by its own guess, no knowledge defining it
     # (assumed_words): what the person means by it, asked before any answer rests on it.
     "assumed": {

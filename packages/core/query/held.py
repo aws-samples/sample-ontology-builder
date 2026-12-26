@@ -18,6 +18,11 @@ runs add up to more than 1000 hours") is a condition on the things (`rows_in`, b
 ("the average of each press's total hours") is measures over a query of each (`over`): the
 structures a question writes for the same, so that they are computed as it is.
 
+A document may say from which day on it counts rows so, and nothing of those before
+("it applies to every booking made from 1 May 2031"): that day stands beside what is computed
+(`since`), no part of it, and a question whose rows go back past it is asked how those are
+counted (core.query.in_force).
+
 A definition is the conversation's alone: it is held by a session term (a conversation's or
 an evaluation's, TermKnowledge.held) and by what a question taught (KnowledgeAdded.held),
 never by a change set a person reviews (question_terms.proposed strips it, knowledge/edit
@@ -96,6 +101,23 @@ class OpenClass(BaseModel):
     asks: str = ""
 
 
+class Since(BaseModel):
+    """From which day on a document says it counts rows as it does, told by a date of theirs,
+    where it does not say how those before that day are counted (core.query.in_force)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # The rows it speaks of: their date, from that day on.
+    rows: Condition
+    # The clause, as the document writes it.
+    says: str
+
+    @property
+    def before(self) -> Condition:
+        """The rows it says nothing of: those of the days before. One with no date is of none."""
+        return self.rows.model_copy(update={"op": "<"})
+
+
 class HeldDefinition(BaseModel):
     """A person's definition of a word, held (module doc): a figure computed on each row of
     `table`, the rows of it a condition keeps (`condition`, `rows_in`, both where there are
@@ -123,6 +145,8 @@ class HeldDefinition(BaseModel):
     labels: Labels | None = Field(default=None, exclude_if=lambda value: value is None)
     # Of classes, those it names beside them and gives no limit.
     open_classes: list[OpenClass] = Field(default=[], exclude_if=lambda value: not value)
+    # From which day on its document counts rows so, where it says nothing of those before.
+    since: Since | None = Field(default=None, exclude_if=lambda value: value is None)
     # The person's words it was minted from (told_parts.reply_of).
     words: str
     whole: bool
@@ -142,6 +166,8 @@ class HeldDefinition(BaseModel):
             or (self.over is not None and not self.measures)
             # Which rows are all the others is not known while one of its classes has no limit.
             or (self.open_classes and (self.labels is None or self.labels.otherwise is not None))
+            # Whose day it is, the thing's or each of its many rows', is not told.
+            or (self.since is not None and (self.over is not None or bool(self.rows_in)))
         ):
             raise PydanticCustomError("held_kind", "a held definition is the kind it holds")
         session = self.id.startswith(SESSION_PREFIX) and not self.id.startswith(RESERVED_PREFIXES)
@@ -152,7 +178,8 @@ class HeldDefinition(BaseModel):
         return self
 
     def structure(self) -> dict[str, Any]:
-        """Its figure, condition, measures or classes as JSON, its tags left out."""
+        """Its figure, condition, measures or classes as JSON, its tags left out, and the day
+        it is counted from, which changes nothing it computes."""
 
         def written(*parts: tuple[str, BaseModel | list[Any] | None]) -> dict[str, Any]:
             return {name: _as_json(part) for name, part in parts if part}
