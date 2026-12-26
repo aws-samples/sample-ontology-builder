@@ -991,7 +991,10 @@ def _once(
     *,
     check_repeats: bool = False,
 ) -> ReadCalculation:
-    """One reading, its faults told once."""
+    """One reading, each kind of fault of it told once: what comes to light when one is
+    mended was not told, and what is written again after it was told is not mended by
+    telling it more (2026-12-26: a name no column has took the one telling, and what it
+    computed was lost three times to the next fault)."""
     given = _given(d, named, rules, headings)
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": json.dumps(given, ensure_ascii=False)}]}
@@ -1001,9 +1004,8 @@ def _once(
         messages[0]["content"][0]["text"] = json.dumps(
             {**given, "check_repeats": True}, ensure_ascii=False
         )
-    faults: list[Fault] = []
-    limits: list[CalculationLack] = []
-    for attempt in range(2):
+    told: set[str] = set()
+    while True:
         wrote = ask(messages)
         if wrote is None:
             return ReadCalculation(why="unwritten")
@@ -1015,10 +1017,18 @@ def _once(
                 if effect != ("unchanged" if check_repeats else None):
                     return ReadCalculation(why="pair_weight_unconfirmed")
             return found
-        faults, limits = found, _asks(_open_classes(wrote))
-        if attempt == 0:
-            messages += _sent_back(wrote, faults)
-    return ReadCalculation(why=faults[0].code, detail=[f.said for f in faults], lacks=limits)
+        codes = {f.code for f in found}
+        if codes & told or len(messages) > 2 * _TOLD:
+            detail = [f.said for f in found]
+            return ReadCalculation(
+                why=found[0].code, detail=detail, lacks=_asks(_open_classes(wrote))
+            )
+        told |= codes
+        messages += _sent_back(wrote, found, len(messages) // 2)
+
+
+# How many times at most a reading is told what is wrong with it.
+_TOLD = 2
 
 
 def _recorded(wrote: dict[str, Any]) -> Record:
@@ -1055,13 +1065,13 @@ def _asked(
     return None if call is None else call["input"]
 
 
-def _sent_back(wrote: dict[str, Any], faults: Sequence[Fault]) -> list[dict[str, Any]]:
+def _sent_back(wrote: dict[str, Any], faults: Sequence[Fault], n: int) -> list[dict[str, Any]]:
     told = "This record does not hold:\n" + "\n".join(f"- {f.said}" for f in faults)
     told += (
         "\nWrite the whole record again. What the words or the catalog do not settle goes to "
         "`missing`; nothing is filled in to make it hold."
     )
-    call = {"toolUseId": "record_calculation_sent_back", "name": TOOL, "input": wrote}
+    call = {"toolUseId": f"record_calculation_sent_back_{n}", "name": TOOL, "input": wrote}
     result = {"toolUseId": call["toolUseId"], "content": [{"text": told}], "status": "error"}
     return [
         {"role": "assistant", "content": [{"toolUse": call}]},

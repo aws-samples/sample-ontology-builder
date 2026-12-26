@@ -985,6 +985,32 @@ def test_what_does_not_hold_is_told_once_and_what_the_words_leave_open_is_not_to
     assert found.lacks == [CalculationLack(**lack)]
 
 
+def test_each_kind_of_fault_of_a_reading_is_told_once_and_no_more_than_two():
+    """What mending one fault brings to light is told too: a name no column has is mended by
+    writing what it stands for, and only then is what else is wrong found."""
+    unread = figure(op("+", col("heatt"), op("*", num(0.5), col("noise"))))
+    weighed = figure(capped(op("+", col("heat"), op("*", num(0.6), col("noise"))), 90))
+    model = Writes(unread, weighed, GOOD, GOOD)
+    assert read(model).held is not None and len(model.asked) == 4
+    [_, once, twice, again] = model.asked
+    assert (len(once), len(twice), len(again)) == (3, 5, 1)
+    said = [m["content"][0]["toolResult"] for m in twice if "toolResult" in m["content"][0]]
+    assert "heatt" in said[0]["content"][0]["text"] and "0.6" in said[1]["content"][0]["text"]
+    # Each answer is of its own call.
+    calls = [m["content"][0]["toolUse"] for m in twice if "toolUse" in m["content"][0]]
+    ids = [c["toolUseId"] for c in calls]
+    assert ids == [r["toolUseId"] for r in said] and len(set(ids)) == 2
+    # The same kind again is not told again; a third kind, after two, is not either.
+    for wrote, told in (((unread, weighed, weighed), 3), ((unread, unread), 2)):
+        model = Writes(*wrote, *wrote)
+        found = read(model)
+        assert found.held is None and len(model.asked) == 2 * told
+    misquoted = figure(READ_STRAIN, left_out=[*GOOD["left_out"], left_out("Below 40 is new.")])
+    model = Writes(*[unread, weighed, misquoted] * 2)
+    found = read(model)
+    assert (found.held, found.why, len(model.asked)) == (None, "misquoted", 6)
+
+
 def asks(why: str, words: str) -> dict:
     return {"kind": "none", "missing": [{"name": "a", "why": why, "asks": words}]}
 
