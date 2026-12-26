@@ -147,6 +147,7 @@ def _counted(filters, own):
         [
             column("id", "string", "identifier"),
             column("amount", "double", "measure"),
+            column("asked", "double", "measure"),
             column("kind", "string", "code", values=["a", "b"]),
         ],
     )
@@ -175,6 +176,12 @@ def _number(value, op="=", written="value"):
     return {"compared": {**said[written], "op": op}}
 
 
+def _as_asked():
+    """The amount compared with what was asked for it, a number of the same row."""
+    amount, asked = ({"column": {"table": "d.sales", "column": c}} for c in ("amount", "asked"))
+    return {"compared": {"expression": amount, "op": "=", "other": asked}}
+
+
 @pytest.mark.parametrize(
     ("filters", "own", "at"),
     [
@@ -191,6 +198,7 @@ def _number(value, op="=", written="value"):
         ([_is("amount", "2")], [_number(2.0)], None),
         ([_is("amount", "2")], [_is("amount", "2.0")], None),
         ([_is("amount", "2")], [_number(3, "<")], None),
+        ([_is("amount", "2")], [_as_asked()], None),
         ([_is("amount", "2")], [{"any_of": [_number(3), _is("kind", "a")]}], None),
         ([_is("amount", "2")], [{"none_of": [_number(3)]}], None),
         ([_is("kind", "a")], [{"any_of": [_is("kind", "b"), _is("kind", "a")]}], None),
@@ -362,6 +370,7 @@ def test_sql_invariant_recognizes_a_single_value_in_as_equality(condition):
         "t.k IN ('2026-07-01') AND t.k = '20260701'",
         "t.k = 2 AND t.k IN (2.0)",
         "t.k = 2.5 AND t.k = DECIMAL '2.50'",
+        "t.k = 2.5 AND t.k = CAST(('2.50') AS DECIMAL(4, 2))",
     ],
 )
 def test_alternatives_and_equivalent_days_remain_valid(condition):

@@ -462,6 +462,13 @@ def test_every_registered_subject_twice_and_what_else_it_is():
     assert refused(over(READ, each=[EVERY_PLOT], filters=[partly])) == ("plan.unplanned", kept)
 
 
+def test_a_first_question_of_plain_figures_is_one_select_within_the_next():
+    # Nothing is made of its groups after they are counted: no select over them but the next's.
+    asked = over(READ, figure("readings", "max", "moisture"), outer=[COUNTED, again("m1", "max")])
+    assert compile_plan(KNOWN, asked, today_is=T).sql.count("SELECT") == 2
+    assert answer(asked) == [(3, 80)]
+
+
 def test_every_week_of_the_first_question_is_a_row_only_where_it_is_asked_for():
     outer = [COUNTED, again("m0")]
     # Weeks from June 29, July 6: p1 and p2 in both, p3 in the first.
@@ -479,7 +486,7 @@ def test_every_week_of_the_first_question_is_a_row_only_where_it_is_asked_for():
 def test_which_registered_subjects_are_asked_for_is_said_or_refused():
     kept = ("plan.unplanned", {"field": "dimensions[0].fill"})
     # A reading that says a region of its own: whether the plots are to be of it is not said,
-    # of the question and of one within it.
+    # of the question, of one within it, or of the next that asks for every plot of that one.
     regional = READINGS.model_copy(
         update={"columns": [*READINGS.columns, column("region", "string", "code")]}
     )
@@ -487,6 +494,8 @@ def test_which_registered_subjects_are_asked_for_is_said_or_refused():
     said = cond("readings", "region", "=", "north")
     assert refused(two(READ, by=[EVERY_PLOT], filters=[said]), known) == kept
     assert refused(over(READ, each=[EVERY_PLOT], filters=[said]), known) == kept
+    every = {"table": "over", "column": "d0", "label": "plot", "fill": True}
+    assert refused(over(READ, by=[every], filters=[said]), known) == kept
     # A condition the harvests read of the plots, by the values both hold, and the readings of
     # themselves: which plots there are is not one answer for both.
     alike = SharedAxis(
