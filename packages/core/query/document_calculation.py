@@ -1868,7 +1868,7 @@ def _numbers(
             Fault(
                 "number_unused",
                 "numbers of the words neither computed with nor quoted in left_out: "
-                + "; ".join(f"{n:f} (in {_beside(n, asked)!r})" for n in unused),
+                + "; ".join(f"{n:f} (in {_beside(n, asked)})" for n in unused),
             )
         )
     return faults
@@ -1925,11 +1925,14 @@ def _uncoded(m: BaseModel, meant: Set[Code]) -> Iterator[Decimal]:
 
 
 def _beside(number: Decimal, words: str) -> str:
-    """The words a number is written in, a few on each side."""
-    for m in re.finditer(r"(?<![\w.])\d+(?:\.\d+)?", words):
-        if Decimal(m[0]) == number:
-            return " ".join(words[max(0, m.start() - 40) : m.end() + 25].split())
-    return f"{number:f}"
+    """The words a number is written in, a few on each side: every place of it, for one that
+    two clauses write is quoted from both."""
+    places = [
+        " ".join(words[max(0, m.start() - 40) : m.end() + 25].split())
+        for m in re.finditer(r"(?<![\w.])\d+(?:\.\d+)?", words)
+        if Decimal(m[0]) == number
+    ]
+    return " and in ".join(map(repr, dict.fromkeys(places[:4]))) or f"{number:f}"
 
 
 def _structural(reading: Reading) -> set[Decimal]:

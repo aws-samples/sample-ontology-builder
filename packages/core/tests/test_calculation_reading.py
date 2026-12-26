@@ -311,6 +311,18 @@ def test_a_column_the_words_name_and_set_nothing_on_is_answered_for_by_its_claus
     assert [f.code for f in reads(of_heat, clause, "heat: Loud")] == ["name_unread"]
 
 
+def test_a_number_written_in_two_clauses_is_told_with_both():
+    words = "A check is loud when its noise is above 40. It takes 3 looks to tell, 3 to be sure."
+    loud = definition("Loud", words)
+    above = {"kind": "condition", "condition": "checks.noise > 40"}
+    [fault] = dc.held_to_words(PLANT, loud, [], above)
+    assert "It takes 3 looks" in fault.said and "tell, 3 to be sure" in fault.said
+    [fault] = dc.held_to_words(
+        PLANT, loud, [], above | {"left_out": [left_out("It takes 3 looks to tell", "note")]}
+    )
+    assert fault.said.count("(in ") == 1 and "and in" not in fault.said
+
+
 def test_the_numbers_of_a_sign_taken_off_and_of_a_mark_need_no_words():
     drift = definition("Drift", "Drift is the absolute difference of the heat and the noise.")
     apart = op("-", col("heat"), col("noise"))
