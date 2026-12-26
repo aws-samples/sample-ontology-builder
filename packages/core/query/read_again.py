@@ -8,11 +8,12 @@ words had answered (2026-12-26). So one held to its words stands over a later on
 nothing, while all it was read with is what it was: what its document says of the word and of
 those it names, and the files whose rules it was read with.
 
-Not where the later one was read with the rules of a document the first had not seen, asks of what
-the first took for granted (document_calculation.asks_of), or finds what the document says
-against itself. One that holds something is what the word is computed by; but where nothing it
-was read with has changed and it computes another thing, neither is surer than the other: the
-first stands, and the other is kept for whoever reviews it (ReadCalculation.read_anew).
+Not where the later one was read with the rules of a document the first had not seen, or with
+those of what says its codes, asks of what the first took for granted (document_calculation.
+asks_of), or finds what the document says against itself. One that holds something is what the
+word is computed by; but where nothing it was read with has changed and it computes another
+thing, neither is surer than the other: the first stands, and the other is kept for whoever
+reviews it (ReadCalculation.read_anew).
 """
 
 from collections.abc import Sequence
@@ -48,6 +49,7 @@ def standing(
             return after
         return before.model_copy(update={"read_anew": after.held})
     unseen = after.rules_of.keys() - before.rules_of.keys()
+    unseen |= {*(after.of_codes or [])} - {*(before.of_codes or [])}
     return after if unseen or asks_of(before, after) else before
 
 

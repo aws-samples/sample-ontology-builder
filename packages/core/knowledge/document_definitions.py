@@ -162,6 +162,9 @@ class ReadCalculation(BaseModel):
     # The words of other definitions that its own word holds ("Fleet load": "Load"): what is
     # ruled of them it was read with too.
     of_words: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # The words that say what the codes it reads are, or the rows (core.knowledge.codes_told),
+    # and are ruled of: it was read with those rules too. None: read before they were given.
+    of_codes: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
     # The other documents that define its word and were read to nothing held, or to another
     # figure: while one of them says the word, this one is not used.
     otherwise: list[str] = Field(default=[], exclude_if=lambda v: not v)

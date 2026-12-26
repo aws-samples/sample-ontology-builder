@@ -41,6 +41,7 @@ from core.analysis.athena import QueryResult
 from core.documents.listed_values import of_their_lists
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement
 from core.documents.resolve import normalized
+from core.knowledge.codes_told import places_read, places_told
 from core.knowledge.concepts import entity_iri
 from core.knowledge.definition_structure import (
     MOST_TABLES,
@@ -2157,10 +2158,10 @@ def counted_with(
 ) -> list[str]:
     """The other documents whose figures this one may change: each with a definition its
     words compute whose word this one's definitions or `rules` (what its rules say) say, or
-    that names a word they say. Such a figure is read with the rules of both (application/
-    documents/calculation_readings), and one read before this document was published no longer
-    is. `place`: gives definitions the passages they are read in (application/documents/
-    passages), asked for those whose quotes name none."""
+    that names a word they say, or reads a code they say the meaning of. Such a figure is read
+    with the rules of both (application/documents/calculation_readings), and one read before
+    this document was published no longer is. `place`: gives definitions the passages they are
+    read in (application/documents/passages), asked for those whose quotes name none."""
     from core.query.definition_choice import definitions_said
     from core.query.document_calculation import own_words
 
@@ -2177,11 +2178,23 @@ def counted_with(
     said = definitions_said(current, [d.word for d in every])
     told = dict.fromkeys(word for text in ours for word in said(text))
     ruled = definitions_said(current, [d.word for d in every if counted(d)])
-    told |= dict.fromkeys(word for text in rules for word in ruled(text))
-    names = definitions_said(current, told)
+    of_rules = dict.fromkeys(word for text in rules for word in ruled(text))
+    names = definitions_said(current, told | of_rules)
+    codes = {
+        at
+        for d in every
+        for at in places_told(d)
+        if d.document_id == document.id or (d.word in of_rules and len(at) > 1)
+    }
+
+    def reads(d: DocumentDefinition) -> bool:
+        held = d.calculation and d.calculation.held
+        return not codes.isdisjoint(places_read([d.structure, d.partial, held]))
 
     def changed(of: list[DocumentDefinition]) -> dict[str, None]:
-        return dict.fromkeys(d.document_id for d in of if names(f"{d.word}\n{own_words(d)}"))
+        return dict.fromkeys(
+            d.document_id for d in of if names(f"{d.word}\n{own_words(d)}") or reads(d)
+        )
 
     by_quotes = changed(figures)
     rest = [d for d in figures if d.document_id not in by_quotes]

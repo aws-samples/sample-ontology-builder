@@ -94,6 +94,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.bedrock import EXPLORING_ANSWER_TOKENS
 from core.documents.definition_rules import Rule
+from core.knowledge.codes_told import places_read, places_told
 from core.knowledge.days import day_of
 from core.knowledge.definition_structure import _counts_rows, catalog_names
 from core.knowledge.document_definitions import (
@@ -261,6 +262,11 @@ def as_read(
         for o in told_by(snapshot, d, told, others)
     ):
         return None
+    # Nor where another document says since what a code it reads is, or a table's rows.
+    if read_in and d.calculation.of_codes is not None:
+        reads = {*places_read(d.calculation.held)}
+        if any(o.document_id not in read_in and places_told(o) & reads for o in others):
+            return None
     # Relations it was asked to choose between lead to one row no longer: which is meant is open.
     if d.calculation.settled and not asked_relations.stand(
         snapshot, d.calculation.settled, _read_by(snapshot, held)

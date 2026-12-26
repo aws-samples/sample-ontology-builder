@@ -56,6 +56,7 @@ from core.analysis.athena import QueryResult
 from core.documents.bearings import DocumentBearings, parts_of
 from core.documents.definition_rules import Rule, rules_on, rules_saying, rulings
 from core.documents.model import DocumentAnalysis
+from core.knowledge.codes_told import Place, places_read, places_told
 from core.knowledge.document_definitions import (
     QUOTED,
     CalculationLack,
@@ -96,6 +97,9 @@ READING_S = 60.0
 # for: more of either is not read right, and the definition keeps its words.
 MOST_TOLD = 12
 MOST_RULES = 120
+# How often one is read, each time with the rules of the codes the last reading was found to
+# read: the first is given those of what its words were read to.
+MOST_ROUNDS = 3
 # Why a word is not held whose own statements say one thing two ways (document_calculation).
 APART = "statements_apart"
 
@@ -166,6 +170,19 @@ class _Relations:
             return None, False
         log.info("document.relations_read %s", read.model_dump_json())
         return fact, read.outcome in SETTLED
+
+
+@dataclass
+class _Asked:
+    """A definition to be read, with those its words name, those it is held among, those that
+    say what its codes are (the document and the word of each), and where what is read of it
+    is kept."""
+
+    d: DocumentDefinition
+    named: list[DocumentDefinition]
+    related: list[DocumentDefinition]
+    coded: frozenset[tuple[str, str]]
+    key: str = ""
 
 
 @dataclass
@@ -301,17 +318,38 @@ class CalculationReader:
             of = [s.term for s in analysis.statements] if analysis is not None else []
             return definitions_said(snapshot, of)
 
+        @cache
+        def telling() -> dict[Place, set[tuple[str, str]]]:
+            """By each code, or table of rows, the definitions that say what it is: the
+            document and the word of each, whatever was decided of it."""
+            found: dict[Place, set[tuple[str, str]]] = defaultdict(set)
+            for o in [*definitions, *others, *beside]:
+                for place in places_told(o):
+                    found[place].add((o.document_id, o.word))
+            return found
+
+        @cache
+        def listing() -> set[str]:
+            """The words that say what a code is, not a table's rows alone: a thing's name is
+            said in passing everywhere."""
+            return {word for at, those in telling().items() if len(at) > 1 for _, word in those}
+
+        def telling_of(*read: Any) -> frozenset[tuple[str, str]]:
+            """The definitions that say what a reading, as stored, tells its rows apart by."""
+            return frozenset(of for at in {*places_read([*read])} for of in telling().get(at, ()))
+
         def ruled(
             d: DocumentDefinition,
             named: list[DocumentDefinition],
             related: list[DocumentDefinition],
+            coded: frozenset[tuple[str, str]],
         ) -> tuple[list[Rule], dict[str, Any]] | ReadCalculation | None:
             """The rules a definition is read with, its own document's first, and what they
             were looked for by (ReadCalculation: the analysis of each document, the words its
-            own word holds); none while its own document's are not read. None: another
-            document's, which may change it, are still to be read. A reading of none: more
-            documents may change it, or more rules bear on it, than are read right for one
-            definition."""
+            own word holds, those that say its codes: `coded`); none while its own document's
+            are not read. None: another document's, which may change it, are still to be read.
+            A reading of none: more documents may change it, or more rules bear on it, than are
+            read right for one definition."""
             if stated(document) is None:
                 return [], {}
             built_on = [o.word for o in named]
@@ -322,13 +360,16 @@ class CalculationReader:
             built_on += of_words
             of = [document, *(p.document_id for o in named for p in o.parts)]
             of += [o.document_id for o in dc.told_by(snapshot, d, built_on, [*related, *beside])]
+            of += [at for at, _ in sorted(coded)]
             if (many := len(set(of))) > MOST_TOLD:
                 return ReadCalculation(why="rules_many", detail=[f"{many} documents"])
-            says = definitions_said(snapshot, [d.word, *built_on])
+            # Nor do its words say what lists its codes: that is looked for by its name as well.
+            lines = sorted({word for _, word in coded} & listing())
+            says = definitions_said(snapshot, [d.word, *built_on, *lines])
             # One that defines none of them may rule of them all the same: a memo that says
             # from which day a handbook's figure is counted otherwise. What a thing is called
             # is said in passing everywhere: of those, of the words that count alone.
-            counting = [d.word, *of_words, *(o.word for o in named if counted(o))]
+            counting = [d.word, *of_words, *(o.word for o in named if counted(o)), *lines]
             says_these = definitions_said(snapshot, counting)
             beyond = [at for at, each in ruling().items() if any(map(says_these, each))]
             of = [*dict.fromkeys(of)]
@@ -339,6 +380,7 @@ class CalculationReader:
             rules: list[Rule] = []
             read_in: dict[str, int] = {}
             files: dict[str, str] = {}
+            of_codes: set[str] = set()
             for at in [*of, *beyond]:
                 if (held := stated(at)) is None:
                     return None
@@ -353,6 +395,13 @@ class CalculationReader:
                     if bearings is None
                     else rules_on(analysis.statements, bearings, words, said, also)
                 )
+                # What is ruled of the rows its codes are of, no word of its own saying so.
+                its_codes = [word for by, word in sorted(coded) if by == at]
+                if bearings is not None and its_codes:
+                    more = rules_on(analysis.statements, bearings, words, said, (*also, *its_codes))
+                    if more != found:
+                        found = more
+                        of_codes.update(its_codes)
                 # Of one that defines more than its rules are asked of, those of its words.
                 if at != document or bearings is None:
                     mine = [*itself, *built_on, *defines(at)("\n".join(said))]
@@ -368,7 +417,8 @@ class CalculationReader:
                 files[at] = its.sha256 if its else ""
             if len(rules) > MOST_RULES:
                 return ReadCalculation(why="rules_many", detail=[f"{len(rules)} rules"])
-            return rules, {"rules_of": read_in, "rules_in": files, "of_words": of_words}
+            by = {"of_words": of_words, "of_codes": sorted(of_codes)}
+            return rules, {"rules_of": read_in, "rules_in": files, **by}
 
         @cache
         def headings() -> dict[str, str]:
@@ -389,9 +439,7 @@ class CalculationReader:
         basis = ""
         with_rules: dict[int, tuple[list[Rule], dict[str, Any]]] = {}
         readings: dict[int, ReadCalculation] = {}
-        to_read: list[tuple[DocumentDefinition, list[DocumentDefinition], str]] = []
-        # What each is held among, for what was read of it before to stand (read_again).
-        among: dict[int, list[DocumentDefinition]] = {}
+        to_read: list[_Asked] = []
         hits = by_code = failed = waiting = 0
 
         def keep(d: DocumentDefinition, result: ReadCalculation) -> None:
@@ -401,11 +449,11 @@ class CalculationReader:
                 once = part is d.parts[0] or result.held is not None
                 readings[id(part)] = result if once else ReadCalculation(why="read_together")
 
-        def stands_still(d: DocumentDefinition, result: ReadCalculation) -> ReadCalculation:
+        def stands_still(one: _Asked, result: ReadCalculation) -> ReadCalculation:
             """What was read of it now, or what was before where that stands."""
-            _, looked_for = with_rules[id(d)]
+            _, looked_for = with_rules[id(one.d)]
             now = result.model_copy(update=looked_for)
-            stood = standing(snapshot, d, now, among[id(d)])
+            stood = standing(snapshot, one.d, now, one.related)
             return result if stood is now else stood
 
         def over_many(held: ReadCalculation, o: DocumentDefinition) -> bool:
@@ -414,6 +462,70 @@ class CalculationReader:
             return any(
                 dc.taken_of_one(held, readings.get(id(part), part.calculation)) for part in o.parts
             )
+
+        def prepared(one: _Asked) -> ReadCalculation | None:
+            """Finds the rules a definition is read with, and where what is read of all that is
+            kept. Why it is read with none, where it is not to be read; its key empty, where
+            another document's are to be read first."""
+            found = ruled(one.d, one.named, one.related, one.coded)
+            if found is None or isinstance(found, ReadCalculation):
+                one.key = ""
+                return found
+            rules, looked_for = with_rules[id(one.d)] = found
+            words = [
+                (o.document_id, o.word, o.meaning, o.formula, dc.own_words(o))
+                for o in [one.d, *one.named]
+            ]
+            under = [headings()] if len(one.d.parts) > 1 else []
+            looked_for["given"] = fingerprint([words, rules, *under])
+            one.key = f"{prefix}/calculations/{fingerprint([basis, words, rules, *under])}.json"
+            return None
+
+        def kept_of(one: _Asked) -> ReadCalculation | None:
+            """What was read before of the same words and rules; None where nothing was, or it
+            stands no longer."""
+            try:
+                result = ReadCalculation.model_validate_json(
+                    self.files.get_json(one.key), context=STORED
+                )
+            except ArtifactNotFound, ValueError:
+                return None
+            if result.held is None:
+                return result
+            # Of the same rules, in another analysis of the document they are of.
+            result = result.model_copy(update=with_rules[id(one.d)][1])
+            # What says its codes is looked for next (settled).
+            was = result.model_copy(update={"of_codes": None})
+            kept = one.d.model_copy(update={"calculation": was})
+            if dc.as_read(snapshot, kept, one.related) is None and not any(
+                over_many(result, o) for o in one.named
+            ):
+                return None
+            return result
+
+        def settled(one: _Asked, result: ReadCalculation | None) -> bool | None:
+            """Keeps what was read of a definition, once it was read with the rules of all that
+            says what its codes are: what is held may read one that nothing it was given is
+            of, and is read again with those. Whether it was; None: another document's rules
+            are to be read first."""
+            while result is not None and result.held is not None:
+                coded = one.coded | telling_of(result.held)
+                if coded == one.coded:
+                    break
+                one.coded, before = coded, one.key
+                if (refused := prepared(one)) is not None:
+                    keep(one.d, refused)
+                    return True
+                if not one.key:
+                    return None
+                if one.key == before:  # nothing more is ruled of them
+                    result = result.model_copy(update=with_rules[id(one.d)][1])
+                    break
+                result = kept_of(one)
+            if result is None:
+                return False
+            keep(one.d, stands_still(one, result))
+            return True
 
         by_word: dict[str, list[DocumentDefinition]] = defaultdict(list)
         for d in stands:
@@ -446,56 +558,33 @@ class CalculationReader:
                     keep(d, ReadCalculation(why="ambiguous_dependency", detail=apart))
                     continue
                 asked.append((d, named))
-                if (found := ruled(d, named, related)) is None:
+                parts = [p for o in [d, *named] for p in o.parts]
+                coded = telling_of(*(p.structure for p in parts), *(p.partial for p in parts))
+                one = _Asked(d, named, related, coded)
+                if (refused := prepared(one)) is not None:
+                    keep(d, refused)
+                    continue
+                done = settled(one, kept_of(one)) if one.key else None
+                if done is None:
                     waiting += 1
-                    continue
-                if isinstance(found, ReadCalculation):
-                    keep(d, found)
-                    continue
-                rules, looked_for = with_rules[id(d)] = found
-                among[id(d)] = related
-                words = [
-                    (o.document_id, o.word, o.meaning, o.formula, dc.own_words(o))
-                    for o in [d, *named]
-                ]
-                under = [headings()] if len(d.parts) > 1 else []
-                looked_for["given"] = fingerprint([words, rules, *under])
-                digest = fingerprint([basis, words, rules, *under])
-                key = f"{prefix}/calculations/{digest}.json"
-                try:
-                    result = ReadCalculation.model_validate_json(
-                        self.files.get_json(key), context=STORED
-                    )
-                except ArtifactNotFound, ValueError:
-                    result = None
-                if result is not None and result.held is not None:
-                    # Of the same rules, in another analysis of the document they are of.
-                    result = result.model_copy(update=looked_for)
-                    kept = d.model_copy(update={"calculation": result})
-                    stands_ = dc.as_read(snapshot, kept, related) is not None
-                    if not stands_ and not any(over_many(result, o) for o in named):
-                        result = None
-                if result is None:
-                    to_read.append((d, named, key))
-                else:
+                elif done:
                     hits += 1
-                    keep(d, stands_still(d, result))
+                else:
+                    to_read.append(one)
             except Exception as error:
                 failed += 1
                 log.warning("document.calculation_failed error=%s", type(error).__name__)
 
         # A figure first: what rows a word means is often its structure's already.
-        to_read.sort(key=lambda one: not any(figured(part) for part in one[0].parts))
+        to_read.sort(key=lambda one: not any(figured(part) for part in one.d.parts))
 
         def spare() -> float:
             return self.remaining_s() - REGISTER_RESERVE_S
 
         until = time.monotonic() + min(READ_FOR_S, spare() - READING_S)
 
-        def read(
-            one: tuple[DocumentDefinition, list[DocumentDefinition], str],
-        ) -> ReadCalculation | None:
-            d, named, key = one
+        def read(one: _Asked) -> ReadCalculation | None:
+            d = one.d
             if shown is None or time.monotonic() >= until:
                 return None
             rules, looked_for = with_rules[id(d)]
@@ -503,33 +592,42 @@ class CalculationReader:
             unread: list[str] = []
             if relations is not None:
                 more["read_rows"] = partial(relations, unread)
-            result = dc.read(self.client(), self.model, known, d, named, shown, rules, **more)
+            result = dc.read(self.client(), self.model, known, d, one.named, shown, rules, **more)
             if result.held is not None:
                 result = result.model_copy(update=looked_for)
             # One asked for want of a read alone is read again, as one no model answered is.
             if result.why != "unwritten" and (result.held is not None or not unread):
-                self.files.put_json(key, result.model_dump_json())
+                self.files.put_json(one.key, result.model_dump_json())
             return result
 
         left = 0
         pool = ThreadPoolExecutor(READ_AT_ONCE)
         try:
-            calls = [pool.submit(read, one) for one in to_read]
-            for (d, _, _), call in zip(to_read, in_time(calls, spare), strict=True):
-                try:
-                    result = call.result() if call else None
-                except Exception as error:
-                    # The document is already published. Preserve its words and retry
-                    # transient failures on registration instead of caching an outage.
-                    failed += 1
-                    log.warning("document.calculation_failed error=%s", type(error).__name__)
-                    continue
-                if result is None:
-                    left += 1
-                else:
-                    keep(d, stands_still(d, result))
+            for _ in range(MOST_ROUNDS):
+                calls = [pool.submit(read, one) for one in to_read]
+                further: list[_Asked] = []
+                for one, call in zip(to_read, in_time(calls, spare), strict=True):
+                    try:
+                        result = call.result() if call else None
+                        done = settled(one, result) if result is not None else False
+                    except Exception as error:
+                        # The document is already published. Preserve its words and retry
+                        # transient failures on registration instead of caching an outage.
+                        failed += 1
+                        log.warning("document.calculation_failed error=%s", type(error).__name__)
+                        continue
+                    if result is None:
+                        left += 1
+                    elif done is None:
+                        waiting += 1
+                    elif not done:
+                        further.append(one)
+                to_read = further
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
+        for one in to_read:  # each reading reads another code that is ruled of
+            words = sorted({word for _, word in one.coded})
+            keep(one.d, ReadCalculation(why="rules_unread", detail=words))
         self.left = left
         # What is made of a word whose own statements were found against each other took one.
         against = {
