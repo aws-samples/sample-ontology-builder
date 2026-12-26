@@ -977,6 +977,88 @@ def test_two_readings_of_three_that_compute_one_thing_hold_it():
     assert (found.held, found.why, len(model.asked)) == (None, "readings_apart", 3)
 
 
+ROAR = definition(
+    "Roar", "The roar of a check is its heat plus half the noise (0.5), where its heat is over 10."
+)
+OVER_10 = {"table": "plant.checks", "column": "heat", "op": ">", "value": "10"}
+
+
+def each_roar(of: dict, otherwise: dict | None = None) -> dict:
+    """It as a number of each check: of one not so hot none, or `otherwise`."""
+    return figure({"case": {"branches": [{"when": OVER_10, "then": of}], "otherwise": otherwise}})
+
+
+def all_roar(of: dict, by: str = "sum") -> dict:
+    """It as one number of all the checks."""
+    one = {"label": "Roar", "table": "plant.checks", "aggregation": by, "expression": of}
+    return {"kind": "measures", "measures": [one | {"filters": [OVER_10]}]}
+
+
+def test_what_a_number_is_and_whose_it_is_are_each_told_by_two_readings_of_three():
+    """2026-12-27: of three readings of "the words of a job by weight" two agreed on the number of
+    a job, one of them its total, and two on its being the total: it was held as read by none."""
+    heat, noise = col("heat"), col("noise")
+    right, wrong, third = (
+        op("+", a, op("*", num(0.5), b)) for a, b in ((heat, noise), (noise, heat), (heat, heat))
+    )
+    each, total = each_roar(right), all_roar(right)
+    for readings, said in (
+        ((each, total, all_roar(wrong)), total),
+        ((all_roar(wrong), each, total), total),
+        ((total, each_roar(wrong), each), each),
+        ((each_roar(wrong), total, each), each),
+    ):
+        model = Writes(*readings)
+        found = HeldDefinition.model_validate(read(model, ROAR).held)
+        assert len(model.asked) == 3 and found.kind == said["kind"]
+        assert dc.alike(PLANT, found, held(ROAR, said))
+    for readings in (
+        (each, all_roar(wrong), all_roar(third)),  # no two on the number
+        (each, total, all_roar(right, by="avg")),  # nor on whose it is
+        (each_roar(right, num(0)), total, all_roar(wrong)),  # its average is another, a 0 in it
+        (each, all_roar(right, by="avg"), all_roar(wrong, by="avg")),  # an average is no total
+    ):
+        found = read(Writes(*readings), ROAR)
+        assert (found.held, found.why) == (None, "readings_apart"), readings
+    # One of the three that does not hold says nothing of whose number it is.
+    lost = each_roar(op("*", num(0.6), heat))
+    found = read(Writes(each, total, lost, lost), ROAR)
+    assert (found.held, found.why) == (None, "readings_apart")
+
+
+def test_a_total_is_of_the_rows_and_the_numbers_that_each_row_has():
+    def read_(**what) -> ReadCalculation:
+        said = {"id": "doc:1", "term": "Roar", "table": "plant.checks", "words": "w", "whole": True}
+        return ReadCalculation(held=HeldDefinition.model_validate(said | what).model_dump())
+
+    def total(of: dict, *kept: dict, table: str = "plant.checks", **more) -> ReadCalculation:
+        one = {"label": "Roar", "table": table, "aggregation": "sum", "filters": list(kept)} | of
+        return read_(kind="measures", table=table, measures=[one], **more)
+
+    half, loud = num(0.5), OVER_10 | {"column": "noise"}
+    each = read_(kind="figure", figure=each_roar(half)["figure"])
+    by_heat, by_noise = (total({"expression": half}, kept) for kept in (OVER_10, loud))
+    apart = total({"expression": col("noise")})
+    assert dc._by_two_on_each(PLANT, [each, by_heat, apart]) == by_heat
+    # A half of each is half on average of whichever: their number is another.
+    assert dc._by_two_on_each(PLANT, [each, by_noise, apart]) is None
+    # A number of each check's machine is added up once for each check, not for each machine.
+    rated = {"column": "rated"}
+    of_its = read_(kind="figure", figure=col("rated", "plant.machines"))
+    assert dc._by_two_on_each(PLANT, [of_its, total(rated, table="plant.machines"), apart]) is None
+    # One that takes the letters of a number for another number is another reading of the words.
+    letters = [
+        x.model_copy(update={"in_letters": {"half": n}}) for x, n in ((each, 0.5), (by_heat, 5))
+    ]
+    assert dc._by_two_on_each(PLANT, [*letters, apart]) is None
+    # The numbers of each thing added up are no total of the rows.
+    key = {"label": "machine", "table": "plant.checks", "column": "machine_id"}
+    heat = {"label": "h", "table": "plant.checks", "aggregation": "avg", "column": "heat"}
+    over = {"measures": [heat], "dimensions": [key]}
+    of_things = total({"column": "m0", "table": "over"}, over=over)
+    assert dc._by_two_on_each(PLANT, [each, by_heat, of_things]) is None
+
+
 def test_what_does_not_hold_is_told_once_and_what_the_words_leave_open_is_not_told():
     wrong = figure(capped(op("+", col("heat"), op("*", num(0.6), col("noise"))), 90))
     model = Writes(wrong, GOOD, GOOD)

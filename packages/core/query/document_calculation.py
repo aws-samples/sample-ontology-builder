@@ -775,13 +775,14 @@ def read(
     read_rows: asked_relations.ReadRows | None = None,
 ) -> ReadCalculation:
     """`d`'s words read onto `snapshot` (module doc): held where two readings hold and
-    compute one thing, else why not and what its owner is to say. `others`: the project's
-    other definitions; those its words name are given to the model beside it. `shown`: the
-    catalog as the model reads it (catalog_text). `rules`: those that bear on it
-    (definition_rules), none for a document whose rules were not read. `headings`: what each
-    citation of a definition of several statements stands under, as far as its document has
-    headings. `read_rows`: reads the rows by the relations a question is between, where the
-    knowledge does not say whether they are one (asked_relations)."""
+    compute one thing (of three that part, two on each matter of it: _by_two_on_each), else
+    why not and what its owner is to say. `others`: the project's other definitions; those its
+    words name are given to the model beside it. `shown`: the catalog as the model reads it
+    (catalog_text). `rules`: those that bear on it (definition_rules), none for a document
+    whose rules were not read. `headings`: what each citation of a definition of several
+    statements stands under, as far as its document has headings. `read_rows`: reads the rows
+    by the relations a question is between, where the knowledge does not say whether they are
+    one (asked_relations)."""
     view = with_field_columns(snapshot)
     named, apart = each_as_one(named_in(snapshot, d, others))
     if apart:
@@ -825,7 +826,8 @@ def read(
         said = {o.word: says(o) for o in named}
         return ReadCalculation(why="open", lacks=asked, written_with=said)
     if len(held) > 1:
-        return ReadCalculation(why="readings_apart", written_with=held[0].written_with)
+        apart = ReadCalculation(why="readings_apart", written_with=held[0].written_with)
+        return _by_two_on_each(view, held) or apart
     return lost[0]
 
 
@@ -905,6 +907,45 @@ def _asks(about: Sequence[OpenClass]) -> list[CalculationLack]:
     return [
         CalculationLack(name=c.name, why="no_numbers_given", asks=c.asks or c.says) for c in about
     ]
+
+
+def _by_two_on_each(
+    view: KnowledgeSnapshot, held: Sequence[ReadCalculation]
+) -> ReadCalculation | None:
+    """Of readings no two of which are one, the one that is with another on what the number of a
+    row is, and with another on whose number the word is, each row's or that of all of them added
+    up. "The words of a job by weight" is written either way, and of three readings two may agree
+    on the one and two on the other, though not the same two (2026-12-27)."""
+    of = [(x, HeldDefinition.model_validate(x.held)) for x in held]
+    for x, a in of:
+        others = [(y, b) for y, b in of if y is not x]
+        made = [y for y, b in others if _one_number(x, y) and _one_is_the_total(view, a, b)]
+        if made and any(_whose(a) == _whose(b) for _, b in others):
+            return _with_settled(x, x, made[0])
+    return None
+
+
+def _whose(d: HeldDefinition) -> Literal["each", "all"] | None:
+    """Whether a definition is the number of a row, or that of every row added up."""
+    if d.figure is not None:
+        return "each"
+    added = d.over is None and [m.aggregation for m in d.measures] == ["sum"]
+    return "all" if added else None
+
+
+def _one_is_the_total(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool:
+    """Whether one of the two is the number of a row and the other the total of it, of just the
+    rows that have one: with a 0 in the others the total is the same and the average is not."""
+    row, total = (a, b) if a.figure is not None else (b, a)
+    if (_whose(row), _whose(total)) != ("each", "all"):
+        return False
+    [added] = total.measures
+    days, own = _of_days(view, row, total), {"column": None, "expression": row.figure}
+    each = added.model_copy(update=own | {"table": row.table, "filters": []})
+    return all(
+        measures_alike(*([m.model_copy(update={"aggregation": way})] for m in (each, added)), days)
+        for way in ("sum", "avg")
+    )
 
 
 def _one_number(a: ReadCalculation, b: ReadCalculation) -> bool:
