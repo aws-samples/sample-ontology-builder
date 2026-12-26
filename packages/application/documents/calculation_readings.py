@@ -65,7 +65,7 @@ from core.knowledge.document_definitions import (
     with_document_labels,
 )
 from core.knowledge.figures_named import built_on
-from core.knowledge.model import KnowledgeSnapshot, SameRows
+from core.knowledge.model import STORED, KnowledgeSnapshot, SameRows
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.same_rows import SETTLED, read_ways
 from core.prompts import text
@@ -443,7 +443,9 @@ class CalculationReader:
                 digest = fingerprint([basis, words, rules, *under])
                 key = f"{prefix}/calculations/{digest}.json"
                 try:
-                    result = ReadCalculation.model_validate_json(self.files.get_json(key))
+                    result = ReadCalculation.model_validate_json(
+                        self.files.get_json(key), context=STORED
+                    )
                 except ArtifactNotFound, ValueError:
                     result = None
                 if result is not None and result.held is not None:
