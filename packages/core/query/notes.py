@@ -47,6 +47,18 @@ KO = {
     "having.avg": "{column} 평균",
     "having.min": "{column} 최솟값",
     "having.max": "{column} 최댓값",
+    "having.median": "{column} 중앙값",
+    "having.p90": "{column} 90번째 백분위",
+    "having.p95": "{column} 95번째 백분위",
+    "having.p99": "{column} 99번째 백분위",
+    "having.var_pop": "{column} 분산(개수로 나눔)",
+    "having.var_samp": "{column} 분산(개수보다 하나 적은 수로 나눔)",
+    "having.stddev_pop": "{column} 표준편차(개수로 나눔)",
+    "having.stddev_samp": "{column} 표준편차(개수보다 하나 적은 수로 나눔)",
+    # Of a definition held: a figure of the rows a condition keeps, and two figures or numbers
+    # combined (definition table rows_in.made).
+    "having.of_rows": "{condition}인 행의 {figure}",
+    "having.made": "{left} {op} {right}",
     "same_rows.on": "{day} 분석에서",
     "same_rows.undated": "분석한 데이터에서",
     "same_rows.counted": "연결된 {table} {n}행이 각각",

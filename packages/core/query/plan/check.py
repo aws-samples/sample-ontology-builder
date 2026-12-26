@@ -234,6 +234,8 @@ def _read_columns(plan: Part) -> Iterable[BoundColumn]:
             if n.measure.expression is not None:
                 yield from columns_of(n.measure.expression)
             yield from (x for p in n.own for x in condition_columns(p))
+        elif isinstance(n, SemiJoin):
+            yield from n.mine  # whose the counted row is, said by the row it belongs to
 
 
 def check_i6(plan: Part) -> None:

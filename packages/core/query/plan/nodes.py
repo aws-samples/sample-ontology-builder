@@ -27,6 +27,7 @@ from core.query.plan.bound import (
     BoundArithmetic,
     BoundCase,
     BoundColumn,
+    BoundComing,
     BoundCompared,
     BoundCondition,
     BoundExpression,
@@ -346,8 +347,8 @@ class SemiJoin(Part):
     inside: BoundInside | None = None
     # Definition table rows_in.period: the other rows' own days (their `other` plan reads them).
     period: BoundPeriod | None = None
-    # Definition table rows_in.having: the subjects whose other rows come to so much.
-    having: BoundHaving | None = None
+    # Definition table rows_in.having, rows_in.made: the subjects whose other rows come to so much.
+    having: BoundHaving | BoundComing | None = None
     # The relationships `mine` and `theirs` are read by, where each is one of several (OneOf).
     followed: tuple[OneOf, ...] = ()
 
@@ -1562,6 +1563,11 @@ def _label_paths(
         yield f"{at}.labels.otherwise"
 
 
+def _number_paths(m: TimedMeasure | TimelessMeasure) -> Iterator[SpecPath]:
+    if m.expression is not None:
+        yield from expression_paths(m.expression, f"{m.source}.expression")
+
+
 def read_paths(node: Part) -> Iterator[SpecPath]:
     """The branches a node reads of the trees, cases and labels it holds, each by its place
     (a list's own condition by its own, `source`): what it holds, not what it was made of,
@@ -1572,9 +1578,16 @@ def read_paths(node: Part) -> Iterator[SpecPath]:
         roots = tuple(c for r in p.figures for c in r) if isinstance(p, AnyFigure) else (p,)
     elif isinstance(node, TimedAgg | TimelessAgg):
         roots = node.own
-        if node.measure.expression is not None:
-            at = f"{node.measure.source}.expression"
-            yield from expression_paths(node.measure.expression, at)
+        yield from _number_paths(node.measure)
+    elif isinstance(node, SemiJoin) and isinstance(node.having, BoundComing):
+        # Figures as a measure's are, each by its place in the limit (rows_in.made).
+        for at, m in ((at, m) for at in node.source for m in node.having.figures):
+            trees = (c for c in m.filters if isinstance(c, BoundTree | BoundCompared))
+            for path in (
+                *(p for c in trees for p in condition_paths(c, c.source)),
+                *_number_paths(m),
+            ):
+                yield f"{at}.having.{path}"
     elif isinstance(node, GrainKey) and node.labels is not None:
         labels = node.labels
         yield from _label_paths(labels.branches, labels.otherwise, labels.source)

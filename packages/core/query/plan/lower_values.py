@@ -498,15 +498,16 @@ def expression_sql(
     return exp.paren(made(this=left, expression=right), copy=False)
 
 
-def formula_sql(e: FigureOperand) -> exp.Expr:
-    """Definition table derive.formula on a group: each figure and each number a DOUBLE, + - *
-    and / of them, a quotient NULL where its divisor is 0, and no value where a figure the
-    formula reads has none (every operation of a NULL is one)."""
+def formula_sql(e: FigureOperand, of: str | None = None) -> exp.Expr:
+    """Definition table derive.formula on a group (its figures the columns of `of`, where that is
+    named): each figure and each number a DOUBLE, + - * and / of them, a quotient NULL where its
+    divisor is 0, and no value where a figure the formula reads has none (every operation of a
+    NULL is one)."""
     if isinstance(e, BoundFigure):
-        return cast(col(None, f"m{e.measure}"), "DOUBLE")
+        return cast(col(of, f"m{e.measure}"), "DOUBLE")
     if isinstance(e, BoundNumber):
         return cast(_exact_literal(e.value, numbers_kind([e.value])[1]), "DOUBLE")
-    left, right = formula_sql(e.left), formula_sql(e.right)
+    left, right = formula_sql(e.left, of), formula_sql(e.right, of)
     if e.op == "/":
         return exp.paren(fragment(":a / nullif(:b, 0)", a=left, b=right), copy=False)
     made = {"+": exp.Add, "-": exp.Sub, "*": exp.Mul}[e.op]

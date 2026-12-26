@@ -223,15 +223,89 @@ class Narrowed(BaseModel):
     said: dict[str, Any] = {}
 
 
+def _unset(value: object) -> bool:
+    return value is None
+
+
+def _empty(value: Sequence[object] | bool) -> bool:
+    return not value
+
+
+# How far apart a figure's values lie (definition table agg.spread): the squares of how far each is
+# from their average, added up and divided by how many there are (`pop`) or by one less (`samp`),
+# or the square root of that. The code writes one for a definition whose words say which. The
+# writer is shown the others alone (_Shown): a spread it writes is refused as any word is that is
+# no aggregation.
+Spread = Literal["var_pop", "var_samp", "stddev_pop", "stddev_samp"]
+SPREADS: frozenset[str] = frozenset(get_args(Spread))
+
+# The most figures one limit on a subject's rows is made of.
+ROWS_FIGURES = 16
+
+
+class RowsFigure(BaseModel):
+    """A figure of the rows a subject has in the other table that what they come to is made of
+    (`RowsHaving.figures`): an aggregate of a column of that table, or of a number computed on
+    each row, over the rows its own `filters` keep. It is no `Measure`: the question shows none
+    of it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    aggregation: Aggregation | Spread
+    column: str | None = Field(default=None, exclude_if=_unset)
+    expression: Expression | None = Field(default=None, exclude_if=_unset)
+    filters: list[Condition | ConditionTree] = Field(default=[], exclude_if=_empty)
+
+
+_ComesTo = Literal["sum", "count", "count_distinct", "avg", "min", "max"]
+_COMES_TO: TypeAdapter[_ComesTo] = TypeAdapter(_ComesTo)
+
+
 class RowsHaving(BaseModel):
     """What a subject's rows in the other table come to, compared with a number (bought
     100 or more over a period, held 500 or more on a day): whom a population keeps
     (compiler_semantics.ko.txt, `rows_in.having`)."""
 
-    aggregation: Literal["sum", "count", "count_distinct", "avg", "min", "max"]
+    # `made`: of a definition the code holds a question to, one aggregate of a column does not
+    # say what they come to. `figures`, `formula` and `by` do; the writer is shown none of them.
+    aggregation: _ComesTo | SkipJsonSchema[Literal["made"]]
     column: str | None = Field(default=None, description="그 테이블의 컬럼. 행 수(count)면 null")
     op: Literal["=", "!=", ">", ">=", "<", "<="]
     value: FiniteFloat
+    figures: SkipJsonSchema[list[RowsFigure]] = Field(
+        default=[], max_length=ROWS_FIGURES, exclude_if=_empty
+    )
+    # The number made of the figures, each by its place; None: the one figure there is.
+    formula: SkipJsonSchema[FigureFormula | None] = Field(default=None, exclude_if=_unset)
+    # The column that says whose each of the rows is, where the rows themselves have none: that
+    # of the row each belongs to (the lines of an order, by the order's customer).
+    by: SkipJsonSchema[ColumnRef | None] = Field(default=None, exclude_if=_unset)
+
+    @field_validator("aggregation", mode="wrap")
+    @classmethod
+    def _made_by_the_code(
+        cls, value: Any, read: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> Any:
+        """What the writer wrote is one of those it is shown, and told back as before."""
+        if (info.context or {}).get("model"):
+            return _COMES_TO.validate_python(value)
+        return read(value)
+
+    @model_validator(mode="after")
+    def _one_form(self, info: ValidationInfo) -> Self:
+        of_the_code = bool(self.figures) or self.formula is not None or self.by is not None
+        if of_the_code and (info.context or {}).get("model"):
+            raise PydanticCustomError("having_server_only", "figures of having are server-issued")
+        if self.aggregation != "made":
+            if of_the_code:
+                raise PydanticCustomError("having_form", "figures are of the aggregation made")
+            return self
+        if not self.figures or self.column is not None:
+            raise PydanticCustomError("having_form", "made is of figures, and of no column")
+        reads = set(self.formula.reads()) if self.formula is not None else {0}
+        if reads != set(range(len(self.figures))):
+            raise PydanticCustomError("having_formula", "a formula reads each of its figures")
+        return self
 
 
 class Period(BaseModel):
@@ -401,14 +475,6 @@ RankOp = Literal["rank", "dense_rank", "percent_rank", "cume_dist", "ntile"]
 RANK_OPS: frozenset[str] = frozenset(get_args(RankOp))
 # The places read as a fraction of the rows (0 to 1); the others are whole numbers.
 FRACTION_PLACES: frozenset[str] = frozenset({"percent_rank", "cume_dist"})
-
-
-def _unset(value: object) -> bool:
-    return value is None
-
-
-def _empty(value: Sequence[object] | bool) -> bool:
-    return not value
 
 
 ExpressionOp = Literal["+", "-", "*", "/"]
@@ -1152,13 +1218,7 @@ class Repeats(BaseModel):
     count: Literal["once", "each"]
 
 
-# How far apart a figure's values lie (definition table agg.spread): the squares of how far each is
-# from their average, added up and divided by how many there are (`pop`) or by one less (`samp`),
-# or the square root of that. The code writes one for a definition whose words say which. The
-# writer is shown the others alone (_Shown): a spread it writes is refused as any word is that is
-# no aggregation.
-Spread = Literal["var_pop", "var_samp", "stddev_pop", "stddev_samp"]
-SPREADS: frozenset[str] = frozenset(get_args(Spread))
+# What a measure's aggregation is to the writer: every one but a Spread.
 _Shown = Aggregation | Literal["first", "last", "list"] | None
 _SHOWN: TypeAdapter[_Shown] = TypeAdapter(_Shown)
 

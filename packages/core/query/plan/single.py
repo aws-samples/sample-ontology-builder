@@ -25,9 +25,11 @@ from core.knowledge.sql import partition_pin, spine_range
 from core.query.plan.bound import (
     BoundBetween,
     BoundColumn,
+    BoundComing,
     BoundCondition,
     BoundDerived,
     BoundDimension,
+    BoundHaving,
     BoundJoin,
     BoundMeasure,
     BoundPeriod,
@@ -176,11 +178,14 @@ def _bucket_column(d: BoundDimension, figures: list[BoundMeasure]) -> BoundColum
     return next(iter(along.values()))
 
 
-def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]]:
-    """Each chain of joins the plan reads through, and every chain before it, in the
-    order they are first needed; one a reference is read by for several (JoinEvidence.
-    one_of) as that reference has it, whichever of those of one chain comes first."""
-    columns: list[BoundColumn] = [k.column for k in keys if k.labels is None]
+def _chains(
+    spec: BoundSpec, keys: list[GrainKey], beside: Sequence[BoundColumn] = ()
+) -> list[tuple[BoundJoin, ...]]:
+    """Each chain of joins the plan reads through (that of the columns `beside` too), and every
+    chain before it, in the order they are first needed; one a reference is read by for several
+    (JoinEvidence.one_of) as that reference has it, whichever of those of one chain comes
+    first."""
+    columns: list[BoundColumn] = [k.column for k in keys if k.labels is None] + [*beside]
     for k in keys:
         if k.labels is not None:
             columns += [x for c, _ in k.labels.branches for x in condition_columns(c)]
@@ -192,6 +197,8 @@ def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]
         *(d.rows_in for d in spec.dimensions if d.rows_in is not None),
     ]
     for r in presences:
+        # Whose the row is, where the one it belongs to says it (rows_in.made).
+        columns += r.mine
         # The row's date a period later or a range of days is read from.
         for step in (r.later, r.span):
             if step is not None:
@@ -772,12 +779,13 @@ def semi_join(
     every row); with no period, the question's own scope (its newest partition, or the
     counted table's reading when it is that table)."""
     other = elsewhere_rows(spec, r)
-    if r.having is not None and r.having.agg in _ONE_DAY_EACH and _several_days(other, r.other):
+    added = [a for a in _comes_by(r.having) if a not in _ANY_DAY]
+    if added and _several_days(other, r.other):
         raise ResolveError(
             "rows_in.having_days",
             table=r.other.id,
             table_label=r.other.label or r.other.name,
-            aggregation=r.having.agg,
+            aggregation=added[0],
         )
     return SemiJoin(
         other=other,
@@ -797,9 +805,17 @@ def semi_join(
     )
 
 
-# What a subject's rows come to that a snapshot's days would add up again (I8): the
-# same state written each day counted, summed or averaged once a day it is read.
-_ONE_DAY_EACH = frozenset({"sum", "count", "avg"})
+# What a subject's rows come to that is the same however many of a snapshot's days are read. Any
+# other figure adds them up again (I8): the same state written each day counted, summed or
+# averaged once a day it is read.
+_ANY_DAY = frozenset({"min", "max", "count_distinct"})
+
+
+def _comes_by(having: BoundHaving | BoundComing | None) -> list[str]:
+    """The aggregations of what a subject's rows come to."""
+    if isinstance(having, BoundComing):
+        return [m.agg for m in having.figures]
+    return [having.agg] if having is not None else []
 
 
 def _several_days(rows: Plan, table: BoundTable) -> bool:
@@ -853,6 +869,12 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
         set_fields=frozenset(),
     )
     rows, _, times, partition_period = rows_of(own, [], every=r.every_row or r.series)
+    # The rows each belongs to that say whose it is, or that what they come to reads.
+    figures = r.having.figures if isinstance(r.having, BoundComing) else ()
+    joined = _chains(own, [])
+    for chain in _chains(replace(own, measures=figures, period=None), [], beside=r.theirs):
+        if chain not in joined:
+            rows = JoinN1(input=rows, via=chain)
     if period is not None and not partition_period:
         rows = Filter(
             input=rows,

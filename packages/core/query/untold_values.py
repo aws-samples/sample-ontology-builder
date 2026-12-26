@@ -558,9 +558,11 @@ def _figure_conditions(
 
     found: list[Kept] = []
     for rows in _nested(spec, RowsIn):
-        if rows.having is not None:
-            columns = held([(rows.table, rows.having.column)])
-            found.append(Kept(columns, False, rows.having.op, (), (_plain(rows.having.value),)))
+        if (limit := rows.having) is not None:
+            read = [(rows.table, f.column) for f in limit.figures if f.expression is None]
+            read += [(r.table, r.column) for r in _nested(limit.figures, ColumnRef)]
+            columns = held(read or [(rows.table, limit.column)])
+            found.append(Kept(columns, False, limit.op, (), (_plain(limit.value),)))
         found.append(Kept(held([(rows.table, None)]), False, "IN" if rows.present else "NOT IN"))
     for row in _nested(spec, NumbersCompared):
         read = [(r.table, r.column) for r in _nested(row, ColumnRef)]

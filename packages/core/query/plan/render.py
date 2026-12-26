@@ -22,6 +22,7 @@ from core.query.plan.bound import (
     BoundCase,
     BoundChosen,
     BoundColumn,
+    BoundComing,
     BoundCompared,
     BoundCondition,
     BoundDay,
@@ -46,6 +47,7 @@ from core.query.plan.bound import (
     OneOf,
     OwnRule,
     ParentRule,
+    TimelessMeasure,
 )
 from core.query.plan.check import keeps_null
 from core.query.plan.expression import (
@@ -679,7 +681,38 @@ def _figure_phrase(h: BoundHaving) -> Note:
     return note(f"having.{h.agg}", column=_column_label(h.column))
 
 
-def _population_notes(s: SemiJoin) -> list[Note]:
+def _rows_figure(m: TimelessMeasure, cases: list[Apart]) -> Note:
+    """One figure of a subject's rows (definition table rows_in.made): what it is of, and the
+    rows it counts. What a number of the row holds that has words of its own is among `cases`."""
+    figure = note(f"having.{m.agg}")
+    if m.expression is not None:
+        figure = note(f"having.{m.agg}", column=formula_text(m.expression, False, cases))
+    elif m.target is not None:
+        figure = note(f"having.{m.agg}", column=_column_label(m.target))
+    if not m.filters:
+        return figure
+    kept = _group_said("all_of", [condition_said(c, False, cases) for c in m.filters], True)
+    return note("having.of_rows", figure=figure, condition=kept)
+
+
+def _coming_phrase(h: BoundHaving | BoundComing, cases: list[Apart]) -> Note | str:
+    """What each subject's rows come to: one aggregate, or the number made of several."""
+    if isinstance(h, BoundHaving):
+        return _figure_phrase(h)
+    figures = [_rows_figure(m, cases) for m in h.figures]
+
+    def said(e: FigureOperand, top: bool) -> Note | str:
+        if isinstance(e, BoundFigure):
+            return figures[e.measure]
+        if isinstance(e, BoundNumber):
+            return format(e.value, "f")
+        made = note("having.made", left=said(e.left, False), op=e.op, right=said(e.right, False))
+        return made if top else note("condition.group", condition=made)
+
+    return said(h.made or BoundFigure(0), True)
+
+
+def _population_notes(s: SemiJoin, cases: list[Apart]) -> list[Note]:
     """Definition table rows_in.period and rows_in.having: whom the population is, in its own words:
     the other rows' conditions, their own days, what each subject's rows come to."""
     named = s.table.label or s.table.name
@@ -704,7 +737,7 @@ def _population_notes(s: SemiJoin) -> list[Note]:
             note(
                 "rows_in.having",
                 other=named,
-                figure=_figure_phrase(h),
+                figure=_coming_phrase(h, cases),
                 op=h.op,
                 value=f"{h.value:g}",
             )
@@ -725,9 +758,13 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
         said.add(node, note(code, measure=s.label, other=named, later=_later(s)))
     else:
         said.add(node, note("groups.elsewhere", label=s.label, other=named))
-    population = _population_notes(s) if s.period is not None or s.having is not None else []
+    cases: list[Apart] = []
+    apart = s.period is not None or s.having is not None
+    for told in _population_notes(s, cases) if apart else []:
+        said.add(node, told)
+    _cases_notes(said, node, None, cases)
     followed = [_followed_note(subject, one_of) for one_of in s.followed]
-    for told in [*population, *_read_elsewhere(s, period), *followed]:
+    for told in [*_read_elsewhere(s, period), *followed]:
         said.add(node, told)
     for n in walk(s.other):
         if (
@@ -1471,11 +1508,21 @@ def _predicate(p: Any) -> str:
         if p.period is not None and p.period.column is not None:
             said.append(f"{_column(p.period.column)} in {p.period.start}~{p.period.end}")
         if p.having is not None:
-            h = p.having
-            target = _column(h.column) if h.column is not None else "*"
-            said.append(f"{h.agg}({target}) {h.op} {h.value:g} per subject")
+            said.append(f"{_coming_text(p.having)} {p.having.op} {p.having.value:g} per subject")
         return "; ".join(said)
     return type(p).__name__
+
+
+def _coming_text(h: BoundHaving | BoundComing) -> str:
+    if isinstance(h, BoundHaving):
+        return f"{h.agg}({_column(h.column) if h.column is not None else '*'})"
+    figures = {}
+    for i, m in enumerate(h.figures):
+        of = _column(m.target) if m.target is not None else "*"
+        of = formula_text(m.expression) if m.expression is not None else of
+        kept = f" where {_group_text('all_of', [_condition_text(c) for c in m.filters])}"
+        figures[f"m{i}"] = f"{m.agg}({of}{kept if m.filters else ''})"
+    return figures_text(h.made or BoundFigure(0), figures)
 
 
 def _labels_text(labels: BoundLabels) -> list[str]:

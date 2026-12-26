@@ -70,6 +70,7 @@ from core.query.spec import (
     Period,
     QuerySpec,
     Rounded,
+    RowsFigure,
     RowsHaving,
     RowsIn,
     Sort,
@@ -3389,6 +3390,194 @@ def spread_example(c: Chooser, kind: str | None = None) -> Example:
     return Example(
         w, QuerySpec(answerable=True, measures=measures, dimensions=dims, **spec_), feats
     )
+
+
+# ======================================================================================
+# What a subject's rows elsewhere come to, made of figures (definition table rows_in.made, D56)
+# ======================================================================================
+
+# The kinds drawn: one figure, of a column or a number computed on each row, of all the rows or of
+# those a condition keeps; how far apart their values lie; so many of a hundred, against a limit
+# they often are; several figures made into one; of rows whose subject the row each belongs to
+# says (the lines of a head, by its player); of a daily snapshot's rows, of one day or several; and
+# each refusal, by both.
+MADE_KINDS = ("one", "spread", "share", "several", "beyond", "days", "refused")
+_MADE_AGGS = ("sum", "avg", "min", "max", "count", "count_distinct")
+
+
+def _rows_figure(c: Chooser, w: World, aggregation: str | None = None) -> RowsFigure:
+    """A figure of a player's purchases: of a column or of a number of each, of those a condition
+    keeps or of all."""
+    aggregation = aggregation or c.pick(_MADE_AGGS)
+    said: dict[str, Any] = {"aggregation": aggregation}
+    if aggregation == "count_distinct":
+        said["column"] = c.pick(["platform", "tier", "qty"])
+    elif aggregation == "count":
+        said["column"] = c.pick([None, None, "amt", "tier"])
+    elif c.chance(0.4):
+        said["expression"] = _row_number(c)
+    else:
+        said["column"] = c.pick(["amt", "qty", "price", "heat", "load"])
+    if c.chance(0.4):
+        kept = c.pick([_leaf(c, w), _tree(c, w, c.pick(["any_of", "none_of"]), 0), _compared(c)])
+        said["filters"] = [kept, *([_leaf(c, w)] if c.chance(0.2) else [])]
+    return RowsFigure(**said)
+
+
+def _comes_to(
+    c: Chooser, figures: list[RowsFigure], formula: FigureFormula | None = None, **more: Any
+) -> RowsHaving:
+    if formula is None and (len(figures) > 1 or c.chance(0.2)):
+        formula = _figures_formula(c, list(range(len(figures))))
+    if formula is not None and set(formula.reads()) == {0} and formula.measure == 0:
+        formula = None
+    limit = {"value": float(c.pick([0, 1, 2, 3, 5, 10, 2.5])), **more}
+    op = c.pick([">=", ">", "<", "<=", "=", "!="])
+    return RowsHaving(aggregation="made", figures=figures, formula=formula, op=op, **limit)
+
+
+def _picked_by(c: Chooser, w: World, rows: RowsIn, counted: str, feats: set[str]) -> Example:
+    """A question that keeps its rows, one of its figures or one of its groups by `rows`."""
+    used = c.pick(["rows", "rows", "measure", "breakdown"])
+    of = {
+        PLAYERS: (["count", "count_distinct"], "player_id"),
+        PAY: (["count", "sum", "avg"], "amt"),
+        LOGINS: (["count", "count_distinct"], "player_id"),
+        HEADS: (["count", "count_distinct"], "player_id"),
+        LINES: (["count", "sum"], "qty"),
+    }[counted]
+    aggregation = c.pick(of[0])
+    column = None if aggregation == "count" else of[1]
+    measure = Measure(table=counted, aggregation=aggregation, column=column, label="대상")
+    spec: dict[str, Any] = {"measures": [measure]}
+    if used == "rows":
+        spec["rows_in"] = [rows]
+    elif used == "measure":
+        spec["measures"].append(measure.model_copy(update={"rows_in": [rows], "label": "그중"}))
+    else:
+        by = rows.model_copy(update={"present": True})
+        spec["dimensions"] = [Dimension(table=counted, column="", label="구분", rows_in=by)]
+    if counted in (PAY, LOGINS) and c.chance(0.5):
+        start, end = c.pick(PERIODS)
+        spec["period"] = Period(start=start, end=end)
+    return Example(w, QuerySpec(answerable=True, **spec), feats | {f"rows_in.made.{used}"})
+
+
+def _lines_come_to(c: Chooser, feats: set[str]) -> Example:
+    """The lines of the heads each player has, by the player their head names."""
+    cut = c.pick(["", "", "", "dimension", "snapshot"])
+    dated = not cut and c.chance(0.4)
+    w = lines_world(c, cut=cut, dated=dated, loaded=bool(cut) and c.chance(0.4))
+
+    def figure() -> RowsFigure:
+        aggregation = c.pick(_MADE_AGGS)
+        column: str | None = {"count": None, "count_distinct": "goods"}.get(aggregation, "qty")
+        said: dict[str, Any] = {"aggregation": aggregation, "column": column}
+        if column == "qty" and c.chance(0.4):
+            qty = Expression(column=ColumnRef(table=LINES, column="qty"))
+            said |= {"column": None, "expression": _combined(c, qty, _number(c), "*+-")}
+        return RowsFigure(**said, filters=[_line_condition(c)] if c.chance(0.4) else [])
+
+    by = c.pick(
+        [ColumnRef(table=HEADS, column="player_id"), ColumnRef(table=PLAYERS, column="player_id")]
+    )
+    rows = RowsIn(
+        table=LINES,
+        subject=PLAYERS,
+        within=c.pick(["question", "ever"]),
+        filters=[Condition(table=LINES, column="goods", op="=", value="a")]
+        if c.chance(0.3)
+        else [],
+        having=_comes_to(c, [figure() for _ in range(c.pick([1, 1, 2]))], by=by),
+        present=c.chance(0.75),
+    )
+    if rows.within == "question" and (dated or w.snapshot.table(LINES).temporal_partition_keys):
+        start, end = c.pick(PERIODS)
+        rows = rows.model_copy(update={"period": Period(start=start, end=end)})
+    return _picked_by(c, w, rows, c.pick([PLAYERS, PLAYERS, HEADS, LINES]), feats | w.features)
+
+
+def _made_refused(c: Chooser, w: World, feats: set[str]) -> Example:
+    """What is no number of a subject's rows: each reason in turn."""
+    count, asks = RowsFigure(aggregation="count"), {"op": ">", "value": 1}
+    why = c.pick(["no_key", "no_way", "of_text", "of_nothing", "elsewhere", "states"])
+    of: dict[str, Any] = {"figures": [count]}
+    table, more = PAY, {}
+    if why == "no_key":
+        of["by"] = ColumnRef(table=PLAYERS, column=c.pick(["country", "test_yn"]))
+    elif why == "no_way":
+        of["by"] = ColumnRef(table=LOGINS, column="player_id")
+    elif why == "of_text":
+        aggregation = c.pick(["sum", "avg", "min", "var_pop", "stddev_samp"])
+        of["figures"] = [RowsFigure(aggregation=aggregation, column="platform")]
+    elif why == "of_nothing":
+        of["figures"] = [RowsFigure(aggregation=c.pick(["sum", "max", "count_distinct"]))]
+    elif why == "elsewhere":
+        other = _cond(c, DAILY, "grade", "code")
+        of["figures"] = [count.model_copy(update={"filters": [other]}), count]
+        of["formula"] = _figures_formula(c, [0, 1])
+    else:
+        table, taken = DAILY, sorted(c.subset(DAYS[:6], 2, 2))
+        more["period"] = Period(start=taken[0], end=taken[1])
+        adds = c.pick(["sum", "avg", "var_pop"])
+        of["figures"] = [RowsFigure(aggregation=adds, column="level"), count]
+        of["formula"] = _figures_formula(c, [0, 1])
+    rows = RowsIn(
+        table=table,
+        subject=PLAYERS,
+        within="question" if more else "ever",
+        having=RowsHaving(aggregation="made", **of, **asks),
+        **more,
+    )
+    return _picked_by(c, w, rows, PLAYERS, feats | {f"rows_in.made.refused.{why}"})
+
+
+def made_example(c: Chooser, kind: str | None = None) -> Example:
+    """A question of the players whose rows elsewhere come to so much (D56), what they come to
+    made of figures no one aggregate of a column says."""
+    kind = kind or c.pick(MADE_KINDS)
+    feats = {f"rows_in.made.{kind}"}
+    if kind == "beyond":
+        return _lines_come_to(c, feats)
+    w = spread_world(c)
+    feats |= w.features
+    if kind == "refused":
+        return _made_refused(c, w, feats)
+    if kind == "share":
+        kept = c.pick([_leaf(c, w), _tree(c, w, "any_of", 0)])
+        of = c.pick([{"aggregation": "count"}, {"aggregation": "sum", "column": "qty"}])
+        figures = [RowsFigure(**of, filters=[kept]), RowsFigure(**of)]
+        part = FigureFormula(op="/", left=FigureFormula(measure=0), right=FigureFormula(measure=1))
+        hundred = FigureFormula(op="*", left=part, right=FigureFormula(number=100))
+        having = _comes_to(c, figures, hundred, value=c.pick([0, 20, 25, 50, 60, 75, 100]))
+    elif kind == "days":
+        aggregation = c.pick([*_MADE_AGGS, "stddev_pop"])
+        column = {"count": None, "count_distinct": "grade"}.get(aggregation, "level")
+        kept = [_cond(c, DAILY, "grade", "code")] if c.chance(0.3) else []
+        having = _comes_to(c, [RowsFigure(aggregation=aggregation, column=column, filters=kept)])
+    elif kind == "spread":
+        figures = [_rows_figure(c, w, c.pick(_SPREAD_AGGS))]
+        figures += [_rows_figure(c, w, "avg")] if c.chance(0.3) else []
+        having = _comes_to(c, figures, value=c.pick([0, 0.001, 0.5, 1, 2.5]))
+    else:
+        n = 1 if kind == "one" else c.int(2, 3)
+        having = _comes_to(c, [_rows_figure(c, w) for _ in range(n)])
+    table = DAILY if kind == "days" else PAY
+    own = [x for x in _conditions_for(w, table) if x[0] == table]
+    rows = RowsIn(
+        table=table,
+        subject=PLAYERS,
+        within=c.pick(["question", "ever"]),
+        filters=[_cond(c, *c.pick(own))] if c.chance(0.3) else [],
+        having=having,
+        present=c.chance(0.75),
+    )
+    if rows.within == "question" and c.chance(0.6):
+        start, end = c.pick(PERIODS)
+        if kind == "days" and c.chance(0.7):
+            start = end = c.pick(sorted({day_of(r[0]) for r in w.rows[DAILY]}) or DAYS[:1])
+        rows = rows.model_copy(update={"period": Period(start=start, end=end)})
+    return _picked_by(c, w, rows, c.pick([PLAYERS, PLAYERS, PAY, LOGINS]), feats)
 
 
 # ======================================================================================

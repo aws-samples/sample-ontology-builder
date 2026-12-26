@@ -1246,8 +1246,9 @@ def _query_reads(
             found.add((node.table, node.column))
         elif isinstance(node, Moment) and node.column is not None:
             found.add((node.column.table, node.column.column))
-        elif isinstance(node, RowsIn) and node.having is not None and node.having.column:
-            found.add((node.table, node.having.column))
+        elif isinstance(node, RowsIn) and node.having is not None:
+            read = [node.having.column, *(f.column for f in node.having.figures)]
+            found.update((node.table, name) for name in read if name)
         elif isinstance(node, MeasureCompare):
             compared.update(i for i in (node.measure, node.other) if i is not None)
         elif isinstance(node, Measure) and node.by and node.table:

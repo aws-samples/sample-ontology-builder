@@ -270,7 +270,7 @@ def _condition(scope: _Scope, c: Condition) -> tuple[str, str | None]:
 
 def _population(r) -> Iterator[tuple[str, str | None, str]]:
     """A rows_in's population fields: what its rows come to, and their own days."""
-    if r.having is not None:
+    if r.having is not None and r.having.aggregation != "made":  # (made_example: D56)
         yield "rows_in.having", r.having.aggregation, "filter"
     if r.period is not None:
         yield "rows_in.period", "day" if r.period.start == r.period.end else "days", "filter"

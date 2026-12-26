@@ -6,14 +6,18 @@ because they recurse into one another: a condition reads another plan's rows, an
 query's rows are a relation.
 """
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from sqlglot import exp
 
-from core.query.exact_numbers import decimal_round
+from core.query.exact_numbers import decimal_round, double_digits
 from core.query.plan.bound import (
     BoundColumn,
+    BoundComing,
     BoundCompared,
+    BoundFigure,
+    BoundHaving,
     BoundPredicate,
     BoundTree,
     OwnRule,
@@ -74,6 +78,7 @@ from core.query.plan.lower_values import (
     bucket,
     compare,
     expression_sql,
+    formula_sql,
     in_period,
     labelled,
     typed,
@@ -126,6 +131,7 @@ from core.query.plan.nodes import (
     SemiJoin,
     Sort,
     TimedAgg,
+    TimelessAgg,
     TimeSpine,
     Trim,
     Window,
@@ -252,21 +258,11 @@ def _come_to(q: _Query, s: SemiJoin) -> exp.Expr:
     source = _rows(inner, s.other)
     q.reads |= inner.reads
     keys = [who(inner, theirs) for theirs in s.theirs]
-    target: exp.Expr | None = None
-    if having.column is not None:
-        ref = inner.ref(having.column)
-        target = who(inner, having.column) if having.agg == "count_distinct" else ref
     names = [f"k{i}" for i in range(len(keys))]
+    figures, value = _coming(inner, having)
     rows = exp.select(
         *(aliased(k, n) for k, n in zip(keys, names, strict=True)),
-        aliased(
-            _aggregate(
-                having.agg,
-                target,
-                input_type=inner.type_of(having.column) if having.column is not None else "",
-            ),
-            "v",
-        ),
+        *(aliased(figure, n) for n, figure in figures.items()),
     ).from_(source)
     for join in inner.joins:
         rows = rows.join(join)
@@ -279,10 +275,36 @@ def _come_to(q: _Query, s: SemiJoin) -> exp.Expr:
         exp.EQ(this=col(alias, n), expression=who(q, mine))
         for n, mine in zip(names, s.mine, strict=True)
     ]
-    on.append(_HAVING[having.op](this=col(alias, "v"), expression=number(having.value)))
+    on.append(_HAVING[having.op](this=value(alias), expression=number(having.value)))
     kept = all_of(on)
     assert kept is not None
     return exp.Exists(this=exp.select("1").from_(subquery(rows, alias)).where(kept))
+
+
+def _coming(
+    q: _Query, having: BoundHaving | BoundComing
+) -> tuple[dict[str, exp.Expr], Callable[[str], exp.Expr]]:
+    """The figures of a group of rows that what they come to is read from, each by its name in
+    the select of the groups, and the number they come to, of that select's alias. One that is
+    computed is compared at the digits a double holds, so that 7 of 100, times 100, is not above
+    7 (definition table rows_in.made)."""
+    if isinstance(having, BoundHaving):
+        target: exp.Expr | None = None
+        if having.column is not None:
+            ref = q.ref(having.column)
+            target = who(q, having.column) if having.agg == "count_distinct" else ref
+        read = q.type_of(having.column) if having.column is not None else ""
+        figure = _aggregate(having.agg, target, input_type=read)
+        return {"v": figure}, lambda alias: col(alias, "v")
+    q.grouped = True  # a subject of no row is no group
+    figures = {
+        f"m{i}": _measure(q, TimelessAgg(name=f"m{i}", measure=m, own=m.filters))
+        for i, m in enumerate(having.figures)
+    }
+    made = having.made
+    if made is None and having.figures[0].agg in ("count", "count_distinct"):
+        return figures, lambda alias: col(alias, "m0")
+    return figures, lambda alias: double_digits(formula_sql(made or BoundFigure(0), alias))
 
 
 _HAVING = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}

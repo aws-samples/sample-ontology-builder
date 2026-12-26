@@ -37273,6 +37273,83 @@
     "title": "RowScopeInput",
     "description": "The rows a member may read: of a concept's key (\"store\" 3: every table holding the\nstore's key alike), or of one table by its own column. Held by the queries Knoria\nwrites and runs, not by the engine's session policy."
    },
+   "RowsFigure": {
+    "properties": {
+     "aggregation": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "sum",
+         "count",
+         "count_distinct",
+         "avg",
+         "min",
+         "max",
+         "median",
+         "p90",
+         "p95",
+         "p99"
+        ]
+       },
+       {
+        "type": "string",
+        "enum": [
+         "var_pop",
+         "var_samp",
+         "stddev_pop",
+         "stddev_samp"
+        ]
+       }
+      ],
+      "title": "Aggregation"
+     },
+     "column": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Column"
+     },
+     "expression": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Expression",
+        "description": "그 조건일 때의 수 (number 하나, 또는 식)"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "filters": {
+      "items": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/Condition"
+        },
+        {
+         "$ref": "#/components/schemas/ConditionTree"
+        }
+       ]
+      },
+      "type": "array",
+      "title": "Filters",
+      "default": []
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "aggregation"
+    ],
+    "title": "RowsFigure",
+    "description": "A figure of the rows a subject has in the other table that what they come to is made of\n(`RowsHaving.figures`): an aggregate of a column of that table, or of a number computed on\neach row, over the rows its own `filters` keep. It is no `Measure`: the question shows none\nof it."
+   },
    "RowsHaving": {
     "properties": {
      "aggregation": {

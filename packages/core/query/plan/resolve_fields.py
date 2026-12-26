@@ -11,8 +11,8 @@ date a period is named on is the counted rows' own, or that of the row each belo
 """
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, fields, replace
 from datetime import date
 from typing import Any, Literal
 
@@ -41,6 +41,7 @@ from core.query.plan.bound import (
     Aggregation,
     BoundBetween,
     BoundColumn,
+    BoundComing,
     BoundCompare,
     BoundCondition,
     BoundDerived,
@@ -141,6 +142,7 @@ from core.query.spec import (
     Period,
     QuerySpec,
     RelativePeriod,
+    RowsHaving,
     RowsIn,
     Window,
     column_leaves,
@@ -842,7 +844,7 @@ def _dimension(
             spec,
             counted,
             d.rows_in.model_copy(update={"present": True}),
-            f"dimensions[{i}]",
+            f"dimensions[{i}].rows_in",
             reading,
         )
         return BoundDimension(
@@ -1319,12 +1321,19 @@ def _states_of_the_rows_days(
     for d in dimensions:
         if d.labels is not None:
             columns += [x for c, _ in d.labels.branches for x in condition_columns(c)]
+    _of_the_rows_days([*columns, *_figure_columns(measures)])
+
+
+def _figure_columns(measures: Iterable[BoundMeasure]) -> Iterator[BoundColumn]:
     for m in measures:
-        columns += [x for p in (*m.metric_filters, *m.filters) for x in condition_columns(p)]
+        yield from (x for p in (*m.metric_filters, *m.filters) for x in condition_columns(p))
         if m.target is not None:
-            columns.append(m.target)
+            yield m.target
         if m.expression is not None:
-            columns += columns_of(m.expression)
+            yield from columns_of(m.expression)
+
+
+def _of_the_rows_days(columns: Iterable[BoundColumn]) -> None:
     for column in columns:
         for j in column.via:
             if j.on_newest:
@@ -1679,8 +1688,12 @@ def rows_in(
     if own_rows_ask_nothing(counted, other.id, subject_id, asks):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     followed: list[OneOf] = []
+    # Whose each of the other rows is, where the row it belongs to says it (rows_in.made).
+    beyond = r.having.by if r.having is not None else None
 
     def tied(table_id: str, parents: list[str] | None = None) -> tuple[list[str], list[str]]:
+        if beyond is not None and table_id == other.id:
+            return [beyond.column], [_key_held(snapshot, beyond, subject_id)]
         asked = reading[0] if reading else spec
         join = _one_of_several(snapshot, asked, table_id, subject_id)
         if join is None or join.evidence.one_of is None:
@@ -1702,9 +1715,16 @@ def rows_in(
     else:
         mine, keys = tied(counted)
         theirs, its = tied(other.id, keys)
-    if its != keys and not _one_value(snapshot, counted, mine, other.id, theirs):
+    held_by = other.id if beyond is None else beyond.table
+    if its != keys and not _one_value(snapshot, counted, mine, held_by, theirs):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     counted_table = _table(snapshot, counted)
+
+    def tie_of(table: TableKnowledge, columns: list[str]) -> tuple[BoundColumn, ...]:
+        if beyond is not None and table.id == other.id:
+            return (_reached(snapshot, table.id, beyond.table, beyond.column, via=beyond.via),)
+        return tuple(bound_column(table, c) for c in columns)
+
     later = span = None
     ranged = r.start_days is not None or r.end_days is not None
     if r.date or ranged:
@@ -1718,7 +1738,7 @@ def rows_in(
             span = BoundSpan(date_column, of, r.start_days, r.end_days)
         else:
             later = BoundLater(date_column, of, r.grain, r.after)
-    own_period, having = _population(other, r, later is not None or span is not None)
+    own_period, having = _population(snapshot, other, r, later is not None or span is not None)
     time = own_period.column if own_period is not None else None
     if (
         own_period is None
@@ -1733,12 +1753,16 @@ def rows_in(
     series = (
         own_period is None and spec.period is None and _read_as_series(other, whole, figure_tables)
     )
+    whose = tie_of(other, theirs)
+    if isinstance(having, BoundComing) and time is not None:
+        # Rows of days of their own, as the counted ones are over a period (join.snapshot_day).
+        _of_the_rows_days([*whose, *_figure_columns(having.figures)])
     return BoundRowsIn(
         source=source,
         other=bound_table(other),
         subject=bound_table(_table(snapshot, subject_id)),
-        mine=tuple(bound_column(counted_table, c) for c in mine),
-        theirs=tuple(bound_column(other, c) for c in theirs),
+        mine=tie_of(counted_table, mine),
+        theirs=whose,
         filters=tuple(_condition(snapshot, other.id, c) for c in r.filters),
         rules=table_rules(snapshot, other),
         present=r.present,
@@ -1753,13 +1777,24 @@ def rows_in(
     )
 
 
+def _key_held(snapshot: KnowledgeSnapshot, by: ColumnRef, subject: str) -> str:
+    """The subject's own key, where `by` says whose a row is by it: it is that key, or refers
+    to it."""
+    key = own_key(_table(snapshot, subject))
+    its_own = by.table == subject and by.column == key
+    refers = [j for j in _by_own_key(snapshot, by.table, subject) if j.pairs[0][0] == by.column]
+    if key is None or not (its_own or refers):
+        raise ResolveError("rows_in.tie", table=by.table, subject=subject)
+    return key
+
+
 # A figure of what a subject's rows come to that a number is compared with: of numbers.
 _HAVING_NUMBERS = frozenset({"sum", "avg", "min", "max"})
 
 
 def _population(
-    other: TableKnowledge, r: RowsIn, dated: bool
-) -> tuple[BoundPeriod | None, BoundHaving | None]:
+    snapshot: KnowledgeSnapshot, other: TableKnowledge, r: RowsIn, dated: bool
+) -> tuple[BoundPeriod | None, BoundHaving | BoundComing | None]:
     """Definition table rows_in.period and rows_in.having: the other rows read in days of their own
     (on their own date, whatever the question's period), and what each subject's rows
     there come to. Neither with a period later or a range of days (each subject's own
@@ -1799,20 +1834,63 @@ def _population(
             column=bound_column(other, own),
             covered_from=first,
         )
-    having = None
-    if r.having is not None:
-        h = r.having
-        column = bound_column(other, h.column) if h.column else None
-        if column is None and h.aggregation != "count":
+    return period, _comes_to(snapshot, other, r.having) if r.having is not None else None
+
+
+def _comes_to(
+    snapshot: KnowledgeSnapshot, other: TableKnowledge, h: RowsHaving
+) -> BoundHaving | BoundComing:
+    """What each subject's rows of the other table come to, bound: one aggregate of a column
+    (definition table rows_in.having), or what is made of figures each a measure of that table
+    (rows_in.made)."""
+
+    def of(aggregation: str, name: str | None) -> BoundColumn | None:
+        column = bound_column(other, name) if name else None
+        if column is None and aggregation != "count":
             raise ResolveError(
-                "rows_in.having_column", aggregation=h.aggregation, table_label=named
+                "rows_in.having_column",
+                aggregation=aggregation,
+                table_label=other.label or other.id,
             )
-        if column is not None and h.aggregation in _HAVING_NUMBERS and not is_number(column.type):
+        if column is not None and aggregation in _HAVING_NUMBERS and not is_number(column.type):
             raise ResolveError(
-                "rows_in.having_number", aggregation=h.aggregation, column=column.label
+                "rows_in.having_number", aggregation=aggregation, column=column.label
             )
-        having = BoundHaving(agg=h.aggregation, column=column, op=h.op, value=h.value)
-    return period, having
+        return column
+
+    if h.aggregation != "made":
+        column = of(h.aggregation, h.column)
+        return BoundHaving(agg=h.aggregation, column=column, op=h.op, value=h.value)
+    figures: list[TimelessMeasure] = []
+    for i, f in enumerate(h.figures):
+        if f.expression is None:
+            of(f.aggregation, f.column)
+        figure = _measure(
+            snapshot,
+            QuerySpec(answerable=True),
+            i,
+            Measure(
+                label=other.label or other.id,
+                table=other.id,
+                aggregation=f.aggregation,
+                column=f.column,
+                expression=f.expression,
+                filters=f.filters,
+            ),
+            False,
+            source=f"figures[{i}]",  # its place in the limit, whichever rows_in has it
+        )
+        # Which of the rows are read is the rows_in's to say: no figure has a day of its own.
+        figures.append(_timeless(figure))
+    made = _formula(h.formula) if h.formula is not None else None
+    return BoundComing(tuple(figures), made, h.op, h.value)
+
+
+def _timeless(m: BoundMeasure) -> TimelessMeasure:
+    if isinstance(m, TimelessMeasure):
+        return m
+    read = {f.name: getattr(m, f.name) for f in fields(TimelessMeasure)}
+    return TimelessMeasure(**read)
 
 
 def _point(

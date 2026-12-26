@@ -31,6 +31,7 @@ from oracle.generator import (
     JOIN_DAY_KINDS,
     LAST_ROW_KINDS,
     LIST_KINDS,
+    MADE_KINDS,
     OVER_CONDITION_KINDS,
     OVERALL_KINDS,
     PARENT_DATE_KINDS,
@@ -64,6 +65,7 @@ from oracle.generator import (
     joined_day_example,
     last_row_example,
     list_example,
+    made_example,
     over_condition_example,
     over_example,
     overall_example,
@@ -802,6 +804,29 @@ def test_how_far_apart_values_lie_answers_as_the_interpreter_counts(kind):
     else:
         least = n // 4 if kind == "drawn" else n // 2
         assert kinds["match"] >= max(DRAWN_AT_LEAST, least), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", MADE_KINDS)
+def test_what_a_subject_s_rows_come_to_made_of_figures_answers_as_the_interpreter_counts(kind):
+    """Definition table rows_in.made (D56): whom rows elsewhere keep by a number made of figures of
+    theirs, of a column or of a number of each row, of those a condition keeps, how far apart they
+    lie, one of a hundred at the very limit; whose the rows are said by the row each belongs to;
+    of a snapshot's day, or of several where that adds nothing up; its refusals refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = made_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 3), dict(kinds)
     assert not wrong, wrong[:5]
 
 

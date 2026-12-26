@@ -503,6 +503,21 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # of it there is (a dimension's or a dictionary's) and the date is not the partition's own, one
 # value there.
 
+# D56 (definition table rows_in.made) What a subject's rows elsewhere come to (D29) may, in a
+# definition held, be made of figures: each an aggregate as a measure's is (D33, D52: of a column,
+# or of a number computed on each row) of those of the subject's rows its own conditions keep. A sum
+# or a count of none of them is 0, for the subject has rows there (D6); any other figure of none has
+# no value. The number is made of them as a formula makes one (D47), so there is none where a figure
+# has no value or a divisor is 0, and none compares so with anything. It is compared at the 15
+# digits a double holds, as it is shown (D44): 7 of 100, times 100, is not above 7. A subject of no
+# rows there is none of them, whatever the limit (present=false keeps it). Whose a row is may be
+# said by the row it belongs to (`by`: the lines of an order, by the order's customer): a column of
+# that row which is the subject's own key, or which a relation to that key is by. A row that
+# belongs to none, or to one that holds none there, is no one's. Refused: a `by` that says no
+# subject's own key; over several days of a snapshot any figure but the least, the most and how many
+# different ones (its state once a day, I8); a column or a `by` read from a daily snapshot on its
+# newest day, where the rows are read in days of their own (D30).
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -2872,9 +2887,12 @@ class Presence:
             # other rows by, whether it has one asks nothing (D29: its own days, or what
             # its rows come to, ask something).
             raise Undefined("rows_in.tie", f"{counted}: its own rows, no date")
-        self.mine = self._tie(counted, subject)
-        theirs = self._tie(other, subject)
-        if subject not in self.ends:
+        by = rows_in.having.by if rows_in.having is not None else None
+        if by is not None:
+            self.mine, theirs = self._told_by(by, subject)
+        else:
+            self.mine, theirs = self._tie(counted, subject), self._tie(other, subject)
+        if by is None and subject not in self.ends:
             ties = [self._joined(t, subject) for t in self.ends]
             if not one_named(data, *ties):
                 by = [named_by(j) for j in ties]
@@ -2896,7 +2914,8 @@ class Presence:
             # D29: the subjects whose kept rows come to so much.
             self._having_days(ctx, other)
             self.span, self.later = None, None
-            self.keys = self._come_to(other, kept, theirs)
+            made = rows_in.having.aggregation == "made"
+            self.keys = (self._made_to if made else self._come_to)(other, kept, theirs)
             return
         self.span: dict[tuple, list[date]] | None = None
         if rows_in.start_days is not None or rows_in.end_days is not None:
@@ -2967,13 +2986,25 @@ class Presence:
         per subject is refused."""
         h = self.rows_in.having
         assert h is not None
-        if snapshot_day(self.data.table(other)) is None or h.aggregation not in (
-            "sum",
-            "count",
-            "avg",
-        ):
-            return
         own, asked = self.own, ctx.period
+        dated = own is not None or (asked is not None and self.rows_in.within == "question")
+        read = [(h.by.table, tuple(h.by.via))] if h.by is not None else []
+        read += _reads([x for f in h.figures for x in f.filters])
+        for f in h.figures:
+            if f.expression is not None:
+                read += [(t, tuple(via)) for t, _, via in _expression_columns(f.expression)]
+        for parent, via in read if dated else []:
+            # D30: a daily snapshot's newest day is not the day of rows of days of their own.
+            for j in self.data.path(other, parent, via) or []:
+                if not j.aligned_on and snapshot_day(self.data.table(j.parent_table)):
+                    raise Undefined("join.day_unmatched", f"{other} -> {j.parent_table}")
+        comes_by = {f.aggregation for f in h.figures} or {h.aggregation}
+        if snapshot_day(self.data.table(other)) is None or comes_by <= {
+            "min",
+            "max",
+            "count_distinct",
+        }:
+            return
         several = (
             (own.start != own.end)
             if own is not None
@@ -3023,6 +3054,87 @@ class Presence:
             if figure is not None and _HAVING[h.op](figure, h.value):
                 found.add(k)
         return found
+
+    def _made_to(self, other: str, kept: list[dict], theirs: Callable[[dict], tuple]) -> set:
+        """D56: the keys of the subjects whose kept rows' number, made of figures, compares so."""
+        data, h = self.data, self.rows_in.having
+        assert h is not None
+        figures = []
+        for i, f in enumerate(h.figures):
+            if f.expression is None and f.column is None and f.aggregation != "count":
+                raise Undefined("rows_in.having_column", other)
+            of_numbers = f.column is not None and f.aggregation in ("sum", "avg", "min", "max")
+            if of_numbers and not _numeric(data.column(other, f.column).type):
+                raise Undefined("rows_in.having_number", f.column)
+            for table, via in _reads(f.filters):
+                if not data.reaches(other, table, list(via)):
+                    raise Undefined("measure.filter_table", table)
+            _columns_kinds(data, f.filters)
+            figure = Measure(
+                label=str(i),
+                table=other,
+                aggregation=f.aggregation,
+                column=f.column,
+                expression=f.expression,
+                filters=f.filters,
+            )
+            figures.append(_figure(data, QuerySpec(answerable=True), i, figure))
+        rows: dict[tuple, list[dict]] = {}
+        for r in kept:
+            k = theirs(r)
+            if None not in k:
+                rows.setdefault(k, []).append(r)
+
+        def comes_to(figure: Figure, mine: list[dict]) -> float | None:
+            conditions = figure.conditions
+            own = [r for r in mine if all(condition_holds(data, other, r, c) for c in conditions)]
+            counted = [Counted(r, None) for r in own]
+            if figure.expression is not None:
+                for c in counted:
+                    c.gap = row_number(
+                        data, other, c.row, figure.expression, figure.expression_kind
+                    )
+            return number(aggregate(figure, counted))
+
+        found = set()
+        for k, mine in rows.items():
+            each = [comes_to(figure, mine) for figure in figures]
+            made = each[0] if h.formula is None else _formula_value(h.formula, each.__getitem__)
+            if made is not None and _HAVING[h.op](float(f"{made:.14e}"), h.value):
+                found.add(k)
+        return found
+
+    def _told_by(self, by: ColumnRef, subject: str) -> tuple[Callable, Callable]:
+        """D56: who each counted row is and whose each of the other rows is, the other rows'
+        by a column of the row each belongs to, both by the subject's own key."""
+        data, own, (counted, other) = self.data, self._own_key(subject), self.ends
+        data.column(by.table, by.column)
+        refers = [
+            j
+            for j in data.parents(by.table)
+            if j.parent_table == subject and [tuple(p) for p in j.pairs] == [(by.column, own)]
+        ]
+        if own is None or not (refers or (by.table, by.column) == (subject, own)):
+            raise Undefined("rows_in.tie", f"{by.table}.{by.column} -> {subject}")
+        if row_identity(data.table(by.table), by.column) is not None:
+            raise uncovered("rows_in.tie", f"{by.table}.{by.column}")
+        if not data.reaches(other, by.table, by.via):
+            raise Undefined("rows_in.tie", f"{other} -> {by.table}")
+
+        def theirs(r: dict) -> tuple:
+            return (data.value(other, r, by.table, by.column, by.via),)
+
+        if counted == other:
+            return theirs, theirs
+        if counted == subject:
+            return lambda r: (r.get(own),), theirs
+        joined = self._joined(counted, subject)
+        if named_by(joined) != [own] and (
+            len(joined.pairs) > 1
+            or known_apart(data, (counted, joined.pairs[0][0]), (by.table, by.column))
+        ):
+            raise Undefined("rows_in.tie", f"{counted}, {by.table} -> {subject}")
+        return self._tie(counted, subject), theirs
 
     def _subject(self, counted: str, other: str) -> str:
         """D8: the subject the question states (rows_in.subject), else among the tables the
@@ -5484,15 +5596,23 @@ def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
         for case in _cases(m.expression):
             yield from _column_leaves(b.when for b in case.branches)
         for ri in m.rows_in:
-            yield from ri.filters
+            yield from _elsewhere_conditions(ri)
     for ri in spec.rows_in:
-        yield from ri.filters
+        yield from _elsewhere_conditions(ri)
     for d in spec.dimensions:
         if d.rows_in:
-            yield from d.rows_in.filters
+            yield from _elsewhere_conditions(d.rows_in)
     if spec.funnel:
         for st in spec.funnel.steps:
             yield from st.filters
+
+
+def _elsewhere_conditions(rows_in: RowsIn) -> Iterator[Condition]:
+    yield from rows_in.filters
+    for f in rows_in.having.figures if rows_in.having is not None else []:  # D56
+        yield from _column_leaves(f.filters)
+        for case in _cases(f.expression):
+            yield from _column_leaves(b.when for b in case.branches)
 
 
 def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:

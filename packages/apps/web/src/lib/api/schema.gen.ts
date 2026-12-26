@@ -14588,6 +14588,25 @@ export interface components {
             values: string[];
         };
         /**
+         * RowsFigure
+         * @description A figure of the rows a subject has in the other table that what they come to is made of
+         *     (`RowsHaving.figures`): an aggregate of a column of that table, or of a number computed on
+         *     each row, over the rows its own `filters` keep. It is no `Measure`: the question shows none
+         *     of it.
+         */
+        RowsFigure: {
+            /** Aggregation */
+            aggregation: ("sum" | "count" | "count_distinct" | "avg" | "min" | "max" | "median" | "p90" | "p95" | "p99") | ("var_pop" | "var_samp" | "stddev_pop" | "stddev_samp");
+            /** Column */
+            column?: string | null;
+            expression?: components["schemas"]["Expression"] | null;
+            /**
+             * Filters
+             * @default []
+             */
+            filters: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
+        };
+        /**
          * RowsHaving
          * @description What a subject's rows in the other table come to, compared with a number (bought
          *     100 or more over a period, held 500 or more on a day): whom a population keeps

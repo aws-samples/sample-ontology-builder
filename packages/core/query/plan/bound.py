@@ -519,6 +519,19 @@ class BoundHaving:
 
 
 @dataclass(frozen=True)
+class BoundComing:
+    """Definition table rows_in.made: the same of a definition held, where one aggregate of a
+    column does not say it: each figure of a subject's rows an aggregate as a measure's is, over
+    the rows its own conditions keep (`figures`), and the number made of them (`made`, each by
+    its place; None: the one there is)."""
+
+    figures: tuple[TimelessMeasure, ...]
+    made: FigureOperand | None
+    op: CompareOp
+    value: float
+
+
+@dataclass(frozen=True)
 class BoundRowsIn:
     """Whether a counted row's subject has rows in another table (§2.3, D8): tied by the
     row's own columns (`mine`) to the other rows' (`theirs`), both pointing at `subject`;
@@ -545,8 +558,8 @@ class BoundRowsIn:
     day_before: bool = False
     # Definition table rows_in.period: the other rows read in their own days, not the question's.
     period: BoundPeriod | None = None
-    # Definition table rows_in.having: the subjects whose other rows come to so much.
-    having: BoundHaving | None = None
+    # Definition table rows_in.having, rows_in.made: the subjects whose other rows come to so much.
+    having: BoundHaving | BoundComing | None = None
     # Of the counted rows and of the other table's, those that several relationships tie to
     # the subject, one followed for them (path.same_rows).
     followed: tuple[OneOf, ...] = ()
