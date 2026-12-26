@@ -461,6 +461,32 @@ def test_an_average_over_rows_that_repeat_its_subject_is_left():
     assert told_by_calculation(known(mean), d, [d]) == d
 
 
+def test_what_a_document_counts_from_a_day_on_is_no_metric_of_every_day():
+    """Whether the metric is the word is told by no more than its rows from that day."""
+    since = {"rows": of("left", ">=", "2031-05-01"), "says": "It holds from 1 May 2031."}
+    listed = metric("listed", "count", None, ("mark", "in", ["worn", "bad"]))
+    either = {"any_of": [of("mark", "=", "bad"), of("mark", "=", "worn")]}
+    mean, heavy = (
+        metric("mean", "avg", "kilos"),
+        metric("heavy", "avg", "kilos", ("mark", "=", "bad")),
+    )
+    average = figure_of({"aggregation": "avg", "table": CRATE, "column": "kilos"})
+    worn = figure_of(
+        {
+            "aggregation": "avg",
+            "table": CRATE,
+            "column": "kilos",
+            "filters": [of("mark", "=", "worn")],
+        }
+    )
+    for form, same in ((rows_of(either), listed), (average, mean)):
+        assert told(form, same) == ([same.name], [], [])
+        assert told({**form, "since": since}, same) == ([], [], [same.name])
+    # One of other rows is another whatever the day.
+    for form, other in ((rows_of(either), BAD), (worn, heavy)):
+        assert told({**form, "since": since}, other) == told(form, other) == ([], [other.name], [])
+
+
 def test_a_figure_of_the_numbers_of_each_thing_is_left():
     over = {
         "measures": [{"aggregation": "sum", "table": LINE, "column": "kilos", "label": "m0"}],
@@ -967,6 +993,16 @@ def test_a_word_that_is_settled_is_whole(form, taken):
     settled is as it was told, to its last condition."""
     found = taking(settled(form), ASKED, wrote({"metric": DAMAGED.id}), DAMAGED)
     assert bool(found) is taken
+
+
+def test_a_settled_word_counted_from_a_day_on_is_no_metric_of_every_day():
+    """How the rows before that day are counted is asked where the word is computed by its own."""
+    form = rows_of(of("mark", "in", ["bad"]))
+    since = {"rows": of("left", ">=", "2031-05-01"), "says": "It holds from 1 May 2031."}
+    by_metric = wrote({"metric": DAMAGED.id})
+    assert taking(settled(form), ASKED, by_metric, DAMAGED) == []
+    [taken] = taking(settled({**form, "since": since}), ASKED, by_metric, DAMAGED)
+    assert taken.metric == DAMAGED
 
 
 def test_a_settled_word_beside_a_metric_of_every_row():

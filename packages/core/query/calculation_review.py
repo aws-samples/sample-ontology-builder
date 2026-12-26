@@ -75,6 +75,7 @@ def groupings(
         or held.term != d.word
         or not held.whole
         or held.kind != "measures"
+        or held.since is not None
         or len(held.measures) != 1
     ):
         return []

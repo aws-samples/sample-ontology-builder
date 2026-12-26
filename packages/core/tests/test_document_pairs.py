@@ -104,7 +104,7 @@ def test_a_route_of_other_columns_is_none(changes):
 
 
 @pytest.mark.parametrize(
-    "change", ["filtered", "hidden", "duplicate", "sampled", "renamed", "key", "metric"]
+    "change", ["filtered", "dated", "hidden", "duplicate", "sampled", "renamed", "key", "metric"]
 )
 def test_modified_inputs_are_no_average_over_links(change):
     view, d, route = example()
@@ -112,6 +112,10 @@ def test_modified_inputs_are_no_average_over_links(change):
         d.calculation.held["measures"][0]["filters"] = [
             dict(table="shop.items", column="value", op=">", value="1")
         ]
+    elif change == "dated":
+        view.tables[0].columns.append(column("made", "date", "time"))
+        day = dict(table="shop.items", column="made", op=">=", value="2031-05-01")
+        d.calculation.held["since"] = dict(rows=day, says="From 1 May 2031.")
     elif change == "hidden":
         view.tables[1].columns.pop()
     elif change == "duplicate":
@@ -786,6 +790,10 @@ def test_review_asks_about_weight_only_for_a_possible_repeated_pair():
         {"kind": "repeat_weight", "subject": "item", "group": "Warehouse"}
     ]
     assert d.model_dump_json() == before
+    day = {"table": "shop.items", "column": "value", "op": ">=", "value": "2031-05-01"}
+    d.calculation.held["since"] = {"rows": day, "says": "From 1 May 2031."}
+    assert not questions(view, d)  # nor of one counted from a day on, which is no such average
+    del d.calculation.held["since"]
     child.key_columns = ["item", "location"]
     child.key_verified = True
     assert not questions(view, d)

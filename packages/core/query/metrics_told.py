@@ -238,6 +238,8 @@ def _is_one(
     where they mean two things (module docstring); of a word that is `settled`, whatever the
     metric leaves out of its definition. `view`: with its JSON columns' fields as columns."""
     days, figure = _of_days(view, form), _figure_of(metric, valid)
+    # Of the rows before the day one is counted from, a metric says what its document does not.
+    alike = True if form.since is None else False if settled else None
     if form.kind == "condition" and figure and form.table == metric.table:
         # A count of the rows is what the word says of them. Another figure of them says it as
         # well as far as it says which they are.
@@ -247,7 +249,7 @@ def _is_one(
         ours = list(_each([form.condition] if form.condition is not None else []))
         theirs = list(_each(figure[0].filters))
         if not form.rows_in and _alike(ours, theirs, days):
-            return True if counted else None
+            return alike if counted else None
         if not settled:
             ours, theirs = _met_by_both(ours, theirs)
         elif not theirs:
@@ -261,7 +263,7 @@ def _is_one(
     if {m.table for m in one if not m.derive} != {m.table for m in other if not m.derive}:
         return None
     if measures_alike(one, other, days):
-        return True
+        return alike
     if _taken(one) != _taken(other):
         return None
     told = (one, other) if settled else _of_both(one, other)

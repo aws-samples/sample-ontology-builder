@@ -113,7 +113,8 @@ def average_over_links(
     if definition.metrics or definition.terms or read is None or read.why or read.lacks:
         return None
     source = as_read(view, definition, others)
-    if source is None or len(source.measures) != 1:
+    # One counted from a day on is told of the subject's rows, never of the links'.
+    if source is None or source.since is not None or len(source.measures) != 1:
         return None
     average = source.measures[0]
     if not average.column or average != Measure(
