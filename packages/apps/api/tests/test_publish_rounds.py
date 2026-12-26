@@ -334,7 +334,7 @@ def test_relationships_compared_before_a_round_paused_are_resumed_not_compared_a
         table="a", other_table="b", paths=[["x"], ["y"]], read=["1", "2"], rows=5, met=5
     )
 
-    def compared(snapshot, query_within, budget, *, source_id, done, time_left, previous):
+    def compared(snapshot, query_within, budget, *, source_id, done, time_left, previous, **_):
         seen.append(sorted(done))
         if not done:
             done["q"] = ([5, 5, 5], SameRowsRead(table="a", other_table="b", paths=2, rows=5))
@@ -372,7 +372,7 @@ def test_scope_coverage_is_measured_first_and_each_measurement_within_its_own_ti
         left.append(budget)
         return snapshot, [ScopeCoverageRead(join="j", scope="s", scanned_bytes=30)]
 
-    def compared(snapshot, query_within, budget, *, source_id, done, time_left, previous):
+    def compared(snapshot, query_within, budget, *, source_id, done, time_left, previous, **_):
         order.append(("same_rows", time_left()))
         left.append(budget)
         return snapshot, [SameRowsRead(table="a", other_table="b", paths=2, scanned_bytes=7)]
@@ -397,6 +397,61 @@ def test_scope_coverage_is_measured_first_and_each_measurement_within_its_own_ti
     [read] = run.same_rows
     assert (read.table, read.other_table, read.paths) == ("a", "b", 2)
     assert (read.outcome, read.scanned_bytes) == ("same", 7)
+
+
+def test_what_a_definition_asks_between_is_read_with_the_relationships(
+    app, client, as_user, monkeypatch
+):
+    """The registry's definitions say which ways they are held beside, and what was read of
+    them since the analysis before."""
+    from application.analysis import analysis
+    from application.knowledge.document_definitions import _keep_pending
+    from application.knowledge.expansion_store import InMemoryExpansionRepository
+    from core.knowledge.document_definitions import (
+        DocumentDefinition,
+        ReadCalculation,
+        SettledRelation,
+    )
+    from core.knowledge.model import SameRows
+
+    given = []
+
+    def compared(snapshot, query_within, budget, *, asked, since, previous, **_):
+        given.append((asked, since, previous and previous.analysis_runs))
+        return snapshot, []
+
+    monkeypatch.setattr(analysis, "measure_same_rows", compared)
+    records = InMemoryExpansionRepository()
+    app.state.analysis_starter._pipeline.expansion = SimpleNamespace(
+        registry=SimpleNamespace(records=records), register_analysis=lambda *_, **__: (0, 0)
+    )
+    run = only_run(app, connected(client, as_user, "one"))
+    ways = [["x"], ["y", "z"]]
+    fact = SameRows(table="a", other_table="b", paths=ways, read=["1", "2"], rows=50, met=50)
+
+    def defined(word, *questions):
+        return DocumentDefinition(
+            document_id="guide",
+            document_name="Guide.pdf",
+            word=word,
+            meaning=word,
+            kind="metric",
+            citations=[],
+            candidate_id=word,
+            calculation=ReadCalculation(settled=list(questions)),
+        )
+
+    def asked(read_beside, **more):
+        return SettledRelation(name="b", ways=ways, read=fact.read, analysis=read_beside, **more)
+
+    _keep_pending(records, run.project_id, defined("Charge", asked(run.id, fact=fact)))
+    _keep_pending(records, run.project_id, defined("Late charge", asked("before", fact=fact)))
+    _keep_pending(records, run.project_id, defined("Fee"))
+    client.post(
+        f"/projects/{run.project_id}/sources/{run.source_id}/analyses", headers=as_user("alice")
+    )
+    # Of the second, read beside an earlier analysis, the ways alone are given.
+    assert given == [([], [], None), ([ways, ways], [fact], [run.id])]
 
 
 def test_a_round_with_too_little_left_for_the_last_work_stops_before_it_unless_it_is_the_last(

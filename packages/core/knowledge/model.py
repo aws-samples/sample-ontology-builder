@@ -547,6 +547,7 @@ class SameRows(Persisted):
 
     table: str
     other_table: str
+    # Of as many joins each, but for those a document's definition asks between.
     paths: list[list[str]]
     # What each of `paths` read, as its joins were then (plan/same_rows.reads): one whose join
     # was changed since under the same id is not the one that was read.

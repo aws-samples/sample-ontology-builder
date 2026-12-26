@@ -1,21 +1,27 @@
 """The relations a document's question is between, read on the rows where its calculations are
 read (application/documents/calculation_readings._Relations): by the document's own measuring
-query, once for all that ask between them, and asked as before where they are not read.
+query, once for all that ask between them, and asked as before where they are not read. And
+read again with the others of a published version (application/knowledge/same_rows_refresh).
 Synthetic tables and documents; the model is a fake."""
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from application.artifacts import InMemoryArtifactStore
 from application.documents.calculation_readings import (
     MEASURE_SCAN_BYTES,
     REGISTER_RESERVE_S,
     CalculationReader,
     _Relations,
 )
+from application.documents.document_pipeline import DocumentPipeline
 from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
 from application.knowledge.expansion_store import InMemoryExpansionRepository
+from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
+from application.knowledge.same_rows_refresh import learned, measure, unread
 from core.analysis.athena import QueryFailed
 from core.knowledge.document_definitions import DocumentDefinition
 
@@ -142,3 +148,47 @@ def test_nothing_is_read_where_no_question_is_asked_or_no_one_may_read():
     assert found.held is not None and found.settled == [] and library.sent == []
     [found] = library.read(charge("Late charge"), measure=False)
     assert (found.held, found.why, library.sent) == (None, "open", [])
+
+
+def test_what_a_version_knows_of_them_is_read_again_with_the_rest():
+    library = Library(rows())
+    [found] = library.read(charge())
+    known = library.known.model_copy(update={"same_rows": [found.settled[0].fact]})
+
+    def refreshed(held, budget=10**9):
+        return measure(known, warehouse(known, held), budget)
+
+    read, made = refreshed(library.held)
+    assert (read.same_rows, [r.outcome for r in made]) == (known.same_rows, ["same"])
+    assert not learned(known, read)
+    read, made = refreshed(nearly("one row"))
+    assert (read.same_rows, [r.outcome for r in made]) == ([], ["apart"])
+    assert learned(known, read) and unread(known, read, made) == []
+    # Not read, it is named as what a new version would no longer know.
+    read, made = refreshed(library.held, 0)
+    assert (read.same_rows, unread(known, read, made)) == ([], known.same_rows)
+
+
+def test_a_document_s_pipeline_reads_them_as_it_measures_its_definitions():
+    """By the project's own source, stopped at the cap it is given; one gone is no answer."""
+    connected, asked = {("p", "s"): SimpleNamespace(id="s")}, []
+    sources = SimpleNamespace(get=lambda *of: connected.get(of))
+
+    def factory(of, _said, cap):
+        return lambda sql: asked.append((of.id, cap, sql)) or "rows"
+
+    documents, artifacts = InMemoryDocumentRepository(), InMemoryArtifactStore()
+    pipeline = DocumentPipeline(
+        documents,
+        InMemoryDocumentFiles(),
+        artifacts,
+        InMemoryKnowledgeRepository(),
+        "synthetic",
+        query_factory=factory,
+        model_client=lambda: None,
+        sources=sources,
+    )
+    measure = pipeline._calculations(published("guide"), lambda: 900.0).measure
+    assert (measure("s", "SELECT 1", 7), asked) == ("rows", [("s", 7, "SELECT 1")])
+    with pytest.raises(LookupError):
+        measure("gone", "SELECT 1", 7)

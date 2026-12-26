@@ -45,13 +45,20 @@ def measure(
 ) -> tuple[KnowledgeSnapshot, list[SameRowsRead]]:
     """The snapshot with the relationships between each source's tables read, within
     `budget_bytes` for all of them, and how each two tables' read ended. What it knew already
-    and is read the same stays as it was."""
+    and is read the same stays as it was; what it knew of the ways a document's definition asks
+    between is read again with the rest."""
     read = snapshot
     made: list[SameRowsRead] = []
     for source_id in sorted({t.source_id for t in snapshot.tables}):
         left = budget_bytes - sum(r.scanned_bytes or 0 for r in made)
         read, found = measure_same_rows(
-            read, query_within, left, source_id=source_id, previous=snapshot, again=True
+            read,
+            query_within,
+            left,
+            source_id=source_id,
+            previous=snapshot,
+            again=True,
+            asked=[fact.paths for fact in snapshot.same_rows],
         )
         made += found
     known = {_said(fact): fact for fact in snapshot.same_rows}

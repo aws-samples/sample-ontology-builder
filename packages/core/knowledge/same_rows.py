@@ -28,7 +28,8 @@ relationships, asked about as before. So are those not read:
 What a document asks may be between relationships of more joins than another: a loan's branch by
 its copy, or by the floor of the desk it was made at. Those are compared by the same query and
 under the same conditions, only where they are asked about (read_ways): from most tables there
-are many longer ways round, which no question is between.
+are many longer ways round, which no question is between. A publish reads those the definitions
+ask between after the rest, and what it finds is knowledge as they are.
 
 Tables further apart are read only where what was read of closer ones does not say it already:
 two chains that part and meet between two tables read as one are one. So the closest are read
@@ -52,6 +53,7 @@ from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_relationships import LOW_CARDINALITY
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, SameRows
 from core.knowledge.read_budget import ReadBudget
+from core.query.asked_relations import one_of, one_row
 from core.query.join_contract import comparison_supported, equalities
 from core.query.plan.bound import BoundJoin
 from core.query.plan.errors import PlanRefusal
@@ -111,6 +113,8 @@ def measure_same_rows(
     previous: KnowledgeSnapshot | None = None,
     again: bool = False,
     read_on: date | None = None,
+    asked: Sequence[Sequence[Sequence[str]]] = (),
+    since: Sequence[SameRows] = (),
 ) -> tuple[KnowledgeSnapshot, list[SameRowsRead]]:
     """The relationships between `source_id`'s tables that reach one row from every row
     (module docstring), a query for each two tables; another source's stand as they were.
@@ -119,7 +123,10 @@ def measure_same_rows(
     not (TIME_SPENT). `previous`: the knowledge published before; what it holds of a pair
     stands where nothing it was read from has changed (_carried), and is read again only
     beside a relationship it does not hold, or `again`: every pair is, and one that cannot be
-    read stands as it did. `read_on`: the day it is read, today unless given."""
+    read stands as it did. `read_on`: the day it is read, today unless given. `asked`: the
+    ways each question of a document's definition is between, by their joins' ids, read after
+    the pairs where those do not tell them. `since`: what was read of such questions after
+    `previous` was, which stands as what `previous` holds does."""
     done = {} if done is None else done
     day = read_on or today()
     joins = {join.id: join for join in snapshot.joins}
@@ -127,12 +134,18 @@ def measure_same_rows(
         budget_bytes - sum(r.scanned_bytes or 0 for _, r in done.values()), query_within
     )
     own = {t.id for t in snapshot.tables if t.source_id == source_id}
+    published = [*(previous.same_rows if previous is not None else []), *since]
     facts = [f for f in snapshot.same_rows if f.table not in own]
+    # Another source's, read since: as far as its relationships are still the catalog's.
+    for fact in since:
+        kept = fact.of_paths(lambda path: joins.keys() >= set(path))
+        if fact.table not in own and kept is not None and kept not in facts:
+            facts.append(kept)
     made: list[SameRowsRead] = []
     for start, goal in _several(snapshot, own):
-        if not (asked := _compared(snapshot, facts, start, goal)):
+        if not (apart := _compared(snapshot, facts, start, goal)):
             continue
-        before = _carried(previous, snapshot, joins, start, goal)
+        before = _carried(published, snapshot, joins, start, goal)
         if before and not again and not _compared(snapshot, facts + before, start, goal):
             facts += before
             made.append(
@@ -145,7 +158,7 @@ def measure_same_rows(
                 )
             )
             continue
-        for compared in asked:
+        for compared in apart:
             counts, read = _read(snapshot, compared, budget, done, time_left)
             if counts:
                 found = [
@@ -160,7 +173,44 @@ def measure_same_rows(
     known = {s: v for s, v in snapshot.same_rows_read.items() if s != source_id}
     if made and all(r.reason == CARRIED or r.outcome in SETTLED for r in made):
         known[source_id] = VERSION
+    for chains in _asked_between(snapshot, joins, asked, own):
+        if one_row(snapshot.model_copy(update={"same_rows": facts}), chains):
+            continue
+        start, goal = chains[0][0].child_table, chains[0][-1].parent_table
+        stood = one_of(snapshot, _carried(published, snapshot, joins, start, goal), chains)
+        found_so, read = stood, SameRowsRead(table=start, other_table=goal, paths=len(chains))
+        if stood is None or again:
+            found_so, read = _of_all(snapshot, chains, budget, done, time_left, day)
+        if stood is not None and (not again or read.outcome not in COUNTED):
+            found_so = stood
+            read = read.model_copy(update={"rows": stood.rows, "reason": CARRIED})
+        if found_so is not None:
+            facts.append(found_so)
+        made.append(read)
     return snapshot.model_copy(update={"same_rows": facts, "same_rows_read": known}), made
+
+
+def _asked_between(
+    snapshot: KnowledgeSnapshot,
+    joins: Mapping[str, JoinKnowledge],
+    asked: Sequence[Sequence[Sequence[str]]],
+    own: set[str],
+) -> list[list[Chain]]:
+    """The ways of each question between two of the source's tables, once each: of the catalog's
+    joins as they are now, and not the nearest alone, which are compared without being asked
+    about (_several)."""
+    away = nearest(snapshot) if asked else {}
+    found: dict[frozenset[tuple[str, ...]], list[Chain]] = {}
+    for ways in asked:
+        if len(ways) < 2 or not all(way and joins.keys() >= set(way) for way in ways):
+            continue
+        chains = [tuple(joins[i] for i in way) for way in ways]
+        ends = {(chain[0].child_table, chain[-1].parent_table) for chain in chains}
+        start, goal = min(ends)
+        hops, _ = away.get(start, {}).get(goal, (0, 0))
+        if len(ends) == 1 and {start, goal} <= own and any(len(c) != hops for c in chains):
+            found.setdefault(frozenset(map(tuple, ways)), chains)
+    return list(found.values())
 
 
 def read_ways(
@@ -175,6 +225,18 @@ def read_ways(
     """Whether the relationships a question is between, of as many joins each or not, take every
     row to one row, and how the read ended: one fact of them all, or none, since one that goes
     elsewhere leaves the question. Read as a publish reads those of two tables (module doc)."""
+    budget = ReadBudget(budget_bytes, query_within)
+    return _of_all(snapshot, chains, budget, {}, time_left, read_on or today())
+
+
+def _of_all(
+    snapshot: KnowledgeSnapshot,
+    chains: Sequence[Chain],
+    budget: ReadBudget,
+    done: dict[str, tuple[Counts, SameRowsRead]],
+    time_left: Callable[[], float],
+    day: date,
+) -> tuple[SameRows | None, SameRowsRead]:
     compared = [(chain,) for chain in chains]
     read = SameRowsRead(
         table=chains[0][0].child_table, other_table=chains[0][-1].parent_table, paths=len(chains)
@@ -185,7 +247,7 @@ def read_ways(
         or len({_codes_met(chain) for chain in chains}) > 1
     ):
         return None, read.model_copy(update={"outcome": "same_rows.refused"})
-    counts, read = _read(snapshot, compared, ReadBudget(budget_bytes, query_within), {}, time_left)
+    counts, read = _read(snapshot, compared, budget, done, time_left)
     if not counts:
         return None, read
     found = _facts(snapshot, compared, counts)
@@ -193,7 +255,7 @@ def read_ways(
     of_all = next((fact for fact in found if len(fact.paths) == len(chains)), None)
     if of_all is None:
         return None, read
-    return of_all.model_copy(update={"read_on": read_on or today()}), read
+    return of_all.model_copy(update={"read_on": day}), read
 
 
 def never_read(snapshot: KnowledgeSnapshot) -> dict[str, int]:
@@ -439,17 +501,17 @@ def held(snapshot: KnowledgeSnapshot, chains: Sequence[Chain]) -> str:
 
 
 def _carried(
-    previous: KnowledgeSnapshot | None,
+    published: Sequence[SameRows],
     snapshot: KnowledgeSnapshot,
     joins: Mapping[str, JoinKnowledge],
     start: str,
     goal: str,
 ) -> list[SameRows]:
-    """What was published before of two tables and still stands: every join of its paths as it
+    """What was `published` before of two tables and still stands: every join of its paths as it
     was (`joins`: the snapshot's by their ids), and every table on them holding the files it
     held."""
     found = []
-    for fact in previous.same_rows if previous is not None else []:
+    for fact in published:
         if (fact.table, fact.other_table) == (start, goal) and fact.held:
             chains = as_read(snapshot, fact, joins)
             if len(chains) == len(fact.paths) and held(snapshot, chains) == fact.held:

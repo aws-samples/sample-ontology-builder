@@ -961,7 +961,7 @@ def test_the_joins_are_looked_through_once_however_many_were_read():
     def looked_through(facts):
         Joins.times = 0
         held = known.model_copy(update={"same_rows": facts, "joins": Joins(known.joins)})
-        assert nothing_to_choose(held) == {PARCEL: [CUSTOMER] * len(facts)}
+        assert nothing_to_choose(held) == {PARCEL: [CUSTOMER]}
         return Joins.times
 
     assert looked_through([fact]) == looked_through([fact] * 20)

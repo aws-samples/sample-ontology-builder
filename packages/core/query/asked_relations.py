@@ -22,8 +22,9 @@ be read by:
 
 What was settled so is kept with the calculation (SettledRelation), what was read for it too, and
 asked again of each knowledge it is given on (`stand`): rows that come later may part them. What
-was read for it says no more than an analysis would: it holds until the next one, and for no one
-who may see a part of the rows alone.
+was read for it says no more than an analysis would: it holds until the next one, which reads
+them again and keeps what it finds in the knowledge (same_rows.measure_same_rows's `asked`), and
+for no one who may see a part of the rows alone.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
@@ -57,7 +58,7 @@ def settled(
     nothing of; none given, they are not read."""
     if lack.why != "which_join" or (chains := _between(snapshot, lack.ways, read_by)) is None:
         return None
-    known = _one_row(snapshot, chains)
+    known = one_row(snapshot, chains)
     fact = None if known or read is None else read(chains)
     if not known and fact is None:
         return None
@@ -69,6 +70,12 @@ def settled(
         fact=fact,
         analysis=_analysis(snapshot) if fact is not None else "",
     )
+
+
+def ways_asked(definitions: Iterable[DocumentDefinition]) -> list[list[list[str]]]:
+    """The ways each question is between that these definitions are held beside: those the next
+    analysis is to read, whatever it finds of the joins between the nearest tables."""
+    return [q.ways for d in definitions if d.calculation for q in d.calculation.settled]
 
 
 def read_for(
@@ -119,7 +126,7 @@ def _stands(snapshot: KnowledgeSnapshot, question: SettledRelation, read_by: Rea
         if any((c[0].child_table, c[-1].parent_table) == (start, goal) for c in chains.values())
     }
     since = _since(snapshot, question)
-    return bool(now) and now <= chains.keys() and _one_row(snapshot, [*chains.values()], since)
+    return bool(now) and now <= chains.keys() and one_row(snapshot, [*chains.values()], since)
 
 
 def _since(snapshot: KnowledgeSnapshot, question: SettledRelation) -> list[SameRows]:
@@ -204,7 +211,7 @@ def _turned(
     return _chain(snapshot, joins, back)
 
 
-def _one_row(
+def one_row(
     snapshot: KnowledgeSnapshot, chains: Sequence[Chain], since: Sequence[SameRows] = ()
 ) -> bool:
     """Whether each of the ways, all between the same two tables, was read to take every row to

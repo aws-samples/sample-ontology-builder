@@ -45,6 +45,7 @@ from application.analysis.round_reads import (
 )
 from application.artifacts import ArtifactNotFound, ArtifactStore
 from application.documents.field_dictionaries import needs_document_fields
+from application.knowledge.document_definitions import listed
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import (
@@ -99,6 +100,7 @@ from core.knowledge.concepts import derive_concepts
 from core.knowledge.definitions import measure_definition_pairs
 from core.knowledge.described_joins import measure_described_joins
 from core.knowledge.discriminator import measure_scope_values
+from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.edit import replay
 from core.knowledge.forms import carried
 from core.knowledge.labels import label_collisions
@@ -136,6 +138,7 @@ from core.knowledge.verify import (
     verify_keys,
     verify_metrics,
 )
+from core.query.asked_relations import read_for, ways_asked
 from core.query.default_filter import default_filters
 from core.source_context.model import ContextError, Revision
 from core.source_context.project import apply_context, declared_keys, interpreted_catalog
@@ -372,6 +375,12 @@ class Pipeline:
     readings: MetricReadings = field(
         default_factory=lambda: MetricReadings(InMemoryExpansionRepository())
     )
+
+    def _defined(self, project: str) -> list[DocumentDefinition]:
+        """The definitions registered of the project's documents; none where the pipeline has
+        no registry of them."""
+        registry = getattr(self.expansion, "registry", None)
+        return [] if registry is None else listed(registry.records, project)
 
     def _report(self, run: AnalysisRun) -> Reporter:
         return Reporter(self.progress, run.project_id, run.id)
@@ -1135,8 +1144,10 @@ class Pipeline:
             # Which of the relationships between two tables reach one row from every row:
             # there a question is not asked which it means (same_rows.py), read on the joins
             # as published, within a share of their own: a source has as many reads of them as
-            # pairs of tables, and the definition pairs come after.
+            # pairs of tables, and the definition pairs come after. Then those the documents'
+            # definitions ask between, that what was read for them stays known.
             with report.phase("scope_coverage"), measures.measuring("same_rows") as time_left:
+                defined = self._defined(run.project_id)
                 snapshot, compared = measure_same_rows(
                     snapshot,
                     lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
@@ -1145,6 +1156,8 @@ class Pipeline:
                     done=measures.same_rows,
                     time_left=time_left,
                     previous=previous,
+                    asked=ways_asked(defined),
+                    since=read_for(previous, defined) if previous is not None else [],
                 )
             # Two metrics named as one figure counting one entity on two tables, by day:
             # one figure written twice or two definitions of it, for a person to decide

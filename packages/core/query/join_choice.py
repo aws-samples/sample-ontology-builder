@@ -57,14 +57,14 @@ def nothing_to_choose(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
         return {}
     away = nearest(snapshot)
     joins = {join.id: join for join in snapshot.joins}
-    found: dict[str, list[str]] = {}
+    found: dict[str, set[str]] = {}
     for fact in snapshot.same_rows:
-        chains = [chain for chain in as_read(snapshot, fact, joins) if chain]
-        if away.get(fact.table, {}).get(fact.other_table) == (
-            len(chains[0]) if chains else 0,
-            len(chains),
-        ):
-            found.setdefault(fact.table, []).append(fact.other_table)
+        # What a document's question was read by may be longer than the nearest (knowledge/
+        # same_rows.py): it says of those only where each of them is in it.
+        lengths = [len(chain) for chain in as_read(snapshot, fact, joins)]
+        hops, ways = away.get(fact.table, {}).get(fact.other_table, (0, 0))
+        if ways > 1 and lengths.count(hops) == ways:
+            found.setdefault(fact.table, set()).add(fact.other_table)
     return {table: sorted(found[table]) for table in sorted(found)}
 
 

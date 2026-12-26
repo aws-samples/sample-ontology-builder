@@ -10,14 +10,25 @@ import pytest
 from test_calculation_reading import definition
 from test_query_semantics import column, run, snapshot, table
 from test_same_rows import asked as warehouse
-from test_same_rows import joined, measured
+from test_same_rows import held_by_files, joined, measured
 
 from core.analysis.athena import QueryFailed
 from core.knowledge.document_definitions import CalculationLack, ReadCalculation
-from core.knowledge.same_rows import MOST, read_ways
+from core.knowledge.same_rows import (
+    CARRIED,
+    MOST,
+    VERSION,
+    measure_same_rows,
+    never_read,
+    read_ways,
+)
 from core.query import asked_relations
 from core.query import document_calculation as dc
+from core.query.firewall import DataScope, visible
 from core.query.held import HeldDefinition
+from core.query.join_choice import nothing_to_choose
+from core.query.plan.resolve_tables import relationships
+from core.query.row_scope import RowScope
 
 LOANS, COPIES, DESKS = "lib.loans", "lib.copies", "lib.desks"
 FLOORS, BRANCHES, SLIPS = "lib.floors", "lib.branches", "lib.slips"
@@ -444,6 +455,32 @@ def test_relations_whose_columns_do_not_tell_the_row_alone_are_not_read(changed)
     assert (fact, read.outcome, sent) == (None, "same_rows.refused", [])
 
 
+def test_codes_of_two_groups_are_no_one_row_though_they_are_written_alike():
+    """A dictionary's code is one of a group's: the same letters of another are another row."""
+    codes = table(
+        "lib.codes",
+        [ident("family"), ident("code"), column("name", "string", "attribute")],
+        role="dictionary",
+        key_columns=["family", "code"],
+    )
+    visits = table("lib.visits", [ident("id"), ident("why"), ident("how")], key_columns=["id"])
+
+    def of(name, group):
+        under = {"parent_conditions": [("family", group)]}
+        return joined(name, "lib.visits", "lib.codes", (name, "code"), **under)
+
+    held = {
+        "lib.visits": [(f"v{i}", f"{i % 25}", f"{i % 25}") for i in range(50)],
+        "lib.codes": [(group, f"{i}", "x") for i in range(25) for group in ("why", "how")],
+    }
+    for groups, ended in ((("why", "how"), "same_rows.refused"), (("why", "why"), "same")):
+        joins = [of("why", groups[0]), of("how", groups[1])]
+        known = snapshot([codes, visits], joins)
+        chains = chains_of(known, ["why"], ["how"])
+        fact, read = read_ways(known, chains, warehouse(known, held), 10**9)
+        assert (read.outcome, fact is not None) == (ended, ended == "same")
+
+
 def test_more_relations_than_a_question_offers_are_not_read():
     keys = [f"k{i}" for i in range(MOST + 1)]
     stays = table("lib.stays", [ident("id"), *map(ident, keys)], key_columns=["id"])
@@ -490,3 +527,168 @@ def test_what_was_read_for_a_question_holds_until_the_next_analysis():
     moved = joined("floor", DESKS, FLOORS, ("desk_id", "floor_id"))
     joins = [moved if j.id == "floor" else j for j in told.joins]
     assert not stands(told.model_copy(update={"joins": joins}))
+
+
+# ---- kept in the knowledge by the next analysis (same_rows.measure_same_rows's `asked`) ----
+
+
+def analysed(known, held, sent=None, *, source="s", **more):
+    """The knowledge as the next analysis publishes it on these rows, and how each read ended."""
+    fresh = known.model_copy(update={"analysis_runs": [*known.analysis_runs, "next"]})
+    return measure_same_rows(fresh, warehouse(fresh, held, sent), 10**9, source_id=source, **more)
+
+
+def asked_before(known, held):
+    """A definition held by what was read for its question since the last analysis."""
+    d = charge()
+    model = Model(asking(which(BY_FLOOR, BY_COPY)), asking())
+    d.calculation = dc.read(model, "m", known, d, [], "the catalog", read_rows=by_rows(known, held))
+    assert d.calculation.settled[0].fact is not None
+    return d
+
+
+def of(known, *definitions):
+    """What the next analysis is given of these definitions, beside the version before it."""
+    return {
+        "asked": asked_relations.ways_asked(definitions),
+        "since": asked_relations.read_for(known, definitions),
+        "previous": known,
+    }
+
+
+def test_the_next_analysis_reads_what_was_asked_and_it_is_knowledge_from_then_on():
+    known = measured(far(), held := rows())
+    d, sent = asked_before(known, held), []
+    read, made = analysed(known, held, sent, **of(known, d))
+    [fact] = read.same_rows
+    assert (fact.paths, fact.rows, bool(fact.read_on)) == ([BY_COPY, BY_FLOOR], 60, True)
+    assert ([r.outcome for r in made], len(sent)) == (["same"], 1)
+    assert dc.as_read(read, d, [d]) is not None
+    # Not asked about, it would be read no more, and the owner asked again.
+    alone, made = analysed(known, held)
+    assert (alone.same_rows, made, dc.as_read(alone, d, [d])) == ([], [], None)
+    # The next definition that asks between them is held by the knowledge itself.
+    [question] = once(read, asking(which(BY_FLOOR, BY_COPY))).settled
+    assert question.fact is None
+    # And that one asks for it at the analysis after.
+    after, _ = analysed(read, held, asked=[question.ways], previous=read)
+    assert [f.paths for f in after.same_rows] == [[BY_COPY, BY_FLOOR]]
+
+
+@pytest.mark.parametrize(
+    "kind", ["one row", "one side", "no key", "many", "many of the last", "few"]
+)
+def test_a_row_that_parts_them_since_brings_the_question_back(kind):
+    known = measured(held_by_files(far()), rows())
+    d = asked_before(known, rows())
+    now = held_by_files(known, FLOORS)
+    read, [made] = analysed(now, nearly(kind), **of(known, d))
+    assert read.same_rows == [] and made.outcome in ("apart", "same_rows.few")
+    assert dc.as_read(read, d, [d]) is None
+
+
+def test_what_was_read_of_files_that_have_not_changed_is_not_read_again():
+    known = measured(held_by_files(far()), held := rows())
+    d, sent = asked_before(known, held), []
+    [question] = d.calculation.settled
+    read, [made] = analysed(known, held, sent, **of(known, d))
+    assert (read.same_rows, made.reason, made.rows, sent) == ([question.fact], CARRIED, 60, [])
+    # The version before holds it at the analysis after, which reads it no more either.
+    later, [made] = analysed(read, held, sent, asked=[question.ways], previous=read)
+    assert (later.same_rows, made.reason, sent) == ([question.fact], CARRIED, [])
+    # Asked to read all again, it is; and it stands where that cannot be.
+    again, [made] = analysed(read, held, sent, asked=[question.ways], previous=read, again=True)
+    assert (made.reason, len(sent), len(again.same_rows)) == ("", 1, 1)
+    late = {"asked": [question.ways], "previous": read, "time_left": lambda: 0.0}
+    stood, [made] = analysed(read, held, sent, again=True, **late)
+    assert (made.outcome, made.reason) == ("same_rows.over_time", CARRIED)
+    assert (stood.same_rows, len(sent)) == ([question.fact], 1)
+    # A table on the way holds other files: it is read again, or not known any more.
+    now = held_by_files(read, FLOORS)
+    fresh, [made] = analysed(now, held, sent, **of(known, d))
+    assert (made.reason, len(sent), len(fresh.same_rows)) == ("", 2, 1)
+    assert fresh.same_rows[0].held != question.fact.held
+    gone, [made] = analysed(now, held, sent, **late)
+    assert (gone.same_rows, made.outcome, made.reason) == ([], "same_rows.over_time", "")
+
+
+def test_an_analysis_of_another_source_keeps_it_and_reads_nothing():
+    known = measured(far(), held := rows())
+    d, sent = asked_before(known, held), []
+    [question] = d.calculation.settled
+    read, made = analysed(known, held, sent, source="o", **of(known, d, d))
+    assert (read.same_rows, made, sent) == ([question.fact], [], [])
+    assert dc.as_read(read, d, [d]) is not None
+
+
+def test_what_several_ask_is_read_once_and_nothing_the_rest_tells():
+    sent = []
+    odd = [[BY_COPY], [], [BY_COPY, []], [BY_COPY, ["gone"]], [BY_COPY, ["desk"]]]
+    ways = [[BY_COPY, BY_FLOOR], [BY_FLOOR, BY_COPY], *odd]
+    read, made = analysed(far(), rows(), sent, asked=ways)
+    assert (len(sent), len(made), len(read.same_rows)) == (1, 1, 1)
+    # Found apart for one, they are for the other; one for three ways, they are for two.
+    sent.clear()
+    read, made = analysed(far(), nearly("one row"), sent, asked=ways)
+    assert ([r.outcome for r in made], len(sent), read.same_rows) == (["apart"], 1, [])
+    sent.clear()
+    three = [BY_DESK, BY_FLOOR, BY_COPY]
+    read, made = analysed(library(), rows(), sent, asked=[three, *ways])
+    assert [(r.paths, r.outcome) for r in made] == [(2, "same"), (3, "same")]
+    assert (len(sent), [len(f.paths) for f in read.same_rows]) == (2, [2, 3])
+    # The nearest are compared as they were, asked about or not, whatever comes of it.
+    for held in (rows(), parted("another")):
+        sent.clear()
+        plain, made = analysed(library(), held, sent)
+        beside, more = analysed(library(), held, sent, asked=[[BY_COPY, BY_DESK]])
+        assert (beside.same_rows, more) == (plain.same_rows, made) and len(sent) == 2
+
+
+def test_that_a_source_was_read_is_said_of_its_tables_whatever_is_asked():
+    left = iter([1.0, 0.0])
+    ways = [[BY_COPY, BY_FLOOR]]
+    out, made = analysed(library(), rows(), asked=ways, time_left=lambda: next(left))
+    assert [r.outcome for r in made] == ["same", "same_rows.over_time"]
+    assert out.same_rows_read == {"s": VERSION} and never_read(out) == {}
+
+
+def test_a_question_that_names_none_is_told_by_the_nearest_alone():
+    """A longer way that is one with a nearest says nothing of the other nearest."""
+    known, held = library(), parted("another")
+    read, _ = analysed(known, held, asked=[[BY_COPY, BY_FLOOR]])
+    # That loan's desk is on a floor of another branch too: take its floor to the copy's.
+    assert read.same_rows == []
+    held[FLOORS][8] = ("f8", "b7")
+    held[LOANS] = [one for one in held[LOANS] if one[2] != "d8" or one[0] == "l7"]
+    read, _ = analysed(known, held, asked=[[BY_COPY, BY_FLOOR]])
+    [fact] = read.same_rows
+    assert fact.paths == [BY_COPY, BY_FLOOR]
+    assert len(relationships(read, LOANS, BRANCHES)) == 2 and nothing_to_choose(read) == {}
+    # With each of the nearest in it there is nothing to choose, said once.
+    [near] = measured(known, rows()).same_rows
+    every, _ = read_ways(
+        known, chains_of(known, BY_COPY, BY_DESK, BY_FLOOR), warehouse(known, rows()), 10**9
+    )
+    for facts in ([every], [near, every]):
+        held_so = known.model_copy(update={"same_rows": facts})
+        assert nothing_to_choose(held_so) == {LOANS: [BRANCHES]}
+    # And where one is nearest there never was.
+    assert nothing_to_choose(far().model_copy(update={"same_rows": [fact]})) == {}
+
+
+def test_one_kept_from_rows_on_the_way_is_not_told_by_what_was_read_of_them():
+    known = measured(far(), held := rows())
+    d = asked_before(known, held)
+    read, _ = analysed(known, held, **of(known, d))
+    every = frozenset(t.id for t in read.tables)
+
+    def seen(table_, column_):
+        rule = RowScope(values=frozenset({"b1", "c1"}), table=table_, column=column_)
+        return visible(read, DataScope(every, rows=(rule,)))
+
+    assert dc.as_read(seen(FLOORS, "branch_id"), d, [d]) is None
+    # A loan kept from them is kept whichever way it is read.
+    assert dc.as_read(seen(LOANS, "copy_id"), d, [d]) is not None
+    # One who is shown one of the two alone is answered by it, as whatever they ask is.
+    alone = visible(read, DataScope(every, frozenset({f"{DESKS}.floor_id"})))
+    assert alone.same_rows == [] and dc.as_read(alone, d, [d]) is not None
