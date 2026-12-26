@@ -27,7 +27,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-from core.query.spec import ColumnRef, Expression, InnerQuery, Measure
+from core.query.spec import ColumnRef, Expression, InnerQuery, Measure, comes_to
 
 # A name, or a unit, saying a percentage: it ends in the sign ("Occupancy (%)", "%").
 _SIGN = re.compile(r"%\s*[)\]]?\s*$")
@@ -47,7 +47,8 @@ def named_percent(label: str) -> bool:
 class _Side:
     """What one side of a ratio adds up."""
 
-    table: str
+    # Whose rows it is a number of; none's, of amounts put together.
+    table: str | None
     # Each row's number as what it multiplies: of a count, nothing (each row, or thing, is 1).
     factors: tuple[Expression, ...] = ()
     # Added up (a sum, a count), not one of the values or their mean.
@@ -106,7 +107,8 @@ def _parts_of_one(snapshot: KnowledgeSnapshot, above: _Side, below: _Side) -> bo
     if below.counted and not above.added:
         return False  # a mean over a count: no figure of anything
     mine, theirs = Counter(map(_written, above.factors)), Counter(map(_written, below.factors))
-    if above.table == below.table and not above.counted and theirs <= mine:
+    rows = above.table is not None and above.table == below.table
+    if rows and not above.counted and theirs <= mine:
         # Over the rows themselves, or weighted by what is added up below: the mean of the
         # rest of each row's number.
         rest = mine - theirs
@@ -185,6 +187,8 @@ def _side(
     return _amount(snapshot, measure.table, column, measure.aggregation)
 
 
+# Figures made of others that are one amount of theirs, in their unit.
+_ONE_AMOUNT = frozenset({"difference", "sum", "running_total", "moving_average", "previous"})
 # The time a row took, as a number no other factor is written as.
 _TIME = Expression(column=ColumnRef(table="", column="time"))
 
@@ -195,29 +199,23 @@ def _made(
     measures: Sequence[Measure],
     inner: InnerQuery | None,
 ) -> _Side | None:
-    """A sum or a difference of two figures added up is one amount; a figure's own running
-    total or value before is one of it. A share or a ratio is no amount."""
+    """A sum or a difference of figures added up is one amount, whatever sums and differences
+    those are in their turn; a figure's own running total or value before is one of it. A share
+    or a ratio is no amount."""
     derive = measure.derive
     assert derive is not None
-    if derive.op in ("running_total", "moving_average", "previous"):
-        of = [derive.of]
-    elif derive.op in ("difference", "sum") and derive.other is not None:
-        of = [derive.of, derive.other]
-    else:
+    if derive.op not in _ONE_AMOUNT:
         return None
-    if any(not 0 <= i < len(measures) or measures[i].derive is not None for i in of):
-        return None
+    of = comes_to(measures, *derive.reads(), through=_ONE_AMOUNT)
     sides = [_side(snapshot, measures[i], measures, inner) for i in of]
-    if any(s is None or not s.added for s in sides):
+    if not sides or any(s is None or not s.added for s in sides):
         return None
     known = [s for s in sides if s is not None]
     if len(known) == 1 or all(s.counted for s in known):
         return known[0]
     # Two amounts together are no mean of either's rows.
     units = {s.percent for s in known}
-    return _Side(
-        f"{known[0].table}+", (_TIME,), percent=units.pop() if len(units) == 1 else True in units
-    )
+    return _Side(None, (_TIME,), percent=units.pop() if len(units) == 1 else True in units)
 
 
 def _of_inner(

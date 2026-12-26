@@ -36,6 +36,7 @@ from core.query.spec import (
     Measure,
     QuerySpec,
     condition_leaves,
+    made_from,
 )
 
 # What says something of the rows it counts, and of tables they lead to.
@@ -130,16 +131,8 @@ def figures_asked(asked: Asked, of: Measure | None = None) -> list[list[Measure]
     is one of. What a document's calculation is computed of (Measure.held) is its number's, and
     no figure asked for."""
     measures = asked.measures
-
-    def made_of(place: int, seen: frozenset[int]) -> Iterator[Measure]:
-        yield measures[place]
-        derive = measures[place].derive
-        for i in derive.reads() if derive is not None else ():
-            if 0 <= i < len(measures) and i not in seen:
-                yield from made_of(i, seen | {i})
-
     each = [
-        list(made_of(i, frozenset({i})))
+        [measures[place] for place in made_from(measures, i)]
         for i, m in enumerate(measures)
         if "#" not in (tag_of(m) or "")
     ]

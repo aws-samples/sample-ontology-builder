@@ -90,6 +90,7 @@ from test_family_partitions import combined_refused
 from test_join_days import BY_COUNTRY as DAYS_ASKED
 from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
 from test_json_fields import list_rows_refused
+from test_plan_chain import chains_refused
 from test_plan_conditions import conditions_refused
 from test_plan_decimals import decimals_refused
 from test_plan_elapsed import elapsed_refused
@@ -1566,8 +1567,10 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, k) for s, k in conditions_refused()),
         # Each group's place among the groups by a figure (test_plan_ranks.py).
         *(_refusal(s, k) for s, k in ranks_refused()),
-        # A figure computed from others by a formula (test_plan_formula.py).
+        # A figure computed from others by a formula (test_plan_formula.py), and one made of
+        # figures made of others (test_plan_chain.py).
         *(_refusal(s, k) for s, k in formula_refused()),
+        *(_refusal(s, k) for s, k in chains_refused()),
         # A figure shown in so many decimal places (test_plan_decimals.py).
         *(_refusal(s, k) for s, k in decimals_refused()),
         # Every one of the things of a breakdown (test_plan_roster.py).

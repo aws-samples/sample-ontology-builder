@@ -1484,6 +1484,20 @@ def test_nor_where_a_figure_is_derived_across_the_groups(derive, answer):
     assert (found if isinstance(found, str) else [r[:4] for r in sorted(found)]) == answer
 
 
+@pytest.mark.parametrize("op", ["rank", "cume_dist"])
+def test_nor_where_it_is_across_them_by_what_is_made_of_the_figure(op):
+    """The lines by how many repairs a rework is: of a line of none, one place more."""
+    lines = [{"table": "plant.machines", "column": "line", "label": "line"}]
+    twice = {"derive": {"op": "sum", "of": 0, "other": 0}, "label": "twice"}
+    placed = {"derive": {"op": op, "of": 2, "lowest": True}, "label": "d"}
+    asked = spec(count("n"), ref(RATE), twice, placed, dimensions=lines, filters=[REWORK])
+    assert told(world(RATE), asked, OF_THEM) == CONSTANT
+    # Of a figure the condition is not moved to, the place is of the same lines.
+    of_rate = placed | {"derive": placed["derive"] | {"of": 1}}
+    asked = spec(count("n"), ref(RATE), twice, of_rate, dimensions=lines, filters=[REWORK])
+    assert told(world(RATE), asked, OF_THEM) != CONSTANT
+
+
 def by_machine(measure, filters=(), **more):
     """The average of a figure of each machine."""
     machine = {"table": "plant.repairs", "column": "machine_id", "label": "machine"}

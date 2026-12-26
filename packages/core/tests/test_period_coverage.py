@@ -1054,6 +1054,17 @@ def test_a_rate_is_asked_about_where_one_figure_alone_is_of_the_period():
     assert not apart(of_march, every, {"label": "순위", "derive": {"op": "rank", "of": 0}})
     of_rates = {"label": "비율의 비율", "derive": {"op": "ratio", "of": 2, "other": 1}}
     assert [one[0] for one in apart(of_march, every, RATE, of_rates)] == ["비율"]
+    # What two of the period are put together to, over every row or under it: of neither step
+    # alone. Told by the first of them, and by the one no date keeps.
+    of_grade_s = _count("S등급", MARCH, _on("grade", "=", "S"))
+    both = {"label": "합", "derive": {"op": "sum", "of": 0, "other": 1}}
+    share = {"label": "비율", "derive": {"op": "ratio", "of": 3, "other": 2}}
+    under = {"label": "비율", "derive": {"op": "ratio", "of": 2, "other": 3}}
+    parts = (of_march, of_grade_s)
+    assert apart(*parts, every, both, share) == [("비율", ("3월",), "전체", True, 0)]
+    assert apart(*parts, every, both, under) == [("비율", ("3월",), "전체", False, 0)]
+    assert not apart(*parts, _count("3월", MARCH), both, share)
+    assert not apart(_count("G등급", G), _count("S등급", G), every, both, share)
     # The months of two figures each held against every date's.
     months = _spec(["3월", "4월"], of_march, _count("4월", APRIL), every, _of(0, 2), _of(1, 2))
     each = one_sided(SNAPSHOT, "3월과 4월 가입자 비율은?", months)

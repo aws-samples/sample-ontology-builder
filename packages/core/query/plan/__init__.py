@@ -436,8 +436,7 @@ def _taken(
             for d in bound.derived
             if d.op == "moving_average"
             and f"m{d.index}" in at
-            and d.of in measures
-            and measures[d.of].table.id == table.id
+            and any(measures[x].table.id == table.id for x in bound.comes_to(d.of))
         )
         found.append(
             Taken(table=table_label(snapshot, table.id), grain=spine.grain, averages=averages)

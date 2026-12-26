@@ -330,6 +330,41 @@ def test_figures_of_an_inner_query_and_figures_put_together_read_as_what_they_ad
     assert put_together("ratio", total("hours"), total("open_hours")) == "number"
 
 
+def test_amounts_put_together_in_steps_are_one_amount():
+    """What is left of the hours a dock is open and worked, once those worked are taken, over
+    the two: each step an amount in the unit of the ones it is made of."""
+
+    def stepped(*steps: tuple[str, int, int | None], of: tuple[Measure, ...]) -> str:
+        made = [
+            Measure(label=f"step {n}", derive=Derived(op=op_, of=a, other=b))
+            for n, (op_, a, b) in enumerate(steps)
+        ]
+        made[-1] = made[-1].model_copy(update={"label": "Named (%)"})
+        spec = QuerySpec(answerable=True, measures=[*of, *made])
+        return spec_readings(KNOWN, spec, [m.label for m in spec.measures])[-1]
+
+    hours, open_hours = total("hours"), total("open_hours")
+    left_of_both = (("sum", 0, 1), ("difference", 2, 0), ("ratio", 3, 2))
+    assert stepped(*left_of_both, of=(hours, open_hours)) == "percent"
+    assert stepped(*left_of_both, of=(rows("yard.shift", IS["late"]), rows())) == "percent"
+    before = (("sum", 0, 1), ("previous", 2, None), ("ratio", 3, 2))
+    assert stepped(*before, of=(hours, open_hours)) == "percent"
+    # Of percentages put together over what is none: in percent already. Over the same ones, a
+    # part of them.
+    percents = (total("uptime_pct"), hours, open_hours)
+    over_hours = (("sum", 0, 0), ("sum", 1, 2), ("ratio", 3, 4))
+    assert stepped(*over_hours, of=percents) == "number"
+    assert stepped(*left_of_both, of=percents[:2]) == "percent"
+    # A ratio, however many steps below, is no amount.
+    of_a_ratio = (("ratio", 0, 1), ("difference", 0, 2), ("ratio", 3, 1))
+    assert stepped(*of_a_ratio, of=(hours, open_hours)) == "number"
+    # A figure that comes to itself, or to none there is, is refused and is none here.
+    assert stepped(("sum", 3, 0), ("sum", 2, 0), ("ratio", 2, 0), of=(hours, open_hours)) == (
+        "percent"
+    )
+    assert stepped(("sum", 9, 9), ("ratio", 2, 0), of=(hours, open_hours)) == "number"
+
+
 def test_only_the_sign_at_the_end_names_a_percentage():
     named = ["Rate (%)", "점유율(%)", "稼働率\uff08\uff05\uff09", "rate %", "rate [%]", "%"]
     assert all(named_percent(x) for x in named)

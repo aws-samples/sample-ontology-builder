@@ -128,12 +128,14 @@ from core.query.plan.row_pick import picked_rows
 from core.query.plan.same_rows import standing_for, together, told_of
 from core.query.requested_entity import document_name_permitted, requested_in_words
 from core.query.spec import (
+    DERIVE_STEPS,
     RANK_OPS,
     SPREADS,
     Between,
     ColumnRef,
     Condition,
     ConditionTree,
+    Derived,
     Dimension,
     Expression,
     FigureFormula,
@@ -146,6 +148,8 @@ from core.query.spec import (
     RowsIn,
     Window,
     column_leaves,
+    comes_to,
+    made_from,
     required,
 )
 from core.query.sticky import conditions as sticky_conditions
@@ -2029,25 +2033,61 @@ def _of_itself(snapshot: KnowledgeSnapshot, counted: str, w: Window) -> bool:
     return len(ways) == 1 and named in [[join.id for join in chain] for chain in ways[0]]
 
 
+def of_its_group(d: Derived) -> bool:
+    """A figure made of others of the same group: two's difference, sum, ratio or change
+    from one to the other (no reading along time), or a formula of several."""
+    return d.op in ("difference", "sum", "ratio", "formula") or (
+        d.op == "change_rate" and d.other is not None
+    )
+
+
+def _kind_at(spec: QuerySpec, kinds: Mapping[int, str], place: int) -> str:
+    """The kind of the figure at `place`: a base one's own (`kinds`, figure_kind); one made of
+    others is a number, but the bucket before, which is its own figure's."""
+    while (d := spec.measures[place].derive) is not None and d.op == "previous":
+        place = d.of
+    return kinds[place] if d is None else "number"
+
+
+def _made_in_steps(measures: Sequence[Measure]) -> None:
+    """Every figure made of others is made of some there are, never of itself by however many of
+    them, and in at most DERIVE_STEPS of them one on another (definition table derive.chain)."""
+    left = {i: m.derive.reads() for i, m in enumerate(measures) if m.derive is not None}
+    for i, reads in left.items():
+        if (ref := next((x for x in reads if not 0 <= x < len(measures)), None)) is not None:
+            raise ResolveError("derive.of", measure=measures[i].label, ref=ref)
+    for _ in range(DERIVE_STEPS):
+        left = {i: reads for i, reads in left.items() if not left.keys().isdisjoint(reads)}
+    for i, reads in left.items():
+        if i in made_from(measures, *reads):
+            raise ResolveError("derive.cycle", measure=measures[i].label)
+    for i in left:
+        raise ResolveError("derive.too_deep", measure=measures[i].label, steps=DERIVE_STEPS)
+
+
+# The figures made of others that are no arithmetic of theirs: the value before is of its own
+# kind, and what adds others up is of figures that add up, numbers all (derive.not_additive).
+_OF_ANY_KIND = frozenset({"previous", "sum", "share", "running_total"})
+
+
 def _derived(spec: QuerySpec, kinds: Mapping[int, str]) -> tuple[BoundDerived, ...]:
-    """Each derived figure, of base measures (a place, definition table derive.rank: of any
-    figure but a place, `kinds` each base figure's, figure_kind): its fields checked (a
-    derived figure's own conditions are refused in _unplanned)."""
-    base = {i for i, m in enumerate(spec.measures) if m.derive is None}
+    """Each derived figure, of any figures of its row, base ones or made of others in their
+    turn (definition table derive.chain; a place, derive.rank: of any but a place): its
+    fields checked (a derived figure's own conditions are refused in _unplanned). `kinds`:
+    each base figure's (figure_kind)."""
+    _made_in_steps(spec.measures)
     found = []
     for i, m in enumerate(spec.measures):
         d = m.derive
         if d is None:
             continue
         if d.op in RANK_OPS:
-            found.append(_placed(spec, i, base, kinds))
+            found.append(_placed(spec, i, kinds))
             continue
-        for ref in d.reads():
-            if ref not in base:
-                raise ResolveError("derive.of", measure=m.label, ref=ref)
-            if d.formula is not None and kinds[ref] != "number":
+        for ref in d.reads() if d.op not in _OF_ANY_KIND else ():
+            if (kind := _kind_at(spec, kinds, ref)) != "number":
                 of = spec.measures[ref].label
-                raise ResolveError("derive.formula_kind", measure=m.label, of=of, kind=kinds[ref])
+                raise ResolveError("derive.formula_kind", measure=m.label, of=of, kind=kind)
         if d.op in ("difference", "sum", "ratio") and d.other is None:
             raise ResolveError("derive.two", measure=m.label, op=d.op)
         if d.op == "moving_average" and not (d.periods and d.periods >= 1):
@@ -2057,6 +2097,13 @@ def _derived(spec: QuerySpec, kinds: Mapping[int, str]) -> tuple[BoundDerived, .
             raise ResolveError("derive.within", measure=m.label, within=within)
         if within is not None and len(spec.dimensions) < 2:
             raise ResolveError("derive.within_whole", measure=m.label)
+        steps = [spec.measures[x].derive for x in made_from(spec.measures, d.of)]
+        if not (of_its_group(d) or d.op == "share") and any(
+            step is not None and not of_its_group(step) for step in steps
+        ):
+            # Along time a figure of base ones is read, or one computed on each row of them: of
+            # one read along time itself, a share or a place, its other buckets are other rows'.
+            raise Unsupported("plan.unplanned", field=f"measures[{i}].derive")
         found.append(
             BoundDerived(
                 index=i,
@@ -2070,14 +2117,12 @@ def _derived(spec: QuerySpec, kinds: Mapping[int, str]) -> tuple[BoundDerived, .
                 formula=None if d.formula is None else _formula(d.formula),
             )
         )
-    if found and not base:
-        raise ResolveError("answer.nothing")
     return tuple(found)
 
 
 def _formula(e: FigureFormula) -> FigureOperand:
-    """Definition table derive.formula, bound: each figure by its place (one of the base
-    figures, `_derived`), each number exact as it is written."""
+    """Definition table derive.formula, bound: each figure by its place, each number exact as it
+    is written."""
     if e.measure is not None:
         return BoundFigure(e.measure)
     if e.number is not None:
@@ -2110,7 +2155,7 @@ def _decimals_of_numbers(
 _PLACED_KINDS = ("number", "date", "timestamp")
 
 
-def _placed(spec: QuerySpec, i: int, base: set[int], kinds: Mapping[int, str]) -> BoundDerived:
+def _placed(spec: QuerySpec, i: int, kinds: Mapping[int, str]) -> BoundDerived:
     """Definition table derive.rank: a row's place among the rows (all of them, or those alike
     in one dimension) by one of its figures, base or made of others (not a place again: a
     place of places is the places' own order), in the direction written: never one assumed
@@ -2118,14 +2163,10 @@ def _placed(spec: QuerySpec, i: int, base: set[int], kinds: Mapping[int, str]) -
     m = spec.measures[i]
     d = m.derive
     assert d is not None
-    if not 0 <= d.of < len(spec.measures):
-        raise ResolveError("derive.of", measure=m.label, ref=d.of)
     by = spec.measures[d.of]
     if by.derive is not None and by.derive.op in RANK_OPS:
         raise ResolveError("derive.rank_of_rank", measure=m.label, of=by.label)
-    # A figure made of others is a number, but the bucket before, which is its own's kind.
-    own = by.derive.of if by.derive is not None and by.derive.op == "previous" else d.of
-    kind = kinds[own] if own in base else "number"
+    kind = _kind_at(spec, kinds, d.of)
     if not kind.startswith(_PLACED_KINDS):
         raise ResolveError("derive.rank_kind", measure=m.label, of=by.label, kind=kind)
     if d.lowest is None:
@@ -2183,11 +2224,11 @@ def overall_checked(spec: QuerySpec) -> None:
             raise ResolveError("overall.ranked", measure=spec.measures[ref].label)
     for m in spec.measures:
         d = m.derive
-        if d is None or d.op in ("difference", "sum", "ratio", "formula"):
+        if d is None or of_its_group(d):
             continue
-        if d.op == "change_rate" and d.other is not None:
-            continue
-        if d.of in beside or d.other in beside:
+        # A place is by the figure it reads, one of the group's made of it too; a share, or a
+        # figure read along time, is of every base one that comes to (derive.chain).
+        if beside.intersection([d.of] if d.op in RANK_OPS else comes_to(spec.measures, d.of)):
             # A share of it, or it read along time: a figure of every group is no group's.
             raise Unsupported("overall.along", measure=m.label)
 

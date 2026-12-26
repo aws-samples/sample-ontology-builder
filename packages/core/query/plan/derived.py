@@ -17,14 +17,15 @@ The plan nodes preserve this order:
    or not (§2.3);
 5. the figures of each answer row (a difference, a ratio, a sum, a change, a share of
    the rows' total), the first n of each group, the comparisons; then the rank and the
-   cut (single.ordered).
+   cut (single.ordered). One made of others is made after them (derive.chain), and one that
+   a figure read along time is made of on every bucket of the calendar, before step 4.
 
 What does not add up is not added up again (I5): a share, a running total or a sum of a
 figure that is no sum or count of rows is refused, and a snapshot's counts are not added
 across its days.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from functools import reduce
@@ -77,6 +78,7 @@ from core.query.plan.nodes import (
     Rank,
     Relation,
     Roster,
+    SpineAligned,
     SpineFigure,
     TimedAgg,
     TimeSpine,
@@ -428,17 +430,38 @@ def _one_day_each(spec: BoundSpec, day_keys: list[GrainKey]) -> bool:
     return spec.period is None or spec.period.start == spec.period.end
 
 
+def _amounts(spec: BoundSpec, d: BoundDerived) -> list[BoundMeasure]:
+    """The base measures the figures `d` adds up come to: each one's own, or those of the sums
+    and differences it is made of. A sum adds two of its own row, and so what was so far or
+    in the bucket before too; a share or a running total, whose rows are others too, does
+    not: the bucket before of a group no row is of now is in no total. No other figure made
+    of others is an amount (definition table derive.chain): it is not added up."""
+    derived = {x.index: x for x in spec.derived}
+    own_row = frozenset({"previous", "running_total"}) if d.op == "sum" else frozenset()
+    found, seen, left = [], set[int](), [*reversed(d.reads)]
+    measures = _base(spec)
+    while left:
+        if (place := left.pop()) in seen:
+            continue
+        seen.add(place)
+        if (made := derived.get(place)) is None:
+            found.append(measures[place])
+        elif made.op in ("sum", "difference") or made.op in own_row:
+            left += reversed(made.reads)
+        else:
+            said = {"measure": d.label, "of": made.label, "what": _WHAT[d.op]}
+            raise Unsupported("derive.not_additive", **said)
+    return found
+
+
 def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
     """I5 (§3): a share, a running total or a sum reads only figures that add up across
     groups; a snapshot's (semi-additive along its day) are not added across its days, and
     its distinct subjects only where each group is of one day (phase 1's rule, H4)."""
-    measures = _base(spec)
     for d in spec.derived:
         if d.op not in _WHAT:
             continue
-        refs = [d.of, *([d.other] if d.op == "sum" and d.other is not None else [])]
-        for ref in refs:
-            m = measures[ref]
+        for m in _amounts(spec, d):
             kind = "non_additive" if m.divided_by is not None else m.additivity.kind
             said = {"measure": d.label, "of": m.label, "what": _WHAT[d.op]}
             # One group's value not known leaves what the groups come to unknown as well
@@ -555,6 +578,7 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
     period = spec.period
     back = _lookback(spec)
     along = [d for d in spec.derived if d.along_time]
+    computed = _read_along(spec)
     reading = frozenset(d.source for d in along)
     filled = frozenset(f"{d.source}.fill" for d in spec.dimensions if d.fill)
     rows: Project | Combine | Meet = base.rows
@@ -641,8 +665,11 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         off=_off_calendar(spec, axes, grain, start, end),
         source=reading | filled,
     )
-    rel: Window | TimeSpine | Trim = spine
-    back_figures = [_window_figure(d) for d in along if d.reads_back]
+    rel: SpineAligned = spine
+    for figures in _layers(computed):
+        # On every bucket, those read back too: what is read along time below.
+        rel = _derive(spec, rel, figures, ())
+    back_figures = [_window_figure(spec, d) for d in along if d.reads_back]
     if back_figures:
         rel = Window(
             input=rel,
@@ -655,7 +682,10 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
     # A sum alone is unknown in a bucket of rows: a count's total is the same either way.
     sums = {b.output_of(m) for b, _ in base.parts for m in b.measures if m.agg == "sum"}
     running = [
-        replace(_window_figure(d), observed=bool(observed) and f"m{d.of}" in sums)
+        replace(
+            _window_figure(spec, d),
+            observed=bool(observed) and any(f"m{x}" in sums for x in spec.comes_to(d.of)),
+        )
         for d in along
         if d.op == "running_total"
     ]
@@ -742,8 +772,45 @@ def _days_written(column: BoundColumn, values: tuple[str, ...]) -> list[date] | 
     return days
 
 
-def _window_figure(d: BoundDerived) -> WindowFigure:
-    return WindowFigure(name=f"m{d.index}", op=_WINDOW_OPS[d.op], of=f"m{d.of}", periods=d.periods)
+def _window_figure(spec: BoundSpec, d: BoundDerived) -> WindowFigure:
+    counted = spec.comes_to(d.of) if spec.made_from(d.of) else ()
+    return WindowFigure(
+        name=f"m{d.index}",
+        op=_WINDOW_OPS[d.op],
+        of=f"m{d.of}",
+        periods=d.periods,
+        counted=tuple(f"m{x}" for x in counted),
+    )
+
+
+def _read_along(spec: BoundSpec) -> tuple[BoundDerived, ...]:
+    """The figures made of others that one read along time is made of: each computed on its row
+    of base ones (resolve_fields._derived refuses any other)."""
+    return spec.made_from(*(d.of for d in spec.derived if d.along_time))
+
+
+def _layers(figures: Iterable[BoundDerived]) -> Iterator[list[BoundDerived]]:
+    """`figures` made of others in the order they are made (definition table derive.chain): each
+    after those of them it reads; the places among the rows when no figure of a row is left
+    to make first, as they are of base figures alone (every figure of the rows is made, then
+    each row placed by one)."""
+    left = list(figures)
+    while left:
+        waiting = {d.index for d in left}
+        ready = [d for d in left if not waiting.intersection(d.reads)]
+        layer = [d for d in ready if not d.ranks] or ready
+        yield layer
+        left = [d for d in left if d not in layer]
+
+
+def _derive(
+    spec: BoundSpec, rel: Relation, figures: list[BoundDerived], grain: tuple[str, ...]
+) -> Derive:
+    return Derive(
+        input=rel,
+        figures=tuple(_row_figure(spec, d, grain) for d in figures),
+        source=frozenset(d.source for d in figures),
+    )
 
 
 # ======================================================================================
@@ -863,16 +930,12 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     # The figures of each row, then (definition table derive.rank) each row's place among
     # the rows by one of them, made or not: over every group the question's rows make,
     # before any is labelled, kept or cut by them (D11).
-    each = [d for d in spec.derived if not d.along_time and not d.ranks]
-    placed = [d for d in spec.derived if d.ranks]
-    for figures in (each, placed):
-        if not figures:
-            continue
-        rel = Derive(
-            input=rel,
-            figures=tuple(_row_figure(spec, d, grain) for d in figures),
-            source=frozenset(d.source for d in figures),
-        )
+    computed = {d.index for d in _read_along(spec)}
+    after = [d for d in spec.derived if not d.along_time and d.index not in computed]
+    for figures in _layers(after):
+        rel = _derive(spec, rel, figures, grain)
+    for figures in _layers(spec.derived):
+        types = types | {f"m{d.index}": _type(d, types) for d in figures}
     if spec.labels:
         rel = Labelled(
             input=rel,
@@ -944,7 +1007,7 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
             Output(
                 name=name,
                 label=labels[i],
-                sql_type=_type(found, types) if found else types[name],
+                sql_type=types[name],
                 value=name,
                 source=frozenset({source}),
                 role="measure",

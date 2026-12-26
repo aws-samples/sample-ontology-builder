@@ -1421,7 +1421,7 @@ def test_figures_made_after_aggregating_read_along_time_or_the_whole():
                 ]
             ),
         )
-    assert refused.value.code == "derive.of"
+    assert refused.value.code == "derive.cycle"
 
 
 def test_a_measure_moved_in_time_is_read_over_the_period_before_and_met_on_the_breakdown():

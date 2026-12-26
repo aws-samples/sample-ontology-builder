@@ -36,7 +36,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from fractions import Fraction
-from functools import cmp_to_key
+from functools import cache, cmp_to_key
 from typing import Any, NamedTuple
 
 from pydantic import BaseModel
@@ -402,10 +402,9 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # time), a number, or two of these combined by + - * /, as the formula writes them, each read
 # as a fraction. It has no value where one it reads has none (D6: an empty cell either way),
 # nor where a divisor comes to 0. No figure is added up again over groups, so an average or a
-# count of different subjects is read as any. Refused: a formula of a figure made of others
-# (it is written of what that is made of), or of a text, a day or a time. With no order asked
-# the rows are first by it, as by a figure of two; an inner query's is read outside as a
-# number (D20).
+# count of different subjects is read as any. Refused: a formula of a text, a day or a time. A
+# figure made of others is read as D58 says. With no order asked the rows are first by it, as by
+# a figure of two; an inner query's is read outside as a number (D20).
 
 # D48 (definition table expression.elapsed) The time from one moment of the row to another is
 # a number of the row (D33), below 0 where the end is first: a whole number of days, of the two
@@ -531,6 +530,25 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # conditions and the numbers it is made of are read from its own table's rows, by the ways they
 # name; the ways of the period's date (D54), of a window and of rows elsewhere are asked of every
 # table counted, refused where one of them has no such way.
+
+# D58 (definition table derive.chain) A figure made of others reads any figure of its row but a
+# label (D39), and so one made of others in its turn: each is made before what reads it and read as
+# the row holds it. The difference, the sum, the ratio or the change of two, and a formula (D47),
+# have no value where a figure they read has none or a divisor comes to 0, whatever those are made
+# of: a share, a place (D43), the bucket before. An amount is a counted figure that adds up (§3),
+# the sum or the difference of two amounts, the bucket before of one or its running total; a sum
+# reads two amounts. A share and a running total add their figure up over other rows too: it is an
+# amount made of counted ones by sums and differences alone (what the bucket before held of a group
+# with no row now is in no row's total). No ratio, change, formula, share, place or moving average
+# is an amount. Along time (D10) is read a counted figure or one computed of its row's counted ones
+# (their difference, sum, ratio, change or formula, one on another): in each bucket read, a
+# lookback's too, what it comes to of the counted figures of that bucket, which is covered for it
+# (D6) where it is for every one of them. One made of another read along time, of a share or of a
+# place is read along time no more: refused. With no order asked the rows are first by the first
+# figure of two or of a formula that no other such figure is made of (the ratio, not the sums it is
+# made of). A difference, a ratio, a change and a moving average are computed of numbers, as a
+# formula is (D47): of a text, a day or a time each is refused. Refused too: a figure that comes to
+# itself, by however many others, and one made by more than DERIVE_STEPS of them one on another.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -1819,7 +1837,6 @@ class DerivedFigure:
     index: int
     label: str
     derive: contract.Derived
-    figure_of: Figure | None = None
 
 
 def _metric(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge:
@@ -2060,10 +2077,6 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
             out.append(DerivedFigure(i, m.label, m.derive))
             continue
         out.append(_figure(data, spec, i, m))
-    for d in out:
-        if isinstance(d, DerivedFigure) and 0 <= d.derive.of < len(out):
-            target = out[d.derive.of]
-            d.figure_of = target if isinstance(target, Figure) else None
     labels_compare = [
         f
         for m in spec.measures
@@ -5215,9 +5228,9 @@ def shifted_answer(ctx: Context) -> Answer:
                 covered = holds_a_day(data, f, period)
                 values[key][f.index] = 0 if f.agg in ADDING and covered else None
     required = [k for k, req in keys.items() if req]
-    for d in _places_last(derived):
+    for d in _made_in_order(derived):
         if d.derive.op in RANK_OPS:
-            _place(d, values, keys)  # D43: after every other figure of the groups
+            _place(d, values, keys)  # D43: of every group at once
             continue
         for key in keys:
             readings = [
@@ -5542,6 +5555,43 @@ def _derived_from(d) -> list[int | None]:
     return named(d.formula) if d.op == "formula" else [d.of, d.other]
 
 
+def _comes_to(spec: QuerySpec, at: int) -> set[int]:
+    """D58: the places of the counted figures the one at `at` comes to (itself, where it is
+    counted), each figure it is made of read in its turn."""
+    d = spec.measures[at].derive if 0 <= at < len(spec.measures) else None
+    if d is None:
+        return {at}
+    return {x for ref in _derived_from(d) if ref is not None for x in _comes_to(spec, ref)}
+
+
+def _refuse_steps(measures: list[Measure]) -> None:
+    """D58: a figure that comes to itself, by however many others; or by too many of them one
+    on another."""
+    reads = {
+        i: [x for x in _derived_from(m.derive) if x is not None]
+        for i, m in enumerate(measures)
+        if m.derive is not None
+    }
+    for start in reads:
+        seen: set[int] = set()
+        ahead = list(reads[start])
+        while ahead:
+            at = ahead.pop()
+            if at == start:
+                raise Undefined("derive.cycle", measures[start].label)
+            if at not in seen:
+                seen.add(at)
+                ahead += reads.get(at, [])
+
+    @cache
+    def steps(at: int) -> int:
+        return 1 + max(map(steps, reads[at])) if at in reads else 0
+
+    for at in reads:
+        if steps(at) > contract.DERIVE_STEPS:
+            raise Undefined("derive.too_deep", measures[at].label)
+
+
 def _columns_named(x: Any) -> list[tuple[str | None, str]]:
     """(table, column) of every column a condition, a tree of them, labels or a number of
     the row names (none: of nothing)."""
@@ -5644,7 +5694,10 @@ def _refuse_overall(spec: QuerySpec) -> None:
         d = m.derive
         if d is None or of_its_group(d):
             continue
-        if d.of in beside or d.other in beside:
+        # D58: a place is among the rows by what it reads; a share, or a figure read along
+        # time, is of every counted one that comes to.
+        of = {d.of} if d.op in RANK_OPS else _comes_to(spec, d.of)
+        if of & beside:
             raise Undefined("overall.along", m.label)
 
 
@@ -5751,7 +5804,8 @@ def _refuse_empty_lists(spec: QuerySpec) -> None:
 
 def _refuse_derived_fields(spec: QuerySpec) -> None:
     """D17: a derived figure takes no conditions of its own (phase 1: they are written on
-    the figure it derives from); refused, not read as nothing."""
+    the figure it derives from); refused, not read as nothing. D58: how they are made."""
+    _refuse_steps(spec.measures)
     for m in spec.measures:
         if m.derive is not None and (m.filters or m.rows_in or m.window):
             raise Undefined("derive.fields", f"{m.label}: filters/rows_in on a derived figure")
@@ -6228,11 +6282,24 @@ def aggregated_answer(ctx: Context) -> Answer:
         for f in base:
             values[key][f.index] = overall_cell(f, key) if f.index in keeps else cell(f, key)
 
-    def series(f: Figure, key: tuple, b: date) -> Any:
-        return cell(f, (*key[:t_i], b, *key[t_i + 1 :]))
+    def series(at: int, key: tuple, b: date) -> Any:
+        """What the figure at `at` comes to in the group's bucket `b` (D58: one computed, of
+        that bucket's counted figures)."""
+        f = resolved[at]
+        if isinstance(f, Figure):
+            return cell(f, (*key[:t_i], b, *key[t_i + 1 :]))
+        return _either(
+            *(
+                _of_its_row(f.derive, lambda x, zero=zero: number(series(x, key, b), zero))
+                for zero in (True, False)
+            )
+        )
 
-    def series_covers(f: Figure, key: tuple, b: date) -> bool | None:
-        return covers(f, (*key[:t_i], b, *key[t_i + 1 :]))
+    def series_covers(at: int, key: tuple, b: date) -> bool | None:
+        """D58: whether the bucket is covered for every counted figure it comes to."""
+        there = (*key[:t_i], b, *key[t_i + 1 :])
+        found = [covers(resolved[x], there) for x in sorted(_comes_to(spec, at))]
+        return False if False in found else None if None in found else True
 
     if observed_only:
         # Only the groups' own buckets are rows; a figure read along time reads the
@@ -6240,9 +6307,9 @@ def aggregated_answer(ctx: Context) -> Answer:
         keys = {k: req for k, req in keys.items() if k in observed}
         values = {k: v for k, v in values.items() if k in observed}
     required = [k for k, req in keys.items() if req]
-    for d in _places_last(derived):
+    for d in _made_in_order(derived):
         if d.derive.op in RANK_OPS:
-            _place(d, values, keys)  # D43: after every other figure of the groups
+            _place(d, values, keys)  # D43: of every group at once
             continue
         for key in keys:
             readings = [
@@ -6268,9 +6335,16 @@ def _label_groups(labelled: Iterable[LabelFigure], values: dict[tuple, list[Any]
             held[g.index] = both.pop() if len(both) == 1 else Loose(tuple(both))
 
 
-def _places_last(derived: list[DerivedFigure]) -> list[DerivedFigure]:
-    """D43: the figures made of others first, then the places (of them or of the base)."""
-    return sorted(derived, key=lambda d: d.derive.op in RANK_OPS)
+def _made_in_order(derived: list[DerivedFigure]) -> list[DerivedFigure]:
+    """D58: each figure made of others after every one it reads (none comes to itself:
+    _refuse_steps)."""
+    made: list[DerivedFigure] = []
+    waiting = {d.index: d for d in derived}
+    while waiting:
+        for d in list(waiting.values()):
+            if not any(ref in waiting for ref in _derived_from(d.derive)):
+                made.append(waiting.pop(d.index))
+    return made
 
 
 def keys_kept(keeps: dict[int, tuple[int, ...]]) -> list[tuple[int, ...]]:
@@ -6409,25 +6483,22 @@ def _check_derived(
     t_i: int | None,
     d: DerivedFigure,
 ) -> None:
-    """§2.4 I5 with §3: what may be added up again."""
+    """§2.4 I5 with §3 and D58: what a figure may be made of, and what may be added up again."""
     op, of, other = d.derive.op, d.derive.of, d.derive.other
+    for ref in _derived_from(d.derive):
+        if ref is not None and not 0 <= ref < len(resolved):
+            raise Undefined("derive.of", f"{d.label}: {ref}")
+        if ref is not None and isinstance(resolved[ref], LabelFigure):
+            raise Undefined("labels.as_figure", "a label is no figure")
     if op in RANK_OPS:
         _check_placed(data, spec, resolved, d)
         return
-    if op == "formula":
+    if op in ("formula", "difference", "ratio", "change_rate", "moving_average"):
         for ref in _derived_from(d.derive):
-            if ref is None or ref >= len(resolved) or not isinstance(resolved[ref], Figure):
-                raise Undefined("derive.of", f"{d.label}: a formula of the figure at {ref}")
-            if (kind := _figure_kind(data, resolved[ref])) != "number":
+            if ref is not None and (kind := _kind_at(data, resolved, ref)) != "number":
                 raise Undefined("derive.formula_kind", f"{resolved[ref].label}: {kind}")
+    if op == "formula":
         return
-    for ref in (of, other):
-        if ref is not None and not (0 <= ref < len(resolved)):
-            raise Undefined("derive.index", str(ref))
-    if not isinstance(resolved[of], Figure):
-        raise uncovered("derive.of_derived")
-    if other is not None and not isinstance(resolved[other], Figure):
-        raise uncovered("derive.of_derived")
     if op in ("difference", "sum", "ratio") and other is None:
         raise Undefined("derive.other", op)
     # D16: a period of one day is one day. H4 (D9): a snapshot's groups are each of one of
@@ -6442,48 +6513,90 @@ def _check_derived(
         )
         return periodised and not daily
 
-    f = resolved[of]
+    def adds_over(summed: list[int]) -> Callable[[Figure], bool]:
+        """Whether a counted figure adds up over the dimensions `summed`, none of its groups
+        left unknown (D46: one unknown leaves the whole unknown)."""
+
+        def adds(f: Figure) -> bool:
+            along = _along_days(data, dims, summed, f)
+            periods = several_days(f)
+            return not f.unknown_if_missing and additive(
+                data, f, along_time=along, periodised=periods
+            )
+
+        return adds
+
+    def in_its_row(f: Figure) -> bool:
+        return additive(data, f, along_time=False, periodised=several_days(f))
+
     if op == "share":
         within = d.derive.within
         if within is not None and not (0 <= within < len(dims)):
             raise Undefined("derive.within", str(within))
         summed = [i for i in range(len(dims)) if i != within]
-        along = _along_days(data, dims, summed, f)
-        known = not f.unknown_if_missing  # D46: a group unknown leaves the whole unknown
-        if not known or not additive(data, f, along_time=along, periodised=several_days(f)):
-            raise Undefined("derive.not_additive", f"share of {f.label}")
-    if op == "running_total":
-        if t_i is None:
-            raise uncovered("running_total.no_time")
-        along = _along_days(data, dims, [t_i], f)
-        known = not f.unknown_if_missing  # D46
-        if not known or not additive(data, f, along_time=along, periodised=several_days(f)):
-            raise Undefined("derive.not_additive", f"running total of {f.label}")
+        if not _amount(resolved, of, adds_over(summed), alone=True):
+            raise Undefined("derive.not_additive", f"share of {resolved[of].label}")
     if op == "sum":
-        for g in (f, resolved[other]):
-            if not additive(data, g, along_time=False, periodised=several_days(g)):
-                raise Undefined("derive.not_additive", f"sum of {g.label}")
-    if op in ("previous", "moving_average") or (op == "change_rate" and other is None):
+        for ref in (of, other):
+            if not _amount(resolved, ref, in_its_row):
+                raise Undefined("derive.not_additive", f"sum of {resolved[ref].label}")
+    if op in READ_BACK_OPS or op == "running_total" or (op == "change_rate" and other is None):
         if t_i is None:
-            raise uncovered("derive.no_time", op)
+            raise uncovered(f"{op}.no_time" if op == "running_total" else "derive.no_time", op)
+        if not _computed_of_counted(resolved, of):
+            raise Undefined("derive.along_made", f"{op} of {resolved[of].label}")
         if op == "moving_average" and not d.derive.periods:
             raise uncovered("moving_average.periods")
+    if op == "running_total" and not _amount(resolved, of, adds_over([t_i]), alone=True):
+        raise Undefined("derive.not_additive", f"running total of {resolved[of].label}")
+
+
+def _amount(
+    resolved: list, at: int, adds: Callable[[Figure], bool], *, alone: bool = False
+) -> bool:
+    """D58: whether a figure is an amount: a counted one that `adds` up, the sum or the
+    difference of two, or, but where they are made of counted ones `alone`, the bucket before
+    of one or its running total."""
+    f = resolved[at]
+    if isinstance(f, Figure):
+        return adds(f)
+    d = f.derive
+    if d.op in ("sum", "difference"):
+        return all(_amount(resolved, x, adds, alone=alone) for x in (d.of, d.other))
+    return (
+        not alone
+        and d.op in ("previous", "running_total")
+        and _amount(resolved, d.of, adds, alone=alone)
+    )
+
+
+def _computed_of_counted(resolved: list, at: int) -> bool:
+    """D58: a counted figure, or one computed of its row's counted ones, one on another."""
+    f = resolved[at]
+    if isinstance(f, Figure):
+        return True
+    return of_its_group(f.derive) and all(
+        _computed_of_counted(resolved, x) for x in _derived_from(f.derive) if x is not None
+    )
+
+
+def _kind_at(data: Data, resolved: list, at: int) -> str:
+    """The kind of the figure at `at`: the bucket before is of its own figure's, any other
+    made of others a number."""
+    f = resolved[at]
+    if isinstance(f, DerivedFigure) and f.derive.op == "previous":
+        return _kind_at(data, resolved, f.derive.of)
+    return _figure_kind(data, f)
 
 
 def _check_placed(data: Data, spec: QuerySpec, resolved: list, d: DerivedFigure) -> None:
     """D43: a place is taken by a figure of a number or a time (a base one, or one made of
     others), in a direction written, among the rows of a dimension that is not the only."""
     derive = d.derive
-    if not 0 <= derive.of < len(resolved):
-        raise Undefined("derive.index", str(derive.of))
     by = resolved[derive.of]
     if isinstance(by, DerivedFigure) and by.derive.op in RANK_OPS:
         raise Undefined("derive.rank_of_rank", d.label)
-    if isinstance(by, LabelFigure):
-        raise Undefined("labels.as_figure", "a label is no figure")
-    # The bucket before is of its own figure's kind; any other made figure, a number.
-    own = by.figure_of if isinstance(by, DerivedFigure) and by.derive.op == "previous" else by
-    kind = _figure_kind(data, own) if own is not None else "number"
+    kind = _kind_at(data, resolved, derive.of)
     if kind != "number" and not kind.startswith(("date", "timestamp")):
         raise Undefined("derive.rank_kind", kind)
     if derive.lowest is None:
@@ -6605,26 +6718,35 @@ def _formula_value(e, figure) -> float | None:
     return None if b == 0 else a / b
 
 
+def _of_its_row(d: contract.Derived, figure: Callable[[int], float | None]) -> float | None:
+    """A figure made of others of its row (of_its_group), `figure` each one's number by its
+    place: none where one of them has none, or a divisor comes to 0."""
+    if d.op == "formula":
+        return _formula_value(d.formula, figure)
+    a, b = figure(d.of), figure(d.other)
+    if a is None or b is None:
+        return None
+    if d.op == "difference":
+        return a - b
+    if d.op == "sum":
+        return a + b
+    return None if b == 0 else (a / b if d.op == "ratio" else (a - b) / b)
+
+
 def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, zero: bool):
     """A derived figure in one group, with an empty cell read as 0 (zero) or NULL."""
-    op, of, other = d.derive.op, d.derive.of, d.derive.other
+    op, of = d.derive.op, d.derive.of
 
     def num(v):
         return number(v, zero)
 
     here = values[key]
+    read = [here[x] for x in _derived_from(d.derive) if x is not None]
+    if any(isinstance(x, Loose) and len(x.options) > 2 for x in read):
+        raise uncovered("derive.loose", d.label)  # more readings than the two told apart here
+    if of_its_group(d.derive):
+        return _of_its_row(d.derive, lambda at: num(here[at]))
     v = here[of]
-    if op == "formula":
-        return _formula_value(d.derive.formula, lambda at: num(here[at]))
-    if op in ("difference", "sum", "ratio") or (op == "change_rate" and other is not None):
-        a, b = num(v), num(here[other])
-        if a is None or b is None:
-            return None
-        if op == "difference":
-            return a - b
-        if op == "sum":
-            return a + b
-        return None if b == 0 else (a / b if op == "ratio" else (a - b) / b)
     if op == "share":
         within = d.derive.within
         peers = [k for k in required if within is None or k[within] == key[within]]
@@ -6653,7 +6775,6 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
         ]
         parts = [x for x in (num(r) for r in raw) if x is not None]
         return _loosened(sum(parts) if parts else None, raw)
-    figure = d.figure_of
 
     def row_buckets(n):
         # The public QuerySpec defines previous as the previous time-ordered row,
@@ -6690,7 +6811,7 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
 
     def previous():
         rows = row_buckets(2)
-        return series(figure, key, rows[1]) if len(rows) == 2 else None
+        return series(of, key, rows[1]) if len(rows) == 2 else None
 
     if op == "previous":
         before = previous()
@@ -6705,13 +6826,13 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
         window_buckets = row_buckets(d.derive.periods)
         if len(window_buckets) != d.derive.periods:
             return None
-        cover = [covers(figure, key, x) for x in window_buckets]
+        cover = [covers(of, key, x) for x in window_buckets]
         if "ma_counts_calendar" in ctx.data.readings:
             if any(c is None for c in cover):  # the compiler's: n buckets of its calendar
                 return None
         elif not all(c is True or (c is None and zero) for c in cover):
             return None
-        raw = [v if n == 0 else series(figure, key, x) for n, x in enumerate(window_buckets)]
+        raw = [v if n == 0 else series(of, key, x) for n, x in enumerate(window_buckets)]
         window = [num(r) for r in raw]
         if any(x is None for x in window):
             # Strict: a window holding a NULL bucket (an average's empty one) is NULL.
@@ -7178,12 +7299,18 @@ def _refuse_shown_cut(order: Sequence[Asked], spec: QuerySpec) -> None:
 def _made_ranks(spec: QuerySpec) -> int:
     """Definition table order.asked, no order asked: the rows are first by the figure other
     measures make (the first derived one of two, not read along time: a ratio, a
-    difference; or of a formula, D47), else by the first measure."""
+    difference; or of a formula, D47) and no other such one is made of (D58), else by the
+    first measure."""
+    made = {}
     for i, m in enumerate(spec.measures):
         d = m.derive
         if d is None or d.op in READ_BACK_OPS or d.op == "running_total":
             continue
         if d.other is not None or d.op == "formula":
+            made[i] = _derived_from(d)
+    steps = {ref for read in made.values() for ref in read}
+    for i in made:
+        if i not in steps:
             return i
     # D34: never by a figure over every row, the same in every group.
     return next((i for i, m in enumerate(spec.measures) if m.overall is None), 0)

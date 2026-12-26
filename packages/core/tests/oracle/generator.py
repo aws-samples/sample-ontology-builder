@@ -7397,7 +7397,7 @@ FORMULA_KINDS = (
     "outer",
     "refused",
 )
-FORMULA_REFUSED = ("of_made", "kind", "place", "label")
+FORMULA_REFUSED = ("itself", "kind", "place", "label")
 
 
 def _figures_formula(c: Chooser, places: list[int], depth: int = 2) -> FigureFormula:
@@ -7538,8 +7538,8 @@ def formula_example(c: Chooser, kind: str | None = None) -> Example:
     elif kind == "refused":
         which = c.pick(FORMULA_REFUSED)
         feats.add(f"formula.refused.{which}")
-        if which == "of_made":
-            measures.append(_computed(c, [0, at], "다시"))
+        if which == "itself":
+            measures[at] = _computed(c, [0, at])
         elif which == "place":
             measures.append(_computed(c, [0, at + 5], "없는 것"))
         elif which == "kind":
@@ -7560,6 +7560,318 @@ def formula_example(c: Chooser, kind: str | None = None) -> Example:
     if kind != "refused" and c.chance(0.25):
         t, col, k = c.pick(_conditions_for(w, PAY))
         spec["filters"] = [_cond(c, t, col, k)]
+    return Example(w, QuerySpec(answerable=True, measures=measures, dimensions=dims, **spec), feats)
+
+
+# Definition table derive.chain (D58): figures made of figures made of others, each of the one
+# before it and any other, written in any order: of one row, of a share of an amount made, of
+# two places; cut, kept, labelled and shown by the last; along a calendar (the bucket before,
+# the change, the average or the total so far of one computed on the row, and what is made of
+# that); of two tables' figures, of one moved in time, of one over every row; inside an inner
+# query and outside one; and its refusals, with the one the compiler does not plan yet (a
+# figure read along time of another read so, of a share or of a place).
+CHAIN_KINDS = (
+    "row",
+    "share",
+    "placed",
+    "cut",
+    "compare",
+    "labels",
+    "calendar",
+    "tables",
+    "moved",
+    "overall",
+    "inner",
+    "outer",
+    "refused",
+    "along_made",
+)
+CHAIN_REFUSED = (
+    "itself",
+    "each_other",
+    "round",
+    "place",
+    "label",
+    "share_of_ratio",
+    "sum_of_ratio",
+    "sum_of_share",
+    "running_of_ratio",
+    "share_of_before",
+    "place_of_place",
+)
+
+
+def _amounts(measures: Sequence[Measure]) -> set[int]:
+    """The places of the amounts among them (D58): a sum or a count of rows, what is before one
+    or comes to so far, the sum or the difference of two."""
+    of_amounts = ("sum", "difference", "previous", "running_total")
+    found: set[int] = set()
+    for _ in measures:  # as long as the longest chain of them
+        found |= {
+            i
+            for i, m in enumerate(measures)
+            if (
+                m.aggregation in ("sum", "count") and m.overall is None
+                if m.derive is None
+                else m.derive.op in of_amounts and found.issuperset(m.derive.reads())
+            )
+        }
+    return found
+
+
+def _made_on(c: Chooser, measures: Sequence[Measure], steps: int) -> list[Measure]:
+    """`measures` and `steps` figures more, each of the last one and any other (the first of
+    any two): a sum of amounts alone."""
+    made = list(measures)
+    for step in range(steps):
+        last = len(made) - 1 if step or made[-1].derive is not None else c.int(0, len(made) - 1)
+        two = [last, c.int(0, len(made) - 1)]
+        if c.chance(0.5):
+            two.reverse()
+        ops = ["ratio", "ratio", "difference", "change_rate", "formula"]
+        if set(two) <= _amounts(made):
+            ops += ["sum", "sum", "difference"]
+        label = f"단계{len(made)}"
+        if (op := c.pick(ops)) == "formula":
+            made.append(_computed(c, list(dict.fromkeys(two)), label))
+            continue
+        derive = Derived(op=op, of=two[0], other=two[1])
+        decimals = c.pick([None, None, None, 0, 2])
+        made.append(Measure(label=label, derive=derive, decimals=decimals))
+    return made
+
+
+def _in_any_order(
+    c: Chooser, measures: Sequence[Measure]
+) -> tuple[list[Measure], Callable[[int], int]]:
+    """The measures written in another order, each made of the same ones, and where each is (a
+    place of none of them is as it was)."""
+    order = c.subset(range(len(measures)), len(measures), len(measures))
+    if c.chance(0.4):
+        order.sort()
+
+    def to(place: int) -> int:
+        return order.index(place) if place in order else place
+
+    moved = [
+        m if m.derive is None else m.model_copy(update={"derive": m.derive.moved(to)})
+        for m in (measures[old] for old in order)
+    ]
+    return moved, to
+
+
+def chain_example(c: Chooser, kind: str | None = None) -> Example:
+    """Purchases by one breakdown or two, some of their figures made into others, one on
+    another, in as many as four steps."""
+    w = world(c)
+    kind = kind or c.pick(CHAIN_KINDS)
+    feats = set(w.features) | {f"chain.{kind}"}
+    amount = Measure(table=PAY, aggregation="sum", column="amt", label="합")
+    count = Measure(table=PAY, aggregation="count", label="건수")
+    apart = Condition(table=PAY, column="platform", op="=", value="aos")
+    figures = [
+        amount,
+        count,
+        count.model_copy(update={"label": "한쪽 건수", "filters": [apart]}),
+        Measure(table=PAY, aggregation="avg", column="amt", label="평균"),
+        Measure(table=PAY, aggregation="count_distinct", column="player_id", label="대상 수"),
+        Measure(table=PAY, aggregation="max", column="amt", label="최대"),
+    ]
+    subject = Dimension(table=PAY, column="player_id", label="대상")
+    platform = Dimension(table=PAY, column="platform", label="플랫폼")
+    country = Dimension(table=PLAYERS, column="country", label="국가")
+    dims = c.subset([platform, subject, country], 0 if kind == "row" else 1, 2)
+    base = c.subset(figures, 2, 3)
+    spec: dict[str, Any] = {}
+    period = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    when = Dimension(
+        table=PAY,
+        column=_time_column(w, PAY),
+        label="때",
+        time_grain=c.pick(["day", "week", "month"]),
+        fill=c.chance(0.3),
+    )
+    line = {"op": c.pick([">", "<=", "!="]), "value": c.pick([0, 1, 2, 100])}
+
+    def within() -> int | None:
+        return c.int(0, len(dims) - 1) if len(dims) > 1 and c.chance(0.4) else None
+
+    if kind == "tables":
+        logins = Measure(table=LOGINS, aggregation="count", label="접속")
+        base = [*base[:1], logins, *base[1:]]
+        dims = [Dimension(table=PLAYERS, column="player_id", label="대상")]
+        if c.chance(0.5):
+            dims = [country]
+    elif kind == "moved":
+        base = base[:2]
+        base += [
+            m.model_copy(update={"label": f"직전 {m.label}", "period_shift": "previous"})
+            for m in base
+        ]
+        base = [
+            *base,
+            Measure(label="이번", derive=Derived(op="ratio", of=0, other=1)),
+            Measure(label="직전", derive=Derived(op="ratio", of=2, other=3)),
+        ]
+        spec["period"] = period
+    elif kind == "overall":
+        whole = base[0].model_copy(update={"label": "전체", "overall": Overall()})
+        base = [*base[:2], whole, Measure(label="몫", derive=Derived(op="ratio", of=0, other=2))]
+    if kind in ("share", "calendar"):
+        # An amount made of two, by their sum or their difference.
+        base = [amount, *c.subset(figures[1:3], 1, 2)]
+        op = c.pick(["sum", "difference"])
+        base.append(Measure(label="순액", derive=Derived(op=op, of=0, other=len(base) - 1)))
+    net = len(base) - 1
+    if kind == "share":
+        share = Derived(op="share", of=net, within=within())
+        base.append(Measure(label="비중", derive=share))
+        measures = _made_on(c, base, c.int(0, 2))
+    elif kind == "calendar":
+        dims = [when] if when.fill else [when, *dims[:1]]
+        spec["period"] = c.pick([Period(start=a, end=b) for a, b in PERIODS[:5]])
+        base = _made_on(c, base, c.int(0, 2))
+        for n in range(c.int(1, 2)):
+            of = net if n else c.int(net, len(base) - 1)
+            ops = ["previous", "change_rate", "moving_average"]
+            if of == net:
+                ops += ["running_total", "running_total"]
+            op = c.pick(ops)
+            along = Derived(op=op, of=of, periods=c.int(1, 3) if op == "moving_average" else None)
+            base.append(Measure(label=f"시간 순{n}", derive=along))
+        measures = _made_on(c, base, c.int(0, 2))
+    elif kind == "placed":
+        measures = _made_on(c, base, c.int(1, 2))
+        at = len(measures) - 1
+        placed = [_place(c, of, within()) for of in (at, c.int(0, at))]
+        named = [m.model_copy(update={"label": f"자리{n}"}) for n, m in enumerate(placed)]
+        measures = _made_on(c, [*measures, *named], c.int(1, 2))
+    else:
+        measures = _made_on(c, base, c.int(1 if kind in ("moved", "overall") else 2, 4))
+    if kind == "inner":
+        dims = [subject, *([platform] if c.chance(0.4) else [])]
+        plain = [m.model_copy(update={"decimals": None}) for m in measures]
+        inside, to = _in_any_order(c, plain)
+        agg = c.pick(["avg", "count", "sum", "max", "min"])
+        last = f"m{to(len(measures) - 1)}"
+        outer = [
+            Measure(
+                table="over",
+                aggregation=agg,
+                column=None if agg == "count" else last,
+                label="다시",
+            )
+        ]
+        grouped = len(dims) > 1 and c.chance(0.6)
+        kept = Condition(table="over", column=last, op=">", value=c.pick(["0", "2"]))
+        return Example(
+            w,
+            QuerySpec(
+                answerable=True,
+                over=InnerQuery(measures=inside, dimensions=dims),
+                measures=outer,
+                dimensions=[Dimension(table="over", column="d1", label="기준")] if grouped else [],
+                filters=[kept] if c.chance(0.4) else [],
+            ),
+            feats,
+        )
+    if kind == "outer":
+        inner = InnerQuery(
+            measures=[m.model_copy(update={"decimals": None}) for m in base],
+            dimensions=[subject, platform],
+        )
+        again = [("avg", "m0"), ("count", None), ("max", "m1"), ("sum", "m0")]
+        outer = [
+            Measure(table="over", aggregation=agg, column=column, label=f"다시{i}")
+            for i, (agg, column) in enumerate(c.subset(again, 2, 3))
+        ]
+        measures, _ = _in_any_order(c, _made_on(c, outer, c.int(2, 3)))
+        by = [Dimension(table="over", column="d1", label="기준")] if c.chance(0.6) else []
+        return Example(
+            w, QuerySpec(answerable=True, over=inner, measures=measures, dimensions=by), feats
+        )
+    if kind == "along_made":
+        dims = [when, *dims[:1]] if not when.fill else [when]
+        spec["period"] = period
+        first = c.pick(
+            [
+                Derived(op="previous", of=0),
+                Derived(op="change_rate", of=0),
+                Derived(op="share", of=0, within=0 if len(dims) > 1 else None),
+                _place(c, 0).derive,
+            ]
+        )
+        op = c.pick(["previous", "change_rate", "moving_average"])
+        measures = [amount, count, Measure(label="먼저", derive=first)]
+        of = 2
+        if c.chance(0.5):
+            measures.append(Measure(label="사이", derive=Derived(op="ratio", of=2, other=1)))
+            of = 3
+        along = Derived(op=op, of=of, periods=2 if op == "moving_average" else None)
+        measures.append(Measure(label="다시", derive=along))
+    elif kind == "refused":
+        which = c.pick(CHAIN_REFUSED)
+        feats.add(f"chain.refused.{which}")
+        measures = [amount, count, Measure(label="비율", derive=Derived(op="ratio", of=0, other=1))]
+
+        def more(op: str, of: int, other: int | None = None) -> None:
+            derive = Derived(op=op, of=of, other=other)
+            measures.append(Measure(label=f"더{len(measures)}", derive=derive))
+
+        two = c.pick(["ratio", "difference", "sum"])
+        if which == "itself":
+            more(two, 3, 0)
+        elif which == "each_other":
+            more(two, 4, 0)
+            more(two, 0, 3)
+        elif which == "round":
+            more(two, 5, 0)
+            more(two, 1, 3)
+            more(two, 4, 0)
+        elif which == "place":
+            more(two, 2, c.pick([4, 9, -1]))
+        elif which == "label":
+            held = ConditionTree(figure=MeasureCompare(measure=2, **line))
+            labels = Labels(branches=[LabelBranch(when=held, label="위")])
+            measures.append(Measure(label="구분", labels=labels))
+            more(two, 2, 3)
+        elif which == "share_of_ratio":
+            more("share", 2)
+        elif which == "sum_of_ratio":
+            more("sum", *c.pick([(0, 2), (2, 1)]))
+        elif which == "sum_of_share":
+            more("share", 0)
+            more("sum", *c.pick([(0, 3), (3, 1)]))
+        elif which == "place_of_place":
+            measures.append(_place(c, 2))
+            measures.append(_place(c, 3).model_copy(update={"label": "다시"}))
+        else:
+            dims = [when]
+            spec["period"] = period
+            if which == "running_of_ratio":
+                more("running_total", 2)
+            else:
+                more("previous", 0)
+                more("share", 3)
+    measures, to = _in_any_order(c, measures)
+    last = to(len(measures) - 1)
+    if kind == "cut":
+        spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3), measure=c.pick([last, to(0)]))
+        if c.chance(0.5):
+            spec["sort"] = Sort(measure=last, lowest=c.chance(0.5))
+    elif kind == "compare":
+        spec["compare"] = [MeasureCompare(measure=last, **line)]
+    elif kind == "labels":
+        kept = ConditionTree(figure=MeasureCompare(measure=last, **line))
+        branches = [LabelBranch(when=kept, label="위")]
+        labels = Labels(branches=branches, otherwise=c.pick([None, "아래"]))
+        measures.append(Measure(label="구분", labels=labels))
+    if kind not in ("refused", "along_made"):
+        if "period" not in spec and c.chance(0.4):
+            spec["period"] = period
+        if c.chance(0.25):
+            t, col, k = c.pick(_conditions_for(w, PAY))
+            spec["filters"] = [_cond(c, t, col, k)]
     return Example(w, QuerySpec(answerable=True, measures=measures, dimensions=dims, **spec), feats)
 
 

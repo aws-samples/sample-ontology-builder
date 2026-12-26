@@ -79,6 +79,7 @@ from core.query.spec import (
     QuerySpec,
     RowsIn,
     Window,
+    comes_to,
 )
 
 _NUMBER = re.compile(r"\d+")
@@ -252,18 +253,11 @@ def unheld(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec) -
     numbers = {n for quote in asked for n in _numbers_said(quote)}
     measures = (spec.over or spec).measures
 
-    def held(
-        place: int, quote: str, beside: AbstractSet[int], seen: frozenset[int] = frozenset()
-    ) -> bool:
+    def held(place: int, quote: str, beside: AbstractSet[int]) -> bool:
         """Whether a figure's own dates hold a period, or those of one it is made of, `beside`
         the numbers of its name ("1월, 2월, 3월 가입자")."""
-        if place in kept:
-            return whole.hold(quote, beside) or kept[place].hold(quote, beside)
-        derive = measures[place].derive if 0 <= place < len(measures) else None
-        if derive is None:
-            return True
-        read = set(derive.reads()) - seen
-        return any(held(n, quote, beside, seen | {place}) for n in read)
+        of = comes_to(measures, place)
+        return whole.hold(quote, beside) or any(kept[i].hold(quote, beside) for i in of)
 
     def lost(place: int, figure: Measure) -> bool:
         # The figures a definition is computed of are named by it, not by what is asked of it.
@@ -294,9 +288,10 @@ def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
     March's sign-ups", the month left out below, and "March's grade G sign-ups in all members" are
     written as the same two figures; so are the share of March in this year's, the year left out,
     and in all there are. Which was asked is the writer's to say again (rate_repair), told once.
-    Of a definition's, the periods its name does not say; of one made of more than two (a formula),
-    one that is of them and one that is not. And a metric over another, its own conditions of them
-    and the other counted without: a share within the days kept of every row is one."""
+    Of a definition's, the periods its name does not say; of one made of more than two (a formula,
+    or two that are made of others), one that is of them and one that is not. And a metric over
+    another, its own conditions of them and the other counted without: a share within the days kept
+    of every row is one."""
     asked = periods_said(question, spec)
     if not asked or not _each_its_own(spec):
         return []
@@ -307,9 +302,13 @@ def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
     for m in measures:
         if whole.bounded or m.derive is None:
             continue
-        reads, called, tag = m.derive.reads(), _called(snapshot, m), tag_of(m)
-        for of, beside in permutations(reads, 2):
-            if of not in kept or beside not in kept or kept[beside].bounded:
+        called, tag = _called(snapshot, m), tag_of(m)
+        # The figures of rows it comes to, by which of those it reads: of two that one of these
+        # is made of, that one is asked about.
+        each = [comes_to(measures, x) for x in m.derive.reads()]
+        sides = [(side, i) for side, figures in enumerate(each) for i in figures]
+        for (one, of), (other, beside) in permutations(sides, 2):
+            if kept[beside].bounded or any({of, beside} <= {*figures} for figures in each):
                 continue
             lost = [
                 q
@@ -319,10 +318,10 @@ def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
                 and not any(_names(name, q) for name in called)
             ]
             if lost:
-                second, without = reads.index(beside) > reads.index(of), measures[beside].label
+                second, without = other > one, measures[beside].label
                 kind = "made" if tag is None else "defined"
                 found.append(OneSided(m.label, tuple(lost), without, second, of, kind))
-                if len(reads) > 2:
+                if len(sides) > 2:
                     break
     for place, over in _over(snapshot, spec, question, asked).items():
         if over.share and whole.bounded:
@@ -448,13 +447,12 @@ def with_its_periods(question: str | None, first: QuerySpec, again: QuerySpec) -
 def _made(
     snapshot: KnowledgeSnapshot, measures: Sequence[Measure]
 ) -> list[tuple[str, tuple[int, ...]]]:
-    """The name of each figure made of others, and the places of those: of a metric over another,
-    its own."""
+    """The name of each figure made of others, and the places of those of rows it comes to: of a
+    metric over another, its own."""
     return [
-        (m.label, reads)
+        (m.label, tuple(of))
         for place, m in enumerate(measures)
-        if len(reads := m.derive.reads() if m.derive is not None else (place,)) > 1
-        or _divided_by(snapshot, m) is not None
+        if len(of := comes_to(measures, place)) > 1 or _divided_by(snapshot, m) is not None
     ]
 
 

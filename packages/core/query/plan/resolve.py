@@ -58,6 +58,7 @@ from core.query.plan.resolve_fields import (
     _top_per_group,
     figure_kind,
     incomplete,
+    of_its_group,
     overall_checked,
     ranking,
     set_fields,
@@ -100,6 +101,7 @@ from core.query.spec import (
     Period,
     QuerySpec,
     RelativePeriod,
+    comes_to,
     on_day,
     with_columns,
 )
@@ -533,12 +535,14 @@ def _derived_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, d: Derived) -> 
     fraction."""
     if d.op in RANK_OPS:
         return "double" if d.op in FRACTION_PLACES else "bigint"
-    if d.op in ("difference", "sum") and d.other is not None:
-        of, other = (_inner_type(snapshot, inner, f"m{i}") for i in (d.of, d.other))
-        if sql_type(of) in _WHOLE and sql_type(other) in _WHOLE:
+    if d.op in _ADDED:
+        # Whatever sums and differences these are of in their turn.
+        places = comes_to(inner.measures, *d.reads(), through=_ADDED)
+        kinds = [_inner_type(snapshot, inner, f"m{i}") for i in places]
+        if all(sql_type(kind) in _WHOLE for kind in kinds):
             return "bigint"
-        if sql_type(of) == sql_type(other):
-            return of
+        if len({sql_type(kind) for kind in kinds}) == 1:
+            return kinds[0]
     return "double"
 
 
@@ -548,6 +552,8 @@ def _named_groups(d: Dimension) -> bool:
     return bool(d.bins or d.labels or d.rows_in)
 
 
+# The figures of two that keep the type of both (derived._type).
+_ADDED = frozenset({"difference", "sum"})
 # The whole-number types a sum of two keeps whole (derived._INTEGERS).
 _WHOLE = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})
 
@@ -599,14 +605,6 @@ _OVER_INNER = frozenset({"share", *RANK_OPS})
 _BETWEEN_VALUES = frozenset({"median", "p90", "p95", "p99"})
 
 
-def _of_its_group(d: Derived) -> bool:
-    """A figure made of others of the same group: two's difference, sum, ratio or change
-    from one to the other (no reading along time), or a formula of several."""
-    return d.op in ("difference", "sum", "ratio", "formula") or (
-        d.op == "change_rate" and d.other is not None
-    )
-
-
 def _over(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date, question: str | None
 ) -> BoundSpec:
@@ -619,7 +617,7 @@ def _over(
     for i, m in enumerate(over.measures):
         # Definition table over.inner_cut: the inner query is a question of its own, but
         # one result row of each subject, read along no time (no calendar of its rows).
-        if m.derive is not None and not (_of_its_group(m.derive) or m.derive.op in _OVER_INNER):
+        if m.derive is not None and not (of_its_group(m.derive) or m.derive.op in _OVER_INNER):
             raise Unsupported("over.inner_along", measure=m.label)
         if m.overall is not None:
             raise Unsupported("plan.unplanned", field=f"over.measures[{i}].overall")
@@ -633,7 +631,7 @@ def _over(
         raise Unsupported("plan.unplanned", field="rows_in")
     for i, m in enumerate(spec.measures):
         along = (
-            m.derive is not None and not _of_its_group(m.derive) and m.derive.op not in _OVER_ALONG
+            m.derive is not None and not of_its_group(m.derive) and m.derive.op not in _OVER_ALONG
         )
         if m.rows_in or along:
             # A figure read along time over an inner result: not yet planned.

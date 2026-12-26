@@ -56,6 +56,7 @@ from core.query.spec import (
     Measure,
     MeasureCompare,
     QuerySpec,
+    comes_to,
     condition_columns,
     condition_leaves,
     required,
@@ -439,24 +440,6 @@ def _named_rows(snapshot: KnowledgeSnapshot, table: str, but: str) -> set[str]:
     return found
 
 
-def _figures(level: QuerySpec | InnerQuery, *places: int | None) -> set[int]:
-    """The measures of `level` at `places`, a derived one as those it is made of."""
-    found: set[int] = set()
-    seen: set[int] = set()
-    left = [i for i in places if i is not None]
-    while left:
-        i = left.pop()
-        if i in seen or not 0 <= i < len(level.measures):
-            continue
-        seen.add(i)
-        derived = level.measures[i].derive
-        if derived is None:
-            found.add(i)
-        else:
-            left += derived.reads()
-    return found
-
-
 def _against(level: QuerySpec | InnerQuery) -> list[set[int]]:
     """The measures of `level` it reads one against another: what each figure made of
     others is made of, and what each comparison of figures compares."""
@@ -464,8 +447,9 @@ def _against(level: QuerySpec | InnerQuery) -> list[set[int]]:
     for m in level.measures:
         for branch in m.labels.branches if m.labels is not None else []:
             compared += [x for x in condition_leaves(branch.when) if isinstance(x, MeasureCompare)]
-    made = [_figures(level, i) for i, m in enumerate(level.measures) if m.derive is not None]
-    return made + [_figures(level, c.measure, c.other) for c in compared]
+    made = [i for i, m in enumerate(level.measures) if m.derive is not None]
+    beside = [(i,) for i in made] + [(c.measure, c.other) for c in compared]
+    return [{*comes_to(level.measures, *places)} for places in beside]
 
 
 def _numbered(

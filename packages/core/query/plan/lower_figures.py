@@ -249,19 +249,27 @@ def _along(f: WindowFigure, spine: TimeSpine) -> exp.Expr:
     assert f.periods is not None
     # Of as many buckets as it says, all of them covered and of a value, or none: a window
     # holding a NULL bucket (an average's empty one) is NULL (§2.3).
-    held = over(
-        fragment("sum(:a)", a=col(None, covered_name(f.of))), _rows_up_to(number(f.periods - 1))
-    )
+    held = over(fragment("sum(:a)", a=_covers(f)), _rows_up_to(number(f.periods - 1)))
     valued = over(fragment("count(:a)", a=of.copy()), _rows_up_to(number(f.periods - 1)))
-    average = over(
-        _aggregate("avg", of, input_type=_spine_type(spine, f.of)),
-        _rows_up_to(number(f.periods - 1)),
-    )
+    # A figure computed on the row is averaged as a DOUBLE, whatever it is made of.
+    read = "DECIMAL" if f.counted else _spine_type(spine, f.of)
+    average = over(_aggregate("avg", of, input_type=read), _rows_up_to(number(f.periods - 1)))
     whole = exp.and_(
         exp.EQ(this=held, expression=number(f.periods)),
         exp.EQ(this=valued, expression=number(f.periods)),
     )
     return exp.Case(ifs=[exp.If(this=whole, true=average)])
+
+
+def _covers(f: WindowFigure) -> exp.Expr:
+    """1 where the data covers the bucket for the figure, else 0: for one computed on the row,
+    where it does for every figure that comes to (definition table derive.chain)."""
+    flags: list[exp.Expr] = [
+        exp.EQ(this=col(None, covered_name(x)), expression=number(1)) for x in f.counted
+    ]
+    if (every := all_of(flags)) is None:
+        return col(None, covered_name(f.of))
+    return exp.Case(ifs=[exp.If(this=every, true=number(1))], default=number(0))
 
 
 def _dated(axis: exp.Expr, value: exp.Expr) -> exp.Expr:

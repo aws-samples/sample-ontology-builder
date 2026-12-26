@@ -295,7 +295,7 @@ def formula_refused() -> list[tuple[QuerySpec, object]]:
     """(spec, knowledge) each refused as the plan's (test_plan_check's every code)."""
     last = {"table": "crm.deals", "column": "closed_on", "aggregation": "max", "label": "last"}
     return [
-        (spec(total(), computed(("m0", "*", 2)), computed(("m1", "*", 2), "again")), KNOWN),
+        (spec(total(), computed(("m0", "*", "m1"))), KNOWN),
         (spec(total(), computed(("m0", "/", "m7"))), KNOWN),
         (spec(total(), last, computed(("m0", "/", "m1"))), KNOWN),
     ]
@@ -308,7 +308,7 @@ def test_each_formula_refusal_is_said_by_its_code_and_what_it_names():
             compile_plan(known, s, today_is=T)
         said.append((refused.value.code, refused.value.params))
     assert said == [
-        ("derive.of", {"measure": "again", "ref": 1}),
+        ("derive.cycle", {"measure": "made"}),
         ("derive.of", {"measure": "made", "ref": 7}),
         ("derive.formula_kind", {"measure": "made", "of": "last", "kind": "date"}),
     ]

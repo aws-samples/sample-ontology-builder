@@ -131,6 +131,7 @@ from core.query.spec import (
     Moment,
     QuerySpec,
     RowsIn,
+    comes_to,
     condition_columns,
 )
 from core.query.value_probe import listed_whole
@@ -1697,9 +1698,9 @@ def _as_its_own(
 
     def across(m: Measure) -> bool:
         d = m.derive
-        if d is None or d.of not in of:
+        if d is None or not (d.op in _ACROSS or (d.op == "change_rate" and d.other is None)):
             return False
-        return d.op in _ACROSS or (d.op == "change_rate" and d.other is None)
+        return any(i in of for i in comes_to(measures, d.of))
 
     return spec.over is None and not any(
         across(m) or (i in of and divided(m)) for i, m in enumerate(measures)

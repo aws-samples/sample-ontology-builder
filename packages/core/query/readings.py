@@ -24,7 +24,9 @@ percent is named so too, and is one already.
 A figure over an inner query (spec.over) that is one of an inner figure's values or lies
 among them (their average, least, most, median or percentile, a subject's first or last)
 reads as that figure does: the average of monthly shares is a share (34.81%, never 0.3481
-under "average monthly share"); their sum or count is a number.
+under "average monthly share"); their sum or count is a number. So does the value a figure
+had in the bucket before, and its average over the last few: a rate is not 36.5% in one
+column and 0.3481 in the one of the month before.
 
 The rows keep the value as it is (0.3949); a reading only says how it is shown (39.49%),
 to a person and to whoever reads the answer for them (as_shown: the review of it).
@@ -36,7 +38,14 @@ from typing import Literal
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.query.named_percentages import fraction, named_percent, share_of_rows
-from core.query.spec import FRACTION_PLACES, Condition, InnerQuery, Measure, QuerySpec
+from core.query.spec import (
+    FRACTION_PLACES,
+    Condition,
+    InnerQuery,
+    Measure,
+    QuerySpec,
+    comes_to,
+)
 
 Reading = Literal["percent", "number", ""]
 
@@ -46,6 +55,8 @@ _Counted = tuple[str, str, frozenset[str]]
 _INNER = re.compile(r"m(\d+)")
 # Statistics whose value is one of the values or lies among them: of shares, a share.
 _AMONG = frozenset({"avg", "min", "max", "median", "p90", "p95", "p99", "first", "last"})
+# Figures made of another's values in other buckets, one of them or the average of a few.
+_OF_ITS_VALUES = frozenset({"previous", "moving_average"})
 
 
 def _subject(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
@@ -213,6 +224,9 @@ def _reading(
     op = measure.derive.op if measure.derive is not None else None
     if op in ("share", "change_rate") or op in FRACTION_PLACES:
         return "percent"
+    if measure.derive is not None and op in _OF_ITS_VALUES:
+        of = comes_to(asked.measures, measure.derive.of, through=_OF_ITS_VALUES)
+        return _reading(snapshot, asked.measures[of[0]], asked, inner) if of else "number"
     taken = _INNER.fullmatch(measure.column or "") if measure.table == "over" else None
     if inner is not None and taken is not None and measure.derive is None:
         at = int(taken[1])

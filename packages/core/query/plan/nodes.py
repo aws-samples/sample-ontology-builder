@@ -56,6 +56,7 @@ from core.query.plan.bound import (
     SpecPath,
     TimedMeasure,
     TimelessMeasure,
+    figures_read,
 )
 from core.query.plan.errors import PlanBug
 from core.query.spec import RANK_OPS
@@ -1037,13 +1038,16 @@ class WindowFigure:
     before's value, the change from it, the average of `periods` buckets (only when all
     of them are covered), or the total so far. `observed`: a total of the buckets the
     group has rows in alone, as the answer shows them (D10): the 0 of a bucket laid for no
-    row is none of its values, so before the first one known there is no total."""
+    row is none of its values, so before the first one known there is no total. `counted`:
+    of a figure computed on each row (definition table derive.chain), the counted ones it
+    comes to: its bucket is covered where it is for every one of them."""
 
     name: str
     op: WindowOp
     of: str
     periods: int | None = None
     observed: bool = False
+    counted: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1054,7 +1058,7 @@ class Window(Part):
     figures: tuple[WindowFigure, ...]
 
     def __post_init__(self) -> None:
-        if not isinstance(self.input, _SPINE_ALIGNED):
+        if not _on_calendar(self.input):
             _refuse(self, "a time-ordered window reads a calendar (SpineAligned)")
         for f in self.figures:
             if (f.op == "moving_average") != (f.periods is not None and f.periods >= 1):
@@ -1073,17 +1077,13 @@ class Trim(Part):
     start: date | None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.input, _SPINE_ALIGNED):
+        if not _on_calendar(self.input):
             _refuse(self, "a trim cuts a calendar")
         spine = spine_of(self.input)
         if self.start is None and not spine.back_from_rows:
             _refuse(self, "a trim of the rows' first bucket cuts buckets laid before them")
         if self.start is not None and spine.question_start != self.start:
             _refuse(self, "a trim cuts the calendar where the question's buckets start")
-
-
-SpineAligned = TimeSpine | Window | Trim
-_SPINE_ALIGNED = (TimeSpine, Window, Trim)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1095,8 +1095,17 @@ class Observed(Part):
     input: SpineAligned
 
     def __post_init__(self) -> None:
-        if not isinstance(self.input, _SPINE_ALIGNED):
+        if not _on_calendar(self.input):
             _refuse(self, "the observed rows are cut from a calendar")
+
+
+def _on_calendar(node: object) -> bool:
+    """Whether a relation is SpineAligned: a calendar, figures read along it, its buckets cut
+    to the question's, or figures each bucket's row is computed from its own (definition table
+    derive.chain: what is read along time may be made of others)."""
+    if isinstance(node, Derive):
+        return all(f.of_its_row for f in node.figures) and _on_calendar(node.input)
+    return isinstance(node, TimeSpine | Window | Trim)
 
 
 def spine_of(node: Part) -> TimeSpine:
@@ -1161,6 +1170,8 @@ DeriveOp = Literal[
 # A figure of one other (its share, its place among the rows), or of those its formula reads;
 # the rest read two.
 _OF_ONE = frozenset({"share", "formula", *RANK_OPS})
+# A figure of the rows' others too: how much of their total it is, its place among them.
+_OF_THE_ROWS = frozenset({"share", *RANK_OPS})
 
 
 @dataclass(frozen=True)
@@ -1200,14 +1211,36 @@ class DerivedFigure:
         """It is a row's place among the rows (definition table derive.rank)."""
         return self.op in RANK_OPS
 
+    @property
+    def of_its_row(self) -> bool:
+        """It is computed from its own row's figures alone."""
+        return self.op not in _OF_THE_ROWS
+
+    @property
+    def reads(self) -> tuple[str, ...]:
+        """The figures it is made of, by their names."""
+        if self.formula is not None:
+            return tuple(f"m{x}" for x in figures_read(self.formula))
+        return tuple(x for x in (self.of, self.other) if x is not None)
+
 
 @dataclass(frozen=True, kw_only=True)
 class Derive(Part):
+    """Figures of each row made of its others, all of which are made below: one made of a
+    figure of this node is in a Derive over it (definition table derive.chain)."""
+
     input: Relation
     figures: tuple[DerivedFigure, ...]
 
     def __post_init__(self) -> None:
-        _answers_only(self.input, self)
+        if not all(f.of_its_row for f in self.figures):
+            _answers_only(self.input, self)
+        made = {f.name for f in self.figures}
+        if any(made.intersection(f.reads) for f in self.figures):
+            _refuse(self, "a figure made of another is made after it")
+
+
+SpineAligned = TimeSpine | Window | Trim | Derive
 
 
 @dataclass(frozen=True, kw_only=True)

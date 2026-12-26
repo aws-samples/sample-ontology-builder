@@ -163,6 +163,31 @@ def test_a_statistic_among_an_inner_share_s_values_reads_as_a_share_and_their_su
     assert spec_readings(data, shared, ["평균 기기", "몫"]) == ["number", "percent"]
 
 
+def test_what_a_figure_was_before_and_its_average_read_as_it_does():
+    """A rate of 36.5% beside the one of the month before, never beside 0.3481."""
+    data = known(ALL, ON, ROWS, PER)
+
+    def along(of: Measure, *steps: tuple[str, int]) -> list[str]:
+        made = [
+            Measure(label=f"{op} {at}", derive=Derived(op=op, of=at, periods=3 if n else None))
+            for op, at in steps
+            for n in (op == "moving_average",)
+        ]
+        spec = QuerySpec(answerable=True, measures=[of, *made])
+        return spec_readings(data, spec, [m.label for m in spec.measures])[1:]
+
+    both = (("previous", 0), ("moving_average", 0))
+    assert along(Measure(metric=ON.id, label="비율"), *both) == ["percent", "percent"]
+    for of in (ALL, PER):
+        assert along(Measure(metric=of.id, label="수"), *both) == ["number", "number"]
+    # Of a share made of another figure, one step on; what adds up is a number of its own.
+    parts = Measure(metric=ALL.id, label="전체")
+    assert along(parts, ("share", 0), ("previous", 1)) == ["percent", "percent"]
+    assert along(Measure(metric=ON.id, label="비율"), ("running_total", 0)) == ["number"]
+    # One of no figure there is, or of itself, is refused, and read as nothing more.
+    assert along(parts, ("previous", 7), ("previous", 2)) == ["number", "number"]
+
+
 def test_a_share_in_sql_another_path_wrote_reads_as_a_percent():
     shared = (
         'SELECT CAST(COUNT(DISTINCT CASE WHEN t0."state" = \'on\' THEN t0."gadget_id" END) '

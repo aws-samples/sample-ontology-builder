@@ -148,7 +148,7 @@ FORMERLY_REFUSED: dict[str, tuple[KnowledgeSnapshot, QuerySpec, str | None]] = {
             measures=[Measure(label="직전", derive=Derived(op="previous", of=0))],
             dimensions=[_ON_DAY],
         ),
-        "derive.of",
+        "derive.cycle",
     ),
     "dimension.no_column": (
         SHOP,

@@ -7,7 +7,7 @@ refused where it is written, never compiled nor read as exact.
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Any, Literal, Self, cast, get_args
@@ -905,6 +905,44 @@ class Expression(BaseModel):
                 found += b.then.columns()
             return found + (self.case.otherwise.columns() if self.case.otherwise else [])
         return [c for e in (self.left, self.right, self.sqrt) if e is not None for c in e.columns()]
+
+
+# How many figures may be made one on another, each of the one before: as many as the operations
+# of the longest formula of them (FORMULA_NODES), two to each.
+DERIVE_STEPS = FORMULA_NODES // 2
+
+
+def made_from(
+    measures: Sequence[Measure], *places: int | None, through: Collection[str] | None = None
+) -> list[int]:
+    """The places of every measure those at `places` are made from, their own with them, as they
+    are first read: what one made of others reads, and what those read in their turn (definition
+    table derive.chain), of one made `through` some ops alone where they are named. A place of no
+    measure is none, and one met again is not read again."""
+    found: dict[int, None] = {}
+    left = [place for place in reversed(places) if place is not None]
+    while left:
+        place = left.pop()
+        if place in found or not 0 <= place < len(measures):
+            continue
+        found[place] = None
+        derive = measures[place].derive
+        if derive is not None and (through is None or derive.op in through):
+            left += reversed(derive.reads())
+    return list(found)
+
+
+def comes_to(
+    measures: Sequence[Measure], *places: int | None, through: Collection[str] | None = None
+) -> list[int]:
+    """The places of the measures those at `places` come to, none of them made of others (nor
+    `through` the ops named, where some are): a measure's own, or what every one it is made from
+    comes to, as they are first read."""
+    return [
+        i
+        for i in made_from(measures, *places, through=through)
+        if (d := measures[i].derive) is None or (through is not None and d.op not in through)
+    ]
 
 
 def _written_as[T](value: T, now: Callable[[BaseModel], BaseModel | None]) -> T:

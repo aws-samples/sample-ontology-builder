@@ -117,6 +117,10 @@ PLAN = {
         "{measure}은(는) 안쪽 질의의 값이라 답에 보이지 않습니다: 소수 자리는 답에 보이는 "
         "바깥 수치에 정합니다."
     ),
+    "derive.cycle": (
+        "{measure}: 이 값을 구하는 데 이 값 자신이 들어갑니다. 파생하는 측정값(of, other)의 순서를 "
+        "고치세요."
+    ),
     "derive.fields": (
         "{measure}: 파생 값에는 {fields}을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요."
     ),
@@ -131,7 +135,7 @@ PLAN = {
         "대상의 누적은 대상마다 첫 날을 구한 뒤(over) 그 날로 세고, 비중은 전체를 따로 센 값과 "
         "나눕니다."
     ),
-    "derive.of": "{measure}: 파생 값은 집계한 측정값에서만 만듭니다(없는 순서 {ref}).",
+    "derive.of": "{measure}: 파생 값이 가리키는 측정값이 없습니다(순서 {ref}).",
     "derive.periods": "{measure}: 이동 평균에는 1 이상의 행 수(periods)가 필요합니다.",
     "derive.rank_buckets": (
         "{measure}: 칸 수(buckets)는 ntile에만, ntile에는 반드시 2 이상으로 적습니다({op})."
@@ -155,6 +159,10 @@ PLAN = {
         "{measure}: {table_label}은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 "
         "행입니다. 여러 날의 {of}을(를) 더하면 같은 대상을 날마다 다시 세니 {what}을(를) 구하지 "
         "않습니다.{hint}"
+    ),
+    "derive.too_deep": (
+        "{measure}: 파생 값에서 파생 값을 이어 만드는 것은 {steps}단계까지입니다. 단계를 줄여 "
+        "적으세요."
     ),
     "derive.two": "{measure}: {op}에는 두 측정값(of, other)이 필요합니다.",
     "derive.within": "{measure}: 비중이나 순위를 셀 그룹 {within}은(는) 없는 기준입니다.",
@@ -716,8 +724,10 @@ PERSON = frozenset(
         "condition.sticky_reading",
         "condition.too_deep",
         "condition.too_many",
+        "derive.cycle",
         "derive.fields",
         "derive.not_additive",
+        "derive.too_deep",
         "derive.two",
         "derive.rank_within_whole",
         "derive.within_whole",

@@ -659,13 +659,22 @@ class BoundFormula:
 FigureOperand = BoundFigure | BoundNumber | BoundFormula
 
 
+def figures_read(e: FigureOperand) -> tuple[int, ...]:
+    """The places of the figures a formula reads, each once, as it first reads them."""
+    if isinstance(e, BoundFigure):
+        return (e.measure,)
+    if isinstance(e, BoundNumber):
+        return ()
+    return tuple(dict.fromkeys((*figures_read(e.left), *figures_read(e.right))))
+
+
 @dataclass(frozen=True)
 class BoundDerived:
-    """A figure made from the aggregated ones: `of` and `other` are the places of base
-    measures among the spec's (a place's figure, definition table derive.rank: of any
-    figure not itself a place), `within` a dimension's; a place's direction (`lowest`)
-    and an ntile's buckets; a formula of several base measures (`formula`, whose first is
-    `of`)."""
+    """A figure made from the others of its row: `of` and `other` are the places of two of
+    the spec's measures, base ones or made of others in their turn (definition table
+    derive.chain; a place's figure, derive.rank, is any not itself a place), `within` a
+    dimension's; a place's direction (`lowest`) and an ntile's buckets; a formula of several
+    of them (`formula`, whose first is `of`)."""
 
     index: int
     label: str
@@ -680,9 +689,22 @@ class BoundDerived:
     formula: FigureOperand | None = None
 
     @property
+    def reads(self) -> tuple[int, ...]:
+        """The places of the figures it is made of, each once."""
+        if self.formula is not None:
+            return figures_read(self.formula)
+        return tuple(dict.fromkeys(x for x in (self.of, self.other) if x is not None))
+
+    @property
     def ranks(self) -> bool:
         """It is a row's place among the rows (definition table derive.rank)."""
         return self.op in RANK_OPS
+
+    @property
+    def of_two(self) -> bool:
+        """It is computed on each row from several of its figures: two's difference, sum,
+        ratio or change from one to the other, or a formula of them."""
+        return self.other is not None or self.formula is not None
 
     @property
     def reads_back(self) -> bool:
@@ -990,6 +1012,24 @@ class BoundSpec:
 
     def output_of(self, m: BoundMeasure) -> str:
         return m.name or f"m{m.index}"
+
+    def made_from(self, *places: int) -> tuple[BoundDerived, ...]:
+        """The figures made of others that those at `places` are made from, themselves
+        among them, as they are asked (definition table derive.chain)."""
+        derived = {d.index: d for d in self.derived}
+        found, left = set[int](), list(places)
+        while left:
+            if (place := left.pop()) in derived and place not in found:
+                found.add(place)
+                left += derived[place].reads
+        return tuple(d for d in self.derived if d.index in found)
+
+    def comes_to(self, place: int) -> tuple[int, ...]:
+        """The places of the base measures the figure at `place` comes to: its own, or those
+        every figure it is made from reads that is none."""
+        made = {d.index: d for d in self.made_from(place)}
+        read = {x for d in made.values() for x in d.reads} if made else {place}
+        return tuple(sorted(read - made.keys()))
 
     @property
     def outputs(self) -> int:

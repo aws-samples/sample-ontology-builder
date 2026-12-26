@@ -1390,12 +1390,8 @@ def unranked(spec: BoundSpec) -> int | None:
     difference; never one read along time, nor a share, which orders as its one measure
     or within its groups) or by a formula of them, its place among the measures. None: the
     first measure ranks (ordered). A figure made of the measures is the answer's final one,
-    the others its inputs (2026-12-05: a ratio's rows were shown by its numerator's order)."""
-    return next(
-        (
-            d.index
-            for d in spec.derived
-            if (d.other is not None or d.formula is not None) and not d.along_time
-        ),
-        None,
-    )
+    the others its inputs (2026-12-05: a ratio's rows were shown by its numerator's order), and
+    so is not one that another of those is made of in its turn (definition table derive.chain)."""
+    made = [d for d in spec.derived if d.of_two and not d.along_time]
+    inputs = {place for d in made for place in d.reads}
+    return next((d.index for d in made if d.index not in inputs), None)

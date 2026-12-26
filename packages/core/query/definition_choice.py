@@ -65,6 +65,7 @@ from core.query.spec import (
     Option,
     QuerySpec,
     RowsIn,
+    made_from,
 )
 
 # The options a question back offers at most (grounded_options keeps four).
@@ -1333,28 +1334,21 @@ def _query_reads(
 
 
 def _figure_reads(
-    snapshot: KnowledgeSnapshot,
-    measures: Sequence[Measure],
-    at: int,
-    seen: frozenset[int] = frozenset(),
+    snapshot: KnowledgeSnapshot, measures: Sequence[Measure], at: int
 ) -> set[tuple[str, str]]:
     """The columns the value of the figure `at` of `measures` is of: its expression's, its
     column and its order, its metric's target, and those of the figures it is derived
     from."""
-    if not 0 <= at < len(measures) or at in seen:
-        return set()
-    m = measures[at]
-    found = set(m.expression.columns()) if m.expression is not None else set()
-    if m.table and m.column:
-        found.add((m.table, m.column))
-    if m.table and m.by:
-        found.add((m.table, m.by))
-    metric = next((x for x in snapshot.metrics if x.id == m.metric), None) if m.metric else None
-    if metric is not None and metric.target_column:
-        found.add((metric.table, metric.target_column))
-    if m.derive is not None:
-        for other in m.derive.reads():
-            found |= _figure_reads(snapshot, measures, other, seen | {at})
+    found: set[tuple[str, str]] = set()
+    for m in (measures[i] for i in made_from(measures, at)):
+        found |= {*m.expression.columns()} if m.expression is not None else {*()}
+        if m.table and m.column:
+            found.add((m.table, m.column))
+        if m.table and m.by:
+            found.add((m.table, m.by))
+        metric = next((x for x in snapshot.metrics if x.id == m.metric), None) if m.metric else None
+        if metric is not None and metric.target_column:
+            found.add((metric.table, metric.target_column))
     return found
 
 

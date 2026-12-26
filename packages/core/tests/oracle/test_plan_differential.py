@@ -20,6 +20,7 @@ from oracle.engine import differ
 from oracle.generator import (
     ACROSS_KINDS,
     APART_KINDS,
+    CHAIN_KINDS,
     COMBINED_SHAPES,
     CONDITION_KINDS,
     CONDITION_REFUSED,
@@ -55,6 +56,7 @@ from oracle.generator import (
     RandomChooser,
     _time_column,
     across_example,
+    chain_example,
     code_set_example,
     condition_example,
     day_sense_example,
@@ -1073,6 +1075,36 @@ def test_a_figure_computed_from_others_by_a_formula_answers_as_the_interpreter_c
     print(kind, dict(kinds))
     if kind == "refused":
         assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", CHAIN_KINDS)
+def test_a_figure_made_of_figures_made_of_others_answers_as_the_interpreter_counts(kind):
+    """Definition table derive.chain (D58): figures of two, formulas, shares, places and figures
+    read along time, one made of another in two to five steps and written in any order; cut,
+    kept, labelled and ordered by the last, of two tables, moved in time or over every row,
+    inside an inner query or outside one; each of its refusals refused by both, by the same
+    code. A figure read along time of another read so, of a share or of a place is refused by
+    the table and not planned by the compiler."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = chain_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if kind == "along_made" and out.kind == "unplanned":
+            if out.undefined != "derive.along_made":
+                wrong.append((i, "refused_apart", out.undefined))
+        elif out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned", "unsupported"):
+            wrong.append((i, out.kind, out.detail[:200]))
+        elif kind == "refused" and out.refusal.split(":")[0] != out.undefined:
+            wrong.append((i, "refused_apart", f"{out.refusal[:80]} != {out.undefined}"))
+    print(kind, dict(kinds))
+    if kind in ("refused", "along_made"):
+        assert kinds["refused_both"] + kinds["unplanned"] == n, dict(kinds)
     else:
         assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]

@@ -56,6 +56,7 @@ from core.query.plan.nodes import (
     Beside,
     Combine,
     Derive,
+    DerivedFigure,
     Each,
     Elapsed,
     EveryPartition,
@@ -97,6 +98,7 @@ from core.query.plan.nodes import (
     TimeSpine,
     Trim,
     Window,
+    WindowFigure,
     Within,
     as_of_days,
     children,
@@ -495,12 +497,34 @@ def check_i5(plan: Part) -> None:
 
 def _check_i5(plan: Part) -> None:
     figures = _figures_of(plan)
+    made = {f.name: f for n in walk_own(plan) if isinstance(n, Derive | Window) for f in n.figures}
 
     def readd(
         name: str, what: str, *, along: str | None = None, within: Collection[str] | None = None
     ) -> None:
         """The operation adds over the grain key `along` (a running total), or over every
-        key but those `within` (a share); a sum of two figures over none."""
+        key but those `within` (a share); a sum of two figures over none. A figure made of
+        others adds up as the sums and differences it is made of do (definition table
+        derive.chain), and in a sum of its own row alone what was so far or before of one."""
+        own_row = along is None and within is None
+        left, seen = [name], set[str]()
+        while left:
+            if (at := left.pop()) in seen:
+                continue
+            seen.add(at)
+            f = made.get(at)
+            if f is None:
+                readd_counted(at, what, along=along, within=within)
+            elif isinstance(f, DerivedFigure) and f.op in ("sum", "difference"):
+                left += f.reads
+            elif own_row and isinstance(f, WindowFigure) and f.op in ("previous", "running_total"):
+                left.append(f.of)
+            else:
+                raise PlanBug("bug.additive", measure=at, what=what)
+
+    def readd_counted(
+        name: str, what: str, *, along: str | None, within: Collection[str] | None
+    ) -> None:
         if name not in figures:
             return
         m, ratio, part = figures[name]
