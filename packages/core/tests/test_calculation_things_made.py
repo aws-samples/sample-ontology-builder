@@ -4,6 +4,7 @@ several figures; and things their rows say nothing of, told by the row each belo
 keeps the things the SQL as it was written keeps where the engine runs it. Synthetic tables, in
 the three languages."""
 
+from datetime import date
 from itertools import product
 from statistics import mean, pvariance
 
@@ -20,6 +21,7 @@ from test_calculation_things import (
     faults,
     held,
     kept,
+    made,
     of_each,
     one_so_far,
     open_for,
@@ -564,6 +566,58 @@ def test_a_number_of_rows_over_another_less_one_is_no_limit_a_spec_keeps():
     with pytest.raises(NotComputed):
         Reader(PLANT).things(f"EACH(checks.machine_id, {ok} / ({other} - 1)) < 3")
     assert Reader(PLANT).things(f"EACH(checks.machine_id, {ok} / ({other} - 1)) > 3")[1]
+
+
+SHELVES = table(
+    "studio.shelves",
+    [
+        column("kiln_id", "string", "identifier"),
+        column("night", "date", "time"),
+        column("used", "bigint", "measure", label="Shelves in use"),
+    ],
+    label="Shelves in use",
+    key_columns=["kiln_id", "night"],
+    key_verified=True,
+)
+IN_USE = {
+    "en": defined("Shelves in use", "The shelves in use, by the record of the month's last day."),
+    "ko": defined("쓰는 선반 수", "쓰는 선반의 수. 그 달 마지막 날의 기록을 쓴다."),
+    "ja": defined("使用中の棚数", "使用中の棚の数。その月の最後の日の記録を使う。"),
+}
+LAST = "MAX_BY(shelves.used, shelves.night)"
+
+
+@pytest.mark.parametrize("language", IN_USE)
+def test_the_last_record_each_of_several_has_is_told_as_the_reader_writes_it(language):
+    """2026-12-27: told in the compiler's words, which are of a question's parts and in Korean,
+    one of two readings found the sum of each one's last record and the other the end of a month."""
+    view = STUDIO.model_copy(update={"tables": [*STUDIO.tables, SHELVES]})
+    word = IN_USE[language]
+    [fault] = read_as(word, made(LAST), view=view)
+    assert fault.code == "measure.by_shared" and fault.said.isascii()
+    each = f"SUM(EACH(shelves.kiln_id, {LAST}))"
+    assert f"each kiln_id has a row of its own on one night, and {LAST} is of one" in fault.said
+    assert each in fault.said
+    [first] = read_as(word, made(LAST.replace("MAX", "MIN")), view=view)
+    assert each.replace("MAX", "MIN") in first.said
+    end = "SUM(shelves.used) FILTER (WHERE shelves.night = LAST_DAY_OF_MONTH(shelves.night))"
+    [fault] = read_as(word, made(end), view=view)
+    assert fault.code == "sql" and "SUM(EACH(key, MAX_BY(value, day)))" in fault.said
+    # What it is told is read, and gives the number: k1's 5 of the last night, k2's 4 of its own.
+    may = [date(2026, 5, day) for day in (29, 30, 31)]
+    nights = [("k1", may[0], 9), ("k1", may[2], 5), ("k2", may[0], 7), ("k2", may[1], 4)]
+    found = held(word, made(each), view=view)
+    assert counted(found, {**ROWS, "studio.shelves": nights}, view) == 9
+    # Told apart by two columns, they are not put together by one.
+    by_side = SHELVES.model_copy(
+        update={
+            "columns": [*SHELVES.columns, column("side", "string", "identifier")],
+            "key_columns": ["kiln_id", "side", "night"],
+        }
+    )
+    view = STUDIO.model_copy(update={"tables": [*STUDIO.tables, by_side]})
+    [fault] = read_as(word, made(LAST), view=view)
+    assert "each kiln_id and side has a row" in fault.said and "SUM(" not in fault.said
 
 
 def test_the_studio_of_these_tests_is_the_one_of_the_others():

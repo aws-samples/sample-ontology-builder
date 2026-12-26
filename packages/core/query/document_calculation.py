@@ -361,10 +361,34 @@ def unbound(snapshot: KnowledgeSnapshot, held: HeldDefinition) -> tuple[str, str
     try:
         compile_plan(view, alone(held))
     except PlanRefusal as refused:
-        return refused.code, refused.text
+        return refused.code, _of_each_or_of_one(view, held, refused.params) or refused.text
     except (StopIteration, KeyError) as missing:
         return f"missing.{type(missing).__name__}", ""
     return None
+
+
+def _of_each_or_of_one(
+    view: KnowledgeSnapshot, held: HeldDefinition, told: Mapping[str, Any]
+) -> str:
+    """What is wrong with a value taken of the last row, or the first, where several things have
+    one on the same day (`measure.by_shared`), in the SQL a definition is read into: the
+    compiler's own words are of the parts of a question. Nothing of any other refusal."""
+    by, whom = told.get("by"), str(told.get("whom", "")).split(", ")
+    of = next((m for m in held.measures if m.by is not None and m.by == by), None)
+    if of is None or not whom[0]:
+        return ""
+    name = next(t.name for t in view.tables if t.id == of.table)
+    picked = "MAX_BY" if of.aggregation == "last" else "MIN_BY"
+    one = f"{picked}({name}.{of.column}, {name}.{by})"
+    each = " and ".join(whom)
+    said = f"each {each} has a row of its own on one {by}, and {one} is of one of them"
+    if len(whom) > 1:
+        return f"{said}. EACH tells things apart by one column: all of them are not computed"
+    each = f"EACH({name}.{whom[0]}, {one})"
+    return (
+        f"{said}. The value of each is {each}, and of all of them together an aggregate of that, "
+        f"as the words put them together: SUM({each}) for their total"
+    )
 
 
 def alone(held: HeldDefinition) -> QuerySpec:

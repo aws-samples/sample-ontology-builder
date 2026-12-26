@@ -1537,6 +1537,13 @@ class _Times:
                 "the time of day a question is asked at is not known: count by days, with "
                 "CURRENT_DATE and DATE(x)"
             )
+        if isinstance(e, exp.LastDay):
+            raise NotRead(
+                f"{self.reader._written(e)}: no row is held against the end of its month. The "
+                "record that stands for a month is the last one in it, MAX_BY(value, day), and "
+                "which month is the question's; of several things that each have one, it is an "
+                "aggregate of each one's, SUM(EACH(key, MAX_BY(value, day))) for their total"
+            )
         if isinstance(e, exp.TimestampTrunc):
             raise NotComputed(self.reader._written(e))
         if isinstance(e, exp.Cast):
