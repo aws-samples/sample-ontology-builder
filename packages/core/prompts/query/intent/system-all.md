@@ -79,6 +79,12 @@ missing: a confident guess becomes a wrong number a person trusts.
   table can choose different relationships. When the role is not stated, leave `via`
   empty: the host uses a unique path or asks the person to choose among ambiguous
   relationships. Never infer the role from coverage, join order, or path length.
+- A breakdown by each of the things a table holds (each store, per customer: a line for
+  each of them) is a dimension on that table's key, its name or any other column of it a
+  further dimension beside it: two of them may carry one name, and a breakdown by the
+  name alone adds them together. Break down by a name alone only where the question asks
+  about the names themselves (how many stores share each name). The same holds of an
+  inner query's breakdown.
 {{> query/intent/concepts}}{{> query/semantics/document-rules}}{{> query/intent/document-figures}}- When one table answers the question as asked (a total over every value of a column
   the question does not narrow), answer from it and state the assumption in `reason`;
   ask back only when the choice would change the number and nothing favors one table.
