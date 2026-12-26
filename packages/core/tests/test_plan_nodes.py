@@ -5,11 +5,19 @@ its nodes' sources."""
 import sys
 from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
-from core.query.plan.bound import BoundPredicate, JoinEvidence, OwnRule
+from core.query.plan.bound import (
+    BoundFigure,
+    BoundFormula,
+    BoundNumber,
+    BoundPredicate,
+    JoinEvidence,
+    OwnRule,
+)
 from core.query.plan.errors import PlanBug
 from core.query.plan.nodes import (
     NOT_SNAPSHOT,
@@ -26,6 +34,7 @@ from core.query.plan.nodes import (
     Keep,
     Limit,
     Newest,
+    Observed,
     Output,
     Project,
     Rank,
@@ -130,10 +139,38 @@ def test_i7_a_time_ordered_window_cannot_be_made_over_anything_but_a_calendar():
     assert Window(input=spine, figures=previous).input is spine
     later = Window(input=Trim(input=_back(shown), start=JULY.start), figures=previous)
     assert isinstance(later.input, Trim)
+    refuses(lambda: Trim(input=shown, start=JULY.start), "a trim cuts a calendar")
+    refuses(lambda: Observed(input=shown), "cut from a calendar")
     moving = WindowFigure(name="m1", op="moving_average", of="m0")
     refuses(lambda: Window(input=spine, figures=(moving,)), "number of periods")
     rows_alone = WindowFigure(name="m1", op="previous", of="m0", observed=True)
     refuses(lambda: Window(input=spine, figures=(rows_alone,)), "only a total so far")
+
+
+def test_a_calendar_s_row_is_computed_on_by_its_own_figures_alone():
+    """A share or a place among them makes them the answer's: over the question's buckets only,
+    and read along no time (derive.chain)."""
+    ratio = DerivedFigure(name="m1", op="ratio", of="m0", other="m0")
+    share = DerivedFigure(name="m2", op="share", of="m0")
+    place = DerivedFigure(name="m2", op="rank", of="m0", lowest=False)
+    previous = (WindowFigure(name="m3", op="previous", of="m1"),)
+    back = _back(_shown())
+    trimmed = Trim(input=back, start=JULY.start)
+    assert Window(input=Derive(input=back, figures=(ratio,)), figures=previous)
+    for of_the_rows in (share, place):
+        beside = (ratio, of_the_rows)
+        refuses(lambda made=beside: Derive(input=back, figures=made), "Trim first")
+        answers = Derive(input=trimmed, figures=beside)
+        refuses(lambda on=answers: Window(input=on, figures=previous), "SpineAligned")
+
+
+def test_a_figure_names_those_it_is_made_of_each_once():
+    share = DerivedFigure(name="m3", op="share", of="m0")
+    ratio = DerivedFigure(name="m3", op="ratio", of="m2", other="m0")
+    net = BoundFormula("-", BoundFigure(1), BoundFigure(0))
+    rate = BoundFormula("/", net, BoundFormula("*", BoundFigure(1), BoundNumber(Decimal(100))))
+    formula = DerivedFigure(name="m3", op="formula", of="m1", formula=rate)
+    assert (share.reads, ratio.reads, formula.reads) == (("m0",), ("m2", "m0"), ("m1", "m0"))
 
 
 def _back(shown):

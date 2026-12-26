@@ -347,14 +347,24 @@ def test_amounts_put_together_in_steps_are_one_amount():
     left_of_both = (("sum", 0, 1), ("difference", 2, 0), ("ratio", 3, 2))
     assert stepped(*left_of_both, of=(hours, open_hours)) == "percent"
     assert stepped(*left_of_both, of=(rows("yard.shift", IS["late"]), rows())) == "percent"
-    before = (("sum", 0, 1), ("previous", 2, None), ("ratio", 3, 2))
-    assert stepped(*before, of=(hours, open_hours)) == "percent"
+    for along in ("previous", "running_total", "moving_average"):
+        before = (("sum", 0, 1), (along, 2, None), ("ratio", 3, 2))
+        assert stepped(*before, of=(hours, open_hours)) == "percent", along
+    # Less a mean of its rows, it is no amount.
+    assert stepped(*left_of_both, of=(total("hours", aggregation="avg"), open_hours)) == "number"
     # Of percentages put together over what is none: in percent already. Over the same ones, a
     # part of them.
     percents = (total("uptime_pct"), hours, open_hours)
     over_hours = (("sum", 0, 0), ("sum", 1, 2), ("ratio", 3, 4))
     assert stepped(*over_hours, of=percents) == "number"
     assert stepped(*left_of_both, of=percents[:2]) == "percent"
+    two_sums = (("sum", 0, 1), ("sum", 2, 3), ("ratio", 4, 5))
+    targets, score = total("target_pct", "yard.dock"), total("score")
+    for kept in ((percents[0], targets), (percents[0], score)):
+        assert stepped(*two_sums, of=(*kept, hours, open_hours)) == "number"
+    # Of numbers whose unit nothing says, over the rows: not known to be a fraction.
+    over_rows = (("sum", 0, 1), ("ratio", 3, 2))
+    assert stepped(*over_rows, of=(score, total("crates"), rows())) == "number"
     # A ratio, however many steps below, is no amount.
     of_a_ratio = (("ratio", 0, 1), ("difference", 0, 2), ("ratio", 3, 1))
     assert stepped(*of_a_ratio, of=(hours, open_hours)) == "number"

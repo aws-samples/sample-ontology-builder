@@ -222,10 +222,16 @@ def _tables_of(parts: Iterable[BoundSpec]) -> dict[str, TableKnowledge]:
 
 
 def _met_figures(
-    bound: BoundSpec, shown: Project, axis: GrainKey | None, met: dict[str, TableKnowledge]
+    bound: BoundSpec,
+    shown: Project,
+    axis: GrainKey | None,
+    met: dict[str, TableKnowledge],
+    reads_from: date | None = None,
 ) -> list[MetFigure]:
     """Each figure of a part as §2.3 reads it in a group the part holds no row of: the
-    part's own coverage (its table's newest day and first partition, its period)."""
+    part's own coverage (its table's newest day and first partition, its period). The buckets
+    read back before the period, from `reads_from`, may be before that first partition where
+    the period is not."""
     grouped = shown.input
     assert isinstance(grouped, Aggregate)
     empties = {m.name: m.empty for m in grouped.measures}
@@ -241,13 +247,14 @@ def _met_figures(
         if axis is not None and empty.bucket is not None:
             period = bound.period
             days = ((period.start, period.end),) if period is not None else ()
+            since = empty.covered_from if period is not None else _first_beside(m.table, met)
+            if period is not None and reads_from is not None:
+                first = period.rows_held[1]
+                since = first if first is not None and reads_from < first else None
             coverage = (
                 Coverage(taken=axis.column, days=days)
                 if day is not None and axis.column.name == day and not axis.column.via
-                else Coverage(
-                    until=empty.covered_until,
-                    since=empty.covered_from if period is not None else _first_beside(m.table, met),
-                )
+                else Coverage(until=empty.covered_until, since=since)
             )
             found.append(MetFigure(name=name, adds=adds, coverage=coverage, dated=(axis.name,)))
         else:
@@ -260,12 +267,13 @@ def _meet(
     parts: list[tuple[BoundSpec, Project | Combine]],
     keys: list[GrainKey],
     axis: GrainKey | None,
+    reads_from: date | None = None,
 ) -> Meet:
     figures: list[MetFigure] = []
     met = _tables_of(b for b, _ in parts)
     for bound, rows in parts:
         question = rows.question if isinstance(rows, Combine) else rows
-        figures += _met_figures(bound, question, axis, met)
+        figures += _met_figures(bound, question, axis, met, reads_from)
     ratios = tuple(
         MetRatio(name=f"m{m.index}", above=f"m{m.index}_above", below=f"m{m.index}_below")
         for m in spec.measures
@@ -636,7 +644,7 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
             if isinstance(base.rows, Project):
                 rows = combined[0][1]
             else:
-                rows = _meet(spec, combined, base.keys, axis)
+                rows = _meet(spec, combined, base.keys, axis, reads_from=start)
             question_start = first
     if start is None and len(base.keys) > 1:
         # A calendar of the rows' own buckets is of the rows a figure counts; a figure's
@@ -685,12 +693,15 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
     if question_start is not None or before_rows:
         rel = Trim(input=rel, start=question_start)
     observed = [d for d in spec.dimensions if d.observed]
-    # A sum alone is unknown in a bucket of rows: a count's total is the same either way.
-    sums = {b.output_of(m) for b, _ in base.parts for m in b.measures if m.agg == "sum"}
+    # What may be unknown in a bucket of rows: a sum, and a count its data does not cover there
+    # (of the rows of another table, or of none that hold its conditions). Any other count's
+    # total is the same either way.
+    unknown = {b.output_of(m) for b, _ in base.parts for m in b.measures if m.agg == "sum"}
+    unknown |= {f.name for f in spine.figures if f.coverage != Coverage()}
     running = [
         replace(
             _window_figure(spec, d),
-            observed=bool(observed) and any(f"m{x}" in sums for x in spec.comes_to(d.of)),
+            observed=bool(observed) and any(f"m{x}" in unknown for x in spec.comes_to(d.of)),
         )
         for d in along
         if d.op == "running_total"

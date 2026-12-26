@@ -290,8 +290,10 @@ def test_rows_are_outside_a_calendar_of_the_measured_days_alone():
     assert replace(found, skipped=run).skipped == run
     wrong = [
         {"start": None, "end": None},
+        {"question_start": date(2026, 7, 1)},
         {"beyond": False, "skipped": run},
         {"skipped": ((date(2026, 8, 3), date(2026, 8, 1)),)},
+        {"off": ((date(2026, 7, 3), date(2026, 7, 1)),)},
     ]
     for change in wrong:
         with pytest.raises(PlanBug) as bug:

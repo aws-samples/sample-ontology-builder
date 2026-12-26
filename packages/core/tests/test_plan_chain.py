@@ -31,8 +31,8 @@ from core.query.spec import DERIVE_STEPS, Measure, QuerySpec, comes_to, made_fro
 sys.path.insert(0, str(Path(__file__).parent))
 import test_plan_derived as events
 from test_plan_formula import DAY, DEALS, MONTH, WON, by_rep, computed
-from test_plan_ranks import KNOWN, REP, TEAM, T, answered, place, spec, total
-from test_query_semantics import snapshot
+from test_plan_ranks import KNOWN, REP, ROWS, TEAM, T, answered, place, spec, total
+from test_query_semantics import column, snapshot, table
 
 
 def two(op: str, of: int, other: int | None = None, label: str = "", **extra) -> dict:
@@ -182,6 +182,15 @@ def test_a_place_by_what_two_places_make_is_taken_after_it():
     # The place by the amount over that by the deals: 7 over 2 of R7, 1 over 1 of R1.
     placed = {"R7": 1, "R5": 2, "R6": 2, "R4": 4, "R3": 5, "R1": 6, "R2": 6, "R8": None}
     assert by_rep(got) == placed
+    # A place by a day is a number: R1's last deal is the latest, its amount the most.
+    last = total("last", column="closed_on", aggregation="max")
+    late = [place("rank", 0), place("rank", 1, label="late"), two("difference", 3, 2, "later")]
+    _, got = answered(spec(total(), last, *late))
+    assert {rep: n for rep, n in by_rep(got).items() if rep in ("R1", "R2", "R7")} == {
+        "R1": 0,
+        "R2": 5,
+        "R7": -5,
+    }
 
 
 def _read(written: list[dict]) -> list[Measure]:
@@ -234,6 +243,43 @@ def test_a_net_amount_runs_up_and_is_averaged_over_the_months():
     ]
 
 
+def test_what_an_amount_was_before_and_so_far_is_added_to_it():
+    """A sum of its own row alone: of two days, and of the total so far."""
+    along = [two("previous", 0), two("running_total", 0)]
+    days = {"start": date(2026, 7, 1), "end": date(2026, 7, 9)}
+    made = [two("sum", 0, 1), two("sum", 2, 0)]
+    _, got = answered(spec(total(), *along, *made, dimensions=[DAY], period=days))
+    # The deal of the 7th has no amount: none of that day, nor of it and the next.
+    assert [(row[1], row[4], row[5]) for row in got][1:] == [
+        (70.0, 130.0, 200.0),
+        (95.0, 165.0, 320.0),
+        (90.0, 185.0, 405.0),
+        (85.0, 175.0, 485.0),
+        (70.0, 155.0, 540.0),
+        (None, None, None),
+        (50.0, None, 570.0),
+        (40.0, 90.0, 600.0),
+    ]
+
+
+def test_a_total_so_far_of_an_amount_and_a_count_starts_where_both_are_known():
+    """R8's first deal has no amount, so the two make nothing on its day and there is no total up
+    to it: the days before it, of no deal, are none of R8's and add no 0 (D10)."""
+    later = ("d10", "R8", "B", "won", 30.0, date(2026, 7, 9))
+    days = {"start": date(2026, 7, 1), "end": date(2026, 7, 9)}
+    made = [two("sum", 0, 1), two("running_total", 2)]
+    asked = spec(total(), DEALS, *made, dimensions=[DAY, REP], period=days)
+    _, got = answered(asked, rows={"crm.deals": [*ROWS["crm.deals"], later]})
+    assert [row[2:] for row in got if row[1] == "R8"] == [
+        (None, 1, None, None),
+        (30.0, 1, 31.0, 31.0),
+    ]
+    assert [row[2:] for row in got if row[1] == "R1"] == [
+        (60.0, 1, 61.0, 61.0),
+        (40.0, 1, 41.0, 102.0),
+    ]
+
+
 def test_a_month_one_of_its_figures_is_not_known_in_is_in_no_average_of_what_they_make():
     """The visits are held up to the 2nd of March, the events after it too."""
     held = events.VISITS.model_copy(update={"newest_date": "2026-03-02"})
@@ -258,6 +304,55 @@ def test_a_month_one_of_its_figures_is_not_known_in_is_in_no_average_of_what_the
     alone = _read([two("moving_average", 0, periods=2)])
     got, _ = events.answer(events.spec([*sides, *alone], [events.month()], spring), rows, known)
     assert [row[-1] for row in got] == [20.0, 40.0]
+    # Measured to February, a visit of March is counted, but March is no month held of them.
+    before = events.VISITS.model_copy(update={"newest_date": "2026-02-28"})
+    got, _ = events.answer(asked, rows, snapshot([events.EVENTS, before, events.TAKEN]))
+    assert got[0] == (date(2026, 3, 1), 30.0, 1, 29.0, None)
+
+
+def test_a_month_before_a_table_s_first_day_is_unknown_beside_another_table_s_rows():
+    """February has events and is before the first day visits were kept: not 0 visits, for a
+    figure of them alone or for one made of both."""
+    kept = {"temporal_partition_keys": ["day"], "latest_partition": {"day": "2026-04-30"}}
+    kept["earliest_partition"] = {"day": "2026-03-01"}
+    known = snapshot([events.EVENTS, events.VISITS.model_copy(update=kept), events.TAKEN])
+    rows = {
+        "x.events": [events.event(date(2026, m, 3), "A", 10.0 * m) for m in (2, 3, 4)],
+        "x.visits": [(date(2026, 3, 2), "u1"), (date(2026, 4, 2), "u1")],
+    }
+    sides = [events.TOTAL, events.VISITED, *_read([two("difference", 0, 1)])]
+    before = _read([two("previous", 1), two("previous", 2)])
+    spring = events.Period(start=date(2026, 3, 1), end=date(2026, 4, 30))
+    asked = events.spec([*sides, *before], [events.month()], spring)
+    got, _ = events.answer(asked, rows, known)
+    assert got == [
+        (date(2026, 3, 1), 30.0, 1, 29.0, None, None),
+        (date(2026, 4, 1), 40.0, 1, 39.0, 1, 29.0),
+    ]
+
+
+def test_a_total_so_far_has_no_value_before_the_first_month_shown_its_count_is_known_in():
+    """Counted to the end of February, of no row then: March is the first month shown, of rows
+    another table has or of rows none of which hold the count's condition (D10)."""
+    held = {"newest_date": "2026-02-28"}
+    counted = [events.TOTAL, events.VISITED]
+    visits = events.VISITS.model_copy(update=held)
+    rows = {"x.events": [events.event(date(2026, 3, 3), "B", 30.0)], "x.visits": []}
+    so_far = _read([two("running_total", 1)])
+    got, _ = events.answer(
+        events.spec([*counted, *so_far], [events.month()]),
+        rows,
+        snapshot([events.EVENTS, visits, events.TAKEN]),
+    )
+    assert got == [(date(2026, 3, 1), 30.0, None, None)]
+    kind = events.Condition(table="x.events", column="kind", op="=", value="A")
+    of_a_kind = events.ROWS.model_copy(update={"label": "A", "filters": [kind]})
+    got, _ = events.answer(
+        events.spec([events.TOTAL, of_a_kind, *so_far], [events.month()]),
+        rows,
+        snapshot([events.EVENTS.model_copy(update=held), events.TAKEN]),
+    )
+    assert got == [(date(2026, 3, 1), 30.0, None, None)]
 
 
 def test_an_average_over_the_months_of_whole_numbers_is_a_fraction():
@@ -265,9 +360,12 @@ def test_an_average_over_the_months_of_whole_numbers_is_a_fraction():
     kept = events.Condition(table="x.events", column="kind", op="!=", value="B")
     counted[1] = counted[1].model_copy(update={"filters": [kept]})
     made = _read([two("sum", 0, 1), two("moving_average", 2, periods=2)])
-    got, _ = events.answer(events.spec([*counted, *made], [events.month()]))
+    asked = events.spec([*counted, *made], [events.month()])
+    got, _ = events.answer(asked)
     # Two rows and one in January, one and one in February, two and two in March.
     assert [row[1:] for row in got] == [(1, 1, 2, 2.5), (2, 2, 4, 3.0)]
+    # Read as a DOUBLE: Trino cuts the average of exact numbers to their own places.
+    assert 'AVG(CAST("m2" AS DOUBLE))' in events.compiled(asked).sql
 
 
 # ---- what is done with it ------------------------------------------------------------
@@ -334,17 +432,43 @@ def test_inside_an_inner_query_and_outside_one():
 
 
 def test_a_whole_number_of_an_inner_query_is_one_outside():
-    """Counts added and taken away one on another are counts still; with an amount, none."""
-    made = [two("sum", 0, 1), two("difference", 2, 0), two("sum", 3, 2)]
+    """Counts added and taken away one on another are counts still; with an amount, or a rate of
+    two of them, none."""
+    counted = (two("sum", 0, 1), two("difference", 2, 0), two("sum", 3, 2))
+    apart = (two("ratio", 0, 1), two("difference", 2, 1), two("difference", 3, 0))
     team = {"table": "over", "column": "d1", "label": "team"}
 
-    def of(first: dict) -> str:
+    def of(first: dict, made: tuple[dict, ...] = counted) -> str:
         each = {"measures": [first, DEALS, *made], "dimensions": [REP, TEAM]}
         most = {"table": "over", "aggregation": "max", "column": "m4", "label": "most"}
         planned, _ = answered(spec(most, over=each, dimensions=[team]))
         return project_of(planned.plan).outputs[-1].sql_type
 
-    assert (of(WON), of(total("won"))) == ("BIGINT", "DOUBLE")
+    assert (of(WON), of(total("won")), of(WON, apart)) == ("BIGINT", "DOUBLE", "DOUBLE")
+
+
+@pytest.mark.parametrize(
+    "first, second, outside",
+    [
+        ("seats", "floor", "BIGINT"),  # whole numbers of two sizes
+        ("price", "fee", "DECIMAL(12,2)"),
+        ("price", "rate", "DOUBLE"),
+    ],
+)
+def test_what_is_left_of_two_inner_figures_is_of_their_one_type(first, second, outside):
+    """A number with a point of its own keeps it, twice taken away from too."""
+    kinds = {"price": "decimal(12,2)", "fee": "decimal(12,2)", "rate": "decimal(5,4)"}
+    kinds |= {"seats": "int", "floor": "smallint"}
+    amounts = [column(name, kind, "measure") for name, kind in kinds.items()]
+    keys = [column(name, "string", "code") for name in ("rep_id", "team")]
+    most = [total(f"most {x}", column=x, aggregation="max") for x in (first, second)]
+    left = [two("difference", 0, 1), two("difference", 2, 1)]
+    each = {"measures": [*most, *left], "dimensions": [REP, TEAM]}
+    top = {"table": "over", "aggregation": "max", "column": "m3", "label": "top"}
+    asked = spec(top, over=each, dimensions=[{"table": "over", "column": "d1", "label": "team"}])
+    known = snapshot([table("crm.deals", [*keys, *amounts])])
+    planned = compile_plan(known, asked, today_is=T)
+    assert project_of(planned.plan).outputs[-1].sql_type == outside
 
 
 def test_a_figure_over_every_row_is_read_beside_them():
@@ -356,6 +480,13 @@ def test_a_figure_over_every_row_is_read_beside_them():
         "A": pytest.approx(350 / 560 - 5 / 9),
         "B": pytest.approx(210 / 560 - 4 / 9),
     }
+    # Placed by its part of all, beside a share of the amounts alone: each is of its groups.
+    beside = [two("ratio", 0, 1), place("rank", 2), two("share", 0)]
+    _, got = answered(spec(total(), everyone, *beside, dimensions=[TEAM]))
+    assert [(team, place_, part) for team, *_, place_, part in got] == [
+        ("A", 1, pytest.approx(350 / 560)),
+        ("B", 2, pytest.approx(210 / 560)),
+    ]
     with pytest.raises(PlanRefusal) as refused:
         # Its share is of every group again: a figure over every row is no group's.
         compile_plan(
@@ -400,6 +531,9 @@ def chains_refused() -> list[tuple[QuerySpec, object]]:
         (spec(total(), DEALS, two("share", 0), two("sum", 1, 2, "added")), KNOWN),
         (spec(total(), DEALS, rate, two("running_total", 2), dimensions=[DAY]), KNOWN),
         (spec(total(), two("previous", 0), two("share", 1), dimensions=[DAY]), KNOWN),
+        (spec(total(), last, two("sum", 1, 0, "added")), KNOWN),
+        (spec(last, two("share", 0)), KNOWN),
+        (spec(last, two("running_total", 0), dimensions=[DAY]), KNOWN),
     ]
 
 
@@ -421,6 +555,10 @@ def test_each_refusal_is_said_by_its_code_and_what_it_names():
         ("derive.not_additive", {"measure": "added", "of": "share 0 None"}),
         ("derive.not_additive", {"measure": "running_total 2 None", "of": "rate"}),
         ("derive.not_additive", {"measure": "share 1 None", "of": "previous 0 None"}),
+        # A day is no number, and no amount either: the reason that names what to do is said.
+        ("derive.not_additive", {"measure": "added", "of": "last"}),
+        ("derive.not_additive", {"measure": "share 0 None", "of": "last"}),
+        ("derive.not_additive", {"measure": "running_total 0 None", "of": "last"}),
     ]
 
 

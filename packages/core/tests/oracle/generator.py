@@ -7583,6 +7583,7 @@ CHAIN_KINDS = (
     "overall",
     "inner",
     "outer",
+    "held",
     "refused",
     "along_made",
 )
@@ -7597,6 +7598,8 @@ CHAIN_REFUSED = (
     "sum_of_share",
     "running_of_ratio",
     "share_of_before",
+    "share_of_overall",
+    "before_of_overall",
     "place_of_place",
 )
 
@@ -7660,11 +7663,56 @@ def _in_any_order(
     return moved, to
 
 
+def _held_in_part(c: Chooser) -> Example:
+    """What is made of an amount, unknown on some rows, and of a count, or of two counts, of one
+    table or of two, read along the days each was measured to hold, and what is made of that."""
+    pay, paid = _event_table(c, PAY, 12)
+    tables, rows = [pay], {PAY: paid}
+    amount = Measure(table=PAY, aggregation="sum", column="amt", label="합")
+    count = Measure(table=PAY, aggregation="count", label="건수")
+    apart = Condition(table=PAY, column="platform", op="=", value="aos")
+    other = count.model_copy(update={"label": "한쪽 건수", "filters": [apart]})
+    if two := c.chance(0.5):
+        logins, seen = _event_table(c, LOGINS, 8)
+        tables, rows = [*tables, logins], {**rows, LOGINS: seen}
+        other = Measure(table=LOGINS, aggregation="count", label="접속")
+    if c.chance(0.4):
+        rows[PAY] = [
+            (day, who, None if c.chance(0.5) else amt, *more) for day, who, amt, *more in paid
+        ]
+    base = c.pick([[amount, count], [amount, other], [count, other]])
+    base.append(
+        Measure(label="순액", derive=Derived(op=c.pick(["sum", "difference"]), of=0, other=1))
+    )
+    read = c.subset(["running_total", "moving_average", "previous", "change_rate"], 1, 2)
+    for op in read:
+        along = Derived(op=op, of=2, periods=c.int(1, 3) if op == "moving_average" else None)
+        base.append(Measure(label=op, derive=along))
+    when = Dimension(
+        table=PAY,
+        column="paid_on",
+        label="때",
+        time_grain=c.pick(["day", "week", "month"]),
+        fill=c.chance(0.3),
+    )
+    dims = [when]
+    if not two and not when.fill and c.chance(0.7):
+        dims.append(Dimension(table=PAY, column="platform", label="플랫폼"))
+    asked: dict[str, Any] = {}
+    if len(dims) > 1 or c.chance(0.6):
+        asked["period"] = c.pick([Period(start=a, end=b) for a, b in PERIODS[:5]])
+    measures, _ = _in_any_order(c, _made_on(c, base, c.int(0, 1)))
+    spec = QuerySpec(answerable=True, measures=measures, dimensions=dims, **asked)
+    return Example(_world_of(tables, rows, {"chain.held"}), spec, {"chain.held"})
+
+
 def chain_example(c: Chooser, kind: str | None = None) -> Example:
     """Purchases by one breakdown or two, some of their figures made into others, one on
     another, in as many as four steps."""
-    w = world(c)
     kind = kind or c.pick(CHAIN_KINDS)
+    if kind == "held":
+        return _held_in_part(c)
+    w = world(c)
     feats = set(w.features) | {f"chain.{kind}"}
     amount = Measure(table=PAY, aggregation="sum", column="amt", label="합")
     count = Measure(table=PAY, aggregation="count", label="건수")
@@ -7750,6 +7798,15 @@ def chain_example(c: Chooser, kind: str | None = None) -> Example:
     else:
         measures = _made_on(c, base, c.int(1 if kind in ("moved", "overall") else 2, 4))
     if kind == "inner":
+        if c.chance(0.4):
+            # A rate of two whole numbers beside one of them: no whole number itself.
+            measures = [
+                *figures[1:3],
+                Measure(label="비율", derive=Derived(op="ratio", of=1, other=0)),
+            ]
+            two = c.pick([(2, 0), (0, 2), (2, 1)])
+            apart_by = Derived(op="difference", of=two[0], other=two[1])
+            measures = _made_on(c, [*measures, Measure(label="차", derive=apart_by)], 0)
         dims = [subject, *([platform] if c.chance(0.4) else [])]
         plain = [m.model_copy(update={"decimals": None}) for m in measures]
         inside, to = _in_any_order(c, plain)
@@ -7843,6 +7900,15 @@ def chain_example(c: Chooser, kind: str | None = None) -> Example:
         elif which == "sum_of_share":
             more("share", 0)
             more("sum", *c.pick([(0, 3), (3, 1)]))
+        elif which.endswith("_of_overall"):
+            whole = amount.model_copy(update={"label": "전체", "overall": Overall()})
+            apart_of = Derived(op=c.pick(["difference", "ratio"]), of=0, other=2)
+            if which == "share_of_overall":
+                apart_of = apart_of.model_copy(update={"op": "difference"})
+            else:
+                dims, spec["period"] = [when], period
+            measures = [amount, count, whole, Measure(label="비율", derive=apart_of)]
+            more("share" if which == "share_of_overall" else "previous", 3)
         elif which == "place_of_place":
             measures.append(_place(c, 2))
             measures.append(_place(c, 3).model_copy(update={"label": "다시"}))
@@ -7930,6 +7996,22 @@ def _event_table(c: Chooser, id_: str, most: int) -> tuple[TableKnowledge, list[
     return _table(id_, columns, **known), rows
 
 
+def _world_of(tables: list[TableKnowledge], rows: dict[str, list[tuple]], feats: set[str]) -> World:
+    """A world of these tables alone, of no join and nothing registered."""
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 9, 27, tzinfo=UTC),
+        analysis_runs=[],
+        tables=tables,
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    return World(snapshot, rows, set(feats))
+
+
 def beyond_example(c: Chooser, kind: str | None = None) -> Example:
     kind = kind or c.pick(BEYOND_KINDS)
     feats = {f"beyond.{kind}"}
@@ -8004,22 +8086,18 @@ def beyond_example(c: Chooser, kind: str | None = None) -> Example:
         value: Any = said if op in ("in", "not in") else said[0]
         if op == "between":
             value = sorted([said[0], said[-1]])
+        if len(days) > 1 and c.chance(0.5):
+            # Every day between two there are rows of, and those of the rows between.
+            first = c.int(0, len(days) - 2)
+            apart = (days[c.int(first + 1, len(days) - 1)] - days[first]).days
+            if apart > 1:
+                op = "not in"
+                value = [(days[first] + timedelta(days=n)).isoformat() for n in range(1, apart)]
         filters.append(Condition(table=PAY, column="paid_on", op=op, value=value))
         if c.chance(0.3):
             filters.append(platform.model_copy(update={"value": "ios"}))
     spec = QuerySpec(answerable=True, measures=measures, dimensions=dims, filters=filters)
-    snapshot = KnowledgeSnapshot(
-        project_id="p",
-        version=1,
-        created_at=datetime(2026, 9, 27, tzinfo=UTC),
-        analysis_runs=[],
-        tables=tables,
-        joins=[],
-        code_domains=[],
-        concepts=[],
-        metrics=[],
-    )
-    return Example(World(snapshot, rows, set(feats)), spec, feats)
+    return Example(_world_of(tables, rows, feats), spec, feats)
 
 
 # ======================================================================================
