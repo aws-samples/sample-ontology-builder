@@ -1122,8 +1122,9 @@ def test_one_row_of_each_thing_is_kept_as_the_interpreter_counts(kind):
     """Definition table cond.one_row (D60): the condition on the question's rows, on one figure's,
     in a tree, of a parent's row, in labels and a case, in an inner query, on another table's rows
     and on each of two tables that meet; what is asked of the row kept against what it is picked
-    among; read in time by another date, or by the one that says which it is (refused); and a
-    parent's number averaged over rows that count none twice, or some."""
+    among; read in time by another date, or by the one that says which it is (refused); as the state
+    of the day the period ends; and a parent's number averaged over rows that count none twice, or
+    some."""
     kinds: Counter = Counter()
     wrong = []
     n = max(200, N // 10)
@@ -1132,7 +1133,9 @@ def test_one_row_of_each_thing_is_kept_as_the_interpreter_counts(kind):
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
         # (a tree of a figure's own beside a calendar of a parent's parents' groups is no plan's)
-        if out.kind not in ("match", "refused_both", *(["unplanned"] * (kind == "time"))):
+        # (nor is the state of a day beside a figure of other rows: one period read in two ways)
+        handed_on = kind == "time" or (kind == "as_of" and out.undefined)
+        if out.kind not in ("match", "refused_both", *(["unplanned"] if handed_on else [])):
             wrong.append((i, out.kind, out.detail[:200]))
         if kind == "averaged" and out.kind == "match" and (twice := _averaged_twice(ex)):
             wrong.append((i, "averaged", twice))

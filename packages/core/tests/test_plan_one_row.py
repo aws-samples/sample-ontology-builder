@@ -4,14 +4,17 @@ of it. Both the compiled SQL (on DuckDB) and the interpreter answer, and every n
 counted by hand. Synthetic data."""
 
 import json
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 from oracle.engine import differ
+from pydantic import ValidationError
 from sqlglot import exp, parse_one
 
 from core.query.parent_figures import parent_over_child
-from core.query.plan import compile_plan
+from core.query.plan import PlanRefusal, compile_plan
+from core.query.plan.as_of import as_of_its_end
+from core.query.plan.errors import Unsupported
 from core.query.spec import (
     ColumnRef,
     Condition,
@@ -197,6 +200,138 @@ def test_a_period_is_of_the_row_kept_and_never_along_what_says_which_it_is():
     # A figure read in time is held to its own condition alone.
     whole = asked(CHECKS, dimensions=[month], own=[one(CHECKS, "no", by="on_day")])
     assert answered(whole)
+
+
+def _up_to(day: date, start: date | None = None) -> Period:
+    return Period(start=start or day, end=day, column=ColumnRef(table=CHECKS, column="sent_on"))
+
+
+def test_the_state_of_a_day_is_of_the_rows_up_to_the_end_of_the_period():
+    state = one(CHECKS, "no", by="sent_on", as_of=True)
+    # At the end of January the last sent of a is its first, of b its first.
+    assert answered(asked(CHECKS, state, period=JANUARY)) == [(2, 2 + 7)]
+    # The first day of the period is not read: both were sent before the 31st.
+    assert answered(asked(CHECKS, state, period=_up_to(D(2026, 1, 31)))) == [(2, 2 + 7)]
+    assert answered(asked(CHECKS, state, period=_up_to(D(2026, 2, 1)))) == [(2, 3 + 7)]
+    # Before anything was sent there is none, and with no period the last of all.
+    assert answered(asked(CHECKS, state, period=_up_to(D(2026, 1, 5)))) == [(0, 0)]
+    assert answered(asked(CHECKS, state)) == [(2, 5 + 11)]
+    # What else is asked of the row is asked of the one of that day.
+    assert answered(asked(CHECKS, state, CHECKED, period=_up_to(D(2026, 2, 1)))) == [(1, 7)]
+    both = ConditionTree(all_of=[state, CHECKED])
+    assert answered(asked(CHECKS, both, period=_up_to(D(2026, 2, 1)))) == [(1, 7)]
+    # Each figure its own, over one inner query too.
+    rows, nights = (m.model_copy(update={"filters": [state]}) for m in figures(CHECKS))
+    spec = QuerySpec(answerable=True, measures=[rows, nights], period=_up_to(D(2026, 2, 1)))
+    assert answered(spec) == [(2, 3 + 7)]
+    inner = InnerQuery(
+        measures=[nights], dimensions=[Dimension(table=CHECKS, column="state", label="state")]
+    )
+    most = Measure(table="over", aggregation="max", column="m0", label="most")
+    spec = QuerySpec(answerable=True, measures=[most], over=inner, period=_up_to(D(2026, 2, 1)))
+    assert answered(spec) == [(7,)]
+
+
+def test_the_state_of_a_day_holds_the_whole_of_that_day():
+    at = [
+        column("id", "bigint", "identifier"),
+        column("no", "string", "code"),
+        column("at", "timestamp", "time"),
+    ]
+    marks = "d.marks"
+    known_marks = snapshot([table(marks, at, **KEY)])
+    held = {
+        marks: [
+            (1, "a", datetime(2026, 1, 31, 8, 0)),
+            (2, "a", datetime(2026, 1, 31, 23, 59, 59)),
+            (3, "a", datetime(2026, 2, 1, 0, 0)),
+        ]
+    }
+    last = Measure(table=marks, aggregation="max", column="id", label="last")
+    state = one(marks, "no", by="at", as_of=True)
+    end = Period(
+        start=D(2026, 1, 1), end=D(2026, 1, 31), column=ColumnRef(table=marks, column="at")
+    )
+    spec = QuerySpec(answerable=True, measures=[last], filters=[state], period=end)
+    assert answered(spec, known_marks, held) == [(2,)]
+
+
+def test_the_state_of_a_day_beside_what_else_reads_the_period_is_not_answered():
+    state = one(CHECKS, "no", by="sent_on", as_of=True)
+    # Each month has an end of its own, whichever date it is of, and where the rows are grouped.
+    month, seen = (
+        Dimension(table=CHECKS, column=of, time_grain="month", label="month")
+        for of in ("sent_on", "on_day")
+    )
+    most = Measure(table="over", aggregation="max", column="m0", label="most")
+    inner = InnerQuery(measures=figures(CHECKS), dimensions=[seen], filters=[state])
+    for spec in (
+        asked(CHECKS, state, period=JANUARY, dimensions=[month]),
+        asked(CHECKS, state, period=JANUARY, dimensions=[seen]),
+        QuerySpec(answerable=True, measures=[most], over=inner, period=JANUARY),
+    ):
+        out = differ(KEYED, spec, ROWS)
+        assert (out.kind, out.refusal.split(":")[0]) == ("refused_both", "condition.one_row_period")
+        with pytest.raises(PlanRefusal) as several:
+            compile_plan(KEYED, spec, today_is=T)
+        said = {"column": "sent_on", "column_label": "sent_on", "each": "no"}
+        assert several.value.params == said
+    labels = Labels(branches=[LabelBranch(when=state, label="last")], otherwise="before")
+    shipped = RowsIn(table=LOANS, subject=CHECKS)
+    for spec in (
+        asked(CHECKS, own=[state], period=JANUARY),  # the nights of every row beside it
+        asked(CHECKS, none_of(state), period=JANUARY),
+        asked(CHECKS, state, none_of(one(CHECKS, "state", by="sent_on", as_of=True))),
+        asked(CHECKS, ConditionTree(any_of=[state, CHECKED]), period=JANUARY),
+        asked(CHECKS, dimensions=[Dimension(table=CHECKS, label="kept", labels=labels)]),
+        asked(CHECKS, state, period=JANUARY, rows_in=[shipped]),
+        asked(CHECKS, one(CHECKS, "no", by="state", as_of=True), period=JANUARY),
+    ):
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(KEYED, spec, today_is=T)
+        assert refused.value.code == "plan.unplanned"
+    with pytest.raises(ValidationError):
+        OneRow(table=CHECKS, each=["no"], as_of=True)  # a state is put in order by a day
+
+
+def test_the_state_of_a_day_is_written_into_what_the_row_is_picked_among():
+    state = one(CHECKS, "no", by="sent_on", among=[CHECKED], as_of=True)
+    spec = asked(CHECKS, state, period=JANUARY)
+    said = as_of_its_end(KEYED, spec)
+    up_to = Condition(table=CHECKS, column="sent_on", op="<", value="2026-02-01")
+    assert said.period is None
+    assert said.filters == [one(CHECKS, "no", by="sent_on", among=[CHECKED, up_to])]
+    # A question that asks for no state is as it was.
+    plain = asked(CHECKS, one(CHECKS, "no", by="on_day"), period=JANUARY)
+    assert as_of_its_end(KEYED, plain) is plain
+    with pytest.raises(PlanRefusal) as unknown:
+        compile_plan(KEYED, asked(CHECKS, one(CHECKS, "no", by="gone", as_of=True)), today_is=T)
+    assert unknown.value.code == "column.unknown"
+
+
+def test_nothing_else_is_read_in_the_period_of_a_state():
+    state = one(CHECKS, "no", by="sent_on", as_of=True)
+    by_state = Dimension(table=CHECKS, column="state", label="state")
+    spec = asked(CHECKS, state, period=JANUARY, dimensions=[by_state])
+    inner = InnerQuery(measures=spec.measures, dimensions=[by_state], filters=[state])
+    over = QuerySpec(answerable=True, measures=spec.measures, over=inner, period=JANUARY)
+    assert as_of_its_end(KEYED, spec).period is None and as_of_its_end(KEYED, over).period is None
+
+    def with_one(part, *names: str) -> list:
+        return [part.model_copy(update={name: ["said"]}) for name in names]
+
+    read = with_one(spec, "parts", "funnel", "during", "windows", "rows_in", "near", "top_share")
+    read += [over.model_copy(update={"over": x}) for x in with_one(inner, "windows", "rows_in")]
+    read.append(over.model_copy(update={"over": inner.model_copy(update={"period": JANUARY})}))
+    rows, nights = spec.measures
+    for m in with_one(nights, "rows_in", "gap", "between", "window", "period_shift"):
+        read.append(spec.model_copy(update={"measures": [rows, m]}))
+    for d in with_one(by_state, "rows_in", "membership"):
+        read.append(spec.model_copy(update={"dimensions": [d]}))
+    for beside in read:
+        with pytest.raises(Unsupported) as refused:
+            as_of_its_end(KEYED, beside)
+        assert refused.value.params == {"field": "one_row.as_of"}
 
 
 # A tool of a shed, the shed's newest left out by a rule; a loan of a tool, one of none.

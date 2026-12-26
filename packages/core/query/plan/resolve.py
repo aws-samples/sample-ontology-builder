@@ -27,6 +27,7 @@ from core.knowledge.model import (
 from core.query.default_filter import defaulted_by
 from core.query.held import tag_of
 from core.query.over_columns import as_inner_columns, direct_dimensions
+from core.query.plan.as_of import as_of_its_end
 from core.query.plan.bound import (
     Additivity,
     BoundDimension,
@@ -286,7 +287,7 @@ def _resolved(
 ) -> BoundSpec:
     if not spec.answerable:
         raise ResolveError("answer.unanswerable", reason=spec.reason or "답할 수 없는 질문입니다.")
-    spec = on_day(spec, today)
+    spec = as_of_its_end(snapshot, on_day(spec, today))
     # Its applied default filters' scope: a selected path must reach that scope.
     snapshot = with_scope_orphans(snapshot, spec.defaulted, held_on(snapshot, spec))
     if spec.parts:

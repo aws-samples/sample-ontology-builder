@@ -8109,8 +8109,9 @@ def beyond_example(c: Chooser, kind: str | None = None) -> Example:
 # Where the condition stands: on the question's rows, on one figure's, among its own conditions
 # or beside them (the two are other numbers), in a tree, of the row's parent or that one's, under
 # a figure made of two, in labels and in a case of the row, in an inner query, on the rows of
-# another table, on each of two tables that meet, with the question read in time, and under a
-# parent's number averaged (counted once of each parent, or not).
+# another table, on each of two tables that meet, with the question read in time, as the state of
+# the day its period ends, and under a parent's number averaged (counted once of each parent, or
+# not).
 ONE_ROW_KINDS = (
     "rows",
     "figure",
@@ -8124,6 +8125,7 @@ ONE_ROW_KINDS = (
     "elsewhere",
     "tables",
     "time",
+    "as_of",
     "averaged",
     "overall",
 )
@@ -8415,6 +8417,24 @@ def one_row_example(c: Chooser, kind: str | None = None) -> Example:
             filters = [one]
         else:
             measures = [counted, own(summed, one)]
+    elif kind == "as_of":
+        state = _one_row(c, by=c.pick(["shipped_on", "shipped_on", "paid_on"]), as_of=True)
+        days = sorted(DAYS)[:6]
+        if c.chance(0.85):
+            read = c.pick([None, "paid_on", "shipped_on"])
+            first = c.int(0, 5)
+            of_day = ColumnRef(table=PAY, column=read) if read else None
+            more["period"] = Period(start=days[first], end=days[c.int(first, 5)], column=of_day)
+        if c.chance(0.55):
+            filters = [ConditionTree(all_of=[state, leaf]) if c.chance(0.3) else state]
+            filters += [leaf] if c.chance(0.4) else []
+        else:
+            # Each figure of the state, but where the last is of every row.
+            whole = [own(m, state, *([leaf] if c.chance(0.4) else [])) for m in (counted, summed)]
+            measures = [whole[0], summed if c.chance(0.15) else whole[1]]
+        if c.chance(0.1):
+            when = Dimension(table=PAY, column="paid_on", label="때", time_grain="month")
+            dims = [when]
     elif kind == "averaged":
         each = c.pick(
             [["player_id"], ["player_id"], ["player_id", "paid_on"], ["order_no"], ["paid_on"]]

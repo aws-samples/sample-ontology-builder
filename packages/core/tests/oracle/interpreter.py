@@ -578,6 +578,13 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # its end (the last of the rows up to it) and the things whose last row is in it: the question's
 # period, a time bucket, a window or a rows_in's own days on it are refused, never read as one of
 # the two. A row of no value in a column of `each` is of no thing.
+# Its second reading is asked for by name (`as_of`): the state of a day. The rows that can be the
+# thing's are then those of a day in `by` no later than the last of the question's period (a row of
+# no day is not known to be); the period is asked of nothing else, and its first day is not read.
+# With no period every row can be, as without the word. The question has one period and it is of
+# the state alone: every row its figures count is one kept so. A time bucket is of several ends:
+# refused as above. Not covered: a state asked where a row counted need not be it, a figure of
+# other rows beside it, or anything else the period is read by.
 # It is a condition on a row as any is (D36), of the row's own table or of one it reaches N:1, and
 # has three values: a row that is not picked is another row of its thing, one of no thing is
 # neither, and no more is one that reaches no row of the table, or one its rules leave out. A
@@ -1422,7 +1429,7 @@ def _kept_of_each(data: Data, x: contract.OneRow) -> dict[int, bool | None]:
             if None in thing or not kept_by_rules(data, x.table, r):
                 continue
             found[id(r)] = False
-            if all(condition_holds(data, x.table, r, c) for c in x.among):
+            if _can_be_kept(data, x, r):
                 can_be.setdefault(thing, []).append(r)
         for thing, those in can_be.items():
             alike = _first_of(data.table(x.table), x, those)
@@ -1430,6 +1437,50 @@ def _kept_of_each(data: Data, x: contract.OneRow) -> dict[int, bool | None]:
             found[id(alike[taken])] = True
         data.kept_one[said] = found
     return data.kept_one[said]
+
+
+STATE_OF = "the state of "
+
+
+def _state_asked(spec: QuerySpec) -> tuple[QuerySpec, date | None]:
+    """D60: a question of the state of a day, as one of no period, and that day."""
+    asked = spec.over if spec.over is not None else spec
+
+    def whole(conditions: Iterable[Written]) -> list[contract.OneRow]:
+        found = []
+        for c in conditions:
+            if isinstance(c, contract.ConditionTree):
+                found += whole(c.all_of)
+                found += [c.one_row] if c.one_row is not None and c.one_row.as_of else []
+        return found
+
+    counted = [m for m in asked.measures if m.derive is None and m.labels is None]
+    apart = [len(whole(m.filters)) for m in counted]
+    together = len(whole(asked.filters))
+    if together + sum(apart) != sum(1 for x in _one_rows(spec) if x.as_of):
+        raise uncovered("plan.unplanned", "the state of a day of a row that need not be it")
+    if not together and (not apart or 0 in apart):
+        raise uncovered("plan.unplanned", "the state of a day beside other rows")
+    groups = [*spec.dimensions, *(asked.dimensions if asked is not spec else [])]
+    if any(d.time_grain for d in groups):
+        raise Undefined("condition.one_row_period", "a state of several days")
+    others = [spec.rows_in, spec.windows, spec.during, spec.near, spec.funnel, spec.parts]
+    others += [x for m in asked.measures for x in (m.rows_in, m.window, m.between, m.gap)]
+    others += [m.period_shift for m in asked.measures] + [d.rows_in for d in groups]
+    if any(others):
+        raise uncovered("plan.unplanned", "the period of a state read by more than it")
+    return spec.model_copy(update={"period": None}), spec.period.end if spec.period else None
+
+
+def _can_be_kept(data: Data, x: contract.OneRow, r: dict) -> bool:
+    """D60: whether the row can be the one of its thing: it holds the condition's own conditions
+    and, of the state of a day, is of a day no later than it."""
+    if x.as_of:
+        last = next(y.removeprefix(STATE_OF) for y in data.readings if y.startswith(STATE_OF))
+        day = r[x.by]
+        if last != "None" and (day is None or day.isoformat()[:10] > last):
+            return False
+    return all(condition_holds(data, x.table, r, c) for c in x.among)
 
 
 def _first_of(table: TableKnowledge, x: contract.OneRow, rows: list[dict]) -> list[dict]:
@@ -1470,21 +1521,22 @@ def _one_rows(node: Any) -> Iterator[contract.OneRow]:
 
 
 def _ways_taken(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    rows: dict[str, list[tuple]],
+    readings: frozenset[str],
 ) -> list[str]:
     """D60: each way of taking one of the rows alike of every thing that has several, as a
     reading: none where no thing has."""
     asked = {x.model_dump_json(exclude={"via"}): x for x in _one_rows(spec)}
-    data = Data(snapshot, rows)
+    data = Data(snapshot, rows, readings)
     several: dict[str, int] = {}
     for said, x in asked.items():
         _one_row_checked(data, x)  # wherever it is asked, whether or not any row is read
         table = data.table(x.table)
         can_be: dict[tuple, list[dict]] = {}
         for r in data.rows[x.table]:
-            if kept_by_rules(data, x.table, r) and all(
-                condition_holds(data, x.table, r, c) for c in x.among
-            ):
+            if kept_by_rules(data, x.table, r) and _can_be_kept(data, x, r):
                 can_be.setdefault(tuple(r[c] for c in x.each), []).append(r)
         for thing, those in can_be.items():
             if None not in thing and len(alike := _first_of(table, x, those)) > 1:
@@ -4627,11 +4679,14 @@ def interpret(
         found = membership_answer(snapshot, spec, rows, readings, shown)
         return _decimals_shown(snapshot, spec, found)
     snapshot, rows = _combined(snapshot, spec, rows)
+    if any(x.as_of for x in _one_rows(spec)) and not any(r.startswith(STATE_OF) for r in readings):
+        spec, last = _state_asked(spec)
+        readings |= {f"{STATE_OF}{last}"}
     if any(True for _ in _one_rows(spec)) and not any(
         r.startswith(ONE_ROW_TAKEN) for r in readings
     ):
         # D60: rows alike in every order, each as right, one for the whole answer.
-        ways = _ways_taken(snapshot, spec, rows)
+        ways = _ways_taken(snapshot, spec, rows, readings)
         found = [
             interpret(snapshot, spec, rows, readings | {way}, shown, counted_only=counted_only)
             for way in ways or [f"{ONE_ROW_TAKEN}{{}}"]

@@ -11808,8 +11808,10 @@ export interface components {
          *     alike in every column of `each`, those that hold every condition of `among`, the one
          *     latest by `by` (`earliest`: the earliest), then by each of `then`, then by the table's
          *     counted key; by no `by`, where nothing says which, the one of the least key. Its columns
-         *     are the table's own; `via`: the joins from the counted rows to it, as a condition's. Only
-         *     code writes one, where it places a definition: no tool schema shows it.
+         *     are the table's own; `via`: the joins from the counted rows to it, as a condition's.
+         *     `as_of`: the state at the end of the question's period, of the rows up to it by `by`
+         *     (plan/as_of.py). Only code writes one, where it places a definition: no tool schema shows
+         *     it.
          */
         OneRow: {
             /** Table */
@@ -11838,6 +11840,11 @@ export interface components {
              * @default []
              */
             among: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
+            /**
+             * As Of
+             * @default false
+             */
+            as_of: boolean;
         };
         /**
          * OntopRun

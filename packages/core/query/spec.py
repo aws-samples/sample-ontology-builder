@@ -976,6 +976,18 @@ def on_day[T](value: T, day: date) -> T:
     return _written_as(value, dated)
 
 
+def states_among[T](value: T, those: Callable[[OneRow], list[Condition]]) -> T:
+    """A spec, or a part of one, with each row kept of each thing `as_of` a day kept among the rows
+    `those` says of it too, and of no day any more."""
+
+    def among(x: BaseModel) -> BaseModel | None:
+        if not isinstance(x, OneRow) or not x.as_of:
+            return None
+        return x.model_copy(update={"as_of": False, "among": [*x.among, *those(x)]})
+
+    return _written_as(value, among)
+
+
 def one_rows(value: object) -> Iterator[OneRow]:
     """Each condition of the one row kept of each thing a spec, or a part of one, writes, wherever
     it does."""
@@ -1097,8 +1109,10 @@ class OneRow(BaseModel):
     alike in every column of `each`, those that hold every condition of `among`, the one
     latest by `by` (`earliest`: the earliest), then by each of `then`, then by the table's
     counted key; by no `by`, where nothing says which, the one of the least key. Its columns
-    are the table's own; `via`: the joins from the counted rows to it, as a condition's. Only
-    code writes one, where it places a definition: no tool schema shows it."""
+    are the table's own; `via`: the joins from the counted rows to it, as a condition's.
+    `as_of`: the state at the end of the question's period, of the rows up to it by `by`
+    (plan/as_of.py). Only code writes one, where it places a definition: no tool schema shows
+    it."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1109,10 +1123,11 @@ class OneRow(BaseModel):
     earliest: bool = False
     then: list[RowOrder] = Field(default=[], max_length=4)
     among: list[Condition | ConditionTree] = Field(default=[], max_length=16)
+    as_of: bool = False
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:
-        if self.by is None and (self.earliest or self.then):
+        if self.by is None and (self.earliest or self.then or self.as_of):
             raise PydanticCustomError("one_row_order", "a row is put in order by a column first")
         return self
 
