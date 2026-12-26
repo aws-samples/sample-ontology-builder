@@ -63,16 +63,21 @@ _TWO = "문서의 계산과 지표의 계산이 다릅니다"
 
 
 def told_by_calculation(
-    snapshot: KnowledgeSnapshot, d: DocumentDefinition, others: Sequence[DocumentDefinition]
+    snapshot: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    others: Sequence[DocumentDefinition],
+    counts: Sequence[str] = (),
 ) -> DocumentDefinition:
     """`d`, each metric it is pending of that its calculation tells moved to those it is
-    (`equivalent`) or is not (`metrics`). `others`: the definitions it is held among."""
-    form = as_read(snapshot, d, others) if d.pending and d.calculation else None
+    (`equivalent`) or is not (`metrics`). `others`: the definitions it is held among. `counts`:
+    metrics that may count what it names (core.knowledge.metric_names), kept where told."""
+    asked = [*d.pending, *counts]
+    form = as_read(snapshot, d, others) if asked and d.calculation else None
     # An average over rows that repeat what it is of is more than its own measure says.
     if form is None or (d.calculation and d.calculation.pair):
         return d
     view, valid = with_field_columns(snapshot), _valid(snapshot)
-    told = {i: _is_one(view, form, valid[i], valid) for i in d.pending if i in valid}
+    told = {i: _is_one(view, form, valid[i], valid) for i in asked if i in valid}
     one, two = ([i for i, found in told.items() if found is x] for x in (True, False))
     return d.model_copy(
         update={

@@ -644,8 +644,9 @@ def still_held(
     Measured outcomes stand as measured while their metric is unchanged. One whose word is
     written with its abbreviation is compared with the metrics either form names too
     (metric_names). One pending of a metric is told by its calculation where that was read
-    since (metrics_told). One read as rows where its words name a figure another defines,
-    whatever document says it, is no more than its words (figures_named.built_on)."""
+    since (metrics_told), and so is one a metric may count. One read as rows where its words
+    name a figure another defines, whatever document says it, is no more than its words
+    (figures_named.built_on)."""
     from core.knowledge.definition_structure import StructuredDefinition, compare
     from core.knowledge.figures_named import built_on
     from core.knowledge.metric_names import MetricNames
@@ -681,7 +682,8 @@ def still_held(
             metrics = list(dict.fromkeys([*metrics, *now]))
             equivalent = [i for i in equivalent if i not in now]
         now_held = {"metrics": metrics, "pending": pending, "equivalent": equivalent}
-        d = told_by_calculation(snapshot, names.beside(d.model_copy(update=now_held)), held)
+        d = names.beside(d.model_copy(update=now_held))
+        d = told_by_calculation(snapshot, d, held, names.counts(d))
         if d.metrics or d.pending or d.terms or d.usable or d.named or d.read_as_words:
             kept.append(d)
     return kept

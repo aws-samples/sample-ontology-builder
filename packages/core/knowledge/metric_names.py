@@ -6,13 +6,17 @@ given what the document says. A word may be written with its abbreviation ("Cost
 and is named by either. Found here, where a question reads the definition (document_definitions.
 still_held): what the question is given of it stays as it was, and a question computing the metric
 is asked which is meant, or told that a document defines the word (core.query.definition_choice).
+
+A count of what a word names is called by it in every language, each with an ending of its own
+("Damaged crate count", "破損箱数"). That a metric is one is said by what it computes, and what the
+counts of a project are called by those of its whole tables (`MetricNames.counts`).
 """
 
 import re
 from collections import defaultdict
 from functools import cached_property
 
-from core.knowledge.definition_structure import StructuredDefinition, compare
+from core.knowledge.definition_structure import StructuredDefinition, _counts_rows, compare
 from core.knowledge.document_definitions import (
     _ENDINGS,
     Canon,
@@ -20,6 +24,7 @@ from core.knowledge.document_definitions import (
     canonical,
     metrics_named,
 )
+from core.knowledge.figures_named import _rows_called
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.knowledge.name_collisions import _initials, names_of
 from core.knowledge.semantics import _norm
@@ -101,6 +106,44 @@ class MetricNames:
             found[at] = [*found[at], m.id]
             why = why | {m.id: told.reason}
         return d.model_copy(update={**found, "reasons": why})
+
+    @cached_property
+    def _counts(self) -> dict[str, set[str]]:
+        """What each metric that counts the rows of its table, or a key of them, is named."""
+        return {
+            i: {self._canon(n) for n in names_of(m)}
+            for i, m in self.valid.items()
+            if not m.divide_by
+            and _counts_rows(self.snapshot, m.table, m.aggregation, m.target_column)
+        }
+
+    @cached_property
+    def _count_endings(self) -> set[str]:
+        """What a count is called after what it counts ("count" of "crate count", "数" of "箱数"):
+        as the counts of every row of a table are, after what the catalog calls those rows. No
+        list of them is kept, each language having its own."""
+        found: set[str] = set()
+        for i, names in self._counts.items():
+            if self.valid[i].filters:
+                continue
+            of = StructuredDefinition(mapped=True, table=self.valid[i].table)
+            for row in {self._canon(n) for n in _rows_called(self.snapshot, of)}:
+                found |= {n[len(row) :] for n in names if n.startswith(row)}
+        return found - {""}
+
+    def counts(self, d: DocumentDefinition) -> list[str]:
+        """The metrics that count what `d`'s word names, besides those it is compared with: called
+        by the word, then as a count is. Only of a word a calculation is held of, which tells
+        whether the metric counts the same rows (core.query.metrics_told.told_by_calculation)."""
+        if d.calculation is None or d.calculation.held is None:
+            return []
+        word, known = self._canon(d.word), {*d.metrics, *d.equivalent, *d.pending}
+        after = {
+            i: {n[len(word) :] for n in names if n.startswith(word)} - {""}
+            for i, names in self._counts.items()
+            if i not in known
+        }
+        return [i for i, endings in after.items() if endings and endings & self._count_endings]
 
 
 def _unended(name: str) -> set[str]:
