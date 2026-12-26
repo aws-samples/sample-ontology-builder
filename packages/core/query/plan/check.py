@@ -117,7 +117,11 @@ from core.sqltree import DIALECT
 
 def unconsumed(plan: Part, spec: BoundSpec) -> list[str]:
     used = consumed(plan)
-    return sorted(p for p in spec.set_fields if not covers(used, p))
+    # Every one there is (fill) is what a calendar or a roster adds: the grouping its breakdown
+    # makes reads the breakdown, never that.
+    return sorted(
+        p for p in spec.set_fields if not (p in used if p.endswith(".fill") else covers(used, p))
+    )
 
 
 def check_i1(plan: Part, spec: BoundSpec) -> None:
@@ -543,9 +547,14 @@ def check_i10(plan: Part, spec: BoundSpec) -> None:
         missing = [r for r in spec.rules_of(s.table.id) if r not in kept]
         if missing:
             raise PlanBug("bug.semi_rules", table=s.table.id, rules=len(missing))
-    for n in walk(plan):
+    for n in walk_own(plan):
         if isinstance(n, Roster):
             _check_roster(n, spec)
+        elif isinstance(n, InnerRows) and spec.inner is not None:
+            # An inner query's things are its own question's, never the outer's.
+            for inside in walk_own(n.query):
+                if isinstance(inside, Roster):
+                    _check_roster(inside, spec.inner)
     for member in (n for n in walk(plan) if isinstance(n, MembershipRows)):
         for scope in (member.input, *member.lookups):
             own = list(walk_own(scope))

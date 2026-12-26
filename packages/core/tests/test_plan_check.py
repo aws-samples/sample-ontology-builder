@@ -161,6 +161,15 @@ def test_i1_a_plan_that_leaves_a_set_field_out_is_a_bug():
     bug("bug.unconsumed", check_i1, forgot, bound, said={"fields": "top.lowest, top.n"})
 
 
+def test_i1_a_breakdown_read_is_no_reading_of_every_one_it_asks_for():
+    """Its days grouped, the days of no row are left out still (Dimension.fill)."""
+    day = Dimension(table="dw.orders", column="ordered_on", label="일", time_grain="day")
+    bound, plan = planned(measures=[amount()], dimensions=[day])
+    check_i1(plan, bound)
+    asked = replace(bound, set_fields=bound.set_fields | {"dimensions[0].fill"})
+    bug("bug.unconsumed", check_i1, plan, asked, said={"fields": "dimensions[0].fill"})
+
+
 def test_i1_what_the_reason_claims_is_no_field_a_plan_consumes():
     """A spec's `said` (what its reason claims, quoted: query/said.py) is held to the SQL
     and the rows after the plan, like the reason itself (ANSWER_FIELDS): no node reads it."""

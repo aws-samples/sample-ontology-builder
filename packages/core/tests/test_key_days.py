@@ -16,7 +16,15 @@ from core.query.contradiction import contradiction
 from core.query.plan import Unsupported, compile_plan
 from core.query.plan.check import check_i17
 from core.query.plan.errors import PlanBug
-from core.query.spec import Condition, Measure, Period, QuerySpec
+from core.query.spec import (
+    Condition,
+    ConditionTree,
+    Dimension,
+    InnerQuery,
+    Measure,
+    Period,
+    QuerySpec,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import differ
@@ -209,7 +217,6 @@ def test_one_figure_s_own_conditions_asking_one_column_two_values_are_refused_by
 def test_an_inner_query_s_key_day_is_its_own_period():
     # The oracle's draw 8513: the inner query fixes the partition key to a day, no period.
     from core.query.key_days import as_period
-    from core.query.spec import Dimension, InnerQuery
 
     inner = InnerQuery(
         measures=[Measure(table="o.daily", aggregation="count", label="n")],
@@ -224,3 +231,26 @@ def test_an_inner_query_s_key_day_is_its_own_period():
     lifted = as_period(SNAPSHOT, spec)
     assert lifted.over is not None and lifted.over.filters == []
     assert lifted.over.period is not None and str(lifted.over.period.start) == BEFORE_NEWEST
+
+
+@pytest.mark.parametrize("own", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_key_day_all_the_rows_of_an_inner_query_hold_is_its_period_inside_a_tree(own, nested):
+    # As of a question not asked over: the newest day is not read and then held to another.
+    named = Condition(table="o.daily", column="player_id", op="is not null")
+    day: Condition | ConditionTree = on_key("=", BEFORE_NEWEST)
+    held = [ConditionTree(all_of=[ConditionTree(all_of=[day]) if nested else day, named])]
+    spec = QuerySpec(
+        answerable=True,
+        over=InnerQuery(
+            measures=[
+                Measure(
+                    table="o.daily", aggregation="count", label="n", filters=held if own else []
+                )
+            ],
+            dimensions=[Dimension(table="o.daily", column="player_id", label="대상")],
+            filters=[] if own else held,
+        ),
+        measures=[Measure(table="over", column="m0", aggregation="sum", label="행 수")],
+    )
+    _same_on_all(spec, day_of_rows(BEFORE_NEWEST))

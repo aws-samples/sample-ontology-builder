@@ -845,6 +845,11 @@ def test_a_table_out_of_reach_of_the_default_is_still_refused_not_dropped():
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(known, applied, today_is=T)
     assert refused.value.code == "across.unreachable"
+    # Written twice on a's column, neither is a share of b's.
+    twice = [*applied.filters, applied.filters[0].model_copy()]
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, applied.model_copy(update={"filters": twice}), today_is=T)
+    assert refused.value.code == "across.unreachable"
     # Region b's own condition of another kind is no share of the default: still refused.
     service = Condition(table=REGION_B, column="service", op="=", value="svc-x")
     with pytest.raises(PlanRefusal) as refused:

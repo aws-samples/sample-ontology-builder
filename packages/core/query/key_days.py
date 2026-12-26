@@ -82,13 +82,18 @@ def as_period(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     reads its own rows by its own period. And the days written as a condition on a
     time column stored as text (_text_days)."""
     if spec.over is not None:
-        spec = spec.model_copy(update={"over": _text_days(snapshot, _lifted(snapshot, spec.over))})
+        spec = spec.model_copy(update={"over": _dated(snapshot, spec.over)})
+    return _dated(snapshot, spec)
+
+
+def _dated[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) -> Q:
+    """One question, asked itself or asked over, with the days its conditions fix as its period."""
     flat = _flat(spec)
     read = _text_days(snapshot, _lifted(snapshot, flat))
     return spec if read is flat else read  # written as it was, where nothing was read so
 
 
-def _flat(spec: QuerySpec) -> QuerySpec:
+def _flat[Q: (QuerySpec, InnerQuery)](spec: Q) -> Q:
     """The spec with each all_of at the top of its conditions (the question's, a figure's
     own) written as its conditions, each its own: the same rows kept (every row holds each),
     so that a key's day or a text time's days written inside one is read as one written

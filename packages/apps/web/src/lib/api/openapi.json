@@ -27264,7 +27264,14 @@
      },
      "filters": {
       "items": {
-       "$ref": "#/components/schemas/Condition"
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/Condition"
+        },
+        {
+         "$ref": "#/components/schemas/ConditionTree"
+        }
+       ]
       },
       "type": "array",
       "title": "Filters",

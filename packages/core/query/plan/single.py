@@ -86,7 +86,6 @@ from core.query.plan.nodes import (
     TimelessAgg,
     TotalOrder,
     Within,
-    own_time_key,
     walk,
 )
 from core.query.plan.periods import bucket_start
@@ -730,35 +729,23 @@ def _inner_part(inner: BoundSpec) -> Project | Limit:
     tables met on the subjects, figures made of two of a subject's or a share among the
     subjects, the subjects compare keeps; of those the first n by a figure, ties by the
     subjects themselves in order, so that the n are always the same."""
-    if inner.top_per_group or inner.roster or any(d.fill for d in inner.dimensions):
-        raise Unsupported("plan.unplanned", field="over")
     # Its rows are the subjects of the statistic over them: those its figure counts, its
     # conditions a row filter (post.prefilter_keeps_groups, inner); of several figures each
-    # of conditions of their own, those any of them counts (part: AnyFigure). Not beside
-    # a figure's rows elsewhere, window, denominator or gaps yet, nor across tables.
+    # of conditions of their own, those any of them counts (part: AnyFigure), each table's
+    # by its own figures (derived._across). Not beside a figure's rows elsewhere, window,
+    # denominator or gaps yet.
     conditioned = [m for m in inner.measures if m.filters or m.metric_filters]
-    if conditioned and (
-        any(m.rows_in or m.window or m.divided_by or m.gap for m in inner.measures)
-        or (inner.parts and len(conditioned) == len(inner.measures))
-    ):
+    if conditioned and any(m.rows_in or m.window or m.divided_by or m.gap for m in inner.measures):
         raise Unsupported("plan.unplanned", field=f"{conditioned[0].source}.filters")
     # The inner query is a question of its own, planned by derived.py where it makes
     # figures after aggregating, which plans an outer question's rows through this
     # module: the one recursion between the two.
     from core.query.plan import derived
 
-    if inner.parts or inner.derived or inner.compare:
-        shown, keys = derived.derived_rows(inner, inner=True)
-    else:
-        shown, keys = part(inner, inner=True)
-        axis = axis_of(inner, keys)
-        if any(d.grain for d in inner.dimensions) and not (
-            axis is not None and own_time_key(shown, axis.name)
-        ):
-            # D9 by over.inner (Q1): an inner time bucket walks the calendar of each group,
-            # an empty bucket a row the question over it counts; beside a breakdown on its
-            # own column, the rows' groups (§2.3, nodes.own_time_key).
-            shown, keys = derived.derived_rows(inner, inner=True)
+    # Its time bucket walks the calendar of each group (D9 by over.inner, Q1), an empty bucket
+    # a row the question over it counts.
+    rows = derived.derived_rows if derived.made_after(inner) else part
+    shown, keys = rows(inner, inner=True)
     if inner.top is None:
         return shown
     grain = tuple(k.name for k in keys)

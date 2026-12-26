@@ -410,9 +410,7 @@ def test_what_a_question_writes_itself_is_its_own():
     assert found.spec == spec and not found.unequal
 
 
-def test_the_classes_of_an_inner_query_are_never_counted_wrong():
-    """What the plan does not compute goes to the next way of answering, never to a number
-    of other rows."""
+def test_the_classes_of_an_inner_query_are_those_of_its_rows():
     inner = {
         "measures": [{"aggregation": "count", "table": SITE, "label": "n"}],
         "dimensions": [{"table": SITE, "label": "level", "definition": RISK.id}],
@@ -422,9 +420,7 @@ def test_the_classes_of_an_inner_query_are_never_counted_wrong():
     found = placed(spec, HELD).spec
     assert found.over.dimensions[0].labels == RISK.labels
     assert collapsed(found) == spec
-    with pytest.raises(PlanRefusal) as refused:
-        compiled(SHOT, found)
-    assert refused.value.code == "plan.unplanned"
+    assert run(SHOT, found, ROWS) == [(3,)]  # one of high risk, two of middle, three of low
 
 
 def test_the_writer_is_told_where_it_stands_only_while_one_is_shown():

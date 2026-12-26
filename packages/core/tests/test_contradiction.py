@@ -140,6 +140,72 @@ def test_a_relation_goes_from_the_rows_counted_or_listed_or_counted_within():
     assert in_spec(known, by_store(filters=both, measures=[staff, COUNT])) == one
 
 
+def _counted(filters, own):
+    """The sales of a question's conditions, and those of one figure's own among them."""
+    sales = table(
+        "d.sales",
+        [
+            column("id", "string", "identifier"),
+            column("amount", "double", "measure"),
+            column("kind", "string", "code", values=["a", "b"]),
+        ],
+    )
+    count = {"table": sales.id, "aggregation": "count", "label": "n"}
+    asked = {
+        "answerable": True,
+        "measures": [count, {**count, "label": "own", "filters": own}],
+        "filters": filters,
+    }
+    return snapshot([sales]), QuerySpec.model_validate(asked)
+
+
+def _is(name, value, op="="):
+    return {"table": "d.sales", "column": name, "op": op, "value": value}
+
+
+def _number(value, op="=", written="value"):
+    """The amount compared with a number, written each way there is: its value, or a number
+    computed of nothing, on the one side or the other."""
+    amount = {"column": {"table": "d.sales", "column": "amount"}}
+    said = {
+        "value": {"expression": amount, "value": value},
+        "right": {"expression": amount, "other": {"number": value}},
+        "left": {"expression": {"number": value}, "other": amount},
+    }
+    return {"compared": {**said[written], "op": op}}
+
+
+@pytest.mark.parametrize(
+    ("filters", "own", "at"),
+    [
+        # An alternative of one is that condition.
+        ([_is("kind", "a")], [{"any_of": [_is("kind", "b", "in")]}], "d.sales.kind"),
+        ([{"any_of": [_is("kind", "a")]}], [_is("kind", "b")], "d.sales.kind"),
+        # A column compared with a number is the condition on it, on either side.
+        ([_is("amount", "2")], [_number(3)], "d.sales.amount"),
+        ([_number(2)], [_number(3, written="left")], "d.sales.amount"),
+        ([_number(2)], [_number(3, written="right")], "d.sales.amount"),
+        ([_is("amount", "2")], [{"all_of": [_is("kind", "a"), _number(3)]}], "d.sales.amount"),
+        ([_is("amount", "2")], [{"any_of": [_number(3)]}], "d.sales.amount"),
+        # The same number, another comparison, one of several, or none of them.
+        ([_is("amount", "2")], [_number(2.0)], None),
+        ([_is("amount", "2")], [_number(3, "<")], None),
+        ([_is("amount", "2")], [{"any_of": [_number(3), _is("kind", "a")]}], None),
+        ([_is("amount", "2")], [{"none_of": [_number(3)]}], None),
+        ([_is("kind", "a")], [{"any_of": [_is("kind", "b"), _is("kind", "a")]}], None),
+    ],
+)
+def test_what_a_tree_requires_of_a_column_is_asked_as_the_condition_it_is(filters, own, at):
+    known, spec = _counted(filters, own)
+    assert in_spec(known, spec) == at
+    if at is None:
+        assert compile_plan(known, spec, today_is=date(2026, 9, 27)).sql
+        return
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(known, spec, today_is=date(2026, 9, 27))
+    assert error.value.code == "spec.contradiction"
+
+
 def test_repeating_the_same_inner_condition_is_not_a_contradiction():
     known, spec = inner_case("2026-07-01 00:00:00")
     assert in_spec(known, spec) is None

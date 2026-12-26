@@ -464,3 +464,26 @@ no date of their own):
   on another's axis (`period.no_time`).
 - 72d2d4ceaaeaa7f8: `fill` over the months of the order's date. The calendar is of the
   counted rows' own date (`plan.unplanned`).
+
+## Added for a question in steps and for conditions of figures of several tables (over.inner, cond.tree, dim.labels, roster.every)
+
+Seven cases over the orders, their lines and their fees. An inner query that held a condition
+tree, a CASE, labels or every registered item, or figures of two tables each with a condition
+of its own, was refused (`plan.unplanned`), and so were a tree and labels beside figures of two
+tables. No case recorded before changed.
+
+- 8ade28e9eb41d11d: the latest line of every order, graded, and the grades counted. An order
+  no line has is one of them (`roster.every`), and its grade says that nothing was shipped.
+- a3b5d00d261afa65: the lines of an order in Seoul or of a book. The tree is said of the rows
+  every inner figure counts, and the orders counted are those with an amount
+  (`over.population`).
+- 1d5418ece2382ec2: what a line adds only where it is a book. An order of no book is one of the
+  orders, with 0.
+- 1f5d858409ff2673: books and fees, each of its own condition. An order either keeps a row of is
+  counted (`over.population_any`).
+- 75e21eac01e2ad93: lines and fees by a label of the order's city, orders of no city left out.
+  Each table's rows are read through its own way to the order.
+- 802e2aeff52cee99: a median of every order's fee. The engine's percentile is one of the values,
+  and the middle of an even number of orders is halfway between two, so another path answers it.
+- 3ff39183b6c94a6c: a tree partly of the order and partly of its lines, of every order. It does
+  not say which orders there are.

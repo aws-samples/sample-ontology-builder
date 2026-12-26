@@ -997,5 +997,12 @@ class BoundSpec:
         labels of the groups."""
         return len(self.measures) + len(self.derived) + len(self.labels)
 
+    @property
+    def counted_apart(self) -> bool:
+        """Whether each figure of several tables has conditions of its own: the rows they keep
+        then say which groups there are (definition table over.population)."""
+        figures = [m for p in self.parts for m in p.measures]
+        return bool(figures) and all(m.filters or m.metric_filters for m in figures)
+
     def rules_of(self, table_id: str) -> tuple[BoundRule, ...]:
         return dict(self.rules).get(table_id, ())

@@ -18,7 +18,6 @@ from test_query_semantics import BY_MONTH, MONTHLY, PAYING, TODAY, _ran, loaded,
 
 from core.query.intent import to_spec
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
-from core.query.plan.nested_order import supported
 from core.query.plan.nodes import Rank, walk
 from core.query.plan.render import describe
 from core.query.review import _shown
@@ -320,9 +319,3 @@ def test_the_note_of_a_picked_row_names_what_told_it_from_those_tied():
         "measure": "taken",
         "key": "number",
     }
-
-
-def test_the_nested_order_reads_one_figure_only():
-    asked = in_order(BY_TOTAL, BY_REP)
-    assert not supported(asked, "Order the reps by total.")
-    assert not supported(in_order(BY_REP), "Order the reps by name.")

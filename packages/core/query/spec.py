@@ -907,22 +907,47 @@ class Expression(BaseModel):
         return [c for e in (self.left, self.right, self.sqrt) if e is not None for c in e.columns()]
 
 
-def on_day[T](value: T, day: date) -> T:
-    """A spec, or a part of one, with each moment that is the day the question is asked of
-    (`Moment.today`) as that day: read before it is compiled, wherever the moment is written."""
-    if isinstance(value, Moment) and value.today:
-        return cast(T, Moment(day=day))
+def _written_as[T](value: T, now: Callable[[BaseModel], BaseModel | None]) -> T:
+    """A spec, or a part of one, with each model of it that `now` has another for as that one,
+    the outermost first; as it is where `now` has none (None)."""
     if isinstance(value, BaseModel):
+        if (other := now(value)) is not None:
+            return cast(T, other)
         read = {name: getattr(value, name) for name in value.model_fields_set}
-        dated = {name: on_day(held, day) for name, held in read.items()}
-        changed = {name: held for name, held in dated.items() if held is not read[name]}
+        written = {name: _written_as(held, now) for name, held in read.items()}
+        changed = {name: held for name, held in written.items() if held is not read[name]}
         return value.model_copy(update=changed) if changed else value
     if isinstance(value, list):
-        items = [on_day(x, day) for x in value]
+        items = [_written_as(x, now) for x in value]
         return (
             cast(T, items) if any(a is not b for a, b in zip(items, value, strict=True)) else value
         )
     return value
+
+
+def on_day[T](value: T, day: date) -> T:
+    """A spec, or a part of one, with each moment that is the day the question is asked of
+    (`Moment.today`) as that day: read before it is compiled, wherever the moment is written."""
+
+    def dated(x: BaseModel) -> BaseModel | None:
+        return Moment(day=day) if isinstance(x, Moment) and x.today else None
+
+    return _written_as(value, dated)
+
+
+def with_columns[T](
+    value: T, read: Callable[[str, str, list[str]], tuple[str, str, Sequence[str]]]
+) -> T:
+    """A condition, a tree of them, a number computed on the row or labels, with each column of
+    the row they read (its table, its name and the joins named to it) as `read` has it."""
+
+    def found(x: BaseModel) -> BaseModel | None:
+        if not isinstance(x, Condition | ColumnRef | Mapped):
+            return None
+        table, column, via = read(x.table, x.column, x.via)
+        return x.model_copy(update={"table": table, "column": column, "via": list(via)})
+
+    return _written_as(value, found)
 
 
 # The most branches a case or a set of labels holds.
@@ -1760,7 +1785,7 @@ class InnerQuery(BaseModel):
     dimensions: list[Dimension] = Field(
         description="대상마다 한 행이 되게 나누는 기준 (예: 대상 id)"
     )
-    filters: list[Condition] = []
+    filters: list[Condition | ConditionTree] = []
     period: Period | None = None
     windows: list[Window] = []
     rows_in: list[RowsIn] = []

@@ -18,6 +18,7 @@ import pytest
 from core.query.spec import Dimension
 from oracle.engine import differ
 from oracle.generator import (
+    ACROSS_KINDS,
     APART_KINDS,
     COMBINED_SHAPES,
     CONDITION_KINDS,
@@ -47,11 +48,13 @@ from oracle.generator import (
     SENSE_KINDS,
     SHAPES,
     SPREAD_KINDS,
+    STEP_KINDS,
     TIED_ROWS_KINDS,
     TOP_SHARE_KINDS,
     WHEN_MISSING_KINDS,
     RandomChooser,
     _time_column,
+    across_example,
     code_set_example,
     condition_example,
     day_sense_example,
@@ -84,6 +87,7 @@ from oracle.generator import (
     sense_example,
     shaped_example,
     spread_example,
+    step_example,
     tied_rows_example,
     top_share_example,
     typed_world,
@@ -898,6 +902,60 @@ def test_conditions_on_an_inner_result_s_columns_answer_as_the_interpreter_count
         # Uncovered: refused by the plan for another field first.
         assert kinds["refused_both"] + kinds["uncovered"] == n, dict(kinds)
         assert kinds["refused_both"] >= n * 3 // 4, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", STEP_KINDS)
+def test_a_calculation_in_steps_answers_as_the_interpreter_counts(kind):
+    """Definition table over.inner_cut and roster.every (D20, D45): a first question of each
+    subject with a tree of conditions, conditions, a case and labels of its own, ranges, the
+    latest row or the first, figures of two tables, the period before, every registered
+    subject; graded, kept and counted again. What no question may ask, refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = step_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        # What neither says: which things a condition of them and of their rows at once keeps, a
+        # calendar of another date than the period's, a tree beside the top percents.
+        neither = out.kind == "unplanned" and out.undefined
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned") and not neither:
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        assert kinds["refused_both"] + kinds["unplanned"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", ACROSS_KINDS)
+def test_conditions_and_labels_of_several_tables_answer_as_the_interpreter_counts(kind):
+    """Definition table across.via, period.parent (D57, D54) with cond.tree, expression.case,
+    dim.labels and measure.labels: the figures of two tables or three, each table's rows by the
+    way they reach the player, one named or the one there is; asked of each player first and
+    counted again; a column one of them has no way to, or several, refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = across_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        answered = kind == "refused" and not out.refusal
+        # What neither says: which players a number of theirs compared keeps, asked of all.
+        neither = out.kind == "unplanned" and out.undefined
+        failed = out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned")
+        if (failed and not neither) or answered:
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        # The rest: a table of no rows to ask it of, or a column its rows have no way to.
+        assert kinds["refused_both"] >= n // 3, dict(kinds)
     else:
         assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]

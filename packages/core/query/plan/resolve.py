@@ -12,7 +12,7 @@ The shapes the plan does not compute yet are refused here, before anything is bo
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
@@ -38,7 +38,7 @@ from core.query.plan.bound import (
     Shift,
     SpecPath,
 )
-from core.query.plan.conditions import columns_written, labels_checked
+from core.query.plan.conditions import columns_written, group_labels, labels_checked
 from core.query.plan.errors import PartUnmet, ResolveError, Unsupported
 from core.query.plan.periods import check_quote
 from core.query.plan.resolve_fields import (
@@ -94,11 +94,14 @@ from core.query.spec import (
     Derived,
     Dimension,
     Expression,
+    InnerQuery,
+    Labels,
     Measure,
     Period,
     QuerySpec,
     RelativePeriod,
     on_day,
+    with_columns,
 )
 from core.query.sticky import problems as reading_problems
 from core.query.subjects import named_apart
@@ -137,7 +140,7 @@ def _as_counted(snapshot: KnowledgeSnapshot, base: Measure, name: str) -> object
     return own.get(name, value)
 
 
-def _trees(spec: QuerySpec) -> list[SpecPath]:
+def _trees(spec: QuerySpec | InnerQuery) -> list[SpecPath]:
     """Where a spec writes a condition tree or labels (definition table cond.tree,
     dim.labels, measure.labels), or a case in a number computed on the row
     (expression.case)."""
@@ -198,37 +201,15 @@ def _outer_entity_list(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
     )
 
 
-def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None) -> None:
+def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
     labels_checked(spec)
-    inner = spec.over
-    trees = _trees(spec)
-    if inner is not None:
-        if not (spec.funnel or spec.during or spec.top_share):
-            # An outer question reads the typed columns of the inner result, a table's rows
-            # to it: its trees, cases and labels are conditions on each of those rows
-            # (cond.tree), as a table's are.
-            trees = []
-        # The inner query binds each row's numeric CASE before its aggregate. Its
-        # result can feed ordinary outer aggregates. Keep approximate percentiles
-        # and other outer operations on their existing path.
-        from core.query.plan.nested_order import supported as supports_nested_order
-
-        trees += [
-            f"over.measures[{i}]"
-            for i, m in enumerate(inner.measures)
-            if any(isinstance(c, ConditionTree) for c in m.filters)
-            or m.labels is not None
-            or (
-                m.expression is not None
-                and _cased(m.expression)
-                and not supports_nested_order(spec, question)
-            )
-        ]
-        trees += [f"over.dimensions[{i}]" for i, d in enumerate(inner.dimensions) if d.labels]
-    if trees and (spec.over or spec.funnel or spec.during or spec.top_share):
-        # A tree, a case or labels are planned on a question's own rows and groups; not yet
-        # in an inner query, a funnel's steps, periods' rows or a share's ranks.
-        raise Unsupported("plan.unplanned", field=trees[0])
+    if spec.funnel or spec.during or spec.top_share:
+        # A tree, a case or labels are conditions on a question's own rows and groups, a
+        # table's or an inner result's (cond.tree; an inner query is a question of its own):
+        # not planned yet in a funnel's steps, periods' rows or a share's ranks.
+        trees = _trees(spec)
+        if trees:
+            raise Unsupported("plan.unplanned", field=trees[0])
     if spec.during and (spec.over or spec.funnel or spec.windows):
         raise Unsupported("plan.unplanned", field="during")
     if spec.near and (spec.over or spec.funnel):
@@ -310,7 +291,7 @@ def _resolved(
         # readings of one spec, refused by both compilers alike.
         raise ResolveError("spec.parts_answerable")
     outer_entity_list = _outer_entity_list(snapshot, spec)
-    _unplanned(snapshot, spec, question)
+    _unplanned(snapshot, spec)
     _populations_stated(spec, question)
     for code, values in reading_problems(snapshot, spec):
         raise ResolveError(code, **values)
@@ -355,10 +336,6 @@ def _resolved(
         if spec.top is not None and spec.top.rows:
             # Figures of several parts met: whose rows a pick would be, not planned yet.
             raise Unsupported("plan.unplanned", field="top.rows")
-        trees = _trees(spec)
-        if trees:
-            # Figures of several parts met: a tree, a case or labels not planned across them.
-            raise Unsupported("plan.unplanned", field=trees[0])
         beside = next((i for i, m in enumerate(spec.measures) if m.overall is not None), None)
         if beside is not None:
             # Figures of several parts met: over every row of which part, not planned yet.
@@ -520,11 +497,15 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
         d = inner.dimensions[index]
         if d.time_grain:
             return "date"
+        if _named_groups(d):
+            return "string"
         known = next((c for c in _table(snapshot, d.table).columns if c.name == d.column), None)
         return known.type if known else "string"
     m = inner.measures[index]
     if m.derive is not None:
         return _derived_type(snapshot, inner, m.derive)
+    if m.labels is not None:
+        return "string"
     agg: str | None
     table: str | None
     target: str | None
@@ -561,6 +542,12 @@ def _derived_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, d: Derived) -> 
     return "double"
 
 
+def _named_groups(d: Dimension) -> bool:
+    """A breakdown whose values are names of what it groups, never a column's own: a number's
+    ranges, labels, or with rows elsewhere and without."""
+    return bool(d.bins or d.labels or d.rows_in)
+
+
 # The whole-number types a sum of two keeps whole (derived._INTEGERS).
 _WHOLE = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})
 
@@ -580,7 +567,7 @@ def _inner_column(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) ->
         label = d.label
         if d.time_grain:
             return ColumnKnowledge(name=column, type="date", role="time", label=label)
-        source = (d.table, d.column)
+        source = (None, None) if _named_groups(d) else (d.table, d.column)
     else:
         m = inner.measures[index]
         label = m.label
@@ -607,6 +594,9 @@ def _inner_column(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) ->
 _OVER_ALONG = frozenset({"running_total", "share", *RANK_OPS})
 # An inner figure of each subject's row among the others: its share, its place (derive.rank).
 _OVER_INNER = frozenset({"share", *RANK_OPS})
+# The figures an exact reading may put between two of the values read, the middle of an even
+# number of them: the engine's is one of the two (plan/lower_figures.py).
+_BETWEEN_VALUES = frozenset({"median", "p90", "p95", "p99"})
 
 
 def _of_its_group(d: Derived) -> bool:
@@ -661,7 +651,7 @@ def _over(
         answerable=True,
         measures=over.measures,
         dimensions=over.dimensions,
-        filters=list[Condition | ConditionTree](over.filters),
+        filters=over.filters,
         period=over.period or spec.period,
         windows=over.windows,
         rows_in=over.rows_in,
@@ -669,6 +659,10 @@ def _over(
         top=over.top,
     )
     inner = resolve(snapshot, inner_spec, today=today, question=question)
+    for i, m in enumerate(spec.measures):
+        if m.aggregation in _BETWEEN_VALUES and _of_chosen_rows(over, inner):
+            # Left to the next way of answering, which works a middle out exactly.
+            raise Unsupported("plan.unplanned", field=f"measures[{i}].aggregation")
     names = [f"d{i}" for i in range(len(over.dimensions))] + [
         f"m{i}" for i in range(len(over.measures))
     ]
@@ -718,6 +712,12 @@ def _over(
         roster=roster,
         rules=(*outer.rules, (roster.table.id, roster.rules)) if roster else outer.rules,
     )
+
+
+def _of_chosen_rows(over: InnerQuery, inner: BoundSpec) -> bool:
+    """Whether which rows an inner query makes is said by more than plain conditions: a tree,
+    a case or labels, every registered thing, or what each figure of several tables keeps."""
+    return bool(_trees(over)) or any(d.fill for d in over.dimensions) or inner.counted_apart
 
 
 def _named_alone(d: BoundDimension) -> bool:
@@ -847,6 +847,17 @@ class _Found:
     # What `via` is followed for, where the question named no relationship and several are
     # one: a part names the path it is read by, which would say the question did.
     one_of: OneOf | None = field(default=None, compare=False)
+
+
+def _said_of(
+    snapshot: KnowledgeSnapshot, part: str, counted: Collection[str], via: Sequence[str]
+) -> Sequence[str]:
+    """A path a column is named by, as far as it is said of the part's rows. One from another
+    counted table is that table's figures': of these rows it says nothing, and they are read by
+    the one relationship they have, or refused where they have several (definition table
+    across.via). One from no counted table stays, and is refused."""
+    start = next((j.child_table for j in snapshot.joins if via and j.id == via[0]), part)
+    return () if start != part and start in counted else via
 
 
 def _by_path(table: str, column: str, path: Sequence[BoundJoin]) -> _Found:
@@ -990,19 +1001,23 @@ def _axis_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
 
 
 def _holds_own_default(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, table: str, condition: Condition
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    condition: Condition,
+    found_in: Callable[[str, str, Sequence[str]], _Found | None],
 ) -> bool:
-    """Whether `condition`, which a part on `table` cannot read, is a default filter's
-    (scope.default_filter) whose term the part holds on a table of its own reach: the
-    asker's scope split across the tables it refers to (a family's members, each with
+    """Whether `condition`, which a part cannot read, is a default filter's
+    (scope.default_filter) whose term the part holds on a table of its own reach (`found_in`):
+    the asker's scope split across the tables it refers to (a family's members, each with
     its own customer column), each part held to its own share of it. Any other condition
     out of reach is refused (across.unreachable), never dropped."""
     term = defaulted_by(snapshot, spec, condition)
     return term is not None and any(
         other is not condition
         and defaulted_by(snapshot, spec, other) == term
-        and _read_as(snapshot, table, other.table, other.column, other.via) is not None
-        for other in columns_written(spec.filters, "filters")
+        and found_in(other.table, other.column, other.via) is not None
+        for other in spec.filters
+        if isinstance(other, Condition)
     )
 
 
@@ -1023,7 +1038,8 @@ def _share_held_apart(
         other is not condition
         and other.table == table
         and defaulted_by(snapshot, spec, other) == term
-        for other in columns_written(spec.filters, "filters")
+        for other in spec.filters
+        if isinstance(other, Condition)
     )
 
 
@@ -1032,13 +1048,14 @@ def _counted_by(
 ) -> bool:
     """Whether a part's rows are counted by the date the period is named on. One of a table
     that is counted too is that table's own, each other table counted by its own (D12): but a
-    table of no date, whose rows belong to one of that table's in one way, by that row's
-    (definition table period.parent). One of no counted table is every part's."""
+    table of no one date of its own (none, or several and none of them said), whose rows belong
+    to one of that table's in one way, by that row's, the only date said (definition table
+    period.parent). One of no counted table is every part's."""
     on = spec.period.column if spec.period is not None else None
     if on is None or on.table == table or on.table not in counted:
         return True
-    dateless = time_of(spec, _table(snapshot, table), None) == (None, [])
-    return dateless and len(relationships(snapshot, table, on.table)) == 1
+    own, _ = time_of(spec, _table(snapshot, table), None)
+    return own is None and len(relationships(snapshot, table, on.table)) == 1
 
 
 def _part_spec(
@@ -1048,13 +1065,15 @@ def _part_spec(
     figures: list[Placed],
     axis: Dimension | None,
     axes: list[tuple[str, str, int]],
+    among: Collection[str],
     moved: Period | None = None,
 ) -> tuple[QuerySpec, list[int], dict[SpecPath, OneOf]]:
     """A part as a spec of its own: its measures, the breakdown read on its table (the
     trend along its own date), the conditions its rows reach, the period (named on
     another counted table's date: read on its own, _counted_by); what is made after the parts
-    meet left out. With each condition's place in the whole spec, and by their places the
-    breakdowns and conditions read by a relationship followed for several (_Found.one_of)."""
+    meet left out. `among`: the tables of every part. With each condition's place in the whole
+    spec, and by their places the breakdowns and conditions read by a relationship followed for
+    several (_Found.one_of)."""
     table, along, _ = part
     counted = _counted(snapshot, spec)
     own_dated = any(
@@ -1062,9 +1081,42 @@ def _part_spec(
     )
     dimensions = []
     followed: dict[SpecPath, OneOf] = {}
-    for d in spec.dimensions:
+
+    def found_in(of: str, column: str, via: Sequence[str]) -> _Found | None:
+        return _read_as(snapshot, table, of, column, _said_of(snapshot, table, among, via))
+
+    def reached(found: _Found | None, what: str) -> _Found:
+        if found is None:
+            raise Unsupported(
+                "across.unreachable",
+                what=what,
+                table=table,
+                table_label=snapshot.table(table).label or table,
+            )
+        if found.axis:
+            axes.append(found.axis)
+        return found
+
+    def of_part[C: (ConditionTree, Labels)](said: C, at: SpecPath) -> C:
+        """A tree, or labels, each column they read as this part's rows find it."""
+
+        def read(of: str, column: str, via: list[str]) -> tuple[str, str, Sequence[str]]:
+            found = reached(found_in(of, column, via), f"{of}.{column}")
+            if found.one_of is not None:
+                # Which of several one is followed for is said of a column's own condition.
+                raise Unsupported("plan.unplanned", field=at)
+            return found.table, found.column, found.via
+
+        return with_columns(said, read)
+
+    for i, d in enumerate(spec.dimensions):
         if d.rows_in is not None:
             dimensions.append(d)  # each part ties its own rows to the subject
+            continue
+        if d.labels is not None:
+            # A label of each part's own rows, by what its conditions find there.
+            labels = of_part(d.labels, f"dimensions[{i}].labels")
+            dimensions.append(d.model_copy(update={"labels": labels}))
             continue
         if d is axis and along is not None:
             dimensions.append(d.model_copy(update={"table": table, "column": along}))
@@ -1076,18 +1128,9 @@ def _part_spec(
             column = d.column if d.table == table and not own_dated else along
             dimensions.append(d.model_copy(update={"table": table, "column": column}))
             continue
-        found = _read_as(snapshot, table, d.table, d.column, d.via)
-        if found is None:
-            raise Unsupported(
-                "across.unreachable",
-                what=d.label,
-                table=table,
-                table_label=snapshot.table(table).label or table,
-            )
-        if found.axis:
-            axes.append(found.axis)
+        found = reached(found_in(d.table, d.column, d.via), d.label)
         if found.one_of is not None:
-            followed[f"dimensions[{len(dimensions)}]"] = found.one_of
+            followed[f"dimensions[{i}]"] = found.one_of
         dimensions.append(
             d.model_copy(
                 update={"table": found.table, "column": found.column, "via": list(found.via)}
@@ -1095,21 +1138,17 @@ def _part_spec(
         )
     filters: list[Condition | ConditionTree] = []
     paths = []
-    for i, c in enumerate(columns_written(spec.filters, "filters")):
+    for i, c in enumerate(spec.filters):
+        if isinstance(c, ConditionTree):
+            filters.append(of_part(c, f"filters[{i}]"))
+            paths.append(i)
+            continue
         if _share_held_apart(snapshot, spec, table, c):
             continue  # this part holds the asker's scope on its own rows
-        found = _read_as(snapshot, table, c.table, c.column, c.via)
-        if found is None and _holds_own_default(snapshot, spec, table, c):
+        read_as = found_in(c.table, c.column, c.via)
+        if read_as is None and _holds_own_default(snapshot, spec, c, found_in):
             continue  # another table's share of the asker's scope: that table's part holds it
-        if found is None:
-            raise Unsupported(
-                "across.unreachable",
-                what=f"{c.table}.{c.column}",
-                table=table,
-                table_label=snapshot.table(table).label or table,
-            )
-        if found.axis:
-            axes.append(found.axis)
+        found = reached(read_as, f"{c.table}.{c.column}")
         if found.one_of is not None:
             followed[f"filters[{i}]"] = found.one_of
         filters.append(
@@ -1153,12 +1192,15 @@ def _met(
     axis = _axis_dimension(snapshot, spec, counted)
     axes: list[tuple[str, str, int]] = []
     parts = []
+    among = {table for table, _, _ in placed}
     reading = (spec, frozenset(counted))
     for key, figures in placed.items():
         shift = key[2]
         moved = _moved(snapshot, spec, tables, today, shift) if shift else None
         try:
-            asked, paths, followed = _part_spec(snapshot, spec, key, figures, axis, axes, moved)
+            asked, paths, followed = _part_spec(
+                snapshot, spec, key, figures, axis, axes, among, moved
+            )
             found = _one(
                 # The part's paths avoid the joins of the scope it holds, not another's.
                 with_scope_orphans(snapshot, asked.defaulted, held_on(snapshot, asked)),
@@ -1222,6 +1264,7 @@ def _met(
         derived=_derived(spec, kinds),
         top_per_group=_top_per_group(spec),
         compare=_compare(spec, measures.values()),
+        labels=group_labels(spec, kinds),
         parts=tuple(replace(p, roster=None) for p in parts),
         axes=tuple(dict.fromkeys(axes)),
         shares=_shares(snapshot, spec),

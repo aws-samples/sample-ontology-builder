@@ -449,17 +449,24 @@ def test_a_tree_past_its_depth_or_its_nodes_is_refused():
     assert compile_plan(KNOWN, spec(measures=[count()], filters=[fewer]), today_is=T)
 
 
-def test_a_tree_is_not_planned_yet_in_an_inner_query_or_parts_met():
-    inner = {
-        "measures": [
-            count(filters=[{"any_of": [cond("kind", "=", "A"), cond("hours", ">", "1")]}])
-        ],
-        "dimensions": [{"table": "lab.samples", "column": "site_id", "label": "site"}],
-    }
-    s = spec(
-        over=inner, measures=[{"table": "over", "aggregation": "avg", "column": "m0", "label": "a"}]
-    )
-    assert refused(s) == "plan.unplanned"
+def test_a_tree_of_an_inner_figure_keeps_the_rows_and_the_subjects_it_counts():
+    def averaged(*filters: dict) -> list[tuple]:
+        inner = {
+            "measures": [count(filters=list(filters))],
+            "dimensions": [{"table": "lab.samples", "column": "site_id", "label": "site"}],
+        }
+        shown = {"table": "over", "aggregation": "avg", "column": "m0", "label": "a"}
+        each = {"table": "over", "aggregation": "count", "label": "sites"}
+        return answered(spec(over=inner, measures=[shown, each]))[1]
+
+    # Every sample is of kind A or of over an hour: 2, 2 and 1 of the three sites.
+    either = {"any_of": [cond("kind", "=", "A"), cond("hours", ">", "1")]}
+    assert averaged(either) == [(5 / 3, 3)]
+    # Of kind A, or of no kind and over 35 hours: one of each site.
+    some = {"any_of": [cond("kind", "=", "A"), cond("hours", ">", "35")]}
+    assert averaged(some) == [(1.0, 3)]
+    # Neither: x2 of the first site, x4 of the second; the third is no subject.
+    assert averaged({"none_of": [some]}) == [(1.0, 2)]
 
 
 def test_the_conditions_a_list_requires_are_never_its_alternatives():

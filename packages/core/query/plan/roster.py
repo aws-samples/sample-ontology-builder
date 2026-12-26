@@ -28,9 +28,9 @@ registering one key, a breakdown by something else beside it (a kind of loan by 
 kinds a branch of no loan has is not known), a time bucket, a snapshot of the things, a
 condition read partly on them, one on the counted rows' own copy of what the things' rows
 say too (the customer of a repair, and of its shop), or one on what an inner query made of a
-column of theirs (the year a shop opened in, and not of the counted rows') is refused, for
-another path to write. So is a project of a default filter, whose scope keeps some of the
-things, and a family read combined, each member of which registers its own.
+column of theirs (the year a shop opened in, or a label chosen by it, and not of the counted
+rows') is refused, for another path to write. So is a project of a default filter, whose scope
+keeps some of the things, and a family read combined, each member of which registers its own.
 """
 
 import re
@@ -146,7 +146,7 @@ def bound_roster(
     for path, condition in kept:
         columns = {c: of_things(c) for c in condition_columns(condition)}
         if not any(columns.values()):
-            of = [s for c in columns if (s := _source(c, inner, made=True)) is not None]
+            of = [s for c in columns for s in _made_of(c, inner)]
             if not apart or any(of_things(s) or _said_too(snapshot, s, things) for s in of):
                 raise unplanned  # which of the things it keeps is not known
             continue  # a condition of the counted rows: which are counted, not which there are
@@ -187,23 +187,39 @@ def _plain(d: BoundDimension) -> bool:
     return d.grain is None and not d.bins and d.labels is None and d.rows_in is None
 
 
-def _source(
-    column: BoundColumn, inner: BoundSpec | None, *, made: bool = False
-) -> BoundColumn | None:
+def _source(column: BoundColumn, inner: BoundSpec | None) -> BoundColumn | None:
     """The column of a table that `column` is: itself, or the inner breakdown an inner
-    result's column holds as it is; None for its figure, or a breakdown made of one. `made`:
-    of a breakdown made of a column too, that column (the date of its year, the number of its
-    range, whose presence it is)."""
+    result's column holds as it is; None for its figure, or a breakdown made of one."""
     if inner is None or column.table.id != "over":
         return column
+    d, named = _inner_breakdown(column, inner)
+    if d is None or not _plain(d):
+        return None
+    return d.name if named else d.column
+
+
+def _made_of(column: BoundColumn, inner: BoundSpec | None) -> list[BoundColumn]:
+    """The columns of a table that `column` is made of: itself, or those of the inner breakdown
+    an inner result's column holds (the date of its year, the number of its range, whose
+    presence it is, what a name stands for, each that its labels' conditions read); none for
+    its figure."""
+    if inner is None or column.table.id != "over":
+        return [column]
+    d, _ = _inner_breakdown(column, inner)
+    if d is None:
+        return []
+    if d.labels is not None:
+        return [c for when, _ in d.labels.branches for c in condition_columns(when)]
+    return [d.column]
+
+
+def _inner_breakdown(column: BoundColumn, inner: BoundSpec) -> tuple[BoundDimension | None, bool]:
+    """The inner breakdown an inner result's column holds (None: a figure), and whether it is
+    the name shown beside it."""
     found = _INNER.fullmatch(column.name)
-    at = int(found[1]) if found else len(inner.dimensions)
-    if found is None or at >= len(inner.dimensions):
-        return None
-    d = inner.dimensions[at]
-    if not (made or _plain(d)):
-        return None
-    return d.name if found[2] else d.column
+    if found is None:
+        return None, False
+    return inner.dimensions[int(found[1])], found[2] is not None
 
 
 def _whose(r: BoundRowsIn) -> Iterator[BoundColumn]:

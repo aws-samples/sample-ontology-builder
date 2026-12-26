@@ -9851,7 +9851,7 @@ export interface components {
              * Filters
              * @default []
              */
-            filters: components["schemas"]["Condition"][];
+            filters: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
             period?: components["schemas"]["Period"] | null;
             /**
              * Windows

@@ -6195,6 +6195,723 @@ def over_condition_example(c: Chooser, kind: str | None = None) -> Example:
     return Example(w, QuerySpec(answerable=True, dimensions=dimensions, **spec), feats)
 
 
+# A calculation in steps (definition table over.inner, D20): what the first question asks of each
+# subject is a question of its own. Its rows are kept by a tree of conditions, each figure's by its
+# own, a number chosen by a case, its rows and its groups labelled, an amount put in ranges, those
+# with rows elsewhere apart from those without, a calendar of it (every period of it or those with
+# rows), each subject's latest row or its first read, figures of two tables met, the period before,
+# every registered subject shown (roster.every, D45); all of it read again by the question over it,
+# which grades the subjects and counts them, or takes the top percents of them (D31). Then what
+# no question may ask, inside one either, and a tree beside those percents, planned by neither.
+STEP_KINDS = (
+    "tree",
+    "own",
+    "case",
+    "row_labels",
+    "group_labels",
+    "ranges",
+    "elsewhere",
+    "calendar",
+    "latest",
+    "tables",
+    "moved",
+    "every",
+    "first_share",
+    "refused",
+)
+_STEP_REFUSED = ("too_deep", "grain", "row_on_group", "as_figure", "top_share", "unlike")
+# The texts a graded, ranged or labelled column of the inner result can be asked for.
+_GRADES = ["높음", "보통", "NORMAL", "그 밖"]
+
+
+@dataclass
+class FirstMade:
+    """A first question, and what it makes of each subject: the columns of its result read as
+    numbers, as texts (each with values it holds) and as days."""
+
+    query: InnerQuery
+    numbers: list[str]
+    texts: list[tuple[str, list[str]]] = field(default_factory=list)
+    days: list[str] = field(default_factory=list)
+
+
+def _made_leaf(c: Chooser, step: FirstMade) -> Condition:
+    """A condition on what the first question made of a subject."""
+    if step.days and c.chance(0.15):
+        op = c.pick([">", ">=", "<", "=", "is null"])
+        return Condition(table="over", column=c.pick(step.days), op=op, value="2026-07-02")
+    if step.texts and c.chance(0.4):
+        column, values = c.pick(step.texts)
+        op = c.pick(["=", "!=", "in", "not in", "is null", "is not null"])
+        value: Any = [c.pick(values)] if op in ("in", "not in") else c.pick(values)
+        return Condition(table="over", column=column, op=op, value=value)
+    op = c.pick([">", ">=", "<", "<=", "=", "!=", "is null", "is not null"])
+    number = c.pick(["0", "1", "2", "5"])
+    return Condition(table="over", column=c.pick(step.numbers), op=op, value=number)
+
+
+def _made_when(c: Chooser, step: FirstMade) -> Condition | ConditionTree:
+    if c.chance(0.6):
+        return _made_leaf(c, step)
+    kind = c.pick(["all_of", "any_of", "none_of"])
+    leaves = [_made_leaf(c, step) for _ in range(c.int(1, 2))]
+    if c.chance(0.3):
+        number = Expression(column=ColumnRef(table="over", column=c.pick(step.numbers)))
+        half = Expression(op=c.pick(["*", "/"]), left=number, right=Expression(number=2))
+        op = c.pick([">", "<=", "!="])
+        leaves.append(
+            ConditionTree(compared=NumbersCompared(expression=half, op=op, value=c.pick([0, 1, 5])))
+        )
+    return ConditionTree.model_validate({kind: leaves})
+
+
+def _asked_again(c: Chooser, step: FirstMade) -> QuerySpec:
+    """The question over what the first one made of each subject: how many there are and a figure
+    of theirs again, by a grade given each or by what the first one called it, of the subjects a
+    condition keeps."""
+    counted = Measure(table="over", aggregation="count", label="대상 수")
+    measures = [counted]
+    if c.chance(0.7):
+        how = c.pick(["sum", "avg", "min", "max", "count", "count_distinct"])
+        again = Measure(table="over", aggregation=how, column=c.pick(step.numbers), label="다시")
+        if c.chance(0.25):
+            again = again.model_copy(update={"filters": [_made_when(c, step)]})
+        measures.append(again)
+    if step.texts and c.chance(0.2):
+        column, _ = c.pick(step.texts)
+        measures.append(
+            Measure(table="over", aggregation="count_distinct", column=column, label="가짓수")
+        )
+    dimensions = []
+    if c.chance(0.55):
+        graded = _labels(c, lambda: _made_when(c, step))
+        dimensions.append(Dimension(table="over", label="등급", labels=graded))
+    if step.texts and c.chance(0.4):
+        column, _ = c.pick(step.texts)
+        dimensions.append(Dimension(table="over", column=column, label="기준"))
+    spec: dict[str, Any] = {}
+    if c.chance(0.3):
+        spec["filters"] = [_made_when(c, step)]
+    if dimensions and c.chance(0.2):
+        at = c.int(0, len(measures) - 1)
+        spec["compare"] = [MeasureCompare(measure=at, op=c.pick([">", "<=", "!="]), value=1)]
+    if dimensions and c.chance(0.2):
+        spec["sort"] = Sort(measure=c.int(0, len(measures) - 1), lowest=c.chance(0.5))
+    elif dimensions and c.chance(0.2):
+        spec["top"] = Top(n=c.int(1, 2), measure=c.int(0, len(measures) - 1))
+    return QuerySpec(
+        answerable=True, over=step.query, measures=measures, dimensions=dimensions, **spec
+    )
+
+
+def _own_condition(c: Chooser, w: World) -> Condition | ConditionTree:
+    """A condition of one figure of the purchases: a leaf, a tree of them, numbers compared."""
+    return c.pick(
+        [
+            _leaf(c, w),
+            _across(c, w),
+            _tree(c, w, c.pick(["all_of", "any_of", "none_of"]), depth=c.int(0, 1)),
+            _compared(c),
+        ]
+    )
+
+
+def _figures_of_purchases(c: Chooser, n: int) -> list[Measure]:
+    return c.subset(
+        [
+            Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+            Measure(table=PAY, aggregation="count", label="건수"),
+            Measure(table=PAY, aggregation="max", column="amt", label="최대"),
+            Measure(table=PAY, aggregation="sum", column="qty", label="개수"),
+            Measure(table=PAY, aggregation="avg", column="qty", label="평균 개수"),
+            Measure(table=PAY, aggregation="count_distinct", column="platform", label="플랫폼 수"),
+        ],
+        n,
+        n,
+    )
+
+
+def _of_a_table(c: Chooser, table: str) -> Measure:
+    """A figure of one of the tables of a player's rows, of no condition."""
+    options = {
+        PAY: [("sum", "amt"), ("count", None), ("max", "amt"), ("sum", "qty"), ("avg", "amt")],
+        LOGINS: [("count", None), ("count", None), ("count_distinct", "player_id")],
+        DAILY: [("count", None), ("sum", "level"), ("max", "level"), ("count_distinct", "grade")],
+    }[table]
+    aggregation, column = c.pick(options)
+    label = {PAY: "구매", LOGINS: "접속", DAILY: "상태"}[table]
+    return Measure(table=table, aggregation=aggregation, column=column, label=label)
+
+
+def _player_leaf(c: Chooser, via: Sequence[str] = ()) -> Condition:
+    """A condition on the player a row is of, which the rows of every table reach."""
+    column, op, value = c.pick(
+        [
+            ("country", c.pick(["=", "!="]), "KR"),
+            ("country", "in", ["KR", "JP"]),
+            ("country", c.pick(["is null", "is not null"]), ""),
+            ("player_id", c.pick(["=", "!="]), "p1"),
+            ("player_id", c.pick(["in", "not in"]), ["p1", "p2"]),
+            ("signup_on", c.pick([">=", "<"]), "2026-07-02"),
+            ("score", c.pick([">", "<=", "!="]), "0"),
+        ]
+    )
+    return Condition(table=PLAYERS, column=column, op=op, value=value, via=list(via))
+
+
+def _player_tree(c: Chooser, via: Sequence[str] = ()) -> ConditionTree:
+    """A tree of conditions on the player each row is of, or a number of the player's compared."""
+    score = Expression(column=ColumnRef(table=PLAYERS, column="score", via=list(via)))
+    twice = Expression(op=c.pick(["*", "+"]), left=score, right=_number(c))
+    op = c.pick([">", ">=", "<", "!="])
+    compared = ConditionTree(compared=NumbersCompared(expression=twice, op=op, value=1))
+    if c.chance(0.2):
+        return compared
+    leaves: list[Condition | ConditionTree] = [_player_leaf(c, via), _player_leaf(c, via)]
+    if c.chance(0.3):
+        leaves.append(compared)
+    tree = ConditionTree.model_validate({c.pick(["any_of", "none_of", "all_of"]): leaves})
+    return ConditionTree(none_of=[tree]) if c.chance(0.2) else tree
+
+
+def _own_of(c: Chooser, w: World, table: str) -> Condition | ConditionTree:
+    """A condition of one table's figure alone: of its own columns, of its player's or of both."""
+    if table == PAY:
+        return _own_condition(c, w)
+    own: list[Condition] = {
+        LOGINS: [],
+        DAILY: [_cond(c, DAILY, "grade", "code"), _cond(c, DAILY, "level", "number")],
+    }[table]
+    kept = [x for x in own if x.value != []]
+    if c.chance(0.4) or not kept:
+        return c.pick([_player_leaf(c), _player_tree(c)])
+    leaves = [c.pick(kept), _player_leaf(c)]
+    kind = c.pick(["any_of", "none_of", "all_of"])
+    return c.pick([leaves[0], ConditionTree.model_validate({kind: leaves})])
+
+
+def _in_days(c: Chooser, w: World, tables: Sequence[str], start: date, end: date) -> Period:
+    """A period, on one of the purchases' dates by its name where they have two (mostly)."""
+    named = w.second_date and PAY in tables and c.chance(0.8)
+    on = ColumnRef(table=PAY, column=c.pick(["paid_on", "shipped_on"])) if named else None
+    return Period(start=start, end=end, column=on)
+
+
+def _july(c: Chooser, w: World, tables: Sequence[str], p: float) -> Period | None:
+    return _in_days(c, w, tables, date(2026, 7, 1), date(2026, 7, 31)) if c.chance(p) else None
+
+
+def _tables_met(c: Chooser) -> list[str]:
+    return c.pick(
+        [[PAY, LOGINS], [LOGINS, PAY], [PAY, DAILY], [DAILY, LOGINS], [PAY, LOGINS, DAILY]]
+    )
+
+
+def _first_step(c: Chooser, w: World, kind: str, feats: set[str]) -> FirstMade:
+    """The first question of the kind asked, of each player's purchases or of each player's rows
+    of several tables."""
+    subject = Dimension(table=PAY, column="player_id", label="대상")
+    named = Dimension(table=PLAYERS, column="player_id", label="대상")
+    platform = Dimension(table=PAY, column="platform", label="플랫폼")
+    country = Dimension(table=PLAYERS, column="country", label="국가")
+    texts: list[tuple[str, list[str]]] = []
+    dims = [c.pick([subject, named])]
+    beside = c.pick([None, None, platform, country])
+    if beside is not None and kind not in ("ranges", "row_labels", "elsewhere", "tables"):
+        dims.append(beside)
+        texts.append(("d1", ["aos", "ios"] if beside is platform else ["KR", "JP"]))
+    inner: dict[str, Any] = {"period": _july(c, w, [PAY], 0.35)}
+    days: list[str] = []
+    measures = _figures_of_purchases(c, c.int(1, 3))
+    if kind == "tree":
+        inner["filters"] = [_own_condition(c, w)]
+        if c.chance(0.3):
+            inner["filters"].append(_leaf(c, w))
+        if not any(isinstance(x, ConditionTree) for x in inner["filters"]):
+            inner["filters"] = [ConditionTree(any_of=[*inner["filters"], _leaf(c, w)])]
+    elif kind == "own":
+        measures = [
+            m.model_copy(update={"filters": [_own_condition(c, w)]}) if c.chance(0.75) else m
+            for m in measures
+        ]
+        if c.chance(0.3):
+            inner["filters"] = [_leaf(c, w)]
+        if all(m.filters for m in measures):
+            feats.add("step.own.every")
+    elif kind == "case":
+        how = c.pick(["sum", "avg", "min", "max"])
+        measures = [
+            Measure(table=PAY, aggregation=how, label="점수", expression=_case(c, w)),
+            *measures[:1],
+        ]
+    elif kind == "row_labels":
+        when = lambda: _own_condition(c, w)  # noqa: E731
+        dims.append(Dimension(table=PAY, label="구분", labels=_labels(c, when)))
+        texts.append(("d1", _GRADES))
+    elif kind == "group_labels":
+        n = len(measures)
+        measures.append(Measure(label="상태", labels=_labels(c, lambda: _figures_tree(c, n))))
+        texts.append((f"m{n}", _GRADES))
+        if c.chance(0.3):
+            inner["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<=", "!="]), value=1)]
+    elif kind == "ranges":
+        edges = c.pick([[2, 5], [1], [0, 3, 10]])
+        ranged = Dimension(table=PAY, column=c.pick(["amt", "qty"]), label="구간", bins=edges)
+        dims.append(ranged)
+        texts.append(("d1", [f"< {edges[0]}", f"≥ {edges[-1]}"]))
+    elif kind == "elsewhere":
+        asked = _rows_in(c, w, PAY, feats).model_copy(update={"present": True})
+        dims.append(Dimension(table=PAY, column="", label="유무", rows_in=asked))
+        texts.append(("d1", ["있음", "없음"]))
+        if c.chance(0.4):
+            inner["filters"] = [_own_condition(c, w)]
+    elif kind == "calendar":
+        grain = c.pick(["month", "month", "week", "day"])
+        when_ = Dimension(
+            table=PAY, column=_time_column(w, PAY), label="기간", time_grain=grain,
+            fill=c.chance(0.6),
+        )  # fmt: skip
+        dims.append(when_)
+        if c.chance(0.4):
+            inner["filters"] = [_own_condition(c, w)]
+        elif c.chance(0.4):
+            # Of figures each of conditions of its own, a calendar is of a period asked for: one
+            # of the rows' own buckets is not planned (derived: the groups are the question's).
+            own = _own_condition(c, w)
+            measures = [m.model_copy(update={"filters": [own]}) for m in measures]
+            inner["period"] = inner["period"] or _july(c, w, [PAY], 1.0)
+        days.append(f"d{len(dims) - 1}")
+    elif kind == "latest":
+        time = _time_column(w, PAY)
+        how = c.pick(["last", "last", "first"])
+        read = c.subset(["amt", "qty", "platform", "tier"], 1, 3)
+        if not {"amt", "qty"} & set(read):
+            read.append("qty")
+        measures = [Measure(table=PAY, aggregation=how, column=x, by=time, label=x) for x in read]
+        texts += [
+            (f"m{i}", {"platform": ["aos", "ios"], "tier": ["gold", "silver"]}[x])
+            for i, x in enumerate(read)
+            if x in ("platform", "tier")
+        ]
+        if c.chance(0.4):
+            measures.append(Measure(table=PAY, aggregation="count", label="건수"))
+        if c.chance(0.3):
+            inner["filters"] = [_own_condition(c, w)]
+        elif c.chance(0.3):
+            own = _own_condition(c, w)
+            measures = [m.model_copy(update={"filters": [own]}) for m in measures]
+    elif kind == "tables":
+        dims = [named]
+        if c.chance(0.4):
+            dims.append(country)
+            texts.append(("d1", ["KR", "JP"]))
+        tables = _tables_met(c)
+        measures = [_of_a_table(c, t) for t in tables]
+        inner["period"] = _july(c, w, tables, 0.35)
+        if c.chance(0.5):
+            measures = [
+                m.model_copy(update={"filters": [_own_of(c, w, m.table or "")]})
+                if c.chance(0.8)
+                else m
+                for m in measures
+            ]
+        if c.chance(0.35):
+            inner["filters"] = [c.pick([_player_leaf(c), _player_tree(c)])]
+        if c.chance(0.3):
+            op = c.pick(["ratio", "difference"])
+            measures.append(Measure(label="둘로", derive=Derived(op=op, of=0, other=1)))
+        if c.chance(0.2):
+            inner["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<="]), value=1)]
+        if c.chance(0.2):
+            inner["top"] = Top(n=c.int(1, 3), measure=c.int(0, 1))
+        if all(m.filters or m.derive for m in measures):
+            feats.add("step.tables.every_own")
+    elif kind == "moved":
+        start, end = c.pick(PERIODS[:5])
+        inner["period"] = _in_days(c, w, [PAY], start, end)
+        own = {"filters": [_own_condition(c, w)]} if c.chance(0.7) else {}
+        now = measures[0].model_copy(update=own)
+        before = {"label": "전", "period_shift": c.pick(["previous", "year_ago"])}
+        if own and c.chance(0.4):
+            before["filters"] = [_own_condition(c, w)]
+        measures = [now, now.model_copy(update=before)]
+        if c.chance(0.4):
+            op = c.pick(["change_rate", "difference"])
+            measures.append(Measure(label="증감", derive=Derived(op=op, of=0, other=1)))
+        if c.chance(0.3):
+            inner["filters"] = [_leaf(c, w)]
+    else:
+        raise ValueError(kind)
+    numbers = [
+        f"m{i}"
+        for i, m in enumerate(measures)
+        if m.labels is None and f"m{i}" not in {name for name, _ in texts}
+    ]
+    if kind == "latest" and c.chance(0.4):
+        time = _time_column(w, PAY)
+        if w.snapshot.table(PAY).columns[0].type == "date":
+            measures.append(Measure(table=PAY, aggregation="max", column=time, label="마지막 날"))
+            days.append(f"m{len(measures) - 1}")
+    return FirstMade(InnerQuery(measures=measures, dimensions=dims, **inner), numbers, texts, days)
+
+
+def _every_step(c: Chooser, w: World, feats: set[str]) -> FirstMade:
+    """A first question asked of every registered player: of the purchases or of the rows of
+    several tables, its figures of conditions or of none, one of no row there included."""
+    of = c.pick(["tree", "own", "own", "case", "latest", "tables", "tables", "moved"])
+    feats.add(f"step.every.{of}")
+    step = _first_step(c, w, of, feats)
+    dims = [d.model_copy(update={"fill": i == 0}) for i, d in enumerate(step.query.dimensions)]
+    if dims[-1].column == "platform":
+        # What a purchase was made on is of no player: a player there is no purchase of has none.
+        dims = dims[:1]
+        step.texts = [x for x in step.texts if x[0] != "d1"]
+    elif len(dims) > 1 and c.chance(0.5):
+        dims[1] = dims[1].model_copy(update={"fill": True})
+    return replace(step, query=step.query.model_copy(update={"dimensions": dims}))
+
+
+def _first_share(c: Chooser, figures: int, kept: Sequence[Any] = ()) -> dict[str, Any]:
+    """The top percents of the subjects by a figure of theirs: it, and how many they are."""
+    by = f"m{c.int(0, figures - 1)}"
+    how = c.pick(["sum", "avg", "min", "max"])
+    first = Measure(
+        table="over", aggregation=how, column=by, label="상위", ranked_by=by, filters=list(kept)
+    )
+    number = Measure(table="over", aggregation="count", column="d0", label="상위 수", ranked_by=by)
+    share = TopShare(percents=c.pick(TOP_PERCENTS))
+    return {"measures": [first, *([number] if c.chance(0.5) else [])], "top_share": share}
+
+
+def _refused_step(c: Chooser, w: World, why: str) -> QuerySpec:
+    """What a first question may not ask, as none may (its own checks are made of it too), or
+    what neither plans beside a share of the subjects."""
+    dims = [Dimension(table=PAY, column="player_id", label="대상")]
+    measures = _figures_of_purchases(c, 1)
+    inner: dict[str, Any] = {}
+    if why == "too_deep":
+        inner["filters"] = [_nested(c, w, CONDITION_DEPTH + 1)]
+    elif why == "grain":
+        inner["filters"] = [ConditionTree(any_of=[_figure(c, 1), _leaf(c, w)])]
+    elif why == "row_on_group":
+        measures.append(Measure(label="상태", labels=_labels(c, lambda: _leaf(c, w))))
+    elif why == "as_figure":
+        measures.append(Measure(label="상태", labels=_labels(c, lambda: _figure(c, 1))))
+        if c.chance(0.5):
+            inner["top"] = Top(n=1, measure=1)
+        else:
+            inner["compare"] = [MeasureCompare(measure=1, op=">", value=1)]
+    elif why == "unlike":  # a text with a number
+        unlike = ColumnsCompared(
+            column=ColumnRef(table=PAY, column="tier"),
+            op=c.pick(["=", "<"]),
+            other=ColumnRef(table=PAY, column="qty"),
+        )
+        inner["filters"] = [ConditionTree(columns=unlike)]
+    again: dict[str, Any] = {
+        "measures": [Measure(table="over", aggregation="count", label="대상 수")]
+    }
+    if why == "top_share":
+        kept = ConditionTree(
+            any_of=[
+                _made_leaf(c, FirstMade(InnerQuery(measures=[], dimensions=[]), ["m0"]))
+                for _ in range(2)
+            ]
+        )
+        again = _first_share(c, 1, [kept])
+    over = InnerQuery(measures=measures, dimensions=dims, **inner)
+    return QuerySpec(answerable=True, over=over, **again)
+
+
+def step_example(c: Chooser, kind: str | None = None) -> Example:
+    """A calculation in steps: a first question of each player, graded and counted again."""
+    w = expression_world(c)
+    kind = kind or c.pick(STEP_KINDS)
+    feats = set(w.features) | {"over", f"step.{kind}"}
+    if kind == "refused":
+        why = c.pick(_STEP_REFUSED)
+        feats.add(f"step.refused.{why}")
+        return Example(w, _refused_step(c, w, why), feats)
+    if kind == "first_share":
+        of = c.pick(["tree", "own", "case", "row_labels", "ranges", "tables"])
+        feats.add(f"step.first_share.{of}")
+        step = _first_step(c, w, of, feats)
+        if step.query.top is not None:
+            step.query = step.query.model_copy(update={"top": None})
+        asked = _first_share(c, len(step.numbers))
+        return Example(w, QuerySpec(answerable=True, over=step.query, **asked), feats)
+    step = _every_step(c, w, feats) if kind == "every" else _first_step(c, w, kind, feats)
+    return Example(w, _asked_again(c, step), feats)
+
+
+# The figures of several tables (definition table across.via, D57; cond.tree, expression.case,
+# dim.labels and measure.labels of D36-D39 asked of them): each table's rows by the way they
+# reach the player the conditions and the breakdowns are of, each figure's own conditions of its
+# own table's; the same asked of each player first ("inner"); a period of the row each row
+# belongs to, of a table of several dates (period.parent, D54); a way named to one table's player
+# ("via"); and what is refused, by both.
+ACROSS_KINDS = (
+    "tree",
+    "own",
+    "case",
+    "row_labels",
+    "group_labels",
+    "calendar",
+    "moved",
+    "inner",
+    "via",
+    "via_inner",
+    "dates",
+    "refused",
+)
+_ACROSS_REFUSED = ("unreachable", "case_elsewhere", "several_ways", "no_way", "grain", "as_figure")
+BUYER, GIVEN = "pay.buyer", "pay.given"
+
+
+def two_ways_world(c: Chooser) -> World:
+    """`expression_world`, each purchase naming two players: who bought it and who it was given
+    to (another, none, or one there is not). A login names the one who logged in."""
+    w = expression_world(c)
+    pay = w.snapshot.table(PAY)
+    held = [r[0] for r in w.rows[PLAYERS]]
+    w.rows[PAY] = [(*r, c.pick([*(held or ["p1"]), "p9", None])) for r in w.rows[PAY]]
+    columns = [*pay.columns, _col("given_to", "string", "identifier")]
+    tables = [
+        pay.model_copy(update={"columns": columns}) if t.id == PAY else t for t in w.snapshot.tables
+    ]
+    joins = []
+    for j in w.snapshot.joins:
+        if (j.child_table, j.parent_table) == (PAY, PLAYERS):
+            given = _join(PAY, PLAYERS, [("given_to", "player_id")], False)
+            joins += [
+                j.model_copy(update={"id": BUYER}),
+                given.model_copy(update={"id": GIVEN}),
+            ]
+        else:
+            joins.append(j)
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables, "joins": joins})
+    w.features.add("two_ways")
+    return w
+
+
+def _of_several(c: Chooser, w: World, kind: str, via: Sequence[str] = ()) -> dict[str, Any]:
+    """The figures of two or three tables and what is asked of them all; `via`: the way a
+    purchase names its player, said of what is read of the player."""
+    tables = _tables_met(c)
+    if via and PAY not in tables:
+        tables = [PAY, *tables[:1]]
+    measures = [_of_a_table(c, t) for t in tables]
+    n = len(measures)
+    if kind == "own":
+        measures = [
+            m.model_copy(update={"filters": [_own_of(c, w, m.table or "")]}) if c.chance(0.8) else m
+            for m in measures
+        ]
+    elif kind == "case":
+        first = tables.index(PAY) if PAY in tables else 0
+        table = tables[first]
+        chosen = (
+            _case(c, w)
+            if table == PAY
+            else Expression(
+                case=Case(
+                    branches=[CaseBranch(when=_own_of(c, w, table), then=Expression(number=2))],
+                    otherwise=c.pick([None, Expression(number=1)]),
+                )
+            )
+        )
+        how = c.pick(["sum", "avg", "max"])
+        measures[first] = Measure(table=table, aggregation=how, label="점수", expression=chosen)
+    dims = c.subset(
+        [
+            Dimension(table=PLAYERS, column="country", label="국가", via=list(via)),
+            Dimension(table=PLAYERS, column="player_id", label="회원", via=list(via)),
+        ],
+        0,
+        1,
+    )
+    spec: dict[str, Any] = {}
+    if kind == "tree" or c.chance(0.25):
+        spec["filters"] = [_player_tree(c, via)]
+        if c.chance(0.3):
+            spec["filters"].append(_player_leaf(c, via))
+    elif c.chance(0.25):
+        spec["filters"] = [_player_leaf(c, via)]
+    if kind == "row_labels" or (via and c.chance(0.35)):
+        when = lambda: c.pick([_player_leaf(c, via), _player_tree(c, via)])  # noqa: E731
+        dims.append(Dimension(table=PLAYERS, label="구분", labels=_labels(c, when)))
+    if kind == "group_labels" or c.chance(0.1):
+        measures.append(Measure(label="상태", labels=_labels(c, lambda: _figures_tree(c, n))))
+        if not dims:
+            dims = [Dimension(table=PLAYERS, column="country", label="국가", via=list(via))]
+    if kind == "calendar":
+        first = tables[0]
+        grain = c.pick(["month", "month", "week", "day"])
+        when_ = _time_column(w, first)
+        dims = [Dimension(table=first, column=when_, label="기간", time_grain=grain), *dims[:1]]
+    spec["period"] = _july(c, w, tables, 0.4)
+    if dims and c.chance(0.25):
+        spec["compare"] = [MeasureCompare(measure=c.int(0, n - 1), op=c.pick([">", "<="]), value=1)]
+    if dims and kind != "calendar" and c.chance(0.2):
+        spec["sort"] = Sort(measure=c.int(0, n - 1), lowest=c.chance(0.5))
+    elif dims and kind != "calendar" and c.chance(0.2):
+        spec["top"] = Top(n=c.int(1, 3), measure=c.int(0, n - 1))
+    if kind == "moved":
+        start, end = c.pick(PERIODS[:5])
+        spec["period"] = _in_days(c, w, tables, start, end)
+        at = c.int(0, n - 1)
+        before = {"label": "전", "period_shift": c.pick(["previous", "year_ago"])}
+        if c.chance(0.5):
+            before["filters"] = [_own_of(c, w, tables[at])]
+        measures.append(measures[at].model_copy(update=before))
+        if c.chance(0.4):
+            of = Derived(op=c.pick(["change_rate", "difference"]), of=at, other=n)
+            measures.append(Measure(label="증감", derive=of))
+    elif c.chance(0.2):
+        op = c.pick(["ratio", "difference"])
+        measures.append(Measure(label="둘로", derive=Derived(op=op, of=0, other=1)))
+    return {"measures": measures, "dimensions": dims, **spec}
+
+
+def _of_each_first(c: Chooser, asked: dict[str, Any], via: Sequence[str] = ()) -> QuerySpec:
+    """The figures of several tables asked of each player first, then graded and counted."""
+    named = Dimension(table=PLAYERS, column="player_id", label="대상", via=list(via))
+    others = [d for d in asked["dimensions"] if d.column != "player_id"]
+    texts = [
+        (f"d{i}", _GRADES if d.labels else ["KR", "JP"]) for i, d in enumerate(others, start=1)
+    ]
+    measures = asked["measures"]
+    texts += [(f"m{i}", _GRADES) for i, m in enumerate(measures) if m.labels]
+    numbers = [f"m{i}" for i, m in enumerate(measures) if not m.labels]
+    every = not any(d.labels for d in others) and c.chance(0.4)
+    query = InnerQuery(
+        measures=measures,
+        # What a row is labelled is of no player: which a player of no row would have is not known.
+        dimensions=[named.model_copy(update={"fill": every}), *others],
+        filters=asked.get("filters", []),
+        period=asked["period"],
+        compare=asked.get("compare", []),
+        top=asked.get("top"),
+    )
+    return _asked_again(c, FirstMade(query, numbers, texts))
+
+
+def _dates_of_several(c: Chooser) -> Example:
+    """Lines of several dates, none of them said, beside the heads they are of, counted by the
+    day of the heads; or the lines' own dates said, one of the two (D54)."""
+    w = lines_world(c, dated=True)
+    lines = w.snapshot.table(LINES)
+    columns = [*lines.columns, _col("packed_on", "date", "time")]
+    w.rows[LINES] = [(*r, c.pick([*DAYS, None])) for r in w.rows[LINES]]
+    tables = [
+        lines.model_copy(update={"columns": columns}) if t.id == LINES else t
+        for t in w.snapshot.tables
+    ]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    heads = c.pick(
+        [
+            Measure(table=HEADS, aggregation="count", label="주문"),
+            Measure(table=HEADS, aggregation="count_distinct", column="player_id", label="회원"),
+        ]
+    )
+    measures = [heads, _line_figure(c)]
+    if c.chance(0.5):
+        measures.reverse()
+    dims = c.subset(
+        [
+            Dimension(table=HEADS, column="state", label="상태"),
+            Dimension(table=PLAYERS, column="country", label="국가"),
+        ],
+        0,
+        2,
+    )
+    start, end = c.pick(PERIODS)
+    on = ColumnRef(table=HEADS, column="paid_on")
+    filters: list[Condition | ConditionTree] = []
+    if c.chance(0.4):
+        kept = [
+            Condition(table=HEADS, column="state", op="=", value="P"),
+            Condition(table=PLAYERS, column="country", op="=", value="KR"),
+        ]
+        filters = [ConditionTree.model_validate({c.pick(["any_of", "none_of"]): kept})]
+    asked = {
+        "measures": measures,
+        "dimensions": dims,
+        "filters": filters,
+        "period": Period(start=start, end=end, column=on),
+    }
+    feats = w.features | {"across.dates"}
+    if c.chance(0.3):
+        each = Dimension(table=HEADS, column="player_id", label="회원")
+        texts = [(f"d{i}", ["P", "KR"]) for i, _ in enumerate(dims, start=1)]
+        query = InnerQuery(**{**asked, "dimensions": [each, *dims]})
+        return Example(w, _asked_again(c, FirstMade(query, ["m0", "m1"], texts)), feats)
+    return Example(w, QuerySpec(answerable=True, **asked), feats)
+
+
+def _across_refused(c: Chooser, why: str) -> Example:
+    """What figures of several tables may not be asked: a column one of them has no way to, a
+    way none of them starts, one of several not named, and what no question may be."""
+    w = two_ways_world(c) if why in ("several_ways", "no_way") else expression_world(c)
+    measures = [_of_a_table(c, PAY), _of_a_table(c, LOGINS)]
+    spec: dict[str, Any] = {}
+    if why == "unreachable":  # a login was made on no platform
+        elsewhere = Condition(table=PAY, column="platform", op="=", value="aos")
+        tree = ConditionTree(any_of=[elsewhere, _player_leaf(c)])
+        if c.chance(0.5):
+            spec["filters"] = [tree]
+        else:
+            labels = Labels(branches=[LabelBranch(when=tree, label="x")], otherwise="y")
+            spec["dimensions"] = [Dimension(table=PLAYERS, label="구분", labels=labels)]
+    elif why == "case_elsewhere":  # a login's number of a purchase's column
+        when = Condition(table=PAY, column="platform", op="=", value="aos")
+        case = Case(branches=[CaseBranch(when=when, then=Expression(number=1))])
+        scored = Expression(case=case)
+        measures[1] = Measure(table=LOGINS, aggregation="sum", label="점수", expression=scored)
+    elif why in ("several_ways", "no_way"):
+        # A purchase names two players, neither said; or the way said is a day's of a player.
+        via = [] if why == "several_ways" else [f"{DAILY}->{PLAYERS}"]
+        if c.chance(0.4):
+            spec["filters"] = [_player_tree(c, via)]
+        else:
+            by = c.pick(["country", "player_id"])
+            spec["dimensions"] = [Dimension(table=PLAYERS, column=by, label="기준", via=via)]
+    elif why == "grain":
+        spec["filters"] = [ConditionTree(any_of=[_figure(c, 2), _player_leaf(c)])]
+    else:  # a label is no figure to order by
+        measures.append(Measure(label="상태", labels=_labels(c, lambda: _figure(c, 2))))
+        spec["dimensions"] = [Dimension(table=PLAYERS, column="country", label="국가")]
+        spec["top"] = Top(n=1, measure=2)
+    feats = w.features | {f"across.refused.{why}"}
+    return Example(w, QuerySpec(answerable=True, measures=measures, **spec), feats)
+
+
+def across_example(c: Chooser, kind: str | None = None) -> Example:
+    """Figures of several tables of a player's rows, by the conditions, cases and labels a
+    figure of one table takes."""
+    kind = kind or c.pick(ACROSS_KINDS)
+    if kind == "dates":
+        return _dates_of_several(c)
+    if kind == "refused":
+        return _across_refused(c, c.pick(_ACROSS_REFUSED))
+    if kind in ("via", "via_inner"):
+        w = two_ways_world(c)
+        via = [c.pick([BUYER, GIVEN])]
+        of = c.pick(["tree", "row_labels", "group_labels", "via"])
+        asked = _of_several(c, w, of, via)
+        feats = set(w.features) | {f"across.{kind}", f"across.via.{of}"}
+        if kind == "via_inner":
+            return Example(w, _of_each_first(c, asked, via), feats)
+        return Example(w, QuerySpec(answerable=True, **asked), feats)
+    w = expression_world(c)
+    feats = set(w.features) | {f"across.{kind}"}
+    if kind == "inner":
+        of = c.pick(["tree", "own", "case", "row_labels", "group_labels"])
+        feats.add(f"across.inner.{of}")
+        return Example(w, _of_each_first(c, _of_several(c, w, of)), feats)
+    return Example(w, QuerySpec(answerable=True, **_of_several(c, w, kind)), feats)
+
+
 # Definition table measure.when_missing (D46): a figure with no value where a row it counts
 # has none; its own conditions within it, a number of each row, figures of two made of it
 # (empty with it), a count of rows it is said of too (the count it is), and its refusals, by

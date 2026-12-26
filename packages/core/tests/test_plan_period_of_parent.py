@@ -25,6 +25,7 @@ from core.query.settle import by_sense
 from core.query.spec import QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
+from oracle.engine import differ
 from test_query import FakeModel
 from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
 
@@ -992,6 +993,31 @@ def test_a_table_of_no_date_with_two_ways_to_the_order_is_counted_by_neither():
     assert (said.code, said.params["table"]) == ("period.no_time", "수수료")
     rows = {"d.heads": ROWS["d.heads"], "d.fees": [(*row, row[1]) for row in ROWS["d.fees"]]}
     assert answered(asked, told_one(known, OF_HEAD[1], swap), rows) == [(2, 5)]
+
+
+def test_a_table_of_several_dates_none_said_is_counted_by_that_of_the_order_it_belongs_to():
+    """The period names one date, the orders'. A line has a day it was packed and one it was
+    shipped, and which would be the line's own is not said: its order's is the only date that is."""
+    two = lines()
+    two = two.model_copy(update={"columns": [*two.columns, column("packed_on", "date", "time")]})
+    known = shop(line=two)
+    # Packed as shipped, but for the line of no order there is, packed in May.
+    packed = {17: day("05-31")}
+    rows = ROWS | {"d.lines": [(*r, packed.get(r[0], r[3])) for r in ROWS["d.lines"]]}
+    asked = spec(counted("주문 수", "d.heads"), total())
+    assert answered(asked, known, rows) == [(2, 190)]
+    assert differ(known, asked, rows).kind == "match"
+    assert noted(asked, known)["period.on"] == [{"column": "주문.결제일"}]
+    # Alone, or beside a table of no date, it is asked for; the date said is its own.
+    assert refused(spec(total(), on=None), known).code == "time.ambiguous"
+    own = spec(
+        counted("주문 수", "d.heads"), total(), on={"table": "d.lines", "column": "packed_on"}
+    )
+    assert refused(own, known).code == "time.ambiguous"  # the orders' two now
+    # A figure of it with a way to two orders is told that it has several.
+    swap = join("d.lines", "d.heads", ("line_no", "id")).model_copy(update={"id": "swap"})
+    ways = snapshot([heads(), two], [OF_HEAD[0], swap])
+    assert refused(asked, ways).code == "time.ambiguous"
 
 
 def test_tables_that_both_belong_to_the_dated_one_are_both_counted_by_it():

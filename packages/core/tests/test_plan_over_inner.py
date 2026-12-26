@@ -18,10 +18,11 @@ from core.query.plan.check import check_i1
 from core.query.plan.errors import PlanBug
 from core.query.plan.nodes import Filter, InnerRows, Keep, Limit, consumed, walk
 from core.query.plan.resolve import resolve
-from core.query.spec import ConditionTree, QuerySpec
+from core.query.spec import ConditionTree, QuerySpec, Sort, Top
 from core.query.untold_values import spec_conditions
 
 sys.path.insert(0, str(Path(__file__).parent))
+from oracle.engine import differ
 from test_plan_decimals import _swapped
 from test_query_semantics import _ran, column, join, loaded, snapshot, table
 
@@ -125,59 +126,25 @@ def test_outer_aggregates_read_conditional_minutes_once_per_member():
         },
     }
     shown = [outer("avg", "m0", "mean"), outer("max", "m0", "maximum")]
-    from core.query.requested_entity import entity_reply_words
-    from core.query.spec import Sort, Top
+    query = over(score, outer=shown, dimensions=CITY_OUT)
 
-    query = over(score, outer=shown, dimensions=CITY_OUT).model_copy(
-        update={"sort": Sort(measure=0)}
-    )
+    def in_order(**how) -> list[tuple]:
+        asked = query.model_copy(update=how)
+        planned = compile_plan(KNOWN, asked, today_is=T)
+        got, _ = answer_rows(planned, _ran(loaded(KNOWN, ROWS), planned.sql))
+        assert differ(KNOWN, asked, ROWS).kind == "match"
+        return [tuple(row) for row in got]
+
     # A member with no qualifying visit has zero; multiple visits of one member
     # are summed before the city average. A member without visits adds no row.
-    ordered = "Sort by mean, highest to lowest."
-    planned = compile_plan(KNOWN, query, today_is=T, question=ordered)
-    got, _ = answer_rows(planned, _ran(loaded(KNOWN, ROWS), planned.sql))
-    assert [tuple(row) for row in got] == [("west", 60, 60), ("east", 40, 80)]
-    for unsupported in (
-        "Sort by city.",
-        "Sort by maximum, highest to lowest.",
-        "Sort by mean, lowest to highest.",
-        "Sort by mean, highest to lowest. Order by city.",
-        "Sort by mean, highest to lowest, then by city.",
-        "Sort by mean, highest to lowest. Show only 5 rows.",
-        "Do not sort by mean, highest to lowest.",
-        "城市名降順。Sort by mean, highest to lowest.",
-        "Show the top results.",
-    ):
-        with pytest.raises(PlanRefusal, match=r"over\.measures"):
-            compile_plan(KNOWN, query, today_is=T, question=unsupported)
-    mislabeled = query.model_copy(
-        update={
-            "measures": [
-                query.measures[0].model_copy(update={"aggregation": "max"}),
-                query.measures[1],
-            ]
-        }
-    )
-    with pytest.raises(PlanRefusal, match=r"over\.measures"):
-        compile_plan(KNOWN, mislabeled, today_is=T, question=ordered)
-    with entity_reply_words([ordered], question="Show the top results."):
-        compile_plan(KNOWN, query, today_is=T, question="Show the top results.")
-    with (
-        entity_reply_words(["Order by city."], question=ordered),
-        pytest.raises(PlanRefusal, match=r"over\.measures"),
-    ):
-        compile_plan(KNOWN, query, today_is=T, question=ordered)
-    cut = query.model_copy(update={"top": Top(n=1)})
-    with pytest.raises(PlanRefusal, match=r"over\.measures"):
-        compile_plan(KNOWN, cut, today_is=T, question=ordered)
+    assert in_order(sort=Sort(measure=0)) == [("west", 60, 60), ("east", 40, 80)]
+    assert in_order(sort=Sort(measure=1)) == [("east", 40, 80), ("west", 60, 60)]
+    assert in_order(top=Top(n=1, measure=1)) == [("east", 40, 80)]
     scalar = over(score, outer=[outer("max", "m0", "maximum")])
     assert answered(scalar)[1] == [(80,)]
     restricted = DataScope(denied_columns=frozenset({"club.visits.minutes"}))
     with pytest.raises(PlanRefusal):
-        compile_plan(visible(KNOWN, restricted), query, today_is=T, question=ordered)
-    with pytest.raises(PlanRefusal) as approximate:
-        answered(over(score, outer=[outer("median", "m0", "middle")], dimensions=CITY_OUT))
-    assert approximate.value.code == "plan.unplanned"
+        compile_plan(visible(KNOWN, restricted), query, today_is=T)
 
 
 def test_the_average_per_city_of_each_member_s_payment_per_visit_across_two_tables():
@@ -714,12 +681,11 @@ def test_a_tree_of_an_outer_question_naming_no_inner_column_is_refused_with_the_
         assert "d1" in refused.value.params["hint"]
 
 
-def test_a_tree_inside_the_inner_query_goes_to_another_path_as_before():
+def test_a_tree_of_the_inner_figure_says_whose_rows_it_reads():
     tree = {"none_of": [{"table": "lib.loans", "column": "branch", "op": "=", "value": "A"}]}
     spec = returns(COUNTED)
     inner = spec.over.model_dump()
     inner["measures"][0]["filters"] = [tree]
-    with pytest.raises(PlanRefusal) as refused:
-        compile_plan(LIBRARY, returns(COUNTED, over=inner), today_is=T)
-    assert refused.value.code == "plan.unplanned"
-    assert refused.value.params == {"field": "over.measures[0]"}
+    # The two loans of branch A are no subjects of a figure of the others' scans.
+    assert returned(returns(COUNTED))[1] == [(5,)]
+    assert returned(returns(COUNTED, over=inner))[1] == [(3,)]

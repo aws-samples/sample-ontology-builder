@@ -15,7 +15,7 @@ from core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
 from core.query.plan.bound import BoundTree
 from core.query.plan.check import check_i10, check_plan
 from core.query.plan.errors import PlanBug, Unsupported
-from core.query.plan.nodes import Filter, Meet, Roster, Scan, own_scans, walk
+from core.query.plan.nodes import Filter, Meet, Roster, Scan, own_scans, walk, walk_own
 from core.query.plan.resolve import resolve
 from core.query.plan.roster import bound_roster, one_roster
 from core.query.spec import (
@@ -40,6 +40,7 @@ from core.query.spec import (
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import compare
 from oracle.interpreter import Undefined, interpret
+from test_plan_decimals import _swapped
 from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
 
 T = date(2026, 9, 27)
@@ -614,8 +615,6 @@ def test_what_leaves_a_registered_one_out_is_a_rule_of_a_question_over_an_inner_
 @pytest.mark.parametrize(
     "asked",
     [
-        # The inner query itself shows every one: each a subject of the figure over them.
-        over({"dimensions": [NAMED]}),
         # An inner figure is no thing a table registers.
         over(
             {"dimensions": EACH_KIND},
@@ -962,18 +961,67 @@ def test_an_outer_condition_on_what_an_inner_breakdown_makes_of_a_column_is_of_t
     assert [s for s in ("s1", "s2", "s3", "s4") if found[s]] == counted.split()
 
 
-def test_what_an_inner_query_calls_a_row_says_nothing_of_every_one():
-    # No inner breakdown by a label is planned: planned one day, each column its conditions
-    # read would have to be asked for (the last of these is the shop's), not the first alone.
-    named = [
-        LabelBranch(when=where(*b), label=b[2])
-        for b in (("x.repairs", "kind", "chain"), ("x.shops", "region", "north"))
-    ]
-    called = Dimension(table="x.repairs", label="called", labels=Labels(branches=named))
+def test_what_an_inner_query_calls_a_row_is_of_each_column_its_labels_read():
+    def called(*branches: tuple[str, str, str]) -> Dimension:
+        made = [LabelBranch(when=where(*b), label=b[2]) for b in branches]
+        return Dimension(table="x.repairs", label="called", labels=Labels(branches=made))
+
     every = Dimension(table="over", column="d0", label="shop", fill=True)
-    norths = [where("over", "d1", "north")]
-    asked = over({"dimensions": [shop(fill=False), called]}, [every], filters=norths)
-    assert refused(asked).code == "plan.unplanned"
+    chain, north = ("x.repairs", "kind", "chain"), ("x.shops", "region", "north")
+
+    def asked(label: str, *branches: tuple[str, str, str]) -> QuerySpec:
+        inner = {"dimensions": [shop(fill=False), called(*branches)]}
+        return over(inner, [every], filters=[where("over", "d1", label)])
+
+    # A label of the repairs alone says which of them are counted: every shop is shown.
+    assert [(r[0], r[-1]) for r in answer(asked("chain", chain))] == [
+        ("s1", 30.0),
+        ("s2", 0.0),
+        ("s3", 0.0),
+        ("s4", 0.0),
+    ]
+    # One the shop decides too, by whichever of its conditions, says which shops as well: which
+    # of those of no repair would be called so is not known.
+    for branches in ((chain, north), (north, chain)):
+        assert refused(asked("north", *branches)).params == {"field": "dimensions[0].fill"}
+
+
+def test_an_inner_query_asked_every_one_has_a_row_of_each():
+    """Each registered shop is a row the question over them reads, one of no repair too, and
+    the repairs of no registered shop stay in their own."""
+    asked = over({"dimensions": [NAMED]})
+    # Alder 40, Birch 5, Cedar and Dogwood 0, and 9 of no shop.
+    assert answer(asked) == [(5, 54.0)]
+    [said] = [n for n in compiled(asked).notes if n.code == "roster.every"]
+    assert said.params == {"table": "shops", "breakdown": "shop"}
+    # Not said of them: whom a figure counts.
+    assert "over.population" not in {n.code for n in compiled(asked).notes}
+    unasked = over({"dimensions": [shop("shop_name", "x.shops", fill=False)]})
+    assert answer(unasked) == [(3, 54.0)]
+    assert "over.population" in {n.code for n in compiled(unasked).notes}
+
+
+def test_the_things_of_an_inner_query_are_held_to_its_own_question():
+    """A plan reading them without their rule or the inner question's condition on them, or with
+    neither question asking for them, is a bug: none would tell a shop at 0 from one left out."""
+    north = where("x.shops", "region", "north")
+    asked = over({"dimensions": [NAMED], "filters": [north]})
+    bound = resolve(KNOWN, asked, today=T)
+    assert bound.roster is None and bound.inner is not None and bound.inner.roster is not None
+    plan = compiled(asked).plan
+    check_plan(plan, bound)
+    [things] = [n for n in walk(plan) if isinstance(n, Roster)]
+    kept = [n for n in walk_own(things.every) if isinstance(n, Filter)]
+    assert [f.scope for f in kept] == ["row", "rule"]
+    for f in kept:
+        with pytest.raises(PlanBug) as error:
+            check_i10(_swapped(plan, f, f.input), bound)
+        assert (error.value.code, error.value.params) == ("bug.roster", {"detail": "conditions"})
+    unasked = replace(bound.inner, roster=None)
+    for told in (replace(bound, inner=unasked), replace(bound, roster=things, inner=unasked)):
+        with pytest.raises(PlanBug) as error:
+            check_i10(plan, told)
+        assert (error.value.code, error.value.params) == ("bug.roster", {"detail": "unasked"})
 
 
 def test_every_one_not_planned_is_answered_by_a_later_path_never_asked_without():
@@ -990,7 +1038,8 @@ def test_every_one_not_planned_is_answered_by_a_later_path_never_asked_without()
     kind = Dimension(table="x.repairs", column="kind", label="kind")
     assert handed_on(spec([COUNT], [NAMED, kind]))
     assert handed_on(spec([COUNT, of_first], [NAMED, REGION]))
-    assert handed_on(over({"dimensions": [NAMED]}))
+    first = {"dimensions": EACH_KIND, "top": Top(n=1)}
+    assert handed_on(over(first, [Dimension(table="over", column="d0", label="shop", fill=True)]))
     # The words of these say what to write in its place.
     for asked, knowledge in roster_refused():
         assert not handed_on(asked, knowledge)

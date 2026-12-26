@@ -48,6 +48,7 @@ from core.query.plan.resolve_tables import join_path, relationships
 from core.query.spec import (
     ColumnRef,
     Condition,
+    ConditionTree,
     Dimension,
     Expression,
     InnerQuery,
@@ -506,6 +507,51 @@ def test_a_condition_on_what_the_other_table_calls_it_says_it_too():
     assert told.params["relationship"] == "invoice → customer(buyer)"
     assert _ran(filled(known, rows), planned.sql) == [(66, 6)]
     assert selected_notes(known, side_by_side(filters=[asked])) == []
+
+
+def test_a_tree_and_labels_of_figures_of_two_tables_say_it_too():
+    known, rows = visited(*world())
+    known = measured(known, rows)
+    named = Condition(table=CUSTOMER, column="name", op="in", value=["name 1", "name 2"])
+    either = ConditionTree(any_of=[named, Condition(table=CUSTOMER, column="name", op="is null")])
+    ours = Labels(branches=[LabelBranch(when=named, label="ours")], otherwise="others")
+    whose = Dimension(table=CUSTOMER, label="whose", labels=ours)
+    of_two = {"c1", "c2"}
+    billed = sum(row[4] for row in rows[INVOICE] if row[1] in of_two)
+    came = sum(row[1] in of_two for row in rows[VISIT])
+    # A visit of a customer the table does not list has no name.
+    unlisted = {row[1] for row in rows[VISIT]} - {row[0] for row in rows[CUSTOMER]}
+    unnamed = sum(row[1] in unlisted for row in rows[VISIT])
+    for spec, visits in (
+        (side_by_side(filters=[either]), came + unnamed),
+        (side_by_side(whose), came),
+    ):
+        planned = compile_plan(known, spec)
+        [told] = said(planned)
+        assert told.params["relationship"] == "invoice → customer(buyer)"
+        assert (billed, visits) in [row[-2:] for row in _ran(filled(known, rows), planned.sql)]
+
+
+def test_what_the_other_table_calls_it_is_not_followed_unsaid_in_a_tree_or_labels():
+    """The invoices are kept by the customer both tables name: which relationship that is by, is
+    said of a condition on the column, not yet of one inside a tree or labels."""
+    known, rows = visited(*world())
+    known = measured(known, rows)
+    asked = Condition(table=VISIT, column="customer", op="in", value=["c1", "c2"])
+    none = Condition(table=VISIT, column="customer", op="is null")
+    either = ConditionTree(any_of=[asked, none])
+    ours = Labels(branches=[LabelBranch(when=asked, label="ours")], otherwise="others")
+    who = Dimension(table=VISIT, column="customer", label="who")
+    whose = Dimension(table=VISIT, label="whose", labels=ours)
+    for spec, field in (
+        (side_by_side(filters=[either]), "filters[0]"),
+        (side_by_side(filters=[asked, either]), "filters[1]"),
+        (side_by_side(whose), "dimensions[0].labels"),
+        (side_by_side(who, whose), "dimensions[1].labels"),
+    ):
+        with pytest.raises(PlanRefusal) as error:
+            compile_plan(known, spec)
+        assert (error.value.code, error.value.params) == ("plan.unplanned", {"field": field})
 
 
 def test_what_two_tables_name_alike_is_asked_about_by_the_way_to_each():

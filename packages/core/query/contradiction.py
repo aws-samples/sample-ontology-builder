@@ -22,7 +22,7 @@ from sqlglot import exp
 from core.knowledge.concept_inference import canonical, numeric_columns
 from core.knowledge.days import day_of
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
-from core.query.spec import Condition, required
+from core.query.spec import Condition, ConditionTree
 from core.query.stored_values import stored_forms
 from core.sqltree import DIALECT
 
@@ -129,6 +129,24 @@ def _asked_equal(
     return found
 
 
+def _every(items: Iterable[Condition | ConditionTree]) -> Iterator[Condition]:
+    """The conditions every row these keep holds (spec.required, and of an any_of the one it has
+    where it has no other), a column compared with a number (cond.compared) as the condition on it
+    that it is."""
+    for c in items:
+        if isinstance(c, Condition):
+            yield c
+        elif c.all_of or len(c.any_of) == 1:
+            yield from _every(c.all_of or c.any_of)
+        elif (x := c.compared) is not None:
+            given = x.other.number if x.other is not None else x.value
+            for side, number in ((x.expression, given), (x.other, x.expression.number)):
+                if side is not None and (of := side.column) is not None and number is not None:
+                    yield Condition(
+                        table=of.table, column=of.column, via=of.via, op=x.op, value=str(number)
+                    )
+
+
 def _read_by(snapshot: KnowledgeSnapshot, rows: str, c: Condition) -> tuple[str, ...]:
     """The relation the plan reads a condition on the rows of `rows` by: the one it names, or
     the one there is to follow where it names none (of several that reach one row, the one
@@ -144,7 +162,7 @@ def _figures(snapshot: KnowledgeSnapshot, spec) -> Iterator[tuple[str, list[Cond
     those it is asked by, and its metric's."""
     metrics = {m.id: m for m in snapshot.metrics}
     for m in spec.measures:
-        own = required(m.filters)
+        own = [*_every(m.filters)]
         metric = metrics.get(m.metric or "")
         if metric is not None:
             own += [
@@ -182,7 +200,7 @@ def in_spec(snapshot, spec) -> str | None:
 
     figures = [*_figures(snapshot, spec)]
     # Only conditions every kept row holds: two values under an any_of are alternatives.
-    asked = {rows: equal(required(spec.filters), rows) for rows, _ in figures}
+    asked = {rows: equal(_every(spec.filters), rows) for rows, _ in figures}
     for of_all in asked.values():
         for (table, column, _way), values in of_all.items():
             if len(values) > 1:

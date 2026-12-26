@@ -256,9 +256,12 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # D20 (definition table over.inner) A question over an inner one: the inner query counted first by
 # these definitions (its rules, conditions and period: over.period, else the question's;
 # two different periods are refused), its rows a table of columns d0… (its dimensions)
-# and m0… (its measures) the outer question counts again, with no period of its own. Its
-# rows are the subjects its figures count (over.population): when each figure has
-# conditions of its own, of the rows any figure's conditions keep. An
+# and m0… (its measures) the outer question counts again, with no period of its own. It is a
+# question of its own: its conditions and a figure's may be a tree of them, its breakdowns labels
+# or ranges, its groups labelled by their figures (D36-D39), and what those say is read again as
+# the text it is. Its rows are the subjects its figures count (over.population): when each figure
+# has conditions of its own, those of a row some figure's conditions keep; and every one of the
+# things its breakdown is by where it asks them all (D45). An
 # inner cell of two readings (Loose) or an inner period the data does not cover is not
 # covered here.
 # D21 (definition table condition.entries, C1) A condition on a value held day after
@@ -377,7 +380,8 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # no counted row is of holds what a group of no row of a figure does (D6); a row of the
 # table of no value in any breakdown is no thing, and a group of no registered thing stays.
 # Over an inner query (D20) the outer breakdown is the inner one it takes, the inner
-# conditions the question's. Not defined: beside a time bucket or a breakdown of anything
+# conditions the question's; an inner query asked every one has a row of each, which the outer
+# question reads again as any other. Not defined: beside a time bucket or a breakdown of anything
 # else, a condition partly about the things, or on any other column of the counted rows
 # where the things are their own values (the servers of one game, or the logins of it?), a
 # rows_in tying them, no figure; by a date with no time bucket (refused: D13's calendar).
@@ -495,7 +499,8 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # table is read, as for a period on any date (D4). Its own dates still group its rows (D12): a
 # bucket of one is of its own column, and the calendar of no period on another date. Beside a
 # figure of the table the date is of, a table is counted by its own date (D12), and by that one
-# only where it has none of its own and one way there. A group no counted row is of is read as D6
+# only where it has no one date of its own (none, or several and none of them said) and one way
+# there. A group no counted row is of is read as D6
 # says, covered where the data of both tables, the counted one's and the date's, holds a day of
 # the period. Refused: a metric or a denominator of its own date (D18), a table no way leads to,
 # two ways and none written, the rows of a daily snapshot (a day's state), a funnel's steps, and a
@@ -517,6 +522,15 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # subject's own key; over several days of a snapshot any figure but the least, the most and how many
 # different ones (its state once a day, I8); a column or a `by` read from a daily snapshot on its
 # newest day, where the rows are read in days of their own (D30).
+
+# D57 (definition table across.via) Of figures of several tables the question's breakdowns and
+# conditions are each read from each table's own rows (D12). A way named to one of them (via) is
+# said of the rows of the table it starts from: of another counted table's it says nothing, and
+# they reach the column by the one relationship they have to it (D50), refused where they have
+# several or none. A way from a table no figure counts is no row's: refused. A figure's own
+# conditions and the numbers it is made of are read from its own table's rows, by the ways they
+# name; the ways of the period's date (D54), of a window and of rows elsewhere are asked of every
+# table counted, refused where one of them has no such way.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -753,6 +767,8 @@ class Data:
     ):
         self.snapshot = snapshot
         self.readings = readings
+        # D57: the tables the figures of the question asked of these rows count.
+        self.among: frozenset[str] = frozenset()
         self.tables: dict[str, TableKnowledge] = {t.id: t for t in snapshot.tables}
         self.rows: dict[str, list[dict]] = {}
         for t in snapshot.tables:
@@ -1452,13 +1468,22 @@ def _column_leaves(items: Iterable[Written]) -> list[Condition]:
 
 def _required(items: Iterable[Written]) -> list[Condition]:
     """D36: the conditions on a column every row a list keeps holds: each of the list, and
-    those of an all_of in it; never one of an alternative or a complement."""
+    those of an all_of in it, or of an any_of of one; never one of an alternative or a
+    complement. A column compared with a number is the condition on it (D36)."""
     found: list[Condition] = []
     for c in items:
         if isinstance(c, Condition):
             found.append(c)
-        elif c.all_of:
-            found += _required(c.all_of)
+        elif c.all_of or len(c.any_of) == 1:
+            found += _required(c.all_of or c.any_of)
+        elif c.compared is not None:
+            one, other = c.compared.expression, c.compared.other
+            given = other.number if other is not None else c.compared.value
+            if one.column is None and other is not None:
+                one, given = other, one.number
+            if one.column is not None and given is not None:
+                of = {"table": one.column.table, "column": one.column.column, "via": one.column.via}
+                found.append(Condition(**of, op=c.compared.op, value=str(given)))
     return found
 
 
@@ -1592,12 +1617,13 @@ _NOT_LABELLED_ROW = ("column", "via", "rows_in", "bins", "time_grain", "fill")
 def _with_trees(spec: QuerySpec) -> QuerySpec:
     """D36-D39 read before anything else reads the spec's conditions: the refusals they
     define, the shapes the definitions do not cover with them yet (not covered), and each
-    list's all_of read as its conditions (D36)."""
-    dims = [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]
-    inner = spec.over is not None and (
-        _treed(spec.over.measures, []) or any(d.labels for d in spec.over.dimensions)
-    )
-    if not _treed(spec.measures, spec.filters) and not any(d.labels for d in dims) and not inner:
+    list's all_of read as its conditions (D36). An inner query's are its own question's (D20)."""
+    if spec.over is not None:
+        asked = _as_question(spec.over).model_copy(update={"top": spec.over.top})
+        own = _with_trees(asked)
+        said = {"measures": own.measures, "filters": own.filters}
+        spec = spec.model_copy(update={"over": spec.over.model_copy(update=said)})
+    if not _treed(spec.measures, spec.filters) and not any(d.labels for d in spec.dimensions):
         return spec
     for d in spec.dimensions:
         if d.labels is not None:
@@ -1631,13 +1657,12 @@ def _with_trees(spec: QuerySpec) -> QuerySpec:
     if any(x in labelled for x in used if x is not None):
         raise Undefined("labels.as_figure", "a label is no figure")
     # An outer question reads the inner result as it reads a table: its trees, cases and
-    # labels are of those rows. Inside the inner query they are not covered yet.
+    # labels are of those rows.
     if (
-        inner
-        or spec.funnel is not None
+        spec.funnel is not None
         or spec.during is not None
         or spec.top_share is not None
-        or any(d.membership is not None for d in dims)
+        or any(d.membership is not None for d in spec.dimensions)
     ):
         raise uncovered("plan.unplanned", "a tree, a case or labels in this shape")
     written: list[Written] = [*spec.filters, *(c for m in spec.measures for c in m.filters)]
@@ -1878,7 +1903,7 @@ def resolve_time(
     return meant_date(t)
 
 
-def counted_tables(data: Data, spec: QuerySpec) -> set[str]:
+def counted_tables(data: Data, spec: QuerySpec | contract.InnerQuery) -> set[str]:
     """The tables whose rows the question's figures count, its denominators' too."""
     found = set()
     for m in spec.measures:
@@ -1892,6 +1917,37 @@ def counted_tables(data: Data, spec: QuerySpec) -> set[str]:
     return found
 
 
+def said_via(
+    data: Data, among: Collection[str], table_id: str, via: Iterable[str]
+) -> tuple[str, ...]:
+    """D57: the way named to a column, as far as it is said of the rows of `table_id`: one that
+    starts from another of the tables counted (`among`) says nothing of them."""
+    named = tuple(via)
+    starts = {j.id: j.child_table for j in data.snapshot.joins}
+    start = starts.get(named[0], table_id) if named else table_id
+    return () if start != table_id and start in among else named
+
+
+def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
+    """D57: the question's breakdowns and conditions as they are said of the rows of a table."""
+
+    def heard(x: Any) -> Any:
+        if isinstance(x, list):
+            return [heard(y) for y in x]
+        if not isinstance(x, BaseModel):
+            return x
+        said = {n: heard(getattr(x, n)) for n in type(x).model_fields}
+        if said.get("via"):
+            said["via"] = list(said_via(data, data.among, table_id, said["via"]))
+        return x.model_copy(update=said)
+
+    if not data.among - {table_id}:
+        return spec
+    # Whose rows elsewhere a breakdown is by is asked of every table.
+    dims = [d if d.rows_in is not None else heard(d) for d in spec.dimensions]
+    return spec.model_copy(update={"dimensions": dims, "filters": heard(spec.filters)})
+
+
 def belongs_on(
     data: Data, spec: QuerySpec, table_id: str, own: tuple[str | None, list[str]]
 ) -> ParentDate | None:
@@ -1901,9 +1957,9 @@ def belongs_on(
     if ref is None or ref.table == table_id:
         return None
     data.column(ref.table, ref.column)
-    if ref.table in counted_tables(data, spec) and (
-        own != (None, []) or not data.reaches(table_id, ref.table)
-    ):
+    # Every table the question counts, a part of it moved in time (D26) asked by itself too.
+    counted = data.among or counted_tables(data, spec)
+    if ref.table in counted and (own[0] is not None or not data.reaches(table_id, ref.table)):
         return None  # beside the figure the date is of, by its own (D12)
     chain = data.path(table_id, ref.table, ref.via)
     named = f"{ref.table}.{ref.column}"
@@ -2143,9 +2199,10 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
     )
     if figure.count_all_inputs:
         reads = [*_expression_columns(m.expression)]
-        for condition in (*m.filters, *spec.filters):
+        asked = said_of(data, spec, table)
+        for condition in (*m.filters, *asked.filters):
             reads.extend(_condition_columns(condition))
-        reads.extend((d.table, d.column, d.via) for d in spec.dimensions)
+        reads.extend((d.table, d.column, d.via) for d in asked.dimensions)
         for other, _, via in reads:
             if any(j.parent_unique is not True for j in data.path(table, other, via) or []):
                 raise Undefined("denominator_scope.unsupported", "a joined member may repeat")
@@ -2603,6 +2660,8 @@ class Context:
     ties: tuple[int, ...] | None = None
     # D45: every one of the things an outer breakdown is by, read under its inner query.
     things: set[tuple] | None = None
+    # D20: only a group some figure counts a row of is one (an inner query's subjects).
+    counted_only: bool = False
 
 
 def _any_parent_excluded(data: Data, table_id: str) -> bool:
@@ -3375,7 +3434,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     """§2.3 order: partition (D4) -> rules (1) -> question and figure conditions ->
     rows_in -> gaps over what is left (D13). The period (the reporting range, 2) is applied
     later, bucket by bucket, so lookbacks can read before it."""
-    data, spec = ctx.data, ctx.spec
+    data, spec = ctx.data, said_of(ctx.data, ctx.spec, f.table)
     period_on = f.time if ctx.period is not None else None
     bucketed = _bucketed(ctx, f.table, f.grouped_on)
     rows = pinned_rows(data, f.table, period_on, bucketed)
@@ -3794,7 +3853,8 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
             if d.rows_in is not None:
                 raise Undefined("dimension.via_unsupported", "rows_in is a separate population")
             for figure in figures:
-                data.path(figure.table, d.table, d.via)
+                via = said_via(data, data.among, figure.table, d.via)
+                data.path(figure.table, d.table, via)
         if d.bins is not None:
             # D21: a number's range among the edges.
             if d.time_grain or d.rows_in is not None:
@@ -3869,10 +3929,12 @@ def registered(
     filters: Iterable[Written],
     counted: set[str],
     tied: Iterable[str] = (),
+    made_of: Iterable[ColumnRef] = (),
 ) -> set[tuple]:
     """D45: the keys of every one of the things the breakdown is by, whether or not a figure
     counts a row of it. `counted`: the tables whose rows the figures count; `tied`: the
-    subjects the question asks to have rows elsewhere, or none (D8)."""
+    subjects the question asks to have rows elsewhere, or none (D8); `made_of`: the columns
+    something a condition is on was made of (a year, a range, a label)."""
     if any(dr.kind != "plain" for dr in dims):
         raise uncovered("fill.beside")
     pairs = {j.id: dict(j.pairs) for j in data.joins}
@@ -3880,6 +3942,7 @@ def registered(
     def ways(start: str, table: str, via: Iterable[str]) -> list[tuple[str, ...]]:
         """The chains a reference may be read by from a counted row: the one it names, else
         each of those that are one relationship (D50)."""
+        via = said_via(data, counted, start, via)
         read = data.path(start, table, via)
         if via or not read:
             return [] if read is None else [tuple(via)]
@@ -3898,7 +3961,7 @@ def registered(
         raise uncovered("fill.beside")
     things = by[0][0]
 
-    def of_thing(ref: Dimension | Condition) -> list[Own]:
+    def of_thing(ref: Dimension | Condition | ColumnRef) -> list[Own]:
         """A written column as a thing's row holds it, by each way it may be read, with the
         joins it is then reached by; none: of something else."""
         found: list[Own] = []
@@ -3923,10 +3986,13 @@ def registered(
         not rest and key_columns == [column] for _, column, rest in held
     )
 
-    def about(c: Condition) -> Own | None:
+    def about(c: Condition | ColumnRef) -> Own | None:
         own = of_thing(c)
         return own[0] if own and (apart or not held.isdisjoint(own)) else None
 
+    made = list(made_of)
+    if any(about(ref) for ref in made) or (made and not apart):
+        raise uncovered("fill.condition")  # which of the things it keeps is not known
     of_them = []
     for c in filters:
         leaves = list(_leaves(c))
@@ -3966,19 +4032,29 @@ def _inner_things(data: Data, over: contract.InnerQuery, spec: QuerySpec) -> set
             raise uncovered("fill.beside")
         dims.append(DimRead(own.model_copy(update={"fill": d.fill}), "plain"))
     filters: list[Written] = list(over.filters)
+    made: list[ColumnRef] = []
     for c in spec.filters:
         if not isinstance(c, Condition):
             raise uncovered("fill.condition")
         own = inner(c.column)
-        if own is not None:
+        if own is None:
+            continue
+        if own.rows_in is not None:
+            raise uncovered("fill.condition")
+        if own.labels is not None:
+            read = [r for b in own.labels.branches for r in _condition_columns(b.when)]
+            made += [ColumnRef(table=t, column=name, via=via) for t, name, via in read]
+        elif own.time_grain or own.bins:
+            made.append(ColumnRef(table=own.table, column=own.column, via=own.via))
+        else:
             of_own = {"table": own.table, "column": own.column, "via": own.via}
             filters.append(c.model_copy(update=of_own))
     counted = {
         (_metric(data.snapshot, m.metric).table if m.metric else m.table) or ""
         for m in over.measures
-        if m.derive is None
+        if m.derive is None and m.labels is None
     }
-    return registered(data, dims, filters, counted)
+    return registered(data, dims, filters, counted, made_of=made)
 
 
 def _on_things(c: Written, about: Callable[[Condition], Own | None]) -> Written:
@@ -4314,12 +4390,13 @@ def interpret(
     held: Mapping[str, Any] | None = None,
     beside: Mapping[str, Any] | None = None,
     told: Collection[str] = (),
+    counted_only: bool = False,
 ) -> Answer:
     """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
     A gap over rows of one subject at one moment is read in both orders: either answer.
     `shown`: as the answer shows it (D22's keys in two columns), not as rows read on.
     `held`: the definitions its references name, substituted first (`substituted`, by
-    `beside` and `told`)."""
+    `beside` and `told`). `counted_only`: its rows are the subjects its figures count (D20)."""
     if held:
         spec = substituted(snapshot, spec, held, beside, told)
     snapshot, rows = _with_json_fields(snapshot, rows)
@@ -4332,10 +4409,12 @@ def interpret(
         found = membership_answer(snapshot, spec, rows, readings, shown)
         return _decimals_shown(snapshot, spec, found)
     snapshot, rows = _combined(snapshot, spec, rows)
-    answer = _decimals_shown(snapshot, spec, _interpret(snapshot, spec, rows, readings))
+    answer = _interpret(snapshot, spec, rows, readings, counted_only)
+    answer = _decimals_shown(snapshot, spec, answer)
     gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])
     if gaps and "gap_ties_reversed" not in readings:
-        other = _interpret(snapshot, spec, rows, readings | {"gap_ties_reversed"})
+        reversed_ = readings | {"gap_ties_reversed"}
+        other = _interpret(snapshot, spec, rows, reversed_, counted_only)
         other = _decimals_shown(snapshot, spec, other)
         if other.rows != answer.rows:
             answer = replace(answer, either=[_shown(other) if shown else other])
@@ -4468,6 +4547,7 @@ def _interpret(
     spec: QuerySpec,
     rows: dict[str, list[tuple]],
     readings: frozenset[str],
+    counted_only: bool = False,
 ) -> Answer:
     _refuse_unread(spec)
     spec = _with_trees(spec)
@@ -4480,6 +4560,7 @@ def _interpret(
     spec = _key_day(snapshot, spec)
     _refuse_contradictions(snapshot, spec)
     data = Data(snapshot, rows, readings)
+    data.among = frozenset(counted_tables(data, spec))
     _refuse_windows_of_one_date(data, spec)
     _refuse_other_days(data, spec)
     if spec.over is not None:
@@ -4491,7 +4572,7 @@ def _interpret(
         period = Range(spec.period.start, spec.period.end)
     asked = len(spec.dimensions)
     spec, ties = _rows_picked(data, spec)
-    ctx = Context(data, spec, period, ties=ties)
+    ctx = Context(data, spec, period, ties=ties, counted_only=counted_only)
     if spec.top_share is None and any(m.ranked_by for m in spec.measures):
         raise Undefined("top_share.missing", "a figure ranked with no percents")
     if spec.top_share is not None and spec.over is None:
@@ -4924,7 +5005,8 @@ def _states_of_its_day(
     asked |= {(d.table, tuple(d.via)) for d in spec.dimensions if d.table and not d.time_grain}
     for other, via in sorted(asked - {(t.id, ())}):
         try:
-            chain = data.path(t.id, other, via) or []
+            said = said_via(data, counted_tables(data, spec), t.id, via)
+            chain = data.path(t.id, other, said) or []
         except Undefined:
             continue
         for j in chain:
@@ -4945,11 +5027,14 @@ def _refuse_other_days(data: Data, spec: QuerySpec | contract.InnerQuery) -> Non
         counted = m.table or metrics.get(m.metric or "")
         if counted is None or counted not in data.tables:
             continue
-        read = _reads([*spec.filters, *m.filters])
+        labelled = [b.when for d in spec.dimensions if d.labels for b in d.labels.branches]
+        read = _reads([*spec.filters, *m.filters, *labelled])
+        read += _expression_reads(m.expression) if m.expression is not None else []
         read += [(d.table, tuple(d.via)) for d in spec.dimensions if d.column and d.rows_in is None]
         for other, via in sorted(set(read) - {(counted, ())}):
             try:
-                chain = data.path(counted, other, via) or []
+                said = said_via(data, counted_tables(data, spec), counted, via)
+                chain = data.path(counted, other, said) or []
             except Undefined:
                 continue  # two ways there: refused or uncovered where it is read
             for j in chain:
@@ -4962,8 +5047,12 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
     index = int(column[1:])
     if column.startswith("d"):
         d = over.dimensions[index]
+        if _names_groups(d):
+            return "string"
         return "date" if d.time_grain else data.column(d.table, d.column).type
     m = over.measures[index]
+    if m.labels is not None:
+        return "string"
     if m.derive is not None:
         # Of two whole numbers' difference or sum, whole; of one type both, that type;
         # else, and any other figure of two or a share, a fraction (as the plan types it).
@@ -4991,6 +5080,12 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
     return "double"
 
 
+def _names_groups(d: Dimension) -> bool:
+    """A breakdown whose values are names of its groups (ranges, labels, with rows elsewhere
+    and without), never a column's own."""
+    return d.bins is not None or d.labels is not None or d.rows_in is not None
+
+
 _WHOLE_TYPES = frozenset({"tinyint", "smallint", "int", "integer", "bigint"})
 
 
@@ -5013,11 +5108,12 @@ def _inner_column(data: Data, over: contract.InnerQuery, column: str) -> ColumnK
         d = over.dimensions[index]
         if d.time_grain:
             return ColumnKnowledge(name=column, type="date", role="time")
-        source = (d.table, d.column)
+        source = (None, None) if _names_groups(d) else (d.table, d.column)
     else:
         m = over.measures[index]
         metric = _metric(data.snapshot, m.metric) if m.metric else None
-        agg = None if m.derive is not None else metric.aggregation if metric else m.aggregation
+        made = m.derive is not None or m.labels is not None
+        agg = None if made else metric.aggregation if metric else m.aggregation
         source = (
             ((metric.table, metric.target_column) if metric else (m.table, m.column))
             if agg in ("min", "max", "first", "last")
@@ -5064,9 +5160,14 @@ def shifted_answer(ctx: Context) -> Answer:
     resolved = resolve_measures(data, spec)
     base = [f for f in resolved if isinstance(f, Figure)]
     derived = [f for f in resolved if isinstance(f, DerivedFigure)]
+    labelled = [f for f in resolved if isinstance(f, LabelFigure)]
     dims = read_dims(data, spec, base)
     for d in derived:
         _check_derived(data, spec, resolved, dims, None, d)
+    # The date the question names is of the figures counted by it, moved or not: the rest of
+    # them by their own (D12).
+    _check_period_column(ctx, base)
+    on = spec.period.column if spec.period is not None else None
     shifts = list(dict.fromkeys([None, *(f.shift for f in base)]))
     keys: dict[tuple, bool] = {}
     values: dict[tuple, list[Any]] = {}
@@ -5082,17 +5183,20 @@ def shifted_answer(ctx: Context) -> Answer:
                     spec.measures[f.index].model_copy(update={"period_shift": None})
                     for f in figures
                 ],
-                # On the date the question names, moved or not.
                 "period": contract.Period(
-                    start=period.start, end=period.end, column=spec.period.column
+                    start=period.start,
+                    end=period.end,
+                    column=on if on and any(_dated_by(f, on) for f in figures) else None,
                 ),
                 "top": None,
+                "sort": None,
                 "offset": 0,
                 "top_per_group": None,
                 "compare": [],
             }
         )
-        answer = aggregated_answer(Context(data, asked, period))
+        moved = Context(data, asked, period, counted_only=ctx.counted_only)
+        answer = aggregated_answer(moved)
         found = {}
         for r in answer.rows:
             key = r.values[: answer.keys]
@@ -5119,6 +5223,7 @@ def shifted_answer(ctx: Context) -> Answer:
                 for zero in (True, False)
             ]
             values[key][d.index] = _either(*readings)
+    _label_groups(labelled, values)
     rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
     # D41: one moving of every figure is one table's question, its rows picked as any.
@@ -5171,20 +5276,17 @@ def over_answer(ctx: Context) -> Answer:
         raise uncovered("dimension.bins")
     if spec.period and over.period and spec.period != over.period:
         raise Undefined("over.period", "two periods")
-    counted, of_a_figure = _counted_rows(data, over)
-    inner_spec = QuerySpec(
-        answerable=True,
-        measures=over.measures,
-        dimensions=over.dimensions,
-        filters=[*over.filters, *of_a_figure],
-        period=over.period or spec.period,
-        windows=over.windows,
-        rows_in=over.rows_in,
-        compare=over.compare,
-    )
+    inner_spec = _as_question(over, period=over.period or spec.period)
     if over.top is not None and not 0 <= over.top.measure < len(over.measures):
         raise Undefined("order.index", "an inner figure ranked that is not")
-    inner = interpret(data.snapshot, inner_spec, counted, data.readings, shown=False)
+    inner = interpret(
+        data.snapshot,
+        inner_spec,
+        _tuples(data),
+        data.readings,
+        shown=False,
+        counted_only=_each_conditioned(data, over),
+    )
     if inner.truncated:
         # D20 counts every inner row; an answer here keeps ROWS_SHOWN of them (D11's rows
         # shown, which an inner query has none of). Not covered beyond (draw 4207: an
@@ -5196,7 +5298,7 @@ def over_answer(ctx: Context) -> Answer:
         inner = replace(inner, rows=_first_subjects(inner.rows, len(over.dimensions), over.top))
     if inner_spec.period is not None:
         for m in over.measures:
-            if m.derive is not None:
+            if m.derive is not None or m.labels is not None:
                 continue  # of the others' tables
             table = _metric(data.snapshot, m.metric).table if m.metric else m.table
             on = inner_spec.period.column
@@ -5395,61 +5497,28 @@ def _first_subjects(rows: list[Row], keys: int, top: contract.Top) -> list[Row]:
     return sorted(rows, key=place)[: top.n]
 
 
-def _asked_beside(over: contract.InnerQuery) -> set[str]:
-    """The tables an inner query asks of beside counting rows: those of its rows elsewhere, and
-    those a date is picked among."""
-    rows = [r for x in (over, *over.measures) for r in x.rows_in]
-    rows += [d.rows_in for d in over.dimensions if d.rows_in]
-    windows = [*over.windows, *(m.window for m in over.measures if m.window)]
-    ends = [p for m in over.measures if m.between for p in (m.between.start, m.between.end)]
-    return {
-        *(r.table for r in rows),
-        *(w.anchor.table for w in windows if w.anchor_pick),
-        *(p.table for p in ends if p.pick),
-    }
+def _as_question(over: contract.InnerQuery, period: Any = None) -> QuerySpec:
+    """D20: an inner query as the question of its own it is."""
+    return QuerySpec(
+        answerable=True,
+        measures=over.measures,
+        dimensions=over.dimensions,
+        filters=over.filters,
+        period=period,
+        windows=over.windows,
+        rows_in=over.rows_in,
+        compare=over.compare,
+    )
 
 
-def _counted_rows(
-    data: Data, over: contract.InnerQuery
-) -> tuple[dict[str, list[tuple]], list[contract.ConditionTree]]:
-    """D20: the inner query's rows are the subjects its figures count; when each figure
-    has conditions of its own (its filters, a metric's), the counted rows are those any
-    figure's conditions keep (each figure still counts its own among them). A figure of
-    none counts every row. The rows, those of no figure left out; or, where the query also asks
-    what a subject has in the table it counts, every row, and what those counted hold: what
-    it has is not what its figures count (D8)."""
-    own: list[list[Condition]] = []
-    tables = set()
-    for m in over.measures:
-        if m.derive is not None:
-            continue  # made of the others: the subjects are theirs
-        if m.metric:
-            metric = _metric(data.snapshot, m.metric)
-            tables.add(metric.table)
-            own.append([*_as_conditions(metric.table, metric.filters), *m.filters])
-        else:
-            tables.add(m.table)
-            own.append(list(m.filters))
-    rows = _tuples(data)
-    if not all(own):
-        return rows, []
-    if len(tables) != 1:
-        raise uncovered("over.figures_tables", str(sorted(t or "" for t in tables)))
-    [table] = tables
-    assert table is not None
-    if table in _asked_beside(over):
-        try:
-            each = [contract.ConditionTree(all_of=conditions) for conditions in own]
-            return rows, [contract.ConditionTree(any_of=each)]
-        except ValueError as error:
-            raise uncovered("over.figures_rows_in", "conditions past those a spec holds") from error
-    names = [c.name for c in data.table(table).columns]
-    kept = [
-        tuple(r[n] for n in names)
-        for r in data.rows[table]
-        if any(all(condition_holds(data, table, r, c) for c in conditions) for conditions in own)
-    ]
-    return {**rows, table: kept}, []
+def _each_conditioned(data: Data, over: contract.InnerQuery) -> bool:
+    """D20: whether each figure of an inner query has conditions of its own (its filters, a
+    metric's): a subject none of them counts a row of is then no row. A figure of none counts
+    every row; one made of the others is of theirs."""
+    figures = [m for m in over.measures if m.derive is None and m.labels is None]
+    return all(
+        m.filters or (m.metric and _metric(data.snapshot, m.metric).filters) for m in figures
+    )
 
 
 def of_its_group(d) -> bool:
@@ -5634,6 +5703,8 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
                 said = day(value)
                 col = known.get((c.table, c.column))
                 named = _named(col, [value]) if col is not None else [value]
+                if col is not None and _numeric(col.type) and _FIELD_NUMBER.fullmatch(str(value)):
+                    named = [Decimal(str(value).strip()).normalize()]  # a number by its value
                 found.setdefault((c.table, c.column, tuple(c.via)), set()).add(
                     said.isoformat() if said else "\n".join(map(str, named))
                 )
@@ -5718,6 +5789,13 @@ def _refuse_unread(spec: QuerySpec) -> None:
         raise Undefined("spec.clarify_answerable", "asked back and answered at once")
 
 
+def _dated_by(f: Figure, ref: ColumnRef) -> bool:
+    """Whether a figure's rows are counted by the date a period names: its own, or its rows'
+    parent's (D54)."""
+    named = ParentDate(ref.table, ref.column, tuple(ref.via))
+    return f.time == named or (f.table, f.time) == (ref.table, ref.column)
+
+
 def _check_period_column(ctx: Context, figures: list[Figure]) -> None:
     """D14 (M6): Period.column names a time column a figure takes its time from, its own
     or its rows' parent's (D54)."""
@@ -5731,8 +5809,7 @@ def _check_period_column(ctx: Context, figures: list[Figure]) -> None:
     col = ctx.data.column(ref.table, ref.column)
     if not (col.role == "time" or col.type in ("date", "timestamp")):
         raise Undefined("period.column_not_time", f"{ref.table}.{ref.column}")
-    named = ParentDate(ref.table, ref.column, tuple(ref.via))
-    if not any(f.time == named or (f.table, f.time) == (ref.table, ref.column) for f in figures):
+    if not any(_dated_by(f, ref) for f in figures):
         raise Undefined("period.column_unused", f"{ref.table}.{ref.column}")
     for f in figures:
         # D18 (C7, O5): a metric of its own date on that table would not use it, beside
@@ -5777,10 +5854,6 @@ def aggregated_answer(ctx: Context) -> Answer:
     for d in derived:
         _check_derived(data, spec, resolved, dims, t_i, d)
     shape = "across" if len({f.table for f in base}) > 1 else "single"
-    if shape == "across" and (
-        _treed(spec.measures, spec.filters) or any(d.labels for d in spec.dimensions)
-    ):
-        raise uncovered("plan.unplanned", "a tree, a case or labels across tables")
     fill = any(d.dim.fill and d.dim.time_grain for d in dims)
     every = any(d.dim.fill and not d.dim.time_grain for d in dims)
     # empty.zero (2026-12-08 user ruling, news_7): a time bucket the question does not ask
@@ -5851,15 +5924,17 @@ def aggregated_answer(ctx: Context) -> Answer:
         bucket is the same question asked of that bucket)."""
         slot = (id(f), asked)
         if slot not in cache:
-            here = Context(data, spec, asked, frozenset(g.table for g in everything))
+            own = said_of(data, spec, f.table)  # D57
+            here = Context(data, own, asked, frozenset(g.table for g in everything))
+            read = [replace(dr, dim=d) for dr, d in zip(dims, own.dimensions, strict=True)]
             presence = {
                 id(dr): Presence(here, f.table, dr.dim.rows_in)
-                for dr in dims
+                for dr in read
                 if dr.kind == "rows_in"
             }
             groups: dict[tuple, list[Counted]] = {}
             for c in figure_rows(here, f):
-                key = tuple(dim_value(here, f, dr, c, presence) for dr in dims)
+                key = tuple(dim_value(here, f, dr, c, presence) for dr in read)
                 groups.setdefault(key, []).append(c)
             cache[slot] = groups
         return cache[slot]
@@ -5999,7 +6074,8 @@ def aggregated_answer(ctx: Context) -> Answer:
                 if not lookback(key, f) and chosen(f, key, pick=False):
                     keys[key] = True
         # §2.3 rule 1: a group of the question's rows that no figure counts is a row too
-        # ("question_groups_optional": the reading before, either way). The one
+        # ("question_groups_optional": the reading before, either way), but of an inner query's
+        # subjects where each figure has conditions of its own (D20). The one
         # exception: when every figure's own conditions hold one on a partition key,
         # that is its period, and the groups are those of the rows within their union.
         ranges = [_partition_range(data, f) for f in own_figures] if dims else []
@@ -6015,7 +6091,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             )
 
         optional = "question_groups_optional" in data.readings
-        for f in groups_of:
+        for f in groups_of if not ctx.counted_only else []:
             for key in grouped(f, ctx.period):
                 if key in keys or lookback(key, f):
                     continue
@@ -6162,17 +6238,20 @@ def aggregated_answer(ctx: Context) -> Answer:
                 for zero in (True, False)
             ]
             values[key][d.index] = _either(*readings)
-    for g in labelled:
-        # D39: each group's label chosen by its figures, as compare keeps groups (an
-        # empty cell, D6, read as 0 and as NULL: either label).
-        for key in keys:
-            both = {_group_label(tuple(values[key]), g.labels, zero) for zero in (True, False)}
-            values[key][g.index] = both.pop() if len(both) == 1 else Loose(tuple(both))
-
+    _label_groups(labelled, values)
     rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
     answer = Answer(labels, len(dims), rows, shape=shape, cover=calendar_cover)
     return _cut(answer, spec, dims, order_dim(dims), ctx.ties)
+
+
+def _label_groups(labelled: Iterable[LabelFigure], values: dict[tuple, list[Any]]) -> None:
+    """D39: each group's label chosen by its figures, as compare keeps groups (an empty cell,
+    D6, read as 0 and as NULL: either label)."""
+    for g in labelled:
+        for held in values.values():
+            both = {_group_label(tuple(held), g.labels, zero) for zero in (True, False)}
+            held[g.index] = both.pop() if len(both) == 1 else Loose(tuple(both))
 
 
 def _places_last(derived: list[DerivedFigure]) -> list[DerivedFigure]:

@@ -833,13 +833,10 @@ def _quiet(said: Said, other: Plan) -> None:
             said.noted.add(id(n))
 
 
-def _share_notes(
-    said: Said, n: InnerRows, shares: BoundTopShare, spec: BoundSpec, inner: BoundSpec
-) -> None:
+def _share_notes(said: Said, n: InnerRows, shares: BoundTopShare, spec: BoundSpec) -> None:
     """Definition table over.top_share: whose rows each ranked figure counts, by which inner figure,
     among which rows, cut where, ties broken how."""
-    labels = {f"d{d.index}": d.label for d in inner.dimensions}
-    labels |= {f"m{m.index}": m.label for m in inner.measures}
+    labels = _inner_labels(n)
     outer = {d.column.name: d.label for d in spec.dimensions}
     within: Note | str = (
         note("whose.each", subject=", ".join(outer[w] for w in shares.within))
@@ -921,8 +918,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             by: Note | str = ", ".join(d.label for d in inner.dimensions) or note("all")
             measures = ", ".join(m.label for m in inner.measures)
             said.add(n, note("over.twice", by=by, measures=measures))
-            if inner.dimensions:
-                # Whom the statistic over the inner rows counts (prefilter_keeps_groups).
+            if inner.dimensions and inner.roster is None:
+                # Whom the statistic over the inner rows counts (prefilter_keeps_groups):
+                # every one of the things where they are asked so (roster.every).
                 subjects = ", ".join(d.label for d in inner.dimensions)
                 several = len(inner.measures) > 1 and all(
                     m.filters or m.metric_filters for m in inner.measures
@@ -930,7 +928,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 code = "over.population_any" if several else "over.population"
                 said.add(n, note(code, by=subjects, measures=measures))
             if n.shares is not None:
-                _share_notes(said, n, n.shares, spec, inner)
+                _share_notes(said, n, n.shares, spec)
             _inner_cut_notes(said, n, inner)
             continue
         if isinstance(n, Filter) and isinstance(n.predicate, Nearby):
@@ -1152,13 +1150,14 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
         elif isinstance(n, Roster):
             [registered] = own_scans(n.every)
             named = registered.table.label or registered.table.name
-            by = ", ".join(dict.fromkeys(dimensions[k.dimension].label for k in _keys_of(n)))
+            breakdowns = inner_dimensions if id(n) in under else dimensions
+            by = ", ".join(dict.fromkeys(breakdowns[k.dimension].label for k in _keys_of(n)))
             said.add(n, note("roster.every", table=named, breakdown=by))
         elif isinstance(n, Derive):
             # An inner query's (over) places its own rows, by its own figures.
             _derived_notes(said, n, spec.inner if id(n) in under and spec.inner else spec)
         elif isinstance(n, Labelled):
-            labels = _output_labels(plan)
+            labels = _inner_labels(plan) if id(n) in under else _output_labels(plan)
             for g in n.labels:
                 branches = [(_figure_said(c, labels), label) for c, label in g.branches]
                 chosen = _labels_said(branches, g.otherwise)

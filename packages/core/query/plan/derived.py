@@ -286,8 +286,11 @@ def _meet(
     )
 
 
-def _across(spec: BoundSpec) -> _Aggregated:
-    built = [(p, *part(p)) for p in spec.parts]
+def _across(spec: BoundSpec, inner: bool = False) -> _Aggregated:
+    # An inner query's rows are the subjects its figures count (over.population): where each
+    # has conditions of its own, those of each table that a figure of it counts, met.
+    kept = inner and spec.counted_apart
+    built = [(p, *part(p, inner=kept)) for p in spec.parts]
     first = built[0][2]
     names = [k.name for k in first]
     for _, shown, keys in built:
@@ -814,7 +817,7 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     """The answer's rows before they are ordered and cut: over a calendar, figures made
     after aggregating, the groups kept and the first n of each. `inner`: an inner query's
     (over), every row of which the question over it counts (single._inner_part)."""
-    base = _across(spec) if spec.parts else _single(spec, inner)
+    base = _across(spec, inner) if spec.parts else _single(spec, inner)
     keys, axis, types = base.keys, base.axis, base.types
     # A time bucket of each figure's own date has a row for each period its data covers
     # within the question's (compiler_semantics.ko.txt), as phase 1's; a bucket of another
