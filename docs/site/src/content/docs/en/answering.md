@@ -223,6 +223,7 @@ Asking back is a question put to the person before an answer is given, when the 
 |------|-----------------|
 | A word the knowledge does not know (**Unknown word**) | Candidate meanings grounded in the catalog (the model is told to give 2 to 4), or none when nothing grounds one |
 | A word the knowledge does not know that calls something the data holds by another name, and could name something else in it too ("status" where two tables have one) | What the model read it as and what else it could be, up to 4 |
+| A word of the question the knowledge does not know that the model read by a rule of its own: one number worked out of several columns, or rows kept by several columns at once or by what another word is defined as | What the model read it as, to take as it is. None when several words are asked at once |
 | A word that a document defines under another name, or that is the name of one class a document defines ("Watch" of a risk level) | That definition or class to confirm first, with its document and meaning shown in the question, then the other candidates |
 | A value left open (**Value left open**): which subject, which period or which item | The candidates |
 | Several relationships between two tables that take some row to different rows, or that no analysis compared (`path.ambiguous`) | The join routes to pick from, which the server finds among the knowledge's joins |
@@ -230,6 +231,14 @@ Asking back is a question put to the person before an answer is given, when the 
 | More independent calculations than are split automatically (4) | A scope selection (next section) |
 
 A word that calls something the data holds by another name, and could name nothing else in it, is not asked back: asked what they mean by "unpaid", a person can only say the word again. The answer reads it and says how beside its figures (`word.read_as`). That holds whether the word is one column, a table, or something no single column holds, such as a score a document computes. So it does for a word it read the same way in the answer before, and for a word of the model's own that the person did not write. A word that needs a rule someone has to set, such as a limit or a grade ("large customers"), is always asked. The model says which of the two a word is when it writes the spec (`assumed_terms`), and code adds any other column whose own label says the word.
+
+Code also reads the spec itself. If the model calls a word another name but works one number out of several columns for it (an "adjusted bounce ratio" as the bounce rate times one less the click-through rate), or keeps rows for it by several columns or by another word's definition, the word has a rule and is asked. These are not asked:
+
+- Several columns that are each shown by themselves
+- Two dates, which are the two ends of one length of time
+- A word that names every column of its number ("the gap between the news score and the social score")
+- A word whose definition is named in its initials ("Vendor Network Centrality" read by the "VNC score")
+- A word that only the person's reply to a question back said
 
 ![A question asked back, with its options, a reply in the person's own words and the checkbox that keeps the meaning in the knowledge](../assets/clarification.png)
 

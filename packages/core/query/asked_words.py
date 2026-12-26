@@ -181,6 +181,12 @@ _SAID: dict[str, dict[str, str]] = {
             "指すか教えてください。"
         ),
     },
+    # How such a word was read (its description), offered to take as it is.
+    "as_guessed": {
+        "ko": "이렇게 보기",
+        "en": "Read it this way",
+        "ja": "この読み方にする",
+    },
     # Such a word that names one of several things the data holds, each offered as a choice.
     "assumed_which": {
         "ko": "'{word}'은(는) 다음 중 무엇을 말하나요?",

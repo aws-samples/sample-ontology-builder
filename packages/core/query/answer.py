@@ -1450,7 +1450,8 @@ def _spec_path(
             else assumed_asked(state.snapshot, authored.spec, answered, person)
         )
         guess_said = read_as(state.snapshot, authored.spec, answered, person)
-        spec = as_asked(written, answered)
+        # The code's own question is asked as it wrote it, the writer's as the person is asked.
+        spec = as_asked(written, answered) if written is authored.spec else written
         if (word := asked_again(state.snapshot, written, spec, answered)) is not None:
             if not partial_spent and not authored.replayed and state.via_repair is None:
                 # Its one figure asked already and still not computable: the rest of the

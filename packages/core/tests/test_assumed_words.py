@@ -14,19 +14,24 @@ from core.documents.evidence import GivenRule
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import TermKnowledge, TermRef, TextForm
 from core.query.answer import answer
+from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import READER
 from core.query.assumed_words import READ_AS, assumed_asked, person_said, read_as, unasked
+from core.query.computed_terms import ASKED_TOGETHER
 from core.query.intent import tool_spec
 from core.query.previous_answer import PreviousAnswer, following
+from core.query.restricting_words import Restricting
 from core.query.spec import (
     AlsoAsked,
     AssumedTerm,
     Condition,
+    Derived,
     Dimension,
     Expression,
     Measure,
     QuerySpec,
 )
+from core.query.terms import term_from_option
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, by_country, result_rows
@@ -549,6 +554,340 @@ def test_a_rule_said_first_now_is_not_one_the_answer_before_read():
     # Said in the question before, whose answer read it so, it was seen and gone on from.
     with following(before(by_country(measures=[figure]), "큰 시장의 국가별 거래액은?")):
         assert unasked(SNAPSHOT, spec, None) == []
+
+
+WHO, DAY, PAID_AT, EXCLUDED = (
+    TermRef(table="dw.sales", column=c) for c in ("guid", "base_dt", "payment_time", "expt_yn")
+)
+PER_HEAD = person_said("객단가는 국가별로 얼마인가요?", None, None)
+
+
+def read_by(word: str, *refers: TermRef, **extra) -> QuerySpec:
+    """A spec whose writer calls a word another name of what some columns hold."""
+    guess = named(word).assumed_terms[0].model_copy(update={"refers": [*refers]})
+    return by_country(assumed_terms=[guess], **extra)
+
+
+def per_head(label: str = "객단가") -> list[Measure]:
+    """What was paid, how many paid, and the one number of the two."""
+    paid = Measure(table="dw.sales", aggregation="sum", column="amt", label="결제액")
+    payers = Measure(table="dw.sales", aggregation="count_distinct", column="guid", label="결제자")
+    return [paid, payers, Measure(derive=Derived(op="ratio", of=0, other=1), label=label)]
+
+
+def words_asked(snapshot, spec: QuerySpec, person=PER_HEAD) -> list[tuple[str, str]]:
+    """Each word asked back, with what it is asked as."""
+    asking = assumed_asked(snapshot, spec, None, person).clarify
+    if asking is None:
+        return []
+    return [(w.term, w.reads_as) for w in (asking, *asking.also)]
+
+
+@pytest.mark.parametrize(
+    ("language", "opens", "take"),
+    [
+        ("ko", "'객단가'의 뜻이 지식에 없습니다.", "이렇게 보기"),
+        ("en", "The knowledge does not define '객단가'.", "Read it this way"),
+        ("ja", "「객단가」の意味はナレッジにありません。", "この読み方にする"),
+    ],
+    ids=["ko", "en", "ja"],
+)
+def test_a_name_read_by_a_formula_of_its_writer_s_is_asked_with_that_reading(language, opens, take):
+    """Of the eleven answers three BIRD-Interact runs gave on such a reading, two were right."""
+    spec = read_by("객단가", WHO, AMOUNT, measures=per_head())
+    token = READER.set(language)
+    try:
+        asking = assumed_asked(SNAPSHOT, spec, None, PER_HEAD).clarify
+    finally:
+        READER.reset(token)
+    assert asking is not None and (asking.kind, asking.term) == ("term", "객단가")
+    assert asking.question.startswith(opens) and asking.reads_as == "computed"
+    [way] = asking.options
+    assert (way.label, way.description) == (take, "객단가: read so")
+    # Picked, it is the person's word for what the writer read it as, and no document's.
+    taught = term_from_option(asking, way, source="conversation:c", added_by="u")
+    assert (taught.meaning, taught.refers) == ("객단가: 객단가: read so", [AMOUNT, WHO])
+    assert taught.held is None and taught.assumption is None and taught.documents == []
+    # Asked, it is said beside no answer.
+    assert read_as(SNAPSHOT, spec, None, PER_HEAD) == []
+
+
+def test_the_answer_path_asks_it_with_that_reading_and_answers_once_it_is_said():
+    spec = read_by("큰 시장", AMOUNT, WHO, measures=per_head("큰 시장"))
+    got = asked(spec)
+    assert got.status == "needs_clarification" and got.rows == [] and not got.sql
+    assert got.clarification is not None and got.clarification.reads_as == "computed"
+    assert got.clarification.question.startswith("'큰 시장'의 뜻이 지식에 없습니다.")
+    assert [o.description for o in got.clarification.options] == ["큰 시장: read so"]
+    told = asked(spec, answered=[{"term": "큰 시장", "meaning": "결제액 나누기 결제자"}])
+    assert told.status == "answered" and told.clarification is None and told.rows
+
+
+def test_a_name_read_as_several_things_each_shown_by_itself_is_read_and_said():
+    [paid, payers, each] = per_head()
+    word = person_said("결제 현황과 객단가는?", None, None)
+    apart = read_by("결제 현황", AMOUNT, WHO, measures=[paid, payers])
+    assert words_asked(SNAPSHOT, apart, word) == []
+    [said] = read_as(SNAPSHOT, apart, None, word)
+    assert said.params["word"] == "결제 현황"
+    # Beside a number of both that is shown for another word, it is still each of them.
+    shown = [
+        AskedOutput(asked="결제 현황", column="결제액"),
+        AskedOutput(asked="현황", column="결제자"),
+        AskedOutput(asked="객단가", column="객단가"),
+    ]
+    both = read_by("결제 현황", AMOUNT, WHO, measures=[paid, payers, each], outputs=shown)
+    assert words_asked(SNAPSHOT, both, word) == []
+    # Shown for it, or for no word the writer says, that number is its reading.
+    for outputs in ([shown[0], shown[1].model_copy(update={"column": "객단가"})], [shown[2]], []):
+        spec = both.model_copy(update={"outputs": outputs})
+        assert words_asked(SNAPSHOT, spec, word) == [("결제 현황", "computed")], outputs
+
+
+def test_a_word_that_says_each_column_of_its_number_is_the_person_s_own_rule():
+    known = labelled(sales_amt="결제액", sales_guid="결제자")
+    english = {
+        "amt": TextForm(label="Paid amount", synonyms=["takings"], origin="generated", basis="b"),
+        "guid": TextForm(label="Payers", synonyms=["buyers"], origin="generated", basis="b"),
+    }
+    [sales, *others] = SNAPSHOT.tables
+    columns = [
+        c.model_copy(update={"i18n": {"en": english[c.name]} if c.name in english else {}})
+        for c in sales.columns
+    ]
+    translated = SNAPSHOT.model_copy(
+        update={"tables": [sales.model_copy(update={"columns": columns}), *others]}
+    )
+    for snapshot, word in (
+        (known, "결제자 대비 결제액"),
+        (translated, "paid amount over payers"),
+        (translated, "takings of all buyers"),
+        (SNAPSHOT, "amt by guid"),
+    ):
+        spec = read_by(word, AMOUNT, WHO, measures=per_head(word))
+        assert words_asked(snapshot, spec, person_said(f"{word}?", None, None)) == [], word
+    # One that says one of them, the other only its writer's, is not.
+    for snapshot, word in ((known, "1인당 결제액"), (translated, "takings a head")):
+        spec = read_by(word, AMOUNT, WHO, measures=per_head(word))
+        said = person_said(f"{word}?", None, None)
+        assert words_asked(snapshot, spec, said) == [(word, "computed")], word
+
+
+def test_a_word_said_once_says_one_column_however_many_are_labelled_so():
+    """ "Risk score", of two columns labelled "score", or of one labelled so and one "risk
+    score": what makes one number of the two is its writer's to say."""
+    for labels in (("점수", "점수"), ("점수", "위험 점수")):
+        known = labelled(sales_amt=labels[0], sales_guid=labels[1])
+        spec = read_by("위험 점수", AMOUNT, WHO, measures=per_head("위험 점수"))
+        said = person_said("위험 점수는?", None, None)
+        assert words_asked(known, spec, said) == [("위험 점수", "computed")], labels
+    # Each said in words of its own, in either order, the number is the person's.
+    known = labelled(sales_amt="신용 점수", sales_guid="위험 점수")
+    for word in ("신용 점수와 위험 점수의 차이", "위험 점수 대비 신용 점수"):
+        spec = read_by(word, AMOUNT, WHO, measures=per_head(word))
+        assert words_asked(known, spec, person_said(f"{word}는?", None, None)) == [], word
+
+
+def test_two_dates_are_the_ends_of_one_length_of_time_and_no_rule():
+    lasted = Expression.model_validate(
+        {
+            "elapsed": {
+                "unit": "day",
+                "start": {"column": {"table": "dw.sales", "column": "base_dt"}},
+                "end": {"column": {"table": "dw.sales", "column": "payment_time"}},
+            }
+        }
+    )
+    took = Measure(table="dw.sales", aggregation="avg", expression=lasted, label="걸린 날")
+    said = person_said("처리 기간은 며칠인가요?", None, None)
+    spec = read_by("처리 기간", DAY, PAID_AT, measures=[took])
+    assert words_asked(SNAPSHOT, spec, said) == []
+    kept = [
+        Condition(table="dw.sales", column=c, op="is not null")
+        for c in (DAY.column, PAID_AT.column)
+    ]
+    record = Restricting(words="처리 기간", by=["dw.sales.base_dt", "dw.sales.payment_time"])
+    assert (
+        words_asked(
+            SNAPSHOT, read_by("처리 기간", DAY, PAID_AT, filters=kept, restricting=[record]), said
+        )
+        == []
+    )
+    # Beside something else each is still by itself, and so are the rows they keep.
+    paid = Measure(table="dw.sales", aggregation="sum", column="amt", label="결제액")
+    spec = read_by("처리 기간", DAY, PAID_AT, AMOUNT, measures=[took, paid])
+    assert words_asked(SNAPSHOT, spec, said) == []
+    spec = read_by("처리 기간", DAY, PAID_AT, AMOUNT, filters=kept, restricting=[record])
+    assert words_asked(SNAPSHOT, spec, said) == []
+    # A number of that length and something else is one of two things.
+    a_day = Expression.model_validate(
+        {
+            "op": "/",
+            "left": {"column": {"table": "dw.sales", "column": "amt"}},
+            "right": lasted.model_dump(mode="json"),
+        }
+    )
+    rate = took.model_copy(update={"expression": a_day})
+    spec = read_by("처리 기간", DAY, PAID_AT, AMOUNT, measures=[rate])
+    assert words_asked(SNAPSHOT, spec, said) == [("처리 기간", "computed")]
+
+
+GOOD = person_said("알짜 고객의 국가별 매출은?", None, None)
+
+
+def kept_by(*by: str, words: str = "알짜 고객", refers=(AMOUNT, EXCLUDED), **extra) -> QuerySpec:
+    """A spec whose writer calls some rows by another name, and says what it keeps them by."""
+    record = Restricting(words=words, by=[*by])
+    return read_by("알짜 고객", *refers, restricting=[record], **extra)
+
+
+def test_rows_kept_by_several_columns_at_once_are_a_rule_of_their_writer_s():
+    both = ("dw.sales.amt", "sales.expt_yn")
+    for words in ("알짜 고객", "알짜", "국가별 알짜 고객"):
+        spec = kept_by(*both, words=words)
+        assert words_asked(SNAPSHOT, spec, GOOD) == [("알짜 고객", "condition")], words
+    asking = assumed_asked(SNAPSHOT, kept_by(*both), None, GOOD).clarify
+    assert asking is not None and [o.refers for o in asking.options] == [[AMOUNT, EXCLUDED]]
+    # By one of the columns it was read as, however often it is said, it is one name.
+    for by in (both[:1], ("amt", "dw.sales.amt"), ("no_such_column",), ()):
+        assert words_asked(SNAPSHOT, kept_by(*by), GOOD) == [], by
+    # What another word of the question keeps is no reading of this one, nor is a blank one.
+    for words in ("큰 시장", " "):
+        assert words_asked(SNAPSHOT, kept_by(*both, words=words), GOOD) == [], words
+
+
+def test_a_column_said_without_its_table_is_one_though_two_tables_have_it():
+    server = kept_by("server_cd", refers=(SERVER, AMOUNT))
+    assert words_asked(SNAPSHOT, server, GOOD) == []
+    assert words_asked(SNAPSHOT, kept_by("server_cd", "amt", refers=(SERVER, AMOUNT)), GOOD)
+
+
+def test_rows_kept_by_what_another_word_is_defined_as_are_a_rule_of_their_writer_s():
+    """ "Potential financial strain", read as the "signs of financial hardship" the person had
+    defined: whether the two are one is theirs to say."""
+    # Another word of the knowledge, by its label, or one the spec reads as the person told it.
+    metric = SNAPSHOT.metrics[0].label
+    for spec in (
+        kept_by("우량 고객", used_terms=["우량 고객"]),
+        kept_by("우량 고객", used_terms=["우량 고객"], refers=()),
+        kept_by(metric.upper()),
+    ):
+        assert words_asked(SNAPSHOT, spec, GOOD) == [("알짜 고객", "condition")]
+    # Its own definition is no other word's, nor is a name nothing defines.
+    for spec in (kept_by("알짜 고객", used_terms=["알짜 고객"]), kept_by("우량 고객")):
+        assert words_asked(SNAPSHOT, spec, GOOD) == []
+
+
+@pytest.mark.parametrize(
+    ("word", "name"),
+    [
+        ("Vendor Network Centrality", "VNC score"),
+        ("VNC", "Vendor Network Centrality score"),
+        ("average revenue per paying user", "ARPPU (monthly)"),
+    ],
+)
+def test_a_definition_named_by_the_word_s_initials_is_its_own_and_no_rule_of_the_writer_s(
+    word, name
+):
+    said = person_said(f"How many vendors have a {word} above 50?", None, None)
+    guess = read_by(word, AMOUNT, WHO).assumed_terms
+    record = Restricting(words=word, by=[name])
+    for given in (
+        {"used_terms": [name], "restricting": [record]},
+        {"restricting": [record]},
+        {"used_terms": [name], "measures": per_head(word)},
+    ):
+        spec = by_country(assumed_terms=guess, **given)
+        assert words_asked(SNAPSHOT, spec, said) == [], given
+    # So is a figure's of the knowledge, which the spec need not say it used.
+    figure = SNAPSHOT.metrics[0].model_copy(update={"label": name})
+    known = SNAPSHOT.model_copy(update={"metrics": [figure, *SNAPSHOT.metrics[1:]]})
+    spec = by_country(assumed_terms=guess, restricting=[record])
+    assert words_asked(known, spec, said) == []
+    # Letters of no capitals are a word of their own, and other initials another name's.
+    for other in (name.lower() if name.startswith(("VNC", "ARPPU")) else "vnc x", "SBR score"):
+        spec = by_country(
+            assumed_terms=guess,
+            used_terms=[other],
+            restricting=[Restricting(words=word, by=[other])],
+        )
+        assert words_asked(SNAPSHOT, spec, said) == [(word, "condition")], other
+
+
+def test_a_name_read_as_one_column_is_one_whatever_its_rows_are_kept_by():
+    """A record of a longer word ("active customers of the desk") tells of more than this one."""
+    both = ("dw.sales.amt", "dw.sales.expt_yn")
+    assert words_asked(SNAPSHOT, kept_by(*both, refers=(EXCLUDED,)), GOOD) == []
+
+
+def test_a_word_only_a_reply_said_is_read_as_any_other_name_is():
+    """What they had just explained, in their own words: they are not asked of those too."""
+    spec = read_by("객단가", AMOUNT, WHO, measures=per_head())
+    told = [{"term": "매출 지표", "meaning": "객단가를 말합니다"}]
+    said = person_said("국가별 매출 지표는?", None, told)
+    assert assumed_asked(SNAPSHOT, spec, told, said) is spec
+    [note] = read_as(SNAPSHOT, spec, told, said)
+    assert note.params["word"] == "객단가"
+    # Said in the question too, now or before, it is asked.
+    for question, history in (
+        ("객단가는?", None),
+        ("일본만 보면?", [{"question": "국가별 객단가는?"}]),
+    ):
+        said = person_said(question, history, told)
+        assert assumed_asked(SNAPSHOT, spec, told, said).clarify is not None, question
+    # Nor is one the person never wrote asked of them; unknown who wrote it, it is theirs.
+    assert words_asked(SNAPSHOT, spec, person_said("국가별 매출은?", None, None)) == []
+    assert words_asked(SNAPSHOT, spec, None) == [("객단가", "computed")]
+
+
+def test_a_formula_the_answer_before_read_the_word_by_is_not_asked_again():
+    spec = read_by("객단가", AMOUNT, WHO, measures=per_head())
+    shown = by_country(measures=per_head())
+    with following(before(shown, "국가별 객단가는?")):
+        assert words_asked(SNAPSHOT, spec) == []
+    # Said first now, of figures the answer before happened to show, it was read by none.
+    with following(before(shown, "국가별 결제액과 결제자는?")):
+        assert words_asked(SNAPSHOT, spec) == [("객단가", "computed")]
+
+
+def test_a_word_its_writer_says_needs_a_rule_is_asked_as_what_it_was_read_as():
+    """A reply to how a figure is computed is read as a formula, whoever saw it is one."""
+    guess = read_by("객단가", AMOUNT, WHO).assumed_terms[0]
+    for needs_rule in (True, None):
+        rule = guess.model_copy(update={"needs_rule": needs_rule})
+        spec = by_country(assumed_terms=[rule], measures=per_head())
+        asking = assumed_asked(SNAPSHOT, spec, None, PER_HEAD).clarify
+        assert asking is not None and asking.reads_as == "computed" and asking.options == []
+
+
+def test_several_such_words_are_asked_together_each_as_what_it_was_read_as():
+    formula = read_by("객단가", AMOUNT, WHO).assumed_terms[0]
+    rows = kept_by("dw.sales.amt", "dw.sales.expt_yn")
+    spec = rows.model_copy(
+        update={"assumed_terms": [formula, *rows.assumed_terms], "measures": per_head()}
+    )
+    said = person_said("알짜 고객의 객단가는?", None, None)
+    asking = assumed_asked(SNAPSHOT, spec, None, said).clarify
+    assert asking is not None and asking.options == []
+    assert (asking.term, asking.reads_as) == ("객단가", "computed")
+    assert asking.also == [AlsoAsked(term="알짜 고객", reads_as="condition")]
+    assert "'객단가', '알짜 고객'" in asking.question
+
+
+def test_no_more_words_are_asked_at_once_than_a_reply_can_hold():
+    words = [f"말{letter}" for letter in "가나다라마바사아"]
+    asking = assumed_asked(SNAPSHOT, guessed(*words), None).clarify
+    assert asking is not None
+    assert [asking.term, *(w.term for w in asking.also)] == words[:ASKED_TOGETHER]
+    assert f"'{words[ASKED_TOGETHER - 1]}'" in asking.question
+    assert words[ASKED_TOGETHER] not in asking.question
+
+
+def test_a_reading_its_writer_said_nothing_of_is_offered_as_none():
+    guess = read_by("객단가", AMOUNT, WHO).assumed_terms[0].model_copy(update={"meaning": " "})
+    spec = by_country(assumed_terms=[guess], measures=per_head())
+    asking = assumed_asked(SNAPSHOT, spec, None, PER_HEAD).clarify
+    assert asking is not None and asking.options == [] and asking.reads_as == "computed"
 
 
 def test_the_writer_says_of_each_guess_what_it_takes_to_read_it():
