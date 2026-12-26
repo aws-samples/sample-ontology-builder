@@ -114,6 +114,7 @@ from core.knowledge.document_definitions import (
     ReadCalculation,
     SettledRelation,
     analysis_of,
+    defining,
     figured,
     formulas_written,
     together,
@@ -255,10 +256,11 @@ def as_read(
     read_of = pinned.pop(held.id, None) or says(d.parts[0])
     if said_by([*d.parts, *(o for o in others if one_word(o, d))]) != read_of:
         return None
-    now: dict[str, list[DocumentDefinition]] = {word: [] for word in pinned}
+    stated: dict[str, list[DocumentDefinition]] = {word: [] for word in pinned}
     for o in others:
-        if o.word in now:
-            now[o.word].append(o)
+        if o.word in stated:
+            stated[o.word].append(o)
+    now = {word: defining(of) for word, of in stated.items()}
     if any(not now[word] or said_by(now[word]) != said for word, said in pinned.items()):
         return None
     # A word it is made of is a number over many rows, which it takes of one of them.
@@ -1039,23 +1041,29 @@ def each_as_one(
     named: Sequence[DocumentDefinition],
 ) -> tuple[list[DocumentDefinition], list[str]]:
     """Each word of `named` as the one definition its document's statements are (together),
-    and the words two documents state otherwise: which is meant is not a reader's to choose.
-    Documents that write the same words of it state one."""
+    and the words two documents define otherwise: which is meant is not a reader's to choose.
+    Documents that write the same words of it define one. One that only rules of the word or
+    remarks on it ("the yard calls it so") defines none beside them."""
     stated: dict[str, list[DocumentDefinition]] = defaultdict(list)
     for o in named:
         stated[o.word].append(o)
     found, apart = [], []
-    for word, of in stated.items():
-        by_document: dict[str, list[DocumentDefinition]] = defaultdict(list)
-        for o in of:
-            by_document[o.document_id].append(o)
-        each = [together(those) for those in by_document.values()]
-        same = len({says(o) for o in each}) == 1
-        if same or len({_flat(quoted_words(o)) for o in each}) == 1:
+    for word, those in stated.items():
+        of = defining(those)
+        if _one_in_words(of):
             found.append(together(of))
         else:
             apart.append(word)
     return found, apart
+
+
+def _one_in_words(stated: Sequence[DocumentDefinition]) -> bool:
+    """Whether every document that states a word writes the same words of it."""
+    by_document: dict[str, list[DocumentDefinition]] = defaultdict(list)
+    for o in stated:
+        by_document[o.document_id].append(o)
+    each = [together(those) for those in by_document.values()]
+    return len({says(o) for o in each}) == 1 or len({_flat(quoted_words(o)) for o in each}) == 1
 
 
 def sentences(d: DocumentDefinition) -> list[DocumentDefinition]:

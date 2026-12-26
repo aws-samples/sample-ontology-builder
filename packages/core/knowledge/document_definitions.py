@@ -359,11 +359,26 @@ class DocumentDefinition(BaseModel):
         return bool(self._by_rule or read.get("assigns"))
 
     @property
+    def only_remarks(self) -> bool:
+        """Whether its reading found nothing in it of how its word is counted or which rows it
+        means, only what is said beside that: another name of it, what it is good for. Not of
+        one no reading was made of, or that is read as a calculation: what it says is not known,
+        or is more."""
+        read = self.partial or self.structure or {}
+        left = read.get("left_out") or []
+        more = any(v for k, v in read.items() if k != "left_out")
+        if not left or more or figured(self) or self.members or self.calculation:
+            return False
+        return all(part.get("what") == "remark" for part in left)
+
+    @property
     def of_another(self) -> bool:
         """Whether it is what a rule says of a word another document defines: what the
         handbook charges a no-show is no second meaning of the glossary's no-show, and
         neither hides the other (definition_choice: a word two documents define apart is
-        read with neither). A rule of the document that defines the word is said with it."""
+        read with neither). A rule of the document that defines the word is said with it. So
+        is what only remarks on such a word: a memo saying what the yard calls the figure
+        hid the handbook that says how it is made (2026-12-27)."""
         return self._by_rule == "another"
 
 
@@ -990,22 +1005,33 @@ def _rules_told(
     read: Sequence[DocumentDefinition],
     adopted: Sequence[DocumentDefinition],
 ) -> list[DocumentDefinition]:
-    """`read`, what a rule says of a word told from what a definition does, and whether another
-    document's definition is what the word means (DocumentDefinition._by_rule): before what a
-    reading left out is taken off, the mark of a rule read in part with it."""
-    if not any(d.by_rule for d in read):
+    """`read`, what a rule says of a word, or a remark on it, told from what a definition does,
+    and whether another document's definition is what the word means (DocumentDefinition.
+    _by_rule): before what a reading left out is taken off, the mark of a rule read in part,
+    and of a remark, with it."""
+    if not any(d.by_rule or d.only_remarks for d in read):
         return list(read)
     canon = canonical(snapshot) if snapshot is not None else _compact
-    defines = [*(d for d in read if not d.by_rule), *adopted]
+    defines = [*(d for d in read if not (d.by_rule or d.only_remarks)), *adopted]
     by = defined_by(((d.word, d.document_id) for d in defines), canon)
     told = []
     for d in read:
-        if d.by_rule:
+        if (rule := d.by_rule) or d.only_remarks:
             theirs = by(d.word)
             d = d.model_copy()
-            d._by_rule = "another" if theirs and d.document_id not in theirs else "own"
+            if theirs and d.document_id not in theirs:
+                d._by_rule = "another"
+            elif rule:
+                d._by_rule = "own"
         told.append(d)
     return told
+
+
+def defining(stated: Sequence[DocumentDefinition]) -> list[DocumentDefinition]:
+    """Of the statements of one word, those of the documents that define it, where one does: what
+    another rules of it, or remarks on it, is no second definition (of_another)."""
+    own = {d.document_id for d in stated if not (d.of_another or d.by_rule or d.only_remarks)}
+    return [d for d in stated if d.document_id in own] if own else [*stated]
 
 
 class ColumnsKept(NamedTuple):
