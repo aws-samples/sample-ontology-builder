@@ -18,7 +18,9 @@ Code values (GOOGLE_PLAY) are the data's own and stay.
 
 A question back (shown_clarification) is said by the same labels, its sentences all kept:
 each table or column the model named in it is its label, said once (`기록된 일수
-(devices.day)`: 기록된 일수 (기록 일수)).
+(devices.day)`: 기록된 일수 (기록 일수)). It asks every word the answer still needs at once,
+so it runs longer than a reason does and is never cut where a reason is (MOST_ASKED): what
+the person does not see asked is not answered.
 """
 
 import contextlib
@@ -49,6 +51,8 @@ _CALL = re.compile(rf"(?<![A-Za-z0-9_.])({_IDENT})\(([^()]*)\)")
 # What a gloss may hold besides names: values given to them, numbers, and the joints.
 _GLOSS_REST = re.compile(r"""=\s*('[^']*'|"[^"]*"|[^\s,)]+)|[\d\s,/·:~+\-'"=]|등|및|와|과""")
 _KEY = re.compile(r"[a-z][a-z0-9_]*")
+# A question back is shown whole: past this many characters it is no question of a person's.
+MOST_ASKED = 4000
 _SENTENCE = re.compile(r"(?<=[.!?。])\s+|\n+")
 
 _SAID = {
@@ -277,14 +281,14 @@ _JOINTS = " ,·:=/"
 _GLOSS_OR_NAME = re.compile(rf"\((?P<gloss>[^()]*)\)|{_TOKEN.pattern}")
 
 
-def _by_labels(text: str, labels: dict[str, str]) -> str:
+def _by_labels(text: str, labels: dict[str, str], most: int = 500) -> str:
     """`text` with each catalog name in it said by its label, once: in a gloss a name is its
     label unless the words beside it say that label already (`충전 사이클 (devices.
     charge_cycles)`: 충전 사이클 (충전 횟수); `단말 상태 (device_state: Enrolled)`: 단말 상태
     (Enrolled)), and in the words it is its label. In English words a plain word is the
     sentence's own, so only a name written as code (a dot or an underscore in it) is a
-    name there; a gloss is names wherever it is."""
-    text = plain(text)
+    name there; a gloss is names wherever it is. At most `most` characters of it."""
+    text = plain(text, most)
     # Literal values kept aside as they are, put back after the names are said.
     kept: list[str] = []
 
@@ -400,7 +404,9 @@ def shown_clarification(
         update={
             # The question names what its options refer to, all of them.
             "question": _by_labels(
-                clarification.question, of([r for o in clarification.options for r in o.refers])
+                clarification.question,
+                of([r for o in clarification.options for r in o.refers]),
+                MOST_ASKED,
             ),
             "options": shown,
         }

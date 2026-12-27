@@ -304,3 +304,34 @@ def test_a_question_back_names_columns_in_the_readers_language():
         "By state (device_state)",
     ]
     assert "기록" not in got.question and "단말" not in got.question
+
+
+# One question back asks every word the answer still needs, each with examples: its last
+# point is what a cut at a reason's length lost, so the person never answered it.
+POINTS = {
+    "ko": (
+        "{n}) '{word}'은(는) 어떻게 계산하나요? 어떤 값을 쓰고 그 값을 어떻게 합치는지, "
+        "기준이 되는 수가 있으면 그 수도 함께 알려 주세요."
+    ),
+    "en": (
+        "{n}) How is '{word}' computed? Please say which values it uses, how they are "
+        "combined, and any cut-off that goes with it."
+    ),
+    "ja": (
+        "{n}) 「{word}」はどのように計算しますか。使う値とその組み合わせ方、"
+        "基準になる数があればその数も教えてください。"
+    ),
+}
+
+
+@pytest.mark.parametrize("lang", POINTS)
+def test_a_question_back_of_many_words_is_shown_whole(lang):
+    words = [f"index {chr(65 + n)}" for n in range(12)]
+    question = " ".join(POINTS[lang].format(n=n + 1, word=w) for n, w in enumerate(words))
+    assert len(question) > 700
+    assert asked(question).question == question
+
+
+def test_an_options_words_are_kept_to_a_reasons_length():
+    got = asked("어느 쪽인가요?", Option(label="상태", description="가" * 900))
+    assert len(got.options[0].description) == 500 and got.options[0].description.endswith("…")
