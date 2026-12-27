@@ -33,7 +33,7 @@ reserved for the project's own (a metric's formula, a document's), none minted h
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Literal, Self
 
 from pydantic import (
@@ -49,12 +49,15 @@ from pydantic_core import PydanticCustomError
 from core.knowledge.edit import SESSION_SOURCES
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.spec import (
+    Case,
+    CaseBranch,
     CompareOp,
     Condition,
     ConditionTree,
     Expression,
     ExpressionOp,
     InnerQuery,
+    LabelBranch,
     Labels,
     Measure,
     RowsIn,
@@ -220,6 +223,46 @@ def _as_json(part: BaseModel | list[Any]) -> Any:
     if isinstance(part, list):
         return [_as_json(x) for x in part]
     return part.model_dump(mode="json", exclude_defaults=True)
+
+
+def only_where(
+    d: HeldDefinition, kept: Callable[[Measure | None], Condition | ConditionTree | None]
+) -> HeldDefinition:
+    """`d` counting no other rows than `kept` says of each figure of many rows it is made of, its
+    own or those of each thing, or (of None) of the table a condition, a class or a number of one
+    row is read on; as it was, where that says nothing. All the others of its classes are the
+    others of those rows then, and any other row has no number."""
+
+    def among(measures: list[Measure]) -> list[Measure]:
+        each = [(m, None if m.derive is not None else kept(m)) for m in measures]
+        return [
+            m if rows is None else m.model_copy(update={"filters": [*m.filters, rows]})
+            for m, rows in each
+        ]
+
+    if d.over is not None:
+        over = d.over.model_copy(update={"measures": among(d.over.measures)})
+        return d.model_copy(update={"over": over})
+    if d.measures:
+        return d.model_copy(update={"measures": among(d.measures)})
+    if (rows := kept(None)) is None:
+        return d
+
+    def so(when: Condition | ConditionTree | None) -> Condition | ConditionTree:
+        if when is None:
+            return rows
+        each = when.all_of if isinstance(when, ConditionTree) and when.all_of else [when]
+        return ConditionTree(all_of=[*each, rows])
+
+    if d.labels is not None:
+        each = [LabelBranch(label=b.label, when=so(b.when)) for b in d.labels.branches]
+        if d.labels.otherwise is not None:
+            each.append(LabelBranch(label=d.labels.otherwise, when=rows))
+        return d.model_copy(update={"labels": Labels(branches=each)})
+    if d.figure is not None:
+        figure = Expression(case=Case(branches=[CaseBranch(when=rows, then=d.figure)]))
+        return d.model_copy(update={"figure": figure})
+    return d.model_copy(update={"condition": so(d.condition)})
 
 
 def held_id(source: str, term: str) -> str:

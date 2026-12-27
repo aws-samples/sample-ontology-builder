@@ -44,22 +44,18 @@ from core.query.held import (
     held_in,
     is_document,
     is_session,
+    only_where,
     split_tag,
 )
 from core.query.notes import Note
 from core.query.open_classes import _documents
 from core.query.plan.held import _walk, referenced
 from core.query.spec import (
-    Case,
-    CaseBranch,
     Clarification,
     ColumnRef,
     Condition,
     ConditionTree,
-    Expression,
     InnerQuery,
-    LabelBranch,
-    Labels,
     Measure,
     Option,
     QuerySpec,
@@ -83,28 +79,8 @@ def only_from(d: HeldDefinition) -> HeldDefinition:
     """`d` counting none of the rows before the day its document counts from, nor one that has no
     date to tell it by."""
     assert d.since is not None
-    kept = d.since.rows
-
-    def so(when: Condition | ConditionTree) -> ConditionTree:
-        each = when.all_of if isinstance(when, ConditionTree) and when.all_of else [when]
-        return ConditionTree(all_of=[*each, kept])
-
-    update: dict[str, Any] = {"since": None}
-    if d.measures:
-        update["measures"] = [
-            m if m.derive is not None else m.model_copy(update={"filters": [*m.filters, kept]})
-            for m in d.measures
-        ]
-    elif d.labels is not None:
-        each = [LabelBranch(label=b.label, when=so(b.when)) for b in d.labels.branches]
-        if d.labels.otherwise is not None:  # all the others are those of that day on
-            each.append(LabelBranch(label=d.labels.otherwise, when=kept))
-        update["labels"] = Labels(branches=each)
-    elif d.figure is not None:
-        update["figure"] = Expression(case=Case(branches=[CaseBranch(when=kept, then=d.figure)]))
-    elif d.condition is not None:
-        update["condition"] = so(d.condition)
-    return d.model_copy(update=update)
+    rows = d.since.rows
+    return only_where(d.model_copy(update={"since": None}), lambda _: rows)
 
 
 # What an answer needs of the rows before the day: the question back.
