@@ -695,11 +695,13 @@ def _over(
     )
     if spec.top_share is not None:
         outer = bound_share(spec, outer)
-    kept = {d.column.name for d in outer.dimensions}
+    # A label's groups are not its column's: the first of what its conditions read, it neither
+    # names a group nor tells the rows of one from another's.
+    kept = {d.column.name for d in outer.dimensions if d.labels is None}
     measures = tuple(_one_row_each(m, names, len(over.dimensions), kept) for m in outer.measures)
     dimensions = tuple(
         replace(d, name=bound_column(rows, f"{d.column.name}_name"))
-        if d.column.name in named and d.grain is None and not d.bins
+        if d.column.name in named and d.grain is None and not d.bins and d.labels is None
         else d
         for d in outer.dimensions
     )

@@ -20,7 +20,19 @@ from core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import PAY_DAYS, PAY_ROWS, PAYING, _plain, _ran, loaded
+from oracle.engine import differ
+from test_query_semantics import (
+    PAY_DAYS,
+    PAY_ROWS,
+    PAYING,
+    _plain,
+    _ran,
+    column,
+    join,
+    loaded,
+    snapshot,
+    table,
+)
 
 PER_PAYER = InnerQuery(
     measures=[Measure(table="dw.pay", column="amt", aggregation="sum", label="결제액")],
@@ -415,3 +427,165 @@ def test_a_sense_of_time_asked_over_an_inner_query_is_read_on_its_figures():
     rows = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, PAY_ROWS), c.sql)]
     assert rows == [(100.0,)]  # u1 aos 100 and ios 100, u2 ios 100: three payer-platforms
     assert by_sense(PAYING, asked("day_state")).code == "sense.event_period"
+
+
+# ---- a label chosen by an inner code that has a name ---------------------------------------
+
+MEMBERS = table(
+    "club.members",
+    [column("member_id", "string", "identifier"), column("full_name", "string", "dimension")],
+    role="dimension",
+    key_columns=["member_id"],
+    key_verified=True,
+    names={"member_id": "full_name"},
+)
+VISITS = table(
+    "club.visits",
+    [
+        column("visit_id", "string", "identifier"),
+        column("member_id", "string", "identifier"),
+        column("site", "string", "code"),
+        column("minutes", "bigint", "measure"),
+    ],
+    key_columns=["visit_id"],
+    key_verified=True,
+)
+CLUB = snapshot([MEMBERS, VISITS], [join(VISITS.id, MEMBERS.id, ("member_id", "member_id"))])
+CLUB_ROWS = {
+    MEMBERS.id: [("m1", "Ann"), ("m2", "Bo"), ("m3", "Cho")],
+    VISITS.id: [
+        ("v1", "m1", "A", 10),
+        ("v2", "m1", "B", 20),
+        ("v3", "m2", "A", 30),
+        ("v4", "m3", "B", 40),
+        ("v5", None, "A", 5),
+    ],
+}
+OLD_ONES = {"table": "over", "column": "d0", "op": "in", "value": ["m1", "m2"]}
+LONG_ONES = {"table": "over", "column": "m0", "op": ">", "value": "35"}
+
+
+def over_members(measures, dimensions, by=("member_id",), **more) -> QuerySpec:
+    """The minutes of each member (and site), asked again."""
+    minutes = {"table": VISITS.id, "column": "minutes", "aggregation": "sum", "label": "minutes"}
+    keys = [{"table": VISITS.id, "column": c, "label": c} for c in by]
+    asked = {"over": {"measures": [minutes], "dimensions": keys}, "measures": measures, **more}
+    return QuerySpec.model_validate({"answerable": True, "dimensions": dimensions, **asked})
+
+
+def labelled(when, label="old", otherwise="new") -> list[dict]:
+    labels = {"branches": [{"when": when, "label": label}], "otherwise": otherwise}
+    return [{"table": "over", "column": "", "label": "who", "labels": labels}]
+
+
+MEMBERS_COUNTED = {"table": "over", "aggregation": "count", "label": "members"}
+TOTAL = {"table": "over", "column": "m0", "aggregation": "sum", "label": "minutes"}
+
+
+def answered_alike(spec: QuerySpec) -> list[tuple]:
+    """The rows in the answer's order, once the interpreter counts them so."""
+    told = differ(CLUB, spec, CLUB_ROWS)
+    assert told.kind == "match", (told.kind, told.detail)
+    c = compile_plan(CLUB, spec, today_is=date(2026, 9, 27))
+    return [tuple(_plain(v) for v in r) for r in _ran(loaded(CLUB, CLUB_ROWS), c.sql)]
+
+
+def test_a_label_chosen_by_an_inner_code_is_one_group_whatever_the_code_is_named():
+    """The members of a label are one row of the answer, not one for each of their names: m1
+    and m2 are 2 members of 60 minutes. The name beside a code is shown where the code itself
+    is asked for."""
+    share = {"label": "share", "derive": {"op": "share", "of": 1}}
+    asked = over_members([MEMBERS_COUNTED, TOTAL, share], labelled(OLD_ONES))
+    assert sorted((*r[:3], round(r[3], 4)) for r in answered_alike(asked)) == [
+        ("new", 2, 45, round(45 / 105, 4)),
+        ("old", 2, 60, round(60 / 105, 4)),
+    ]
+    first = over_members([TOTAL], labelled(OLD_ONES), order="highest", top={"n": 1})
+    assert answered_alike(first) == [("old", 60)]
+    itself = over_members([TOTAL], [{"table": "over", "column": "d0", "label": "member"}])
+    named = [("m1", "Ann", 30), ("m2", "Bo", 30), ("m3", "Cho", 40), (None, None, 5)]
+    assert sorted(answered_alike(itself), key=str) == sorted(named, key=str)
+
+
+def test_a_label_is_the_same_whichever_of_its_conditions_is_written_first():
+    for either in ([OLD_ONES, LONG_ONES], [LONG_ONES, OLD_ONES]):
+        rows = answered_alike(over_members([TOTAL], labelled({"any_of": either}, "a", "b")))
+        assert sorted(rows) == [("a", 100), ("b", 5)]
+
+
+def test_the_distinct_subjects_of_a_label_do_not_add_up_as_those_of_the_code_do():
+    """m1 visited a site of each label: their 2 members and 2 are 3 members, not 4. A share of
+    what does not add up is refused, as it is of a table's rows; by the site itself each inner
+    row is one member's of it (D20)."""
+    who = {"table": "over", "column": "d0", "aggregation": "count_distinct", "label": "who"}
+    share = {"label": "share", "derive": {"op": "share", "of": 0}}
+    of_site = {"table": "over", "column": "d1", "op": "in", "value": ["A", "C"]}
+    both = ("member_id", "site")
+    assert sorted(answered_alike(over_members([who], labelled(of_site), both))) == [
+        ("new", 2),
+        ("old", 2),
+    ]
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(CLUB, over_members([who, share], labelled(of_site), both))
+    assert refused.value.code == "derive.not_additive"
+    assert differ(CLUB, over_members([who, share], labelled(of_site), both), CLUB_ROWS).kind == (
+        "refused_both"
+    )
+    itself = [{"table": "over", "column": "d1", "label": "site"}]
+    assert sorted(answered_alike(over_members([who, share], itself, both))) == [
+        ("A", 2, 0.5),
+        ("B", 2, 0.5),
+    ]
+
+
+def test_a_range_and_a_month_of_a_named_code_are_one_group_whatever_the_code_is_named():
+    """A member's number has a name, and so has a day (its weekday): the numbers below 3 are one
+    group, and the days of a month one."""
+    members = MEMBERS.model_copy(
+        update={"columns": [column("member_id", "bigint", "identifier"), MEMBERS.columns[1]]}
+    )
+    days = table(
+        "club.days",
+        [column("day", "date", "time"), column("weekday", "string", "dimension")],
+        role="dimension",
+        key_columns=["day"],
+        key_verified=True,
+        names={"day": "weekday"},
+    )
+    visits = VISITS.model_copy(
+        update={
+            "columns": [
+                column("visit_id", "string", "identifier"),
+                column("member_id", "bigint", "identifier"),
+                column("day", "date", "time"),
+                column("minutes", "bigint", "measure"),
+            ]
+        }
+    )
+    known = snapshot(
+        [members, days, visits],
+        [
+            join(VISITS.id, MEMBERS.id, ("member_id", "member_id")),
+            join(VISITS.id, "club.days", ("day", "day")),
+        ],
+    )
+    on = [date(2026, 3, 2), date(2026, 3, 3), date(2026, 4, 1)]
+    rows = {
+        MEMBERS.id: [(1, "Ann"), (2, "Bo"), (3, "Cho")],
+        "club.days": [(on[0], "Mon"), (on[1], "Tue"), (on[2], "Wed")],
+        VISITS.id: [("v1", 1, on[0], 10), ("v2", 2, on[1], 20), ("v3", 3, on[2], 40)],
+    }
+
+    def asked(by: str, **outer) -> list[tuple]:
+        dims = [{"table": "over", "column": "d0", "label": "group", **outer}]
+        spec = over_members([TOTAL], dims, (by,))
+        told = differ(known, spec, rows)  # ranges of an inner number: not read there yet
+        assert told.kind == ("uncovered" if "bins" in outer else "match"), told.detail
+        c = compile_plan(known, spec, today_is=date(2026, 9, 27))
+        return sorted(tuple(_plain(v) for v in r) for r in _ran(loaded(known, rows), c.sql))
+
+    assert asked("member_id") == [(1, "Ann", 10), (2, "Bo", 20), (3, "Cho", 40)]
+    assert asked("member_id", bins=[3]) == [("< 3", 30), ("≥ 3", 40)]
+    assert asked("day") == [(on[0], "Mon", 10), (on[1], "Tue", 20), (on[2], "Wed", 40)]
+    of_month = [(date(2026, 3, 1), 30), (date(2026, 4, 1), 40)]
+    assert asked("day", time_grain="month") == of_month

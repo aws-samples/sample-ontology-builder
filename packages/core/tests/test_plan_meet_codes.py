@@ -6,7 +6,6 @@ value. The same column in a condition, a label, a tree or an inner question is r
 a breakdown. The member's own key is the registered member's, of no value where there is none.
 Counted by hand, and by the interpreter. Synthetic data."""
 
-import os
 import sys
 from datetime import date
 from pathlib import Path
@@ -89,12 +88,11 @@ def held(op: str, value: str | list[str] = "", of_table: str = "visits") -> dict
 
 
 def answered(s: QuerySpec, known=KNOWN, rows=ROWS) -> list[tuple]:
-    """The answer's rows, a group of no value last; the interpreter's too, where it runs."""
+    """The answer's rows, a group of no value last: the interpreter's too."""
     planned = compile_plan(known, s, today_is=T)
     got, _ = answer_rows(planned, _ran(loaded(known, rows), planned.sql))
-    if os.environ.get("KNORIA_ORACLE") == "1":
-        told = differ(known, s, rows)
-        assert told.kind == "match", (told.kind, told.detail)
+    told = differ(known, s, rows)
+    assert told.kind == "match", (told.kind, told.detail)
     return sorted((tuple(r) for r in got), key=lambda r: [(v is None, str(v)) for v in r])
 
 
@@ -210,8 +208,7 @@ def test_one_member_asked_by_two_tables_codes_to_be_two_is_refused_as_two_values
     values of one column are, by a column of the rows that are asked to be both."""
     code, params = refused(spec(**asked))
     assert (code, params["column"].split(".")[-1]) == ("spec.contradiction", "member_id")
-    if os.environ.get("KNORIA_ORACLE") == "1":
-        assert differ(KNOWN, spec(**asked), ROWS).kind == "refused_both"
+    assert differ(KNOWN, spec(**asked), ROWS).kind == "refused_both"
 
 
 def test_one_member_by_two_tables_codes_and_either_of_two_are_answered():
