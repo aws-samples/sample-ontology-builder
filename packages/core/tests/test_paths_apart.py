@@ -368,8 +368,7 @@ def test_what_a_definition_placed_reads_is_no_one_else_s_to_say_and_others_are_r
     assert apart(**outer, over=inner | {"narrowed": Narrowed(tag=tag)}) == []
 
 
-def test_one_relationship_and_one_of_several_as_near_are_none():
-    """Where both reach one row from every row, or the compiler asks which."""
+def test_two_ways_to_one_row_are_one_relationship():
 
     def fact(*chains):
         return SameRows(
@@ -383,9 +382,78 @@ def test_one_relationship_and_one_of_several_as_near_are_none():
     guide = named("guide", CARS, PEOPLE, ("kind", "id"))
     known = {"joins": [*KNOWN.joins, guide], "same_rows": [fact([CAR, OWNER], [CAR, guide])]}
     assert apart(KNOWN.model_copy(update=known)) == [ONE]
-    second = DRIVER.model_copy(update={"id": "guide", "pairs": [("car", "id")]})
-    two = KNOWN.model_copy(update={"joins": [*KNOWN.joins, second]})
-    assert apart(two) == []
+
+
+# Each trip's guide, as near as its driver: the compiler asks which.
+GUIDE = DRIVER.model_copy(update={"id": "guide", "pairs": [("car", "id")]})
+GUIDED = KNOWN.model_copy(update={"joins": [*KNOWN.joins, GUIDE]})
+BY_GUIDE = ["guide"]
+HELD_EARLY = {"all_of": [early(*BY_DRIVER)], "held": "early@1a2b"}
+
+
+@pytest.mark.parametrize(
+    ("fields", "told"),
+    [
+        ({}, replace(ONE, nearest=())),
+        # One of the two, named once or again.
+        (
+            {"dimensions": [person("name", *BY_DRIVER, label=label) for label in ("Name", "Too")]},
+            replace(ONE, nearest=(), named=("driver",)),
+        ),
+        # A definition's, beside the writer's own.
+        (
+            {"dimensions": [person("name", label="Name")], "filters": [HELD_EARLY]},
+            Apart(PEOPLE.id, ("name",), (), ("joined",), ("driver",)),
+        ),
+        # Of one figure alone, beside another table's that is not held to it, or is to a column
+        # of its own of that name.
+        (
+            {"filters": [], "measures": [COUNT | {"filters": [early()]}, OF_CARS]},
+            replace(ONE, nearest=()),
+        ),
+        (
+            {
+                "filters": [],
+                "measures": [
+                    COUNT | {"filters": [person("id", op="is not null")]},
+                    OF_CARS
+                    | {"filters": [{"table": CARS.id, "column": "id", "op": "is not null"}]},
+                ],
+            },
+            replace(ONE, nearest=(), unsaid=("id",)),
+        ),
+    ],
+)
+def test_the_one_named_beside_several_as_near_is_told(fields, told):
+    assert apart(GUIDED, **fields) == [told]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        # None named, two named, and one column read both ways.
+        {"dimensions": [person("name", label="Name")]},
+        {"dimensions": [person("name", *way, label=way[0]) for way in (BY_DRIVER, BY_GUIDE)]},
+        {"dimensions": [OWNED, person("left_on", *BY_GUIDE, label="Left")]},
+        {"dimensions": [OWNED, person("name", label="Name")], "filters": []},
+        # The cars of those who joined early too: of whom, a path from the trips does not say.
+        {"measures": [COUNT, OF_CARS]},
+        # What a definition reads is its owner's to say.
+        {"filters": [{"all_of": [early()], "held": "early@1a2b"}]},
+    ],
+)
+def test_which_of_several_is_meant_is_asked_where_the_question_does_not_say_one(fields):
+    assert apart(GUIDED, **fields) == []
+
+
+def test_a_follow_up_that_names_another_of_them_is_told_of_that_one():
+    of_guides = {"dimensions": [person("name", *BY_GUIDE, label="Guide")]}
+    before = {"dimensions": [person("name", *BY_DRIVER, label="Driver")], "filters": []}
+    [told] = apart(GUIDED, before=before, **of_guides)
+    assert (told.named, told.before) == (("guide",), False)
+    # And of the answer it edits where it reads by the same one.
+    [told] = apart(GUIDED, before=before, **before | {"filters": [early()]})
+    assert (told.named, told.before) == (("driver",), True)
 
 
 BY_NAME = {"filters": []}  # the trips of each car's owner

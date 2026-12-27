@@ -765,6 +765,36 @@ def test_a_follow_up_s_writer_is_told_how_the_answer_before_read_the_table_and_n
     assert f'["receiver"](Parcels · Receiver → {whose})로' in told
 
 
+HALF_SAID = {
+    "ko": "받는 고객의 나라별 소포 수를, 골드 고객이 받은 것만 세면?",
+    "en": "How many parcels by the receiver's country, of those that gold clients received?",
+    "ja": "ゴールド顧客が受け取った荷物の数を、受取人の国別に教えて",
+}
+
+
+@pytest.mark.parametrize("language", ["ko", "en", "ja"])
+def test_a_question_that_said_whose_is_not_asked_whose_before_its_writer_is_told(language):
+    """The parcels gold clients received, by the receiver's country: the writer names the
+    receiver for the country, and no one for the grade."""
+    whose, country, grade, _ = SAID[language]
+    half = by_country("receiver", filters=[graded()])
+    writer = Writes(half, by_country("receiver", filters=[graded("receiver")]))
+    found = answered(None, language, engine=writer, asked=HALF_SAID[language])
+    assert (found.status, len(writer.asked)) == ("answered", 2)
+    assert found.rows == answered(of_gold("receiver"), language).rows
+    [told] = writer.told
+    assert (
+        f"{CLIENTS}.grade({grade})에는 via가 없는데, 그 표로 가는 관계는 여럿입니다. "
+        f"같은 표의 {CLIENTS}.country({country})은 via" in told
+    )
+    assert f'["receiver"](Parcels · Receiver → {whose})로 읽었습니다. 같은 행을 두고' in told
+    # Which it does not know is asked, once, of what it left unsaid alone.
+    writer = Writes(half)
+    asked = answered(None, language, engine=writer, asked=HALF_SAID[language])
+    assert (asked.clarification.term, len(writer.asked)) == (whose, 2)
+    assert answered(choose(post(language), asked, "receiver"), language).rows == found.rows
+
+
 def test_of_whom_a_follow_up_so_told_is_its_writer_says_and_else_the_person():
     before = answered(by_country("receiver"))
     unsaid = by_country("receiver", filters=[graded()])
