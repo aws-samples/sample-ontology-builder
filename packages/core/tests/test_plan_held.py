@@ -1828,6 +1828,46 @@ def test_a_definition_that_names_its_relationship_is_reached_by_no_other():
     assert hand_written(by_other, {both.id: routed}, "q").unequal != ()
 
 
+def test_from_another_table_s_rows_the_way_to_the_definition_s_own_comes_first():
+    """The orders of key accounts: "gold, and of a branch of 20 or more", told of customers, is
+    read from an order through its customer. Written so it was sent back as another."""
+    d, both = score(), watch_list()
+    by = plus(times(num(0.6), col("behaviour")), times(num(0.4), of("relation", "j1")))
+    named = d.model_copy(update={"figure": Expression.model_validate(by)})
+    of_a = {**SEGMENT_A, "via": ["j1"]}
+    routed = both.model_copy(
+        update={"condition": ConditionTree.model_validate({"all_of": [of_a, OVERDUE]})}
+    )
+    for via, its in (
+        (["j9", "j1"], True),
+        (["j8", "j9", "j1"], True),
+        (["j1", "j9"], False),
+        (["j9"], False),
+    ):
+        reached = plus(
+            times(num(0.6), of("behaviour", "j9")), times(num(0.4), of("relation", *via))
+        )
+        kept = [{**OVERDUE, "via": ["j9"]}, {**SEGMENT_A, "via": via}]
+        for written, held in (
+            (spec(measures=[avg_of(reached)]), {d.id: named}),
+            (spec(measures=COUNT, filters=kept), {both.id: routed}),
+            (spec(measures=COUNT, filters=[{"all_of": kept}]), {both.id: routed}),
+        ):
+            out = hand_written(written, held, "q")
+            assert (out.unequal == ()) is its, (via, written)
+            assert out.spec == written
+    # Each column by its own, never by the one the definition names for another.
+    two = plus(times(num(0.6), of("behaviour", "j2")), times(num(0.4), of("relation", "j1")))
+    held = {d.id: d.model_copy(update={"figure": Expression.model_validate(two)})}
+    for behaviour, relation, its in (("j2", "j1", True), ("j1", "j2", False)):
+        reached = plus(
+            times(num(0.6), of("behaviour", "j9", behaviour)),
+            times(num(0.4), of("relation", "j9", relation)),
+        )
+        out = hand_written(spec(measures=[avg_of(reached)]), held, "q")
+        assert (out.unequal == ()) is its
+
+
 def test_beside_a_reference_to_a_definition_only_what_it_reads_is_held_to_it():
     d, h = score(), high()
     held = {d.id: d, h.id: h}

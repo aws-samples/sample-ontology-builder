@@ -1600,9 +1600,14 @@ def _routes_in(x: Any) -> set[tuple[str, str, tuple[str, ...]]]:
 
 def _by_its_routes(named: set[tuple[str, str, tuple[str, ...]]], h: _Held) -> bool:
     """Whether what is written by the relationships `named` may be `h`: a column `h` names one
-    for is reached by that alone, any other by whichever its writer names."""
+    for is reached by that alone, any other by whichever its writer names. Counted from the rows
+    of another table (the orders of a customer `h` is about), the way to its own comes first."""
     own = {(table, column) for table, column, _ in h.routes}
-    return all(r in h.routes for r in named if r[:2] in own)
+
+    def by_its_own(table: str, column: str, via: tuple[str, ...]) -> bool:
+        return any((t, c) == (table, column) and via[-len(v) :] == v for t, c, v in h.routes)
+
+    return all(by_its_own(*r) for r in named if r[:2] in own)
 
 
 def _operand(leaf: Condition | ConditionTree) -> Hashable:
