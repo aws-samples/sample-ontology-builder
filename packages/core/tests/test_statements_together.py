@@ -68,6 +68,12 @@ def test_a_word_said_in_two_places_is_held_only_where_both_are_answered_for():
     kept = held_to(d, average(stated=uses("computed", "unwritten")))
     assert isinstance(kept, ReadCalculation) and (kept.held, kept.why) == (None, "open")
     assert [lack.name for lack in kept.lacks] == [FEW]
+    # Two others tell whether it is, where what is written counts by it all the same.
+    marked = average(GUESTS, stated=uses("computed", "unwritten"))
+    for *readings, why in ((marked, RIGHT, RIGHT, ""), (average(stated=marked["stated"]), "open")):
+        model = Writes(*readings)
+        found = dc.read(model, "m", HOTEL, d, [], "the catalog", (), UNDER)
+        assert (found.why, len(model.asked), model.records) == (why, len(readings), [])
 
 
 def test_a_statement_of_a_day_is_counted_from_that_day():

@@ -42,7 +42,9 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   where every reading says the clause tells rows by it, and not what a value is (`_filled`);
 - every rule given is answered, by its number: carried out by the calculation, the question's
   to say (its period, its groups, how it is shown), or of no effect on the number; one that has
-  an effect and is not written leaves the definition its words (`_unanswered`, `_unwritten`).
+  an effect and is not written leaves the definition its words (`_unanswered`, `_unwritten`),
+  unless what says so has written a calculation all the same that holds to the words of that
+  rule too, and two other readings write one (`_but_for_a_mark`).
   So is every statement of a word said in several, and what is below is asked of the words of
   them all; two against each other are its owner's to settle, both shown (`_apart`);
 - every number it writes is one the words write, or a rule it carries out, and every number the
@@ -892,8 +894,10 @@ def read(
         found = _once(ask, view, d, named, rules, under, check_repeats=paired, read_rows=read_rows)
         if found.held is None:
             if found.why in _SETTLED:
-                # One reading answered it by the words, and this one asks: a third tells.
-                if found.why != "open" or not held or asking or asks_of(held[0], found):
+                # One reading answered it by the words, and this one asks: a third tells. So do
+                # two others of one that wrote it, and says all the same that a rule is not in it.
+                told = not asks_of(held[0], found) if held else found._written
+                if found.why != "open" or asking or not told:
                     return asking or found
                 asking = found
                 continue
@@ -1399,6 +1403,7 @@ def _once(
                 # That the words tell rows by it after all is said for having been told.
                 return ReadCalculation(why=_ONLY_FILLED.code, detail=[_ONLY_FILLED.said])
             found = _but_for_relations(view, d, named, wrote, rules, headings, found, read_rows)
+            found._written = _but_for_a_mark(view, d, named, wrote, rules, headings, found)
             if found.pair is not None:
                 # A repeated first answer cannot itself confirm the counterfactual.
                 effect = wrote.get("repeat_weight")
@@ -1440,6 +1445,30 @@ def _but_for_relations(
     settled = [asked_relations.settled(view, lack, read_by, read_rows) for lack in asked]
     told = [question for question in settled if question is not None]
     return whole.model_copy(update={"settled": told}) if len(told) == len(asked) else found
+
+
+def _but_for_a_mark(
+    view: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    named: Sequence[DocumentDefinition],
+    wrote: dict[str, Any],
+    rules: Sequence[Rule],
+    headings: Mapping[str, str],
+    found: ReadCalculation,
+) -> bool:
+    """Whether a reading that leaves open no more than a rule (or a statement), which it says
+    changes the number and is not written, wrote a calculation that holds to the words were it
+    carried out. What it says of what it wrote and what it wrote are then two answers; and a rule
+    that code finds no part of there (`_uncounted`, `_undated`) is not written, as it says."""
+    if found.why != "open":
+        return False
+    record = _recorded(wrote)
+    done = {
+        k: [u.model_dump() | ({"use": "computed"} if u.use == "unwritten" else {}) for u in uses]
+        for k, uses in (("rules", record.rules), ("stated", record.stated))
+    }
+    whole = held_to_words(view, d, named, {**wrote, **done}, rules, headings)
+    return isinstance(whole, ReadCalculation) and whole.held is not None
 
 
 # How many times at most a reading is told what is wrong with it.

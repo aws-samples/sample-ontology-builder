@@ -1218,6 +1218,72 @@ def test_a_rule_unanswered_is_told_once_then_not_held():
     assert (found.held, found.why) == (None, "rule_unanswered")
 
 
+OF_NO_STATE = {
+    "en": "A stay whose state is not noted is taken as booked.",
+    "ko": "상태를 적지 않은 숙박은 booked로 본다.",
+    "ja": "状態が書かれていない宿泊はbookedとみなす。",
+}
+
+
+@pytest.mark.parametrize("lang", OF_NO_STATE)
+def test_a_rule_said_not_to_be_in_what_is_written_whole_is_settled_by_two_others(lang):
+    """2026-12-27: a reading kept the rows of no state, as the rule had it, and said of the
+    rule that it was not written. By that word alone the definition was held by none."""
+    rule = Rule(OF_NO_STATE[lang])
+    with_none = {"any_of": [where("!=", "X"), where("is null", "")]}
+
+    def wrote(use: str, *rows: dict, **more) -> dict:
+        made = over("sum", "Takings", *(rows or [with_none]), column="price")
+        return measures(made, rules=uses("computed", use, "unchanged"), codes=OFF_SAID, **more)
+
+    # What it says of the others is not doubted: this one names a code it reads no column for.
+    rules = [OFF, rule, Rule("A walk-in is told the price at the door.")]
+
+    def read(*records: dict) -> tuple[ReadCalculation, int]:
+        model = Writes(*records)
+        found = dc.read(model, "m", HOTEL, TAKINGS, [TAKINGS], "the catalog", rules)
+        assert not model.records
+        return found, len(model.asked)
+
+    marked, whole = wrote("unwritten"), wrote("computed")
+    other = wrote("computed", where("!=", "X"), where("is not null", ""))
+    asking = wrote("computed", missing=[{"name": "a", "why": "other", "asks": "Which stays?"}])
+    for readings in ((marked, whole, whole), (whole, marked, whole)):
+        found, asked = read(*readings)
+        assert asked == 3 and found.held is not None
+        kept = HeldDefinition.model_validate(found.held)
+        assert dc.alike(HOTEL, kept, held(TAKINGS, whole, *rules))
+    # By no fewer: one other alone, two that part, one that says so as well, one that asks.
+    lost = wrote("computed", where("!=", "Y"))
+    for *readings, asked in (
+        (marked, whole, other, 3),
+        (marked, whole, lost, lost, 4),
+        (marked, marked, 2),
+        (marked, asking, 2),
+    ):
+        found, times = read(*readings)
+        assert (found.held, found.why, times) == (None, "open", asked)
+        assert [(x.name, x.why) for x in found.lacks] == [(rule.says, "operation")]
+
+
+@pytest.mark.parametrize(
+    ("rule", "made"),
+    [
+        # It reads nothing that the rule tells apart, or no date from which the rule holds.
+        ("A stay called off pays nothing.", over("sum", "Takings", column="price")),
+        ("From 2026-05-01 a stay called off pays its price.", PAID),
+        # And what is no calculation by itself is none with the rule in it.
+        ("A stay called off pays nothing.", over("sum", "Takings", where("!=", "Y"))),
+    ],
+)
+def test_a_rule_that_code_finds_no_part_of_in_the_calculation_is_not_written_as_it_says(rule, made):
+    wrote = measures(made, rules=uses("unwritten"), codes=OFF_SAID)
+    model = Writes(wrote)
+    found = dc.read(model, "m", HOTEL, TAKINGS, [TAKINGS], "the catalog", [Rule(rule)])
+    assert (found.held, found.why, len(model.asked)) == (None, "open", 1)
+    assert [x.name for x in found.lacks] == [rule]
+
+
 def test_a_calculation_read_with_the_rules_of_documents_stands_while_they_are_those():
     note = definition("Rebate", "A rebate is what a guest is given back.", of="note", version=3)
     kept = read_as(TAKINGS, measures(over("sum", "Takings", column="price")), named=(note,))

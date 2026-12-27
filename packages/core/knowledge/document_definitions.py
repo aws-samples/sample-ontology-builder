@@ -199,6 +199,10 @@ class ReadCalculation(BaseModel):
     # by others is not kept over what is read of the same words now. None: before that was kept.
     checks: int | None = Field(default=None, exclude_if=lambda v: v is None)
 
+    # Of one reading, open for no more than its saying that a rule is not in what it wrote: what
+    # it wrote holds to the words, that rule's among them. Never stored.
+    _written: bool = PrivateAttr(default=False)
+
     @property
     def comes_from(self) -> list[str]:
         """The documents something of it is taken from. Of one read before those were kept, all it
