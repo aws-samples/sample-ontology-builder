@@ -18328,6 +18328,13 @@
       ],
       "title": "Empty Share"
      },
+     "value_fills": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/ValueFill"
+      },
+      "type": "object",
+      "title": "Value Fills"
+     },
      "value_labels": {
       "additionalProperties": {
        "$ref": "#/components/schemas/ValueLabel"
@@ -18427,6 +18434,13 @@
       "type": "array",
       "title": "Rare",
       "default": []
+     },
+     "value_fills": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/ValueFill"
+      },
+      "type": "object",
+      "title": "Value Fills"
      },
      "json_fields": {
       "items": {
@@ -25096,6 +25110,13 @@
       "type": "array",
       "title": "Rare",
       "default": []
+     },
+     "value_fills": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/ValueFill"
+      },
+      "type": "object",
+      "title": "Value Fills"
      },
      "json_fields": {
       "items": {
@@ -42188,6 +42209,29 @@
     ],
     "title": "ValueDynamics",
     "description": "What holding one value of a code column of a daily snapshot is, measured over its\nnewest consecutive days (knowledge/dynamics.py): of the entities holding it on a day,\nthe share that held it the day before. `sticky`: a state held on (a churned user stays\nchurned; Wilson's lower bound at least STICKY); `transition`: a day's change (a return,\nheld the one day; the upper bound at most TRANSITION); `mixed` between; `unknown`:\ntoo few days, or none holding it."
+   },
+   "ValueFill": {
+    "properties": {
+     "always_empty": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Always Empty",
+      "default": []
+     },
+     "never_empty": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Never Empty",
+      "default": []
+     }
+    },
+    "type": "object",
+    "title": "ValueFill",
+    "description": "What the rows holding one value of a code leave empty, of the columns its values differ\nin (analysis/value_fills.py): `always_empty`, those none of these rows holds a value of;\n`never_empty`, those each of them does."
    },
    "ValueLabel": {
     "properties": {

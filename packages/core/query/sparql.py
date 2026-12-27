@@ -43,6 +43,7 @@ from core.knowledge.rdf import column_property, join_property, table_class
 from core.knowledge.semantics import (
     catalog_counts,
     dynamics_shown,
+    fills_shown,
     shows_dynamics,
 )
 from core.knowledge.sql import date_form, entity_rules, is_time, row_rules
@@ -281,6 +282,12 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "type": _value_type(table, c),
                         **description_shown(snapshot, table, c),
                         **({"values": c.values} if c.values else {}),
+                        **fills_shown(
+                            snapshot,
+                            table,
+                            c,
+                            lambda name, at=table.id: str(column_property(snapshot, at, name)),
+                        ),
                         **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
                     }
                     for c in table.columns

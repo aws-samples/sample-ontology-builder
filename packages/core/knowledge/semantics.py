@@ -621,6 +621,44 @@ def shows_dynamics(snapshot: KnowledgeSnapshot) -> bool:
     return any(dynamics_shown(c) for t in snapshot.tables for c in t.columns)
 
 
+# How many columns a value of a code is shown by at most, of those its rows always leave empty
+# and of those they never do: enough to tell it from the others.
+FILLS_SHOWN = 6
+
+
+def fills_shown(
+    snapshot: KnowledgeSnapshot,
+    table: TableKnowledge,
+    column: ColumnKnowledge,
+    named: Callable[[str], str] = str,
+) -> dict[str, dict[str, dict[str, list[str]]]]:
+    """What the rows of each value of a code leave empty and never do, as the catalogs show it
+    (ColumnKnowledge.value_fills), each column as `named` there: of a code some value of which
+    nothing explains, where it is what there is to tell them apart by. A code whose every value
+    is explained shows none, nor does a thing's number, a moment or an amount. A column that is
+    no part of what a question may read of the table (its role other) is not said."""
+    if not column.value_fills or column.role not in {"code", "dimension", "attribute"}:
+        return {}
+    domain = next((d for d in snapshot.code_domains if d.id == column.code_domain), None)
+    explained = {*column.value_labels, *(domain.values if domain else {})}
+    if explained.issuperset(column.value_fills):
+        return {}
+    unread = {c.name for c in table.columns if c.role == "other"}
+    said: dict[str, dict[str, list[str]]] = {}
+    for value, fill in column.value_fills.items():
+        if (seen := fill.of(lambda name: name not in unread)) is None:
+            continue
+        said[value] = {
+            how: [named(name) for name in names[:FILLS_SHOWN]]
+            for how, names in (
+                ("never_empty", seen.never_empty),
+                ("always_empty", seen.always_empty),
+            )
+            if names
+        }
+    return {"in_rows_of_each_value": said} if said else {}
+
+
 def dynamics_shown(column: ColumnKnowledge) -> dict[str, str]:
     """A lifecycle column's values' dynamics as the catalogs show them: sticky and
     transition only (mixed or unknown say nothing a question can be read by); an

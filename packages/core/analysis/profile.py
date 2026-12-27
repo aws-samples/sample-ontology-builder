@@ -99,6 +99,21 @@ class JsonSample(BaseModel):
         )
 
 
+class ValueFill(BaseModel):
+    """What the rows holding one value of a code leave empty, of the columns its values differ
+    in (analysis/value_fills.py): `always_empty`, those none of these rows holds a value of;
+    `never_empty`, those each of them does."""
+
+    always_empty: list[str] = []
+    never_empty: list[str] = []
+
+    def of(self, shown: Callable[[str], bool]) -> ValueFill | None:
+        """It of the columns `shown` alone; None where it says nothing of them."""
+        empty = [c for c in self.always_empty if shown(c)]
+        filled = [c for c in self.never_empty if shown(c)]
+        return ValueFill(always_empty=empty, never_empty=filled) if empty or filled else None
+
+
 class ColumnProfile(BaseModel):
     name: str
     type: str
@@ -116,6 +131,9 @@ class ColumnProfile(BaseModel):
     # rare Y), most first, with their counts in the partition: read for a column of few
     # values (few_valued). Empty when it was not read, or the sample missed none.
     rare: list[ValueCount] = []
+    # A code's: what the rows of each of its values leave empty and hold, by value, read over
+    # the whole pinned partition (analysis/value_fills.py). Empty: its values differ in none.
+    value_fills: dict[str, ValueFill] = Field(default_factory=dict, exclude_if=lambda v: not v)
     # The fields of the JSON objects it holds, when most of its sampled values are ones
     # (core.analysis.json_text); empty for any other column. Those whose path steps beyond
     # keys are written apart (json_text.written_apart).

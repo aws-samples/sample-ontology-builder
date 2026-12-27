@@ -51,6 +51,7 @@ _MEASUREMENTS = {
         "proposed_exclusion_scope_reason",
         "proposed_exclusion_scope_by",
         "empty_share",
+        "value_fills",
     },
     "JsonField": {"empty_share"},
     "MetricKnowledge": {"proposed", "proposed_by", "unverified", "problems"},

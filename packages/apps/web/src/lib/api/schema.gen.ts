@@ -5747,6 +5747,10 @@ export interface components {
             values: string[];
             /** Empty Share */
             empty_share?: number | null;
+            /** Value Fills */
+            value_fills?: {
+                [key: string]: components["schemas"]["ValueFill"];
+            };
             /** Value Labels */
             value_labels?: {
                 [key: string]: components["schemas"]["ValueLabel"];
@@ -5799,6 +5803,10 @@ export interface components {
              * @default []
              */
             rare: components["schemas"]["ValueCount"][];
+            /** Value Fills */
+            value_fills?: {
+                [key: string]: components["schemas"]["ValueFill"];
+            };
             /**
              * Json Fields
              * @default []
@@ -9066,6 +9074,10 @@ export interface components {
              * @default []
              */
             rare: components["schemas"]["ValueCount"][];
+            /** Value Fills */
+            value_fills?: {
+                [key: string]: components["schemas"]["ValueFill"];
+            };
             /**
              * Json Fields
              * @default []
@@ -16853,6 +16865,24 @@ export interface components {
              * @default 0
              */
             pairs: number;
+        };
+        /**
+         * ValueFill
+         * @description What the rows holding one value of a code leave empty, of the columns its values differ
+         *     in (analysis/value_fills.py): `always_empty`, those none of these rows holds a value of;
+         *     `never_empty`, those each of them does.
+         */
+        ValueFill: {
+            /**
+             * Always Empty
+             * @default []
+             */
+            always_empty: string[];
+            /**
+             * Never Empty
+             * @default []
+             */
+            never_empty: string[];
         };
         /**
          * ValueLabel

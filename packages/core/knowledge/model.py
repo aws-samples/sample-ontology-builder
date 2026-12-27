@@ -31,6 +31,7 @@ from core.analysis.interpret import (
     TimeSense,
 )
 from core.analysis.json_text import JsonField, read_apart, written_apart
+from core.analysis.profile import ValueFill
 from core.analysis.time_character import TimeCharacter
 from core.knowledge.identifiers import IdentifierFormat
 from core.knowledge.reference_reviews import ReferenceCase, ReferenceReview
@@ -220,6 +221,10 @@ class ColumnKnowledge(Persisted):
     # that hold no value here (analysis/profile.empty_share): 0, a value on every one of them.
     # None: not measured (knowledge from before, a column the profile cannot read).
     empty_share: float | None = Field(default=None, exclude_if=lambda v: v is None)
+    # A code's: the columns of its table the rows of each of its values leave empty and never
+    # do, by value, counted over the newest partition (analysis/value_fills.py). What tells
+    # apart values nobody said the meaning of; never what one of them means.
+    value_fills: dict[str, ValueFill] = Field(default_factory=dict, exclude_if=lambda v: not v)
     # Each value's label, by value, where an approved source context's code table or the
     # catalog comment's code list gives it (ValueLabel): what a question saying the
     # meaning or the screen label means.

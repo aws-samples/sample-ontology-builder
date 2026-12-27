@@ -47,6 +47,7 @@ from core.knowledge.row_identity import row_identity_of, withheld
 from core.knowledge.semantics import (
     catalog_counts,
     dynamics_shown,
+    fills_shown,
     shows_dynamics,
 )
 from core.knowledge.sql import (
@@ -416,6 +417,7 @@ def catalog(
                             if c.values and not c.code_domain and not c.partition_key
                             else {}
                         ),
+                        **fills_shown(snapshot, table, c),
                         **({"dynamics": shown} if (shown := dynamics_shown(c)) else {}),
                         **(
                             {

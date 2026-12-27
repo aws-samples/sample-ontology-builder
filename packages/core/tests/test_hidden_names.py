@@ -67,6 +67,7 @@ NAMES_NO_COLUMN = {
     "value_resolutions.rule_id value_resolutions.basis no_value_groups excludes_rows_when "
     "proposed_exclusion proposed_exclusion_by declined_exclusions "
     "proposed_exclusion_scope_reason proposed_exclusion_scope_by values value_dynamics{} "
+    "value_fills{} "
     "json_fields.path json_fields.values i18n{} i18n.label i18n.description i18n.synonyms "
     "i18n.basis",
 }

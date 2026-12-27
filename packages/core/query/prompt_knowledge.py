@@ -422,6 +422,8 @@ def detail(
                         "source_description": column.source_description if described else "",
                         "synonyms": column.synonyms if described else [],
                         "values": relevant_values,
+                        # What tells its values apart goes with them.
+                        "value_fills": column.value_fills if relevant_values else {},
                         "value_labels": labels if described or len(labels) <= CODES_ALWAYS else {},
                     }
                 )

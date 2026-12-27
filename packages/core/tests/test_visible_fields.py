@@ -87,7 +87,7 @@ NOT_FOLLOWED = {
     "proposed_no_value_marker proposed_no_value_marker_by declined_no_value_markers "
     "no_value_groups code_domain excludes_rows_when proposed_exclusion proposed_exclusion_by "
     "declined_exclusions proposed_exclusion_scope_reason proposed_exclusion_scope_by values "
-    "value_labels value_dynamics i18n",
+    "value_labels value_dynamics value_fills i18n",
     "Concept": "name source identifiers problems i18n unknown_forms meaning_id",
     "ConceptBinding": "table columns join identity_scope",
     "ConceptRelation": "id subject object table columns join object_scope i18n",
@@ -139,6 +139,7 @@ NOT_FOLLOWED = {
     "UnconfirmedPair": "id table column other_table other_column reason",
     "ValueClaim": "text",
     "ValueDecision": "project_id value basis rule_id members evidence",
+    "ValueFill": "always_empty never_empty",
     "ValueLabel": "meaning display category term",
     "ValueObservation": "value",
     "ValueResolution": "value rule_id basis substitute_identifier",

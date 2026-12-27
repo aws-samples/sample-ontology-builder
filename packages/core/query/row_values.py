@@ -400,6 +400,7 @@ def _column(names: RowNames, table: str, column: ColumnKnowledge) -> ColumnKnowl
                     for f in column.json_fields
                 ],
                 "empty_share": None,
+                "value_fills": {},
             }
         )
     return column.model_copy(
@@ -410,6 +411,7 @@ def _column(names: RowNames, table: str, column: ColumnKnowledge) -> ColumnKnowl
             "value_observations": [o for o in column.value_observations if o.value in kept],
             "no_value_groups": _groups(names, table, column.no_value_groups),
             "empty_share": None,
+            "value_fills": {},
         }
     )
 

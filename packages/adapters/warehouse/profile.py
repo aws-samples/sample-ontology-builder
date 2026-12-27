@@ -55,6 +55,7 @@ from core.analysis.profile import (
     with_rare_values,
 )
 from core.analysis.size import file_layout
+from core.analysis.value_fills import code_columns, fills_sql, partly_filled, with_fills
 from core.sources.catalog import Table
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
@@ -182,6 +183,7 @@ def profile_table(
             )
     result.columns = [profiled[n] for n in names if n in profiled]
     result = _read_rare(table, where, result, meter, run)
+    result = _read_fills(table, where, result, meter, run)
     result = _read_json(table, where, result, meter, run)
     fields = [(c.name, c.json_fields) for c in result.columns]
     result = _read_fields(table, where, result, meter, run, fields, sample_rows, per_column)
@@ -295,6 +297,35 @@ def _read_rare(
     asked = [(c, c, column_text(c)) for c in columns]
     rows = _read_whole(table, where, result, meter, run, asked)
     return with_rare(result, rows) if rows else result
+
+
+def _read_fills(
+    table: Table,
+    where: str,
+    result: TableProfile,
+    meter: ScanMeter,
+    run: Callable[[str], QueryResult],
+) -> TableProfile:
+    """The profile with what the rows of each value of its codes leave empty, read over the
+    whole pinned partition in one query (core.analysis.value_fills). A read that fails leaves
+    it unsaid: what it scanned is still counted."""
+    codes = code_columns(result)
+    partly = partly_filled(result, codes)
+    if not codes or not partly or result.queries >= MAX_QUERIES_PER_TABLE:
+        return result
+    result.queries += 1
+    try:
+        answer = run(fills_sql(table, where, codes, partly))
+    except QueryFailed as error:
+        meter.consume(error.scanned_bytes)
+        result.scanned_bytes += error.scanned_bytes
+        log.warning(
+            "columns empty by code of %s.%s not read: %s", table.database, table.name, error
+        )
+        return result
+    meter.consume(answer.scanned_bytes)
+    result.scanned_bytes += answer.scanned_bytes
+    return with_fills(result, partly, answer.rows)
 
 
 def _read_whole(

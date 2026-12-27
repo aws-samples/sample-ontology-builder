@@ -21,6 +21,7 @@ from core.analysis.profile import (
     ColumnProfile,
     FieldProfile,
     TableProfile,
+    ValueFill,
     empty_share,
     names_nothing,
     no_value_marker,
@@ -111,6 +112,11 @@ def _empty_share(profile: TableProfile | None, column: str) -> float | None:
     of one the profile did not read."""
     found = next((c for c in profile.columns if c.name == column), None) if profile else None
     return empty_share(found, profile.sample_rows) if profile and found is not None else None
+
+
+def _value_fills(profile: TableProfile | None, column: str) -> dict[str, ValueFill]:
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    return found.value_fills if found is not None else {}
 
 
 def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
@@ -671,6 +677,7 @@ def assemble(
                     code_domain=code_of.get((table_id, column.name)),
                     values=_observed_values(profile, column.name),
                     empty_share=_empty_share(profile, column.name),
+                    value_fills=_value_fills(profile, column.name),
                     # The code list its catalog comment carries; a source context's code
                     # table, applied after, wins code by code (apply_context).
                     value_labels=comment_value_labels(

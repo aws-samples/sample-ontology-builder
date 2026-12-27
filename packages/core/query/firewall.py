@@ -821,6 +821,11 @@ def visible(
                     "no_value_groups": {
                         name: held for name, held in c.no_value_groups.items() if ok(table.id, name)
                     },
+                    "value_fills": {
+                        value: seen
+                        for value, fill in c.value_fills.items()
+                        if (seen := fill.of(lambda name, at=table.id: ok(at, name)))
+                    },
                     "value_resolutions": [
                         r
                         if ok(table.id, r.substitute_identifier)
