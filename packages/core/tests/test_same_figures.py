@@ -2,17 +2,24 @@
 same_figures): a pattern by the texts it keeps, the classes of a row by the rows of each, a time
 by how long it is from another. And whether what one computes keeps its digits."""
 
+import hashlib
+from collections.abc import Iterable
 from decimal import Decimal
+from typing import Any
 
 import pytest
+from pydantic import BaseModel
 from test_written_sql import PLANT
 
 from core.query.same_figures import (
+    _Rows,
     classes_alike,
     conditions_alike,
+    conditions_apart,
     digits_lost,
     figures_alike,
     measures_alike,
+    measures_apart,
     one_name,
     times_of,
 )
@@ -570,6 +577,26 @@ def test_a_row_near_a_limit_by_how_it_is_computed_tells_nothing(number, other, o
     assert not conditions_alike(held_to(number, op, limit), held_to(other, op, limit * 1.05))
 
 
+def test_a_limit_is_the_same_on_a_number_and_on_what_is_computed_of_it():
+    """Beside others that lean on it: a step over a limit and one back came to 3.999999999994,
+    under a limit of 4 and none under 0.04 of its hundredth."""
+
+    def of(low: dict | ConditionTree, high: dict | ConditionTree) -> ConditionTree:
+        others = [
+            held_to(B, "<=", 6),
+            held_to(made("-", B, A), "<=", 3),
+            held_to(made("+", A, B), "<", 3),
+            held_to(made("-", C, A), ">", 3),
+        ]
+        return both_ways("all_of", low, high, *others)
+
+    whole = of(rows("a", ">=", "4"), rows("a", "<", "6"))
+    hundredth = of(held_to(SHARE, ">=", 0.04), held_to(SHARE, "<", 0.06))
+    for n in range(24):
+        assert conditions_alike(in_other_names(n, whole), in_other_names(n, hundredth))
+    assert told_apart(whole, of(held_to(SHARE, ">", 0.04), held_to(SHARE, "<", 0.06)))
+
+
 def test_a_class_or_a_figure_by_a_computed_limit_is_told_by_it():
     def named(limit: float) -> Labels:
         over = held_to(SCORE, ">", limit).model_dump(mode="json", exclude_defaults=True)
@@ -595,6 +622,518 @@ def test_a_number_nothing_brings_to_its_limit_is_left_as_its_rows_tell_it():
     }
     assert conditions_alike(held_to(values, ">", 0.5), held_to(values, ">", 0.6))
     assert not conditions_alike(held_to(values, ">", 0.5), held_to(values, ">", 1.5))
+
+
+# ---- a value held against by its order -----------------------------------------------
+
+DAY, NEXT = "2026-04-01", "2026-04-02"
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "alike"),
+    [
+        # From a day on is neither that day alone, nor to the end of its month.
+        ((">=", DAY), ("=", DAY), False),
+        ((">=", DAY), ("between", [DAY, "2026-04-30"]), False),
+        (("<=", DAY), ("=", DAY), False),
+        (("<", DAY), ("!=", DAY), False),
+        ((">", DAY), ("!=", DAY), False),
+        (("between", [DAY, "2026-04-30"]), ("in", [DAY, "2026-04-30"]), False),
+        # After it is from the next on.
+        ((">", DAY), (">=", NEXT), True),
+        (("<=", DAY), ("<", NEXT), True),
+        (("between", [DAY, NEXT]), ("in", [DAY, NEXT]), True),
+        ((">=", "2026-04"), ("=", "2026-04"), False),
+        ((">=", "B"), ("=", "B"), False),
+        (("between", ["B", "D"]), ("in", ["B", "D"]), False),
+        ((">", "B"), ("!=", "B"), False),
+    ],
+)
+def test_a_value_held_against_by_its_order_is_told_from_that_value(one, other, alike):
+    """A day, a month or a grade a column was held against by its order was told by that value
+    alone, so from a day on was that day (2026-12-27)."""
+    a, b = (kept(*x) for x in (one, other))
+    assert conditions_alike(a, b) is alike and conditions_alike(b, a) is alike
+    assert measures_alike(kept_rows([a]), kept_rows([b])) is alike
+    # Of a column of days, or of times, it is the same.
+    if one[1] != "B" and one[1][0] != "B" and one[1] != "2026-04":
+        assert conditions_alike(a, b, {("t.a", "kind")}) is alike
+        timed = lasting("kind today day > -1000000")
+        assert (
+            conditions_alike(both_ways("all_of", a, timed), both_ways("all_of", b, timed)) is alike
+        )
+
+
+def test_a_column_held_against_a_day_and_another_column_are_of_days():
+    after = rows("made_at", ">=", DAY)
+    before, at = (side_by_side("made_at", op, "due_at") for op in ("<", "<="))
+    a, b = (both_ways("all_of", after, x) for x in (before, at))
+    assert conditions_alike(a, a) and not conditions_alike(a, b)
+
+
+# ---- one condition among many --------------------------------------------------------
+
+# Each keeps a good part of the rows made here, and all together hardly any.
+BESIDE = [
+    rows("c1", "=", "x"),
+    rows("c2", "in", ["x", "y"]),
+    rows("c3", ">=", "30"),
+    rows("c4", "=", "y"),
+    rows("c5", "<", "10"),
+    rows("c6", "not in", ["x", "y"]),
+    rows("c7", "=", "z"),
+]
+FLAG = {"case": {"branches": [{"when": {}, "then": {"number": 1}}], "otherwise": {"number": 0}}}
+
+
+def plain(x: dict | BaseModel) -> dict:
+    return x.model_dump(mode="json", exclude_defaults=True) if isinstance(x, BaseModel) else x
+
+
+def both_ways(kind: str, *each: dict | BaseModel) -> ConditionTree:
+    return ConditionTree.model_validate({kind: [plain(x) for x in each]})
+
+
+def flagged(*each: dict | BaseModel) -> ConditionTree:
+    """The rows a number written for a flag is 1 of."""
+    when = plain(both_ways("all_of", *each))
+    flag = {"case": {**FLAG["case"], "branches": [{"when": when, "then": {"number": 1}}]}}
+    return held_to(flag, "=", 1)
+
+
+def kept_rows(filters: list[dict | BaseModel], **what) -> list[Measure]:
+    of = {"table": "t.a", "aggregation": "count", "label": "n"} | what
+    return [Measure.model_validate(of | {"filters": [plain(f) for f in filters]})]
+
+
+def in_other_names(n: int, x: Any) -> Any:
+    """`x` with each column named otherwise: they are gone over in another order, and hold other
+    values by chance."""
+    if isinstance(x, BaseModel):
+        return type(x).model_validate(in_other_names(n, plain(x)))
+    if isinstance(x, dict):
+        return {
+            key: _name(n, v) if key == "column" and isinstance(v, str) else in_other_names(n, v)
+            for key, v in x.items()
+        }
+    return [in_other_names(n, v) for v in x] if isinstance(x, list) else x
+
+
+def _name(n: int, column: str) -> str:
+    return f"{hashlib.sha256(f'{n}|{column}'.encode()).hexdigest()[:3]}_{column}" if n else column
+
+
+def told_apart(a: ConditionTree, b: ConditionTree, names: Iterable[int] = range(8)) -> bool:
+    """Whatever their columns are called."""
+    return not any(
+        conditions_alike(
+            in_other_names(n, a), in_other_names(n, b), {(t, _name(n, c)) for t, c in DAYS}
+        )
+        for n in names
+    )
+
+
+TWO_OF_ONE = {
+    # A limit, and what is just at it.
+    "at": (rows("size", ">=", "5"), rows("size", ">", "5")),
+    "another limit": (rows("size", ">=", "5"), rows("size", ">=", "6")),
+    # As many of the rows made are of the one value as of the other.
+    "another value": (rows("kind", "=", "a"), rows("kind", "=", "b")),
+    "one value more": (rows("kind", "in", ["a", "b"]), rows("kind", "in", ["a", "b", "c"])),
+    "one left out more": (rows("kind", "!=", "a"), rows("kind", "not in", ["a", "b"])),
+    "a pattern": (rows("kind", "like", "A%"), rows("kind", "like", "%A%")),
+    "no value": (rows("paid", "is null", ""), rows("paid", "is not null", "")),
+    "dropped": (rows("kind", "=", "a"), None),
+    "a day": (rows("made_at", ">=", "2026-04-01"), rows("made_at", ">", "2026-04-01")),
+    "a day later": (rows("made_at", ">=", "2026-04-01"), rows("made_at", ">=", "2026-04-02")),
+    "that day or before": (rows("made_at", "=", "2026-04-01"), rows("made_at", "<=", "2026-04-01")),
+    "that day or after": (rows("made_at", "=", "2026-04-01"), rows("made_at", ">=", "2026-04-01")),
+    "computed": (held_to(SHARE, ">", 0.8), held_to(SHARE, ">=", 0.8)),
+    "a computed limit": (held_to(SHARE, ">", 0.8), held_to(SHARE, ">", 0.85)),
+    "two numbers": (held_to(A, ">", B), held_to(A, ">=", B)),
+    "so long": (lasting("made_at due_at hour <= 24"), lasting("made_at due_at hour < 24")),
+    "whole hours": (
+        lasting("made_at due_at hour <= 24"),
+        lasting("made_at due_at whole hour <= 24"),
+    ),
+    "so many days": (
+        lasting("due_on paid_on day <= 400"),
+        lasting("due_on paid_on day < 400"),
+    ),
+    "just so long": (lasting("made_at due_at day = 3"), lasting("made_at due_at day <= 3")),
+    "hours to a day": (lasting("made_at due_on hour <= 24"), lasting("made_at due_on hour <= 48")),
+    "since today": (lasting("made_at today day >= 0"), lasting("made_at today day > 0")),
+    "side by side": (side_by_side("fee", "<", "cost"), side_by_side("fee", "<=", "cost")),
+    "two times": (side_by_side("due_at", "<", "done_at"), side_by_side("due_at", "<=", "done_at")),
+    "two days": (side_by_side("due_on", "<", "paid_on"), side_by_side("due_on", "<=", "paid_on")),
+    "a day and a time": (
+        side_by_side("due_on", "<", "done_at"),
+        side_by_side("due_on", "<=", "done_at"),
+    ),
+    # One that two columns decide, and none.
+    "a number dropped": (held_to(SCORE, ">", 80), None),
+    "side by side dropped": (side_by_side("fee", "<", "cost"), None),
+    "so long dropped": (lasting("made_at due_at hour <= 24"), None),
+    # A part of what stands within one of them.
+    "either": (
+        both_ways("any_of", LOW[1], rows("kind", "=", "a")),
+        both_ways("any_of", LOW[1], rows("kind", "=", "b")),
+    ),
+    "neither": (
+        both_ways("none_of", LOW[1], rows("kind", "=", "a"), rows("state", "=", "a")),
+        both_ways("none_of", LOW[1], rows("kind", "=", "b"), rows("state", "=", "a")),
+    ),
+    "both of either": (
+        both_ways("any_of", both_ways("all_of", LOW[1], rows("kind", "=", "a")), HIGH[1]),
+        both_ways("any_of", both_ways("all_of", LOW[1], rows("kind", "=", "b")), HIGH[1]),
+    ),
+    "a flag": (
+        flagged(rows("size", ">=", "5"), rows("kind", "=", "a")),
+        flagged(rows("size", ">", "5"), rows("kind", "=", "a")),
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(("one", "other"), TWO_OF_ONE.values(), ids=TWO_OF_ONE)
+def test_one_condition_among_many_is_told(one, other):
+    """No row made by chance is kept by eight conditions, so eight that differ in one of them
+    were one calculation (2026-12-27)."""
+    # (A time is one wherever it is read; the times of a row are about the days it is held to.)
+    others = [rows(f"on{i}", ">=", f"20{20 + i}-07-01") for i in range(4)]
+    for also in ([], [lasting("made_at today day > -1000000")]):
+        beside = [*BESIDE, *others, *also]
+        alone = [both_ways("all_of", x, *beside) for x in (one, other) if x is not None]
+        assert len(alone) == 1 or told_apart(*alone)
+    beside = [*BESIDE, lasting("made_at done_at minute <= 10"), *others]
+    a = [*beside[:4], one, *beside[4:]]
+    b = [*beside[4:], *([] if other is None else [other]), *beside[:4]]
+    kept_by_a, kept_by_b = (both_ways("all_of", *x) for x in (a, b))
+    again = both_ways("all_of", *a[::-1])
+    assert conditions_alike(kept_by_a, again, DAYS)
+    assert told_apart(kept_by_a, kept_by_b) and conditions_apart(kept_by_a, kept_by_b, DAYS)
+    for what in ({}, {"aggregation": "sum", "column": "fee"}):
+        assert measures_alike(kept_rows(a, **what), kept_rows(a[::-1], **what), DAYS)
+        assert not measures_alike(kept_rows(a, **what), kept_rows(b, **what), DAYS)
+    named = [classes(HIGH, ("so", plain(x)), rest="no") for x in (kept_by_a, again, kept_by_b)]
+    assert classes_alike(named[0], named[1], DAYS)
+    assert not classes_alike(named[0], named[2], DAYS)
+
+
+# A limit, and what is just at it: told only on a row that holds just that.
+AT, PAST = (rows("part", op, "5") for op in (">=", ">"))
+# A value more, told only on a row that holds just that one: where the condition is to hold, and
+# where it is not, another value of the two pairs is the first that comes to mind.
+TWO, THREE = (rows("part", "in", values) for values in (["a", "b"], ["a", "b", "c"]))
+PARTS = pytest.mark.parametrize(
+    ("this", "that"), [(AT, PAST), (TWO, THREE)], ids=["a limit", "a value more"]
+)
+# Conditions on columns before that one and after it, however they are gone over.
+FORE, AFT = rows("amount", ">=", "7"), rows("zone", "=", "north")
+NEAR, FAR = rows("depth", "<", "40"), rows("store", "=", "main")
+LATE = rows("late", "=", "y")
+
+
+def one_if(when: dict | BaseModel, then: float = 1, otherwise: float = 0) -> dict:
+    branches = [{"when": plain(when), "then": {"number": then}}]
+    return {"case": {"branches": branches, "otherwise": {"number": otherwise}}}
+
+
+def added(*each: dict) -> dict:
+    first, *rest = each
+    for x in rest:
+        first = made("+", first, x)
+    return first
+
+
+WITHIN = {
+    "either": lambda x: both_ways("any_of", FORE, x, AFT),
+    "neither": lambda x: both_ways("none_of", FORE, x, AFT),
+    "both of either": lambda x: both_ways("any_of", FORE, both_ways("all_of", NEAR, x, FAR), AFT),
+    "neither of both": lambda x: both_ways("none_of", FORE, both_ways("all_of", NEAR, x, FAR), AFT),
+    "neither of neither": lambda x: both_ways(
+        "none_of", FORE, both_ways("none_of", NEAR, x, FAR), AFT
+    ),
+    "either of both": lambda x: both_ways("all_of", FORE, both_ways("any_of", NEAR, x, FAR), AFT),
+    "a flag of all": lambda x: flagged(FORE, NEAR, x, FAR, AFT),
+    "a flag of either": lambda x: flagged(both_ways("any_of", FORE, x, AFT)),
+    "a flag of a flag": lambda x: flagged(FORE, flagged(NEAR, x, FAR), AFT),
+    # So many of them: it decides where just one fewer of the others is so.
+    "so many": lambda x: held_to(added(*map(one_if, (FORE, NEAR, x, FAR, AFT))), ">=", 4),
+    "so many points": lambda x: held_to(
+        added(
+            *(one_if(*of) for of in ((FORE, 3), (NEAR, 3), (x, 1), (FAR, 5), (AFT, 2), (LATE, 1)))
+        ),
+        ">=",
+        6,
+    ),
+    "points to a few of many": lambda x: held_to(
+        added(one_if(x, 3), *(one_if(c, 10) for c in (FORE, NEAR, FAR, AFT, LATE))), ">=", 32
+    ),
+    "at most so many": lambda x: held_to(added(*map(one_if, (FORE, NEAR, x, FAR, AFT))), "<", 2),
+    "so many taken off": lambda x: held_to(
+        made("-", {"number": 100}, added(*(one_if(c, 5) for c in (FORE, NEAR, x, FAR, AFT)))),
+        ">=",
+        90,
+    ),
+    "more than a column": lambda x: ConditionTree.model_validate(
+        {"compared": {"expression": A, "op": ">", "other": one_if(both_ways("all_of", NEAR, x), 9)}}
+    ),
+}
+
+
+@PARTS
+@pytest.mark.parametrize("within", WITHIN.values(), ids=WITHIN)
+def test_a_part_of_what_stands_among_many_is_told(within, this, that):
+    one, other = (within(x) for x in (this, that))
+    for beside in ([], BESIDE):
+        a, b = ([*beside[:4], x, *beside[4:]] for x in (one, other))
+        kept_by_a, kept_by_b = (both_ways("all_of", *x) for x in (a, b))
+        assert conditions_alike(kept_by_a, both_ways("all_of", *a[::-1]))
+        assert told_apart(kept_by_a, kept_by_b)
+        assert not measures_alike(kept_rows(a), kept_rows(b))
+        named = [classes(("so", plain(x)), rest="no") for x in (kept_by_a, kept_by_b)]
+        assert classes_alike(named[0], named[0]) and not classes_alike(*named)
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        (side_by_side("paid_on", ">=", "due_on"), side_by_side("paid_on", "=", "due_on")),
+        (side_by_side("done_at", ">=", "due_on"), side_by_side("done_at", "=", "due_on")),
+        (lasting("due_on paid_on hour >= 24"), lasting("due_on paid_on hour = 24")),
+    ],
+    ids=["two days", "a time", "so long"],
+)
+def test_what_is_held_against_a_day_that_is_told_is_moved_by_days(one, other):
+    """The one day is said, so the other alone tells them apart, on the day after."""
+    a, b = (both_ways("all_of", rows("due_on", "=", DAY), x, *BESIDE) for x in (one, other))
+    assert conditions_alike(a, a, DAYS) and told_apart(a, b)
+
+
+# What few rows are by chance, each to be so for a condition beside it to decide anything.
+SO = {
+    "no value": [rows(name, "is null", "") for name in ("lost", "void", "zero")],
+    "a day": [rows("made_at", "=", "2026-04-01"), rows("sent_at", "=", "2026-06-01")],
+    "one column's number under another's": [
+        side_by_side("fee", "<", "gross"),
+        side_by_side("gross", "<", "price"),
+        side_by_side("price", "<", "worth"),
+    ],
+    "a time after another": [
+        side_by_side("made_at", "<", "due_at"),
+        side_by_side("due_at", "<", "done_at"),
+        side_by_side("done_at", "<", "sent_at"),
+        lasting("sent_at today day > 0"),
+    ],
+    "a day after another": [
+        side_by_side("due_on", "<", "paid_on"),
+        side_by_side("paid_on", "<", "made_at"),
+        lasting("made_at today day > 0"),
+    ],
+    "just so long": [
+        lasting("made_at due_at whole hour = 24"),
+        lasting("due_at done_at minute = 5"),
+    ],
+    "from a day, so long": [
+        rows("closed_at", ">=", "2026-04-01"),
+        lasting("closed_at made_at minute <= 10"),
+        lasting("closed_at made_at minute >= 0"),
+    ],
+    "longer than a day": [lasting("made_at due_on hour > 36")],
+    "a computed number": [held_to(SCORE, "=", 80), held_to(made("/", C, 100), "=", 0.8)],
+    "so many of them": [
+        held_to(added(*(one_if(rows(f"p{i}", "=", "x")) for i in range(9))), ">=", 9)
+    ],
+    "all of a flag": [flagged(*(rows(f"p{i}", "=", "x") for i in range(9)))],
+    "none of an either": [both_ways("none_of", *(rows(f"p{i}", "!=", "x") for i in range(9)))],
+}  # fmt: skip
+
+
+@PARTS
+@pytest.mark.parametrize("so", SO.values(), ids=SO)
+def test_what_stands_beside_a_condition_may_be_of_any_kind(so, this, that):
+    a, b = ([*so, x, *BESIDE[:3]] for x in (this, that))
+    kept_by_a, kept_by_b = (both_ways("all_of", *x) for x in (a, b))
+    assert conditions_alike(kept_by_a, both_ways("all_of", *a[::-1]), DAYS)
+    assert told_apart(kept_by_a, kept_by_b)
+    assert measures_alike(kept_rows(a), kept_rows(a[::-1]), DAYS)
+    assert not measures_alike(kept_rows(a), kept_rows(b), DAYS)
+
+
+@PARTS
+def test_a_time_brought_to_another_takes_those_after_it_along(this, that):
+    """Moved alone it is no longer before the next, whichever of them is gone over first."""
+    a, b = (both_ways("all_of", *SO["a time after another"], x, *BESIDE[:3]) for x in (this, that))
+    assert told_apart(a, b, range(8, 16))
+
+
+@PARTS
+@pytest.mark.parametrize("turned", [False, True], ids=["after", "before"])
+def test_a_part_of_one_of_several_is_told_beside_another_of_several(this, that, turned):
+    """What the one is made of decides only where the other is so with all of its parts."""
+    beside = both_ways("none_of", *(rows(f"p{i}", "!=", "x") for i in range(9)))
+
+    def every(x: dict) -> ConditionTree:
+        each = [beside, both_ways("none_of", FORE, x, AFT)]
+        return both_ways("all_of", *(each[::-1] if turned else each), *BESIDE[:2])
+
+    a, b = every(this), every(that)
+    assert conditions_alike(a, a) and told_apart(a, b)
+
+
+def test_what_is_made_of_the_few_rows_many_conditions_keep_is_told():
+    fee, cost, who = ({"column": name} for name in ("fee", "cost", "who"))
+    each = [
+        {"aggregation": "sum"} | fee,
+        {"aggregation": "sum"} | cost,
+        {"aggregation": "avg"} | fee,
+        {"aggregation": "max"} | fee,
+        {"aggregation": "count_distinct"} | who,
+        {"aggregation": "count"},
+    ]
+    made = [kept_rows(BESIDE, **what) for what in each]
+    assert [[measures_alike(a, b) for b in made] for a in made] == [
+        [a is b for b in made] for a in made
+    ]
+    # The number of a row they hold on, and that of the rows they do not.
+    where = plain(both_ways("all_of", *BESIDE))
+
+    def number(then: dict, otherwise: dict | None) -> Expression:
+        branches = [{"when": where, "then": then}]
+        return Expression.model_validate({"case": {"branches": branches, "otherwise": otherwise}})
+
+    told = number(A, B)
+    assert figures_alike(told, told)
+    for then, otherwise in ((C, B), (A, C), (A, None), (B, A)):
+        assert not figures_alike(told, number(then, otherwise))
+
+
+def test_a_number_added_up_of_the_few_rows_many_conditions_keep_is_told():
+    """What each of them adds: the one number where one more condition holds, else the other."""
+
+    def total(*each: dict) -> list[Measure]:
+        when = plain(both_ways("all_of", *each))
+        number = {"case": {"branches": [{"when": when, "then": A}], "otherwise": B}}
+        return kept_rows(BESIDE, aggregation="sum", expression=number)
+
+    # The number itself by one condition, or by as many as the rows are kept by.
+    for beside in ([], [FORE, NEAR, FAR, AFT, LATE]):
+        for n in range(4):
+            for this, that in ((AT, PAST), (TWO, THREE)):
+                a, again, b = (in_other_names(n, total(x, *beside)) for x in (this, this, that))
+                assert measures_alike(a, again) and not measures_alike(a, b)
+
+
+def test_what_is_not_computed_of_one_figure_is_no_matter_of_another():
+    """A figure beside, of rows by a set of codes, which no row made here tells."""
+    by_codes = rows("kind", "in", "") | {"code_set": "codes_1"}
+    beside = kept_rows([by_codes, *BESIDE[:2]])
+    one, turned = (
+        kept_rows(BESIDE, aggregation="sum", expression=made("+", *x)) for x in ((A, B), (B, A))
+    )
+    assert measures_alike([*beside, *one], [*beside, *turned])
+    assert not measures_alike([*beside, *one], [*beside, *kept_rows(BESIDE)])
+
+
+def test_a_class_after_many_and_the_rest_of_them_are_told():
+    each = [(f"class {i}", x) for i, x in enumerate(BESIDE)]
+    # What no class before it is of: a row of many conditions, each of them not so.
+    last, other = ("last", rows("size", ">=", "5")), ("last", rows("size", ">", "5"))
+    told = classes(*each, last, rest="none of them")
+    assert classes_alike(told, classes(*each, last, rest="none of them"))
+    assert not classes_alike(told, classes(*each, other, rest="none of them"))
+    assert not classes_alike(told, classes(*each, last))
+    first, *rest = each
+    turned = classes(rest[0], first, *rest[1:], last, rest="none of them")
+    assert not classes_alike(told, turned)
+
+
+def test_a_number_of_the_rows_of_one_table_is_none_of_anothers():
+    """Neither reads a column, and no row of the one is a row of the other."""
+    a, b = (kept_rows([], table=t) for t in ("t.a", "t.b"))
+    assert measures_alike(a, a) and not measures_alike(a, b) and not measures_alike(b, a)
+    # Nor where they are kept by as many conditions, each a value of its own.
+    a, b = (kept_rows([x | {"table": t} for x in BESIDE], table=t) for t in ("t.a", "t.b"))
+    assert measures_alike(a, a) and not measures_alike(a, b)
+
+
+def test_a_share_of_those_in_force_today_is_not_a_hundredfold():
+    """Of rows by chance none was in force today and all else besides, so the share and a
+    hundred of it were both 0."""
+    today = [lasting("made_at today day >= 0"), lasting("today due_at day >= 0")]
+    all_, these = kept_rows(BESIDE), kept_rows([*BESIDE, *today])
+    share = Measure.model_validate({"label": "s", "derive": {"op": "ratio", "of": 0, "other": 1}})
+    over = {"op": "/", "left": {"measure": 0}, "right": {"measure": 1}}
+    hundred = {"op": "*", "left": {"number": 100}, "right": over}
+    as_percent = Measure.model_validate(
+        {"label": "s", "derive": {"op": "formula", "of": 0, "formula": hundred}}
+    )
+    a, b = ([*these, *all_, x] for x in (share, as_percent))
+    assert measures_alike(a, a) and not measures_alike(a, b)
+
+
+def test_a_score_many_classes_are_by_is_looked_into_once():
+    """Each class by a score of many parts would have the rows of every part made again."""
+    parts = [rows(f"c{i}", "=", "x") for i in range(12)]
+    score = {"number": 100}
+    for x in parts:
+        off = {
+            "case": {"branches": [{"when": x, "then": {"number": 5}}], "otherwise": {"number": 0}}
+        }
+        score = made("-", score, off)
+    by = classes(*((f"over {n}", plain(held_to(score, ">=", n))) for n in range(95, 45, -5)))
+    assert classes_alike(by, by)
+    assert len(_Rows([by, by], 0, frozenset(), decided=True).of("")) < 500
+    # Nor is a tree of conditions both one of its own and each of its parts.
+    tree = both_ways("all_of", *parts)
+    assert len(_Rows([tree, tree], 0, frozenset(), decided=True).of("")) < 80
+
+
+# A condition on a column, and others that hold that column against more of them.
+LEANT_ON = {
+    "a number": (
+        (rows("gross", ">=", "5"), rows("gross", ">", "5")),
+        [side_by_side("fee", "<", "gross"), side_by_side("gross", "<", "price")],
+    ),
+    "a time": (
+        (rows("made_at", ">=", DAY), rows("made_at", ">", DAY)),
+        [
+            lasting("made_at due_at minute <= 10"),
+            lasting("made_at due_at minute > 0"),
+            lasting("due_at done_at minute <= 10"),
+            lasting("due_at done_at minute > 0"),
+        ],
+    ),
+    "a time between two": (
+        (rows("due_at", ">=", DAY), rows("due_at", ">", DAY)),
+        [side_by_side("made_at", "<", "due_at"), side_by_side("due_at", "<", "done_at")],
+    ),
+    "a day between two": (
+        (rows("due_on", ">=", DAY), rows("due_on", ">", DAY)),
+        [side_by_side("made_at", "<", "due_on"), side_by_side("due_on", "<", "paid_on")],
+    ),
+}
+
+
+@pytest.mark.parametrize(("pair", "leaning"), LEANT_ON.values(), ids=LEANT_ON)
+def test_a_condition_on_a_column_others_lean_on_is_told(pair, leaning):
+    """What leans on it is changed with it, and it stays as it was changed."""
+    a, b = (both_ways("all_of", *BESIDE[:3], x, *leaning) for x in pair)
+    assert conditions_alike(a, a, DAYS) and told_apart(a, b)
+
+
+def test_a_part_in_percent_is_that_part_in_another_unit():
+    those, every = kept_rows(BESIDE[:1]), kept_rows([])
+
+    def made_of(times: float | None, of: list[Measure]) -> list[Measure]:
+        part = {"op": "/", "left": {"measure": 0}, "right": {"measure": 1}}
+        told = {"op": "*", "left": {"number": times}, "right": part} if times else part
+        derive = {"op": "formula", "of": 0, "formula": told}
+        return [*of, *every, Measure.model_validate({"label": "part", "derive": derive})]
+
+    part, percent = made_of(None, those), made_of(100, those)
+    assert not measures_alike(part, percent) and not measures_apart(part, percent)
+    assert measures_apart(part, made_of(100, kept_rows(BESIDE[1:2])))
 
 
 # ---- how far apart many values lie ---------------------------------------------------

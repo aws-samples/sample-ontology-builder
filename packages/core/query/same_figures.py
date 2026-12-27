@@ -9,10 +9,17 @@ readings apart: on both sides of every number it is compared with, each value a 
 a mapping names and one none does, text on each side of what a pattern says, and numbers spread
 over sizes; some the same in two columns compared with each other. A number computed of them is,
 on some rows, just what it is held against, a little under it and a little over it (x / 100 over
-0.8 is not x / 100 over 0.85). The times of a row are near
-one another: about each day a calculation names, as far apart as it holds two of them to be,
-and a second more or less. They are told to the second, so 24 hours counted whole, which are up
-to an hour more, are told from 24 hours by the clock; a second counted whole is a second.
+0.8 is not x / 100 over 0.85). The times of a row are near one another: about each day a
+calculation names, as far apart as it holds two of them to be, and a second more or less. They
+are told to the second, so 24 hours counted whole, which are up to an hour more, are told from
+24 hours by the clock; a second counted whole is a second.
+Rows taken so by chance are kept by hardly any of many conditions together, and two calculations
+that part in one of those would be one. So for each group of conditions (those of a figure's
+rows, the parts of an either-or, what a class is of) a row is brought to where any one of them
+alone decides, and beside it stand those with one column changed to each value that tells its
+readings apart, the others following that are held against it (`_Rows._decided`). Of a number
+made of parts, each with conditions of its own, that is where the rest of them come just to one
+side of what it is held against or the other.
 A row holds a value in every column but one a calculation asks of whether it holds any: what a
 figure is where a value is missing the words seldom say, and where neither does it is not
 decided here; where one does, some rows hold none (a rule that a stay of no head count is left
@@ -28,7 +35,8 @@ import math
 import random
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence, Set
-from dataclasses import dataclass, field
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
@@ -42,6 +50,8 @@ from core.query.plan.held import _rewritten, _walk, canonical
 from core.query.spec import (
     SPREADS,
     Between,
+    Case,
+    CaseBranch,
     ColumnRef,
     ColumnsCompared,
     Condition,
@@ -74,6 +84,16 @@ _FOR_EACH = 12
 _AT_EACH = 4
 _BESIDE = 1e-6
 _TRIED = tuple(sign * 10.0**n for sign in (1, -1) for n in range(-3, 13))
+# How often the columns that keep a row from where one condition alone decides are gone over to
+# bring it there, the most columns of a condition that are brought after one of them, and how
+# many times a row beside it may be there where rows are counted.
+_PASSES = 2
+_FEW = 3
+_TIMES = 3
+# How many sets of such rows there are where each row tells by itself, and none are counted.
+_DECIDED = 2
+# How far from the times a row holds one is tried, in days, to find where it is passed.
+_DAYS_TRIED = (0, 1, 30, 400, 40_000)
 # The things the rows of a table are of where a figure is made of a number of each, by how many
 # of so many rows each has.
 _OF_EACH = (1, 1, 2, 3, 5, 8, 13)
@@ -82,6 +102,8 @@ _SIZES = (0.05, 0.4, 0.9, 1.3, 2.5, 7.0, 11.0, 26.0, 70.0, 130.0, 480.0, 1900.0,
 _NONE_NAMED = "\x00none of those named"
 # Of a column asked of whether it holds a value, the share of rows that hold none.
 _MISSING = 0.2
+# What keeps the rows of the values it names, or all others, whatever their order.
+_NAMING = frozenset({"=", "!=", "in", "not in"})
 # The seconds of each unit a length of time is told in.
 _DAY = 86_400
 _SECONDS = {"second": 1, "minute": 60, "hour": 3_600, "day": _DAY}
@@ -123,11 +145,8 @@ def times_of(a: Expression, b: Expression, days: Set[Key] = frozenset()) -> Deci
     row (a percentage is 100 of the share it is of); None of any other two, and of two that
     are one."""
     try:
-        told = [
-            (_number(a, row), _number(b, row))
-            for seed in range(_SETS)
-            for row in _Rows([a, b], seed, days).of("")
-        ]
+        every = (row for rows in _sets([a, b], days) for row in rows.of(""))
+        told = [(_number(a, row), _number(b, row)) for row in every]
     except Uncomputed:
         return None
     if any((one is None) != (other is None) or bool(one) != bool(other) for one, other in told):
@@ -176,14 +195,17 @@ def measures_apart(
 ) -> bool:
     """The last of each is another figure, told on rows: not where these compute no part of one,
     nor where one is the other in another unit (0.93, and 93 for a percent of it)."""
+    times: float | None = None
     try:
-        told = [x for x in _figures(a, b, days) if x[0] or x[1]]
+        for one, other in _figures(a, b, days):
+            if not one and not other:
+                continue
+            if not one or not other or not _near(one / other, times or one / other):
+                return True
+            times = one / other
     except Uncomputed:
         return False
-    if any(not one or not other for one, other in told):
-        return True
-    times = [one / other for one, other in told if one and other]
-    return any(not _near(x, times[0]) for x in times)
+    return False
 
 
 def _figures(
@@ -193,10 +215,9 @@ def _figures(
     of_each: tuple[Sequence[Measure], Sequence[Measure]] = ((), ()),
 ) -> Iterator[tuple[float | None, float | None]]:
     """What the last of each comes to, on each set of rows."""
-    for seed in range(_SETS):
-        rows = _Rows([*(of_each[0] or a), *(of_each[1] or b)], seed, days)
+    for rows in _sets([*(of_each[0] or a), *(of_each[1] or b)], days):
         one, other = (
-            _figure(made, len(made) - 1, _Things(rows, of, seed) if of else rows)
+            _figure(made, len(made) - 1, _Things(rows, of, rows.seed) if of else rows)
             for made, of in zip((a, b), of_each, strict=True)
         )
         yield one, other
@@ -268,7 +289,7 @@ def _a_step_lost(measures: Sequence[Measure]) -> bool:
     """Whether of a figure made of others a step is lost to rounding on every set of rows it has
     a value on. On some alone it is a set's own: where a condition keeps every row of one, the
     average of those it keeps less that of all is nothing."""
-    sets = [_in_doubles(measures, _Rows(measures, seed, frozenset())) for seed in range(_SETS)]
+    sets = [_in_doubles(measures, rows) for rows in _sets(measures, frozenset())]
     each = ([x for x in figure if x is not None] for figure in zip(*sets, strict=True))
     return any(told and all(x.lost for x in told) for told in each)
 
@@ -337,12 +358,12 @@ def classes_alike(
     every = ({*one, *less}, {*other, *fewer})
     met: set[tuple[str, str]] = set()
     try:
-        for seed in range(_SETS):
-            rows = _Rows([a, b], seed, days).of("")
-            met |= {(_class(a, row), _class(b, row)) for row in rows}
+        for rows in _sets([a, b], days):
+            met |= {(_class(a, row), _class(b, row)) for row in rows.of("")} - {("", "")}
+            if not all(one_name(x, y, *every) for x, y in met):
+                return False
     except Uncomputed:
         met = set()
-    met.discard(("", ""))
     left = [
         (x, y)
         for x in one.keys() - {x for x, _ in met}
@@ -407,11 +428,8 @@ def _on_rows(a: Any, b: Any, read: Callable[[Any, Row], Any], days: Set[Key]) ->
     """Whether the two are one on every row made for them; None where a part of one is not
     computed here."""
     try:
-        for seed in range(_SETS):
-            for row in _Rows([a, b], seed, days).of(""):
-                if not _near(read(a, row), read(b, row)):
-                    return False
-        return True
+        every = (row for rows in _sets([a, b], days) for row in rows.of(""))
+        return all(_near(read(a, row), read(b, row)) for row in every)
     except Uncomputed:
         return None
 
@@ -440,12 +458,20 @@ class _Column:
     missing: bool = False
 
 
+def _sets(read: Sequence[Any], days: Set[Key]) -> Iterator[_Rows]:
+    """The sets of rows two calculations are computed on: those taken by chance, which tell most
+    that are not one, and then those with the rows on which one condition decides."""
+    for decided in (False, True):
+        for seed in range(_SETS):
+            yield _Rows(read, seed, days, decided)
+
+
 class _Rows:
     """Rows for the columns `read` reads: one table's for a figure of a row, each table's own
-    for figures of many."""
+    for figures of many. `decided`: those on which one of many conditions decides are among them."""
 
-    def __init__(self, read: Iterable[Any], seed: int, days: Set[Key]):
-        self._seed, self._days = seed, days
+    def __init__(self, read: Iterable[Any], seed: int, days: Set[Key], decided: bool):
+        self.seed, self._days, self._with_decided = seed, days, decided
         self._columns: dict[Key, _Column] = {}
         # The days the times of a row are about, and the seconds two of them are held apart by.
         self._about: set[date] = set()
@@ -453,12 +479,14 @@ class _Rows:
         self._together: list[tuple[_Column, _Column]] = []
         # The computed numbers that are held against another.
         self._limits: list[NumbersCompared] = []
-        for x in read:
+        self._tables: set[str] = set()
+        self._read = list(read)
+        for x in self._read:
             for _, m in _walk(x):
                 self._see(m)
         for _ in self._together:  # what a time is compared with is one, and what that is with
             for one, other in self._together:
-                one.time = other.time = one.time or other.time
+                one.time = other.time = any(x.time or (x.days and x.words) for x in (one, other))
         self._timed = any(c.time for c in self._columns.values())
         self._about |= {d for c in self._columns.values() if c.time for d in c.days}
         self._made: dict[str, list[Row]] = {}
@@ -487,7 +515,7 @@ class _Rows:
                 elif (n := _as_number(v)) is not None:
                     at.near |= {n}
                 elif v:
-                    at.words |= {v}
+                    at.words |= {v} if m.op in _NAMING else _in_order(v)
         elif isinstance(m, ColumnsCompared):
             one, other = (self._at(ref.table, ref.column) for ref in (m.column, m.other))
             one.repeats = other.repeats = True
@@ -501,6 +529,7 @@ class _Rows:
                 self._limits.append(m)
             self._see_length(m)
         elif isinstance(m, Measure):
+            self._tables |= {m.table} if m.table is not None else set()
             for c in (m.column, m.by):
                 if c is not None:
                     self._at(m.table, c)
@@ -541,15 +570,157 @@ class _Rows:
         another table is read through its join, one value for the row)."""
         if table not in self._made:
             order = sorted(self._columns)
-            at = random.Random(f"{self._seed}|{table}")
+            at = random.Random(f"{self.seed}|{table}")
             # (As many more in each set, so a share of the rows is told from their number.)
-            count = _ROWS + self._seed
-            count += 7 * sorted({t for t, _ in order} | {table}).index(table)
-            count += _FOR_EACH * (len(self._apart) - 1)
+            count = _ROWS + self.seed + _FOR_EACH * (len(self._apart) - 1)
             rows = [self._row(order, at) for _ in range(count)]
             made = [x for m in self._limits for x in _at_limit(m, rows, at, self._limits)]
+            if self._with_decided and (table or self.seed < _DECIDED):
+                made += self._decided(rows, at, _TIMES if table else 1)
+            tables = sorted({t for t, _ in order} | self._tables | {table})
+            while (len(rows) + len(made)) % len(tables) != tables.index(table):
+                made.append(self._row(order, at))
             self._made[table] = rows + made
         return self._made[table]
+
+    def _groups(self) -> list[tuple[_So, _So]]:
+        """The groups of conditions of what is read, those that say the same in another order
+        one, with how it is around each."""
+        within: set[str] = set()
+        every = (group for x in self._read for group in _groups_of(x, (), within))
+        said = {
+            tuple(frozenset((c.said, c.holds, c.near) for c in x) for x in group): group
+            for group in every
+        }
+        return list(said.values())
+
+    def _decided(self, rows: Sequence[Row], at: random.Random, times: int) -> list[Row]:
+        """For each group of conditions a row on which any one of them alone decides, and those
+        beside it (`_beside`). What none of the conditions reads is as one of `rows` has it. Each
+        is there up to `times`, so that the rows of one value and those of another are not
+        counted as many."""
+        made: list[Row] = []
+        base = rows[0]
+        # (Those within a condition first: where they are all so, a flag of them is set, and no
+        # one column changed alone sets it.)
+        for around, each in reversed(self._groups()):
+            so = (*around, *each)
+            # (What is not computed here is told where the rows are read.)
+            with suppress(Uncomputed):
+                base = self._brought_to(so, max((rows[0], base), key=_done(so)))
+                read = {key for c in so for key in c.columns}
+                told = [{key: row[key] for key in read} for row in self._beside(base, each, so)]
+                made += [at.choice(rows) | one for one in told for _ in range(at.randint(1, times))]
+        return made
+
+    def _beside(self, base: Row, each: _So, so: _So) -> list[Row]:
+        """A row, and those with one column of the group `each` holding another of the values that
+        tell its readings apart."""
+        there = [base]
+        for key in sorted({key for c in each for key in c.columns}):
+            there += [self._with(key, x, base, so) for x in self._named(key)]
+            for c in each:
+                others = [x for x in so if x is not c]
+                there += [self._with(key, x, base, others) for x in self._passed(key, base, c)]
+        return there
+
+    def _with(self, key: Key, x: Value, row: Row, so: Iterable[_Stated]) -> Row:
+        """`row` with `x` in a column, and the others changed that a condition of `so` holds
+        against that one and that no longer do (of a stay from the first of May, the day it ended
+        where it is to be of a week)."""
+        held = [c for c in so if key in c.columns and 1 < len(c.columns) <= _FEW]
+        there = row | {key: x}
+        return there if all(c.done(there) == 1 for c in held) else self._brought_to(so, there, key)
+
+    def _moved(self, key: Key, x: Value, row: Row) -> list[Row]:
+        """`row` with `x` in a column; of a time, with every other of its times as much later or
+        earlier too: what is said of how far apart they are is as it was."""
+        there, was = row | {key: x}, row[key]
+        if not isinstance(x, _Time) or not isinstance(was, _Time):
+            return [there]
+        by = x - was
+        times = {k: t for k, t in row.items() if isinstance(t, _Time) and k != key}
+        return [
+            there,
+            there
+            | {
+                k: _Day((t + by) // _DAY * _DAY) if isinstance(t, _Day) else _Time(t + by)
+                for k, t in times.items()
+            },
+        ]
+
+    def _brought_to(self, so: Iterable[_Stated], row: Row, but: Key | None = None) -> Row:
+        """`row`, the columns that keep it from being as `so` says changed one at a time (the
+        times of a row together as well), each to what brings about the most of what is said:
+        as near as that comes. `but`: the one that stays as it is."""
+        for _ in range(_PASSES):
+            short = {key for c in so if c.done(row) < 1 for key in c.columns} - {but}
+            for key in sorted(short):
+                of = [c for c in so if key in c.columns]
+                held = [*self._named(key), *(x for c in of for x in self._passed(key, row, c))]
+                if self._columns[key].time and but is None:
+                    of = [c for c in so if any(self._columns[k].time for k in c.columns)]
+                    tried = [*(there for x in held for there in self._moved(key, x, row)), row]
+                else:
+                    tried = [*(row | {key: x} for x in held), row]
+                row = max(tried, key=_done(of))
+        return row
+
+    def _named(self, key: Key) -> list[Value]:
+        """What a column may hold that tells one condition on it alone from another: each value
+        one names and one that none does, and what is on both sides of each number and day."""
+        column = self._columns[key]
+        found: list[Value] = [None] if column.missing else []
+        if column.time:
+            days = [day.toordinal() * _DAY for day in sorted(column.days)]
+            found += self._as_times(key, (day + n for day in days for n in (-1, 0, _DAY)))
+        elif column.words and not column.number:
+            found += [*sorted(column.words), *map(str, sorted(column.near)), _NONE_NAMED]
+        else:
+            found += [n + d for n in sorted(column.near) for d in (-0.01, 0.0, 0.01)]
+        return found
+
+    def _passed(self, key: Key, row: Row, c: _Stated) -> list[Value]:
+        """What a column may hold on both sides of where what `c` computes with it, or holds it
+        against, is passed, the rest of the row being as it is."""
+        found: list[Value] = []
+        for m, read in c.limits:
+            if key not in read:
+                continue
+            if self._columns[key].time:
+                found += self._as_times(key, self._times_told(m, key, row))
+            else:
+                found += self._numbers_told(m, key, row)
+        return found
+
+    def _as_times(self, key: Key, told: Iterable[int]) -> Iterable[Value]:
+        """The times a column holds of those told, each once: of one of days, their days."""
+        of_days = key in self._days
+        return dict.fromkeys(_Day(t // _DAY * _DAY) if of_days else _Time(t) for t in told)
+
+    def _times_told(self, m: NumbersCompared | ColumnsCompared, key: Key, row: Row) -> list[int]:
+        """The times on both sides of where a time of the row, held against another or in a number
+        held against one, passes it."""
+        if isinstance(m, ColumnsCompared):
+            of = _other_of(m, key)
+            other, step = _at_time(row[of]), _DAY if self._days & {key, of} else 1
+            return [] if other is None else [other - step, other, other + step]
+        about = [day.toordinal() * _DAY for day in self._about]
+        about += [t for x in row.values() if (t := _at_time(x)) is not None]
+        return _when_passed(m, row, key, _DAY if key in self._days else 1, about)
+
+    def _numbers_told(
+        self, m: NumbersCompared | ColumnsCompared, key: Key, row: Row
+    ) -> list[Value]:
+        """The values on both sides of where a column, held against another or in a number held
+        against one, passes it; as `_at_limit` has them."""
+        if isinstance(m, ColumnsCompared):
+            other = row[_other_of(m, key)]
+            return [other + n for n in (-1.0, 0.0, 1.0)] if isinstance(other, float) else [other]
+        # (A word is in a number by what each word is told as: `_named`.)
+        of_words = self._columns[key].words and not self._columns[key].number
+        x = None if of_words else _where_passed(m, row, key)
+        return [] if x is None else [v for v, _ in _about_limit(m, row, key, x, self._limits)]
 
     def _row(self, order: Sequence[Key], at: random.Random) -> Row:
         times: list[int] = []
@@ -584,20 +755,30 @@ def _at_limit(
     m: NumbersCompared, rows: Sequence[Row], at: random.Random, every: Sequence[NumbersCompared]
 ) -> Iterator[Row]:
     """Some of `rows`, each with another number in a column `m` computes with: the one that makes
-    what it computes just what that is held against, one a little under and one a little over.
-    One no such number is found for, or on which one of `every` such number is told of by how it
-    is computed (`_told`), is as it was, so as many are made whatever is found."""
+    what it computes just what that is held against, one a little under and one a little over
+    (`_about_limit`); none where nothing tried does."""
     named = (x.column for _, x in _walk(m) if isinstance(x, Expression) and x.column)
     columns = sorted({(c.table, c.column) for c in named})
     for row in at.sample(rows, _AT_EACH):
         tried = ((key, _where_passed(m, row, key)) for key in at.sample(columns, len(columns)))
-        key, x = next(((key, x) for key, x in tried if x is not None), (None, 0.0))
-        for beside in (0, -_BESIDE, _BESIDE):
-            there = row if key is None else row | {key: x + beside * (abs(x) + 1)}
-            # (Where it only jumps from one side to the other, at a step or a divisor of 0, no
-            # row is just there.)
-            sure = (beside or _just_at(m, there)) and all(_told(each, there) for each in every)
-            yield there if sure else row
+        found = next(((key, x) for key, x in tried if x is not None), None)
+        if found is not None:
+            yield from (there for _, there in _about_limit(m, row, *found, every))
+
+
+def _about_limit(
+    m: NumbersCompared, row: Row, key: Key, x: float, every: Sequence[NumbersCompared]
+) -> Iterator[tuple[float, Row]]:
+    """Of a column that holds `x` where the number `m` computes passes what it is held against:
+    that, a little less and a little more, each with the row that holds it, but for one on which
+    one of `every` such number is told of by how it is computed (`_told`). (Where the number only
+    jumps from one side to the other, at a step or a divisor of 0, no row is just there.)"""
+    for beside in (0, -_BESIDE, _BESIDE):
+        # (A step over 4 and one under that is 4 again, not 3.999999999995.)
+        held = float(f"{round(x + beside * (abs(x) + 1), 9):.9g}") if beside else x
+        there = row | {key: held}
+        if (beside or _just_at(m, there)) and all(_told(each, there) for each in every):
+            yield held, there
 
 
 def _where_passed(m: NumbersCompared, row: Row, key: Key) -> float | None:
@@ -626,6 +807,41 @@ def _where_passed(m: NumbersCompared, row: Row, key: Key) -> float | None:
     return None
 
 
+def _when_passed(
+    m: NumbersCompared, row: Row, key: Key, step: int, about: Iterable[int]
+) -> list[int]:
+    """The times `key` may hold, each two `step` apart, between which what `m` computes comes to
+    what it is held against, and between which it is past it, the rest of the row being as it
+    is. None where nothing tried is on either side."""
+
+    def over(at: int) -> float | None:
+        a, b = _held_against(m, row | {key: _Day(at) if step == _DAY else _Time(at)})
+        return None if a is None or b is None else a - b
+
+    days = [sign * n for n in _DAYS_TRIED for sign in (1, -1)]
+    tried = sorted({(t // step + n * _DAY // step) * step for t in about for n in days})
+    sides = [(at, x) for at in tried if (x := over(at)) is not None]
+    found: list[int] = []
+    for past in (_COMPARED[">"], _COMPARED[">="]):
+        for (low, under), (high, above) in pairwise(sides):
+            if past(under, 0) == past(above, 0):
+                continue
+            while high - low > step:
+                half = low + (high - low) // step // 2 * step
+                now = over(half)
+                if now is None:
+                    break
+                low, high = (half, high) if past(now, 0) == past(under, 0) else (low, half)
+            found += [low, high]
+            break
+    return found
+
+
+def _other_of(m: ColumnsCompared, key: Key) -> Key:
+    one, other = ((ref.table, ref.column) for ref in (m.column, m.other))
+    return other if key == one else one
+
+
 def _just_at(m: NumbersCompared, row: Row) -> bool:
     a, b = _held_against(m, row)
     return a is not None and b is not None and math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12)
@@ -641,6 +857,126 @@ def _told(m: NumbersCompared, row: Row) -> bool:
 
 def _held_against(m: NumbersCompared, row: Row) -> tuple[float | None, float | None]:
     return _number(m.expression, row), m.value if m.other is None else _number(m.other, row)
+
+
+@dataclass(frozen=True)
+class _Stated:
+    """A condition, and whether it is to hold. `said`: what it says, as written; `columns`:
+    those it reads; `limits`: what in it holds a number computed, or one column, against
+    another, each with the columns computed with; `near`: a number held against another is to be
+    as near to that as it comes."""
+
+    of: Condition | ConditionTree
+    holds: bool
+    said: str
+    columns: Set[Key]
+    limits: Sequence[tuple[NumbersCompared | ColumnsCompared, Set[Key]]]
+    near: bool = False
+
+    def done(self, row: Row) -> float:
+        """How much of it is so on a row: 1, all of it."""
+        so = _so_far(self.of, self.holds, row)
+        return (so + _nearness(self.of, row)) / 2 if self.near else so
+
+
+# Conditions beside one another, or around those.
+_So = tuple[_Stated, ...]
+
+
+def _done(so: Iterable[_Stated]) -> Callable[[Row], float]:
+    """How many of the conditions are as said on a row."""
+    each = tuple(so)
+    return lambda row: sum(c.done(row) for c in each)
+
+
+def _stated(c: Condition | ConditionTree, holds: bool) -> _Stated:
+    held = (m for _, m in _walk(c) if isinstance(m, NumbersCompared | ColumnsCompared))
+    limits = [(m, _columns_of(m, (ColumnRef,))) for m in held]
+    return _Stated(c, holds, c.model_dump_json(exclude_defaults=True), _columns_of(c), limits)
+
+
+def _groups_of(read: Any, around: _So, within: set[str]) -> Iterator[tuple[_So, _So]]:
+    """The conditions of `read` that stand beside one another: how it is `around` them for them
+    to decide anything, and how each of them is while another decides (`_parts`). `within`: the
+    numbers held against another that were looked into: one that stands in several conditions
+    (a score, and the classes by it) is once."""
+    if isinstance(read, Measure):
+        kept = tuple(_stated(c, True) for c in read.filters)
+        yield from _group(kept, around, within)
+        if read.expression is not None:
+            yield from _groups_of(read.expression, (*around, *kept), within)
+    elif isinstance(read, Labels | Case):
+        for branch in read.branches:  # each of the rows that none before it is of
+            yield from _group((_stated(branch.when, True),), around, within)
+            if isinstance(branch, CaseBranch):
+                kept = (*around, _stated(branch.when, True))
+                yield from _groups_of(branch.then, kept, within)
+            around = (*around, _stated(branch.when, False))
+        if isinstance(read, Case) and read.otherwise is not None:
+            yield from _groups_of(read.otherwise, around, within)
+    elif isinstance(read, Condition | ConditionTree):
+        yield from _group((_stated(read, True),), around, within)
+    elif isinstance(read, Expression):
+        rounded = None if read.rounded is None else read.rounded.of
+        for x in (read.left, read.right, read.sqrt, rounded, read.case):
+            if x is not None:
+                yield from _groups_of(x, around, within)
+
+
+def _group(each: _So, around: _So, within: set[str]) -> Iterator[tuple[_So, _So]]:
+    """The group `each`, and those within it; one tree alone is the group of its parts."""
+    if len(each) == 1 and (parts := _parts(each[0].of)):
+        yield from _group(parts, around, within)
+        return
+    if each:
+        yield around, each
+    for i, c in enumerate(each):
+        beside = (*around, *each[:i], *each[i + 1 :])
+        if parts := _parts(c.of):
+            yield from _group(parts, beside, within)
+        elif isinstance(c.of, ConditionTree) and (held := c.of.compared) is not None:
+            # (A part of a number decides where the rest brings that just to one side or the other.)
+            near = [replace(c, holds=holds, near=True) for holds in (True, False)]
+            for side in (held.expression, held.other):
+                said = "" if side is None else side.model_dump_json(exclude_defaults=True)
+                if said not in within:
+                    within.add(said)
+                    for just in near:
+                        yield from _groups_of(side, (*beside, just), within)
+
+
+def _parts(c: Condition | ConditionTree) -> _So:
+    """The conditions a tree is made of, each as it is while another of them decides: all of an
+    all-of hold, and none of an any-of or a none-of."""
+    return tuple(_stated(x, holds) for x, holds in _as_parts(c))
+
+
+def _as_parts(c: Condition | ConditionTree) -> list[tuple[Condition | ConditionTree, bool]]:
+    if isinstance(c, Condition):
+        return []
+    return [(x, bool(c.all_of)) for x in c.all_of or c.any_of or c.none_of]
+
+
+def _so_far(c: Condition | ConditionTree, holds: bool, row: Row) -> float:
+    parts = _as_parts(c)
+    if isinstance(c, Condition) or not parts:
+        return 1.0 if _holds(c, row) == holds else _nearness(c, row) / 2
+    each = [_so_far(x, holds != bool(c.none_of), row) for x, _ in parts]
+    return sum(each) / len(each) if holds != bool(c.any_of) else max(each)
+
+
+def _nearness(c: Condition | ConditionTree, row: Row) -> float:
+    """How near a number held against another is to that: 1 just at it, 0 of any other condition."""
+    held = None if isinstance(c, Condition) else c.compared
+    a, b = (None, None) if held is None else _held_against(held, row)
+    return 0.0 if a is None or b is None else 1 / (1 + abs(a - b))
+
+
+def _columns_of(
+    m: Any, of: tuple[type[Condition | ColumnRef | Mapped], ...] = (Condition, ColumnRef, Mapped)
+) -> Set[Key]:
+    """The columns a condition, or what one holds against another, reads."""
+    return {(x.table, x.column) for _, x in _walk(m) if isinstance(x, of)}
 
 
 class _Read(Protocol):
@@ -847,6 +1183,14 @@ def _like(pattern: str, held: str) -> bool:
     each = {"%": ".*", "_": "."}
     shape = "".join(each.get(c) or re.escape(c) for c in pattern)
     return re.fullmatch(shape, held, re.DOTALL) is not None
+
+
+def _in_order(value: str) -> set[str]:
+    """The text a column is held against by their order, and one after it: of a day the next.
+    (What none names comes before every text.)"""
+    if (day := day_of(value)) is None or len(value) > 10:
+        return {value, f"{value}o"}
+    return {value, str(date.fromordinal(day.toordinal() + 1))}
 
 
 def _around(pattern: str) -> set[str]:
