@@ -14,8 +14,10 @@ from test_query_semantics import column, join, run, snapshot, table
 from test_same_rows import measured
 
 from core.documents.definition_rules import Rule
+from core.knowledge.definition_structure import StructuredDefinition
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation, read_by
 from core.knowledge.model import KnowledgeSnapshot, TextForm, ValueLabel
+from core.query import definition_meaning as dm
 from core.query import document_calculation as dc
 from core.query.document_one_row import told_by_columns
 from core.query.held import HeldDefinition
@@ -1036,6 +1038,41 @@ def test_a_row_picked_is_told_by_a_column_no_catalog_has():
 
 
 SUM_WORD, SUM_LAST = STROKES["en"], made("SUM(notes.strokes)", one_row=last(LAST_ONE["en"]))
+
+
+def test_two_documents_say_one_thing_where_both_count_the_same_row():
+    word, wrote = MISSED["en"], kept(IS_MISSED, codes=[OF_MISSED])
+    said = {"one_row": last(LAST_ONE["en"])}
+    every, last_, again = (held(word, w) for w in (wrote, wrote | said, wrote | said))
+    of_every, of_last, as_well = map(dm._of_held, (every, last_, again))
+    assert dm._means(BELLS, of_last, as_well) == "same"
+    assert dm._means(BELLS, of_every, of_last) == dm._means(BELLS, of_last, of_every) == "apart"
+    sums = [held(STROKES["en"], w) for w in (made("SUM(notes.strokes)"), SUM_LAST, SUM_LAST)]
+    of_every, of_last, as_well = map(dm._of_held, sums)
+    assert dm._means(BELLS, of_last, as_well) == "same"
+    assert dm._means(BELLS, of_every, of_last) == "apart"
+    two_of = ("SUM(notes.strokes)", "COUNT(notes.*)", '"n0" / "n1"')
+    rates = [held(STROKES["en"], made(*two_of) | w) for w in ({}, said, said)]
+    of_every, of_last, as_well = map(dm._of_held, rates)
+    assert (of_last.kind, dm._means(BELLS, of_last, as_well)) == ("held", "same")
+    assert dm._means(BELLS, of_every, of_last) == "apart"
+    assert {(NOTES, "ringing_no"), (NOTES, "noted_at")} <= of_last.columns()
+
+
+def test_a_sentence_that_says_less_than_the_row_that_counts_is_short_of_the_rules():
+    word = MISSED["en"]
+    read = StructuredDefinition(
+        mapped=True,
+        table=NOTES,
+        conditions=[{"table": NOTES, "column": "state", "op": "=", "value": "M"}],
+    )
+    wrote = kept(IS_MISSED, codes=[OF_MISSED])
+    for more, short in (({"one_row": last(LAST_ONE["en"])}, {0}), ({}, set())):
+        calculation = read_as(word, wrote | more)
+        whole = word.model_copy(
+            update={"structure": read.model_dump(mode="json"), "calculation": calculation}
+        )
+        assert dm.short_of_rules(BELLS, [whole]) == short
 
 
 # ---- what it is given to -----------------------------------------------------------------------
