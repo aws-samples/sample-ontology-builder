@@ -1034,3 +1034,217 @@ def test_an_option_whose_calculation_no_longer_stands_is_its_words_alone():
     view._document_definitions = [d.model_copy(update={"metrics": [BAD.id]})]
     asking = definition_choice(view, spec, "How many damaged crates are there?")
     assert [o.held for o in asking.options] == [None, None]
+
+
+# ---- the document's own figure, computed ---------------------------------------------------
+
+NET = {
+    "ko": (
+        "순중량",
+        "순중량은 표시가 bad가 아닌 상자의 무게를 더한 값이다.",
+        "순중량은 얼마야?",
+    ),
+    "en": (
+        "Net load",
+        "The net load is the total weight of the crates whose mark is not bad.",
+        "What is the net load?",
+    ),
+    "ja": (
+        "純重量",
+        "純重量は、表示がbadではない箱の重量を合計した値である。",
+        "純重量はいくらですか。",
+    ),
+}
+TOTAL = {"aggregation": "sum", "table": CRATE, "column": "kilos"}
+
+
+@LANGUAGES
+def test_the_documents_own_figure_is_answered_though_the_metric_is_of_its_column(language):
+    """It was asked which is meant of a reading that took the document's figure, by its id or
+    by hand: both are made of the crates' weight."""
+    word, meaning, question = NET[language]
+    fine = metric("net", "sum", "kilos", ("mark", "=", "fine"), label=word)
+    data, not_bad = known(fine), of("mark", "!=", "bad")
+    form = figure_of(TOTAL | {"filters": [not_bad]})
+    d = defined(form, fine, word=word, meaning=meaning, read_as_words=True)
+    said = {"used_terms": [word]}
+    for spec, rows in (
+        (wrote({"definition": document_id("guide", word)}), [["90.0"]]),
+        (wrote(TOTAL | {"filters": [not_bad]}) | said, [["90.0"]]),
+        # The question's rows, not the figure's alone: one figure has the rows of both.
+        (wrote(TOTAL, not_bad) | said, [["90.0"]]),
+        (wrote({"metric": fine.id}) | said, None),
+        (wrote(TOTAL, of("mark", "=", "fine")) | said, None),
+        (wrote(TOTAL, of("mark", "in", ["fine", "worn"])) | said, None),
+        (wrote(TOTAL) | said, None),
+    ):
+        view = given(data, d, question)
+        assert [x.metrics for x in view._document_definitions] == [[fine.id]]
+        result, ran, engine = answered(view, question, spec)
+        if rows is None:
+            assert (result.status, ran) == ("needs_clarification", []), spec
+            continue
+        assert (result.status, result.rows, len(engine.asked)) == ("answered", rows, 1), spec
+        assert "figure.document_definition" not in {n.code for n in result.notes}
+
+
+MEAN = {
+    "ko": ("평균 무게", "평균 무게는 상자 무게의 합계를 상자 수로 나눈 값이다.", "평균 무게는?"),
+    "en": (
+        "Average load",
+        "The average load is the total weight of the crates over the number of crates.",
+        "What is the average load?",
+    ),
+    "ja": (
+        "平均重量",
+        "平均重量は、箱の重量の合計を箱の数で割った値である。",
+        "平均重量はいくらですか。",
+    ),
+}
+
+
+@LANGUAGES
+def test_a_metric_that_is_the_documents_figure_computes_it(language):
+    """A total over a count and an average are one figure: taken by the metric's id, or written
+    out, it was sent back as no computing of the document's words, and refused."""
+    word, meaning, question = MEAN[language]
+    mean = metric("mean", "avg", "kilos", label=word)
+    data = known(mean, metric("other", "sum", "late_h"))
+    d = defined(figure_of(TOTAL, COUNT, SHARE), mean, word=word, meaning=meaning)
+    d = d.model_copy(update={"read_as_words": True})
+    for spec, readings in (
+        (wrote({"metric": mean.id}), 1),
+        (wrote({"aggregation": "avg", "table": CRATE, "column": "kilos"}), 1),
+        (wrote({"metric": f"{CRATE}.other"}), 2),
+    ):
+        view = given(data, d, question)
+        assert [x.equivalent for x in view._document_definitions] == [[mean.id]]
+        result, _, engine = answered(view, question, spec)
+        assert len(engine.asked) == readings, spec
+        assert (result.status == "answered") is (readings == 1), spec
+        assert result.rows == ([["25.0"]] if readings == 1 else [])
+
+
+@LANGUAGES
+def test_the_documents_figure_is_not_said_to_be_the_metrics(language):
+    """Beside a metric nobody has compared with it, the answer said it was the metric's."""
+    word, _, question = MEAN[language]
+    mean = metric("mean", "avg", "kilos", label=word)
+    late = TOTAL | {"column": "late_h"}
+    form = figure_of(TOTAL, late, SHARE)
+    d = defined(form, mean, word=word, meaning=f"{word}: kilos / late_h.", read_as_words=True)
+    for spec, code in (
+        (wrote({"definition": document_id("guide", word)}), "figure.document_definition_used"),
+        (wrote({"metric": mean.id}) | {"used_terms": [word]}, "figure.document_definition"),
+    ):
+        view = given(known(mean), d, question)
+        assert [x.pending for x in view._document_definitions] == [[mean.id]]
+        read = read_held(view, QuerySpec.model_validate(spec), question, may_send_back=True).spec
+        said = document_definition_notes(view, read, question)
+        assert bool(said) is (code == "figure.document_definition")
+
+
+def test_what_the_metric_keeps_rows_by_is_not_the_questions_own():
+    """Of a document's figure of every row, the metric's rows of it are the metric's; those of a
+    column neither says anything of are the question's."""
+    fine = metric("fine", "sum", "kilos", ("mark", "=", "fine"))
+    d = found_before(figure_of(TOTAL), fine)
+    broken, marked = of("seal", "=", "broken"), of("mark", "=", "fine")
+    assert not asks(d, fine, wrote(TOTAL))
+    assert not asks(d, fine, wrote(TOTAL, broken))
+    assert not asks(d, fine, wrote(COUNT))
+    assert asks(d, fine, wrote(TOTAL, marked))
+    assert asks(d, fine, wrote(TOTAL | {"filters": [{"all_of": [marked, broken]}]}))
+    assert asks(d, fine, wrote(TOTAL | {"aggregation": "avg"}))
+    # Of two figures, one the document's.
+    both = wrote(TOTAL | {"aggregation": "avg"})
+    both["measures"] += wrote(TOTAL)["measures"]
+    assert not asks(d, fine, both)
+
+
+def test_a_share_written_by_hand_is_the_documents_by_all_it_is_made_of():
+    late_share = metric("late", "sum", "late_h")
+    parts = [TOTAL | {"column": "late_h"}, TOTAL]
+    d = found_before(figure_of(*parts, SHARE), late_share)
+
+    def share_of(*made: dict, **derive) -> dict:
+        each = [{"label": f"n{i}", **m} for i, m in enumerate(made)]
+        whole = {"label": "share", "derive": {"op": "ratio", "of": 0, "other": 1} | derive}
+        return {"answerable": True, "measures": [*each, whole]}
+
+    assert not asks(d, late_share, share_of(*parts))
+    assert not asks(d, late_share, share_of(TOTAL, parts[0], of=1, other=0))
+    assert asks(d, late_share, share_of(parts[0], COUNT))
+    assert asks(d, late_share, wrote(parts[0]))
+    # Divided by another metric, a figure is no more itself.
+    alone = found_before(figure_of(parts[0]), metric("late", "avg", "late_h"))
+    other = metric("late", "avg", "late_h")
+    assert not asks(alone, other, wrote(parts[0]))
+    assert asks(alone, other, wrote(parts[0] | {"divide_by": other.id}))
+
+
+def test_a_figure_of_each_thing_written_by_hand_is_the_documents():
+    """The average of each crate's lines, not of the lines: over the crates, and of the crates by
+    seal where the question breaks it down so."""
+    each_line = metric("line", "avg", "kilos", at=LINE)
+    of_lines = {"aggregation": "sum", "table": LINE, "column": "kilos", "label": "m0"}
+    crate = {"table": LINE, "column": "crate_no", "label": "d0"}
+    seal = {"table": CRATE, "column": "seal", "label": "d1"}
+    mean = {"aggregation": "avg", "table": "over", "column": "m0", "label": "n"}
+    form = figure_of(mean, over={"measures": [of_lines], "dimensions": [crate]}, table=LINE)
+    d = found_before(form, each_line)
+    by_seal = {"dimensions": [{"table": "over", "column": "d1", "label": "seal"}]}
+
+    def over(*things: dict, **more) -> dict:
+        inner = {"measures": [of_lines | more], "dimensions": list(things)}
+        return wrote(mean) | {"over": inner}
+
+    assert not asks(d, each_line, over(crate))
+    assert not asks(d, each_line, over(crate, seal) | by_seal)
+    # Each crate by each seal, which it does not show; each line by itself; the lines' own.
+    assert asks(d, each_line, over(crate, seal))
+    assert asks(d, each_line, over({**crate, "column": "line_no"}))
+    assert asks(d, each_line, over(crate, aggregation="max"))
+    assert asks(d, each_line, wrote({**of_lines, "aggregation": "avg"}))
+
+
+def test_a_figure_a_structure_says_whole_is_the_documents_written_by_hand():
+    fine = metric("fine", "sum", "kilos", ("mark", "=", "fine"))
+    not_bad, broken = of("mark", "!=", "bad"), of("seal", "=", "broken")
+    kilos = {"aggregation": "sum", "column": "kilos"}
+    whole = structure_of(not_bad, **kilos)
+    by_hand = wrote(TOTAL, not_bad)
+    compared = [{"table": CRATE, "column": "late_h", "op": ">", "other": "kilos"}]
+    lines = [{"table": LINE, "conditions": []}]
+    for structure, asked in (
+        (whole, False),
+        (structure_of(not_bad, broken, **kilos), True),
+        # One of two that is enough, two columns held against each other, rows of another table:
+        # what is by hand is not known to be all of it.
+        (structure_of(not_bad, joined="any", **kilos), True),
+        (structure_of(not_bad, comparisons=compared, **kilos), True),
+        (structure_of(not_bad, related_rows=lines, **kilos), True),
+    ):
+        d = found_before(None, fine, structure=structure)
+        assert asks(d, fine, by_hand) is asked, structure
+        assert asks(d, fine, wrote(TOTAL, of("mark", "=", "fine")))
+    # Nor of one that says a part of it is not said: the answer is still said to be the metric's.
+    question = "What is the average weight of the damaged crates?"
+    spec = QuerySpec.model_validate(by_hand)
+    for structure, said in ((whole, []), (whole | {"mapped": False}, [fine.id])):
+        view = given(known(fine), defined(None, fine, structure=structure), question)
+        view._document_definitions[0].pending = [fine.id]
+        found = document_definition_notes(view, spec, question)
+        assert len(found) == len(said), structure
+
+
+def test_the_documents_figure_of_each_group_is_computed_within():
+    """ "The seal whose net load is the most": the document's figure is each group's."""
+    fine = metric("fine", "sum", "kilos", ("mark", "=", "fine"))
+    not_bad = of("mark", "!=", "bad")
+    d = found_before(figure_of(TOTAL | {"filters": [not_bad]}), fine)
+    most = {"aggregation": "max", "table": "over", "column": "m0", "label": "n"}
+    seal = {"table": CRATE, "column": "seal", "label": "d0"}
+    for kept, asked in ((not_bad, False), (of("mark", "=", "fine"), True)):
+        inner = {"measures": [TOTAL | {"label": "m0"}], "dimensions": [seal], "filters": [kept]}
+        assert asks(d, fine, wrote(most) | {"over": inner}) is asked

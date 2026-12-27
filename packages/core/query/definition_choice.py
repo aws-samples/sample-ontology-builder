@@ -242,7 +242,7 @@ def _against_metrics(
     """Each word the question says whose documents' definitions, undecided, conflict with a
     figure the spec computes: those definitions, the metrics of them it computes, and those
     they are equivalent to (computing none of which)."""
-    from core.query.metrics_told import names_other_rows
+    from core.query.metrics_told import as_documented, names_other_rows
 
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     metrics_read, columns_read = _read(spec)
@@ -259,8 +259,10 @@ def _against_metrics(
             if _computes(m, metrics_read, columns_read)
             or (_keeps(m, spec) and any(names_other_rows(snapshot, d, m) for d in held))
         ]
-        if computed and not any(
-            _computes(m, metrics_read, columns_read) or _keeps(m, spec) for m in same
+        if (
+            computed
+            and not any(_computes(m, metrics_read, columns_read) or _keeps(m, spec) for m in same)
+            and not any(as_documented(snapshot, spec, d, computed) for d in held)
         ):
             yield held, computed, same
 
@@ -318,14 +320,19 @@ def document_definition_notes(
 ) -> list[Note]:
     """What an answer says of a document defining a word it says, when the figure it
     computes is one the definition's comparison is pending of: the document and its
-    definition beside the metric's answer (figure.document_definition)."""
+    definition beside the metric's answer (figure.document_definition), never of one that
+    computes what the document says."""
+    from core.query.metrics_told import as_documented
+
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     metrics_read, columns_read = _read(spec)
     said = []
     for _, held in _held_by_word(snapshot, question):
         for d in held:
             open_ = [valid[i] for i in d.pending if i in valid]
-            if any(_computes(m, metrics_read, columns_read) for m in open_):
+            if any(_computes(m, metrics_read, columns_read) for m in open_) and not as_documented(
+                snapshot, spec, d, open_
+            ):
                 found = note(
                     "figure.document_definition",
                     word=d.word,
@@ -1110,10 +1117,12 @@ def uncomputed_formulas(
     computed whole or not at all: by every column and every number they name, the spec
     saying it read them. One the spec refers to by id (with_document_held) is computed by
     the code as it is held, whatever else its words name (the column its rows are grouped
-    by, a table). One whose word a metric defines otherwise, undecided, is no more the word
-    than the metric is: a spec that computes the metric, or asks which is meant, is not
-    refused for it (definition_choice)."""
+    by, a table), and so is the figure it is computed as by a metric that is the same, or written
+    out by hand (metrics_told.as_documented). One whose word a metric defines otherwise,
+    undecided, is no more the word than the metric is: a spec that computes the metric, or asks
+    which is meant, is not refused for it (definition_choice)."""
     from core.query.document_held import document_id, document_ids
+    from core.query.metrics_told import as_documented
     from core.query.told_parts import spec_lacks
 
     said, built_on = _formula_reading(snapshot, formula_question(snapshot, question, spec))
@@ -1138,7 +1147,7 @@ def uncomputed_formulas(
     for d in said:
         if _describes(d, names) or document_id(d.document_id, d.word) in placed:
             continue
-        if asked(d.word):
+        if asked(d.word) or as_documented(snapshot, spec, d):
             continue
         on = _built_on(snapshot, d, every, names)
         built = list(dict.fromkeys(n for e in on for n in _names(e)))

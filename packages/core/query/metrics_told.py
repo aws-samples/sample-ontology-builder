@@ -17,6 +17,9 @@ with no value left out (`_met_by_both`). A number told in another unit is no sec
 All these stay pending, as what these rows do not compute does: the metric's answer says that a
 document defines the word too.
 
+A question whose reading computes the document's own figure asks nothing of the metric, though the
+two are made of one column (`as_documented`): by the definition's id, or written out by hand.
+
 A word a person has settled since, by their own words or by picking the document's, is computed by
 that. A reading that takes the metric for it all the same is sent back once (`taken_otherwise`),
 then computed as the word is defined where that is one figure in one place (`applied_over`), else
@@ -31,7 +34,8 @@ from core.knowledge.document_definitions import DocumentDefinition, canonical, n
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.query.definition_choice import defined_words, definition_said_at
-from core.query.document_calculation import _of_days, _rows_counted, as_read, unbound
+from core.query.document_calculation import _of_days, _rows_counted, alike, as_read, unbound
+from core.query.document_held import document_id, document_ids
 from core.query.held import HeldDefinition, definition_of
 from core.query.plan.held import other_number, referenced
 from core.query.same_figures import (
@@ -45,11 +49,13 @@ from core.query.spec import (
     ConditionTree,
     Derived,
     Expression,
+    InnerQuery,
     Measure,
     QuerySpec,
     column_leaves,
     condition_columns,
 )
+from core.query.written_sql import OVER
 
 type Conditions = list[Condition | ConditionTree]
 type Column = tuple[str, str]
@@ -110,6 +116,88 @@ def names_other_rows(
     ours, theirs = _met_by_both(list(_each(ours)), _kept_by(metric))
     days = _of_days(view, form) if form is not None else set()
     return bool(ours) and conditions_apart(_all(ours), _all(theirs), days)
+
+
+def as_documented(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    d: DocumentDefinition,
+    against: Sequence[MetricKnowledge] = (),
+) -> bool:
+    """Whether `spec` computes what `d` says of its word: by the id of its calculation, by a metric
+    that is the same figure (`equivalent`), or as the figure of many rows it is, written out by
+    hand. The rows of that are told by the columns the document or a metric it is held `against`
+    keeps them by: what else a question keeps rows by is its own (the document's net sales, of
+    one region)."""
+    if document_id(d.document_id, d.word) in document_ids(spec):
+        return True
+    queries: list[QuerySpec | InnerQuery] = [spec, *([spec.over] if spec.over else [])]
+    if any(m.metric in d.equivalent and not m.divide_by for q in queries for m in q.measures):
+        return True
+    form = _figure_documented(snapshot, d)
+    if form is None:
+        return False
+    counted = [*form.measures, *(form.over.measures if form.over is not None else [])]
+    told = [c for m in counted for c in m.filters] + [c for m in against for c in _kept_by(m)]
+    by = {column for c in told for column in condition_columns(c)}
+
+    def kept(q: QuerySpec | InnerQuery) -> list[Measure]:
+        return [
+            m
+            if m.derive is not None
+            else m.model_copy(
+                update={
+                    "filters": [
+                        c for c in _each([*q.filters, *m.filters]) if by & {*condition_columns(c)}
+                    ]
+                }
+            )
+            for m in q.measures
+        ]
+
+    ways: list[tuple[list[Measure], InnerQuery | None]] = []
+    if form.over is None:
+        ways = [(kept(q), None) for q in queries]
+    elif (inner := spec.over) is not None:
+        # Of each thing, told by one of its breakdowns: any other is the question's own.
+        shown = {x.column for x in spec.dimensions if x.table == OVER}
+        for i, thing in enumerate(inner.dimensions):
+            if {f"d{k}" for k in range(len(inner.dimensions)) if k != i} <= shown:
+                each = inner.model_copy(update={"dimensions": [thing], "measures": kept(inner)})
+                ways.append((spec.measures, each))
+    view = with_field_columns(snapshot)
+    return any(
+        alike(view, form.model_copy(update={"measures": measures[: i + 1], "over": each}), form)
+        for measures, each in ways
+        for i, m in enumerate(measures)
+        if not (m.metric or m.divide_by or m.gap or m.labels)
+    )
+
+
+def _figure_documented(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> HeldDefinition | None:
+    """The figure of many rows `d` says its word is: as its calculation was read, else as its
+    structure says it whole."""
+    form = as_read(snapshot, d, snapshot._document_definitions) if d.calculation else None
+    if form is not None:
+        return form if form.kind == "measures" else None
+    x = StructuredDefinition.model_validate(d.structure) if d.structure else None
+    if x is None or not x.mapped or not x.table or x.aggregation is None:
+        return None
+    if x.joined != "all" or x.comparisons or x.related_rows:
+        return None
+    rows = [Condition(table=c.table, column=c.column, op=c.op, value=c.value) for c in x.conditions]
+    own = Measure(
+        label=d.word, table=x.table, aggregation=x.aggregation, column=x.column, filters=rows
+    )
+    return HeldDefinition(
+        id=document_id(d.document_id, d.word),
+        term=d.word,
+        kind="measures",
+        table=x.table,
+        measures=[own],
+        words=d.meaning,
+        whole=True,
+    )
 
 
 @dataclass(frozen=True)
