@@ -21,7 +21,9 @@ something by (Statement.decides): a definition, or a rule read to bear on a figu
 beside a value that is a word ("Cancelled orders are not counted", never "Stores are open on
 weekdays"), two such values ("open and closed"), what the value is called alone, and the name
 of a flag, whose two values no text writes ("test specimens are left out" of qc_yn = 'N', never
-"the fire alarm test is on Monday").
+"the fire alarm test is on Monday"): the whole of it, or the words its own name and what it is
+called share, for the rest says that it is a flag ("reviews declared void" of void_yn, the "Void
+flag").
 
 A number cuts a word of the question off where its statement is of that word (what it defines
 or bears on), or, in one that decides something, says it or names a column the condition reads
@@ -192,6 +194,14 @@ def _heads(names: Sequence[str]) -> list[str]:
     return [word for word in dict.fromkeys(last) if len(word) > 1]
 
 
+def _marks(column: ColumnKnowledge) -> list[str]:
+    """What a flag marks its rows as: the words its own name shares with each thing it is
+    called, as that says them ("void" of void_yn, the "Void flag")."""
+    own = set(re.findall(r"[^\W_]+", folded(column.name)))
+    found = [" ".join(w for w in folded(name).split() if w in own) for name in _names(column)]
+    return [mark for mark in dict.fromkeys(found) if mark and not _short(mark)]
+
+
 def _known(column: ColumnKnowledge) -> set[str]:
     return {*column.values, *column.value_labels}
 
@@ -216,7 +226,8 @@ def gives_value(
     named = _called(names, given)
     if said_any(called, given.says) and (named or (given.here and given.decides)):
         return True
-    if _flag(column) and named and given.decides:
+    marked = named or (given.here and said_any(_marks(column), given.whole))
+    if _flag(column) and given.decides and marked:
         return True
     if not writes(value, given.says):
         return False
