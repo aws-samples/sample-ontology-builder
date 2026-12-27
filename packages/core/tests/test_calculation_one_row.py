@@ -215,6 +215,7 @@ def one(*each: str, **said) -> ConditionTree:
 
 
 LAST = one("ringing_no", by="noted_at")
+LOUD, LARGE = kept("notes.strokes >= 100"), "towers.bells >= 5"
 
 # ---- written into every kind of calculation -------------------------------------------------
 
@@ -932,6 +933,7 @@ FULL = defined(
 NOT_VOID = {"among": "notes.state <> 'V'", "among_said": VOID["en"]}
 TIMED = {"among": "notes.noted_at IS NOT NULL", "among_said": VOID["en"]}
 SUM = made("SUM(notes.strokes)", codes=[OF_VOID])
+LOUD_TOO = kept("notes.state = 'R' AND notes.strokes IS NOT NULL", codes=[OF_RUNG])
 
 
 @pytest.mark.parametrize(
@@ -1073,6 +1075,94 @@ def test_a_sentence_that_says_less_than_the_row_that_counts_is_short_of_the_rule
             update={"structure": read.model_dump(mode="json"), "calculation": calculation}
         )
         assert dm.short_of_rules(BELLS, [whole]) == short
+
+
+# ---- a word made of one that is counted so -----------------------------------------------------
+
+SHARE_MISSED = {
+    "en": defined("Share missed", "The number of missed ringings divided by all the ringings."),
+    "ko": defined("빠뜨린 비율", "빠뜨린 타종의 수를 모든 타종의 수로 나눈 것이다."),
+    "ja": defined("鳴らし忘れ率", "鳴らし忘れの数をすべての打鐘の数で割ったものである。"),
+}
+MISSED_NOTES = "COUNT(*) FILTER (WHERE notes.state = 'M')"
+A_SHARE = made(MISSED_NOTES, "COUNT(notes.*)", '"n0" / "n1"', codes=[OF_MISSED])
+
+
+def made_of(other: DocumentDefinition, its: dict, d: DocumentDefinition, wrote: dict):
+    """What is read of `d` with a word of its, `other`, read by itself; and whether it stands."""
+    other = other.model_copy(update={"calculation": read_as(other, its)})
+    found = read_as(d, wrote, named=[other])
+    assert isinstance(found, ReadCalculation) and found.held, found
+    d = d.model_copy(update={"calculation": found})
+    stands = dc.as_read(BELLS, d, [d, other]) is not None
+    assert dc.takes_otherwise(BELLS, found, other.calculation) is not stands
+    return HeldDefinition.model_validate(found.held), stands
+
+
+@EACH_LANGUAGE
+def test_a_word_made_of_one_that_counts_by_its_last_row_counts_by_that_row_too(language):
+    """The clause is said of the other word alone, and a reading of this one may pass it by."""
+    said = {"one_row": last(LAST_ONE[language])}
+    missed = (MISSED[language], kept(IS_MISSED, codes=[OF_MISSED], **said))
+    every, stands = made_of(*missed, SHARE_MISSED[language], A_SHARE)
+    assert (counted(every), stands) == (pytest.approx(3 / 10), False)
+    of_last, stands = made_of(*missed, SHARE_MISSED[language], A_SHARE | said)
+    assert (counted(of_last), stands) == (pytest.approx(1 / 5), True)
+    # As by another row than the one that counts for the other word.
+    another = {"one_row": last(LAST_ONE[language], order=["notes.strokes DESC"])}
+    assert made_of(*missed, SHARE_MISSED[language], A_SHARE | another)[1] is False
+
+
+@pytest.mark.parametrize(
+    ("said", "wrote", "stands"),
+    [
+        # What the missed ringing is made of, whatever is counted by it.
+        ("A silent ringing: a missed ringing.", kept(IS_MISSED, codes=[OF_MISSED]), False),
+        (
+            "Minutes lost: the minutes of the pulls of the missed ringings.",
+            made("SUM(pulls.minutes) FILTER (WHERE notes.state = 'M')", codes=[OF_MISSED]),
+            False,
+        ),
+        # Something else of the same rows, and rows of another table.
+        ("A long note has 100 strokes or more, a missed ringing or not.", LOUD, True),
+        ("A large tower has 5 bells or more, a missed ringing or not.", kept(LARGE), True),
+    ],
+)
+def test_a_word_that_reads_nothing_of_what_the_other_is_made_of_is_none_of_its_rows(
+    said, wrote, stands
+):
+    counts = {"one_row": last(LAST_ONE["en"])}
+    missed = (MISSED["en"], kept(IS_MISSED, codes=[OF_MISSED], **counts))
+    word = defined(said.partition(":")[0][:20], said)
+    assert made_of(*missed, word, wrote)[1] is stands
+    # Read by itself to every row, the other word is counted so in what is made of it as well.
+    assert made_of(missed[0], kept(IS_MISSED, codes=[OF_MISSED]), word, wrote)[1] is True
+
+
+@pytest.mark.parametrize(
+    ("said", "wrote", "stands"),
+    [
+        ("One of the rings with 100 strokes or more.", LOUD, False),
+        ("A tower of 5 bells or more, whatever its rings.", kept(LARGE), True),
+    ],
+)
+def test_a_word_made_of_no_more_than_the_rows_that_count_reads_their_table(said, wrote, stands):
+    rings = PER_DAY["en"]
+    its = kept(None, one_row={"quote": rings.meaning, "each": ["notes.tower_id", "notes.day"]})
+    assert made_of(rings, its, defined("Heavy", said), wrote)[1] is stands
+
+
+def test_what_tells_which_row_counts_is_nothing_a_word_is_made_of():
+    its = SUM | {"one_row": last(LAST_ONE["en"], **NOT_VOID)}
+    word = defined("Rung note", "A note of a ringing that was rung, however many strokes rung.")
+    assert made_of(FULL, its, word, kept("notes.state = 'R'", codes=[OF_RUNG]))[1] is True
+    assert made_of(FULL, its, word, LOUD_TOO)[1] is False
+    # Nor is a column of another table by the same name.
+    rung = defined("Towers rung", f"The number of towers of the ringings. {LAST_ONE['en']}")
+    its = made("COUNT(DISTINCT notes.tower_id)", one_row=last(LAST_ONE["en"]))
+    word = defined("All towers", "The number of all the towers, whether towers rung or not.")
+    assert made_of(rung, its, word, made("COUNT(DISTINCT towers.tower_id)"))[1] is True
+    assert made_of(rung, its, word, made("COUNT(DISTINCT notes.tower_id)"))[1] is False
 
 
 # ---- what it is given to -----------------------------------------------------------------------

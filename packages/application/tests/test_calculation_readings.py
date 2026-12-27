@@ -509,15 +509,39 @@ def test_a_word_another_document_was_read_otherwise_of_waits_for_its_owner(reade
     assert asked == ["guide"]
 
 
+CREWS = snapshot(
+    [
+        table(
+            "dw.moves",
+            [
+                column("crew", "string", "identifier"),
+                column("moved_on", "date", "time"),
+                column("distance", "double", "measure"),
+            ],
+        )
+    ]
+)
+AVERAGE = {"table": "dw.moves", "aggregation": "avg", "label": "r", "column": "distance"}
+LAST_MOVE = {"one_row": {"table": "dw.moves", "each": ["crew"], "by": "moved_on"}}
+SOME_WAY = {"table": "dw.moves", "column": "distance", "op": ">", "value": "0"}
+
+
 @pytest.mark.parametrize("own", [True, False])
-def test_a_word_of_an_average_read_as_a_row_s_is_left_open_and_asks_no_model_again(
-    reader, monkeypatch, own
+@pytest.mark.parametrize(
+    ("kind", "of_moves"),
+    [
+        ("measures", {"measures": [AVERAGE]}),
+        ("condition", {"condition": {"all_of": [LAST_MOVE, SOME_WAY]}}),
+    ],
+)
+def test_a_word_taken_for_something_else_than_it_was_read_to_is_left_open_and_asks_no_model_again(
+    reader, monkeypatch, kind, of_moves, own
 ):
-    """ "A far move is one of a Reach over 5", Reach the average of the moves: the reading, of
-    one move, is not used, and says of what it is not. The average is its document's own, or
-    another's, read before."""
+    """ "A far move is one of a Reach over 5", Reach the average of the moves, or what counts
+    by the last move of a crew alone: the reading, of every move, is not used, and says of what
+    it is not. Reach is its document's own, or another's, read before."""
     of = "guide" if own else "manual"
-    reach = definition("Reach", of, "Reach is the average distance of the moves.").model_copy(
+    reach = definition("Reach", of, "Reach is worked out of the moves.").model_copy(
         update={"candidate_id": "c0"}
     )
     far = said("Far", "Far is a Reach over 5.", partial=left("condition"), candidate_id="c1")
@@ -528,14 +552,13 @@ def test_a_word_of_an_average_read_as_a_row_s_is_left_open_and_asks_no_model_aga
         whole = {"id": by, "term": d.word, "kind": kind, "table": "dw.moves", "words": "-"}
         return ReadCalculation(held=whole | held | {"whole": True}, written_with=told)
 
-    average = {"table": "dw.moves", "aggregation": "avg", "label": "r", "column": "distance"}
-    over = {"table": "dw.moves", "column": "distance", "op": ">", "value": "5"}
+    over = SOME_WAY | {"value": "5"}
     asked = []
 
     def read(_client, _model, _snapshot, d, _others, _shown, _rules):
         asked.append(d.word)
         if d.word == "Reach":
-            return made(d, "measures", measures=[average])
+            return made(d, kind, **of_moves)
         return made(d, "condition", condition=over)
 
     monkeypatch.setattr(module.dc, "read", read)
@@ -543,13 +566,11 @@ def test_a_word_of_an_average_read_as_a_row_s_is_left_open_and_asks_no_model_aga
         given = [reach, far]
     else:
         reader.documents.put_new(published("manual"))
-        reach = reach.model_copy(
-            update={"calculation": made(reach, "measures", measures=[average])}
-        )
+        reach = reach.model_copy(update={"calculation": made(reach, kind, **of_moves)})
         given = [far]
     records = registered([reach, far])
     for _ in range(2):
-        found = {d.word: d.calculation for d in reader(KNOWN, given, records)}
+        found = {d.word: d.calculation for d in reader(CREWS, given, records)}
         assert found["Far"].held is None and found["Far"].why == "open"
         assert [(x.name, x.why) for x in found["Far"].lacks] == [("Reach", "operation")]
         assert not own or found["Reach"].held is not None

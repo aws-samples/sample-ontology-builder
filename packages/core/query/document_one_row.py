@@ -25,10 +25,14 @@ writes it into the calculation:
 Two readings pick one row where they say the same things are told apart, the same order, and
 rows that are the same can be it (`told_by_columns`): that a row is picked is no more to a row
 made up for the two (core.query.same_figures) than that a column holds something.
+
+A word made of one that is counted so is counted of that row too (`misses`): each is read by
+itself, and the clause may be said of the other alone.
 """
 
 import re
-from collections.abc import Sequence, Set
+from collections.abc import Iterator, Sequence, Set
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -301,8 +305,8 @@ def _kept(
     return ConditionTree(one_row=row.model_copy(update={"via": [*via]}))
 
 
-def _reads(m: Measure, table: str) -> bool:
-    return any(getattr(x, "table", None) == table for _, x in _walk(m))
+def _reads(part: BaseModel, table: str) -> bool:
+    return any(getattr(x, "table", None) == table for _, x in _walk(part))
 
 
 # ---- two readings of one -------------------------------------------------------------
@@ -351,3 +355,37 @@ def _holds_the_order(row: OneRow, c: Rows) -> bool:
 
 def _all(rows: Sequence[Rows]) -> Rows:
     return rows[0] if len(rows) == 1 else ConditionTree(all_of=[*rows])
+
+
+# ---- a word made of another -----------------------------------------------------------
+
+
+def misses(held: HeldDefinition, other: HeldDefinition, days: Set[tuple[str, str]]) -> bool:
+    """Whether `held` reads of every row what `other`, a word it is made of, reads of the one
+    row of each thing that counts: "a plot is as moist as its last reading says; a dry plot is
+    under 30", read as the readings under 30. One that reads something else of those rows is made
+    of other words of its own; and of a word that is no more than the rows that count, whatever
+    reads the table is made."""
+    own = [m for _, m in _walk(held) if isinstance(m, OneRow)]
+    for _, row in _walk(other):
+        if not isinstance(row, OneRow) or any(_one_pick(row, x, days) for x in own):
+            continue
+        theirs, its = ({*_columns(x, row.table)} for x in (other, held))
+        if theirs & its or (not theirs and _reads(held, row.table)):
+            return True
+    return False
+
+
+def _columns(value: Any, table: str) -> Iterator[str]:
+    """The columns of a table that a calculation reads, but for what tells which row counts."""
+    if isinstance(value, OneRow):
+        return
+    if isinstance(value, BaseModel):
+        column = getattr(value, "column", None)
+        if isinstance(column, str) and getattr(value, "table", None) == table:
+            yield column
+        for name in type(value).model_fields:
+            yield from _columns(getattr(value, name), table)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _columns(item, table)

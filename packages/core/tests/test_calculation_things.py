@@ -938,7 +938,7 @@ def test_a_number_of_each_thing_is_not_taken_of_one_row_by_another_word():
     warm = defined("Warm firing", "A firing of a Mean kiln heat over 900.")
     of_one = held_to_words(STUDIO, warm, [level], kept("firings.heat > 900"))
     assert isinstance(of_one, ReadCalculation) and of_one.held
-    assert dc.taken_of_one(of_one, level.calculation)
+    assert dc.takes_otherwise(STUDIO, of_one, level.calculation)
     warm = warm.model_copy(update={"calculation": of_one})
     assert dc.as_read(STUDIO, warm, [warm, level]) is None
 

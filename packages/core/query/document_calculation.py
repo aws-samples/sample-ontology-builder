@@ -85,11 +85,11 @@ its rows (core.query.open_classes), where the words leave no doubt which rows ar
 What was read is kept with the definition (DocumentDefinition.calculation) and given to a
 question only as it still stands (`as_read`): the knowledge a question reads binds it, its
 document says of its word what it said then, in the same statements, every other definition
-whose calculation stands in it does too and is none over many rows that it takes of one
-(`taken_of_one`), no other document says its words but those it was read with the rules of,
-each still in that analysis, and none defines its word that was read to nothing held, or to
-another figure (`read_otherwise`). A word of its that two documents define is one definition
-where each was read to one thing by itself, and as long as they are (`each_as_one`).
+whose calculation stands in it does too and is what it takes that word for (`takes_otherwise`),
+no other document says its words but those it was read with the rules of, each still in that
+analysis, and none defines its word that was read to nothing held, or to another figure
+(`read_otherwise`). A word of its that two documents define is one definition where each was
+read to one thing by itself, and as long as they are (`each_as_one`).
 """
 
 import hashlib
@@ -282,8 +282,9 @@ def as_read(
     since = [None, held.since.rows] if held.since is not None else [None]
     if any(_rows_since(o.calculation) not in since for of in now.values() for o in of):
         return None
-    # A word it is made of is a number over many rows, which it takes of one of them.
-    if any(taken_of_one(d.calculation, o.calculation) for of in now.values() for o in of):
+    if any(
+        takes_otherwise(snapshot, d.calculation, o.calculation) for of in now.values() for o in of
+    ):
         return None
     # Read with the rules of these documents, each in this analysis: one that says its words
     # and is none of them, or is analysed again since, may count it otherwise.
@@ -330,20 +331,34 @@ def told_by(
 _ONE_SAYS = {"max": (">", ">="), "min": ("<", "<=")}
 
 
-def taken_of_one(read: ReadCalculation, of: ReadCalculation | None) -> bool:
-    """Whether what was `read`, of one row, takes of that row the number another word makes of
-    many: "a patient of a support score of 5 or more", the score the average of the patient's
-    assessments, read as the assessments of 5 or more. A calculation of one row writes no
-    number over many, so a reading leaves the average out, and both readings alike. That word
-    was read by itself (`of`), and says what it is; not where it was not, or is no such
-    number (a count reads no column)."""
-    if of is None or of.held is None or of.held.get("kind") != "measures":
+def takes_otherwise(
+    snapshot: KnowledgeSnapshot, read: ReadCalculation, of: ReadCalculation | None
+) -> bool:
+    """Whether what was `read` takes a word it is made of for something else than what that word,
+    read by itself (`of`), is: one row's for a number over many (`taken_of_one`), or every row's
+    where one of each thing's several rows counts (document_one_row.misses)."""
+    if of is None or of.held is None:
         return False
     try:
-        held, made = (HeldDefinition.model_validate(x.held) for x in (read, of))
+        held, other = (HeldDefinition.model_validate(x.held) for x in (read, of))
     except ValidationError:
         return False
-    if held.measures:
+    if taken_of_one(held, other):
+        return True
+    if not any(isinstance(m, OneRow) for _, m in _walk(other)):
+        return False
+    days = _of_days(with_field_columns(snapshot), held, other)
+    return document_one_row.misses(held, other, days)
+
+
+def taken_of_one(held: HeldDefinition, made: HeldDefinition) -> bool:
+    """Whether `held`, of one row, takes of that row the number another word makes of many: "a
+    patient of a support score of 5 or more", the score the average of the patient's
+    assessments, read as the assessments of 5 or more. A calculation of one row writes no
+    number over many, so a reading leaves the average out, and both readings alike. That word
+    was read by itself (`made`), and says what it is; not where it is no such number (a count
+    reads no column)."""
+    if made.kind != "measures" or held.measures:
         return False
     measures = made.measures if made.over is None else made.over.measures
     numbers = [

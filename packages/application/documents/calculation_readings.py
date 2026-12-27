@@ -9,9 +9,10 @@ document still to be read waits for them: it is read once they are (document_pip
 Where another document defines the word and was read to nothing held, or to another figure, that
 is kept with the calculation, which is not used while the other says the word. One made of such a
 word waits for what each of them was read to: read to one thing they are one definition of it,
-and else nobody knows which is meant (definition_meaning.one_of_documents). One that takes of
-one row the number a word of its makes of many is open: an average compared, or classed, is no
-condition of a row (document_calculation.taken_of_one).
+and else nobody knows which is meant (definition_meaning.one_of_documents). One that takes a
+word of its for something else than that was read to is open (document_calculation.
+takes_otherwise): an average compared, or classed, is no condition of a row, and what counts by
+the last of a thing's rows is not counted of them all.
 
 A definition whose sentence says its rows whole is read too where a rule of its document said
 elsewhere changes what is counted of them (definition_rules.words_changed): "a long call: over 12
@@ -520,11 +521,12 @@ class CalculationReader:
             stood = standing(snapshot, one.d, now, one.related)
             return result if stood is now else stood
 
-        def over_many(held: ReadCalculation, o: DocumentDefinition) -> bool:
-            """Whether what was read takes of one row the number `o`, which its words name,
-            makes of many: another reading would say no more of it."""
+        def otherwise(held: ReadCalculation, o: DocumentDefinition) -> bool:
+            """Whether what was read takes `o`, which its words name, for something else than
+            that was read to: another reading would say no more of it."""
             return any(
-                dc.taken_of_one(held, readings.get(id(part), part.calculation)) for part in o.parts
+                dc.takes_otherwise(snapshot, held, readings.get(id(part), part.calculation))
+                for part in o.parts
             )
 
         def prepared(one: _Asked) -> ReadCalculation | None:
@@ -562,7 +564,7 @@ class CalculationReader:
             was = result.model_copy(update={"of_codes": None})
             kept = one.d.model_copy(update={"calculation": was})
             if dc.as_read(snapshot, kept, one.related) is None and not any(
-                over_many(result, o) for o in one.named
+                otherwise(result, o) for o in one.named
             ):
                 return None
             return result
@@ -759,7 +761,7 @@ class CalculationReader:
                 continue
             if on := [o.word for o in named if o.word in against]:
                 keep(d, ReadCalculation(why="ambiguous_dependency", detail=on))
-            elif of := [o.word for o in named if over_many(held, o)]:
+            elif of := [o.word for o in named if otherwise(held, o)]:
                 lacks = [CalculationLack(name=word, why="operation") for word in of]
                 keep(
                     d,
