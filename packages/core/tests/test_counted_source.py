@@ -1,5 +1,6 @@
-"""A record table named for figures computed on it says nothing more than they do: the spec is
-read without it, not sent back to be written again. One their figures do not read is."""
+"""A record table named beside figures, an inner question or steps that read it says nothing
+more than they do: the spec is read without it, not sent back to be written again. One nothing
+of the spec reads is."""
 
 import json
 import sys
@@ -95,6 +96,27 @@ COUNTED = {"table": "dw.ledger", "aggregation": "count", "label": "Records"}
 OF_METRIC = {"metric": "dw.ledger.price_total", "label": "Total"}
 # Made from the figures before it: it names no table of its own.
 SHARE = {"derive": {"op": "share", "of": 0}, "label": "Share"}
+UPLOADED = {"table": "dw.uploads", "aggregation": "sum", "column": "bytes", "label": "Bytes"}
+# A metric of the ledger, written with the other table beside it: computed on the ledger.
+MISNAMED = {**OF_METRIC, "table": "dw.uploads"}
+OF_UPLOADS = {"table": "dw.uploads"}
+ABOVE = {"table": "dw.ledger", "column": "price", "op": ">", "value": "10"}
+FREE = {"table": "dw.ledger", "column": "fee", "op": "=", "value": "0"}
+# The records of each day, and how many days there are.
+INNER = {"measures": [COUNTED], "dimensions": WRITTEN["dimensions"]}
+OF_EACH = {"table": "over", "aggregation": "avg", "column": "m0", "label": "Average"}
+# How many had a record above 10, then a free one.
+FUNNEL = {
+    "table": "dw.ledger",
+    "subject": "id",
+    "time": "day",
+    "steps": [{"label": "Above 10", "filters": [ABOVE]}, {"label": "Free", "filters": [FREE]}],
+}
+GUESSED = {
+    "term": "size",
+    "meaning": "the bytes uploaded",
+    "refers": [{"table": "dw.uploads", "column": "bytes"}],
+}
 
 
 @pytest.mark.parametrize(
@@ -105,35 +127,40 @@ SHARE = {"derive": {"op": "share", "of": 0}, "label": "Share"}
         with_measures(OF_METRIC),
         with_measures(WRITTEN["measures"][0], COUNTED, OF_METRIC),
         with_measures(COUNTED, SHARE),
+        # Read beside a figure of another table: by what its rows are told apart by,
+        with_measures(UPLOADED),
+        with_measures(COUNTED, UPLOADED),
+        # by a condition, in an inner question, by a record of it a figure is counted in,
+        with_measures(UPLOADED, dimensions=[], filters=[ABOVE]),
+        with_measures(OF_EACH, dimensions=[], over=INNER),
+        with_measures({**UPLOADED, "filters": [ABOVE]}, dimensions=[]),
+        with_measures({**UPLOADED, "filters": [{"any_of": [ABOVE, FREE]}]}, dimensions=[]),
+        # by a metric, whatever table is written with it,
+        with_measures(MISNAMED, dimensions=[]),
+        # and by an inner question or steps with no figure beside them.
+        with_measures(dimensions=[{"table": "over", "column": "d0", "label": "ID"}], over=INNER),
+        with_measures(dimensions=[], funnel=FUNNEL),
     ],
 )
-def test_a_record_table_its_figures_are_computed_on_is_read_past(written):
+def test_a_record_table_the_spec_reads_is_read_past(written):
     spec = read(written)
     without = {k: v for k, v in written.items() if k != "records_from"}
     # The rest is what the model wrote, to the letter: what it reads without the field.
     assert spec.records_from is None and spec == read(without)
 
 
-UPLOADED = {"table": "dw.uploads", "aggregation": "sum", "column": "bytes", "label": "Bytes"}
-# A metric of the ledger, written with the other table beside it: computed on the ledger.
-MISNAMED = {**OF_METRIC, "table": "dw.uploads"}
-
-
-def test_a_metric_is_on_its_own_table_whatever_it_is_written_with():
-    assert read(with_measures(MISNAMED)).records_from is None
-
-
 @pytest.mark.parametrize(
     "written",
     [
-        # Whether records with no upload are listed is the model's to say.
-        with_measures(UPLOADED),
-        with_measures(COUNTED, UPLOADED),
         # The uploads named for a figure of the ledger: records with none would be lost.
-        with_measures(MISNAMED, records_from={"table": "dw.uploads"}),
+        with_measures(MISNAMED, records_from=OF_UPLOADS),
+        with_measures(COUNTED, records_from=OF_UPLOADS),
+        with_measures(OF_EACH, dimensions=[], over=INNER, records_from=OF_UPLOADS),
+        # What a word or an output is said to be read by reads nothing.
+        with_measures(COUNTED, records_from=OF_UPLOADS, assumed_terms=[GUESSED]),
     ],
 )
-def test_one_a_figure_is_not_computed_on_is_sent_back(written):
+def test_one_nothing_of_the_spec_reads_is_sent_back(written):
     with pytest.raises(IntentError) as refused:
         read(written)
     assert (refused.value.code, str(refused.value)) == (REQUIRED, FORBIDDEN)
@@ -147,12 +174,22 @@ def test_one_a_figure_is_not_computed_on_is_sent_back(written):
         with_measures({**OF_METRIC, "metric": {"id": "dw.ledger.price_total"}}),
         with_measures(COUNTED, records_from={"table": ["dw.ledger"]}),
         with_measures(COUNTED, "Records"),
-        with_measures({**OF_METRIC, "metric": "dw.ledger.unknown"}),
+        with_measures("Records", records_from=OF_UPLOADS),
+        with_measures(COUNTED, records_from="dw.ledger"),
+        with_measures(COUNTED, records_from={}),
     ],
 )
 def test_one_written_out_of_shape_is_refused_as_any_other_answer(written):
     with pytest.raises(IntentError):
         read(written)
+
+
+def test_a_metric_no_one_defined_reads_no_table():
+    """Its records are of a table the figures do not name: said as any metric unknown is."""
+    unknown = {**OF_METRIC, "metric": "dw.ledger.unknown", "table": "dw.uploads"}
+    with pytest.raises(IntentError):
+        read(with_measures(unknown, records_from=OF_UPLOADS))
+    assert read(with_measures(unknown)).measures[0].metric == "dw.ledger.unknown"
 
 
 def test_a_list_of_records_keeps_its_table():

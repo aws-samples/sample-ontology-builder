@@ -67,7 +67,7 @@ Each path that does not answer leaves a fall-through record, which says which pa
 | The scan estimate is over the limit, or the query was stopped at the scan cap | `cost.estimate`, `cost.cap` | No |
 | The source cannot be reached | `source.unreachable` | No |
 | A join the question needs was measured to match no rows. That is a fact of the data, which no other path changes | `data` | No |
-| A record list (an answer that lists records and computes no figure) does not declare its base table, the table whose records it lists, or an answer that is not a record list declares one, also in the spec written when the question was read again | `records.source_required` | No |
+| A record list (an answer that lists records and computes no figure) does not declare its base table, the table whose records it lists, or an answer that is not a record list declares one that its spec does not read, also in the spec written when the question was read again | `records.source_required` | No |
 
 The constructs only the plan compiler reads (the plan-only constructs) are these: a membership classification (subjects broken down by what they belong to), a relationship path named with `via` when it is one of several between two tables, a window (a condition that counts only the rows dated within some days of an anchor date) whose anchor is picked by a condition on a joined table, a code set (a named set of codes that go together), and an `entries` reading (one that counts only the subjects that newly took the value that day). A later path would read them another way. So a spec that uses one goes to no later path even when the QuerySpec path does not answer it, and that outcome is final.
 

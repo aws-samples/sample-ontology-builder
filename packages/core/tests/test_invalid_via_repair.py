@@ -18,7 +18,8 @@ from core.query.intent import MAX_DIAGNOSTIC, IntentError
 from core.query.path import Path, PathAnswer
 from core.query.review import Review
 from core.query.spec import Clarification, Condition, Dimension, JoinPathChoice, Option, QuerySpec
-from core.query.via_repair import prepare
+from core.query.spec_attempt import AttemptState
+from core.query.via_repair import ViaRepair, prepare
 
 answer_module = importlib.import_module("core.query.answer")
 repair_module = importlib.import_module("core.query.via_repair")
@@ -323,12 +324,25 @@ def test_authoring_failure_during_repair_cannot_open_later_engines(error):
     assert not found.sql and not found.rows
 
 
-def test_a_prior_unreadable_retry_has_already_spent_the_authoring_budget():
-    known, invalid, _fixed, _rows = unique()
-    model = Model(IntentError("invalid", raw='{"answerable": "invalid"}'), invalid)
+def test_the_reading_after_one_not_in_shape_has_its_reference_repaired_too():
+    known, invalid, fixed, rows = unique()
+    out_of_shape = IntentError("invalid", raw='{"answerable": "invalid"}')
+    model = Model(out_of_shape, invalid, fixed)
+    found = ask(known, model, on_duck(known, rows))
+    assert len(model.calls) == 3
+    assert found.status == "answered" and found.spec.dimensions[0].via == ["origin"]
+    # Once: written so again, it is refused for its reference, no other reading asked.
+    model = Model(out_of_shape, invalid, invalid)
     found = ask(known, model)
-    assert len(model.calls) == 2
+    assert len(model.calls) == 3
     assert found.status == "not_answerable" and found.refusal.code == "path.invalid"
+
+
+def test_a_reading_of_a_repaired_reference_is_the_last_whatever_turns_are_left():
+    known, invalid, _fixed, _rows = unique()
+    repair = ViaRepair(invalid, "dimensions.0", "d.flights", "d.airports", {}, "")
+    state = AttemptState(known, written=invalid, via_repair=repair, mended=2, readings=9)
+    assert state.can_read(3) and not state.can_read(4)
 
 
 @pytest.mark.parametrize("forged_choice", [False, True])

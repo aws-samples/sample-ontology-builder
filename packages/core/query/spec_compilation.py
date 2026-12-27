@@ -31,13 +31,15 @@ def after_compile(
     made: _Compile,
     *,
     attempt: int,
+    reading: int,
     replayed: bool,
     refused_by_default: bool,
     ambiguous: Callable[[Refusal, str], Outcome],
     breakdown: Callable[[], bool],
     unlinked_diagnostic: str,
 ) -> Control:
-    """Keep the compiler's decision order; None means its ready query may run."""
+    """Keep the compiler's decision order; None means its ready query may run. `attempt`: the
+    turns other mistakes took before this reading; `reading`: its number among them all."""
     unmet = made.refusal is not None and made.refusal.code in DATA_UNMET
     if made.refusal is not None and made.refusal.code in {"path.ambiguous", "path.invalid"}:
         refused = ambiguous(made.refusal, made.said)
@@ -60,6 +62,7 @@ def after_compile(
         state = replace(
             state,
             via_refused=refused,
+            mended=reading,
             failed=(state.via_repair.written, state.via_repair.diagnostic),
             why="compile",
             last_refusal=made.refusal,

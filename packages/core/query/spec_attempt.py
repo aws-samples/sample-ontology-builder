@@ -26,7 +26,7 @@ from core.query.default_filter import (
 from core.query.engines import Authored, SpecEngine, SpecRequest
 from core.query.execution_trace import span
 from core.query.held import HeldDefinition, held_in, word_key
-from core.query.intent import SpecFailure
+from core.query.intent import InvalidSpec, SpecFailure
 from core.query.matched_values import (
     RunSpec,
     chosen_values,
@@ -102,9 +102,9 @@ class AttemptState:
     # What a reading sent back before it compiled (SENT_BACK) was sent back for: the code
     # of its first cause, its fall-through's should no reading after it answer.
     sent: str = ""
-    # The reading read again to mend one part of it (mend), and the relationships it
-    # selects (plan_only.relationship) when its roles are locked: the reading after it
-    # runs only if it keeps them (answer._spec_path).
+    # The reading read again to mend one part of it (mend, or `via_repair` its one
+    # reference), and the relationships it selects (plan_only.relationship) when its roles
+    # are locked: the reading after it runs only if it keeps them (answer._spec_path).
     mended: int | None = None
     kept: str | None = None
     # What the writer was told of the rows of definitions, for what it said beside them
@@ -119,20 +119,12 @@ class AttemptState:
     may_leave: QuerySpec | None = None
 
     def can_read(self, attempt: int) -> bool:
-        return not (
-            attempt >= self.readings
-            or (self.via_repair is not None and attempt > 1)
-            or (self.roles_locked and not self._mends(attempt))
-        )
-
-    def _mends(self, attempt: int) -> bool:
-        """Whether a reading whose roles are locked is read again only to mend one part
-        of the one before it: the one reference a via repair rewrites, or the part it was
-        sent back for (mend), its relationships kept. One that failed to compile or run,
-        or was doubted, is not read again: only it may run."""
-        return (self.via_repair is not None and attempt == 1) or (
-            self.kept is not None and self.mended == attempt - 1
-        )
+        """Whether a turn is left for this reading. After one whose roles are locked, or whose
+        one reference is repaired, only to mend a part of it (mend, `via_repair`), its
+        relationships kept: one that failed to compile or run is not written again, only it may
+        run."""
+        to_mend = self.roles_locked or self.via_repair is not None
+        return attempt < self.readings and (not to_mend or self.mended == attempt - 1)
 
     def mend(
         self,
@@ -160,6 +152,18 @@ class AttemptState:
             kept=kept,
             rows_told=rows_told or self.rows_told,
             may_leave=rows_told.without if rows_told is not None else may_leave,
+        )
+
+    def unread(self, attempt: int, retry: InvalidSpec) -> AttemptState:
+        """This reading, not in shape (`retry`: what it wrote, and which fields are not), read
+        once more: one reading more for it, and where it was to mend the one before it, the next
+        is, the relationships kept."""
+        return replace(
+            self,
+            failed=(None, retry),
+            why="unreadable",
+            readings=self.readings + 1,
+            mended=attempt,
         )
 
     def keeps(self, again: QuerySpec) -> bool:

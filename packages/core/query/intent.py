@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -45,6 +46,7 @@ from core.query.rules_unheld import as_listed
 from core.query.rules_unheld import asked_of as asks_rules_unheld
 from core.query.spec import AlsoAsked, QuerySpec
 from core.query.spec_edit import SpecEdit, edit_of
+from core.query.text_lists import read_as_lists
 from core.query.trim import Fitted, fit
 from core.sources.catalog import labels_shown
 from core.untrusted import BLOCK
@@ -794,36 +796,43 @@ def question_payload(
 _SENT_BACK_ID = "record_query_sent_back"
 
 
+# The fields of a spec that say which rows are read and what is computed of them.
+_READS = ("over", "funnel", "measures", "dimensions", "filters", "period", "during")
+_READS += ("windows", "rows_in", "near")
+
+
 def _without_counted_source(answer: dict[str, Any], snapshot: KnowledgeSnapshot) -> dict[str, Any]:
-    """`answer` (a tool input) without the record table it names for figures computed on that
-    very table: they read its records, and the field, a plain record list's, says no more.
-    Sent back for it, the whole spec was written again, 10 s to say the same (29 of 390
-    recorded turns), once with a term of its formula lost. A table its figures do not read
-    is sent back still: which of the two holds the records asked is the model's to say."""
-    source, measures = answer.get("records_from"), answer.get("measures")
+    """`answer` (a tool input) without the record table it names beside figures, an inner
+    question or steps, where the spec reads that very table: it reads those records, and the
+    field, a plain record list's, says no more. Sent back for it, the whole spec was written
+    again, 10 to 20 s to say the same: in 29 of 390 recorded turns where the figures were on
+    that table alone, once with a term of its formula lost, then in 12 of 806 where it was read
+    beside them or inside, 10 of them written again to the letter. A table nothing of the spec
+    reads is sent back still: which of the two holds the records asked is the model's to say."""
+    source = answer.get("records_from")
     if (
         not _answers(answer)
         or not isinstance(source, dict)
-        or not isinstance(measures, list)
-        or answer.get("over")
-        or answer.get("funnel")
+        or not any(answer.get(field) for field in ("measures", "over", "funnel"))
     ):
         return answer
     on = {metric.id: metric.table for metric in snapshot.metrics}
-    read: list[Any] = []
-    for measure in measures:
-        if not isinstance(measure, dict):
-            return answer
-        # A metric is computed on its own table, whatever table it is written with.
-        metric = measure.get("metric")
-        read.append(on.get(str(metric), "") if metric else measure.get("table"))
-    # A figure made from the others names no table: it is on theirs. What was written may
-    # be of any shape still (a table as an object): compared, never hashed.
-    read = [table for table in read if table is not None]
-    if not read or any(table != source.get("table") for table in read):
+    if source.get("table") not in _tables_of([answer.get(field) for field in _READS], on):
         return answer
-    mark("record_source.dropped")
     return {field: value for field, value in answer.items() if field != "records_from"}
+
+
+def _tables_of(part: Any, metrics: Mapping[str, str]) -> list[str]:
+    """The tables a part of a spec, as it was written, names to be read. A metric is
+    computed on its own (`metrics`), whatever table is written beside it."""
+    if isinstance(part, list):
+        return [table for one in part for table in _tables_of(one, metrics)]
+    if not isinstance(part, dict):
+        return []
+    metric = part.get("metric")
+    named = metrics.get(str(metric)) if metric else part.get("table")
+    inner = [value for value in part.values() if isinstance(value, dict | list)]
+    return [*([named] if isinstance(named, str) else []), *_tables_of(inner, metrics)]
 
 
 def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[str, Any]]:
@@ -984,6 +993,15 @@ def written(
         messages.extend(_sent_back(*failed))
     from core.query.prompt_aliases import aliases
 
+    tool_given = with_edit_fields(
+        tool_spec(
+            snapshot,
+            membership=membership,
+            square_root=square_root,
+            period_order=bool(period_grain),
+        ),
+        edit_fields,
+    )
     # The request's generated ids as short aliases, read back from its answer below.
     names = aliases(snapshot)
     response = converse_within(
@@ -993,17 +1011,7 @@ def written(
         system=names.minted(system),
         messages=names.minted(messages),
         toolConfig={
-            "tools": [
-                with_edit_fields(
-                    tool_spec(
-                        snapshot,
-                        membership=membership,
-                        square_root=square_root,
-                        period_order=bool(period_grain),
-                    ),
-                    edit_fields,
-                )
-            ],
+            "tools": [tool_given],
             "toolChoice": {"tool": {"name": "record_query"}},
         },
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
@@ -1017,8 +1025,6 @@ def written(
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
     tool = {**tool, "input": names.unmint(tool["input"])}
     answer = _unwrapped(tool["input"])
-    if isinstance(answer, dict):
-        answer = _without_counted_source(_lists_as_written(answer), snapshot)
     # Whether it edits the previous answer: a record of the follow-up, never the spec's.
     edits = answer.pop("edits_previous", None) if isinstance(answer, dict) else None
     changed = (
@@ -1040,6 +1046,24 @@ def written(
         raise IntentError(
             FOLLOWS_ELSEWHERE_REASON.format(engine=elsewhere.engine), code=FOLLOWS_ELSEWHERE
         )
+    context = {**MODEL, "allow_row_sqrt": square_root}
+    if membership:
+        context["membership"] = True
+
+    def taken(given: dict[str, Any]) -> QuerySpec | None:
+        """The spec an input is, None for one that is none."""
+        try:
+            kept = _without_counted_source(given, snapshot)
+            return QuerySpec.model_validate(kept, context=context, extra="forbid")
+        except ValidationError:
+            return None
+
+    if isinstance(answer, dict):
+        schema = tool_given["toolSpec"]["inputSchema"]["json"]
+        answer = read_as_lists(_lists_as_written(answer), schema, taken)
+        if (kept := _without_counted_source(answer, snapshot)) is not answer:
+            mark("record_source.dropped")
+            answer = kept
     from core.query.membership_intent import INVALID, declared, raw_marker
 
     membership_declared = membership and (declared(answer) or declared(tool["input"]))
@@ -1056,9 +1080,6 @@ def written(
             diagnostic="record_query input validation failed:\n- records_from.table: missing",
         )
     try:
-        context = {**MODEL, "allow_row_sqrt": square_root}
-        if membership:
-            context["membership"] = True
         spec = QuerySpec.model_validate(answer, context=context, extra="forbid")
         if spec.newest_period_first and (
             period_grain is None

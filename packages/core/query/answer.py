@@ -1364,6 +1364,12 @@ def _spec_path(
     # whichever reading it was, the reading after it (`lacking_spent`) no other check's.
     lacking_told = False
     lacking_spent = 0
+    # The reading spent on one not in shape (a field no spec has, a list with a bracket too
+    # few): it says nothing of the question, so the one after it is read as this one would have
+    # been, once, whichever reading it was (2026-12-27: a follow-up whose first was such a one,
+    # its second right but for a period that quoted no words, was refused for the period: no
+    # reading was left to tell it so).
+    unread_spent = 0
     from core.query import measurement_source
 
     source_review = measurement_source.SourceReview()
@@ -1375,7 +1381,7 @@ def _spec_path(
         # two numbers was meant: they take no other check's turn, each still sends its reading
         # back once.
         tries = attempt - unsaid_spent - partial_spent - missing_spent - which_spent
-        tries -= lacking_spent
+        tries -= lacking_spent + unread_spent
         if not state.can_read(attempt):
             break
         on_step("retry" if attempt else "interpret")
@@ -1402,7 +1408,7 @@ def _spec_path(
                 question, error.code, membership_writer=engine.name == "llm_membership"
             ):
                 return stop_membership(held_membership)
-            if tries or not error.raw:
+            if unread_spent or not error.raw:
                 if state.doubted:
                     return state.doubted
                 from core.query.record_source import REQUIRED, public_message
@@ -1436,7 +1442,7 @@ def _spec_path(
             # the call it made and an error result. The call's bare template too
             # ({"$PARAMETER_NAME": "answerable"}): asked afresh, the same request, it came
             # back a template again in half the runs; sent back so, in none.
-            state = replace(state, failed=(None, error.retry), why="unreadable")
+            unread_spent, state = 1, state.unread(attempt, error.retry)
             continue
         finally:
             result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
@@ -1545,7 +1551,9 @@ def _spec_path(
         # hand otherwise, or by an id held nowhere, sent back with the reading's other
         # repairs once (below), then applied over or refused, never silent.
         held_checked = (
-            attempt == partial_spent and not authored.replayed and state.via_repair is None
+            attempt == partial_spent + unread_spent
+            and not authored.replayed
+            and state.via_repair is None
         )
         held = read_held(
             state.snapshot,
@@ -1641,7 +1649,7 @@ def _spec_path(
         from core.query import condition_coverage, restricting_words, untold_values
         from core.query.restricting_words import ASK_CLARIFY
 
-        checked = attempt == partial_spent + missing_spent and not authored.replayed
+        checked = attempt == partial_spent + missing_spent + unread_spent and not authored.replayed
         # A value the person's answers in hand quote that the spec, writing labels, does not
         # write as told (told_parts.spec_quotes_unheld) is held to whichever reading answers,
         # not to the first written alone: one before it unreadable, or not compiled, never
@@ -2213,6 +2221,7 @@ def _spec_path(
             spec,
             made,
             attempt=tries,
+            reading=attempt,
             replayed=authored.replayed,
             refused_by_default=refused_by_default,
             ambiguous=partial(_ambiguous_path, result, state.snapshot),
