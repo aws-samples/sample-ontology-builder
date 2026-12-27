@@ -2220,13 +2220,13 @@ def counted_with(
 ) -> list[str]:
     """The other documents whose figures this one may change: each with a definition its
     words compute whose word this one's definitions or `rules` (what its rules say) say, or
-    that names a word they say, or reads a code they say the meaning of. Such a figure is read
-    with the rules of both (application/documents/calculation_readings), and one read before
-    this document was published no longer is. Where this one says what columns are by their
-    names, so is each that reads one of them, and each nothing is held of: what a column is may
-    be all that it asks. `place`: gives definitions the passages they are
-    read in (application/documents/passages), asked for those whose quotes name none. `usable`:
-    a page a later import replaced has its definitions still, and is read no more."""
+    that names a word they say, or asks of one, or reads a code they say the meaning of. Such a
+    figure is read with the rules of both (application/documents/calculation_readings), and one
+    read before this document was published no longer is. Where this one says what columns are
+    by their names, so is each that reads one of them, and each nothing is held of: what a
+    column is may be all that it asks. `place`: gives definitions the passages they are read in
+    (application/documents/passages), asked for those whose quotes name none. `usable`: a page a
+    later import replaced has its definitions still, and is read no more."""
     from core.query.definition_choice import definitions_said
     from core.query.document_calculation import own_words
 
@@ -2268,13 +2268,21 @@ def counted_with(
 
     def changed(of: list[DocumentDefinition]) -> dict[str, None]:
         return dict.fromkeys(
-            d.document_id for d in of if names(f"{d.word}\n{own_words(d)}") or reads(d)
+            d.document_id for d in of if names(f"{d.word}\n{own_words(d)}\n{_asks(d)}") or reads(d)
         )
 
     by_quotes = changed(figures)
     rest = [d for d in figures if d.document_id not in by_quotes]
     place(rest)
     return [*by_quotes, *changed(rest)]
+
+
+def _asks(d: DocumentDefinition) -> str:
+    """What a definition was read to leave open: another document may say it (application/
+    documents/open_questions)."""
+    read = d.calculation
+    asked = read.lacks if read is not None and read.why == "open" else []
+    return "\n".join(f"{lack.name}\n{lack.asks}" for lack in asked)
 
 
 # What a structure holds that says how a number is made or which rows are meant.

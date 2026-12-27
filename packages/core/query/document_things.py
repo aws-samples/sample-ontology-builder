@@ -768,18 +768,18 @@ def _same_rows(a: RowsIn, b: RowsIn, days: Set[tuple[str, str]]) -> bool:
     if x is None or y is None:
         return x is y
     if "made" in (x.aggregation, y.aggregation):
-        if not measures_alike(_come_to(a.table, x), _come_to(b.table, y), days):
+        if not measures_alike(come_to(a.table, x), come_to(b.table, y), days):
             return False
     elif (x.aggregation, x.column) != (y.aggregation, y.column):
         return False
-    if any(_come_to(a.table, h)[-1].aggregation not in _COUNTS for h in (x, y)):
+    if any(come_to(a.table, h)[-1].aggregation not in _COUNTS for h in (x, y)):
         return (x.op, x.value) == (y.op, y.value)
     # "more than 3" of a number of rows is "4 or more".
     about = {0, *(max(0, math.floor(v) + n) for v in (x.value, y.value) for n in (-1, 0, 1, 2))}
     return all(_HOLDS[x.op](n, x.value) == _HOLDS[y.op](n, y.value) for n in about)
 
 
-def _come_to(rows: str, h: RowsHaving) -> list[Measure]:
+def come_to(rows: str, h: RowsHaving) -> list[Measure]:
     """What a thing's rows come to as measures of them, the last the number compared."""
     if h.aggregation != "made":
         return [Measure(label="", table=rows, aggregation=h.aggregation, column=h.column)]

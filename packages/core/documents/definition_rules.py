@@ -238,9 +238,14 @@ def _given(
     whole = [plain(x) for x in said]
     given: dict[str, Rule] = {}
     for s in statements:
-        text, quote = plain(s.text), s.evidence.quote.strip()
+        text = plain(s.text)
         if text not in given and not any(text in x for x in whole):
-            words = "" if plain(quote) == text else quote
             of = {"kinds" if s.id in kinds else "about": ", ".join(about.get(s.id, ()))}
-            given[text] = Rule(s.text.strip(), words, **of)
+            given[text] = rule_of(s)._replace(**of)
     return list(given.values())
+
+
+def rule_of(s: DocumentStatement) -> Rule:
+    """A statement as it is given beside a definition."""
+    quote = s.evidence.quote.strip()
+    return Rule(s.text.strip(), "" if plain(quote) == plain(s.text) else quote)

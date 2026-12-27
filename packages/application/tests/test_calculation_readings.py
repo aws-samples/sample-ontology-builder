@@ -1225,6 +1225,33 @@ def test_a_document_may_change_the_figures_that_say_its_words_or_whose_word_it_s
     assert counted_with(records, published("nothing"), KNOWN, unplaced) == []
 
 
+TARE = {"name": "The tare", "why": "other", "asks": "Is it taken off what a crate weighs?"}
+
+
+@pytest.mark.parametrize(
+    "read, again",
+    [
+        ({"why": "open", "lacks": [TARE]}, True),
+        (
+            {"why": "open", "lacks": [TARE | {"name": "Off", "asks": "Is the tare taken off?"}]},
+            True,
+        ),
+        ({"why": "open", "lacks": [TARE | {"name": "What is taken off"}]}, False),
+        # What another reading said on the way to nothing was not left for an answer.
+        ({"why": "unread", "lacks": [TARE]}, False),
+        (None, False),
+    ],
+)
+def test_a_document_that_says_what_a_figure_asks_of_starts_its_reading(read, again):
+    load = definition("Load", meaning="What the crates of a move weigh together.")
+    load.calculation = None if read is None else ReadCalculation.model_validate(read)
+    records = InMemoryExpansionRepository()
+    for n, d in enumerate([load, definition("Tare", "memo", "A crate with nothing in it.")]):
+        _keep_pending(records, "p", d.model_copy(update={"candidate_id": f"c{n}"}))
+    found = counted_with(records, published("memo"), KNOWN, unplaced)
+    assert found == (["guide"] if again else [])
+
+
 def test_none_is_begun_past_the_time_a_publish_has_and_the_next_registration_goes_on(
     reader, monkeypatch
 ):

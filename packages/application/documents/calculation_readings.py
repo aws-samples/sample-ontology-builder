@@ -28,18 +28,25 @@ Where all that a reading asks is which of several relations is meant, and the kn
 say whether they take each row to one row, the rows are read by them (_Relations), as the
 analysis reads those it compares: with the source's own access, stopped at what one measuring
 query of a document may scan, the columns the tables are joined by alone. What is found is kept
-with the calculation, and serves the next one that asks between the same."""
+with the calculation, and serves the next one that asks between the same.
+
+What a reading leaves open is looked for once in what else the documents say (application/
+documents/open_questions.py), after all of this document's are read. Where every question of a
+definition is answered it is read once more with the statements that do, and is held as any
+other is. A statement that defines the word asked about is given as that definition, and only
+where that was read to something itself: what is made of it here has to be just that
+(document_calculation.takes_as_held), not the same words computed over again."""
 
 import logging
 import math
 import time
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cache, cached_property, partial
 from threading import Lock
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from application.artifacts import ArtifactNotFound
 from application.documents.document_store import (
@@ -48,6 +55,7 @@ from application.documents.document_store import (
     document_prefix,
 )
 from application.documents.in_time import in_time
+from application.documents.open_questions import Answer, OpenQuestions
 from application.documents.passages import Passages
 from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings, sections_of
@@ -63,10 +71,11 @@ from application.knowledge.document_definitions import (
 )
 from application.knowledge.expansion_store import ExpansionRepository
 from core.analysis.athena import QueryResult
-from core.documents.bearings import DocumentBearings, parts_of
+from core.documents.bearings import BEARING, DocumentBearings, parts_of
 from core.documents.definition_rules import (
     LimitSaid,
     Rule,
+    rule_of,
     rules_limiting,
     rules_on,
     rules_saying,
@@ -75,6 +84,7 @@ from core.documents.definition_rules import (
 )
 from core.documents.given_rules import plain
 from core.documents.model import Document, DocumentAnalysis
+from core.documents.open_answers import Pool, Said
 from core.knowledge.codes_told import Place, places_read, places_told
 from core.knowledge.columns_told import columns_told, with_columns_told
 from core.knowledge.document_definitions import (
@@ -143,6 +153,16 @@ def _together(
     return together(sorted(stated, key=stands))
 
 
+def _answered(found: Sequence[Answer], document: str) -> list[str]:
+    """What answered each question of a definition of `document`, as it is kept for whoever
+    reviews the calculation."""
+    return [
+        f"{question.name}: {quote}" + (f" ({said.of})" if said.document_id != document else "")
+        for question, picked in found
+        for said, quote in picked
+    ]
+
+
 # (the source's id, the SQL, the most it may scan): its result.
 type Measure = Callable[[str, str, int], QueryResult]
 
@@ -204,13 +224,17 @@ class _Relations:
 class _Asked:
     """A definition to be read, with those its words name, those it is held among, those that
     say what its codes are (the document and the word of each), the limits a reading of it took
-    from its rules, and where what is read of it is kept."""
+    from its rules, what answers what a reading of it left open (the statements given as rules,
+    and by what each statement is given by, the question), and where what is read of it is
+    kept."""
 
     d: DocumentDefinition
     named: list[DocumentDefinition]
     related: list[DocumentDefinition]
     coded: frozenset[tuple[str, str]]
     limits: frozenset[LimitSaid] = frozenset()
+    picked: tuple[Said, ...] = ()
+    answers: dict[str, str] = field(default_factory=dict)
     key: str = ""
 
 
@@ -374,10 +398,10 @@ class CalculationReader:
         every_line = sorted(of_columns.items())
 
         def named_by(
-            d: DocumentDefinition, related: list[DocumentDefinition]
+            d: DocumentDefinition, related: list[DocumentDefinition], also: Sequence[str] = ()
         ) -> list[DocumentDefinition]:
-            """The definitions its passage names, and those theirs name in turn."""
-            while passages.place(found := dc.named_in(snapshot, d, related, words_said)):
+            """The definitions its passage names (and `also`), and those theirs name in turn."""
+            while passages.place(found := dc.named_in(snapshot, d, related, words_said, also)):
                 pass
             return found
 
@@ -530,17 +554,21 @@ class CalculationReader:
                 found |= {said.document_id for said in lines if said.says not in own_words}
             return found
 
-        def with_tellers(looked_for: dict[str, Any], *held: Any) -> dict[str, Any]:
-            """What a definition was read with, those documents among them: one that says
-            another thing of a column now is as one that rules otherwise now."""
+        def with_those(looked_for: dict[str, Any], documents: Collection[str]) -> dict[str, Any]:
+            """What a definition was read with, `documents` among them as they are now."""
             if "rules_of" not in looked_for:
                 return looked_for
             read_in, files = dict(looked_for["rules_of"]), dict(looked_for["rules_in"])
-            for at in sorted({at for each in held for at in columns_elsewhere(each)}):
+            for at in sorted(documents):
                 if at not in read_in and (analysis := analysed(at)) is not None:
                     its = there.get(project, at)
                     read_in[at], files[at] = analysis.version, its.sha256 if its else ""
             return {**looked_for, "rules_of": read_in, "rules_in": files}
+
+        def with_tellers(looked_for: dict[str, Any], *held: Any) -> dict[str, Any]:
+            """Those that say what the columns of a calculation are among them: one that says
+            another thing of a column now is as one that rules otherwise now."""
+            return with_those(looked_for, {at for each in held for at in columns_elsewhere(each)})
 
         def named_elsewhere(held: Any) -> set[str]:
             """The other documents that alone say what a code of a calculation is: neither this
@@ -609,6 +637,23 @@ class CalculationReader:
                 for part in o.parts
             )
 
+        def answered_by(one: _Asked) -> dict[str, None]:
+            """The other documents whose statements answer what a definition left open. Without
+            them it would ask still: it stands on each, whatever a reading made of what it says."""
+            return dict.fromkeys(s.document_id for s in one.picked if s.document_id != document)
+
+        def with_picked(one: _Asked, its: _Ruled) -> _Ruled:
+            """The rules of a definition with the statements picked as answers beside them, and
+            the documents those are of among those it is read with."""
+            if not one.picked:
+                return its
+            rules, said_by = [*its.rules], [*its.said_by]
+            for of, name, statement in one.picked:
+                rule = rule_of(statement)
+                rules.append(rule if of == document else rule._replace(of=name))
+                said_by.append([] if of == document else [of])
+            return _Ruled(rules, said_by, with_those(its.looked_for, answered_by(one)))
+
         def prepared(one: _Asked) -> ReadCalculation | None:
             """Finds the rules a definition is read with, and where what is read of all that is
             kept. Why it is read with none, where it is not to be read; its key empty, where
@@ -617,8 +662,8 @@ class CalculationReader:
             if found is None or isinstance(found, ReadCalculation):
                 one.key = ""
                 return found
-            with_rules[id(one.d)] = found
-            rules, _, looked_for = found
+            its = with_rules[id(one.d)] = with_picked(one, found)
+            rules, _, looked_for = its
             words = [
                 (o.document_id, o.word, o.meaning, o.formula, dc.own_words(o))
                 for o in [one.d, *one.named]
@@ -684,7 +729,7 @@ class CalculationReader:
             if result.held is not None:
                 its = with_rules[id(one.d)]
                 told = sorted(named_elsewhere(result.held))
-                of = [*(carried_from(its, result) | dict.fromkeys(told))]
+                of = [*(carried_from(its, result) | answered_by(one) | dict.fromkeys(told))]
                 words = sorted(defined_elsewhere(one.named) - {*of})
                 now = {**with_tellers(its.looked_for, result.held), "carried": None}
                 now |= {"taken_from": [*of, *words], "words_from": words}
@@ -705,7 +750,7 @@ class CalculationReader:
             for those in by_word.values()
             if any(map(is_read, those))
         ]
-        asked: list[tuple[DocumentDefinition, list[DocumentDefinition]]] = []
+        asked: list[_Asked] = []
         # Those made of a word that two documents define, each with these words.
         waits_on: dict[int, list[str]] = {}
 
@@ -743,10 +788,10 @@ class CalculationReader:
                 if apart:
                     waits_on[id(d)] = apart
                     return
-                asked.append((d, named))
                 parts = [p for o in [d, *named] for p in o.parts]
                 coded = telling_of(*(p.structure for p in parts), *(p.partial for p in parts))
                 one = _Asked(d, named, related, coded)
+                asked.append(one)
                 if (refused := prepared(one)) is not None:
                     keep(d, refused)
                     return
@@ -782,6 +827,8 @@ class CalculationReader:
             unread: list[str] = []
             if relations is not None:
                 more["read_rows"] = partial(relations, unread)
+            if one.answers:
+                more["answers"] = one.answers
             result = dc.read(self.client(), self.model, known, d, one.named, shown, rules, **more)
             if result.held is not None:
                 result = result.model_copy(update=looked_for)
@@ -842,13 +889,130 @@ class CalculationReader:
             these, read_as_one = still, one_thing
         for d in these:
             keep(d, ReadCalculation(why="ambiguous_dependency", detail=waits_on[id(d)]))
+
+        def said_elsewhere() -> Pool:
+            """What the documents say, this one's own and those of the others that are used."""
+            of = [(d, analysed(at)) for at, d in sorted(there.all.items())]
+            said = (Said(d.id, d.name, s) for d, a in of if a is not None for s in a.statements)
+            return Pool([*said], document)
+
+        def read_of(o: DocumentDefinition) -> list[ReadCalculation]:
+            """What a definition was read to, of all its statements: now, or before."""
+            read = (readings.get(id(part), part.calculation) for part in o.parts)
+            return [r for r in read if r is not None and r.why != "read_together"]
+
+        def with_answers(one: _Asked, found: list[Answer]) -> bool:
+            """Sets a definition to be read with what answers what it left open. Not where that
+            is a definition nobody uses, one that documents part on, or one that was read to
+            nothing held itself."""
+            also: list[str] = []
+            picked: dict[tuple[str, str], Said] = {}
+            answers: dict[str, list[str]] = defaultdict(list)
+            for question, those in found:
+                asks_of = {plain(word) for word in words_said(question.said())}
+                for said, _ in those:
+                    s, by = said.statement, said.document_id
+                    word = plain(s.term)
+                    of = [o for o in one.related if o.document_id == by and plain(o.word) == word]
+                    if s.kind not in BEARING and not of:
+                        return False
+                    if of and word in asks_of:
+                        also.append(of[0].word)
+                        answers[of[0].word].append(question.said())
+                    else:
+                        picked[by, s.id] = said
+                        answers[rule_of(s).says].append(question.said())
+            named, apart = dc.each_as_one(named_by(one.d, one.related, also), one_thing)
+            if apart or any(r.held is None for o in named if o.word in also for r in read_of(o)):
+                return False
+            one.named, one.picked = named, (*picked.values(),)
+            one.answers = {what: "\n".join(dict.fromkeys(qs)) for what, qs in answers.items()}
+            return prepared(one) is None and bool(one.key)
+
+        def as_held(one: _Asked, read: ReadCalculation) -> bool:
+            """Whether what was read takes each definition that answered it as that is held."""
+            answering = [o for o in one.named if o.word in one.answers]
+            of = [r for o in answering for r in read_of(o) if r.held is not None]
+            return all(dc.takes_as_held(known, read, r) for r in of)
+
+        def answer_open() -> None:
+            """Looks for what the definitions read here leave open in what else the documents
+            say, and reads once more those with nothing left open. One that is held to nothing
+            then asks what it asked."""
+            nonlocal failed, left
+            if stated(document) is None:  # read with none of its rules, and again with them
+                return
+            opened: dict[int, ReadCalculation] = {}
+            for one in asked:
+                was = readings.get(id(one.d.parts[0]))
+                if was is None or was.why != "open" or not one.key or not was.lacks:
+                    continue
+                if all(lack.why != "operation" for lack in was.lacks):
+                    opened[id(one)] = was
+            if not opened:
+                return
+            began, of = time.monotonic(), [one for one in asked if id(one) in opened]
+            questions = OpenQuestions(self.files, self.client, self.model, prefix, said_elsewhere())
+
+            def look(one: _Asked) -> list[Answer] | Literal[False] | None:
+                """What answers all that one leaves open; False where there was no time to ask."""
+                if time.monotonic() >= until:
+                    return False
+                rules = with_rules[id(one.d)].rules
+                return questions.answers(one.d, one.named, rules, opened[id(one)].lacks)
+
+            again: list[tuple[_Asked, list[Answer]]] = []
+            pool = ThreadPoolExecutor(READ_AT_ONCE)
+            try:
+                # The first alone: the others read what the document says from what it wrote.
+                for some in (of[:1], of[1:]):
+                    calls = [pool.submit(look, one) for one in some]
+                    for one, call in zip(some, in_time(calls, spare), strict=True):
+                        try:
+                            found = call.result() if call else False
+                            if found is False:
+                                left += 1
+                            elif found and with_answers(one, found):
+                                again.append((one, found))
+                        except Exception as error:
+                            failed += 1
+                            log.warning("document.answers_failed error=%s", type(error).__name__)
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+            to_read.extend(one for one, _ in again if settled(one, kept_of(one)) is False)
+            read_all()
+            held = 0
+            for one, found in again:
+                now, was = readings[id(one.d.parts[0])], opened[id(one)]
+                if now.held is None or not as_held(one, now):
+                    keep(one.d, was)
+                    continue
+                held += 1
+                keep(
+                    one.d,
+                    now.model_copy(update={"grounds": [*now.grounds, *_answered(found, document)]}),
+                )
+            log.info(
+                "document.answers asked=%d called=%d answered=%d held=%d unshown=%d seconds=%.1f",
+                len(of),
+                questions.called,
+                len(again),
+                held,
+                questions.left,
+                time.monotonic() - began,
+            )
+
+        answer_open()
         self.apart = bool(these)
         self.left = left
         # What is made of a word whose own statements were found against each other took one.
         against = {
-            d.word for d, _ in asked if (r := readings.get(id(d.parts[0]))) and r.why == APART
+            one.d.word
+            for one in asked
+            if (r := readings.get(id(one.d.parts[0]))) and r.why == APART
         }
-        for d, named in asked:
+        for one in asked:
+            d, named = one.d, one.named
             held = readings.get(id(d.parts[0]))
             if not held or not held.held:
                 continue

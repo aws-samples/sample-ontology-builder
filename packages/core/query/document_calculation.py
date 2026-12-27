@@ -107,6 +107,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise, permutations
+from types import MappingProxyType
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -152,7 +153,14 @@ from core.query.document_ratios import (
     share_of_its_whole,
 )
 from core.query.document_statements import folded, written
-from core.query.document_things import Gathered, Words, gathered, one_thing, rows_alike
+from core.query.document_things import (
+    Gathered,
+    Words,
+    come_to,
+    gathered,
+    one_thing,
+    rows_alike,
+)
 from core.query.held import HeldDefinition, OpenClass, Since
 from core.query.in_force import only_from
 from core.query.plan.expression import exact
@@ -175,6 +183,7 @@ from core.query.spec import (
     Condition,
     ConditionTree,
     DatePoint,
+    Derived,
     Dimension,
     Expression,
     FigureFormula,
@@ -186,6 +195,7 @@ from core.query.spec import (
     NumbersCompared,
     OneRow,
     QuerySpec,
+    condition_columns,
 )
 from core.query.text_figures import numbers as figures_said
 from core.query.tooluse import decoded
@@ -393,6 +403,87 @@ def taken_of_one(held: HeldDefinition, made: HeldDefinition) -> bool:
     one = made.measures[0].aggregation if len(made.measures) == 1 and made.over is None else None
     signs = _ONE_SAYS.get(one or "")
     return signs is None or held.condition is None or not _so(held.condition, numbers[0], signs)
+
+
+def takes_as_held(snapshot: KnowledgeSnapshot, read: ReadCalculation, of: ReadCalculation) -> bool:
+    """Whether what was `read` is made of what another word was read to by itself (`of`), just as
+    that is held: the same number of many rows among those it is made of, the same rows kept, the
+    same number of a row. One computed over again another way leaves open which is meant. Rows
+    that all of its numbers leave out are of the word itself (_own_rows)."""
+    try:
+        held, other = (HeldDefinition.model_validate(x.held) for x in (read, of))
+    except ValidationError:
+        return False
+    days = _of_days(with_field_columns(snapshot), held, other)
+    if other.measures and other.over is None:
+        own = _own_rows(held, other)
+        of_those = [
+            m if m.table is None else m.model_copy(update={"filters": [*m.filters, *own]})
+            for m in other.measures
+        ]
+        return any(measures_alike(m, of_those, days) for m in _of_many_rows(held))
+    if other.figure is not None:
+        made = (x for part in held.each_part() for _, x in _walk(part))
+        return any(isinstance(x, Expression) and figures_alike(x, other.figure, days) for x in made)
+    if other.rows_in or other.over is not None:
+        return alike(snapshot, held, other)
+    whens = [b.when for b in other.labels.branches] if other.labels is not None else []
+    kept = [other.condition] if other.condition is not None else whens
+    return any(_keeps(held, c, days) for c in kept)
+
+
+def _own_rows(held: HeldDefinition, other: HeldDefinition) -> list[Condition | ConditionTree]:
+    """What a calculation keeps each of its numbers of many rows to: the hours a day shift works
+    take the breaks off, themselves counted of every shift, of the day's alone. Of one number
+    alone, what `other` says nothing of: the rest is how that itself is counted."""
+    first, *more = [m.filters for m in held.measures if m.table is not None] or [[]]
+    if more:
+        return [c for c in first if all(c in filters for filters in more)]
+    said = {at for m in other.measures for c in m.filters for at in condition_columns(c)}
+    return [c for c in first if said.isdisjoint(condition_columns(c))]
+
+
+def _of_many_rows(held: HeldDefinition) -> Iterator[list[Measure]]:
+    """The numbers of many rows a calculation is made of, each the last of its measures: its own
+    and what their formulas put together, those of each thing, and what the rows its things are
+    kept by come to."""
+    for made in (held.measures, held.over.measures if held.over is not None else []):
+        for n, m in enumerate(made):
+            yield made[: n + 1]
+            for _, part in _walk(m.derive) if m.derive is not None else ():
+                if isinstance(part, FigureFormula) and part.op is not None and part.reads():
+                    of = Derived(op="formula", of=part.reads()[0], formula=part)
+                    yield [*made[:n], m.model_copy(update={"derive": of})]
+    for rows in held.rows_in:
+        if rows.having is not None:
+            made = come_to(rows.table, rows.having)
+            yield [
+                m
+                if m.table is None
+                else m.model_copy(update={"filters": [*rows.filters, *m.filters]})
+                for m in made
+            ]
+
+
+def _keeps(held: HeldDefinition, c: Condition | ConditionTree, days: Set[tuple[str, str]]) -> bool:
+    """Whether some rows a calculation counts are kept by `c`, by what is said of the columns `c`
+    reads: beside it others may keep fewer of them."""
+    read = {*condition_columns(c)}
+    beside: list[Sequence[Condition | ConditionTree]] = [
+        m.filters for part in held.each_part() for _, m in _walk(part) if isinstance(m, Measure)
+    ]
+    beside += [rows.filters for rows in held.rows_in]
+    whens = [b.when for b in held.labels.branches] if held.labels is not None else []
+    beside += [
+        x.all_of if isinstance(x, ConditionTree) and x.all_of else [x]
+        for x in (held.condition, *whens)
+        if x is not None
+    ]
+    for each in beside:
+        of_those = [x for x in each if read.issuperset(condition_columns(x))]
+        if of_those and conditions_alike(ConditionTree(all_of=of_those), c, days):
+            return True
+    return False
 
 
 def _so(c: Condition | ConditionTree, number: Set[Any], signs: Collection[str]) -> bool:
@@ -872,6 +963,7 @@ def read(
     rules: Sequence[Rule] = (),
     headings: Mapping[str, str] | None = None,
     read_rows: asked_relations.ReadRows | None = None,
+    answers: Mapping[str, str] = MappingProxyType({}),
 ) -> ReadCalculation:
     """`d`'s words read onto `snapshot` (module doc): held where two readings hold and
     compute one thing (of three that part, two on each matter of it: _by_two_on_each,
@@ -881,9 +973,12 @@ def read(
     (definition_rules), none for a document whose rules were not read. `headings`: what each
     citation of a definition of several statements stands under, as far as its document has
     headings. `read_rows`: reads the rows by the relations a question is between, where the
-    knowledge does not say whether they are one (asked_relations)."""
+    knowledge does not say whether they are one (asked_relations). `answers`: by the word of
+    another definition, or by what a rule says, the question of an earlier reading that it
+    answers (core.documents.open_answers): each is given with it, that definition though no word
+    of `d` names it."""
     view = with_field_columns(snapshot)
-    named, apart = each_as_one(named_in(snapshot, d, others))
+    named, apart = each_as_one(named_in(snapshot, d, others, also=answers))
     if apart:
         return ReadCalculation(why="ambiguous_dependency", detail=apart)
     under = headings or {}
@@ -896,7 +991,17 @@ def read(
     asking: ReadCalculation | None = None
     while len(held) + len(lost) + bool(asking) < _READINGS and len(lost) < _READINGS - 1:
         paired = bool(held) and held[0].pair is not None
-        found = _once(ask, view, d, named, rules, under, check_repeats=paired, read_rows=read_rows)
+        found = _once(
+            ask,
+            view,
+            d,
+            named,
+            rules,
+            under,
+            check_repeats=paired,
+            read_rows=read_rows,
+            answers=answers,
+        )
         if found.held is None:
             if found.why in _SETTLED:
                 # One reading answered it by the words, and this one asks: a third tells. So do
@@ -1217,16 +1322,18 @@ def named_in(
     d: DocumentDefinition,
     others: Sequence[DocumentDefinition],
     said: Callable[[str], list[str]] | None = None,
+    also: Collection[str] = (),
 ) -> list[DocumentDefinition]:
     """The definitions `d`'s words name, and those theirs name in turn. `said`: which of the
-    words of `others` a text says (definitions_said), where it was made for many of them."""
+    words of `others` a text says (definitions_said), where it was made for many of them.
+    `also`: words that are of it though its own do not name them."""
     if said is None:
         from core.query.definition_choice import definitions_said
 
         said = definitions_said(snapshot, [o.word for o in others])
     found, its_own = [d], d.word.strip().casefold()
     for at in found:
-        named = {w for w in said(own_words(at)) if w.strip().casefold() != its_own}
+        named = {w for w in (*said(own_words(at)), *also) if w.strip().casefold() != its_own}
         found += [o for o in others if o.word in named and o not in found]
     return found[1:]
 
@@ -1331,9 +1438,15 @@ def _given(
     named: Sequence[DocumentDefinition],
     rules: Sequence[Rule],
     headings: Mapping[str, str],
+    answers: Mapping[str, str] = MappingProxyType({}),
 ) -> dict[str, Any]:
     """What the model is given of a definition: its words, or each of its statements by its
-    number and the heading it stands under; the others it names; the rules by their number."""
+    number and the heading it stands under; the others it names; the rules by their number; and
+    of each of those that `answers` a question, that question."""
+
+    def answering(what: str) -> dict[str, str]:
+        return {"answers": answers[what]} if what in answers else {}
+
     told = sentences(d)
     given: dict[str, Any] = {
         "word": d.word,
@@ -1343,7 +1456,7 @@ def _given(
             {"n": n} | ({"at": at} if (at := _under(s, headings)) else {}) | {"says": own_words(s)}
             for n, s in enumerate(told, 1)
         ],
-        "others": [{"word": o.word, "definition": own_words(o)} for o in named],
+        "others": [{"word": o.word, "definition": own_words(o)} | answering(o.word) for o in named],
     }
     if rules:
         given["rules"] = [
@@ -1352,6 +1465,7 @@ def _given(
             | ({"document": r.of} if r.of else {})
             | ({"about": r.about} if r.about else {})
             | ({"kinds": r.kinds} if r.kinds else {})
+            | answering(r.says)
             for n, r in enumerate(rules, 1)
         ]
     return given
@@ -1385,12 +1499,13 @@ def _once(
     *,
     check_repeats: bool = False,
     read_rows: asked_relations.ReadRows | None = None,
+    answers: Mapping[str, str] = MappingProxyType({}),
 ) -> ReadCalculation:
     """One reading, each kind of fault of it told once: what comes to light when one is
     mended was not told, and what is written again after it was told is not mended by
     telling it more (2026-12-26: a name no column has took the one telling, and what it
     computed was lost three times to the next fault)."""
-    given = _given(d, named, rules, headings)
+    given = _given(d, named, rules, headings, answers)
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": json.dumps(given, ensure_ascii=False)}]}
     ]
