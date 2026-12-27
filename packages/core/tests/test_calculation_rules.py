@@ -66,9 +66,9 @@ def definition(word: str, *quotes: str, of: str = "guide", version: int = 1, **e
     )
 
 
-def hotel(stays=STAYS):
+def hotel(stays=STAYS, names=NAMES):
     """The stays, their codes named by the document's own table of them."""
-    labels = [CODES | {"value": v, "label": name} for v, name in NAMES]
+    labels = [CODES | {"value": v, "label": name} for v, name in names]
     labels += [CODES | {"column": "sort", "value": "2", "label": "walk-in"}]
     known = snapshot([stays])
     known._document_definitions = [
@@ -965,6 +965,33 @@ def test_a_code_of_a_table_a_definition_does_not_read_is_said_in_passing():
     both = called_so({"hotel.trips": "called off", "hotel.stays": "called off"})
     [fault] = read_as(d, guests, view=both)
     assert fault.code == "code_uncounted" and "(called off)" in fault.said
+
+
+# Words that call a code by its name, as each language says it of a thing, that name, and what
+# another code of the column and a third are called.
+CALLED = {
+    "en": ("Takings are the prices of the stays departed.", "departed", "departed", "called off"),
+    "ko": ("매출은 완료된 숙박의 요금을 더한 것이다.", "완료된", "완료", "취소"),
+    "ja": ("売上は、完了した宿泊の料金を合計したものである。", "完了した", "完了", "取消"),
+}
+
+
+@pytest.mark.parametrize("language", CALLED)
+def test_words_that_are_the_name_of_another_code_do_not_mean_this_one(language):
+    says, words, name, other = CALLED[language]
+    view = hotel(names=[("D", name), ("X", other), ("Q", f"{words} ({other})")])
+    d = definition("Takings", says, kind="metric")
+
+    def told(code: str, quote: str) -> list[str]:
+        kept = over("sum", "takings", where("=", code), column="price")
+        found = read_as(d, measures(kept, codes=[quoted(code, quote)]), view=view)
+        return [] if isinstance(found, ReadCalculation) else [f.code for f in found]
+
+    assert told("D", words) == []
+    assert told("X", words) == ["code_of_another"]
+    # What is a part of its own name may mean it, and so may words that say more than a name.
+    assert told("Q", words) == []
+    assert told("X", says) == []
 
 
 def test_a_rule_that_changes_the_number_and_is_not_written_leaves_it_its_words():

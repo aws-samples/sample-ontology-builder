@@ -59,7 +59,8 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
 - every column and table the written formula names is read by it, a key aside: a key is the
   group the words compute it for, which is the question's to say (`_names`);
 - every value it reads as a number, or keeps rows by, is one the words write (a day, however
-  they write it), or a code the documents name with the words quoted that mean it (`_values`);
+  they write it), or a code the documents name with the words quoted that mean it (`_values`),
+  which are not the name of another code of the column (`_quoted_of_another`);
   and a rule said to be carried out that names a code is one it reads that code's column for
   (`_uncounted`), and so is what the definition's own sentence says of one (`_own_uncounted`);
 - a day from which on the words say rows are counted so, with nothing said of those before it,
@@ -1808,6 +1809,7 @@ def held_to_words(
         *_called(reading, whole),
         *_rest(reading, whole),
         *_values(view, d, named, reading, known, meant, [r.quote or r.says for r in carried]),
+        *_quoted_of_another(view, reading),
         *_of_another(view, (d, *named), reading, rules, use, named_codes),
         *_unheld(view, reading),
         *undated,
@@ -3508,6 +3510,39 @@ def _meant(reading: Reading, named_codes: Set[Code], whole: str) -> set[Code]:
         and (said := _flat(c.words))
         and said in words
     }
+
+
+def _quoted_of_another(view: KnowledgeSnapshot, reading: Reading) -> list[Fault]:
+    """The codes whose words are what the catalog calls another code of the same column, and no
+    part of what it calls this one: rows of the code called "called off" kept by the word
+    "finished". Words that say more than that name may mean either, and are the reader's."""
+    columns = {(t.id, c.name): c.value_labels for t in view.tables for c in t.columns}
+    told = []
+    for c in reading.record.codes:
+        said = _flat(c.words)
+        names = {
+            value: [n for n in (_flat(label.meaning), _flat(label.display)) if n]
+            for value, label in columns.get((c.table, c.column), {}).items()
+        }
+        its_own = names.pop(c.value, [])  # none: what it means is a guess (_unsaid)
+        if not its_own or any(n in said or said in n for n in its_own):
+            continue
+        # With the ending that Korean and Japanese put on a name to say it of a thing.
+        meant = [
+            value
+            for value, of in names.items()
+            if any(re.fullmatch(rf"{re.escape(n)}[가-힣ぁ-ん]{{0,2}}", said) for n in of)
+        ]
+        told += [f"{c.words.strip()!r} is what the catalog calls {v}, not {c.value}" for v in meant]
+    if not told:
+        return []
+    return [
+        Fault(
+            "code_of_another",
+            f"words quoted in `codes` name another code of the column: {'; '.join(told)}. Keep "
+            "rows by the code the words name, or quote the words that mean the one you keep",
+        )
+    ]
 
 
 def _shortened(
