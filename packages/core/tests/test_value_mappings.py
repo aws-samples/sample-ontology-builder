@@ -7,12 +7,14 @@ schema: a review table whose grade column holds A to D."""
 
 import json
 import sys
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path as FilePath
 
 import pytest
 
 from core.analysis.athena import QueryResult
+from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import Assumption, TermKnowledge, TermRef, ValueLabel
 from core.query.answer import answer
 from core.query.asked_outputs import AskedOutput
@@ -22,7 +24,7 @@ from core.query.given_numbers import TOOL, given_in
 from core.query.path import Path
 from core.query.proposals import asked_before, left_unasked, options_of, proposed_before
 from core.query.spec import QuerySpec
-from core.query.told_parts import column_said, spec_unsourced
+from core.query.told_parts import column_said, spec_unsourced, told_with
 from core.query.told_parts import unsourced as told_unsourced
 from core.query.value_mappings import (
     Mapping,
@@ -360,11 +362,11 @@ def _counted(**extra) -> dict:
     return spec
 
 
-def _by_spec(question: str, *specs: dict, answered=(), known=KNOWN, executed=None):
+def _by_spec(question: str, *specs: dict, answered=(), known=KNOWN, executed=None, **more):
     model = _writer(*specs)
     found = answer(
         question, known, client=model, model_id="m", run_sql=_run(executed), today=T,
-        answered=list(answered),
+        answered=list(answered), **more,
     )  # fmt: skip
     return found, model
 
@@ -978,6 +980,152 @@ def test_a_note_in_brackets_after_japanese_points_ends_the_number():
             [Mapping("grade", "", (("Low", 4), ("Medium", 2), ("High", 1)))], [given]
         )
         assert "4" in moved.said()
+
+
+# Numbers a person gave for each channel, where they stand before and after each, and another
+# scale of the same channels.
+FACTORS = Mapping("channel", "", (("web", 1.2), ("app", 1.0), ("store", 0.8)))
+RISK = {
+    "en": "The channel risk is web 1, app 2, store 3.",
+    "ko": "채널 위험 점수는 web 1점, app 2점, store 3점이다.",
+    "ja": "チャネルの危険度はweb 1点、app 2点、store 3点とする。",
+}
+EITHER_WAY = {
+    "en": (
+        "1.2 if web, 1.0 if app, 0.8 if store, 0 for anything else.",
+        "From 2026, web is 1.2, app 1.0 and store 0.8.",
+    ),
+    "ko": (
+        "1.2는 web, 1.0은 app, 0.8은 store이고 그 밖에는 0이야.",
+        "2026년부터 web은 1.2, app은 1.0, store는 0.8이야.",
+    ),
+    "ja": (
+        "1.2 はweb、 1.0 はapp、 0.8 はstore、その他は 0 です。",
+        "2026年から web は 1.2、app は 1.0、store は 0.8 です。",
+    ),
+}
+
+
+@pytest.mark.parametrize("language", sorted(RISK))
+def test_a_mapping_a_text_may_say_whole_is_as_given_whatever_another_text_pairs(language):
+    """2026-12-27: weights told in reply were "given by no one", and a document's points for
+    the same values were to be written in their place."""
+    values = [v for v, _ in FACTORS.pairs]
+    for said in EITHER_WAY[language]:
+        assert paired(said, values) == {}, said  # before each number, or after it
+        for given in ([said, RISK[language]], [RISK[language], said]):
+            assert unsourced([FACTORS], given) == [], said
+        # One that no way of it reads is held to what the other text pairs.
+        turned = replace(FACTORS, pairs=(("web", 0.8), ("app", 1.0), ("store", 1.2)))
+        [moved] = unsourced([turned], [said, RISK[language]])
+        assert [v for v, _, _ in moved.moved] == ["web", "app", "store"]
+    # A value the text does not write is of its rest: a number of it, never another's.
+    rest = EITHER_WAY[language][0].replace("store", "kiosk")
+    both = Mapping("channel", "", (("web", 1.2), ("app", 1.0), ("store", 0.0)))
+    assert unsourced([both], [rest, RISK[language]]) == []
+    [moved] = unsourced(
+        [replace(both, pairs=(*both.pairs[:2], ("store", 2.0)))], [rest, RISK[language]]
+    )
+    assert ("store", 2.0, (3.0,)) in moved.moved
+
+
+def test_a_value_filled_up_with_spaces_is_as_long_as_it_is_written():
+    """A CHAR column's value: the number right after it was read as a part of it."""
+    values = [v.ljust(20) for v, _ in FACTORS.pairs]
+    padded = replace(FACTORS, pairs=tuple((v.ljust(20), n) for v, n in FACTORS.pairs))
+    for said in (
+        "web 1.2, app 1.0, store 0.8",
+        "web은 1.2, app은 1.0, store는 0.8",
+        "webは1.2、appは1.0、storeは0.8",
+    ):
+        assert paired(said, values) == dict(zip(values, [(1.2,), (1.0,), (0.8,)], strict=True))
+        limits = f"{said}. A day takes back up to web 300, app 200, store 50."
+        assert unsourced([padded], [limits.replace("は", "は ")]) == []
+
+
+# What a person changes the number of one value to, in their question.
+CHANGED = {
+    "en": "What if the web factor were 1.5?",
+    "ko": "web 계수를 1.5로 바꾸면?",
+    "ja": "webの係数を1.5に変えると?",
+}
+
+
+@pytest.mark.parametrize("language", sorted(CHANGED))
+def test_a_number_the_person_says_of_one_value_alone_is_theirs_whatever_was_given(language):
+    given = ["web 1.2, app 1.0, store 0.8"]
+    changed = replace(FACTORS, pairs=(("web", 1.5), ("app", 1.0), ("store", 0.8)))
+    asked = CHANGED[language]
+    [moved] = unsourced([changed], [asked, *given])  # of a document's words, it is not
+    assert list(moved.moved) == [("web", 1.5, (1.2,))]
+    assert unsourced([changed], [asked, *given], own_words=[asked]) == []
+    # The rest of them as the text that gives them says it either way.
+    either = [*EITHER_WAY[language], RISK[language]]
+    assert unsourced([changed], [asked, *either], own_words=[asked]) == []
+    # The number of no other value, and no other number of it.
+    for pairs in (
+        (("web", 1.5), ("app", 1.5), ("store", 0.8)),
+        (("web", 1.4), ("app", 1.0), ("store", 0.8)),
+    ):
+        [found] = unsourced([replace(FACTORS, pairs=pairs)], [asked, *given], own_words=[asked])
+        assert [v for v, _, _ in found.moved] == [v for v, n in pairs if n in (1.5, 1.4)][-1:]
+    # Said beside another value, which of the two it is of is not said.
+    both = asked.replace("web", "web, app")
+    assert unsourced([changed], [both, *given], own_words=[both])
+
+
+@pytest.mark.parametrize("language", sorted(CHANGED))
+def test_a_number_a_document_writes_with_one_value_is_no_change_of_the_one_given(language):
+    """An A order ships within 5 days: no grade A read as 5 where a text gives it 4."""
+    says = {
+        "en": "Grade A ships within 5 days.",
+        "ko": "A 등급은 5일 안에 보낸다.",
+        "ja": "A等級は5日以内に発送する。",
+    }[language]
+    word = "shipping promise"
+    term = TermKnowledge(
+        term=word,
+        meaning=says,
+        source="document:kb",
+        added_by="document",
+        added_at=datetime(2026, 11, 30, tzinfo=UTC),
+    )
+    defined = DocumentDefinition(
+        word=word, meaning=says, document_id="kb", document_name="a.txt", candidate_id="c1"
+    )
+    ruled, held = KNOWN.model_copy(), KNOWN.model_copy(update={"terms": [term]})
+    ruled._document_rules = [{"kind": "metric", "about": word, "says": says}]
+    held._document_definitions = [defined]
+    changed = QuerySpec.model_validate(_mapped_spec(GRADED | {"A": 5}))
+    for known in (ruled, held):
+        with told_with([], [TOLD]):
+            [found] = spec_unsourced(known, changed)
+        assert "'A' → 5 (받은 대응: 'A' → 4)" in str(found)
+        with told_with([], [TOLD, says]):  # the person's own, whatever else says it
+            assert spec_unsourced(known, changed) == []
+
+
+# The scores told in an earlier turn, and the question that changes one.
+TOLD_BEFORE = {
+    "en": ("grade score", "A is 4, B is 3, C is 2 and D is 1.", "What if grade A counted 5?"),
+    "ko": ("등급 점수", "A는 4점, B는 3점, C는 2점, D는 1점이야.", "A 등급을 5점으로 보면?"),
+    "ja": ("等級の点数", "Aは 4点、Bは 3点、Cは 2点、Dは 1点です。", "A等級を5点とすると?"),
+}
+
+
+@pytest.mark.parametrize("language", sorted(TOLD_BEFORE))
+def test_a_question_that_changes_the_number_of_one_value_is_computed_with_it(language):
+    word, told_, asked = TOLD_BEFORE[language]
+    changed = _mapped_spec(GRADED | {"A": 5})
+    before = [{"term": word, "meaning": told_, "asked": "formula"}]
+    # Said by the question, or in reply to what it asked back.
+    for question, replies in ((asked, []), (ASKED, [{"term": "A", "meaning": asked}])):
+        found, model = _by_spec(
+            question, changed, answered=[*before, *replies], told_earlier=[word]
+        )
+        assert found.status == "answered" and len(model.calls) == 1, question
+        assert {k: float(v) for k, v in _figures(found).items()} == {"s1": 3.5, "s2": 2.0}
+        assert not [c for c in _codes(found) if "mapping" in c]
 
 
 def test_spec_a_mapping_given_in_the_question_with_its_pairs_moved_is_sent_back():

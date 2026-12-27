@@ -30,6 +30,12 @@ several (a formula's branch, "0.9 - loss / 10 if Good"): their places do not say
 them the value is read as, so it is held to being one of them. Two pieces with none in
 common for a value say nothing of it.
 
+What a person gave is never moved. A piece that pairs its values in two ways ("1.2 if web, 1.0
+if app, 0 for the rest": the number before each, or after it) pairs none by itself, but a
+mapping that is one of its ways whole is as given, whatever another text pairs the same values
+with (a document's points for them). And a number the person's own words write with one of the
+values alone ("what if web were 1.5?") is theirs for it, before every number given earlier.
+
 told_parts holds what this finds to every path, as it holds a definition's numbers: the
 writer is sent back once, told which mapping no one gave and what to do instead (ask with
 concrete proposals, or answer the rest and name the figure left out).
@@ -557,25 +563,32 @@ def _spans(value: str, piece: str) -> list[int]:
 
 
 def paired(piece: str, values: Sequence[str]) -> dict[str, tuple[float, ...]]:
-    """The numbers `piece` pairs each of `values` with, read from where they stand (module
+    """The numbers `piece` pairs each of `values` with, where it can be read in one way alone
+    (_ways): none otherwise."""
+    ways = _ways(piece, values)
+    return ways[0] if len(ways) == 1 else {}
+
+
+def _ways(piece: str, values: Sequence[str]) -> list[dict[str, tuple[float, ...]]]:
+    """Every way `piece` may pair `values` with its numbers, read from where they stand (module
     doc), the nearest first: each value written once (one written twice: none), numbers
     after each value (before the next), or before each, or the values listed and then as
-    many numbers (or the numbers, then the values). Of two values or more, and of one way
-    alone: none otherwise."""
+    many numbers (or the numbers, then the values). Of two values or more."""
     at: list[tuple[int, str]] = []
     for value in dict.fromkeys(values):
         found = _spans(value, piece)
         if len(found) > 1:
-            return {}  # a value written twice: which number is its, its place does not say
+            return []  # a value written twice: which number is its, its place does not say
         at += [(found[0], value)] if found else []
     if len(at) < 2:
-        return {}
+        return []
     at.sort()
     numbers = [
         (m.start(), _says(m))
         for m in _PAIRED.finditer(piece)
-        # A digit of a value itself is none.
-        if not any(start <= m.start() < start + len(v) for start, v in at)
+        # A digit of a value itself is none (as it is written: a CHAR column fills it up with
+        # spaces).
+        if not any(start <= m.start() < start + len(v.strip()) for start, v in at)
     ]
     # The numbers between a value and the next, before the first, after the last.
     edges = [p for p, _ in at]
@@ -596,7 +609,7 @@ def paired(piece: str, values: Sequence[str]) -> dict[str, tuple[float, ...]]:
         ways.append({v: gaps[k][i] for i, (_, v) in enumerate(at)})
     if not any(gaps[1 : k + 1]) and len(gaps[0]) == k:
         ways.append({v: gaps[0][i] for i, (_, v) in enumerate(at)})
-    return ways[0] if len(ways) == 1 else {}
+    return ways
 
 
 def _pairs_given(pieces_: Iterable[str], values: Sequence[str]) -> dict[str, tuple[float, ...]]:
@@ -628,17 +641,45 @@ def _stated_points(piece: str, value: str, number: float) -> bool:
     return False
 
 
+def _written_in(piece: str) -> set[float]:
+    """The numbers `piece` writes, right after a letter of another script too ("を1.5に")."""
+    return {n for m in _PAIRED.finditer(piece) for n in _says(m)}
+
+
+def _own_word(mapping: Mapping, words: Iterable[str]) -> set[tuple[str, float]]:
+    """The pairs of `mapping` the person's own words say of the value alone: a piece writes
+    that value, none other of those mapped, and the number ("what if web were 1.5?")."""
+    values = {v for v, _ in mapping.pairs}
+    alone: dict[str, set[float]] = {}
+    for piece in pieces(words):
+        written = [v for v in values if _spans(v, piece)]
+        if len(written) == 1:
+            alone.setdefault(written[0], set()).update(_written_in(piece))
+    return {(v, n) for v, n in mapping.pairs if n in alone.get(v, ())}
+
+
+def _as_told(pairs: Collection[tuple[str, float]], values: Sequence[str], piece: str) -> bool:
+    """Whether `pairs`, all of them, are one of the ways `piece` may pair `values` with its
+    numbers: "1.2 if web, 1.0 if app, 0 for the rest" pairs web with the number before it or
+    with the one after. A value it does not write is of the rest, any number of it."""
+    numbers = _written_in(piece)
+    return any(all(n in way.get(v, numbers) for v, n in pairs) for way in _ways(piece, values))
+
+
 def unsourced(
     mappings: Sequence[Mapping],
     given: Sequence[str],
     snapshot: KnowledgeSnapshot | None = None,
     read: Collection[NumberRead] = (),
+    own_words: Sequence[str] = (),
 ) -> list[Unsourced]:
     """Each mapping some of whose numbers no piece of `given` (nor of the catalog's words of
     its column) writes beside one of its values or the column's name or label, nor `read`
     holds of each value read so, or one of whose values such a piece pairs with another
-    number (`paired`); a mapping that marks the rows kept alone is none (0 and 1, or 0 and
-    100 averaged), nor is a value's own number."""
+    number (`paired`), where the mapping is not as one piece may say it, whole (_as_told); a
+    mapping that marks the rows kept alone is none (0 and 1, or 0 and 100 averaged), nor is a
+    value's own number, nor a pair the person's `own_words` say of that value alone, whatever
+    else was given for it (_own_word)."""
     parts = pieces(given)
     found: list[Unsourced] = []
     for mapping in mappings:
@@ -652,7 +693,8 @@ def unsourced(
             for p in [*parts, *pieces(own)]
             if any(_writes(v, p) for v in values) or any(_writes(n, p) for n in names)
         ]
-        said = {n for p in sayers for n in _numbers(p)}
+        theirs = _own_word(mapping, own_words)
+        said = {n for p in sayers for n in _numbers(p)} | {n for _, n in theirs}
         given_pairs = _pairs_given(sayers, values)
         # Each additional number is credited only to the pair it was given for.
         # A rank, a percentage, an unrelated number or an otherwise default
@@ -681,11 +723,12 @@ def unsourced(
             and not all(r in read for r in mapping.readings(n) if not _own(r[1], n))
         )
         # A value given with its number is read as that number, the pair exactly.
+        others = [pair for pair in mapping.pairs if pair not in theirs]
         moved = tuple(
-            (v, n, given_pairs[v])
-            for v, n in mapping.pairs
-            if v in given_pairs and n not in given_pairs[v]
+            (v, n, given_pairs[v]) for v, n in others if n not in given_pairs.get(v, (n,))
         )
+        if moved and any(_as_told(others, values, p) for p in sayers):
+            moved = ()
         if missing or moved:
             found.append(Unsourced(mapping, missing, moved))
     return found

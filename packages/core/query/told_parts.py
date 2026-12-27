@@ -1376,12 +1376,13 @@ def _no_ones(
     if not mappings:
         return []
     given = _given(definitions, snapshot)
+    own = [*_asked.get(), *(d.words for d in definitions if not d.document)]
     remembered = _numbers_read.get()
     known = remembered if remembered is not None else {}
 
     def lacking() -> list[value_mappings.Unsourced]:
         said = {reading for reading, is_given in known.items() if is_given}
-        return value_mappings.unsourced(mappings, given, snapshot, said)
+        return value_mappings.unsourced(mappings, given, snapshot, said, own)
 
     found = lacking()
     unread = [
