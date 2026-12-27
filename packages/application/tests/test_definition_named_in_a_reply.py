@@ -15,10 +15,11 @@ from application.questions.conversation_state import with_documents
 from application.questions.question_runner import _own_words
 from application.questions.question_store import TermAnswer, update
 from core.analysis.athena import QueryResult
-from core.knowledge.document_definitions import DocumentDefinition
-from core.knowledge.model import MetricKnowledge, TermKnowledge
-from core.query.answer import Answer
+from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+from core.knowledge.model import MetricKnowledge, TermKnowledge, TextForm
+from core.query.answer import Answer, answer
 from core.query.definition_choice import used_definition_notes
+from core.query.document_held import document_id
 from core.query.held import held_in
 from core.query.spec import Clarification, QuerySpec
 from core.query.told_parts import beside
@@ -26,6 +27,8 @@ from core.query.told_parts import beside
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
 sys.path.insert(0, str(Path(__file__).parent))
 from test_follow_up_document_definition import CATALOG, ID, RATIO, WORD, by_market, known
+from test_held_answer import NoModel, Writes
+from test_query_semantics import TODAY, on_duck
 from test_spend_on_any_exit import world
 
 ASKED = "Which market is the most lopsided?"
@@ -266,3 +269,117 @@ def test_a_wider_look_for_its_tables_hears_the_reply_too(monkeypatch):
     unanswerable = {"answerable": False, "reason": "no table holds it"}
     _answered(REPLY, "how far the two depths are apart", unanswerable, select_always=True)
     assert heard == [(None, [REPLY]), (2 * linking.MOST, [REPLY])]
+
+
+# A document's figure and its rows of a class ("deep": a bid depth over 100), and a question
+# whose word the person tells by setting each aside: its other way round, and its other side.
+BOOKS = "c.books"
+BOOK_ROWS = {BOOKS: [("A", 150.0, 50.0), ("A", 100.0, 100.0), ("B", 40.0, 160.0)]}
+SET_ASIDE = {
+    "en": (
+        "Imbalance Ratio",
+        "Deep Book",
+        "What is the sell pressure of each market?",
+        "Not the Imbalance Ratio: the ask depth less the bid depth, over both.",
+        "How many books are light?",
+        "Any that is not a Deep Book, so a bid depth of 100 or less.",
+    ),
+    "ko": (
+        "호가 불균형",
+        "두꺼운 호가",
+        "시장마다 매도 압력은 얼마야?",
+        "호가 불균형 말고, 매도 잔량에서 매수 잔량을 뺀 값을 둘의 합으로 나눠.",
+        "얇은 호가는 몇 개야?",
+        "두꺼운 호가가 아닌 것, 그러니까 매수 잔량 100 이하야.",
+    ),
+    "ja": (
+        "板の偏り",
+        "厚い板",
+        "市場ごとの売り圧力は?",
+        "板の偏りではなく、売り数量から買い数量を引いて合計で割った値です。",
+        "薄い板はいくつ?",
+        "厚い板ではないもの、つまり買い数量が100以下です。",
+    ),
+}
+
+
+@pytest.mark.parametrize("language", sorted(SET_ASIDE))
+def test_a_definition_a_reply_names_to_set_it_aside_takes_the_place_of_nothing(language):
+    """2026-12-27: "not the free rate but the used rate" was answered with the free rate, and
+    "anything but a big order" with the big orders: a document's definition only the reply
+    names was put in the place of what was rightly written."""
+    figure, deep, pressure, turned, light, rest = SET_ASIDE[language]
+    ratio = RATIO.model_copy(
+        update={
+            "word": figure,
+            "formula": RATIO.formula.replace(WORD, figure),
+            "i18n": {"x": TextForm(label="Lean", origin="edited", basis="b")},
+        }
+    )
+    condition = {"table": BOOKS, "column": "biddepth", "op": ">", "value": "100"}
+    kept = {
+        "id": document_id("kb", deep), "term": deep, "kind": "condition", "table": BOOKS,
+        "condition": condition, "words": deep, "whole": True,
+    }  # fmt: skip
+    book = DocumentDefinition(
+        word=deep,
+        meaning=f"{deep}: bid depth over 100.",
+        document_id="kb",
+        document_name="crypto.txt",
+        candidate_id="c7",
+        calculation=ReadCalculation(held=kept),
+        i18n={"x": TextForm(label="Thick", origin="edited", basis="b")},
+    )
+    bid, ask = ({"column": {"table": BOOKS, "column": c}} for c in ("biddepth", "askdepth"))
+    over_both = {
+        "op": "/",
+        "left": {"op": "-", "left": ask, "right": bid},
+        "right": {"op": "+", "left": ask, "right": bid},
+    }
+    by_hand = by_market()
+    by_hand["measures"][0]["expression"] = over_both
+    count = {"table": BOOKS, "aggregation": "count", "label": "n"}
+    under = {
+        "answerable": True, "measures": [count], "filters": [{**condition, "op": "<="}]
+    }  # fmt: skip
+    for asked, word, said, spec, found in (
+        (pressure, "sell pressure", turned, by_hand, [["A", "-0.25"], ["B", "0.6"]]),
+        (light, "light", rest, under, [["2"]]),
+    ):
+        named = document_id("kb", figure if spec is by_hand else deep)
+        read = with_documents(known(ratio, book), asked, replies=[said])
+        assert named in held_in(read), said
+        engine = Writes([spec])
+        result = answer(
+            asked,
+            read,
+            client=NoModel(),
+            model_id="m",
+            engine=engine,
+            run_sql=on_duck(read, BOOK_ROWS),
+            today=TODAY,
+            answered=[{"term": word, "meaning": said}],
+            later=(),
+            check=False,
+        )
+        assert result.status == "answered", result.message
+        assert sorted(result.rows) == found and len(engine.asked) == 1
+        assert not [n for n in result.notes if n.code.startswith("held.")]
+        # Of a question that says it, what is written otherwise is held to it still: by its
+        # document's word, or by the one of another of the project's languages.
+        for names in (f"{figure} {deep}", "Lean Thick"):
+            whole = f"{asked} {names}"
+            read = with_documents(known(ratio, book), whole, replies=[said])
+            engine = Writes([spec])
+            answer(
+                whole,
+                read,
+                client=NoModel(),
+                model_id="m",
+                engine=engine,
+                run_sql=on_duck(read, BOOK_ROWS),
+                today=TODAY,
+                later=(),
+                check=False,
+            )
+            assert "[held.hand_written]" in str(engine.asked[1].failed[1]), whole

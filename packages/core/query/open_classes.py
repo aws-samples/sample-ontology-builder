@@ -17,7 +17,6 @@ it has. Which rows are of such a class is never filled in:
 """
 
 from collections.abc import Iterable, Iterator, Mapping
-from decimal import Decimal
 
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.asked_words import asked
@@ -33,15 +32,14 @@ from core.query.held import (
 )
 from core.query.notes import Note, note
 from core.query.plan.errors import Unsupported
-from core.query.plan.expression import exact
 from core.query.plan.held import (
     _leaves,
     _numbers_in,
     _operand,
     _walk,
+    asked_numbers,
     collapsed,
     referenced,
-    said_numbers,
 )
 from core.query.spec import (
     Clarification,
@@ -51,16 +49,10 @@ from core.query.spec import (
     Labels,
     QuerySpec,
 )
-from core.query.text_figures import numbers
 
 
 def _called(name: str) -> str:
     return " ".join(name.casefold().split())
-
-
-def _said_in(words: str) -> set[Decimal]:
-    """The numbers words write, one of a scale as what it comes to ("50 million") too."""
-    return said_numbers(words) | {exact(n.value) for n in numbers(words)}
 
 
 def with_told(d: HeldDefinition, terms: Iterable[TermKnowledge]) -> HeldDefinition:
@@ -117,9 +109,9 @@ def _guessed(
     500 or more", asked before, gives "a normal order" no limit)."""
     from core.query.told_parts import asked_words, in_hand
 
-    now = _said_in(question)
+    now = asked_numbers(question)
     replies = (f"{t.term}\n{t.words}" for t in in_hand(snapshot, documents=False))
-    before = [(text, _said_in(text)) for text in (*asked_words(), *replies)]
+    before = [(text, asked_numbers(text)) for text in (*asked_words(), *replies)]
     theirs = now.union(*(found for _, found in before))
     labels = [m for _, m in _walk(spec) if isinstance(m, Labels)]
     rows = [(b.label, b.when) for m in labels for b in m.branches]
@@ -140,7 +132,7 @@ def _guessed(
             by = [(_numbers_in(m), ends) for name, m in rows if _called(name) == _called(c.name)]
             by += [(limits, theirs)] if _called(c.name) in recorded else []
             guessed = any(n - known or not n & of_it for n, known in by if n)
-            if guessed or (limits - theirs) & _said_in(c.says):
+            if guessed or (limits - theirs) & asked_numbers(c.says):
                 yield d, c
 
 

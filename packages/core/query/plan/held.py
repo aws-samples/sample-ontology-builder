@@ -32,13 +32,20 @@ wrote by hand in their place.
   compared by structure (`canonical`), then by what the two compute (`one_thing`): equal, it
   is that definition (placed, said), or it stays as written where it names a relationship the
   definition does not; different, it is sent back once, then applied over when the pairing is
-  one definition and one node, else refused (`held.unapplied`). Never silent. In a figure that
-  reads another set of columns than the definition (`Unequal.more`), it may be another number
-  made of some of them, or a part of one: its writer is asked which, and what it writes again
-  is its own. Where the spec refers to that definition elsewhere, a node that reads other
-  columns than it (a ratio of them and one more, the index the score is made of) is not asked
-  of at all, nor anywhere a condition held to a number the question itself writes ("tighten
-  it to 0.95").
+  one definition and one node, else refused (`held.unapplied`). Never silent. One that may be
+  another figure or condition than the definition's (`Unequal.more`) is its writer's: asked
+  once which it is, what is written again stands. So is a figure that reads another set of
+  columns than the definition, made of some of them or a part of one; any beside the
+  definition itself; a condition by the definition's own number that the person wrote of
+  something else ("under 700", where a big order is 700 or more), or that keeps just the rows
+  the definition leaves out. Nothing is asked where the spec refers to that definition
+  elsewhere of a node that reads other columns than it (a ratio of them and one more, the
+  index the score is made of), nor there of those two kinds of condition; nor anywhere of a
+  condition held to numbers of the person's alone ("tighten it to 0.95"), nor of a figure
+  compared in another unit than the definition's, the limit in that unit too (0.1, of a
+  percentage under 10). Which definitions a question is read by its caller says (`read_by`):
+  one told of another question is no word of this one, and one the answer before alone was
+  computed with (`carried`) is never applied over what is written now.
 
 `canonical` is structure only: + and * chains flattened and sorted, numbers exact, columns
 as (table, column, via), all_of and any_of as sets (one of a single condition, written once
@@ -62,7 +69,7 @@ held. A condition's value of an exponent past the doubles' is no number at all
 import math
 import re
 import sys
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -116,6 +123,7 @@ from core.query.spec import (
     condition_columns,
     on_day,
 )
+from core.query.text_figures import numbers as figures_in
 
 type Node = Expression | ConditionTree | Condition
 # What a rewrite reads of each node it is given: its place, the node, and whether a
@@ -1330,6 +1338,12 @@ def said_numbers(words: str) -> set[Decimal]:
     return found
 
 
+def asked_numbers(words: str) -> set[Decimal]:
+    """The numbers a question's words write (said_numbers), one of a scale as what it comes to
+    ("50 million") too."""
+    return said_numbers(words) | {exact(n.value) for n in figures_in(words)}
+
+
 def _percent_of(words: str) -> dict[Decimal, Decimal]:
     return {
         n: exact(float(Decimal(m.group(1)) / 100))
@@ -1525,9 +1539,9 @@ def one_thing(a: Node, b: Node) -> bool:
 
 @dataclass(frozen=True)
 class Unequal:
-    """A node the model wrote where a held definition is, other than it. `more`: the figure it
-    is written in, itself or around it, reads other columns than the definition, one more or
-    not all of them, so it may compute another number of the same columns."""
+    """A node the model wrote where a held definition is, other than it. `more`: it may be
+    another figure or condition than the definition's (`hand_written`), so its writer is asked
+    which, and what it writes again is its own."""
 
     definition: str
     term: str
@@ -1545,15 +1559,21 @@ class HandWritten:
 
     def repair(self, held: Mapping[str, HeldDefinition]) -> str:
         """What the writer is told: each node, and the definition to refer to instead, or to
-        leave as it is where it may be another number (`more`)."""
+        leave as it is where it may be another (`more`)."""
+
+        def instead(u: Unequal) -> str:
+            refer = f'그 자리에 {{"definition": "{u.definition}"}}를 쓰'
+            if not u.more:
+                return f"{refer}세요"
+            if held[u.definition].kind == "condition":
+                return (
+                    f"'{u.term}'인 것을 고른 조건이면 {refer}고, '{u.term}'이(가) 아닌 것이나 "
+                    "질문이 따로 말한 조건이면 그대로 두세요"
+                )
+            return f"'{u.term}'을(를) 계산한 것이면 {refer}고, 다른 수치의 식이면 그대로 두세요"
+
         said = [
-            f"- {u.at}: '{u.term}'의 정의와 다르게 직접 썼습니다. "
-            + (
-                f"'{u.term}'을(를) 계산한 것이면 그 자리에 "
-                f'{{"definition": "{u.definition}"}}를 쓰고, 다른 수치의 식이면 그대로 두세요'
-                if u.more
-                else f'그 자리에 {{"definition": "{u.definition}"}}를 쓰세요'
-            )
+            f"- {u.at}: '{u.term}'의 정의와 다르게 직접 썼습니다. {instead(u)}"
             for u in self.unequal
         ]
         return (
@@ -1661,25 +1681,56 @@ def _held_shapes(held: Mapping[str, HeldDefinition]) -> list[_Held]:
     return found
 
 
-def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: str) -> HandWritten:
+def hand_written(
+    spec: QuerySpec,
+    held: Mapping[str, HeldDefinition],
+    question: str,
+    *,
+    before: QuerySpec | None = None,
+    told: Iterable[tuple[str, str]] = (),
+    read_by: Collection[str] | None = None,
+    carried: Collection[str] = (),
+) -> HandWritten:
     """`spec`'s hand-written figures and conditions held to the definitions held whole
     (module doc). A figure attempts a definition when it reads every column the definition
     reads, or shares a column and a number with it, but, where the spec refers to the
     definition itself, one that reads other columns than it; a condition's leaf when it
-    writes a number of the definition that the question does not itself write, or shares the
-    definition's operand and one of its numbers, but one held to a number of the question's
-    own, or, beside a reference to the definition, one on another operand. The code's own nodes
-    (tagged) and the references are not read."""
+    writes a number of the definition that the person did not write, or shares the
+    definition's operand and one of its numbers, but one held to numbers of the person's
+    alone, or, beside a reference to the definition, one on another operand, held to numbers
+    of theirs or keeping the rows it leaves out. The person's numbers are the question's, and
+    those of their replies on another word than the definition's (`told`: the word, their
+    words); a condition the answer before was counted by (`before`) is as good as said. None
+    attempts a definition the question is not read by (`read_by`; None: any), but, maybe, one
+    the answer before was computed with (`carried`). The code's own nodes (tagged) and the
+    references are not read."""
     shapes = _held_shapes(held)
     if not shapes:
         return HandWritten(spec)
     figures = [h for h in shapes if h.d.kind == "figure"]
     conditions = [h for h in shapes if h.d.kind == "condition"]
-    asked = written_numbers(question)
+    asked = asked_numbers(question)
+    replies = [(word_key(term), asked_numbers(words)) for term, words in told]
+    kept = {canonical(without_routes(x)) for x in _leaves(collapsed(before))} if before else set()
     referred = set(referenced(spec))
     unequal: list[Unequal] = []
     # The outermost figure being read, by its place, and the columns it reads.
     figure: tuple[str, set[tuple[str, str]]] = ("", set())
+    # What each figure compared is held to, by its place.
+    limits: dict[str, float | None] = {}
+
+    def attempted(among: list[_Held]) -> Iterator[_Held]:
+        return (h for h in among if read_by is None or h.d.id in {*read_by, *carried})
+
+    def beside(h: _Held) -> bool:
+        """Whether what is written may as well be another than `h`: the spec refers to `h`
+        elsewhere, or nothing but the answer before says it."""
+        return h.d.id in referred or (read_by is not None and h.d.id not in read_by)
+
+    def theirs(h: _Held) -> set[Decimal]:
+        """The numbers the person wrote, but those they told this very word by."""
+        word = word_key(h.d.term)
+        return asked.union(*(numbers for term, numbers in replies if term != word))
 
     def equal(node: Node, among: list[_Held]) -> _Held | None:
         bare, named = without_routes(node), _routes_in(node)
@@ -1712,7 +1763,7 @@ def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: 
             if holds_equal(node, figures):
                 return None
             columns, written = _columns_in(node), _numbers_in(node)
-            for h in figures:
+            for h in attempted(figures):
                 if h.d.id in referred and columns != h.columns:
                     # A ratio of the columns a definition reads and one more, beside that
                     # definition (BIRD-Interact m1 disaster_1: a utilization ratio over the
@@ -1721,7 +1772,15 @@ def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: 
                     continue
                 if not (h.columns <= columns or (columns & h.columns and written & h.numbers)):
                     continue
-                unequal.append(Unequal(h.d.id, h.d.term, at, figure[1] != h.columns))
+                more = figure[1] != h.columns or beside(h)
+                if at in limits and (times := _in_another_unit(h.whole, node)) is not None:
+                    # Its limit is in its own unit: the definition in its place would keep
+                    # other rows, whoever wrote them.
+                    to = limits[at]
+                    if to is not None and exact(to) * times in theirs(h):
+                        return node
+                    more = True
+                unequal.append(Unequal(h.d.id, h.d.term, at, more))
                 return node
             return None
         if not tree:
@@ -1732,24 +1791,55 @@ def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: 
             return as_defined(node, h, ConditionTree(definition=h.d.id))
         if holds_equal(node, conditions):
             return None
+        if isinstance(node, ConditionTree) and node.compared is not None:
+            limits[f"{at}.compared.expression"] = node.compared.value
         if isinstance(node, Condition) or node.compared is not None:
             written, operand, limit = _numbers_in(node), _operand(node), _limit(node)
-            for h in conditions:
-                if h.d.id in referred and operand not in h.operands:
+            bare = without_routes(node)
+            for h in attempted(conditions):
+                numbers = theirs(h)
+                shared = written & h.numbers
+                if limit and limit <= numbers and not limit & h.numbers:
+                    # A limit of the person's own (r1t vaccine_5: "tighten it to 0.95").
+                    continue
+                if not (shared - numbers or (operand in h.operands and shared)):
+                    continue
+                other = bool(limit) and (limit <= numbers or canonical(bare) in kept)
+                other = other or one_thing(_none_of(h), bare)
+                if h.d.id in referred and (operand not in h.operands or other):
                     # Beside that definition, a limit on something else (r1t archeology_4: a
-                    # level of confidence, on a ratio of the columns a threshold is on).
+                    # level of confidence, on a ratio of the columns a threshold is on), or
+                    # one the person set or the rest of the rows ("big orders, and others").
                     continue
-                if limit and limit <= asked and not limit & h.numbers:
-                    # A limit of the question's own (r1t vaccine_5: "tighten it to 0.95").
-                    continue
-                if (written & h.numbers) - asked or (operand in h.operands and written & h.numbers):
-                    unequal.append(Unequal(h.d.id, h.d.term, at))
-                    return node
+                unequal.append(Unequal(h.d.id, h.d.term, at, other or beside(h)))
+                return node
         return None
 
     matched, as_written = _lists_matched(spec, conditions)
     out = cast(QuerySpec, _rewritten(matched, f))
+    if set(referenced(out)) != referred:
+        # Read again beside the definitions that were written out by hand elsewhere in it.
+        referred, figure = set(referenced(out)), ("", set())
+        unequal.clear()
+        out = cast(QuerySpec, _rewritten(out, f))
     return HandWritten(out, tuple(unequal))
+
+
+def _none_of(h: _Held) -> ConditionTree:
+    """The rows a condition held leaves out."""
+    return ConditionTree(none_of=[cast(ConditionTree, h.whole)])
+
+
+def _in_another_unit(a: Node, b: Node) -> Decimal | None:
+    """How many times `b` the number `a` is, where that is one power of ten on every row: a
+    percentage, of the share it is of."""
+    from core.query.same_figures import times_of
+
+    if not isinstance(a, Expression) or not isinstance(b, Expression):
+        return None
+    if _columns_in(a) != _columns_in(b):
+        return None
+    return times_of(a, without_routes(b))
 
 
 def _lists_matched(spec: QuerySpec, conditions: list[_Held]) -> tuple[QuerySpec, set[Hashable]]:

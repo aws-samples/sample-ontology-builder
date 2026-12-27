@@ -25,7 +25,7 @@ from core.query.default_filter import (
 )
 from core.query.engines import Authored, SpecEngine, SpecRequest
 from core.query.execution_trace import span
-from core.query.held import HeldDefinition, held_in, word_key
+from core.query.held import HeldDefinition, definition_of, held_in, word_key
 from core.query.intent import InvalidSpec, SpecFailure
 from core.query.matched_values import (
     RunSpec,
@@ -48,10 +48,12 @@ from core.query.plan.held import (
     named_by_word,
     one_pairing,
     placed,
+    referenced,
     tagged,
     unplaced,
 )
 from core.query.plan_only import all_kept, left_out_alone, relationship
+from core.query.previous_answer import previous_answer
 from core.query.relative_days import as_written, resolved
 from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
 from core.query.service_choice import person_words
@@ -280,8 +282,9 @@ def read_held(
     """`spec` as the model wrote it, its held definitions placed right after: a reference
     expanded and tagged, a figure or a condition written by hand as a definition is that
     definition, one written otherwise sent back once (`may_send_back`), then applied over
-    when it is one definition in one place, else refused, but for one that may be a part of
-    another number (plan/held.Unequal.more), which is its writer's. So is a metric taken for a
+    when it is one definition in one place, else refused, but for one that may be another
+    figure or condition than the definition's (plan/held.Unequal.more), which is its writer's.
+    So is a metric taken for a
     word that is defined otherwise (query/metrics_told.py). A replayed spec is not compared
     (it is no new writing): placed as it was stored. With nothing held and nothing
     referred to, `spec` as it is. What is said of the rows of a document's calculation is read
@@ -302,9 +305,22 @@ def read_held(
         return HeldReading(spec, asking=needed)
     notes: list[Note] = open_classes.told_notes(spec, held)
     repairs: list[str] = []
-    hand = hand_written(spec, held, question) if not replayed else HandWritten(spec)
+    hand = HandWritten(spec)
+    if not replayed:
+        earlier = previous_answer()
+        before = earlier.spec if earlier is not None else None
+        read_by, carried = _read_by(snapshot, spec, held, question, before)
+        hand = hand_written(
+            spec,
+            held,
+            question,
+            before=before,
+            told=[(t.term, t.words) for t in in_hand(snapshot, documents=False)],
+            read_by=read_by,
+            carried=carried,
+        )
     spec = hand.spec
-    # Written again where it may be a part of another number, it is that number's.
+    # Written again where it may be another than the definition's, it is.
     unequal = [u for u in hand.unequal if may_send_back or not u.more]
     if unequal:
         if may_send_back:
@@ -369,6 +385,44 @@ def read_held(
         conditions=beside.conditions,
         rows_told=beside.told,
     )
+
+
+def _read_by(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    held: Mapping[str, HeldDefinition],
+    question: str,
+    before: QuerySpec | None,
+) -> tuple[set[str], set[str]]:
+    """The definitions this question is read by, so that what is written by hand is held to
+    them: those it says, those told in reply to what it asked back, and those its writer refers
+    to or says it used, none it sets aside (`excluded_terms`). One told for another question (a
+    margin of 30%) is no word of this one (the sales at a 10% discount), nor is a document's
+    that only a reply names, it may be to set it aside ("not the free rate but the used
+    rate"). Then those of the rest the answer before was computed with: a follow-up that keeps
+    one refers to it, and one that computes another figure in its place writes that."""
+    from core.query.definition_choice import definition_said_at, said_in_replies
+    from core.query.document_held import document_id
+
+    recorded = [t.term for t in in_hand(snapshot, documents=False, earlier=False)]
+    recorded += [*spec.used_terms, *(a.term for a in spec.assumed_terms)]
+    recorded += [w for r in spec.restricting for w in (r.words, *r.by)]
+    recorded += [m.label for m in spec.measures if m.label]
+    aside = [*spec.excluded_terms, *(t for m in spec.measures for t in m.excluded_terms)]
+    used, left_out = {word_key(w) for w in recorded}, {word_key(w) for w in aside}
+    # A document's is said by its word in any of the project's languages.
+    named = {document_id(d.document_id, d.word) for d in said_in_replies(snapshot, [question])}
+    named |= {definition_of(i) for i in referenced(spec)}
+    read_by = {
+        i
+        for i, d in held.items()
+        if i in named
+        or word_key(d.term) in used
+        or definition_said_at(snapshot, d.term, question) is not None
+    }
+    carried = {definition_of(i) for i in referenced(before)} if before is not None else set()
+    set_aside = {i for i, d in held.items() if word_key(d.term) in left_out}
+    return read_by - set_aside, carried - read_by - set_aside
 
 
 def _of_this_question(

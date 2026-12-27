@@ -3,6 +3,7 @@ right after the spec is written, its hand-written twin sent back once in the sam
 the told checks, then applied over or refused; an id held nowhere sent back; a number of a
 definition held in parts written elsewhere sent back, then said. Scripted engine, no model."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import pytest
@@ -26,6 +27,7 @@ from core.query.engines import Authored, SpecRequest
 from core.query.held import HeldDefinition
 from core.query.path import Path, PathAnswer
 from core.query.plan.held import parts_of
+from core.query.previous_answer import PreviousAnswer, following
 from core.query.spec import QuerySpec
 
 BY_CUSTOMER = [{"table": "bank.risk", "column": "customer_id", "label": "customer"}]
@@ -57,8 +59,10 @@ def asked(
     words: str = SCORE_WORDS,
     name: str = "risk score",
     question: str = "average risk score by customer",
+    also: Sequence[dict] = (),
     **more,
 ):
+    """`question` answered where `name` is told by `words`, and `also` replied."""
     term = TermKnowledge(
         term=name,
         meaning=words,
@@ -76,7 +80,7 @@ def asked(
         engine=engine,
         run_sql=on_duck(snap, ROWS),
         today=TODAY,
-        answered=[{"term": name, "meaning": words, "asked": "formula"}],
+        answered=[{"term": name, "meaning": words, "asked": "formula"}, *also],
         check=False,
         **{"later": (), **more},
     )
@@ -285,3 +289,163 @@ def test_a_tree_filter_the_question_wrote_is_read_with_no_definition_held():
     }
     found = asked(Writes([months(tree)]), None, "", "high risk", "high-risk months by customer")
     assert found.status == "answered" and rows(found) == [["c2", "1"], ["c3", "1"]]
+
+
+# The word a person gave a limit of 0.3 before, their words, and questions of the rows on the
+# other side of it: by its number alone, by it and the word, the rest, each kind, and by one
+# breakdown more.
+OTHER_SIDE = {
+    "en": (
+        "high risk",
+        "high risk: overdue ratio over 0.3",
+        "How many have an overdue ratio of 0.3 or less?",
+        "Not the high risk ones: how many are 30% or less?",
+        "How many are not high risk?",
+        "How many are high risk, and how many are not?",
+        "By customer?",
+    ),
+    "ko": (
+        "고위험",
+        "고위험: 연체율 0.3 초과",
+        "연체율이 0.3 이하인 것은 몇 건이야?",
+        "고위험 말고 30% 이하는 몇 건이야?",
+        "고위험이 아닌 것은 몇 건이야?",
+        "고위험인 것과 아닌 것은 각각 몇 건이야?",
+        "고객별로는?",
+    ),
+    "ja": (
+        "高リスク",
+        "高リスク: 延滞率が0.3超",
+        "延滞率が0.3以下のものは何件?",
+        "高リスクではなく、30%以下のものは何件?",
+        "高リスクではないものは何件?",
+        "高リスクのものとそうでないものはそれぞれ何件?",
+        "顧客別では?",
+    ),
+}
+LANGUAGES = pytest.mark.parametrize("language", sorted(OTHER_SIDE))
+
+
+@LANGUAGES
+def test_a_condition_the_question_states_is_counted_as_stated_beside_a_word_of_its_number(language):
+    """2026-12-27: "what about those under 700?" after "big orders" (700 or more) was answered
+    with the big orders: the condition was sent back as the word written otherwise, then
+    replaced by it."""
+    name, words, alone, beside, others, each, after = OTHER_SIDE[language]
+    d = high().model_copy(update={"term": name, "words": words})
+    count = {"table": "bank.risk", "aggregation": "count", "label": "n"}
+    under = {"table": "bank.risk", "column": "overdue_ratio", "op": "<=", "value": "0.3"}
+    wrote = {"answerable": True, "measures": [count], "filters": [under]}
+    before = {"told_earlier": [name]}
+    # The word is no word of this question: nothing is asked of it.
+    engine = Writes([wrote])
+    found = asked(engine, d, words, name, alone, **before)
+    assert (found.status, found.rows, len(engine.asked)) == ("answered", [["2"]], 1)
+    # Of one that says it, its writer is asked once which it is; written so again, it stands.
+    for question in (beside, others):
+        engine = Writes([wrote])
+        found = asked(engine, d, words, name, question, **before)
+        assert (found.status, found.rows, len(engine.asked)) == ("answered", [["2"]], 2), question
+        assert "질문이 따로 말한 조건이면 그대로 두세요" in str(engine.asked[1].failed[1])
+        assert "held.applied_over" not in [n.code for n in found.notes]
+    # Beside the word itself, there is nothing to ask.
+    kinds = [({"definition": d.id}, "word"), (under, "rest")]
+    both = [{**count, "label": label, "filters": [c]} for c, label in kinds]
+    engine = Writes([{"answerable": True, "measures": both}])
+    found = asked(engine, d, words, name, each, **before)
+    assert (found.status, found.rows, len(engine.asked)) == ("answered", [["1", "2"]], 1)
+    # Kept by the question after it.
+    previous = PreviousAnswer(
+        question=beside, engine="queryspec", sql="SELECT 1", spec=QuerySpec.model_validate(wrote)
+    )
+    engine = Writes([{**wrote, "dimensions": BY_CUSTOMER, "edits_previous": True}])
+    with following(previous):
+        found = asked(engine, d, words, name, after, **before)
+    assert found.status == "answered" and sorted(found.rows) == [["c1", "1"], ["c2", "1"]]
+    assert len(engine.asked) == 1
+    # So is one that is no side of the word: beside it, its writer is asked, and keeps it.
+    grace = {**under, "op": "between", "value": ["0.1", "0.3"]}
+    wrote = {**wrote, "filters": [grace], "dimensions": BY_CUSTOMER}
+    kept = QuerySpec.model_validate(wrote)
+    previous = PreviousAnswer(question="0.1, 0.3", engine="queryspec", sql="SELECT 1", spec=kept)
+    engine = Writes([wrote | {"edits_previous": True}])
+    with following(previous):
+        found = asked(engine, d, words, name, f"{name}? {after}", **before)
+    assert found.status == "answered" and sorted(found.rows) == [["c1", "1"], ["c2", "1"]]
+    assert len(engine.asked) == 2
+    # And one told by the reply on another word.
+    engine = Writes([wrote])
+    reply = {"term": "x", "meaning": "0.1 - 0.3", "asked": "x?"}
+    found = asked(engine, d, words, name, f"x, {name}? {after}", also=[reply], **before)
+    assert found.status == "answered" and sorted(found.rows) == [["c1", "1"], ["c2", "1"]]
+    assert len(engine.asked) == 2
+    # The word with a limit of its writer's is the word: applied over, and said.
+    over = {**wrote, "dimensions": [], "filters": [{**under, "op": ">="}]}
+    found = asked(Writes([over]), d, words, name, f"{name}?", **before)
+    assert (found.status, found.rows) == ("answered", [["1"]])
+    assert "held.applied_over" in [n.code for n in found.notes]
+
+
+def test_a_definition_told_for_another_question_is_held_to_none_that_says_nothing_of_it():
+    """A margin of 30% of the amount, then the sales at a discount of 10%: 0.9 of the amount was
+    to be the margin."""
+    d = score()
+    before = {"told_earlier": ["risk score"]}
+    spec = by_customer(SWAPPED)
+    plain = "average of 0.4 behaviour and 0.6 relation by customer"
+    engine = Writes([spec])
+    found = asked(engine, d, question=plain, **before)
+    assert found.status == "answered" and len(engine.asked) == 1
+    assert found.spec.measures[0].expression.held is None
+    # Said by the question, told in reply to it, or said by its writer to be it: it is held to.
+    label = [{**spec["measures"][0], "label": "Risk score"}]
+    for question, wrote, options in (
+        ("average risk score by customer", spec, before),
+        (plain, spec, {}),
+        (plain, spec | {"used_terms": ["risk score"]}, before),
+        (plain, spec | {"restricting": [{"words": "risk score", "by": ["behaviour"]}]}, before),
+        (plain, spec | {"assumed_terms": [{"term": "risk score", "meaning": "m"}]}, before),
+        (plain, spec | {"measures": label}, before),
+    ):
+        engine = Writes([wrote])
+        found = asked(engine, d, question=question, **options)
+        assert len(engine.asked) == 2 and "[held.hand_written]" in str(engine.asked[1].failed[1])
+        assert found.spec.measures[0].expression.held == d.tag(), question
+    # Referred to in one place and written otherwise in another: its writer is asked which.
+    twice = [*by_customer({"definition": d.id})["measures"], {**spec["measures"][0], "label": "b"}]
+    engine = Writes([spec | {"measures": twice}])
+    found = asked(engine, d, question=plain, **before)
+    assert found.status == "answered" and len(engine.asked) == 2
+    assert [m.expression.held for m in found.spec.measures] == [d.tag(), None]
+    # Set aside by its writer, whatever says it.
+    for aside in (
+        {"excluded_terms": ["risk score"]},
+        {"measures": [{**spec["measures"][0], "excluded_terms": ["risk score"]}]},
+    ):
+        engine = Writes([spec | aside])
+        found = asked(engine, d, question="not the risk score, the other one", **before)
+        assert len(engine.asked) == 1 and found.spec.measures[0].expression.held is None
+
+
+def test_a_figure_in_the_place_of_the_one_the_answer_before_computed_is_its_writers():
+    d = score()
+    first = QuerySpec.model_validate(by_customer({"definition": d.id}))
+    previous = PreviousAnswer(
+        question="average risk score by customer", engine="queryspec", sql="SELECT 1", spec=first
+    )
+    gone = {"part": "definition", "previous": d.id, "now": "0.4 x behaviour + 0.6 x relation"}
+    wrote = by_customer(SWAPPED) | {"edits_previous": True, "changed": [gone]}
+    engine = Writes([wrote])
+    with following(previous):
+        found = asked(
+            engine, d, question="and with the weights turned?", told_earlier=["risk score"]
+        )
+    assert len(engine.asked) == 2 and "그대로 두세요" in str(engine.asked[1].failed[1])
+    assert found.status == "answered" and found.spec.measures[0].expression.held is None
+    # Set aside by its writer, there is nothing to ask.
+    engine = Writes([wrote | {"excluded_terms": ["risk score"]}])
+    with following(previous):
+        found = asked(
+            engine, d, question="and with the weights turned?", told_earlier=["risk score"]
+        )
+    assert len(engine.asked) == 1 and found.spec.measures[0].expression.held is None

@@ -872,10 +872,12 @@ def test_a_figure_reading_a_column_more_than_the_definition_beside_it_is_another
         alone = hand_written(spec(measures=[*others, more]), {**held, other.id: other}, "q")
         at = f"measures[{len(others)}].expression"
         assert Unequal(d.id, "risk score", at, more=True) in alone.unequal
-    # Beside a reference, one of the definition's own columns alone is an attempt still.
-    swapped = [avg_of({"definition": d.id}), avg_of(SWAPPED, "again")]
-    [found] = hand_written(spec(measures=swapped), held, "q").unequal
-    assert found == Unequal(d.id, "risk score", "measures[1].expression")
+    # Beside the definition, one of its own columns alone is asked of, and may be another: put
+    # in its place, the definition would be shown twice. By hand or by its id.
+    for itself in ({"definition": d.id}, SCORE):
+        swapped = [avg_of(itself), avg_of(SWAPPED, "again")]
+        [found] = hand_written(spec(measures=swapped), held, "q").unequal
+        assert found == Unequal(d.id, "risk score", "measures[1].expression", more=True)
 
 
 def test_a_part_of_a_wider_figure_may_be_another_number_and_its_writer_is_asked_which():
@@ -1008,10 +1010,11 @@ def test_a_figure_sharing_a_column_and_a_number_or_reading_every_column_is_an_at
 def test_a_condition_attempts_one_by_its_numbers_and_is_said_by_the_definition_and_place():
     h = high()
     held = {h.id: h}
-    # On the definition's column, by another comparison: its number is the question's too.
+    # On the definition's column, by another comparison: its number is the question's too, so
+    # it may be a condition of the question's own.
     compared = {"compared": {"expression": col("overdue_ratio"), "op": ">=", "value": 0.3}}
     out = hand_written(spec(measures=COUNT, filters=[compared]), held, "overdue over 0.3?")
-    assert out.unequal == (Unequal(h.id, "high risk", "filters[0]"),)
+    assert out.unequal == (Unequal(h.id, "high risk", "filters[0]", more=True),)
     # A number of the definition the question does not write, inside a group of the spec's.
     utilization = {**OVERDUE, "column": "utilization_ratio"}
     either = {"any_of": [utilization, {**SEGMENT_A, "value": "B"}]}
@@ -1020,6 +1023,138 @@ def test_a_condition_attempts_one_by_its_numbers_and_is_said_by_the_definition_a
     # The question's own number on the definition's column, none of the definition's.
     own = spec(measures=COUNT, filters=[{**OVERDUE, "value": "0.5"}])
     assert hand_written(own, held, "overdue over 0.5?").unequal == ()
+
+
+def test_a_condition_the_person_states_by_a_definitions_number_may_be_their_own():
+    """ "Big orders are 700 or more", then "what about those under 700?": it was to be the
+    definition, and the rows the question does not ask of were counted."""
+    h = high()
+    held, over = {h.id: h}, {**OVERDUE, "op": ">="}
+    written = spec(measures=COUNT, filters=[over])
+    for question in ("those of 0.3 or more?", "30% 이상은?", "延滞率が30%以上は?"):
+        out = hand_written(written, held, question)
+        assert out.unequal == (Unequal(h.id, "high risk", "filters[0]", more=True),), question
+        told = out.repair(held)
+        assert f'그 자리에 {{"definition": "{h.id}"}}를 쓰고, \'high risk\'이(가) 아닌' in told
+        assert "질문이 따로 말한 조건이면 그대로 두세요" in told
+    # In reply to what another word means as well, never in reply to what this one does.
+    for word, more in (("late", True), ("High  Risk", False)):
+        [found] = hand_written(written, held, "q", told=[(word, "0.3 or more")]).unequal
+        assert found.more is more
+    # Each number of it is to be theirs.
+    either = {**OVERDUE, "op": "in", "value": ["0.3", "0.4"]}
+    [found] = hand_written(spec(measures=COUNT, filters=[either]), held, "at 0.3?").unequal
+    assert not found.more
+    # Beside the definition itself there is nothing to ask of it, by hand or by its id.
+    for itself in ({"definition": h.id}, OVERDUE):
+        kinds = [
+            {**COUNT[0], "label": f"n{i}", "filters": [c]} for i, c in enumerate((itself, over))
+        ]
+        beside = spec(measures=kinds)
+        assert hand_written(beside, held, "high risk, and those of 0.3 or more").unequal == ()
+        [found] = hand_written(beside, held, "how many are high risk").unequal
+        assert found.more
+    # A number of a scale is what it comes to.
+    large = _held_condition(
+        "large: overdue ratio over 50000000", {"all_of": [{**OVERDUE, "value": "50000000"}]}
+    )
+    from_there = spec(measures=COUNT, filters=[{**over, "value": "50000000"}])
+    for question in ("50 million or more?", "5천만 이상은?", "5000万以上は?"):
+        [found] = hand_written(from_there, {large.id: large}, question).unequal
+        assert found.more, question
+
+
+def test_the_rows_a_definition_leaves_out_may_be_what_is_asked():
+    h = high()
+    held, rest = {h.id: h}, {**OVERDUE, "op": "<="}
+    [found] = hand_written(spec(measures=COUNT, filters=[rest]), held, "the others?").unequal
+    assert found.more
+    # Beside the rows it keeps, they are the rest: nothing is asked.
+    kinds = [{"definition": h.id}, rest]
+    each = [{**COUNT[0], "label": f"n{i}", "filters": [c]} for i, c in enumerate(kinds)]
+    assert hand_written(spec(measures=each), held, "each kind?").unequal == ()
+    # Some of them are not they, nor those with it: the definition written otherwise.
+    for op in ("<", ">="):
+        [found] = hand_written(
+            spec(measures=COUNT, filters=[{**OVERDUE, "op": op}]), held, "high risk?"
+        ).unequal
+        assert not found.more
+
+
+def test_a_condition_kept_of_the_answer_before_is_as_it_was_written_there():
+    """The follow-up of a question that stated it writes none of its numbers ("by region?")."""
+    h = high()
+    held, under = {h.id: h}, {**OVERDUE, "op": ">="}
+    before = spec(measures=COUNT, filters=[under])
+    after = spec(measures=COUNT, filters=[under], dimensions=BY_CUSTOMER)
+    [found] = hand_written(after, held, "by customer?", before=before).unequal
+    assert found == Unequal(h.id, "high risk", "filters[0]", more=True)
+    # Not one the answer before did not hold, nor the definition's as the code placed it.
+    other = spec(measures=COUNT, filters=[{**OVERDUE, "op": "<"}])
+    defined = placed(spec(measures=COUNT, filters=[{"definition": h.id}]), held).spec
+    for earlier in (None, other, defined):
+        [found] = hand_written(after, held, "by customer?", before=earlier).unequal
+        assert not found.more
+    # One written by a relationship is that condition still.
+    routed = spec(measures=COUNT, filters=[{**under, "via": ["by_role"]}])
+    [found] = hand_written(after, held, "by customer?", before=routed).unequal
+    assert found.more
+    # Nor a part of the definition, which the code wrote there in the definition's place.
+    watched = watch_list()
+    whole = placed(
+        spec(measures=COUNT, filters=[{"definition": watched.id}]), {watched.id: watched}
+    ).spec
+    part = spec(measures=COUNT, filters=[OVERDUE])
+    [found] = hand_written(part, {watched.id: watched}, "by customer?", before=whole).unequal
+    assert found == Unequal(watched.id, "watch list", "filters[0]")
+
+
+def test_nothing_attempts_a_definition_the_question_is_not_read_by():
+    d, h = score(), high()
+    held = {d.id: d, h.id: h}
+    written = spec(measures=[avg_of(SWAPPED)], filters=[{**OVERDUE, "op": ">="}])
+    assert len(hand_written(written, held, "q").unequal) == 2
+    assert hand_written(written, held, "q", read_by=[]).unequal == ()
+    [found] = hand_written(written, held, "q", read_by=[h.id]).unequal
+    assert found == Unequal(h.id, "high risk", "filters[0]")
+    # One the answer before alone was computed with is asked of, and never applied over.
+    [score_, late] = hand_written(written, held, "q", read_by=[h.id], carried=[d.id]).unequal
+    assert (score_.definition, score_.more) == (d.id, True) and not late.more
+    # What is the definition is it, whatever the question is read by.
+    same = hand_written(spec(measures=[avg_of(SCORE)]), held, "q", read_by=[])
+    assert same.spec.measures[0].expression == Expression(definition=d.id)
+
+
+def test_a_figure_compared_in_another_unit_is_held_to_a_limit_of_that_unit():
+    """A free rate is available over capacity, times 100: "a free rate below 10%" written as
+    a share under 0.1 keeps those rows, and with the definition put in its place, under 0.1
+    of a hundred, none of them."""
+    share = {"op": "/", "left": col("behaviour"), "right": col("relation")}
+    percent = score("free rate = behaviour / relation x 100", times(share, num(100)))
+    held = {percent.id: percent}
+
+    def of(limit: dict, figure: dict = share) -> QuerySpec:
+        return spec(measures=COUNT, filters=[{"compared": {"expression": figure, **limit}}])
+
+    under = {"op": "<", "value": 0.1}
+    for question in ("a free rate below 10%?", "여유율 10% 미만?", "空き率が10未満は?"):
+        assert hand_written(of(under), held, question).unequal == (), question
+    assert hand_written(of(under), held, "q", told=[("tight", "below 10%")]).unequal == ()
+    # A limit nobody wrote in either unit, or one of the other unit: asked, never replaced.
+    for limit, question in (
+        (under, "how many are tight?"),
+        ({"op": "<", "value": 10}, "a free rate below 10?"),
+        ({"op": "<", "other": col("overdue_ratio")}, "below their overdue ratio?"),
+    ):
+        [found] = hand_written(of(limit), held, question).unequal
+        assert found.more, question
+    # Shown, it is the definition's percentage, written otherwise.
+    [found] = hand_written(spec(measures=[avg_of(share)]), held, "q").unequal
+    assert not found.more
+    # Another number of its columns compared is no unit of it.
+    turned = {"op": "/", "left": col("relation"), "right": col("behaviour")}
+    [found] = hand_written(of(under, turned), held, "a free rate below 10%?").unequal
+    assert not found.more
 
 
 def test_a_condition_held_whole_written_inside_a_figure_compared_is_that_definition_there():
@@ -1078,7 +1213,8 @@ def test_a_definition_passed_over_leaves_the_ones_after_it_to_be_compared():
     limit = {**used, "op": ">="}
     for beside, asked in (([], "utilization over 0.8?"), ([{"definition": late.id}], "q")):
         out = hand_written(spec(measures=COUNT, filters=[*beside, limit]), conditions, asked)
-        assert out.unequal == (Unequal(heavy.id, "heavy user", f"filters[{len(beside)}]"),)
+        at = f"filters[{len(beside)}]"
+        assert out.unequal == (Unequal(heavy.id, "heavy user", at, more=asked != "q"),)
 
 
 def test_an_all_of_not_written_leaves_the_ones_after_it_to_be_found():

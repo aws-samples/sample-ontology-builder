@@ -30,6 +30,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from fractions import Fraction
 from functools import cache
 from itertools import pairwise
@@ -115,6 +116,27 @@ class Uncomputed(Exception):
 def figures_alike(a: Expression, b: Expression, days: Set[Key] = frozenset()) -> bool:
     """Two numbers of a row are one on every row."""
     return _alike(a, b, _number, days)
+
+
+def times_of(a: Expression, b: Expression, days: Set[Key] = frozenset()) -> Decimal | None:
+    """How many times `b` the number of a row `a` is, where that is one power of ten on every
+    row (a percentage is 100 of the share it is of); None of any other two, and of two that
+    are one."""
+    try:
+        told = [
+            (_number(a, row), _number(b, row))
+            for seed in range(_SETS)
+            for row in _Rows([a, b], seed, days).of("")
+        ]
+    except Uncomputed:
+        return None
+    if any((one is None) != (other is None) or bool(one) != bool(other) for one, other in told):
+        return None
+    times = [one / other for one, other in told if one and other]
+    if not times or times[0] <= 0 or any(not _near(x, times[0]) for x in times):
+        return None
+    by = round(math.log10(times[0]))
+    return Decimal(10) ** by if by and _near(times[0], 10.0**by) else None
 
 
 def conditions_alike(

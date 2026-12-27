@@ -2,6 +2,8 @@
 same_figures): a pattern by the texts it keeps, the classes of a row by the rows of each, a time
 by how long it is from another. And whether what one computes keeps its digits."""
 
+from decimal import Decimal
+
 import pytest
 from test_written_sql import PLANT
 
@@ -12,6 +14,7 @@ from core.query.same_figures import (
     figures_alike,
     measures_alike,
     one_name,
+    times_of,
 )
 from core.query.spec import Condition, ConditionTree, Expression, Labels, Measure
 from core.query.written_sql import Reader
@@ -731,3 +734,38 @@ def test_a_figure_lost_where_a_condition_keeps_every_row_keeps_its_digits(few):
     """The average without the few less that of all is nothing where there are none of them."""
     but_few = f"AVG(checks.heat) FILTER (WHERE NOT ({few}))"
     assert not digits_lost(figures(f"{but_few} - SUM(checks.heat) / COUNT(checks.heat)"))
+
+
+def test_a_number_of_a_row_in_another_unit_is_one_power_of_ten_of_it():
+    size, weight = ({"column": {"table": "t.a", "column": c}} for c in ("size", "weight"))
+
+    def number(op: str, left: dict, right: dict | float) -> dict:
+        right = right if isinstance(right, dict) else {"number": right}
+        return {"op": op, "left": left, "right": right}
+
+    share = number("/", size, weight)
+    for other, times in (
+        (number("*", share, 100), 100),
+        (number("/", number("*", size, 100), weight), 100),
+        (number("/", share, 1000), Decimal("0.001")),
+        (share, None),  # the same number
+        (number("*", share, 30), None),  # another number of it
+        (number("*", share, -100), None),
+        (number("/", weight, size), None),
+        (number("+", share, 100), None),
+        (number("*", size, 100), None),
+    ):
+        a, b = Expression.model_validate(other), Expression.model_validate(share)
+        assert times_of(a, b) == times, other
+        assert times_of(b, a) == (None if times is None else 1 / Decimal(times)), other
+
+
+def test_a_number_a_hundred_times_another_on_some_rows_only_is_in_no_unit_of_it():
+    size, weight = ({"column": {"table": "t.a", "column": c}} for c in ("size", "weight"))
+    share = {"op": "/", "left": size, "right": weight}
+    big = {"compared": {"expression": size, "op": ">", "other": weight}}
+    for each in ((100, 50), (50, 100)):
+        of_big, of_rest = ({"op": "*", "left": share, "right": {"number": n}} for n in each)
+        case = {"branches": [{"when": big, "then": of_big}], "otherwise": of_rest}
+        a, b = Expression.model_validate({"case": case}), Expression.model_validate(share)
+        assert times_of(a, b) is None and times_of(b, a) is None
