@@ -588,6 +588,25 @@ def test_no_other_words_for_a_period_are_taken_for_the_days_before(days, words, 
     assert [f.kind for f in found.fallthrough] == ["period.unstated"]
 
 
+def test_the_word_for_a_quarter_writes_no_number_of_its_own():
+    """四半期 is written with a 四: "that quarter" was read as days of the question's own."""
+    days, said = (D(2026, 4, 1), D(2026, 6, 30)), "2026年第2四半期"
+    spring = replace(
+        OF_JUNE,
+        question=f"{said}の売上",
+        spec=by_country(period=Period(start=days[0], end=days[1], quote=said)),
+    )
+    ran, calls, found = _follow_up(
+        "その四半期の売上を国別に見せて", spring, days, said, ["その四半期"], EDITS
+    )
+    assert len(calls) == len(ran) == 1 and not found.fallthrough
+    assert "2026-04-01" in ran[0] and "2026-06-30" in ran[0]
+    # One it numbers is a quarter of its own.
+    for words in ("第三四半期", "第3四半期"):
+        ran, calls, found = _follow_up(f"{words}の売上は?", spring, days, said, [words], EDITS)
+        assert ran == [] and [f.kind for f in found.fallthrough] == ["period.unstated"]
+
+
 def test_an_agent_s_rewording_keeps_the_days_the_person_s_words_name():
     """An agent asking "그 달(30일간)" for a person who said "그 달": the length is its own."""
     from core.query.service_choice import asked_by_person

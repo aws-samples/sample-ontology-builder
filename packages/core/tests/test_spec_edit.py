@@ -422,6 +422,31 @@ def test_an_order_by_what_is_no_longer_shown_is_not_said_beside_it():
     assert left(before, shown()) == ["order"]
 
 
+def test_an_order_given_to_rows_that_had_none_is_added():
+    """A count, then the three with the most: every such follow-up was written twice, and one
+    whose second writing had another part to mend was refused for it (2026-12-27)."""
+    one, ranked = shown(dimensions=[]), ({"top": {"n": 3}}, {"sort": {"measure": 0}})
+    for order in (*ranked, {"dimension_order": {"dimension": 0}}):
+        assert left(one, shown(**order)) == left(shown(), shown(**order)) == []
+    # Another order than the one it was in, or none now, is a change of it.
+    before = shown(**ranked[1])
+    for order in ({"sort": {"measure": 0, "lowest": True}}, {"dimension_order": {"dimension": 0}}):
+        assert left(before, shown(**order)) == ["order"]
+        assert left(before, shown(**order), ("order", "")) == []
+    assert left(before, shown()) == ["order"]
+
+
+def test_the_order_of_the_periods_is_kept_while_there_are_periods():
+    month, week = (by("installed_on", "When", time_grain=grain) for grain in ("month", "week"))
+    newest = shown(dimensions=[month], newest_period_first=True)
+    assert left(newest, newest) == []
+    assert left(newest, shown(dimensions=[month])) == ["order"]
+    assert left(newest, shown(dimensions=[week]), ("grain", "")) == ["order"]
+    # No longer by any period, its rows have no such order to keep.
+    assert left(newest, shown(dimensions=[METER]), ("grain", "")) == []
+    assert left(shown(dimensions=[month]), newest) == []
+
+
 def test_a_record_is_read_leniently():
     assert edit_of(None) is None
     found = edit_of(

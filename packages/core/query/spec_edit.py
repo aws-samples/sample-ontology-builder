@@ -21,7 +21,7 @@ What is compared, each by structure, never by words:
   canonical, a held definition by its id; one made of others by what those are, wherever they
   stand) is still one, the digits it is shown with aside;
 - `order`: its sort and its top's direction rank by the same measure the same way, where the
-  edit still has what they rank by;
+  edit still has what they rank by (an order given to rows that had none is added);
 - `limit`: its top keeps the same number of rows.
 
 An edit whose inner question is the one before, asked over again ("and on average over all of
@@ -265,12 +265,16 @@ def _ranked(spec: QuerySpec, index: int) -> Hashable:
     return _measure(spec, spec.measures[index]) if 0 <= index < len(spec.measures) else index
 
 
+# What rows in the order of their calendar periods are put in order by, whatever the periods are.
+_CALENDAR = ("calendar",)
+
+
 def _ranked_by(spec: QuerySpec) -> set[Hashable]:
     """The measures and the dimensions its rows are put in order by (_order)."""
     if spec.dimension_order is not None and spec.dimension_order.dimension < len(spec.dimensions):
         return {_dimension(spec, spec.dimension_order.dimension)}
     if spec.newest_period_first:
-        return set()
+        return {_CALENDAR}
     if spec.sort is not None:
         return {_ordered(spec, key) for key in spec.sort.by}
     return set() if spec.top is None else {_ranked(spec, spec.top.measure)}
@@ -279,6 +283,8 @@ def _ranked_by(spec: QuerySpec) -> set[Hashable]:
 def _shown(spec: QuerySpec) -> set[Hashable]:
     """The measures and the dimensions of a spec's own rows, as _ranked_by has them."""
     grouped = {_dimension(spec, index) for index in range(len(spec.dimensions))}
+    if any(d.time_grain is not None for d in spec.dimensions):
+        grouped.add(_CALENDAR)
     return grouped | {_measure(spec, m) for m in spec.measures}
 
 
@@ -419,8 +425,9 @@ def unkept(
                 if _measure(before, read) not in figures
             ],
         )
-    # Ranked by what the edit no longer has, it is in no order of its own to keep.
-    if _order(after) != _order(before) and _ranked_by(before) <= _shown(after):
+    # Ranked by what the edit no longer has, it is in no order of its own to keep; and rows that
+    # were in none are given one, not another.
+    if _order(before) not in (None, _order(after)) and _ranked_by(before) <= _shown(after):
         left_out("order", [("order", ())])
     tops = {top.n for top in (after.top, inner.top if inner else None) if top is not None}
     if before.top is not None and before.top.n not in tops:

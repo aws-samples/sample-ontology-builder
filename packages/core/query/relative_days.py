@@ -176,7 +176,8 @@ def _days_not_stated(question: str, spec: QuerySpec, edit: SpecEdit | None) -> b
 
 
 def _numbered(words: str) -> bool:
-    return any(c.isnumeric() for c in words)
+    """Whether words write a number: the 四 of 四半期, a quarter, is the word's own."""
+    return any(c.isnumeric() for c in words.replace("四半期", ""))
 
 
 def _kept(spec: QuerySpec, edit: SpecEdit | None) -> bool:
