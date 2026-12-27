@@ -20,6 +20,7 @@ from datetime import date, timedelta
 from itertools import pairwise
 from typing import Literal
 
+from core.knowledge.model import RowIdentity
 from core.knowledge.row_identity import row_identity_of
 from core.knowledge.sql import partition_pin, spine_range
 from core.query.plan.bound import (
@@ -581,6 +582,13 @@ def plan_single(spec: BoundSpec) -> Plan:
     return ordered(spec, shown, keys)
 
 
+def identity_of(d: BoundDimension) -> RowIdentity | None:
+    """Definition table id.per_group: the identity a breakdown is by, where its column's values as
+    they are say who the rows are. A bucket, a range, a label or a presence is a group of its own,
+    whatever column it is read from."""
+    return row_identity_of(d.column.table.knowledge, d.column.name) if d.plain else None
+
+
 def grain_keys(spec: BoundSpec) -> list[GrainKey]:
     """The grain: each dimension's key (a time bucket on the date its figures are read
     along), and the name shown beside a code."""
@@ -592,11 +600,7 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
         column = _bucket_column(d, figures)
         # Definition table id.per_group: a breakdown by who the rows are is two keys, never the
         # placeholder as one group.
-        who = (
-            row_identity_of(column.table.knowledge, column.name)
-            if d.grain is None and not d.bins and d.labels is None
-            else None
-        )
+        who = identity_of(d)
         keys.append(
             GrainKey(
                 name=f"d{d.index}",
@@ -1227,12 +1231,7 @@ def within_keys(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
     if d.within is None:
         return ()
     dimension: BoundDimension = spec.dimensions[d.within]
-    column = dimension.column
-    if (
-        dimension.grain is None
-        and not dimension.bins
-        and row_identity_of(column.table.knowledge, column.name)
-    ):
+    if identity_of(dimension) is not None:
         # Definition table id.per_group: which identifier the value is, a group of its own with it.
         return (f"d{dimension.index}", f"d{dimension.index}_kind")
     return (f"d{dimension.index}",)

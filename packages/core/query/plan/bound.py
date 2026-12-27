@@ -914,6 +914,12 @@ class BoundDimension:
     # is then the first column they read, of the row's own reading.
     labels: BoundLabels | None = None
 
+    @property
+    def plain(self) -> bool:
+        """By a column as it is: no bucket, range, label or presence."""
+        made = self.grain is not None or self.labels is not None or self.rows_in is not None
+        return not (made or self.bins)
+
 
 @dataclass(frozen=True)
 class BoundMembership:

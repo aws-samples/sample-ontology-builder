@@ -30,8 +30,7 @@ ADDED = "top.rows"
 def _own(d: BoundDimension, table: str) -> str | None:
     """The column a dimension shows as it is on each row of `table`, if it does: no join, no
     bucket, no ranges, no labels, no presence."""
-    plain = d.grain is None and not d.bins and d.labels is None and d.rows_in is None
-    held = plain and d.column.table.id == table and not d.column.via
+    held = d.plain and d.column.table.id == table and not d.column.via
     return d.column.name if held else None
 
 

@@ -135,6 +135,22 @@ def test_row_identity_kind_and_joined_name_reference_the_same_dimension():
     ]
 
 
+def test_a_label_chosen_by_an_identifier_has_no_kind_of_its_own():
+    known, _ = _named_people()
+    empty = {"table": "dw.people", "column": "account_ref", "op": "is null"}
+    labels = {"branches": [{"when": empty, "label": "none"}], "otherwise": "some"}
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "dimensions": [{"table": "dw.people", "label": "who", "labels": labels}],
+            "measures": [{"table": "dw.people", "aggregation": "count", "label": "n"}],
+        }
+    )
+    _, (columns, _, rows, schema) = rendered(spec, known, rows=[["some", "4"]])
+    assert (columns, rows) == (["who", "n"], [["some", "4"]])
+    assert roles(schema) == [("dimension", None), ("measure", None)]
+
+
 def test_value_labels_added_after_sql_are_tied_to_the_dimension_that_added_them():
     result = asked(labelled(), "state_cd", "count")
     assert roles(result.column_schema) == [

@@ -562,6 +562,48 @@ def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said():
     assert _name_label("who") == "who 이름"
 
 
+def test_groups_made_of_an_identifier_are_not_said_to_be_by_who_the_rows_are():
+    """A label a condition on the identifier chooses, and whether its subject has rows elsewhere,
+    are groups of their own: the answer has no column saying which identifier each is, and none is
+    looked for beside them."""
+    from datetime import date
+
+    from test_query_semantics import _ran, loaded
+
+    from core.query.plan import answer_rows, compile_plan
+    from core.query.spec import QuerySpec
+
+    known, rows = _people(), {
+        **_sales_rows(),
+        "dw.returns": [("2026-07-29", "C", "-", "m2", "5")],
+        "dw.users": [("u1",), ("u2",), ("-",)],
+    }  # fmt: skip
+    first = {"table": "dw.sales", "column": "account_ref", "op": "=", "value": "u1"}
+    labels = {"branches": [{"when": first, "label": "one"}], "otherwise": "others"}
+    named = {"table": "dw.sales", "column": "", "label": "who", "labels": labels}
+    returned = {"table": "dw.returns", "within": "ever"}
+    back = {"table": "dw.sales", "column": "", "label": "back", "rows_in": returned}
+    segment = {"table": "dw.sales", "column": "segment", "label": "segment"}
+    for made, shares in (
+        (named, {("one", "A", 1, 0.5), ("one", "B", 1, 0.5), ("others", "A", 1, 0.2),
+                 ("others", "C", 4, 0.8)}),
+        (back, {("있음", "C", 2, 1), ("없음", "A", 2, 0.4), ("없음", "B", 1, 0.2),
+                ("없음", "C", 2, 0.4)}),
+    ):  # fmt: skip
+        spec = QuerySpec.model_validate({
+            "answerable": True,
+            "dimensions": [made, segment],
+            "measures": [
+                {"table": "dw.sales", "aggregation": "count", "label": "n"},
+                {"label": "of its own", "derive": {"op": "share", "of": 0, "within": 0}},
+            ],
+        })  # fmt: skip
+        compiled = compile_plan(known, spec, today_is=date(2026, 7, 30), question="u1")
+        assert compiled.kind_columns == {}
+        own, _ = answer_rows(compiled, _ran(loaded(known, rows), compiled.sql))
+        assert {tuple(r) for r in own} == shares
+
+
 def test_the_first_of_each_group_is_ranked_within_who_the_group_is():
     """The other reference equal to an account reference is another group: ranked apart."""
     from core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup

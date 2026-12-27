@@ -12,7 +12,6 @@ from typing import Any
 
 from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot
-from core.knowledge.row_identity import row_identity_of
 from core.query.alike_tables import alike_tables
 from core.query.code_values import ValueUnchecked, unchecked_values
 from core.query.column_schema import ColumnRole, ColumnSchema
@@ -59,7 +58,7 @@ from core.query.plan.render import derive_notes, describe, explain_text
 from core.query.plan.repeats import counted_once
 from core.query.plan.resolve import resolve
 from core.query.plan.rewrite import share_scans
-from core.query.plan.single import plan_single
+from core.query.plan.single import identity_of, plan_single
 from core.query.snapshot_taken import Taken, said_of
 from core.query.spec import QuerySpec
 from core.query.sticky import readings_said
@@ -346,13 +345,7 @@ def compile_plan(
         column_schema=_column_schema(shown),
         code_columns={f"d{i}": d.code_domain for i, d in dims.items() if d.code_domain},
         name_columns={f"d{i}": _name_column(bound, d) for i, d in dims.items() if d.name},
-        kind_columns={
-            f"d{i}": r.instead
-            for i, d in dims.items()
-            if d.grain is None
-            and not d.bins
-            and (r := row_identity_of(d.column.table.knowledge, d.column.name))
-        },
+        kind_columns={f"d{i}": r.instead for i, d in dims.items() if (r := identity_of(d))},
         newest_kept=_newest_kept(plan),
         carried=shown.carried,
         compared=tuple(

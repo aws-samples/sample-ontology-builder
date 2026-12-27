@@ -131,7 +131,7 @@ def bound_roster(
 
     keys = []
     for d in dimensions:
-        column = read(d.column) if _plain(d) else None
+        column = read(d.column) if d.plain else None
         name = read(d.name) if d.name is not None else None
         if column is None or (d.name is not None and name is None):
             raise unplanned  # which of its groups a thing of no row has is not known
@@ -188,18 +188,13 @@ def one_roster(rosters: Sequence[BoundRoster | None]) -> BoundRoster | None:
     return first
 
 
-def _plain(d: BoundDimension) -> bool:
-    """A breakdown by a column as it is: no bucket, range, label or presence."""
-    return d.grain is None and not d.bins and d.labels is None and d.rows_in is None
-
-
 def _source(column: BoundColumn, inner: BoundSpec | None) -> BoundColumn | None:
     """The column of a table that `column` is: itself, or the inner breakdown an inner
     result's column holds as it is; None for its figure, or a breakdown made of one."""
     if inner is None or column.table.id != "over":
         return column
     found = _inner_breakdown(column, inner)
-    if found is None or not _plain(found[0]):
+    if found is None or not found[0].plain:
         return None
     d, named = found
     return d.name if named else d.column
