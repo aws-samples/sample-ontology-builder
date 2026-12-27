@@ -25,6 +25,11 @@ A reading that takes a limit from one of its rules is given whatever else is rul
 (`rules_limiting`). "A stay of under 3 nights is not counted, nor one called off" was placed on
 the year's figure alone, and the figure of one stay, which another rule gave the 3 nights, was
 made with those called off (2026-12-27).
+
+A definition is no rule, and is given to another as one where it takes rows from it (`_no_class`).
+"Good: a tenth worn at most. Worn: more than that. One that ran under 5 hours is given no grade
+but is New" are three definitions, and which rule bears on what is asked of rules: Good was read
+without the 5 hours, and held every belt that had hardly run (2026-12-27).
 """
 
 import re
@@ -79,7 +84,7 @@ def rules_on(
     definition of one is ruled of that word; the definition is no rule of the other, and which
     of the two holds is their owner's to say."""
     asked, also = {plain(w) for w in words}, {plain(w) for w in beside}
-    of: dict[str, list[str]] = defaultdict(list)
+    of = _no_class(statements, bearings)
     for b in bearings.bearings:
         for thing in b.on:
             of[thing].append(b.statement)
@@ -96,6 +101,32 @@ def rules_on(
     taken = {*met, *(b.statement for b in bearings.bearings if b.every), *bearings.unread}
     taken -= {s.id for s in stated if s.kind not in BEARING and plain(s.term) not in asked}
     return _given([s for s in statements if s.id in taken], said)
+
+
+def _no_class(
+    statements: Sequence[DocumentStatement], bearings: DocumentBearings
+) -> dict[str, list[str]]:
+    """By each class of a scale, what its passage says is given no class: the definitions there
+    that say something is not done. The classes of a scale are two definitions of one passage or
+    more, besides that one, that one way of computing is ruled of. (What a definition lists is
+    none: a sum lists its parts as well.)"""
+    of_passage: dict[int, list[DocumentStatement]] = defaultdict(list)
+    for s in statements:
+        if s.kind == "definition" and s.term.strip():
+            of_passage[s.evidence.segment].append(s)
+    computed = [b.on for b in bearings.bearings if b.role == "computes"]
+    found: dict[str, list[str]] = defaultdict(list)
+    for defined in of_passage.values():
+        for aside in defined:
+            if aside.shape is None or not aside.shape.negated:
+                continue
+            others = [s for s in defined if plain(s.term) != plain(aside.term)]
+            for on in computed:
+                classes = [s for s in others if s.id in on]
+                if len({plain(s.term) for s in classes}) > 1:
+                    for s in classes:
+                        found[s.id].append(aside.id)
+    return found
 
 
 # What a rule says that makes the number another whatever is asked of it: what is counted and

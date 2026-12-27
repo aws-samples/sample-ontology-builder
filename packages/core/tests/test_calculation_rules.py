@@ -22,7 +22,7 @@ from core.documents.definition_rules import (
     rules_saying,
     words_changed,
 )
-from core.documents.model import DocumentStatement, Evidence
+from core.documents.model import DocumentStatement, Evidence, StatementShape
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     ReadCalculation,
@@ -196,6 +196,149 @@ def test_a_word_the_document_does_not_state_has_no_rules():
     assert mine not in beside
     assert beside == [r for r in rules_on(BOOK, KNOWN, ["Takings"], []) if r != mine]
     assert mine in rules_on(BOOK, KNOWN, ["Takings"], [], ["takings"])
+
+
+def defined(n: int, term: str, text: str, *, negated: bool = False, passage: int = 1):
+    """A definition of a passage, its shape as the reading model said it."""
+    made = said(n, "definition", text, term)
+    at = made.evidence.model_copy(update={"segment": passage})
+    return made.model_copy(update={"evidence": at, "shape": StatementShape(negated=negated)})
+
+
+# The grades of a machine's belts, each defined by itself, and what is given no grade.
+BELTS = {
+    "en": (
+        ("Grade", "Every belt is graded by how far it is worn."),
+        ("Good", "A belt worn by 10% at most is good."),
+        ("Worn", "A belt worn by more than 10% is worn."),
+        ("New", "A belt that ran for under 5 hours is not graded but written as new."),
+        ("The grade goes by the wear of the belt.", "Hours are read off the meter."),
+    ),
+    "ko": (
+        ("등급", "벨트마다 닳은 정도를 보고 등급을 매긴다."),
+        ("양호", "10%까지 닳은 벨트는 양호이다."),
+        ("마모", "10%보다 더 닳은 벨트는 마모이다."),
+        ("신품", "돌린 시간이 5시간이 안 되는 벨트는 등급을 매기지 않고 신품으로 적는다."),
+        ("등급은 벨트가 닳은 정도로 매긴다.", "시간은 계기에서 읽는다."),
+    ),
+    "ja": (
+        ("等級", "ベルトごとに摩耗の度合いを見て等級をつける。"),
+        ("良好", "摩耗が10%までのベルトは良好である。"),
+        ("摩耗", "摩耗が10%を超えるベルトは摩耗である。"),
+        ("新品", "運転が5時間に満たないベルトは等級をつけず、新品と書く。"),
+        ("等級はベルトの摩耗の度合いでつける。", "時間は計器で読む。"),
+    ),
+}
+
+
+def belts(lang: str = "en", negated: bool = True, passage: int = 1, **new: Any):
+    """The page on the grades, by the ids s1 to s6, and what its last word is otherwise."""
+    *words, last, (way, hours) = BELTS[lang]
+    each = [defined(n, *word) for n, word in enumerate(words, 1)]
+    last = defined(4, *last, negated=negated, passage=passage).model_copy(update=new)
+    return [*each, last, said(5, "rule", way), said(6, "rule", hours)]
+
+
+# The way of grading is ruled of the grade and its classes, and the meter of what says hours.
+GRADED = Bearing(statement="s5", on=["s1", "s2", "s3"], role="computes")
+METER = Bearing(statement="s6", on=["s4"], role="holds")
+
+
+@pytest.mark.parametrize("lang", BELTS)
+def test_what_is_given_no_class_is_a_rule_of_every_class_of_its_scale(lang):
+    page, known = belts(lang), bears(GRADED, METER)
+    grade, good, worn, new = (word for word, _ in BELTS[lang][:4])
+    way, hours = BELTS[lang][4]
+    for word, says in BELTS[lang][:3]:
+        found = [r.says for r in rules_on(page, known, [word], [says])]
+        # With it what is ruled of it, in the document's order.
+        assert found == [BELTS[lang][3][1], way, hours]
+    # Of a figure made of a class, and of the word as another document defines it.
+    assert rules_on(page, known, ["Good belts", good], [BELTS[lang][1][1]])[0].says == page[3].text
+    assert [r.says for r in rules_on(page, known, [], [], [worn])] == [page[3].text, way, hours]
+    # No class is a rule of what is given none; what is given with it already is said once.
+    assert [r.says for r in rules_on(page, known, [new], [page[3].text])] == [hours]
+    words = [page[0].text, page[3].text]
+    assert [r.says for r in rules_on(page, known, [grade, new], words)] == [way, hours]
+
+
+@pytest.mark.parametrize(
+    ("new", "graded", "given"),
+    [
+        ({}, {}, True),
+        # The way of grading was placed on what is given no grade as well.
+        ({}, {"on": ["s1", "s2", "s3", "s4"]}, True),
+        ({}, {"on": ["s2", "s3"]}, True),
+        # One class and what is none of it are no scale, nor is one word said twice.
+        ({}, {"on": ["s2", "s4"]}, False),
+        ({"term": "worn"}, {"on": ["s2", "s3"]}, False),
+        # It says only what it is; it stands on another page; it is a figure, or of no word.
+        ({"negated": False}, {}, False),
+        ({"shape": None}, {}, False),
+        ({"passage": 2}, {}, False),
+        ({"kind": "metric"}, {}, False),
+        ({"term": " "}, {}, False),
+        # What they have in common is no way of computing, or it is every word's.
+        ({}, {"role": "counts"}, False),
+        ({}, {"role": "shown"}, False),
+        ({}, {"role": None}, False),
+        ({}, {"on": [], "every": True}, False),
+    ],
+)
+def test_a_scale_is_the_words_of_one_page_that_one_way_of_computing_is_ruled_of(new, graded, given):
+    page = belts(**new)
+    rules = rules_on(page, bears(GRADED.model_copy(update=graded)), ["Good"], [page[1].text])
+    assert (page[3].text in [r.says for r in rules]) is given
+
+
+MILL = table(
+    "mill.belts",
+    [
+        column("belt_id", "string", "identifier"),
+        column("worn", "bigint", "measure", label="Worn, in %"),
+        column("hours", "bigint", "measure", label="Hours run"),
+    ],
+    key_columns=["belt_id"],
+)
+RAN = [("a", 5, 40), ("b", 5, 3), ("c", 30, 90), ("d", 10, 5), ("e", 30, 2)]
+
+
+@pytest.mark.parametrize("lang", BELTS)
+def test_it_is_taken_out_of_each_class_whose_own_limit_stays(lang):
+    """What is given no grade comes before every grade: of the belts each grade's own words
+    say, those that hardly ran are none of it, and no other belt becomes one."""
+    page, known, view = belts(lang), bears(GRADED, METER), snapshot([MILL])
+    of = {"table": "mill.belts"}
+    ran = {**of, "column": "hours", "op": ">=", "value": "5"}
+
+    def rows(d: DocumentDefinition, kept: dict, rules: list[Rule], *first: str):
+        use = [{"n": 1, "use": x} for x in first]
+        use += [{"n": 2, "use": "computed"}, {"n": 3, "use": "unchanged"}]
+        wrote = {"kind": "condition", "condition": kept, "rules": use}
+        found = held_to_words(view, d, (), as_written(wrote), rules)
+        if isinstance(found, list):
+            return [f.code for f in found]
+        belts_of = dc.alone(HeldDefinition.model_validate(found.held))
+        return run(view, belts_of, {"mill.belts": RAN})[0][-1]
+
+    for (word, says), sign, own, graded in (
+        (BELTS[lang][1], "<=", 3, 2),  # a, b and d; b hardly ran
+        (BELTS[lang][2], ">", 2, 1),  # c and e; e hardly ran
+    ):
+        d, rules = definition(word, says), rules_on(page, known, [word], [says])
+        limit = {**of, "column": "worn", "op": sign, "value": "10"}
+        assert rows(d, {"all_of": [limit, ran]}, rules, "computed") == graded
+        assert rows(d, limit, rules, "unchanged") == own
+        # Its own limit is no less its own for what comes before it, and none is held that
+        # does not say what it does with that.
+        assert rows(d, ran, rules, "computed") == ["number_unused"]
+        assert rows(d, limit, rules) == ["rule_unanswered"]
+
+
+def test_a_class_a_page_says_twice_is_one():
+    again = defined(7, "GOOD", "A good belt is left on.")
+    page, twice = [*belts(), again], GRADED.model_copy(update={"on": ["s2", "s7"]})
+    assert page[3].text not in [r.says for r in rules_on(page, bears(twice), ["Good"], [])]
 
 
 def test_a_word_s_own_sentence_is_not_all_that_is_counted_of_it_where_a_rule_says_more():

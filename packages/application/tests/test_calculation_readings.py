@@ -47,6 +47,7 @@ from core.documents.model import (
     DocumentStatement,
     Evidence,
     Segment,
+    StatementShape,
 )
 from core.knowledge.definition_structure import read_definition
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation, for_questions
@@ -1959,6 +1960,56 @@ def test_a_rule_of_another_word_or_said_of_none_leaves_a_sentence_as_it_is(reade
     ruled(reader, "guide", {rule: word}, says)
     del reader.files.items[bearings_key("p", "guide", 1)]
     assert reader(KNOWN, [far], InMemoryExpansionRepository()) == [far] and not given
+
+
+# Two grades of a move, and what is given none.
+GRADES = {
+    "en": (
+        ("Far", "A move over 5 is far."),
+        ("Near", "A move of 5 or less is near."),
+        ("Unread", "A move with no reading is not graded but written as unread."),
+        "The grade goes by the distance.",
+    ),
+    "ko": (
+        ("원거리", "5를 넘는 이동은 원거리이다."),
+        ("근거리", "5까지의 이동은 근거리이다."),
+        ("미측정", "잰 값이 없는 이동은 등급을 매기지 않고 미측정으로 적는다."),
+        "등급은 거리로 매긴다.",
+    ),
+    "ja": (
+        ("遠距離", "5を超える移動は遠距離である。"),
+        ("近距離", "5までの移動は近距離である。"),
+        ("未計測", "計測値のない移動は等級をつけず、未計測と書く。"),
+        "等級は距離でつける。",
+    ),
+}
+
+
+@pytest.mark.parametrize("lang", GRADES)
+def test_a_grade_is_read_with_what_its_page_says_is_given_none(reader, monkeypatch, lang):
+    """2026-12-27: a grade whose own sentence says its limits was held for every thing, those the
+    page gives no grade among them: which rule bears on it was asked of rules alone."""
+    *words, way = GRADES[lang]
+    given = rules_given(monkeypatch)
+    ruled(reader, "guide", {way: words[0][0]}, role="computes")
+    page = load_analysis(reader.files, "p", "guide", 1)
+    assert page is not None
+    [rule] = [s for s in page.statements if s.kind == "rule"]
+    shapes = [StatementShape(), StatementShape(), StatementShape(negated=True)]
+    page.statements = [
+        rule.model_copy(
+            update={"id": f"d{n}", "kind": "definition", "term": word, "text": says, "shape": shape}
+        )
+        for n, ((word, says), shape) in enumerate(zip(words, shapes, strict=True))
+    ] + [rule]
+    save_analysis(reader.files, page)
+    key = bearings_key("p", "guide", 1)
+    kept = DocumentBearings.model_validate_json(reader.files.get_json(key))
+    kept.bearings[0].on = ["d0", "d1"]
+    reader.files.put_json(key, kept.model_dump_json())
+    far = said(*words[0], structure=FAR_ROWS, usable=True)
+    reader(KNOWN, [far], InMemoryExpansionRepository())
+    assert given == {words[0][0]: [words[2][1], way]}
 
 
 def test_the_figures_come_first_then_the_words_and_last_what_a_sentence_says_whole(
