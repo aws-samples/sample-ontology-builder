@@ -54,9 +54,9 @@ def sketch_sql(database: str, table: str, where: str, columns: list[Column]) -> 
     limits = " ".join(f"WHEN {literal(c.name)} THEN {sketch_limit(c.shift)}" for c in columns)
     return (
         f"WITH s AS (SELECT {selected} FROM {ident(database)}.{ident(table)}{where}), "
-        "u AS (SELECT k, v FROM s "
+        "u AS (SELECT m.k, m.v FROM s "
         f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
-        "WHERE v IS NOT NULL AND length(v) BETWEEN 1 AND 100), "
+        "WHERE m.v IS NOT NULL AND length(m.v) BETWEEN 1 AND 100), "
         "hashed AS (SELECT DISTINCT k, v, "
         "from_big_endian_64(substr(md5(to_utf8(v)), 1, 8)) AS h FROM u), "
         f"kept AS (SELECT k, v, h FROM hashed WHERE h <= CASE k {limits} END) "
@@ -154,9 +154,9 @@ def lookup_sql(
     selected = ", ".join(ident(c.name) for c in columns)
     return (
         f"WITH s AS (SELECT {selected} FROM {ident(database)}.{ident(table)}{where}), "
-        "u AS (SELECT k, v FROM s "
+        "u AS (SELECT m.k, m.v FROM s "
         f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
-        "WHERE v IS NOT NULL) "
+        "WHERE m.v IS NOT NULL) "
         f"SELECT DISTINCT k, v FROM u WHERE v IN ({', '.join(literal(v) for v in values)})"
     )
 

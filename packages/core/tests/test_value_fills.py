@@ -135,7 +135,7 @@ def test_no_more_is_read_for_it_than_is_worth_the_scan():
 def on_duck(sql: str) -> str:
     """The query as DuckDB runs it: a map's entries as rows."""
     made = sqlglot.transpile(sql, read="trino", write="duckdb")[0]
-    rows = r"LATERAL (SELECT UNNEST(\1) AS k, UNNEST(\2) AS v) AS m"
+    rows = r"LATERAL (SELECT UNNEST(\1), UNNEST(\2)) AS m(k, v)"
     made, n = re.subn(r"UNNEST\(MAP\((\[.*?\]), (\[.*?\])\)\) AS m\(k, v\)", rows, made)
     assert n == 1, made
     return made
