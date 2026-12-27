@@ -169,6 +169,10 @@ class Settings(BaseSettings):
     # Whether what each rule of a document bears on is read as it is published, for a
     # question to be given a figure's rules with it (core.documents.bearings).
     document_bearings: bool = True
+    # Whether a question back the QuerySpec's writer asks is read once more by it before the
+    # person is asked: what is settled left out, what else is open put in, or the answer
+    # written in its place (core.query.second_look).
+    second_look: bool = True
     # Whether the later paths are asked for less: not for a form they have no value of, all
     # of them once more only where one lacked a table, SQL that did not run written again
     # in its own place (core.query.lean), a query's writer told to call its tool and not

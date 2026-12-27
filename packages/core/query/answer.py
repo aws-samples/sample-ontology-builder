@@ -36,6 +36,7 @@ from core.query import (
     given_numbers,
     joined_text,
     period_coverage,
+    second_look,
     spec_edit,
     told_parts,
     whole_list,
@@ -859,6 +860,7 @@ def _by_spec(
     part: bool = False,
     chosen: Sequence[str] = (),
     fresh: Fresh | None = None,
+    look_again: bool = False,
 ) -> tuple[Answer, Fallthrough | None]:
     """The QuerySpec path, and why a later path should try when it did not answer.
     `chosen`: the members of a family (one per game) the person picked earlier in the
@@ -894,6 +896,7 @@ def _by_spec(
             part=part,
             chosen=chosen,
             fresh=fresh,
+            look_again=look_again,
             sent_back=sent_back,
             stands=stands,
         )
@@ -1292,6 +1295,7 @@ def _spec_path(
     part: bool,
     chosen: Sequence[str],
     fresh: Fresh | None,
+    look_again: bool,
     sent_back: list[Note],
     stands: list[Answer],
 ) -> tuple[Answer, Fallthrough | None]:
@@ -1353,6 +1357,9 @@ def _spec_path(
             update={"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}
         ), failure
 
+    def read(state: AttemptState) -> Authored:
+        return author_reading(engine, state, question, hinted, today, history, answered, chosen)
+
     def not_of_the_period(words: Sequence[str]) -> tuple[Answer, Fallthrough | None]:
         if state.doubted:
             return state.doubted
@@ -1397,6 +1404,11 @@ def _spec_path(
     # its second right but for a period that quoted no words, was refused for the period: no
     # reading was left to tell it so).
     unread_spent = 0
+    # The reading its writer gave of its own question back, shown to it before the person is
+    # (second_look): read next in place of one written anew, once, whichever reading asked
+    # (`look_spent`). It takes no other check's turn, and is checked as the one before it was.
+    looked_at: Authored | None = None
+    look_spent = 0
     from core.query import measurement_source
 
     source_review = measurement_source.SourceReview()
@@ -1408,16 +1420,19 @@ def _spec_path(
         # of (paths_apart), and those asked which of two numbers was meant: they take no other
         # check's turn, each still sends its reading back once.
         tries = attempt - unsaid_spent - partial_spent - missing_spent - which_spent
-        tries -= lacking_spent + unread_spent
-        if not state.can_read(attempt):
+        tries -= lacking_spent + unread_spent + look_spent
+        second = looked_at is not None
+        if not (second or state.can_read(attempt)):
             break
-        on_step("retry" if attempt else "interpret")
+        if not second:
+            on_step("retry" if attempt else "interpret")
         started = time.monotonic()
         try:
-            authored = author_reading(
-                engine, state, question, hinted, today, history, answered, chosen
-            )
-            result.tokens = _added(result.tokens, authored.tokens)
+            if looked_at is not None:
+                authored, looked_at = looked_at, None
+            else:
+                authored = read(state)
+                result.tokens = _added(result.tokens, authored.tokens)
         except (ContextTooLarge, ModelBusy) as error:
             if state.via_repair is not None:
                 return refused_via()
@@ -1540,7 +1555,7 @@ def _spec_path(
         )
         guess_said = read_as(state.snapshot, authored.spec, answered, person)
         # The code's own question is asked as it wrote it, the writer's as the person is asked.
-        spec = as_asked(written, answered) if written is authored.spec else written
+        spec = as_asked(written, answered, second) if written is authored.spec else written
         if (word := asked_again(state.snapshot, written, spec, answered)) is not None:
             if not partial_spent and not authored.replayed and state.via_repair is None:
                 # Its one figure asked already and still not computable: the rest of the
@@ -1584,7 +1599,7 @@ def _spec_path(
         # hand otherwise, or by an id held nowhere, sent back with the reading's other
         # repairs once (below), then applied over or refused, never silent.
         held_checked = (
-            attempt == partial_spent + unread_spent
+            attempt == partial_spent + unread_spent + look_spent
             and not authored.replayed
             and state.via_repair is None
         )
@@ -1682,7 +1697,8 @@ def _spec_path(
         from core.query import condition_coverage, restricting_words, untold_values
         from core.query.restricting_words import ASK_CLARIFY
 
-        checked = attempt == partial_spent + missing_spent + unread_spent and not authored.replayed
+        first = attempt == partial_spent + missing_spent + unread_spent + look_spent
+        checked = first and not authored.replayed
         # A value the person's answers in hand quote that the spec, writing labels, does not
         # write as told (told_parts.spec_quotes_unheld) is held to whichever reading answers,
         # not to the first written alone: one before it unreadable, or not compiled, never
@@ -2205,6 +2221,26 @@ def _spec_path(
             # Read so again, or a total up to a day, or stated on a date these rows do not
             # reach: a later path, told so, writes it in SQL.
             return refused, _fell("compile", sense_refused, code=reading.code)
+        if (
+            ended is not None
+            and look_again
+            and not look_spent
+            and written is authored.spec
+            and _asks_itself(spec, ended[0])
+        ):
+            # Its writer's own question back: shown to it before the person sees it, and read
+            # as it writes it again, asked or answered; as it was where neither is better.
+            started = time.monotonic()
+            shown = replace(state, failed=(authored.spec, second_look.look_again()))
+            looked_at, spent = second_look.looked(ended[0], partial(read, shown))
+            result.tokens = _added(result.tokens, spent)
+            result.elapsed_ms["intent"] += int((time.monotonic() - started) * 1000)
+            if looked_at is None:
+                return ended[0].model_copy(
+                    update={"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}
+                ), ended[1]
+            look_spent, state = 1, replace(state, readings=state.readings + 1)
+            continue
         if ended is not None:
             return ended
         from core.query.alike_tables import _read as spec_tables
@@ -2750,6 +2786,13 @@ FORMULA_SHAPE = "definition.formula"
 FORMULA_SENT_BACK = "sent_back.formula_uncomputed"
 # The code a reading is sent back by whose period names no date of the rows it counts.
 PERIOD_UNDATED = "sent_back.period_undated"
+
+
+def _asks_itself(spec: QuerySpec, given: Answer) -> bool:
+    """Whether a spec's question back, as `given` asks it, is of its writer's own words: not
+    of a service, which the code asks for it (service_before_definition)."""
+    asked = given.status == "needs_clarification" and not spec.answerable
+    return asked and spec.clarify is not None and not asks_service(spec.clarify)
 
 
 def _gate_code(shape: str) -> str:
@@ -5198,6 +5241,7 @@ def _cascade(
     stopped: Stopped | None = None,
     spec_aside: bool = False,
     lean: bool = False,
+    look_again: bool = False,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -5224,7 +5268,8 @@ def _cascade(
     `spec_aside`: the QuerySpec is not asked (SPEC_ASIDE): the later paths read the
     question, and none answering, it ends as a choice not applied (choice_repeated).
     `lean`: a later path with no value of a form the QuerySpec read the question as asking
-    for is not asked, and why is said (lean.askable).
+    for is not asked, and why is said (lean.askable). `look_again`: a question back the
+    QuerySpec's writer asks is read once more by it before the person is asked (second_look).
     """
     step = on_step or (lambda _: None)
     check_stopped(stopped)
@@ -5259,6 +5304,7 @@ def _cascade(
                 part=part,
                 chosen=chosen,
                 fresh=fresh,
+                look_again=look_again,
             )
             run["outcome"] = first.status
     first, fell = _held(first, fell, snapshot, question)

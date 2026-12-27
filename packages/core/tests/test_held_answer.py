@@ -122,6 +122,16 @@ def test_a_formula_written_by_hand_otherwise_is_sent_back_once_then_the_referenc
     assert "[held.hand_written]" in sent and d.id in sent
 
 
+def test_written_by_hand_in_place_of_a_question_back_it_is_sent_back_as_a_first_reading_is():
+    d = score()
+    asks = {"kind": "term", "term": "order", "question": "By what order?", "options": []}
+    asking = {"answerable": False, "clarify": asks}
+    engine = Writes([asking, by_customer(SWAPPED), by_customer({"definition": d.id})])
+    found = asked(engine, d, look_again=True)
+    assert rows(found) == RIGHT and len(engine.asked) == 3
+    assert "[held.hand_written]" in str(engine.asked[2].failed[1])
+
+
 def test_written_otherwise_twice_it_is_applied_over_and_said():
     d = score()
     found = asked(Writes([by_customer(SWAPPED)]), d)

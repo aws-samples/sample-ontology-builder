@@ -44,6 +44,7 @@ from core.query.observation_order import writer_system
 from core.query.prompt_knowledge import description_shown, source_says
 from core.query.rules_unheld import as_listed
 from core.query.rules_unheld import asked_of as asks_rules_unheld
+from core.query.second_look import LookAgain
 from core.query.spec import AlsoAsked, QuerySpec
 from core.query.spec_edit import SpecEdit, edit_of
 from core.query.text_lists import read_as_lists
@@ -649,6 +650,8 @@ class InvalidSpec:
         return self.diagnostic
 
 
+# A spec sent back, and what its writer is told of it: why it did not hold, or, of its own
+# question back, to look at it once more (second_look.LookAgain).
 type SpecFailure = tuple[QuerySpec | None, str | InvalidSpec]
 
 
@@ -867,6 +870,8 @@ def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[st
 
         # A held definition the code placed is sent back as the reference it was written as.
         given = json.loads(as_written(collapsed(spec)).model_dump_json())
+        if isinstance(error, LookAgain):
+            return _called(given, error, "success")
         retry = (
             f"이 spec으로는 답하지 못했습니다: {error}\n"
             "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
@@ -887,8 +892,13 @@ def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[st
             " 기록 목록의 기준 테이블을 records_from.table에 명시하세요. "
             "출력 컬럼 순서로 추측하지 마세요."
         )
+    return _called(given, retry, "error")
+
+
+def _called(given: Any, told: str, status: str) -> list[dict[str, Any]]:
+    """A record_query call with the input `given`, and its result `told`."""
     call = {"toolUseId": _SENT_BACK_ID, "name": "record_query", "input": given}
-    result = {"toolUseId": _SENT_BACK_ID, "content": [{"text": retry}], "status": "error"}
+    result = {"toolUseId": _SENT_BACK_ID, "content": [{"text": str(told)}], "status": status}
     return [
         {"role": "assistant", "content": [{"toolUse": call}]},
         {"role": "user", "content": [{"toolResult": result}]},

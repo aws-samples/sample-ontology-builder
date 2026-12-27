@@ -245,6 +245,9 @@ class QuestionRunner(TermLearning, NewestData):
     direct: bool = True
     # Whether an answer the QuerySpec gave is read once more against its question.
     review: bool = True
+    # Whether a question back its writer asks is read once more by it before the person is
+    # asked (core.query.second_look, settings.second_look).
+    second_look: bool = False
     # Who writes the QuerySpec (core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
     membership_writes: bool = False
@@ -1980,6 +1983,7 @@ class QuestionRunner(TermLearning, NewestData):
                     response_language=response_language,
                     spec_aside=spec_aside,
                     lean=self.lean_paths,
+                    look_again=self.second_look,
                 )
                 attempt["outcome"] = found.status
                 attempt["failures"] = [

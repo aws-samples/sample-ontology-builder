@@ -941,7 +941,7 @@ def test_several_such_words_are_asked_together_each_as_what_it_was_read_as():
 
 
 def test_no_more_words_are_asked_at_once_than_a_reply_can_hold():
-    words = [f"말{letter}" for letter in "가나다라마바사아"]
+    words = [f"말{letter}" for letter in "가나다라마바사아자"]
     asking = assumed_asked(SNAPSHOT, guessed(*words), None).clarify
     assert asking is not None
     assert [asking.term, *(w.term for w in asking.also)] == words[:ASKED_TOGETHER]

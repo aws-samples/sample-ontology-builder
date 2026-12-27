@@ -88,7 +88,7 @@ def answered_word(
 
 
 # The most words one question back asks about together: its term and the others.
-ASKED_TOGETHER = 6
+ASKED_TOGETHER = 8
 
 
 def _given(answered: Sequence[Mapping[str, str]] | None) -> dict[str, str]:
@@ -130,14 +130,17 @@ def formula_unsaid(asking: Clarification, answered: Sequence[Mapping[str, str]] 
     return ""
 
 
-def as_asked(spec: QuerySpec, answered: Sequence[Mapping[str, str]] | None) -> QuerySpec:
+def as_asked(
+    spec: QuerySpec, answered: Sequence[Mapping[str, str]] | None, whole: bool = False
+) -> QuerySpec:
     """The spec's question back as the person is asked it: in the writer's own words, which
     may ask more than its words (an order, a day, how many), then the words it asks with them
     (`also`, kept to those still to ask: _together) that its text leaves out. A computed
     figure offered options (columns, none of them the calculation) is asked in the code's
     words instead, with none; asked so already in this question (`answered`), it is refused,
-    its reason saying the formula is unsaid, never asked a third time. Any other spec is
-    returned as it is."""
+    its reason saying the formula is unsaid, never asked a third time. `whole`: its writer
+    wrote it told to ask all that is open (second_look), so its text stands as it is, a
+    computed figure's options alone left out. Any other spec is returned as it is."""
     first = spec.clarify
     if spec.answerable or first is None:
         return spec
@@ -147,6 +150,10 @@ def as_asked(spec: QuerySpec, answered: Sequence[Mapping[str, str]] | None) -> Q
             update={"clarify": None, "reason": asked("formula_unsaid", options="", word=word)}
         )
     words = words_asked(asking)
+    if whole and asking.question.strip():
+        if asks_formula(asking) and asking.options:
+            asking = asking.model_copy(update={"options": []})
+        return spec if asking is first else spec.model_copy(update={"clarify": asking})
     if asks_formula(asking) and (first.options or not first.question.strip()):
         asked_in = _asking(words)
     else:

@@ -2298,6 +2298,9 @@ export class AppStack extends Stack {
       KNORIA_NAMED_RULES: process.env.KNORIA_NAMED_RULES ?? '',
       // The later paths are asked for less of a question they cannot answer (core/query/lean.py).
       KNORIA_LEAN_PATHS: process.env.KNORIA_LEAN_PATHS ?? '',
+      // A question back its writer asks is read once more by it before the person is asked
+      // (core/query/second_look.py). On unless set to 0.
+      KNORIA_SECOND_LOOK: process.env.KNORIA_SECOND_LOOK ?? '',
       // How many of its parts are answered at once (application/analysis/deadlines.py).
       KNORIA_PARTS_AT_ONCE: process.env.KNORIA_PARTS_AT_ONCE ?? '',
       // Whether the first of them are answered in the question's own worker run.
