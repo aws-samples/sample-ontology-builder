@@ -390,6 +390,46 @@ def test_letters_are_a_word_of_the_words_and_no_part_of_one(said, letters, stand
     assert dc._stands(letters, said) is stand
 
 
+UNITS = {
+    "en": ("The hum of a machine is kept in hertz, and its load is told in kilohertz.", "kilo"),
+    "ko": ("기계의 소리는 헤르츠로 적고, 부하는 킬로헤르츠로 말한다.", "킬로"),
+    "ja": ("機械の音はヘルツで記録し、負荷はキロヘルツで表す。", "キロ"),
+}
+
+
+@pytest.mark.parametrize("language", UNITS)
+def test_how_many_of_one_unit_another_is_is_said_by_its_name(language):
+    said, letters = UNITS[language]
+    d = definition("Load", said, kind="metric")
+    wrote = {"kind": "figure", "figure": "checks.noise / 1000", "says_how": said}
+    assert codes_of(read_as(d, wrote)) == ["number_invented"]
+    found = read_as(d, wrote | {"numbers": [{"words": letters, "value": 1000}]})
+    assert found.held and found.in_letters == {letters: 1000}
+
+
+@pytest.mark.parametrize(
+    ("said", "letters", "n", "stand"),
+    [
+        ("kept in hertz, told in Kilohertz", "kilo", 1000, True),
+        ("told in kilohertz, kept in Hertz", "kilo", 1000, True),
+        ("kept in g and told in kg", "k", 1000, True),
+        ("kept in metres and told in centimetres", "centi", 0.01, True),
+        # The words say no unit it could be so many of.
+        ("told in kilohertz", "kilo", 1000, False),
+        ("kept in megahertz, told in kilohertz", "kilo", 1000, False),
+        # No unit is another two, four or twelve times over by its name.
+        ("a teen is over fourteen", "four", 4, False),
+        ("some lets of twelve, and twelvelets", "twelvelets", 12, True),
+        ("lets of twelvelets", "twelve", 12, False),
+    ],
+)
+def test_letters_joined_to_a_unit_stand_where_the_words_say_the_unit_too(said, letters, n, stand):
+    d = definition("Load", said)
+    [told] = [dc.NumberSaid(words=letters, value=n)]
+    reading = dc.Reading(dc.Record(kind="none", numbers=[told]), None, None, None)
+    assert bool(dc._spelled(reading, d.meaning)) is stand
+
+
 @pytest.mark.parametrize(
     ("said", "letters"),
     [

@@ -2540,7 +2540,7 @@ def _spelled(reading: Reading, words: str) -> list[NumberSaid]:
         and n.value != 1
         and said
         and not any(map(str.isdecimal, said))
-        and _stands(n.words.strip(), words)
+        and _stands(n.words.strip(), words, unit=_power_of_ten(n.value))
     ]
 
 
@@ -2553,10 +2553,18 @@ def _in_letters(reading: Reading, words: str, needed: Set[Decimal]) -> dict[str,
     }
 
 
-def _stands(letters: str, words: str) -> bool:
+def _power_of_ten(n: float) -> bool:
+    """Whether a number is as one unit is of another by its name (kilo, centi)."""
+    _, digits, _ = exact(n).normalize().as_tuple()
+    return digits == (1,)
+
+
+def _stands(letters: str, words: str, *, unit: bool = False) -> bool:
     """Whether letters stand in words as a word by itself. After them another word may be
     written on ("五分", "세시간", "five-minute"); before them none, where a script leaves spaces
-    between its words, and no numeral where it leaves none ("三" of "十三")."""
+    between its words, and no numeral where it leaves none ("三" of "十三"). Letters that say
+    how many of one unit another is (`unit`) are written together with it in every script: they
+    stand where the words say that unit by itself too ("kilo" of kilohertz, beside hertz)."""
     written_so = r"\s+".join(map(re.escape, letters.split()))
     for m in re.finditer(written_so, words, re.IGNORECASE):
         before, after = words[: m.start()][-2:], words[m.end() :][:1]
@@ -2564,7 +2572,9 @@ def _stands(letters: str, words: str) -> bool:
         if _SPACED.match(letters[0]) and joined and not _UNSPACED.match(before[-1:]):
             continue
         if _LATIN.match(letters[-1]) and _LATIN.match(after):
-            continue
+            of = _LATIN_WORD.match(words, m.end())
+            if not unit or of is None or not _stands(of[0], words):
+                continue
         if any(unicodedata.numeric(x, None) is not None for x in (before[-1:], after) if x):
             continue
         return True
@@ -2573,6 +2583,7 @@ def _stands(letters: str, words: str) -> bool:
 
 # Scripts that leave spaces between their words, and those that leave none.
 _LATIN = re.compile(r"[A-Za-z\u00c0-\u024f]")
+_LATIN_WORD = re.compile(rf"{_LATIN.pattern}+")
 _SPACED = re.compile(r"[A-Za-z\u00c0-\u024f\uac00-\ud7a3]")
 _UNSPACED = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
 
