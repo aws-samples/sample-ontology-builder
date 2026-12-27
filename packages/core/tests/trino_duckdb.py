@@ -99,6 +99,12 @@ def _of_one_type(tree: exp.Expression) -> None:
             raise TypeMismatch(f"TYPE_MISMATCH: values of one type: {node.sql('trino')[:200]}")
 
 
+def _asks_of_an_item(node: exp.Array) -> bool:
+    """Whether an array's first item is no query and holds one (CASE WHEN EXISTS (...))."""
+    first = next(iter(node.expressions), None)
+    return first is not None and not isinstance(first, exp.Query) and bool(first.find(exp.Query))
+
+
 def _rewrite(node: exp.Expression) -> exp.Expression:
     if (
         isinstance(node, exp.Struct)
@@ -146,6 +152,9 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         return sqlglot.parse_one(f"struct_pack(lng := {lng}, lat := {lat})", read="duckdb")
     if isinstance(node, exp.StDistance):
         return sqlglot.parse_one(_great_circle(node.this, node.expression), read="duckdb")
+    if isinstance(node, exp.Array) and _asks_of_an_item(node):
+        # sqlglot takes an array whose first item holds a query for ARRAY(<query>).
+        return exp.Anonymous(this="LIST_VALUE", expressions=list(node.expressions))
     if isinstance(node, exp.Format):
         return exp.Anonymous(this="PRINTF", expressions=[node.this, *node.expressions])
     if (

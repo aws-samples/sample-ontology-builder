@@ -73,3 +73,14 @@ def test_a_rewrite_inside_a_percentile_is_kept_too():
     assert "DATESUB" in translated.upper() and "DATE_DIFF" not in translated.upper()
     # 40 minutes: no complete hour (date_diff would say 1, an hour boundary crossed).
     assert duckdb.connect().execute(translated).fetchall() == [(0,)]
+
+
+def test_an_array_whose_first_item_asks_of_other_rows_is_an_array():
+    """Trino's ARRAY[...] of an item kept where another table has rows: a first or last value held
+    by a condition on that table is written so (definition table measure.first_last)."""
+    db = duckdb.connect()
+    db.sql("CREATE TABLE kept AS SELECT 1 AS id")
+    db.sql("CREATE TABLE seen AS SELECT * FROM (VALUES (1, 5), (2, 7)) t(id, n)")
+    item = "CASE WHEN EXISTS (SELECT 1 FROM kept AS k WHERE k.id = s.id) THEN s.n END"
+    sql = f"SELECT ARRAY[{item}, s.n], ARRAY[s.n] FROM seen AS s ORDER BY s.id"
+    assert db.sql(to_duckdb(sql)).fetchall() == [([5, 5], [5]), ([None, 7], [7])]
