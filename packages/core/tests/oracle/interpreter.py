@@ -1058,7 +1058,7 @@ def _refuse_no_part(data: Data, conditions: Iterable[Condition]) -> None:
         if c.op == "between" and len(written) == 2:
             low, high = written
             if (float(low) > float(high)) if read[1] in _PART_RANGE else low > high:
-                raise Undefined("filter.between", f"{c.column}: {low} to {high}")
+                raise Undefined("filter.between_order", f"{c.column}: {low} to {high}")
 
 
 def _leaf_columns(leaf: Any) -> list[tuple[str, str, tuple[str, ...]]]:

@@ -81,6 +81,7 @@
   "fill.unlisted": "{{dimension}}: no single table is known to register every item this column names, so items without rows could be missing. Keep fill, and break down by a column of the table that registers them.",
   "fill.which_table": "{{dimension}}: more than one table registers these values ({{tables}}), so which table's items to show in full is not decided. Break down by a column of the table you mean.",
   "filter.between": "The between condition on {{column}} requires two values: [lower value, upper value].",
+  "filter.between_order": "{{column_label}}: the range from {{first}} to {{second}} starts after it ends, so it was not calculated. For a span that runs past midnight, or past the end of a week or a year, ask for its two parts: from 22 to midnight, and from midnight until before 6.",
   "filter.code_set_column": "The code set {{code_set}} is not a code set for {{column}}.",
   "filter.code_set_day": "Membership in code set {{code_set}} varies by day, but rows in {{table}} have no date and the dictionary's latest date is unknown.",
   "filter.code_set_op": "A code set condition on {{column}} only supports in (included in the set) or not in (excluded from the set), with values left empty: {{op}}.",

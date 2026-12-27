@@ -16,6 +16,7 @@ from core.knowledge.date_parts import PARTS, part_of, split, with_parts
 from core.knowledge.json_columns import own_columns
 from core.query.asked_words import READER
 from core.query.plan import PlanRefusal, answer_rows
+from core.query.refusals import KO, to_person
 from core.query.spec import (
     Case,
     CaseBranch,
@@ -304,13 +305,109 @@ def test_a_range_over_midnight_is_two_and_never_one_turned_round():
     for part, late, early in (("hour_of_day", "22", "6"), ("time_of_day", "22:00", "06:00")):
         turned = asked(count(), filters=[on(part, "between", [late, early])])
         code, said = refused(known, turned)
-        assert (code, said["column"]) == ("filter.between", f"{POURS}.poured_at.{part}")
+        assert (code, said["column"]) == ("filter.between_order", f"{POURS}.poured_at.{part}")
+        assert (said["first"], said["second"]) == (late, early)
         ranges = [on(part, ">=", late), on(part, "<", early)]
         night = asked(count(), filters=[ConditionTree(any_of=ranges)])
         assert run(known, night, rows) == [(4,)]
         # Not at night: the two at its ends, and the one nobody knows the time of.
         day = asked(count(), filters=[ConditionTree(none_of=ranges)])
         assert run(known, day, rows) == [(3,)]
+
+
+def turned_round(part: str, late: str, early: str, of: str = "poured_at") -> QuerySpec:
+    return asked(count(), filters=[on(part, "between", [late, early], of)])
+
+
+def parts_refused():
+    """(spec, knowledge) each refused as the plan's (test_plan_check's every code)."""
+    return [(turned_round("hour_of_day", "22", "6"), snapshot([waterings()]))]
+
+
+@pytest.mark.parametrize(
+    "part, late, early",
+    [
+        ("hour_of_day", "22", "6"),
+        ("day_of_week", "5", "1"),
+        ("month_of_year", "11", "2"),
+        ("days_left_in_month", "10", "9"),  # numbers, though the text "10" is before "9"
+        ("time_of_day", "22:00", "06:00"),
+        ("date", "2026-03-02", "2026-03-01"),
+        ("year_month", "2026-03", "2025-12"),
+    ],
+)
+def test_the_definition_refuses_a_range_turned_round_by_the_same_code(part, late, early):
+    from oracle.interpreter import Undefined, interpret
+
+    known = snapshot([waterings()])
+    assert refused(known, turned_round(part, late, early))[0] == "filter.between_order"
+    with pytest.raises(Undefined) as undefined:
+        interpret(known, turned_round(part, late, early), {POURS: []})
+    assert (undefined.value.code, undefined.value.strict) == ("filter.between_order", True)
+    # Its ends the right way round, or both the same, it is a range as any other.
+    for low, high in ((early, late), (early, early)):
+        compiled(known, turned_round(part, low, high))
+        interpret(known, turned_round(part, low, high), {POURS: []})
+
+
+def test_a_range_turned_round_is_said_to_the_person_without_the_spec_s_words():
+    """The writer is told how such a range is written; the person which range was not counted,
+    by the date's own name, in the language they read."""
+    labels = {
+        "ko": "물 준 때의 시(0~23)",
+        "en": "물 준 때 (hour, 0 to 23)",
+        "ja": "물 준 때の時(0~23)",
+    }
+    for language, label in labels.items():
+        reader = READER.set(language)
+        try:
+            code, params = refused(snapshot([waterings()]), turned_round("hour_of_day", "22", "6"))
+        finally:
+            READER.reset(reader)
+        said = to_person(code, params, language)
+        assert said is not None and said.startswith(label)
+        assert not any(x in said for x in ("between", "any_of", "hour_of_day", "{", ">=", "—"))
+        told = KO[code].format(**params)
+        assert all(x in told for x in (f"{POURS}.poured_at.hour_of_day", "any_of", ">= 22", "< 6"))
+
+
+def test_a_range_turned_round_is_mended_when_it_is_told():
+    """From the question to its answer: the writer is told once, writes the two conditions, and
+    the night on either side of midnight is counted."""
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer
+
+    known = snapshot([waterings()])
+    night = [on("hour_of_day", ">=", "22"), on("hour_of_day", "<", "6")]
+    written = [
+        turned_round("hour_of_day", "22", "6"),
+        asked(count(), filters=[ConditionTree(any_of=night)]),
+    ]
+    told, sent = [], []
+
+    class Writer:
+        def converse(self, **request):
+            told.append(str(request["messages"]))
+            spec = written[min(len(told), 2) - 1].model_dump(mode="json")
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    def run_sql(source, sql, *_):
+        sent.append(sql)
+        return QueryResult(columns=["m0"], rows=[["2"]], scanned_bytes=0)
+
+    found = answer(
+        "How many waterings were poured from 22 to 6?",
+        known,
+        client=Writer(),
+        model_id="m",
+        run_sql=run_sql,
+        today=date(2026, 4, 1),
+    )
+    assert (found.status, found.rows, len(told), len(sent)) == ("answered", [["2"]], 2, 1)
+    assert "filter.between_order" not in told[0] and "[filter.between_order]" in told[1]
 
 
 def test_numbers_of_a_part_are_compared_as_numbers():

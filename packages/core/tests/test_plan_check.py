@@ -86,6 +86,7 @@ from core.query.spec import (
 from core.sqltree import DIALECT
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_date_parts import parts_refused
 from test_dead_join_paths import unmet_refused
 from test_family_partitions import combined_refused
 from test_join_days import BY_COUNTRY as DAYS_ASKED
@@ -1594,6 +1595,8 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, k) for s, k in median_refused()),
         # Every one of the things of a breakdown (test_plan_roster.py).
         *(_refusal(s, k) for s, k in roster_refused()),
+        # A part of a date (test_date_parts.py).
+        *(_refusal(s, k) for s, k in parts_refused()),
     }
 
 

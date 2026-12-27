@@ -245,6 +245,12 @@ PLAN = {
         "정하지 않습니다. 그 테이블의 컬럼으로 나누세요."
     ),
     "filter.between": "조건 {column} between에는 [낮은 값, 높은 값] 두 값을 씁니다.",
+    "filter.between_order": (
+        "조건 {column}({column_label})의 between은 [낮은 값, 높은 값]인데 {first}이(가) "
+        "{second}보다 뒤라 맞는 행이 없습니다. 22시부터 6시처럼 자정을 넘는 구간은 두 조건의 "
+        "any_of로 씁니다: >= 22, < 6. 금요일부터 월요일처럼 주나 해의 끝을 넘는 구간도 "
+        "any_of입니다: >= 5, <= 1."
+    ),
     "filter.code_set_column": "코드 묶음 {code_set}은(는) {column}의 코드 묶음이 아닙니다.",
     "filter.code_set_day": (
         "코드 묶음 {code_set}에 드는지는 날마다 다른데, {table}의 행에는 그 날이 없고 "
@@ -761,6 +767,7 @@ PERSON = frozenset(
         "expression.not_number",
         "expression.value_unheld",
         "figure.parent_over_child_rows",
+        "filter.between_order",
         "filter.empty_list",
         "filter.value_unchecked",
         "gap.between",

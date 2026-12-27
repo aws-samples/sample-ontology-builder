@@ -80,7 +80,8 @@ def with_parts_of(snapshot: KnowledgeSnapshot, spec: BaseModel) -> KnowledgeSnap
         if not isinstance(c, Condition) or c.table not in tables:
             continue
         if (found := part_of(tables[c.table], c.column)) is not None:
-            _refuse_no_part(c, found[1])
+            label = next(x.label for x in tables[c.table].columns if x.name == c.column)
+            _refuse_no_part(c, label, found[1])
     for t in view.tables:
         for name in names:
             if (at := part_of(t, name)) is not None and at[1].of_time and says_zone(t, at[0]):
@@ -89,7 +90,7 @@ def with_parts_of(snapshot: KnowledgeSnapshot, spec: BaseModel) -> KnowledgeSnap
     return view
 
 
-def _refuse_no_part(c: Condition, part: DatePart) -> None:
+def _refuse_no_part(c: Condition, label: str, part: DatePart) -> None:
     if c.op in _ANY_VALUE or c.code_set is not None:
         return
     values = [str(v) for v in (c.value if isinstance(c.value, list) else [c.value])]
@@ -101,7 +102,13 @@ def _refuse_no_part(c: Condition, part: DatePart) -> None:
     if c.op == "between" and len(values) == 2:
         low, high = values
         if (float(low) > float(high)) if part.number else low > high:
-            raise ResolveError("filter.between", column=f"{c.table}.{c.column}")
+            raise ResolveError(
+                "filter.between_order",
+                column=f"{c.table}.{c.column}",
+                column_label=label,
+                first=low,
+                second=high,
+            )
 
 
 # ======================================================================================
