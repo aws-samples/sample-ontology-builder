@@ -38,6 +38,7 @@ from oracle.interpreter import (
     within_place,
 )
 from oracle.said_rows import Named
+from oracle.uncovered import ANSWERED
 
 _TYPES = {
     "string": "VARCHAR",
@@ -248,8 +249,16 @@ def differ(
         )
     if undefined is not None:
         if not undefined.strict:
+            # The definition tables say nothing of it. Answered all the same it is held to the
+            # reasons known to be (uncovered.py): any other is a hole in them or in the compiler.
+            known = refusal is not None or undefined.code in ANSWERED
             return Outcome(
-                "uncovered", undefined.code, undefined=undefined.code, refusal=refusal or ""
+                "uncovered" if known else "compiled_undefined",
+                undefined.code,
+                undefined=undefined.code,
+                refusal=refusal or "",
+                actual=actual,
+                sql=sql,
             )
         if refusal is not None:
             return Outcome(

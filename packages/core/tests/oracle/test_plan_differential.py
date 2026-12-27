@@ -33,6 +33,7 @@ from oracle.generator import (
     ELAPSED_KINDS,
     EXPRESSION_KINDS,
     FORMULA_KINDS,
+    FOUND_KINDS,
     INNER_KINDS,
     JOIN_DAY_KINDS,
     LAST_ROW_KINDS,
@@ -73,6 +74,7 @@ from oracle.generator import (
     expression_example,
     first_value_over_example,
     formula_example,
+    found_example,
     identity_example,
     inner_example,
     joined_day_example,
@@ -315,6 +317,25 @@ def test_two_columns_measured_to_hold_the_same_values_tie_as_the_interpreter_tie
     print("measured alike", kind, dict(measured), "not measured", dict(unmeasured))
     assert not wrong, wrong[:5]
     assert measured["match"] >= n // 2 and unmeasured[its_tie(kind)] >= n // 5
+
+
+@pytest.mark.parametrize("kind", FOUND_KINDS)
+def test_the_shapes_a_reviewer_s_own_questions_found_answer_as_the_interpreter_counts(kind):
+    """What the kinds here did not draw and a review did (2026-12-27): codes no thing has, labels
+    by an inner code with a name, the whole beside the month before, a line on a state's months,
+    every one of an inner question of two tables."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 5)
+    for i in range(n):
+        ex = found_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind not in ("match", "refused_both", "uncovered"):
+            wrong.append((i, out.kind, out.detail[:200], out.refusal[:80]))
+    print("found by a review:", kind, dict(kinds))
+    assert not wrong, wrong[:5]
+    assert kinds["match"] >= n * 4 // 5, dict(kinds)
 
 
 def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():

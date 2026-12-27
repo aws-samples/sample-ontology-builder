@@ -9861,3 +9861,155 @@ def median_example(c: Chooser, kind: str | None = None) -> Example:
         if spec != ex.spec:
             break
     return Example(ex.world, spec, ex.features | {f"agg.median.{kind}"})
+
+
+# ---- shapes a reviewer's own questions found, that no kind above drew (2026-12-27) ---------
+
+FOUND_KINDS = ("codes", "labels", "beside", "stock", "filled")
+HELD_CODES = ["p1", "p2", "p8", "p9"]
+
+
+def _of_unknown_codes(c: Chooser, w: World) -> None:
+    """Some purchases and logins by codes that no player has, and by none."""
+
+    def row(r: tuple) -> tuple:
+        return (r[0], c.pick(["p8", "p9", None]), *r[2:]) if c.chance(0.4) else r
+
+    for t in (PAY, LOGINS):
+        w.rows[t] = [row(r) for r in w.rows[t]]
+    joins = [j.model_copy(update={"inner_safe": False}) for j in w.snapshot.joins]
+    w.snapshot = w.snapshot.model_copy(update={"joins": joins})
+
+
+def _named_players(c: Chooser, w: World) -> None:
+    """A name for each player's code, one of two players at times."""
+    players = w.snapshot.table(PLAYERS)
+    columns = [*players.columns, _col("nick", "string", "attribute")]
+    named = players.model_copy(update={"columns": columns, "names": {"player_id": "nick"}})
+    tables = [named if t.id == PLAYERS else t for t in w.snapshot.tables]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    w.rows[PLAYERS] = [(*r, c.pick(["ann", "bo", "cho", None])) for r in w.rows[PLAYERS]]
+
+
+def _of_code(c: Chooser, table: str, column: str) -> Condition:
+    op = c.pick(["=", "!=", "in", "in", "not in", "is null", "is not null"])
+    value: Any = c.subset(HELD_CODES, 1, 3) if op in ("in", "not in") else c.pick(HELD_CODES)
+    return Condition(table=table, column=column, op=op, value="" if "null" in op else value)
+
+
+def _labelled_by(c: Chooser, table: str, *branches: LabelBranch) -> Dimension:
+    labels = Labels(branches=[*branches], otherwise=c.pick([None, "나머지"]))
+    return Dimension(table=table, column="", label="구분", labels=labels)
+
+
+def _paid(c: Chooser) -> Measure:
+    if c.chance(0.4):
+        return Measure(table=PAY, aggregation="count", label="건수")
+    return Measure(table=PAY, aggregation=c.pick(["sum", "max"]), column="amt", label="금액")
+
+
+def found_example(c: Chooser, kind: str | None = None) -> Example:
+    """`codes`: figures of two tables by the code the rows of one hold, or a label chosen by it,
+    codes no player has among them (definition table across.via). `labels`: labels chosen by an
+    inner code that has a name. `beside`: a month beside the whole and the month before. `stock`: a
+    line on a figure of a daily state's months. `filled`: every player of an inner question of two
+    tables, by the player and by time."""
+    kind = kind or c.pick(FOUND_KINDS)
+    w = world(c)
+    asked: dict[str, Any]
+    if kind == "codes":
+        _of_unknown_codes(c, w)
+        own = c.pick([PAY, LOGINS])
+        by = Dimension(table=own, column="player_id", label="대상")
+        if c.chance(0.4):
+            by = _labelled_by(c, own, LabelBranch(when=_of_code(c, own, "player_id"), label="그쪽"))
+        kept: list[Any] = [_of_code(c, own, "player_id")] if c.chance(0.6) else []
+        if kept and c.chance(0.4):
+            both = [*kept, _of_code(c, own, "player_id")]
+            kept = [ConditionTree(**{c.pick(["any_of", "all_of", "none_of"]): both})]
+        figures = [_paid(c), Measure(table=LOGINS, aggregation="count", label="접속")]
+        asked = {
+            "measures": figures if c.chance(0.5) else figures[::-1],
+            "dimensions": [by] if c.chance(0.85) else [],
+            "filters": kept,
+        }
+    elif kind == "labels":
+        _named_players(c, w)
+        keys = [Dimension(table=PAY, column="player_id", label="대상")]
+        if c.chance(0.4):
+            keys.append(Dimension(table=PAY, column="platform", label="플랫폼"))
+        branches = [LabelBranch(when=_of_code(c, "over", "d0"), label="그쪽")]
+        if c.chance(0.4):
+            large = Condition(table="over", column="m0", op=">", value="5")
+            branches.insert(c.int(0, 1), LabelBranch(when=large, label="큰 쪽"))
+        again = Measure(
+            table="over", column="m0", aggregation=c.pick(["sum", "avg", "max"]), label="다시"
+        )
+        figures = [Measure(table="over", aggregation="count", label="수"), again]
+        if c.chance(0.4):
+            figures.append(Measure(label="비중", derive=Derived(op="share", of=0)))
+        asked = {
+            "over": InnerQuery(measures=[_paid(c)], dimensions=keys),
+            "measures": figures,
+            "dimensions": [_labelled_by(c, "over", *branches)],
+            **({"top": Top(n=1)} if c.chance(0.3) else {}),
+        }
+    elif kind == "beside":
+        grain = c.pick(["month", "week", "day"])
+        when = Dimension(table=PAY, column="paid_on", label="때", time_grain=grain)
+        platform = Dimension(table=PAY, column="platform", label="플랫폼")
+        keys = [when] if c.chance(0.6) else [platform, when]
+        own = _paid(c)
+        within = [0] if len(keys) == 2 and c.chance(0.5) else []
+        whole = own.model_copy(update={"label": "전체", "overall": Overall(within=within)})
+        made = Derived(op=c.pick(["previous", "change_rate", "moving_average"]), of=0)
+        if made.op == "moving_average":
+            made = made.model_copy(update={"periods": c.pick([2, 3])})
+        start, end = c.pick(PERIODS)
+        asked = {
+            "measures": [own, whole, Measure(label="앞", derive=made)],
+            "dimensions": keys,
+            "period": Period(start=start, end=end),
+        }
+    elif kind == "stock":
+        level = Measure(
+            table=DAILY, column="level", aggregation=c.pick(["sum", "avg", "max"]), label="수준"
+        )
+        grain = c.pick(["month", "week"])
+        keys = [
+            Dimension(table=DAILY, column="player_id", label="대상"),
+            Dimension(table=DAILY, column="base_dt", label="때", time_grain=grain),
+        ]
+        again = Measure(
+            table="over", column="m0", aggregation=c.pick(["avg", "sum", "max"]), label="다시"
+        )
+        line = MeasureCompare(measure=0, op=c.pick([">", ">=", "<"]), value=c.pick([1, 2, 5]))
+        asked = {
+            "over": InnerQuery(measures=[level], dimensions=keys),
+            "measures": [again],
+            "dimensions": [Dimension(table="over", column="d0", label="대상")],
+            "compare": [line],
+        }
+    else:
+        keys = [Dimension(table=PLAYERS, column="player_id", label="대상")]
+        if c.chance(0.5):
+            grain = c.pick(["day", "week", "month"])
+            when = Dimension(table=PAY, column="paid_on", label="때", time_grain=grain)
+            keys.insert(c.int(0, 1), when)
+        start, end = c.pick(PERIODS)
+        inner = InnerQuery(
+            measures=[_paid(c), Measure(table=LOGINS, aggregation="count", label="접속")],
+            dimensions=keys,
+            period=Period(start=start, end=end),
+        )
+        player = f"d{next(i for i, d in enumerate(keys) if d.table == PLAYERS)}"
+        aggs = ["sum", "max", "avg"]
+        asked = {
+            "over": inner,
+            "measures": [
+                Measure(table="over", column="m0", aggregation=c.pick(aggs), label="결제"),
+                Measure(table="over", column="m1", aggregation=c.pick(aggs), label="접속"),
+            ],
+            "dimensions": [Dimension(table="over", column=player, label="대상", fill=True)],
+        }
+    return Example(w, QuerySpec(answerable=True, **asked), {*w.features, f"found.{kind}"})
