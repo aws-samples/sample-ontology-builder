@@ -16,4 +16,5 @@ ANSWERED: dict[str, str] = {
     "dimension.bins": "ranges of a number that the rows of an inner question have",
     "filter.real_literal_coercion": "a number held in 32 bits beside one its two readings part at",
     "gap.same_moment": "days between rows of one moment, which have no order",
+    "order.shown_cut": "a cut in an order that compares a figure as it is shown, rounded",
 }
