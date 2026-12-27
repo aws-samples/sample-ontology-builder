@@ -129,6 +129,56 @@ def test_a_month_said_with_its_year_is_from_its_first_day(said, also):
         ]
 
 
+@pytest.mark.parametrize("day", ["令和13年5月1日", "令和十三年五月一日", "二〇三一年五月一日"])
+def test_a_year_of_an_era_and_figures_in_letters_write_a_day_as_any_other(day):
+    said, month = SAID["ja"], f"{day.partition('月')[0]}月"
+    for clause in (
+        f"{day}以降に終わった宿泊に適用する。",
+        f"{month}以降に終わった宿泊に適用する。",
+    ):
+        found = held(words(said, clause), record(said, clause=clause))
+        assert found.since is not None and found.since.rows.value == DAY
+        for other in ("2030-05-01", "2032-05-01", "2031-04-01", "2031-05-02"):
+            late = {**record(said, clause=clause)["from_day"], "day": other}
+            assert faults(words(said, clause), {**record(said), "from_day": late}) == [
+                "from_day_unsaid"
+            ]
+    # And one that a condition of the calculation is on, none of its figures left unsaid.
+    clause = f"{day}以降に終わった宿泊の分だけを数える。"
+    since = {**record(said, sql=f"{LOAD[:-1]} AND stays.left_on >= DATE '{DAY}')")}
+    assert held(words(said, clause), {**since, "from_day": None}).since is None
+
+
+@pytest.mark.parametrize(
+    ("written", "day"),
+    [
+        ("明治元年10月23日", "1868-10-23"),
+        ("明治45年7月29日", "1912-07-29"),
+        ("大正元年7月30日", "1912-07-30"),
+        ("昭和元年12月25日", "1926-12-25"),
+        ("昭和 64 年 1 月 7 日", "1989-01-07"),
+        ("平成 十二 年 三 月 四 日", "2000-03-04"),
+        ("平成元年1月8日", "1989-01-08"),
+        ("平成三十一年四月三十日", "2019-04-30"),
+        ("令和元年五月", "2019-05-01"),
+        ("令和１３年１０月２０日", "2031-10-20"),
+        ("令和十年十月十日", "2028-10-10"),
+        ("二〇三〇年十二月二十一日", "2030-12-21"),
+        ("令和13.4.5", "2031-04-05"),
+    ],
+)
+def test_an_era_s_years_are_counted_from_its_first(written, day):
+    [((start, end), found)] = dc.day_places(f"第3版は{written}に出た。")
+    assert found.isoformat() == day and written.startswith(f"第3版は{written}"[start:end])
+
+
+@pytest.mark.parametrize(
+    "written", ["令和13年度", "令和13年", "五月一日", "令和13年13月", "十年", "12031年5月1日"]
+)
+def test_a_year_or_a_day_by_itself_writes_no_day_to_count_from(written):
+    assert dc.day_places(f"第3版は{written}に出た。") == []
+
+
 @LANGUAGES
 def test_a_day_the_document_says_elsewhere_is_read_of_its_rule(said, also):
     rule = Rule(says=said.since, quote=said.since)

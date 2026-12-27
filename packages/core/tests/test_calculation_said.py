@@ -541,6 +541,12 @@ def test_two_readings_take_the_same_letters_for_one_number():
             "2025年1月6",
             "上限80を新設",
         ),
+        (
+            "第6版(平成37年1月6日)で上限80を設けた。",
+            "上限80を新設",
+            "平成37年1月6",
+            "上限80を新設",
+        ),
     ],
 )
 def test_a_rule_s_day_is_put_aside_with_the_clause_the_document_says_it_in(says, own, day, clause):

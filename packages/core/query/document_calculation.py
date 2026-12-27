@@ -3259,16 +3259,24 @@ def _matches(op: str, value: str, held: str) -> bool:
     return re.fullmatch(pattern, held, re.IGNORECASE | re.DOTALL) is not None
 
 
+# The first year of each era that Japan counts its years by: the calendar's own, as the names
+# of the months are ("令和13年" is the thirteenth of the last, 2031).
+_ERAS = {"明治": 1868, "大正": 1912, "昭和": 1926, "平成": 1989, "令和": 2019}
+# The figures of a date in letters, one by one ("二〇三一") or by their tens ("二十一"), and the
+# word for the first year of an era.
+_IN_LETTERS = str.maketrans("〇一二三四五六七八九元", "01234567891")
+_NUMERAL = "[一二三四五六七八九]"
+_PART = rf"(?:\d{{1,2}}|{_NUMERAL}?十{_NUMERAL}?|{_NUMERAL})"
+_YEAR = rf"(?:(?<!\d)\d{{4}}|[〇一二三四五六七八九]{{4}}|(?:{'|'.join(_ERAS)})\s*(?:元|{_PART}))"
+_MARK = r"(?:[-/.]|\s*[^\W\d_])\s*"
 # A day in figures ("2026-04-01", "2026. 4. 1", a year, a month and a day each with its own
 # mark after it), and one with its month in letters, before the day or after it.
-_FIGURES = re.compile(
-    r"(?<!\d)(\d{4})(?:[-/.]|\s*[^\W\d_])\s*(\d{1,2})(?:[-/.]|\s*[^\W\d_])\s*(\d{1,2})(?!\d)"
-)
+_FIGURES = re.compile(rf"({_YEAR}){_MARK}({_PART}){_MARK}({_PART})(?!\d)")
 _DAY_FIRST = r"(?<!\w)(\d{1,2})(?:st|nd|rd|th)?\s+([^\W\d_]{3,9})\.?"
 _MONTH_FIRST = r"(?<!\w)([^\W\d_]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?"
 _LETTERS = re.compile(rf"(?:{_DAY_FIRST}|{_MONTH_FIRST}),?\s+(\d{{4}})(?!\d)")
 # A month with its year, in figures or by its name.
-_MONTH_FIGURES = re.compile(r"(?<!\d)(\d{4})(?:[-/.]|\s*[^\W\d_])\s*(\d{1,2})(?!\d)")
+_MONTH_FIGURES = re.compile(rf"({_YEAR}){_MARK}({_PART})(?!\d)")
 _MONTH_LETTERS = re.compile(r"(?<!\w)([^\W\d_]{3,9})\.?,?\s+(\d{4})(?!\d)")
 # The same of a day of no year, each number of it in figures with its own mark after it.
 _IN_A_YEAR = re.compile(r"(?<!\d)(\d{1,2})\s*[^\W\d_]\s*(\d{1,2})\s*[^\W\d_]")
@@ -3294,7 +3302,7 @@ def day_places(words: str) -> list[tuple[tuple[int, int], date]]:
     alone = words
     for (start, end), _ in found:
         alone = alone[:start] + " " * (end - start) + alone[end:]
-    months = [(m.span(), int(m[1]), int(m[2])) for m in _MONTH_FIGURES.finditer(alone)]
+    months = [(m.span(), _year(m[1]), _figure(m[2])) for m in _MONTH_FIGURES.finditer(alone)]
     months += [(m.span(), int(m[2]), _month(m[1]) or 0) for m in _MONTH_LETTERS.finditer(alone)]
     firsts = [(at, date(y, month, 1)) for at, y, month in months if 1 <= month <= 12 and y]
     return [*found, *firsts]
@@ -3306,7 +3314,7 @@ def _dated(words: str) -> Iterator[tuple[str, date]]:
 
 
 def _dated_at(words: str) -> Iterator[tuple[re.Match[str], date]]:
-    found = [(m, int(m[1]), int(m[2]), int(m[3])) for m in _FIGURES.finditer(words)]
+    found = [(m, _year(m[1]), _figure(m[2]), _figure(m[3])) for m in _FIGURES.finditer(words)]
     for m in _LETTERS.finditer(words):
         before, month, first, after, year = m.groups()
         if of := _month(month or first):
@@ -3316,6 +3324,18 @@ def _dated_at(words: str) -> Iterator[tuple[re.Match[str], date]]:
             yield whole, date(y, month_, d)
         except ValueError:
             continue
+
+
+def _year(written: str) -> int:
+    """The year a date writes: the calendar's own, or one of an era counted from its first."""
+    era, nth = written[:2], written[2:].strip()
+    return _ERAS[era] + _figure(nth) - 1 if era in _ERAS else _figure(written)
+
+
+def _figure(written: str) -> int:
+    """A number of a date, in digits or in letters."""
+    tens, ten, ones = written.translate(_IN_LETTERS).partition("十")
+    return int(f"{tens or 1}{ones or 0}") if ten else int(tens)
 
 
 def _month(name: str) -> int | None:

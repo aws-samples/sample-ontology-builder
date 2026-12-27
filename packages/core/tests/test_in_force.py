@@ -664,13 +664,14 @@ SHORT = {
     "ja": ("2031年5月1日以降の、5泊以下で、1回以上散歩した宿泊。", "2031年5月1"),
 }
 MONTH = ("A stay of 5 nights or fewer, from May 2031, with 1 walk or more.", "May 2031")
+ERA = ("令和13年5月1日以降の、5泊以下で、1回以上散歩した宿泊。", "令和13年5月1")
 
 
 def replying(words: str) -> KnowledgeSnapshot:
     return KENNEL.model_copy(update={"terms": [told(words)]})
 
 
-@pytest.mark.parametrize(("words", "day"), [*SHORT.values(), MONTH])
+@pytest.mark.parametrize(("words", "day"), [*SHORT.values(), MONTH, ERA])
 def test_a_day_said_to_tell_no_rows_apart_is_none_its_sql_must_write(words, day):
     clause = words[max(words.index(day) - 5, 0) : words.index(day) + len(day) + 1].upper()
     d = stays("condition", condition=SMALL.condition, since={**SINCE, "says": clause})
