@@ -598,6 +598,30 @@ def test_a_calculation_keeps_the_rules_it_carries_out_and_none_it_was_only_read_
     assert read("unchanged", "computed").carried == read("computed", "asked").carried == [1, 2]
 
 
+@pytest.mark.parametrize(
+    ("word", "words", "rule", "name"),
+    [
+        ("Takings", "What the stays paid.", "The Evening  Purse is locked away.", "evening purse"),
+        ("숙박료", "숙박이 낸 돈이다.", "저녁 마감액은 금고에 넣는다.", "저녁 마감액"),
+        ("宿泊料", "宿泊の支払額である。", "夕方の締め額は金庫に入れる。", "夕方の締め額"),
+    ],
+    ids=["en", "ko", "ja"],
+)
+def test_a_figure_is_of_the_document_that_alone_writes_its_name(word, words, rule, name):
+    """A question is shown the figure under it, whatever the reading calls the rule."""
+    other, unlike = Rule(rule, of="Evening.pdf"), Rule("19:00.", of="Memo.pdf")
+    every = uses("unchanged", "unchanged")
+    named = measures(over("sum", name, column="price"), rules=every)
+    assert read_as(definition(word, words), named, unlike, other).carried == [2]
+    # Not where the definition writes it too, is called so, or a rule of its own document does.
+    for own in (definition(word, words, f"= {name}"), definition(name, words)):
+        assert read_as(own, named, unlike, other).carried == []
+    assert read_as(definition(word, words), named, Rule(rule), other).carried == []
+    # Nor of a name no document writes: what the reading calls the figure itself.
+    called = measures(over("sum", "Σ", column="price"), rules=every)
+    assert read_as(definition(word, words), called, unlike, other).carried == []
+
+
 def stay(key: str, state: str, came: str = "", left: str = "", **held: Any) -> tuple:
     day = "2026-01-01 "
     return (

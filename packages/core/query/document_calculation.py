@@ -1602,19 +1602,21 @@ def _of_rules(
     held: HeldDefinition, theirs: str, rules: Sequence[Rule], use: Mapping[int, str]
 ) -> list[int]:
     """The rules something of a calculation is of, by their numbers: each it carries out, and each
-    a clause it holds is quoted from (the day it is counted from), where neither the words of the
-    definition (`theirs`) nor a rule of its own document say that. What it asks of a class
-    without a limit is in the reading's own words, and may be of any."""
+    that writes what it says beside its numbers, the clause of the day it is counted from and the
+    names of its figures, where neither the words of the definition (`theirs`) nor a rule of its
+    own document do. What it asks of a class without a limit is in the reading's own words, and
+    may be of any."""
     if held.open_classes:
         return [*range(1, len(rules) + 1)]
-    since = "" if held.since is None else held.since.says
-    if since in "\n".join([theirs, *(r.words() for r in rules if not r.of)]):
-        since = ""
-    return [
-        n
-        for n, rule in enumerate(rules, 1)
-        if use[n] == "computed" or (since and since in rule.words())
-    ]
+    own = _flat("\n".join([held.term, theirs, *(r.words() for r in rules if not r.of)]))
+    told = [m.label for m in held.measures] + ([] if held.since is None else [held.since.says])
+    others = [said for said in told if not _written_in(said, own)]
+
+    def writes_one(rule: Rule) -> bool:
+        words = _flat(rule.words())
+        return any(_written_in(said, words) for said in others)
+
+    return [n for n, rule in enumerate(rules, 1) if use[n] == "computed" or writes_one(rule)]
 
 
 def _of_the_word(record: Record, word: str) -> Record:
