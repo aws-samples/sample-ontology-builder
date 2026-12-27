@@ -94,6 +94,7 @@ from core.query.intent import IntentError
 from core.query.key_names import named_keys
 from core.query.knowledge_use import used as knowledge_used
 from core.query.lean import askable
+from core.query.left_out import left_out_notes
 from core.query.like_named import spec_misread
 from core.query.meant_definitions import meant_asked
 from core.query.metric_choice import (
@@ -1240,6 +1241,21 @@ def _edit_unkept(
     return spec_edit.unkept(before, spec, edit.changed, held_in(snapshot), said, snapshot)
 
 
+def _left_out_notes(
+    snapshot: KnowledgeSnapshot,
+    authored: Authored,
+    spec: QuerySpec,
+    said: Sequence[Condition | ConditionTree],
+) -> list[Note]:
+    """What kept the rows of the answer shown before the question and keeps those of `spec`, its
+    edit, no more: said where nothing is in its place (left_out). The default filters the code
+    places are said by themselves (default_filter)."""
+    from core.query.held import held_in
+
+    before = _as_shown(snapshot, authored)
+    return left_out_notes(before, spec, held_in(snapshot), said, snapshot) if before else []
+
+
 def _as_shown(snapshot: KnowledgeSnapshot, authored: Authored) -> QuerySpec | None:
     """The spec its writer edits (_spec_edited) as it was shown it: without the default filters
     the code placed."""
@@ -2310,7 +2326,10 @@ def _spec_path(
         undefaulted, spec = scope.original, scope.spec
         if scope.asking is not None:
             return _asked_back(result, state.snapshot, scope.asking)
-        scoped = list(scope.notes)
+        scoped = [
+            *scope.notes,
+            *_left_out_notes(state.snapshot, authored, undefaulted, held.conditions),
+        ]
         with span("spec.validate", correction=bool(state.failed)):
             made = _compiled(state.snapshot, spec, question, today, sense_read=reading.read)
             if state.via_repair is not None and made.ready is None:

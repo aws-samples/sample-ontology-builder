@@ -914,6 +914,7 @@ SAID_NOTES = frozenset(
         "scope.lookup_found_in_copy",
         "answer.literal_unlike_values",
         "scope.default_filter_lifted",
+        "scope.previous_left_out",  # the conditions of the answer before, by their columns
         # A concept people defined, named by its word as a default filter's term is
         # (query/defined_concepts.py): counted as defined, or what of it was not.
         "defined.conditions",

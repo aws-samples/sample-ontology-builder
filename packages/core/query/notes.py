@@ -613,6 +613,9 @@ KO = {
         "질문이 {column}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 "
         "정해 둔 '{term}'({values})을(를) 걸지 않았습니다."
     ),
+    # What kept the rows of the answer before a follow-up and keeps this one's no more, with
+    # nothing in its place (query/left_out.py).
+    "scope.previous_left_out": "앞 질문의 조건({conditions})을 빼고 계산했습니다.",
     # Two definitions of one figure (knowledge/definitions.py): the other one named, never
     # its value (no second query).
     "figure.other_definition": (

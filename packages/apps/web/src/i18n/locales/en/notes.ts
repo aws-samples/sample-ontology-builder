@@ -462,6 +462,8 @@ export default {
       "No row of '{{value}}' in this table within the default filter; {{tables}}, of the same columns, holds it.",
     default_filter_lifted:
       "The question was read as asking for another {{column}}, all of them, or a breakdown by it, so the default filter '{{term}}' ({{values}}) was not applied.",
+    previous_left_out:
+      'Computed without these conditions of the previous question: {{conditions}}.',
   },
   word: {
     read_as: "'{{word}}' is not defined in the knowledge, so it was read as: {{meaning}}",

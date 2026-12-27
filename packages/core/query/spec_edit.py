@@ -63,7 +63,7 @@ import re
 from collections.abc import Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from pydantic import BaseModel, Field
 
@@ -438,6 +438,14 @@ def _reads(part: BaseModel, columns: Collection[tuple[str, str]]) -> bool:
 # What holds the rows a part of a spec is of.
 
 
+class Keeps(NamedTuple):
+    """What keeps rows: as who asked may be told of it, itself or by its word, and each part of
+    the spec it is."""
+
+    said: Filter | RowsIn | Window | During | Period | RelativePeriod | str
+    parts: Sequence[BaseModel]
+
+
 @dataclass(frozen=True)
 class _Rows:
     """The rows of a question, or of one figure of it alone, by what holds them."""
@@ -461,14 +469,15 @@ def _days(rows: Sequence[_Rows]) -> dict[Place, Days]:
 class _Kept:
     """What a spec keeps its rows by that is no condition each of them holds by itself: what it
     is in each form (`whole`), or its kind and the conditions it is made of (`own`, `parts`); what
-    it reads (`of`); as its writer is told of it, and what it is called."""
+    it reads (`of`); as its writer is told of it, and what it is called; and it itself."""
 
     whole: frozenset[Hashable]
     own: Hashable
     parts: frozenset[Hashable]
     of: Hashable
     said: str
-    called: tuple[str | None, ...] = ()
+    called: Sequence[str | None]
+    what: Keeps
 
     def held_by(self, now: _Kept) -> bool:
         """Whether another is it, or is made of all it was and of more: what an edit only adds to
@@ -517,7 +526,8 @@ def _kept(
         kind: Hashable = "any_of" if c.any_of else "none_of" if c.none_of else canonical(c)
         made_of = frozenset(canonical(b) for b in (*c.any_of, *c.none_of))
         said = f"condition {_said_condition(told, terms)}"
-        found.append(_Kept(whole, kind, made_of, _read(c), said, tuple(called)))
+        what = Keeps(told, (c,))
+        found.append(_Kept(whole, kind, made_of, _read(c), said, called, what))
     leave: dict[str, Any] = {"filters": True, "period": {"quote", "year_said"} if dates else True}
     for r in rows.rows_in:
         if r.defined is None:
@@ -525,12 +535,13 @@ def _kept(
             own = json.dumps(written, sort_keys=True)
             held_to = frozenset(canonical(c) for c in r.filters)
             whole = frozenset([(own, held_to)])
-            called = _names_within(snapshot, r)
-            found.append(_Kept(whole, own, held_to, _read(r), _said_rows(r), tuple(called)))
+            called, what = _names_within(snapshot, r), Keeps(r, (r,))
+            found.append(_Kept(whole, own, held_to, _read(r), _said_rows(r), called, what))
     for w in rows.within if dates else ():
         days = key_of(w, leave=set())
-        whole, called = frozenset([days]), _names_within(snapshot, w)
-        found.append(_Kept(whole, days, frozenset(), _read(w), _said_within(w), tuple(called)))
+        called, what = _names_within(snapshot, w), Keeps(w, (w,))
+        whole, said = frozenset([days]), _said_within(w)
+        found.append(_Kept(whole, days, frozenset(), _read(w), said, called, what))
     return found
 
 
@@ -543,9 +554,10 @@ class _Compared:
     op: str
     value: Hashable
     other: frozenset[Hashable] | None
-    # The figure as its writer is told of it, and whether its groups are the rows another
-    # question counts.
+    # The figure and the other as their writer is told of them, and whether its groups are the
+    # rows another question counts.
     of: Measure
+    beside: Measure | None
     inner: bool
 
     def held_by(self, now: _Compared) -> bool:
@@ -565,15 +577,16 @@ def _compared(questions: Sequence[Question]) -> list[_Compared]:
         for c in q.meant.compare:
             if all(0 <= place < len(figures) for place in (c.measure, c.other or 0)):
                 other = None if c.other is None else figures[c.other]
-                of = q.said.measures[c.measure]
-                found.append(_Compared(figures[c.measure], c.op, c.value, other, of, at > 0))
+                beside = None if c.other is None else q.said.measures[c.other]
+                key, of = figures[c.measure], q.said.measures[c.measure]
+                found.append(_Compared(key, c.op, c.value, other, of, beside, at > 0))
     asked = questions[0].as_is.filters if len(questions) > 1 else []
     for one in each_of(Forms(asked, asked, asked)):
         held = _of_figure(one.written)
         if held is not None and held[0] < len(figures):
             place, op, value = held
             of = questions[-1].said.measures[place]
-            found.append(_Compared(figures[place], op, value, None, of, True))
+            found.append(_Compared(figures[place], op, value, None, of, None, True))
     return found
 
 
@@ -606,11 +619,13 @@ def _number(value: str | list[str]) -> Hashable:
 @dataclass(frozen=True)
 class _Lost:
     """A part of the spec before that its edit no longer holds: as its writer is told of it, what
-    it is called, and the kinds a change of it may be filed under, its own the first."""
+    it is called, and the kinds a change of it may be filed under, its own the first; and what it
+    kept rows by (left_out)."""
 
     said: str
     called: Sequence[str | None]
     kinds: Sequence[str]
+    what: Keeps | None = None
 
 
 @dataclass(frozen=True)
@@ -665,6 +680,8 @@ class _Edit:
 
     before: Sequence[Question]
     after: Sequence[Question]
+    # What each held definition of one row is, by its id.
+    forms: Mapping[str, Form]
     # The conditions the edit says of the whole question that the code read as a definition's own.
     beside: Sequence[Filter]
     listed: _Listed
@@ -710,16 +727,17 @@ class _Edit:
     def grain(self) -> frozenset[Hashable]:
         return frozenset().union(*(keys for q in self.after for keys in q.grain))
 
-    def definitions(self, forms: Mapping[str, Form]) -> Iterator[_Lost]:
-        """The held definitions it refers to no more, nor says itself what they do (`forms`)."""
+    def definitions(self) -> Iterator[_Lost]:
+        """The held definitions it refers to no more, nor says itself what they do."""
         now = set(referenced(self.after[0].forms.written))
         nodes = _parts(self.after[0].meant)
         written = {canonical(p) for p in nodes if isinstance(p, Filter | Form)}
         for i in referenced(self.before[0].forms.written):
-            says = said_by(forms[i]) if i in forms else [None]
+            says = said_by(self.forms[i]) if i in self.forms else [None]
             if i not in now and not written.issuperset(says):
                 term = self.terms.get(i)
-                yield _Lost(f"definition '{term or i}'", (i, term), ("definition",))
+                what = Keeps(term or i, [self.forms[i]] if i in self.forms else [])
+                yield _Lost(f"definition '{term or i}'", (i, term), ("definition",), what)
 
     def concepts(self) -> Iterator[_Lost]:
         """The concepts people defined that it counts within, or outside of, no more. The code
@@ -733,13 +751,13 @@ class _Edit:
         }
         for u in uses(self.snapshot, was):
             term = u.term.term
-            placed = {
-                canonical(p) for p in _parts(was) if isinstance(p, Condition) and p.defined == term
-            }
+            by = [p for p in _parts(was) if getattr(p, "defined", None) == term]
+            placed = {canonical(p) for p in by if isinstance(p, Condition)}
             if (term, u.out) not in listed and not (placed and placed <= written):
                 listed.add((term, u.out))
                 called = [term, *u.term.synonyms, *(form.label for form in u.term.i18n.values())]
-                yield _Lost(f"definition '{term}'", called, ("definition",))
+                what = Keeps(f"≠ {term}" if u.out else term, by)
+                yield _Lost(f"definition '{term}'", called, ("definition",), what)
 
     def periods(self) -> Iterator[_Lost]:
         """The periods its rows are counted by no more, nor held to the days of by conditions."""
@@ -751,20 +769,22 @@ class _Edit:
                 on = [at for at, read in rows.periods if read is p]
                 as_days = on and all(were[at] == are.get(at) for at in on)
                 if not as_days and (key := key_of(p, leave=aside)) not in now:
-                    yield _Lost(f"period {key}", (), ("period",))
+                    yield _Lost(f"period {key}", (), ("period",), Keeps(p, (p,)))
 
     def conditions(self) -> Iterator[_Lost]:
         """What holds all its rows, its groups or the rows of one figure to less than before."""
-        for rows in self.was:
-            # (A condition on a figure of the inner question is what its groups are held to.)
-            own = [c for c in rows.filters if _of_figure(c.written) is None]
-            yield from self._rows_lost(replace(rows, filters=own), self.was, self.now)
+        yield from self.rows()
         yield from self._groups_lost()
         yield from self._own_lost()
 
-    def _rows_lost(
-        self, rows: _Rows, was: Sequence[_Rows], now: Sequence[_Rows]
-    ) -> Iterator[_Lost]:
+    def rows(self) -> Iterator[_Lost]:
+        """What holds all its rows, or all those it counts within, to less than before."""
+        for rows in self.was:
+            # (A condition on a figure of the inner question is what its groups are held to.)
+            own = [c for c in rows.filters if _of_figure(c.written) is None]
+            yield from self.rows_lost(replace(rows, filters=own), self.was, self.now)
+
+    def rows_lost(self, rows: _Rows, was: Sequence[_Rows], now: Sequence[_Rows]) -> Iterator[_Lost]:
         """What holds `rows`, of `was`, and none of `now` holds its own to."""
         dated = "period" in self.listed.kinds
         singles = [c for r in now for forms in r.filters for c in forms if isinstance(c, Condition)]
@@ -784,20 +804,24 @@ class _Edit:
             of_these = c.table in self._counted or (c.table, c.column) in held_by
             if dated and of_these and _dated(self.snapshot, c):
                 continue
-            called = _names_within(self.snapshot, told)
-            yield _Lost(f"condition {_said_condition(told)}", called, ("subject",))
+            called, what = _names_within(self.snapshot, told), Keeps(told, (c,))
+            yield _Lost(f"condition {_said_condition(told)}", called, ("subject",), what)
         again = [k for r in now for k in _kept(r, self.snapshot, self.terms, dates=not dated)]
         # One that still is, of the same columns or rows by other values, is changed, which its
         # writer says in words of its own ("load greater than 50"), and is not left out.
         of = {k.of for k in again} if self.listed.of_its_parts else set()
         for k in _kept(rows, self.snapshot, self.terms, dates=not dated):
             if k.of not in of and not any(k.held_by(other) for other in again):
-                yield _Lost(k.said, k.called, ("subject",))
+                yield _Lost(k.said, k.called, ("subject",), k.what)
 
     @cached_property
     def _counted(self) -> set[str | None]:
         """The tables whose rows the spec before counts."""
-        counted = [m for q in self.before for m in q.forms.written.measures]
+        return self.counted(self.before)
+
+    def counted(self, questions: Sequence[Question]) -> set[str | None]:
+        """The tables whose rows the figures of these questions count."""
+        counted = [m for q in questions for m in q.forms.written.measures]
         named = [self.metrics.get(m.metric or "") for m in counted]
         return {
             m.table if metric is None else metric.table
@@ -821,19 +845,20 @@ class _Edit:
     def _own_lost(self) -> Iterator[_Lost]:
         """What holds the rows of one figure alone, where the edit has that figure still and holds
         its rows, and all, to less."""
-        again = [x for q in self.after for x in zip(q.figures, self._own(q), strict=True)]
+        again = [x for q in self.after for x in zip(q.figures, self.own(q), strict=True)]
         for q in self.before:
-            for told, keys, own in zip(q.said.measures, q.figures, self._own(q), strict=True):
-                left = [
-                    list(self._rows_lost(own, [*self.was, own], [*self.now, rows]))
-                    for figure, rows in again
-                    if figure & keys
-                ]
+            for told, keys, own in zip(q.said.measures, q.figures, self.own(q), strict=True):
+                left = [self.less(own, rows) for figure, rows in again if figure & keys]
                 for part in min(left, key=len, default=()):
                     called = [*part.called, *self._names_of(told)]
                     yield _Lost(f"{part.said} of '{told.label}'", called, ("subject", "measures"))
 
-    def _own(self, q: Question) -> list[_Rows]:
+    def less(self, own: _Rows, rows: _Rows) -> list[_Lost]:
+        """What holds the rows of a figure alone, `own`, and holds neither all those of the edit
+        nor those of a figure of it alone, `rows`."""
+        return list(self.rows_lost(own, [*self.was, own], [*self.now, rows]))
+
+    def own(self, q: Question) -> list[_Rows]:
         """What holds the rows of each figure of a question alone."""
         each = map(Forms[Measure]._make, zip(*(f.measures for f in q.forms), strict=True))
         return [
@@ -896,6 +921,30 @@ class _Edit:
                 yield _Lost(f"top {each.n} of each {by.column or by.label}", (), ("limit",))
 
 
+def between(
+    previous: QuerySpec,
+    spec: QuerySpec,
+    listed: _Listed,
+    held: Mapping[str, HeldDefinition],
+    said: Sequence[Filter],
+    snapshot: KnowledgeSnapshot | None,
+) -> _Edit:
+    """A spec and its edit beside each other (`unkept` has what each argument is)."""
+    metrics = {m.id: m for m in snapshot.metrics} if snapshot is not None else {}
+    forms = definitions_in(spec, previous)
+    before, after = compared(previous, spec, forms, metrics)
+    return _Edit(
+        before=before,
+        after=after,
+        forms={i: as_there(form, spec) for i, form in forms.items()},
+        beside=said,
+        listed=listed,
+        snapshot=snapshot,
+        metrics=metrics,
+        terms={i: d.term for i, d in held.items()},
+    )
+
+
 def unkept(
     previous: QuerySpec,
     spec: QuerySpec,
@@ -909,21 +958,10 @@ def unkept(
     dimension, a measure, the order, the top. `said`: the conditions the edit says of the whole
     question that the code read as a definition's own (restated_rows). `snapshot`: what the
     columns and the metrics a change may name are called."""
-    metrics = {m.id: m for m in snapshot.metrics} if snapshot is not None else {}
-    forms = definitions_in(spec, previous)
-    before, after = compared(previous, spec, forms, metrics)
     listed = _Listed([(_FIELDS.get(c.part, c.part), c.previous) for c in changed])
-    edit = _Edit(
-        before=before,
-        after=after,
-        beside=said,
-        listed=listed,
-        snapshot=snapshot,
-        metrics=metrics,
-        terms={i: d.term for i, d in (held or {}).items()},
-    )
+    edit = between(previous, spec, listed, held or {}, said, snapshot)
     return [
-        *listed.left_out(edit.definitions({i: as_there(f, spec) for i, f in forms.items()})),
+        *listed.left_out(edit.definitions()),
         *listed.left_out(edit.concepts()),
         *listed.left_out(edit.periods()),
         *listed.left_out(edit.conditions(), each=True),

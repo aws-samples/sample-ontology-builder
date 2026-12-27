@@ -456,6 +456,7 @@ export default {
       "기본 필터 기준으로 이 테이블에는 '{{value}}'의 행이 없습니다. 같은 모양의 다른 테이블 {{tables}}에는 있습니다.",
     default_filter_lifted:
       "질문이 {{column}}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 정해 둔 '{{term}}'({{values}})을(를) 걸지 않았습니다.",
+    previous_left_out: '앞 질문의 조건({{conditions}})을 빼고 계산했습니다.',
   },
   word: {
     read_as: "'{{word}}'은(는) 지식에 정의된 말이 아니어서 다음과 같이 읽었습니다: {{meaning}}",

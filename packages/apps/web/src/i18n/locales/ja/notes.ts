@@ -448,6 +448,7 @@ export default {
       '既定のフィルターではこのテーブルに「{{value}}」の行がありません。同じ列の別テーブル{{tables}}にはあります。',
     default_filter_lifted:
       '質問が{{column}}のほかの値や全体、またはその値ごとの内訳を求めていると読み、デフォルトフィルター「{{term}}」({{values}})は適用しませんでした。',
+    previous_left_out: '前の質問の条件({{conditions}})を外して計算しました。',
   },
   word: {
     read_as: "'{{word}}' は知識に定義がないため、次のように読みました: {{meaning}}",

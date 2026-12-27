@@ -1202,9 +1202,10 @@ class _Reader:
             one, other = (self._label(ref.table, ref.column) for ref in (x.column, x.other))
             return f"{one} {_SIGNS.get(x.op, x.op)} {other}"
         if (n := c.compared) is not None:
-            to = self._number_words(n.other) if n.other is not None else f"{n.value:g}"
-            if n.value is not None and n.expression.elapsed is not None:
-                to = _so_long(n.value, n.expression.elapsed.unit)
+            to = self._number_words(n.other) if n.other is not None else ""
+            if n.value is not None:
+                time = n.expression.elapsed
+                to = number_said(n.value) if time is None else _so_long(n.value, time.unit)
             return f"{self._number_words(n.expression)} {_SIGNS.get(n.op, n.op)} {to}"
         if (one := c.one_row) is not None:
             each = ", ".join(self._label(one.table, name) for name in one.each)
@@ -1219,7 +1220,7 @@ class _Reader:
         if (d := self.held.get(e.definition or "")) is not None:
             return d.term
         if e.number is not None:
-            return f"{e.number:g}"
+            return number_said(e.number)
         if e.left is not None and e.right is not None:
             left, right = (self._number_words(x, inside=True) for x in (e.left, e.right))
             return f"({left} {e.op} {right})" if inside else f"{left} {e.op} {right}"
@@ -1252,6 +1253,21 @@ class _Reader:
 _UNIT_SIGNS = {"day": "d", "hour": "h", "minute": "min", "second": "s"}
 # A number brought down, up or to the nearest, as mathematics writes each.
 _ROUNDED_SIGNS = {"down": "⌊⌋", "up": "⌈⌉", "nearest": "⌊⌉"}
+
+
+def number_said(value: float) -> str:
+    """A number as people write it, in all its digits (1234567, never 1.23457e+06)."""
+    return format(Decimal(repr(value)).normalize(), "f")
+
+
+def in_words(
+    snapshot: KnowledgeSnapshot,
+    held: Mapping[str, HeldDefinition],
+    kept: Condition | ConditionTree | RowsIn,
+) -> str:
+    """What keeps rows, as it is read in any language."""
+    field: _Field = "rows_in" if isinstance(kept, RowsIn) else "filters"
+    return _Reader(snapshot, held).words([_Said(field, kept)])
 
 
 def kept_among(
