@@ -6,6 +6,7 @@ Scripted engines, no model."""
 import json
 from dataclasses import dataclass, field
 
+import pytest
 from test_held_answer import BY_CUSTOMER, NoModel, by_customer
 from test_plan_held import RISK, ROWS, SCORE_WORDS, SOURCE, SWAPPED, avg_of, score, spec
 from test_query_semantics import TODAY, column, on_duck, snapshot, table
@@ -258,6 +259,255 @@ def test_the_days_of_a_column_are_the_period_s():
     before, after = shown(filters=[*held, where("load_band", "High")]), shown()
     assert left(before, after, ("period", "first half of 2026")) == ["condition load_band = High"]
     assert len(left(before, after)) == 2
+
+
+# The rows a condition keeps are no other's: what a change names lists it, and nothing beside it.
+
+
+@pytest.mark.parametrize("kind", ["subject", "filters", "grain", "measures"])
+@pytest.mark.parametrize("label", ["부하 구간", "Load band", "負荷区分"])
+def test_a_change_that_names_a_condition_lists_no_other(kind, label):
+    columns = [c.model_copy(update={"label": label}) for c in METERS.columns if c.name != "kwh"]
+    kwh = next(c for c in METERS.columns if c.name == "kwh")
+    known = snapshot([METERS.model_copy(update={"columns": [*columns, kwh]})])
+    high, low = where("load_band", "High"), where("load_band", "Low")
+    before = shown(filters=[high, where("kwh", "250", "<")])
+    after = shown(filters=[low])
+
+    def lost(*named: str, after: QuerySpec = after) -> list[str]:
+        said = [SpecChange(part=kind, previous=name) for name in named]
+        return unkept(before, after, said, snapshot=known)
+
+    for named in ("High", "load_band = High", f"{label} High", f"'{label}' = 'High'"):
+        assert lost(named) == ["condition kwh < 250"]
+        assert lost(named, after=shown(filters=[low, before.filters[1]])) == []
+        assert lost(named, "energy used < 250") == lost(named, "kwh") == []
+    # With other words beside it, it may tell of the rest in its writer's own.
+    assert lost(f"{label} High, and the idle ones") == []
+    assert lost("High", "the idle ones") == ([] if kind in ("subject", "filters") else lost("High"))
+
+
+def test_conditions_listed_by_their_kind_alone_are_all_listed():
+    before = shown(filters=[where("load_band", "High"), where("kwh", "250", "<")])
+    for named in ("", "조건들", "the conditions", "条件"):
+        assert left(before, shown(), ("subject", named)) == []
+        assert len(left(before, shown(), ("grain", named))) == 2
+
+
+SITES = table(
+    "grid.sites",
+    [
+        column("site_ref", "string", "identifier", label="Site ID"),
+        column("region", "string", "code", label="Region"),
+        column("opened_on", "date", "time", label="Opened on"),
+    ],
+    label="Places",
+)
+PLACES = snapshot([METERS, SITES], metrics=METRICS)
+OPENED = {"table": "grid.sites", "column": "opened_on", "op": ">=", "value": "2026-01-01"}
+
+
+def lost_of(before: QuerySpec, after: QuerySpec, *changed: tuple[str, str]) -> list[str]:
+    said = [SpecChange(part=part, previous=previous) for part, previous in changed]
+    return unkept(before, after, said, snapshot=PLACES)
+
+
+@pytest.mark.parametrize("month", ["8월", "August", "8月"])
+def test_the_days_of_another_table_are_no_period_of_what_is_counted(month):
+    """The energy of the sites opened in 2026, in August: "and in July?" is of those sites."""
+    before = shown(filters=[OPENED], period=AUG)
+    after = shown(period=JUL)
+    assert lost_of(before, after, ("period", month)) == ["condition opened_on >= 2026-01-01"]
+    assert lost_of(before, shown(filters=[OPENED], period=JUL), ("period", month)) == []
+    # Of what is counted, or held to other days, it is the period changed.
+    later = shown(filters=[OPENED | {"value": "2026-07-01"}])
+    assert lost_of(shown(filters=[OPENED]), later, ("period", month)) == []
+    sites = {"table": "grid.sites", "aggregation": "count", "label": "Sites"}
+    counted = spec(measures=[sites], filters=[OPENED])
+    assert lost_of(counted, spec(measures=[sites]), ("period", month)) == []
+    of_metric = spec(measures=[{"metric": "grid.meters.usage", "label": "Usage"}])
+    since = where("installed_on", "2026-01-01", ">=")
+    dated = of_metric.model_copy(update={"filters": shown(filters=[since]).filters})
+    assert lost_of(dated, of_metric, ("period", month)) == []
+
+
+HIGH_OR_IDLE = {"any_of": [where("load_band", "High"), where("kwh", "10", "<")]}
+NEITHER = {"none_of": [where("load_band", "High"), where("kwh", "10", "<")]}
+NOWHERE = {"table": "grid.sites", "present": False, "filters": [OPENED]}
+AGED = {
+    "column": {"table": "grid.meters", "column": "installed_on"},
+    "anchor": {"table": "grid.sites", "column": "opened_on"},
+    "end_days": 30,
+}
+TWICE = {"measure": 0, "op": ">=", "value": 20}
+EACH = {"dimension": 1, "n": 2}
+# What keeps rows by no condition each has to hold: how it is written, told of and called.
+KEPT = {
+    "one of several": (
+        {"filters": [HIGH_OR_IDLE]},
+        "condition any_of(load_band = High, kwh < 10)",
+        ("subject", "Heavy use"),
+    ),
+    "none of several": (
+        {"filters": [NEITHER]},
+        "condition none_of(load_band = High, kwh < 10)",
+        ("grain", "Load band"),
+    ),
+    "rows elsewhere": (
+        {"rows_in": [NOWHERE]},
+        "condition no rows in grid.sites (opened_on >= 2026-01-01)",
+        ("measures", "without Places"),
+    ),
+    "days from another": (
+        {"windows": [AGED]},
+        "condition installed_on 0..30 days from opened_on",
+        ("grain", "30 days from Opened on"),
+    ),
+    "a figure of the group": (
+        {"compare": [TWICE]},
+        "condition sum(kwh) >= 20.0",
+        ("grain", "energy used of 20 or more"),
+    ),
+    "the first of each": ({"top_per_group": EACH}, "top 2 of each site_ref", ("limit", "")),
+}
+
+
+@pytest.mark.parametrize("name", list(KEPT))
+def test_what_keeps_rows_by_no_condition_of_each_is_lost_unless_listed(name):
+    more, told, listed = KEPT[name]
+    before = shown(**more)
+    assert lost_of(before, shown()) == [told]
+    assert lost_of(before, shown(**more, period=AUG)) == []
+    assert lost_of(before, shown(), listed) == []
+    assert lost_of(before, shown(), ("order", "")) == [told]
+    # Asked over again by an inner question, it is kept there.
+    if name != "the first of each":
+        asked = {"measures": [USED], "dimensions": [METER, SITE, RATED], **more}
+        whole = {"aggregation": "avg", "column": "m0", "label": "Average"}
+        assert lost_of(before, spec(measures=[whole], over=asked)) == []
+
+
+CHANGED = {
+    "one of several": {
+        "filters": [{"any_of": [where("load_band", "Low"), where("kwh", "20", "<")]}]
+    },
+    "none of several": {
+        "filters": [{"none_of": [where("load_band", "Low"), where("kwh", "20", "<")]}]
+    },
+    "rows elsewhere": {"rows_in": [NOWHERE | {"present": True}]},
+    "days from another": {"windows": [AGED | {"end_days": 60}]},
+    "a figure of the group": {"compare": [TWICE | {"value": 30}]},
+}
+
+
+@pytest.mark.parametrize("name", list(CHANGED))
+@pytest.mark.parametrize("words", ["부하가 큰 것", "the busy ones", "負荷が大きいもの"])
+def test_what_is_still_there_by_other_values_is_changed_as_its_writer_says(name, words):
+    """A load greater than 50 made 100: listed in words that name no column of it."""
+    before, after = shown(**KEPT[name][0]), shown(**CHANGED[name])
+    assert lost_of(before, after, ("definition", words)) == []
+    assert lost_of(before, after) == [KEPT[name][1]]
+    # Gone, and in words that do not name it, it is lost.
+    assert lost_of(before, shown(), ("definition", words)) == [KEPT[name][1]]
+
+
+@pytest.mark.parametrize("label", ["손실률", "Loss rate", "損失率"])
+def test_a_number_compared_is_called_what_the_figure_computed_so_is(label):
+    def column_of(name: str) -> dict:
+        return {"column": {"table": "grid.meters", "column": name}}
+
+    share = {"op": "/", "left": column_of("lost"), "right": column_of("kwh")}
+    over = {"compared": {"expression": share, "op": ">", "value": 0.5}}
+    rate = {"table": "grid.meters", "aggregation": "avg", "expression": share, "label": label}
+    before, after = shown(measures=[rate], filters=[over]), shown(measures=[rate])
+    assert lost_of(before, after) == ["condition compared(lost, kwh)"]
+    assert lost_of(before, after, ("definition", f"{label} 0.5")) == []
+    assert len(lost_of(before, after, ("definition", "Peak"))) == 1
+
+
+@pytest.mark.parametrize("word", ["대형 주문", "big order", "大口注文"])
+def test_a_definition_within_a_condition_is_called_by_its_word(word):
+    """Those that are not big orders, then "the share of big orders": it is listed by its word."""
+    d = score().model_copy(update={"id": "d1", "term": word})
+    big = {"definition": "d1"}
+    before = shown(filters=[{"none_of": [big]}])
+    share = shown(measures=[USED | {"filters": [big]}, LOST])
+
+    def lost(*named: str) -> list[str]:
+        said = [SpecChange(part="filter", previous=name) for name in named]
+        return unkept(before, share, said, {"d1": d}, snapshot=PLACES)
+
+    # (Another figure in place of the one before it is another matter.)
+    assert f"condition none_of(definition '{word}')" in lost()
+    assert not [part for part in lost(word) if part.startswith("condition")]
+    assert not [part for part in lost("d1") if part.startswith("condition")]
+
+
+def test_alternatives_are_compared_by_what_they_are_not_how_they_are_written():
+    turned = {"any_of": list(reversed(HIGH_OR_IDLE["any_of"]))}
+    before = shown(filters=[HIGH_OR_IDLE])
+    assert lost_of(before, shown(filters=[turned])) == []
+    assert lost_of(before, shown(filters=[{"all_of": [turned]}])) == []
+    other = {"any_of": [where("load_band", "Low"), where("kwh", "10", "<")]}
+    assert len(lost_of(before, shown(filters=[other]))) == 1
+    assert len(lost_of(before, shown(filters=HIGH_OR_IDLE["any_of"]))) == 1
+    # What the code placed is the code's to place again.
+    placed_so = {"any_of": [b | {"defined": "busy"} for b in HIGH_OR_IDLE["any_of"]]}
+    assert lost_of(shown(filters=[placed_so]), shown()) == []
+    assert lost_of(shown(rows_in=[NOWHERE | {"defined": "busy"}]), shown()) == []
+
+
+@pytest.mark.parametrize("month", ["8월", "August", "8月"])
+def test_the_days_rows_elsewhere_are_of_are_the_period_s(month):
+    def rows(when: dict, **more) -> QuerySpec:
+        kept = {"table": "grid.sites", "filters": [], "period": when, **more}
+        return shown(rows_in=[kept])
+
+    assert lost_of(rows(AUG), rows(JUL), ("period", month)) == []
+    assert lost_of(rows(AUG), rows(JUL)) == ["condition rows in grid.sites"]
+    assert lost_of(rows(AUG), rows(AUG | {"quote": "8/2026"})) == []
+    # The rows themselves, or whether there are any, are no day of theirs.
+    assert len(lost_of(rows(AUG), shown(), ("period", month))) == 1
+    assert len(lost_of(rows(AUG), rows(JUL, present=False), ("period", month))) == 1
+    aged = shown(windows=[AGED])
+    assert lost_of(aged, shown(windows=[AGED | {"end_days": 60}]), ("period", month)) == []
+
+
+def test_what_an_edit_only_adds_to_is_kept_and_not_listed():
+    """Sites of no meter, then only those opened in 2026: the same rows, held to more."""
+    nowhere = {"table": "grid.sites", "present": False}
+    before = shown(rows_in=[nowhere])
+    assert lost_of(before, shown(rows_in=[nowhere | {"filters": [OPENED]}])) == []
+    # Held to less, or there are some: another.
+    narrower = shown(rows_in=[nowhere | {"filters": [OPENED]}])
+    assert lost_of(narrower, before) == [KEPT["rows elsewhere"][1]]
+    some = nowhere | {"present": True, "filters": [OPENED]}
+    assert len(lost_of(before, shown(rows_in=[some]))) == 1
+    more = where("load_band", "Low")
+    for kind, tree in (("any_of", HIGH_OR_IDLE), ("none_of", NEITHER)):
+        wider = shown(filters=[{kind: [*tree[kind], more]}])
+        assert lost_of(shown(filters=[tree]), wider) == []
+        assert len(lost_of(wider, shown(filters=[tree]))) == 1
+    # One of several is no none of them, whatever they are.
+    assert len(lost_of(shown(filters=[HIGH_OR_IDLE]), shown(filters=[NEITHER]))) == 1
+
+
+def test_what_a_group_is_held_to_goes_with_the_figure_or_the_group_it_is_of():
+    lost_20 = {"measure": 1, "op": ">=", "value": 20}
+    before = shown(measures=[USED, LOST], compare=[lost_20])
+    assert lost_of(before, shown(), ("measures", "Energy lost")) == []
+    assert lost_of(before, shown()) == ["measure sum(lost)"]
+    assert lost_of(before, shown(measures=[LOST, USED], compare=[lost_20 | {"measure": 0}])) == []
+    changed = shown(measures=[USED, LOST], compare=[lost_20 | {"measure": 0}])
+    assert lost_of(before, changed) == ["condition sum(lost) >= 20.0"]
+    beside = {"measure": 1, "op": ">", "other": 0}
+    before = shown(measures=[USED, LOST], compare=[beside])
+    assert lost_of(before, shown(measures=[USED, LOST])) == ["condition sum(lost) beside another >"]
+    first = shown(top_per_group=EACH)
+    assert lost_of(first, shown(dimensions=[METER, RATED])) == ["dimension site_ref"]
+    assert lost_of(first, shown(dimensions=[METER, RATED]), ("grain", "Site")) == []
+    assert lost_of(first, shown(top={"n": 2})) == []
+    assert lost_of(first, shown(top_per_group=EACH | {"n": 3})) == ["top 2 of each site_ref"]
 
 
 def test_the_question_before_asked_over_again_is_kept_in_the_inner_one():
