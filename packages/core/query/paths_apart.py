@@ -6,95 +6,121 @@ relationship, the trip's own driver: another person's day (2026-12-27: an answer
 doubted, rightly, and refused). The writer said the role once and took it to hold for the table.
 Whether it did only it can say: told once how each is read, it writes the path of both.
 
+A follow-up says it once too, in the answer it edits: the trips by the car's owner, and then "only
+those who joined this year". Where that answer read the people by one relationship alone and what is
+new names none, the writer is told so. Several may be as near (the orders' buyer and receiver): the
+person was asked again there of whom they had just been answered (2026-12-27). They are asked still
+where the writer, told, names none.
+
 Compared over each level of a spec by itself (the question's rows, its inner question's), for each
 table its figures count. A part with rows of its own (a condition of rows in another table, a
-window's anchor) starts from those and is not compared, nor is a table reached by several nearest
-relationships: the compiler asks which (path.ambiguous). Nor are the columns of the rows counted
-themselves, beside another row of their table (staff, by their boss's name): no relationship reads
-them. What a definition placed in it reads is read as its owner said, and no path is the writer's
-to write there: it is only what others are read beside.
+window's anchor) starts from those and is not compared. Nor is a table reached by several nearest
+relationships beside one named in the same spec: the compiler asks which (path.ambiguous). Nor are
+the columns of the rows counted themselves, beside another row of their table (staff, by their
+boss's name): no relationship reads them. What a definition placed in it reads is read as its owner
+said, and no path is the writer's to write there: it is only what others are read beside.
 """
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-
-from pydantic import BaseModel
 
 from core.knowledge.identifiers import canonical_tables
 from core.knowledge.labels import labelled
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.join_choice import route_description
+from core.query.join_choice import Read, levels, read_from, route_description, starts_at
 from core.query.plan.resolve_tables import relationships
 from core.query.plan.same_rows import as_read
-from core.query.spec import (
-    Between,
-    ColumnRef,
-    Condition,
-    Dimension,
-    InnerQuery,
-    Mapped,
-    OneRow,
-    QuerySpec,
-    RowsIn,
-    Window,
-)
+from core.query.spec import InnerQuery, QuerySpec
 
 type _Path = tuple[str, ...]
-type _Reference = Condition | Dimension | ColumnRef | Mapped
-
-# A part of a figure, a breakdown or a condition that reads rows of a table of its own: what it
-# names starts from those rows.
-_OF_ITS_OWN = (RowsIn, Window, Between, OneRow)
-
-
-# What marks a part of a spec the code wrote where a definition was named.
-_PLACED = ("held", "narrowed")
 
 
 @dataclass(frozen=True)
 class Apart:
     """Columns of one table the same rows are read to by two relationships: `unsaid` by the
-    `nearest`, no path named, and `said` by the path `named`."""
+    `nearest`, no path named (none where several are as near), and `said` by the path `named`,
+    beside them or, `before`, in the answer a follow-up edits."""
 
     table: str
     unsaid: tuple[str, ...]
     nearest: _Path
     said: tuple[str, ...]
     named: _Path
+    before: bool = False
 
 
-def paths_apart(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Apart]:
+# Of the rows an answer counted, each table it read by one relationship throughout, with that one
+# (empty where it named none) and the columns it read so.
+type _Went = Mapping[tuple[str, str], tuple[_Path, tuple[str, ...]]]
+
+
+def paths_apart(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, before: QuerySpec | None = None
+) -> list[Apart]:
     """The tables `spec` reads some columns of by a named relationship and others by none,
-    where the two reach other rows. Not one of which it reads one column both ways: those are
-    two roles told apart."""
+    where the two reach other rows; and those it reads by none that `before`, the spec of the
+    answer a follow-up edits, read by one alone. Not one of which it reads one column both ways:
+    those are two roles told apart."""
+    went = _went(snapshot, before) if before is not None else {}
     read = canonical_tables(spec, snapshot.table_aliases)
-    levels = (read, read.over) if read.over is not None else (read,)
-    return [found for level in levels for found in _of_level(snapshot, level)]
+    return [found for level in levels(read) for found in _of_level(snapshot, level, went)]
 
 
-def _of_level(snapshot: KnowledgeSnapshot, level: QuerySpec | InnerQuery) -> Iterator[Apart]:
+def _went(snapshot: KnowledgeSnapshot, before: QuerySpec) -> _Went:
+    ways: dict[tuple[str, str], dict[_Path, list[str]]] = {}
+    for level in levels(canonical_tables(before, snapshot.table_aliases)):
+        for start, references in read_from(snapshot, level).items():
+            for path, table, column in _named(snapshot, start, references):
+                ways.setdefault((start, table), {}).setdefault(path, []).append(column)
+    return {
+        at: (path, tuple(dict.fromkeys(said)))
+        for at, by in ways.items()
+        if len(by) == 1
+        for path, said in by.items()
+    }
+
+
+def _named(
+    snapshot: KnowledgeSnapshot, start: str, references: Iterable[Read]
+) -> Iterator[tuple[_Path, str, str]]:
+    """The path each column is read by from the rows of `start` (empty where none is named), with
+    its table and its name; none where it starts from other rows."""
     joins = {join.id: join for join in snapshot.joins}
-    for start, references in _by_start(snapshot, level).items():
+    for ref in (read.ref for read in references):
+        if starts_at(joins, ref.via, start):
+            yield tuple(ref.via), ref.table, ref.column
+
+
+def _of_level(
+    snapshot: KnowledgeSnapshot, level: QuerySpec | InnerQuery, went: _Went
+) -> Iterator[Apart]:
+    for start, references in read_from(snapshot, level).items():
         named: dict[str, dict[_Path, list[str]]] = {}
+        for path, table, column in _named(snapshot, start, references):
+            if path:
+                named.setdefault(table, {}).setdefault(path, []).append(column)
         unsaid: dict[str, list[str]] = {}
-        for ref, placed in references:
-            if not ref.via:
-                if not placed:
-                    unsaid.setdefault(ref.table, []).append(ref.column)
-            elif (first := joins.get(ref.via[0])) is not None and first.child_table == start:
-                named.setdefault(ref.table, {}).setdefault(tuple(ref.via), []).append(ref.column)
-        for table, paths in named.items():
+        for read in references:
+            if not read.ref.via and not read.placed and read.ref.table != start:
+                unsaid.setdefault(read.ref.table, []).append(read.ref.column)
+        for table, left_out in unsaid.items():
             nearest = relationships(snapshot, start, table)
-            if len(nearest) != 1 or table not in unsaid or table == start:
+            one = nearest[0] if len(nearest) == 1 else ()
+            alike = [tuple(join.id for join in chain) for chain in one]
+            alike += _further(snapshot, alike[0]) if alike else []
+            columns = tuple(dict.fromkeys(left_out))
+            by, told = named.get(table, {}), False
+            for path, said in by.items() if alike else ():
+                if path not in alike and not {*said} & {*left_out}:
+                    told = True
+                    beside = tuple(dict.fromkeys(said))
+                    yield Apart(table, columns, alike[0], beside, path)
+            path, before = went.get((start, table), ((), ()))
+            if told or not nearest or not path or path in alike or by.keys() - {path}:
                 continue
-            alike = [tuple(join.id for join in chain) for chain in nearest[0]]
-            alike += _further(snapshot, alike[0])
-            for path, said in paths.items():
-                if path not in alike and not {*said} & {*unsaid[table]}:
-                    columns = (tuple(dict.fromkeys(names)) for names in (unsaid[table], said))
-                    left_out, beside = columns
-                    yield Apart(table, left_out, alike[0], beside, path)
+            if not {*by.get(path, ())} & {*left_out}:
+                yield Apart(table, columns, alike[0] if alike else (), before, path, before=True)
 
 
 def _further(snapshot: KnowledgeSnapshot, nearest: _Path) -> list[_Path]:
@@ -107,49 +133,26 @@ def _further(snapshot: KnowledgeSnapshot, nearest: _Path) -> list[_Path]:
     return [path for paths in read if nearest in paths for path in paths]
 
 
-def _by_start(
-    snapshot: KnowledgeSnapshot, level: QuerySpec | InnerQuery
-) -> dict[str, list[tuple[_Reference, bool]]]:
-    """Of each table whose rows a level counts or lists, what is read from them (_read): what each
-    of its figures reads of its own, and what is said of all of them."""
-    on = {metric.id: metric.table for metric in snapshot.metrics}
-    # An inner query a definition is, the code wrote whole.
-    placed = isinstance(level, InnerQuery) and level.narrowed is not None
-    shared = list(_read([level.dimensions, level.filters, level.period], placed))
-    found: dict[str, list[tuple[_Reference, bool]]] = {}
-    for measure in level.measures:
-        if table := on.get(measure.metric) if measure.metric else measure.table:
-            found.setdefault(table, [*shared]).extend(_read(measure, placed))
-    if isinstance(level, QuerySpec) and level.records_from is not None:
-        found.setdefault(level.records_from.table, [*shared])
-    return found
-
-
-def _read(value: object, placed: bool = False) -> Iterator[tuple[_Reference, bool]]:
-    """Every column `value` reads from the rows it is said of, and whether a definition placed in
-    it does (plan/held.placed)."""
-    if isinstance(value, list | tuple):
-        for item in value:
-            yield from _read(item, placed)
-    elif isinstance(value, Condition | Dimension | ColumnRef | Mapped) and value.column:
-        # One of a membership is reached by its bridge.
-        if not (isinstance(value, Dimension) and value.membership is not None):
-            yield value, placed
-    elif isinstance(value, BaseModel) and not isinstance(value, _OF_ITS_OWN):
-        placed = placed or any(getattr(value, tag, None) is not None for tag in _PLACED)
-        for name in type(value).model_fields:
-            yield from _read(getattr(value, name), placed)
-
-
 def repair(snapshot: KnowledgeSnapshot, apart: list[Apart]) -> str:
     """What the writer is told of each: how both are read, and to say which it means."""
-    return "\n".join(
-        f"{_columns(snapshot, one.table, one.unsaid)}에는 via가 없어서 가장 가까운 관계 "
-        f"{_path(snapshot, one.nearest)}로 읽힙니다. 같은 표의 "
-        f"{_columns(snapshot, one.table, one.said)}은 via {_path(snapshot, one.named)}로 "
-        "읽었으므로 서로 다른 행입니다. 같은 행을 말한 것이면 앞의 컬럼에도 뒤의 via를 적고, "
-        "다른 행을 말한 것이면 앞의 관계를 via로 적으세요. 나머지는 그대로 두세요."
-        for one in apart
+    return "\n".join(_told(snapshot, one) for one in apart)
+
+
+def _told(snapshot: KnowledgeSnapshot, one: Apart) -> str:
+    unsaid = _columns(snapshot, one.table, one.unsaid)
+    whose = "이 질문이 고치는 앞 답은 같은 표의" if one.before else "같은 표의"
+    said = f"{whose} {_columns(snapshot, one.table, one.said)}은 via {_path(snapshot, one.named)}로"
+    if not one.nearest:
+        return (
+            f"{unsaid}에는 via가 없는데, 그 표로 가는 관계는 여럿입니다. {said} 읽었습니다. "
+            "앞 답의 그 행을 두고 한 말이면 같은 via를 적고, 질문이 다른 관계를 말했으면 그 관계를 "
+            "via로 적으세요. 어느 쪽인지 알 수 없으면 비워 두세요. 그러면 사람에게 묻습니다. "
+            "나머지는 그대로 두세요."
+        )
+    return (
+        f"{unsaid}에는 via가 없어서 가장 가까운 관계 {_path(snapshot, one.nearest)}로 읽힙니다. "
+        f"{said} 읽었으므로 서로 다른 행입니다. 같은 행을 말한 것이면 앞의 컬럼에도 뒤의 via를 "
+        "적고, 다른 행을 말한 것이면 앞의 관계를 via로 적으세요. 나머지는 그대로 두세요."
     )
 
 

@@ -1,15 +1,22 @@
-"""A relationship can be selected and executed without guessing from coverage."""
+"""A relationship can be selected and executed without guessing from coverage. One is asked for
+once: of every column the question reads of that table and names none for, and in the question
+after it, not of the person before its writer is told how the answer it edits read that table."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
+from test_left_empty_told import Reviews, Writes
 from test_query_semantics import column, join, on_duck, snapshot, table
 
+from core.knowledge.model import TermKnowledge, TermRef
 from core.query.answer import answer
 from core.query.engines import ReplayEngine
-from core.query.join_choice import apply, offer
+from core.query.held import HeldDefinition
+from core.query.join_choice import apply, offer, placed_as_chosen, references
 from core.query.path import Path, PathAnswer
+from core.query.previous_answer import PreviousAnswer, following
 from core.query.spec import Dimension, Measure, QuerySpec
+from core.query.spec_edit import SpecChange, SpecEdit
 
 
 def world():
@@ -234,3 +241,540 @@ def test_recovery_never_chooses_the_only_remaining_safe_path_automatically():
     assert result.refusal.code == "path.invalid"
     assert result.clarification is None
     assert not result.rows and not result.sql
+
+
+# Parcels, each of a client who sent it and of one it went to: which is meant, none of what
+# follows says.
+SAID = {
+    "ko": ("고객", "나라", "등급", "골드 고객의 나라별 소포 수는?"),
+    "en": ("Clients", "Country", "Grade", "How many parcels of gold clients, by country?"),
+    "ja": ("顧客", "国", "等級", "ゴールド顧客の国別の荷物数は？"),  # noqa: RUF001
+}
+WHICH = {
+    "ko": "'나라, 고객 · 등급'을(를) 어떤 관계를 기준으로 계산할까요?",
+    "en": "Which relationship should be used to calculate 'Country, Clients · Grade'?",
+    "ja": "「国, 顧客 · 等級」はどの関係を基準に計算しますか?",
+}
+CLIENTS, PARCELS = "post.clients", "post.parcels"
+POSTED = {
+    CLIENTS: [
+        ("a", "KR", "gold", "2025-03-01"),
+        ("b", "US", "silver", "2025-07-01"),
+        ("c", "US", "gold", "2024-05-01"),
+        ("d", "JP", "gold", "2025-11-01"),
+    ],
+    PARCELS: [
+        ("1", "a", "b", "2026-02-01", 4),
+        ("2", "a", "c", "2026-02-02", 1),
+        ("3", "b", "c", "2026-03-01", 7),
+        ("4", "c", "d", "2026-03-02", 2),
+        ("5", "b", "d", "2026-04-01", 9),
+        ("6", "d", "a", "2026-04-02", 3),
+    ],
+}
+
+
+def post(language="en", **more):
+    whose, country, grade, _ = SAID[language]
+    clients = table(
+        CLIENTS,
+        [
+            column("id", "string", "identifier"),
+            column("country", "string", "attribute", label=country),
+            column("grade", "string", "code", label=grade, values=["gold", "silver"]),
+            column("joined", "date", "time", label="Joined"),
+        ],
+        role="dimension", key_columns=["id"], key_verified=True, label=whose,
+    )  # fmt: skip
+    parcels = table(
+        PARCELS,
+        [
+            column("id", "string", "identifier"),
+            column("sender", "string", "identifier", label="Sender"),
+            column("receiver", "string", "identifier", label="Receiver"),
+            column("sent_on", "date", "time", label="Sent"),
+            column("kilos", "bigint", "measure", label="Weight"),
+        ],
+        key_columns=["id"], key_verified=True, label="Parcels",
+    )  # fmt: skip
+    ways = [
+        join(PARCELS, CLIENTS, (way, "id")).model_copy(update={"id": way, "coverage": 1.0})
+        for way in ("sender", "receiver")
+    ]
+    return snapshot([clients, parcels], ways, **more)
+
+
+def client(name, way=None, **more):
+    return {"table": CLIENTS, "column": name, "via": [way] if way else [], **more}
+
+
+COUNTED = {"table": PARCELS, "aggregation": "count", "label": "Parcels"}
+
+
+def graded(way=None, grade="gold"):
+    return client("grade", way, op="=", value=grade)
+
+
+def of_gold(way=None, country="Country", **fields):
+    """The parcels of gold clients by country, both read by `way`."""
+    return {
+        "answerable": True,
+        "measures": [COUNTED],
+        "dimensions": [client("country", way, label=country)],
+        "filters": [graded(way)],
+    } | fields
+
+
+def answered(spec, language="en", known=None, engine=None, asked=None, **options):
+    known = known or post(language)
+    return answer(
+        asked or SAID[language][3],
+        known,
+        model_id="unused",
+        engine=engine or ReplayEngine(QuerySpec.model_validate(spec)),
+        run_sql=on_duck(known, POSTED),
+        today=date(2026, 11, 5),
+        later=(),
+        **({"client": None, "check": False} | options),
+    )
+
+
+def choose(known, asked, way):
+    [option] = [o for o in asked.clarification.options if o.join_path.via == [way]]
+    return apply(known, asked.spec, option.join_path)
+
+
+@pytest.mark.parametrize("way", ["sender", "receiver"])
+@pytest.mark.parametrize("language", ["ko", "en", "ja"])
+def test_a_relationship_is_asked_for_once_of_every_column_of_its_table(language, way):
+    known, country = post(language), SAID[language][1]
+    asked = answered(of_gold(country=country), language)
+    assert asked.status == "needs_clarification"
+    assert asked.clarification.question == WHICH[language]
+    found = answered(choose(known, asked, way), language)
+    by_hand = answered(of_gold(way, country=country), language)
+    assert found.status == by_hand.status == "answered"
+    assert found.rows == by_hand.rows and found.sql == by_hand.sql
+    # The answer names the columns the person was asked of, by what was chosen.
+    [said] = [n for n in found.notes if n.code == "join.selected"]
+    assert said.params["reference"] == f"{country}, {SAID[language][0]} · {SAID[language][2]}"
+
+
+def since(way, day, op=">="):
+    return client("joined", way, op=op, value=day)
+
+
+def figure(label, way, grade):
+    return COUNTED | {"label": label, "filters": [graded(way, grade)]}
+
+
+def points(way):
+    return {
+        "table": PARCELS,
+        "aggregation": "sum",
+        "label": "Points",
+        "expression": {
+            "mapped": client(
+                "grade", way,
+                numbers=[{"value": "gold", "number": 3}, {"value": "silver", "number": 1}],
+            )
+        },
+    }  # fmt: skip
+
+
+def classed(way):
+    labels = {
+        "branches": [{"when": graded(way), "label": "gold"}],
+        "otherwise": "other",
+    }
+    return {"table": PARCELS, "label": "Kind", "labels": labels}
+
+
+def by_country(*ways, by=(), **more):
+    names = ("Country", "Other country")
+    each = [client("country", way, label=label) for way, label in zip(ways, names, strict=False)]
+    return of_gold(dimensions=[*each, *by], **{"filters": []} | more)
+
+
+def offered_at(known, spec, field="dimensions.0"):
+    """What the person is asked where the plan stops at `field`."""
+    params = {"start": PARCELS, "goal": CLIENTS, "field": field}
+    return offer(known, QuerySpec.model_validate(spec), params)
+
+
+IN_2025 = {"start": "2025-01-01", "end": "2025-12-31"}
+
+
+@pytest.mark.parametrize("way", ["sender", "receiver"])
+@pytest.mark.parametrize(
+    "said",
+    [
+        # Anywhere in a condition, a breakdown or a figure; the days it is of; a list of records.
+        lambda way: {"filters": [{"none_of": [graded(way, "silver")]}]},
+        lambda way: by_country(way, by=[classed(way)]),
+        lambda way: {"filters": [], "measures": [COUNTED, figure("Gold", way, "gold")]},
+        lambda way: {"filters": [], "measures": [points(way)]},
+        lambda way: {"filters": [], "period": IN_2025 | {"column": client("joined", way)}},
+        lambda way: {"measures": [], "records_from": {"table": PARCELS}},
+        # One client all the same: two bounds of a day, by the year it is in; two figures, each
+        # of clients of its own; one of two countries, by country.
+        lambda way: {"filters": [since(way, "2024-06-01"), since(way, "2025-09-01", "<")]},
+        lambda way: {
+            "dimensions": [client("joined", way, time_grain="year", label="Year")],
+            "filters": [since(way, "2024-06-01"), graded(way)],
+        },
+        lambda way: {
+            "filters": [],
+            "measures": [figure("Gold", way, "gold"), figure("Silver", way, "silver")],
+        },
+        lambda way: {"filters": [client("country", way, op="in", value=["KR", "US"])]},
+    ],
+)  # fmt: skip
+def test_wherever_the_question_reads_the_table_one_choice_is_of_it(said, way):
+    known, spec = post(), QuerySpec.model_validate(of_gold(**said(None)))
+    [option] = [o for o in offered_at(known, spec).options if o.join_path.via == [way]]
+    chosen = apply(known, spec, option.join_path)
+    assert chosen == QuerySpec.model_validate(of_gold(way, **said(way)))
+    found = answered(chosen)
+    assert found.status == "answered" and found.rows
+
+
+def told_apart(one, other):
+    return {
+        "columns": {
+            "column": client("country", one), "op": "=", "other": client("country", other),
+        }
+    }  # fmt: skip
+
+
+def in_country(way, op, value):
+    return client("country", way, op=op, value=value)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        # By the country of the one and of the other; those of one country by the other's.
+        by_country(None, None),
+        by_country(None, filters=[in_country(None, "=", "US")]),
+        by_country(None, filters=[in_country(None, "in", ["US"])]),
+        by_country(None, measures=[COUNTED | {"filters": [in_country(None, "=", "US")]}]),
+        # Those of clients both of one country, all of them or in one figure.
+        by_country(filters=[graded(), told_apart(None, None)]),
+        by_country(filters=[graded()], measures=[COUNTED | {"filters": [told_apart(None, None)]}]),
+    ],
+)
+def test_what_is_said_of_two_is_asked_of_one_column_at_a_time(said):
+    known, spec = post(), QuerySpec.model_validate(said)
+    asking = offered_at(known, spec, "dimensions.0" if spec.dimensions else "filters.0")
+    assert ", " not in asking.term
+    [option] = [o for o in asking.options if o.join_path.via == ["sender"]]
+    chosen = apply(known, spec, option.join_path)
+    left = [ref.via for _, ref in references(chosen) if ref.table == CLIENTS]
+    assert left.count(["sender"]) == 1 and [] in left
+
+
+def test_two_countries_are_each_asked_of_and_each_read_by_its_own():
+    known, spec, asked_of = post(), by_country(None, None), []
+    for way in ("sender", "receiver"):
+        asked = answered(spec)
+        asked_of.append(asked.clarification.term)
+        spec = choose(known, asked, way)
+    assert asked_of == ["Country", "Other country"]
+    assert spec == QuerySpec.model_validate(by_country("sender", "receiver"))
+    assert sorted(answered(spec).rows) == [
+        ["JP", "KR", "1"],
+        ["KR", "US", "2"],
+        ["US", "JP", "2"],
+        ["US", "US", "1"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        # Beside one the writer named: a figure that is that one's again, and what no client is.
+        {"measures": [figure("Gold", "sender", "gold"), figure("Gold ones", None, "gold")]},
+        {"measures": [figure("Gold", "receiver", "gold"), figure("Gold ones", None, "gold")]},
+        {"filters": [in_country("sender", "=", "KR"), in_country(None, "=", "US")]},
+    ],
+)
+def test_beside_a_client_the_writer_named_another_is_asked_of_alone(said):
+    joined = client("joined", time_grain="year", label="Year")
+    assert offered_at(post(), by_country(by=[joined], **said)).term == "Year"
+
+
+def test_a_choice_is_of_no_other_rows_and_of_nothing_said_otherwise():
+    """What rows elsewhere are picked by is asked of by itself; a relationship the question names
+    stays; the day a client joined is its own where the clients are counted too."""
+    known = post()
+    among = {"table": PARCELS, "filters": [graded(None, "silver")]}
+    asked = answered(of_gold(rows_in=[among]))
+    chosen = choose(known, asked, "receiver")
+    assert asked.clarification.term == "Country, Clients · Grade"
+    assert chosen.rows_in[0].filters[0].via == []
+
+    heavy = {"table": PARCELS, "column": "kilos", "op": ">", "value": "1"}
+    said = [graded("sender"), since(None, "2025-01-01"), heavy]
+    asked = answered(of_gold(filters=said))
+    assert asked.clarification.term == "Country, Clients · Joined"
+    chosen = choose(known, asked, "receiver")
+    assert [c.via for c in chosen.filters] == [["sender"], ["receiver"], []]
+
+    of_both = [COUNTED, {"table": CLIENTS, "aggregation": "count", "label": "Clients"}]
+    period = IN_2025 | {"column": client("joined")}
+    spec = QuerySpec.model_validate(of_gold(measures=of_both, period=period))
+    choice = offered_at(known, spec).options[0].join_path
+    chosen = apply(known, spec, choice)
+    assert chosen.filters[0].via == choice.via and chosen.period.column.via == []
+
+
+def test_columns_named_by_one_path_that_is_none_are_asked_of_together():
+    known = post()
+    missing = of_gold("no such join")
+    asked = answered(missing)
+    assert asked.clarification.term == "Country, Clients · Grade"
+    chosen = choose(known, asked, "receiver")
+    assert chosen == QuerySpec.model_validate(of_gold("receiver"))
+
+
+THEN = {"ko": "골드 고객 것만", "en": "Only those of gold clients", "ja": "ゴールド顧客のものだけ"}
+
+
+def follows(before, *specs, language="en", known=None, edits=True, changed=(), **options):
+    """The question after `before`, whose answer its writer was shown, and that writer: its specs
+    edit that answer (`changed`: the parts of it they say they change), or it says they do not."""
+    shown = PreviousAnswer(question="", engine="queryspec", sql=before.sql, spec=before.spec)
+    writer = Writes(*specs, edit=SpecEdit(edits_previous=edits, changed=[*changed]))
+    with following(shown):
+        return answered(None, language, known, writer, asked=THEN[language], **options), writer
+
+
+def good(value="gold"):
+    """Which clients are good ones, as the person said it in this conversation: by whom, not."""
+    held = HeldDefinition(
+        id="dgood", term="good client", words=f"Good clients are the {value} ones.", whole=True,
+        table=CLIENTS, kind="condition", condition=client("grade", op="=", value=value),
+    )  # fmt: skip
+    said = TermKnowledge(
+        term=held.term, meaning=held.words, source="conversation:c1", added_by="u",
+        added_at=datetime(2026, 11, 5, tzinfo=UTC), held=held.model_dump(mode="json"),
+    )  # fmt: skip
+    return post(terms=[said])
+
+
+def test_what_a_definition_reads_keeps_the_relationship_chosen():
+    """It is placed as it was told each time the spec is read: chosen for, and read again, it
+    had none; nor in the question after it."""
+    known = good()
+    spec = of_gold(filters=[{"definition": "dgood"}])
+    asked = answered(spec, known=known)
+    assert asked.clarification.term == "Country, Clients · Grade"
+    found = answered(choose(known, asked, "receiver"), known=known)
+    by_hand = answered(of_gold("receiver"), known=known)
+    assert found.status == "answered" and found.rows == by_hand.rows
+
+    after = of_gold(
+        "receiver",
+        filters=[{"definition": "dgood"}, client("country", "receiver", op="!=", value="JP")],
+    )
+    again, _ = follows(found, after, known=known)
+    anew, _ = follows(found, after, known=known, edits=False)
+    # The definition told otherwise since is another, of which nothing was chosen.
+    otherwise, _ = follows(found, after, known=good("silver"))
+    assert again.status == "answered"
+    assert again.rows == [row for row in by_hand.rows if row[0] != "JP"]
+    assert (anew.status, otherwise.status) == ("not_answerable", "not_answerable")
+    assert anew.refusal.code == otherwise.refusal.code == "path.ambiguous"
+
+    # A relationship chosen for it is one to keep in that question too, doubted.
+    alone = {"answerable": True, "measures": [COUNTED], "filters": [{"definition": "dgood"}]}
+    doubted, writer = follows(
+        found, alone, known=known, changed=[SpecChange(part="grain", previous="Country")],
+        client=Reviews(False, False), check=True,
+    )  # fmt: skip
+    assert (doubted.status, len(writer.asked)) == ("not_answerable", 2)
+    assert doubted.refusal.code == "review.relationship_unconfirmed"
+
+
+def ours(language="en"):
+    """A project whose people ask of their own clients: a default filter, placed by the code on
+    every question that says no other."""
+    own = TermKnowledge(
+        term="our clients", meaning="The gold ones.", default_filter=True, source="user",
+        added_by="u", added_at=datetime(2026, 11, 5, tzinfo=UTC),
+        refers=[TermRef(table=CLIENTS, column="grade", values=["gold"])],
+    )  # fmt: skip
+    return post(language, terms=[own])
+
+
+@pytest.mark.parametrize("language", ["ko", "en", "ja"])
+def test_which_client_is_the_asker_s_own_is_asked_once_and_not_of_each_question_after(language):
+    known = ours(language)
+    asked = answered(by_country("receiver"), language, known)
+    assert asked.clarification.term == SAID[language][0]
+    found = answered(choose(known, asked, "receiver"), language, known)
+    assert found.rows == answered(of_gold("receiver"), language).rows
+    new = by_country("receiver", filters=[since("receiver", "2025-01-01")])
+    after, writer = follows(found, new, language=language, known=known)
+    assert (after.status, len(writer.asked)) == ("answered", 1)
+    assert after.rows == [row for row in found.rows if row[0] != "US"]
+    # A question that edits no answer is of no client chosen before.
+    anew, _ = follows(found, new, language=language, known=known, edits=False)
+    assert anew.clarification.term == SAID[language][0]
+
+
+@pytest.mark.parametrize("known", [good(), ours()], ids=["a definition", "a default filter"])
+def test_what_was_chosen_is_read_from_the_rows_it_was_chosen_for_and_no_other(known):
+    """How many clients those were, asked next: each one's own grade, reached from no parcel."""
+    named = [{"definition": "dgood"}] if known.terms[0].held else []
+    asked = answered(by_country(None, filters=named), known=known)
+    found = answered(choose(known, asked, "receiver"), known=known)
+    assert found.status == "answered"
+    of_clients = {
+        "answerable": True,
+        "measures": [{"table": CLIENTS, "aggregation": "count", "label": "Clients"}],
+        "filters": named,
+    }
+    changed = [
+        SpecChange(part="measures", previous="Parcels", now="Clients"),
+        SpecChange(part="grain", previous="Country"),
+    ]
+    counted, writer = follows(found, of_clients, known=known, changed=changed)
+    assert (counted.status, counted.rows, len(writer.asked)) == ("answered", [["3"]], 1)
+    # And after the two were counted beside each other.
+    beside = [COUNTED, *of_clients["measures"]]
+    asked = answered(by_country("receiver", filters=named, measures=beside), known=known)
+    found = answered(choose(known, asked, "receiver"), known=known)
+    alone, _ = follows(found, of_clients, known=known, changed=changed)
+    assert (alone.status, alone.rows) == ("answered", [["3"]])
+
+
+def test_what_was_chosen_is_of_the_rows_it_was_chosen_for_beside_others():
+    """A definition read of the parcels by one of two relationships and of the bills by their only
+    one; and what it picks its own rows by."""
+    bills = table(
+        "post.bills",
+        [column("id", "string", "identifier"), column("payer", "string", "identifier")],
+        key_columns=["id"], key_verified=True, label="Bills",
+    )  # fmt: skip
+    pays = join(bills.id, CLIENTS, ("payer", "id")).model_copy(update={"id": "pays"})
+    known = post()
+    known = known.model_copy(
+        update={"tables": [*known.tables, bills], "joins": [*known.joins, pays]}
+    )
+    tag = "dgood@1a2b"
+
+    def of(way, *others):
+        held = [{"all_of": [graded(via)], "held": tag} for via in (way, *others)]
+        billed = COUNTED | {"table": bills.id, "label": "Bills"}
+        among = {"table": PARCELS, "filters": [graded(way)], "narrowed": {"tag": tag}}
+        return QuerySpec.model_validate(
+            {
+                "answerable": True,
+                "measures": [
+                    COUNTED | {"filters": [held[0]]},
+                    billed | {"filters": [held[-1]]},
+                ],
+                "rows_in": [among],
+            }
+        )
+
+    chosen = of("receiver", None)
+    assert placed_as_chosen(known, chosen, of(None)) == chosen
+
+
+def test_a_definition_in_one_told_otherwise_since_keeps_what_was_chosen_for_it():
+    def of(way, tag):
+        good = {"all_of": [graded(way)], "held": "dgood@1a2b"}
+        near = {"all_of": [good, in_country(way, "!=", "JP")], "held": tag}
+        return QuerySpec.model_validate(
+            {"answerable": True, "measures": [COUNTED], "filters": [near]}
+        )
+
+    kept = placed_as_chosen(post(), of("receiver", "dnear@1a2b"), of(None, "dnear@3c4d"))
+    assert [ref.via for _, ref in references(kept)] == [["receiver"], []]
+
+
+def test_two_chosen_for_one_are_each_said_again():
+    """A default filter read by the sender in one figure and by the receiver in another."""
+    known = ours()
+    both = [
+        COUNTED
+        | {"label": way, "filters": [graded(way), client("country", way, op="=", value="US")]}
+        for way in ("sender", "receiver")
+    ]
+    before, again = (
+        QuerySpec.model_validate({"answerable": True, "defaulted": ["our clients"]} | fields)
+        for fields in ({"measures": both}, {"measures": [COUNTED], "filters": [graded()]})
+    )
+    assert placed_as_chosen(known, before, again) == again
+    of_one = before.model_copy(update={"measures": before.measures[:1]})
+    assert placed_as_chosen(known, of_one, again).filters[0].via == ["sender"]
+    # What the writer reads of the same column is its own to say.
+    weighed = again.model_copy(update={"measures": [Measure.model_validate(points(None))]})
+    kept = placed_as_chosen(known, of_one, weighed)
+    assert [ref.via for _, ref in references(kept)] == [["sender"]]
+    assert kept.measures == weighed.measures
+
+
+@pytest.mark.parametrize("language", ["ko", "en", "ja"])
+def test_a_follow_up_s_writer_is_told_how_the_answer_before_read_the_table_and_no_one_is_asked(
+    language,
+):
+    """The parcels by the receiver's country, and then only those of gold clients: which clients
+    was said in the question before."""
+    whose, country, grade, _ = SAID[language]
+    before = answered(by_country("receiver"), language)
+    found, writer = follows(
+        before,
+        by_country("receiver", filters=[graded()]),
+        by_country("receiver", filters=[graded("receiver")]),
+        language=language,
+    )
+    assert (found.status, len(writer.asked)) == ("answered", 2)
+    assert found.rows == answered(of_gold("receiver"), language).rows
+    [told] = writer.told
+    assert f"{CLIENTS}.grade({grade})에는 via가 없는데" in told
+    assert f"앞 답은 같은 표의 {CLIENTS}.country({country})은 via" in told
+    assert f'["receiver"](Parcels · Receiver → {whose})로' in told
+
+
+def test_of_whom_a_follow_up_so_told_is_its_writer_says_and_else_the_person():
+    before = answered(by_country("receiver"))
+    unsaid = by_country("receiver", filters=[graded()])
+    of_senders = by_country("receiver", filters=[graded("sender")])
+    found, _ = follows(before, unsaid, of_senders)
+    assert found.status == "answered" and found.rows == answered(of_senders).rows
+    # Which is what is kept then, as an answer of it doubted is mended.
+    again, writer = follows(before, unsaid, of_senders, client=Reviews(False, True), check=True)
+    assert (again.status, again.rows, len(writer.asked)) == ("answered", found.rows, 3)
+    # Which it does not know is asked, once, of what is new alone.
+    asked, writer = follows(before, unsaid)
+    assert (asked.clarification.term, len(writer.asked)) == ("Clients", 2)
+    chosen = choose(post(), asked, "receiver")
+    assert answered(chosen).rows == answered(of_gold("receiver")).rows
+    # What it had chosen is not its to change there: another question.
+    changed, _ = follows(before, unsaid, by_country("sender", filters=[graded("sender")]))
+    assert (changed.status, changed.refusal.code) == (
+        "not_answerable",
+        "spec.relationship_unkept",
+    )
+    # A new question is of no client yet.
+    anew, writer = follows(before, of_gold(), edits=False)
+    assert anew.clarification.term == "Country, Clients · Grade" and len(writer.asked) == 1
+
+
+def test_a_follow_up_is_told_of_no_condition_its_writer_was_not_shown():
+    """A default filter is placed by the code on every question, and shown to no writer."""
+    known = ours()
+    before = answered(
+        choose(known, answered(by_country("receiver"), known=known), "receiver"), known=known
+    )
+    assert [(c.column, c.via) for c in before.spec.filters] == [("grade", ["receiver"])]
+    new, said = (
+        by_country("receiver", filters=[since(w, "2025-01-01")]) for w in (None, "receiver")
+    )
+    found, writer = follows(before, new, said, known=known)
+    assert found.status == "answered" and len(writer.asked) == 2
+    assert f"앞 답은 같은 표의 {CLIENTS}.country(Country)은 via" in writer.told[0]

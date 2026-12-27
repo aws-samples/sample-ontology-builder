@@ -7,7 +7,7 @@ Existing spec/knowledge objects are passed through, not copied into a second mod
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -28,6 +28,7 @@ from core.query.engines import Authored, SpecEngine, SpecRequest
 from core.query.execution_trace import span
 from core.query.held import HeldDefinition, definition_of, held_in, word_key
 from core.query.intent import InvalidSpec, SpecFailure
+from core.query.join_choice import placed_as_chosen
 from core.query.matched_values import (
     RunSpec,
     chosen_values,
@@ -126,6 +127,9 @@ class AttemptState:
     # The spec it wrote without what it was told of either, which the reading right after may
     # leave out, and the relationships it said it by.
     may_leave: QuerySpec | None = None
+    # The tables it was told it names no relationship to for some of their columns
+    # (query/paths_apart.py): the reading right after says which it means.
+    unsaid: frozenset[str] = frozenset()
 
     def can_read(self, attempt: int) -> bool:
         """Whether a turn is left for this reading. After one whose roles are locked, or whose
@@ -143,12 +147,13 @@ class AttemptState:
         code: str = "",
         rows_told: RowsTold | None = None,
         may_leave: QuerySpec | None = None,
+        unsaid: Iterable[str] = (),
     ) -> AttemptState:
         """This reading read once more to mend one part of it (`why`, told `diagnostic`):
         a number told, a condition, a value, the days, an output's label, what the compiler
         refused it or its answer is doubted for, never its relationships. Of one whose roles
         are locked, those it selects are kept, but for what it is told it may leave out
-        (`rows_told`, or what `may_leave` is without)."""
+        (`rows_told`, or what `may_leave` is without) and what it is told to name (`unsaid`)."""
         kept = self.kept
         if kept is None and self.roles_locked and self.written is not None:
             kept = relationship(self.written, self.snapshot)
@@ -161,6 +166,7 @@ class AttemptState:
             kept=kept,
             rows_told=rows_told or self.rows_told,
             may_leave=rows_told.without if rows_told is not None else may_leave,
+            unsaid=frozenset(unsaid),
         )
 
     def unread(self, attempt: int, retry: InvalidSpec) -> AttemptState:
@@ -181,8 +187,9 @@ class AttemptState:
         assert self.kept is not None
         now = relationship(again, self.snapshot)
         if self.may_leave is None:
-            return all_kept(now, self.kept)
-        return left_out_alone(now, self.kept, relationship(self.may_leave, self.snapshot))
+            return all_kept(now, self.kept, self.unsaid)
+        least = relationship(self.may_leave, self.snapshot)
+        return left_out_alone(now, self.kept, least, self.unsaid)
 
     def correction(self) -> SpecFailure | None:
         if self.failed is not None and self.failed[0] is not None and self.written is not None:
@@ -279,6 +286,7 @@ def read_held(
     may_tell_rows: bool = False,
     replayed: bool = False,
     rows_told: RowsTold | None = None,
+    edits: QuerySpec | None = None,
 ) -> HeldReading:
     """`spec` as the model wrote it, its held definitions placed right after: a reference
     expanded and tagged, a figure or a condition written by hand as a definition is that
@@ -291,7 +299,9 @@ def read_held(
     referred to, `spec` as it is. What is said of the rows of a document's calculation is read
     before it is placed (query/restated_rows.py): what cannot be is sent back once too, on
     whichever reading says it first (`may_tell_rows`), and read by what the writer was told
-    then (`rows_told`). A replayed spec was settled when it was kept."""
+    then (`rows_told`). A replayed spec was settled when it was kept. What a definition reads by
+    no relationship of its own is read by the one a person picked for it, in the spec replayed or
+    in the answer this one edits (`edits`)."""
     from core.query import metrics_told
     from core.query.restated_rows import RowsRead, rows_read
 
@@ -366,6 +376,8 @@ def read_held(
             return beside.spec
 
         found = placed(spec, held, rows)
+        if (chosen := spec if replayed else edits) is not None:
+            found = replace(found, spec=placed_as_chosen(snapshot, chosen, found.spec))
     except HeldRefused as refused:
         return HeldReading(spec, refused=(refused.code, refused.params))
     except Unsupported as error:
@@ -566,10 +578,12 @@ def read_scope(
     edits: QuerySpec | None = None,
 ) -> ScopeReading:
     """A spec read within the asker's scope (default_filter); `edits`, the spec of the answer
-    before it that the question edits, whose scope it keeps."""
+    before it that the question edits, whose scope it keeps, and what was chosen for it."""
     original = spec
     widened = counted_without(snapshot, edits) if edits is not None else frozenset[str]()
     spec = with_default_filters(snapshot, spec, question, widened)
+    if edits is not None:
+        spec = placed_as_chosen(snapshot, edits, spec)
     on_spec(spec)
     every: list[Note] = []
     if picked(snapshot, spec) == "all":

@@ -575,6 +575,16 @@ def test_what_a_reading_again_keeps_is_every_path_and_membership_and_each_figure
         of([a], [flights, planes], [members, '{"concept": "y"}']),
     ):
         assert not all_kept(again, kept)
+    # Told of a table it named no path to for some column of it, it names one there, no more.
+    told, elsewhere = partial(all_kept, kept=kept, unsaid={"d.airports"}), ["d.cities", "a"]
+    assert told(kept) and told(of([a, b], [flights, planes], [members]))
+    for again in (
+        of([b], [flights, planes], [members]),
+        of([a, b, elsewhere], [flights, planes], [members]),
+        of([a, b], [flights], [members]),
+        of([a, b], [flights, planes]),
+    ):
+        assert not told(again)
 
 
 DOUBT = "Units with no load recorded are left out."
@@ -823,6 +833,11 @@ def test_a_reading_told_it_may_leave_out_a_condition_leaves_out_its_relationship
     assert not may(of([a, c], [flights, definition]))
     assert not may(of([a], [definition]))
     assert not may(of([a], [flights, definition], [members]))
+    # Told of a table it named no path to too, it names one there; each named elsewhere stays.
+    told, elsewhere = partial(may, unsaid={"d.airports"}), ["d.cities", "a"]
+    assert told(of([a, c], [flights, definition])) and told(least)
+    assert not told(of([c], [flights, definition]))
+    assert not told(of([a, elsewhere], [flights, definition]))
     # Each path the others name is kept, and each figure: not one of them alone.
     legs, two = ["", "d.legs", ""], partial(left_out_alone, least=of([a, c], [flights]))
     assert two(of([a, c], [flights, legs]), of([a, b, c], [flights, legs]))
@@ -847,3 +862,22 @@ def test_a_relationship_may_be_left_out_on_the_reading_right_after_it_was_told_s
     later = right_after.mend(1, one, "", SENT_BACK)
     assert later.rows_told == told
     assert later.keeps(one) and not later.keeps(without)
+
+
+def test_a_relationship_is_named_on_the_reading_right_after_it_was_told_it_named_none():
+    """With what it may leave out, or alone; another table's stays as it is."""
+    known, spec, _ = world()
+    [by_state] = spec.dimensions
+    airport = Condition(table=by_state.table, column="id", op="=", value="A")
+    by_origin = [by_state.model_copy(update={"via": ["origin"]})]
+    named = spec.model_copy(update={"dimensions": by_origin, "filters": [airport]})
+    to_it = airport.model_copy(update={"via": ["destination"]})
+    both = named.model_copy(update={"filters": [to_it]})
+    state = AttemptState(known, written=named, roles_locked=True)
+    told = state.mend(0, named, "", SENT_BACK, unsaid=[by_state.table])
+    assert told.keeps(named) and told.keeps(both)
+    assert not told.mend(1, named, "", SENT_BACK).keeps(both)
+    assert not state.mend(0, named, "", SENT_BACK, unsaid=["d.flights"]).keeps(both)
+    may_leave = spec.model_copy(update={"dimensions": []})
+    told = state.mend(0, named, "", SENT_BACK, may_leave=may_leave, unsaid=[by_state.table])
+    assert told.keeps(both) and told.keeps(may_leave)

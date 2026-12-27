@@ -1227,23 +1227,18 @@ def _edit_unkept(
     back, ended "records.source_required", one task's in every run). `said`: the conditions
     it says of the whole question, read as a definition's own (HeldReading.conditions)."""
     from core.query.held import held_in
-    from core.query.previous_answer import previous_answer
 
-    previous = previous_answer()
-    edit = authored.edit
-    if (
-        previous is None
-        or previous.spec is None
-        or edit is None
-        or authored.replayed
-        or not spec.answerable
-    ):
+    edit, before = authored.edit, _as_shown(snapshot, authored)
+    if edit is None or before is None or authored.replayed or not spec.answerable:
         return []
-    if not edit.edits_previous:
-        return []
-    # (Without the default filters the code placed, as its writer was shown it.)
-    before = without_placed(snapshot, previous.spec)
     return spec_edit.unkept(before, spec, edit.changed, held_in(snapshot), said, snapshot)
+
+
+def _as_shown(snapshot: KnowledgeSnapshot, authored: Authored) -> QuerySpec | None:
+    """The spec its writer edits (_spec_edited) as it was shown it: without the default filters
+    the code placed."""
+    edited = _spec_edited(authored)
+    return without_placed(snapshot, edited) if edited is not None else None
 
 
 def _spec_edited(authored: Authored) -> QuerySpec | None:
@@ -1535,7 +1530,7 @@ def _spec_path(
                     # selected are a later path's to read too (_held).
                     return _not_answered(result, state)
                 return _relationship_unkept(result, state)
-            if state.may_leave is not None:
+            if state.may_leave is not None or state.unsaid:
                 state = replace(state, kept=None)  # what it selects now is its own to keep
         if moved:
             # The period by other days than the reading asked about: which of the two is right,
@@ -1613,6 +1608,7 @@ def _spec_path(
             and state.via_repair is None,
             replayed=authored.replayed,
             rows_told=state.rows_told,
+            edits=_spec_edited(authored),
         )
         if held.refused is not None:
             code, params = held.refused
@@ -1728,8 +1724,13 @@ def _spec_path(
             if looked and not sides_told
             else []
         )
-        # And a column read by no named relationship, of a table the same rows are read to by one.
-        apart = paths_apart(state.snapshot, spec) if looked and not apart_sent else []
+        # And a column read by no named relationship, of a table the same rows are read to by one,
+        # here or in the answer this one edits.
+        apart = (
+            paths_apart(state.snapshot, spec, _as_shown(state.snapshot, authored))
+            if looked and not apart_sent
+            else []
+        )
         sent = quotes_lost or undated or rates or held.correction or apart
         if (checked or sent) and state.via_repair is None:
             # A condition the question states by a number that the spec holds nowhere, or
@@ -1864,7 +1865,13 @@ def _spec_path(
                     "",
                 )
                 state = state.mend(
-                    attempt, spec, "\n".join(repairs), SENT_BACK, cause, held.rows_told
+                    attempt,
+                    spec,
+                    "\n".join(repairs),
+                    SENT_BACK,
+                    cause,
+                    held.rows_told,
+                    unsaid=[one.table for one in apart],
                 )
                 quotes_sent = quotes_sent or bool(quotes_lost)
                 periods_sent = periods_sent or bool(undated)

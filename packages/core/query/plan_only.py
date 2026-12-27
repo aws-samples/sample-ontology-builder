@@ -10,7 +10,7 @@ when only some of what it finds would be read otherwise by a later path, which (
 """
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator
 from dataclasses import dataclass
 
 from pydantic import BaseModel
@@ -79,6 +79,7 @@ def _models(value: object) -> Iterator[BaseModel]:
 
 
 Reference = Condition | Dimension | ColumnRef
+type Reads = Reference | Mapped
 
 
 def _selected(value: object, defined: bool = False) -> Iterator[tuple[Reference, bool]]:
@@ -137,27 +138,29 @@ def relationship(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
     return json.dumps([paths, memberships, sorted(counted)], ensure_ascii=False)
 
 
-def all_kept(again: str, kept: str) -> bool:
+def all_kept(again: str, kept: str, unsaid: Collection[str] = ()) -> bool:
     """Whether a reading read again selects what the one before it did (`relationship` of each):
     the same paths and memberships, no other, and each of its figures still counted. One it
     counts besides is over the paths it keeps, in the place of none of them (2026-12-27: a
     follow-up mended as it was told, with a count the answer before showed brought back, was
-    refused for the count)."""
+    refused for the count). `unsaid`: the tables it was told it named no path to for some column:
+    the one it names now is what it was asked."""
     paths, memberships, counted = json.loads(again)
     before, as_before, figures = json.loads(kept)
+    paths = [path for path in paths if path in before or path[0] not in unsaid]
     return paths == before and memberships == as_before and all(f in counted for f in figures)
 
 
-def left_out_alone(again: str, kept: str, least: str) -> bool:
+def left_out_alone(again: str, kept: str, least: str, unsaid: Collection[str] = ()) -> bool:
     """Whether a reading told it may leave out what it said of a definition's rows, or write
     another number in that definition's place (query/restated_rows.py), selects else what the
     one before it did (`relationship` of each; `least`: of that one with all of it left out):
-    no path that one did not name, and each it named elsewhere; its memberships, and what each
-    of its figures counts but the definition's, which names no table."""
+    no path that one did not name (but to `unsaid`: all_kept), and each it named elsewhere; its
+    memberships, and what each of its figures counts but the definition's, which names no table."""
     paths, memberships, counted = json.loads(again)
     before, as_before, figures = json.loads(kept)
     return (
-        all(path in before for path in paths)
+        all(path in before or path[0] in unsaid for path in paths)
         and all(path in paths for path in json.loads(least)[0])
         and memberships == as_before
         and all(figure in counted for figure in figures if any(figure))
@@ -173,22 +176,31 @@ def with_paths_of(before: QuerySpec, again: QuerySpec, snapshot: KnowledgeSnapsh
     read stays as it wrote it."""
     from core.knowledge.identifiers import canonical_tables
 
-    went: dict[tuple[str, str], set[tuple[str, ...]]] = {}
-    for read in _columns_read(canonical_tables(before, snapshot.table_aliases)):
-        went.setdefault((read.table, read.column), set()).add(tuple(read.via))
+    went = canonical_tables(before, snapshot.table_aliases)
     kept = canonical_tables(again, snapshot.table_aliases).model_copy(deep=True)
+    return kept if as_they_went(_columns_read(went), _columns_read(kept)) else again
+
+
+def as_they_went(
+    before: Iterable[tuple[Hashable, Reads]], again: Iterable[tuple[Hashable, Reads]]
+) -> bool:
+    """Each column of `again` that names no path read by the one its like went by in `before`,
+    where that was one throughout; whether any was."""
+    went: dict[Hashable, set[tuple[str, ...]]] = {}
+    for like, read in before:
+        went.setdefault(like, set()).add(tuple(read.via))
     left_out = False
-    for read in _columns_read(kept):
-        paths = went.get((read.table, read.column), set())
+    for like, read in again:
+        paths = went.get(like, set())
         if not read.via and len(paths) == 1 and (path := next(iter(paths))):
             read.via, left_out = list(path), True
-    return kept if left_out else again
+    return left_out
 
 
-def _columns_read(value: object) -> Iterator[Condition | Dimension | ColumnRef | Mapped]:
-    """Every column `value` reads where a path to its table may be named."""
+def _columns_read(value: object) -> Iterator[tuple[Hashable, Reads]]:
+    """Every column `value` reads where a path to its table may be named, by its name."""
     read = (m for m in _models(value) if isinstance(m, Condition | Dimension | ColumnRef | Mapped))
-    return (m for m in read if m.column)
+    return (((m.table, m.column), m) for m in read if m.column)
 
 
 def _distinct(measure: Measure) -> str:

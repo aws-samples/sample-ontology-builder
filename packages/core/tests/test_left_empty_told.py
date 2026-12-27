@@ -80,12 +80,12 @@ ASKS = {
 
 class Writes:
     """An engine writing the next of `specs` each time it is asked, the last again after that;
-    an exception among them is raised."""
+    an exception among them is raised. `edit`: what it says of the answer shown before."""
 
     name = "scripted"
 
-    def __init__(self, *specs, replayed=False):
-        self.specs, self.asked, self.replayed = [*specs], [], replayed
+    def __init__(self, *specs, replayed=False, edit=None):
+        self.specs, self.asked, self.replayed, self.edit = [*specs], [], replayed, edit
 
     def author(self, request):
         self.asked.append(request)
@@ -93,7 +93,8 @@ class Writes:
         if isinstance(spec, Exception):
             raise spec
         read = QuerySpec.model_validate(spec)
-        return Authored(read, {"input": 10, "output": 1}, replayed=self.replayed)
+        tokens = {"input": 10, "output": 1}
+        return Authored(read, tokens, replayed=self.replayed, edit=self.edit)
 
     @property
     def told(self) -> list[str]:

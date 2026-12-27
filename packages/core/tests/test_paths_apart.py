@@ -1,8 +1,10 @@
 """A column read by no named relationship, of a table the same rows are read to by a named one, is
 read by the nearest: other rows (query/paths_apart.py). Its writer is told so once, before it runs,
-and writes which it means; what it writes then is what is computed."""
+and writes which it means; what it writes then is what is computed. The one named may be in the
+answer a follow-up edits."""
 
 import sys
+from dataclasses import replace
 from pathlib import Path as FilePath
 
 import pytest
@@ -11,6 +13,7 @@ from core.knowledge.model import MetricKnowledge, SameRows
 from core.query.path import Path
 from core.query.paths_apart import Apart, paths_apart
 from core.query.plan.same_rows import reads
+from core.query.previous_answer import PreviousAnswer, following
 from core.query.spec import (
     ColumnRef,
     ConditionTree,
@@ -21,6 +24,7 @@ from core.query.spec import (
     OneRow,
     QuerySpec,
 )
+from core.query.spec_edit import SpecEdit
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_left_empty_told import Reviews, Writes, by_spec, codes
@@ -143,8 +147,9 @@ def test_the_relationship_chosen_is_kept_as_it_is_mended():
     assert [fell.code for fell in found.fallthrough] == ["path.unsaid"]
 
 
-def apart(known=KNOWN, **fields) -> list[Apart]:
-    return paths_apart(known, QuerySpec.model_validate(trips(**fields)))
+def apart(known=KNOWN, before=None, **fields) -> list[Apart]:
+    edited = QuerySpec.model_validate(trips(**before)) if before is not None else None
+    return paths_apart(known, QuerySpec.model_validate(trips(**fields)), edited)
 
 
 ONE = Apart(PEOPLE.id, ("joined",), ("driver",), ("name",), ("car", "owner"))
@@ -383,6 +388,84 @@ def test_one_relationship_and_one_of_several_as_near_are_none():
     assert apart(two) == []
 
 
+BY_NAME = {"filters": []}  # the trips of each car's owner
+DAYS = {"dimensions": [person("joined", label="Day")], "filters": []}
+OF_KIND = {"table": CARS.id, "column": "kind", "via": ["car"], "label": "Kind"}
+SAID_BEFORE = replace(ONE, before=True)
+
+
+def test_one_a_follow_up_puts_in_the_place_of_what_its_answer_read_by_a_named_one_is_told_too():
+    """By the day each joined, in the place of the owner's name: the nearest is the driver's."""
+    owners_days = DAYS | {"dimensions": [person("joined", *BY_OWNER, label="Day")]}
+    before = asked(Writes(trips(**BY_NAME)))
+    shown = PreviousAnswer(question="", engine="queryspec", sql=before.sql, spec=before.spec)
+    engine = Writes(trips(**DAYS), trips(**owners_days), edit=SpecEdit(edits_previous=True))
+    with following(shown):
+        found = asked(engine)
+    assert (found.status, len(engine.asked)) == ("answered", 2)
+    assert found.rows == [["2026-01-05", "2"], ["2026-05-01", "2"]]
+    [told] = engine.told
+    assert '가장 가까운 관계 ["driver"](Trips · Driver → People)로 읽힙니다' in told
+    assert "이 질문이 고치는 앞 답은 같은 표의 ride.people.name(Name)은 via" in told
+    assert apart(before=BY_NAME, **DAYS) == [SAID_BEFORE]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"filters": [], "dimensions": [], "measures": [COUNT | {"filters": [early()]}]},
+        {"measures": [], "dimensions": [], "records_from": {"table": TRIPS.id}},
+        # Another figure of the same rows beside it, and one of rows elsewhere.
+        DAYS | {"measures": [COUNT, MILES, OF_CARS]},
+        # Of what an inner question counts.
+        {
+            "dimensions": [],
+            "filters": [],
+            "measures": [{"table": "over", "aggregation": "avg", "column": "m0", "label": "Mean"}],
+            "over": {"measures": [COUNT], "dimensions": [person("joined", label="Day")]},
+        },
+    ],
+)
+def test_wherever_a_follow_up_reads_that_table_it_is_told(fields):
+    assert set(apart(before=BY_NAME, **fields)) == {SAID_BEFORE}
+
+
+def test_a_follow_up_is_told_of_the_one_beside_it_first_and_of_each_once():
+    assert apart(before=BY_NAME) == [ONE]
+
+
+def test_a_follow_up_is_told_of_no_relationship_where_there_is_none_to_go_by():
+    """The compiler says that no relationship reaches that table: none is offered in its place."""
+    many = [j.model_copy(update={"cardinality": "N:M"}) for j in (CAR, OWNER)]
+    assert apart(KNOWN.model_copy(update={"joins": many}), before=BY_NAME, **DAYS) == []
+
+
+@pytest.mark.parametrize(
+    ("before", "fields"),
+    [
+        # Before: by none, by the nearest, by two; of other rows, or of another table.
+        ({"dimensions": [person("name", label="Driver")], "filters": []}, DAYS),
+        ({"dimensions": [person("name", *BY_DRIVER, label="Driver")], "filters": []}, DAYS),
+        ({"dimensions": [OWNED, person("name", *BY_DRIVER, label="Driver")], "filters": []}, DAYS),
+        ({"dimensions": [person("name", *BY_DRIVER, label="Driver"), OWNED], "filters": []}, DAYS),
+        ({"dimensions": [OWNED, person("name", label="Driver")], "filters": []}, DAYS),
+        ({"measures": [OF_CARS], "dimensions": [OWNED | {"via": ["owner"]}], "filters": []}, DAYS),
+        ({"dimensions": [OF_KIND], "filters": []}, DAYS),
+        # Here: each said; the same column both ways, two roles; another named for the table.
+        (BY_NAME, {"filters": [early(*BY_OWNER)]}),
+        (BY_NAME, {"dimensions": [OWNED, person("name", label="Driver")], "filters": []}),
+        (BY_NAME, {"dimensions": [person("name", *BY_DRIVER, label="Driver")]}),
+        # What a definition placed reads is as it was told.
+        (
+            BY_NAME,
+            {"dimensions": [], "filters": [{"all_of": [early()], "held": "early@1a2b"}]},
+        ),
+    ],
+)
+def test_what_a_follow_up_or_its_answer_said_otherwise_or_not_at_all_is_not_told(before, fields):
+    assert apart(before=before, **fields) == []
+
+
 STAFF = table(
     "firm.staff",
     [
@@ -420,6 +503,9 @@ def test_a_row_s_own_column_is_read_by_no_relationship_beside_another_row_of_its
     found = by_spec(engine, known=known, run=on_duck(known, rows), asked=question)
     assert (found.status, len(engine.asked)) == ("answered", 1)
     assert found.rows[0] == ["Ann", "1"] and [row[1] for row in found.rows] == ["1", "1"]
+    # Nor after an answer that read the boss's.
+    own = QuerySpec.model_validate(spec | {"dimensions": []})
+    assert paths_apart(known, own, QuerySpec.model_validate(spec | {"filters": []})) == []
 
 
 def test_a_doubt_of_it_after_that_is_mended_too():
