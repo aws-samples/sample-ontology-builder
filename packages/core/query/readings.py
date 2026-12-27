@@ -37,9 +37,14 @@ from collections.abc import Sequence
 from typing import Literal
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-from core.query.named_percentages import fraction, named_percent, share_of_rows
+from core.query.named_percentages import (
+    AMONG,
+    OF_ONE,
+    fraction,
+    named_percent,
+    share_of_rows,
+)
 from core.query.spec import (
-    FRACTION_PLACES,
     Condition,
     InnerQuery,
     Measure,
@@ -53,8 +58,6 @@ Reading = Literal["percent", "number", ""]
 _Counted = tuple[str, str, frozenset[str]]
 # An outer figure taking an inner query's n-th figure (table "over", column "mN").
 _INNER = re.compile(r"m(\d+)")
-# Statistics whose value is one of the values or lies among them: of shares, a share.
-_AMONG = frozenset({"avg", "min", "max", "median", "p90", "p95", "p99", "first", "last"})
 # Figures made of another's values in other buckets, one of them or the average of a few.
 _OF_ITS_VALUES = frozenset({"previous", "moving_average"})
 
@@ -213,6 +216,39 @@ def _measure_at(spec: QuerySpec, columns: list[str], index: int) -> Measure | No
     return spec.measures[index - first] if index >= first else None
 
 
+def _taken(measure: Measure) -> int | None:
+    """The place of the inner query's figure a figure takes as it is."""
+    if measure.table != "over" or measure.derive is not None:
+        return None
+    named = _INNER.fullmatch(measure.column or "")
+    return None if named is None else int(named[1])
+
+
+def _named_fraction(
+    snapshot: KnowledgeSnapshot,
+    measure: Measure,
+    asked: QuerySpec | InnerQuery,
+    inner: InnerQuery | None,
+) -> bool | None:
+    """Whether a figure named a percentage is a fraction by what it divides, or by what the
+    inner query's figure it is one of divides; None where nothing says (named_percentages)."""
+    if not named_percent(measure.label):
+        return False
+    if inner is None or (at := _taken(measure)) is None:
+        return fraction(snapshot, measure, asked.measures, inner)
+    if measure.aggregation not in AMONG or at >= len(inner.measures):
+        return False
+    return fraction(snapshot, inner.measures[at], inner.measures)
+
+
+def percentages_unsaid(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozenset[int]:
+    """The places of the measures named a percentage that are one figure over another of which
+    nothing says whether it is a fraction: shown as they stand, 0.473 or 47.3, and in the
+    places the fraction would need (plan/decimals)."""
+    told = (_named_fraction(snapshot, m, spec, spec.over) for m in spec.measures)
+    return frozenset(i for i, fraction_ in enumerate(told) if fraction_ is None)
+
+
 def _reading(
     snapshot: KnowledgeSnapshot,
     measure: Measure,
@@ -222,23 +258,17 @@ def _reading(
     """How one figure reads, among the measures of the question `asked` its derive names,
     over `inner` when it takes an inner query's figure (module docstring)."""
     op = measure.derive.op if measure.derive is not None else None
-    if op in ("share", "change_rate") or op in FRACTION_PLACES:
+    if op in OF_ONE:
         return "percent"
     if measure.derive is not None and op in _OF_ITS_VALUES:
         of = comes_to(asked.measures, measure.derive.of, through=_OF_ITS_VALUES)
         return _reading(snapshot, asked.measures[of[0]], asked, inner) if of else "number"
-    taken = _INNER.fullmatch(measure.column or "") if measure.table == "over" else None
-    if inner is not None and taken is not None and measure.derive is None:
-        at = int(taken[1])
-        if measure.aggregation not in _AMONG or at >= len(inner.measures):
+    if share_of_rows(measure, inner) or _named_fraction(snapshot, measure, asked, inner):
+        return "percent"
+    if inner is not None and (at := _taken(measure)) is not None:
+        if measure.aggregation not in AMONG or at >= len(inner.measures):
             return "number"
-        if named_percent(measure.label) and fraction(snapshot, inner.measures[at], inner.measures):
-            return "percent"
         return _reading(snapshot, inner.measures[at], inner, None)
-    if named_percent(measure.label) and fraction(snapshot, measure, asked.measures, inner):
-        return "percent"
-    if share_of_rows(measure):
-        return "percent"
     parts = _parts(snapshot, measure, asked.measures)
     numerator, denominator = parts if parts is not None else (None, None)
     if numerator is None or denominator is None:

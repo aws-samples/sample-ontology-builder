@@ -5,7 +5,9 @@ rows, cuts them to the first n, ranks, compares or derives another figure reads 
 before (lower_nodes.ordered_query rounds the rows under the outermost order, which orders
 them by their values; a series's, in the rows cut_first cuts by its buckets). A figure read
 as a share is shown as a percentage (readings.py, as the answer reads its columns): its
-places are the percentage's, two more of the fraction the rows hold.
+places are the percentage's, two more of the fraction the rows hold. So are those of a figure
+named a percentage that is one over another nothing says the unit of: it is shown as it stands,
+and rounded to the one place asked 0.473 would be 0.5 of what was to be read.
 
 A figure is rounded half away from zero as the decimal it stands for
 (lower_nodes._decimal_rounding): a DOUBLE as the decimal its 15 significant digits write
@@ -23,7 +25,7 @@ from dataclasses import replace
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.plan.errors import Unsupported
 from core.query.plan.nodes import Limit, Plan, Project, Sort
-from core.query.readings import spec_readings
+from core.query.readings import percentages_unsaid, spec_readings
 from core.query.spec import QuerySpec
 
 
@@ -42,7 +44,9 @@ def shown_rounded(snapshot: KnowledgeSnapshot, spec: QuerySpec, plan: Plan) -> P
             raise Unsupported("plan.unplanned", field=f"measures[{i}].decimals")
     assert shown is not None
     readings = spec_readings(snapshot, spec, [m.label for m in spec.measures])
-    places = {f"m{i}": d + 2 if readings[i] == "percent" else d for i, d in asked.items()}
+    finer = {i for i, r in enumerate(readings) if r == "percent"}
+    finer |= percentages_unsaid(snapshot, spec)
+    places = {f"m{i}": d + 2 if i in finer else d for i, d in asked.items()}
     outputs = tuple(
         replace(o, decimals=places[o.name]) if o.name in places and o.role == "measure" else o
         for o in shown.outputs

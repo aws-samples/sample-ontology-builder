@@ -357,9 +357,10 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # it stands for (held_rounded: a DOUBLE as the decimal its 15 significant digits write,
 # 0.285 to 0.29; a DECIMAL exactly). A figure read as a share of a whole (shown_as_percent;
 # a column read by its name, the first figure of that label) is shown as a percentage, its
-# places two more of the fraction. Refused: an inner query's figure (read again, never
-# shown), a figure of text, a day or a time (a first, last, least or most of one, or the
-# bucket before of one), a label (D39).
+# places two more of the fraction (one its writer names a percentage too, where what it divides
+# makes it one: core/query/named_percentages; no figure here is named so). Refused: an inner
+# query's figure (read again, never shown), a figure of text, a day or a time (a first, last,
+# least or most of one, or the bucket before of one), a label (D39).
 
 # D45 (definition table roster.every) A breakdown not by time asked to fill shows every one
 # of the things it is by: the rows of the table that registers them, which is the

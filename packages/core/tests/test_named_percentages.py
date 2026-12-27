@@ -375,6 +375,229 @@ def test_amounts_put_together_in_steps_are_one_amount():
     assert stepped(("sum", 9, 9), ("ratio", 2, 0), of=(hours, open_hours)) == "number"
 
 
+def held(at: int) -> Expression:
+    """An outer number: the inner query's figure at a place, as each dock has it."""
+    return Expression(column=ColumnRef(table="over", column=f"m{at}"))
+
+
+def where_any(then: Expression, otherwise: Expression, at: int = 0) -> Expression:
+    any_ = Condition(table="over", column=f"m{at}", op=">", value="0")
+    return Expression(case=Case(branches=[CaseBranch(when=any_, then=then)], otherwise=otherwise))
+
+
+def of_docks(number: Expression | int, aggregation: str = "sum", label: str = "outer") -> Measure:
+    if isinstance(number, int):
+        return Measure(table="over", aggregation=aggregation, column=f"m{number}", label=label)
+    return Measure(table="over", aggregation=aggregation, expression=number, label=label)
+
+
+EACH_DOCK = InnerQuery(
+    dimensions=[Dimension(table="yard.shift", column="dock_id", label="dock")],
+    measures=[
+        total("hours"),
+        total("open_hours"),
+        total("open_hours", aggregation="max"),
+        Measure(label="held", derive=Derived(op="ratio", of=0, other=1)),
+        total(one_when("late"), aggregation="max"),
+        total("uptime_pct", aggregation="max"),
+        rows(),
+        rows("yard.shift", IS["late"]),
+        total("score", aggregation="max"),
+        total(one_when("late")),
+    ],
+)
+DOCKS = Measure(table="over", aggregation="count", label="docks")
+
+
+@pytest.mark.parametrize(
+    ("above", "below"),
+    [
+        # The lesser of two of a dock's amounts, and one of them where another holds, over what
+        # the docks have: added up of its rows, or said of the dock on each of them.
+        (of_docks(where_any(held(0), held(1))), of_docks(1)),
+        (of_docks(where_any(held(0), num(0))), of_docks(1)),
+        (of_docks(where_any(held(0), num(0))), of_docks(where_any(held(1), num(0)))),
+        (of_docks(where_any(held(0), held(2))), of_docks(2)),
+        # One of two counts of its rows, over the other.
+        (of_docks(where_any(held(7), held(6))), of_docks(6)),
+        # The docks where it holds, over the docks, whether each is counted or says so itself.
+        (of_docks(where_any(num(1), num(0))), DOCKS),
+        (of_docks(4), DOCKS),
+        # Each dock's own rate, by its hours; and over the docks, their mean.
+        (of_docks(op("*", held(3), held(1))), of_docks(1)),
+        (of_docks(3), DOCKS),
+        (of_docks(op("/", held(0), held(1))), DOCKS),
+    ],
+)
+def test_a_figure_made_in_two_steps_is_a_fraction_by_what_its_first_is(above, below):
+    """0.473 rounded to the one place asked of a percentage was 0.5 (2026-12-27)."""
+    assert shown(above, below, over=EACH_DOCK) == "percent"
+
+
+@pytest.mark.parametrize(
+    ("above", "below"),
+    [
+        # What is in percent on each dock: over the docks, over their hours, by their hours.
+        (of_docks(5), DOCKS),
+        (of_docks(where_any(held(5), num(0))), of_docks(1)),
+        (of_docks(op("*", held(5), held(1))), of_docks(1)),
+        # The hours of a shift or of a dock, a mean: no part of anything.
+        (of_docks(0), of_docks(6)),
+        (of_docks(2), DOCKS),
+        (of_docks(2), of_docks(6)),
+        # A count for each unit of another weighs in as many: no fraction by itself.
+        (of_docks(op("*", held(7), held(6))), of_docks(6)),
+        # Made a hundredfold on each dock already, and a figure there is none of.
+        (of_docks(op("*", where_any(held(0), held(1)), num(100))), of_docks(1)),
+        (of_docks(where_any(held(0), held(12))), of_docks(1)),
+    ],
+)
+def test_a_figure_made_in_two_steps_of_what_is_none_is_shown_as_it_stands(above, below):
+    assert shown(above, below, over=EACH_DOCK) == "number"
+
+
+def test_figures_of_two_steps_put_together_read_as_what_they_add_up():
+    def over_the_third(*measures: Measure) -> str:
+        """The first two put together, over the third."""
+        both = Measure(label="both", derive=Derived(op="sum", of=0, other=1))
+        named = Measure(label="Named (%)", derive=Derived(op="ratio", of=3, other=2))
+        spec = QuerySpec(answerable=True, measures=[*measures, both, named], over=EACH_DOCK)
+        return spec_readings(KNOWN, spec, [m.label for m in spec.measures])[-1]
+
+    hours, open_hours, shifts = of_docks(0), of_docks(1), of_docks(6)
+    lesser = of_docks(where_any(held(0), held(1)))
+    assert over_the_third(hours, lesser, open_hours) == "percent"
+    assert over_the_third(hours, lesser, of_docks(5)) == "number"  # over what is in percent
+    # The hours of a shift, added up of its rows or said of its dock.
+    assert over_the_third(hours, open_hours, shifts) == "number"
+    assert over_the_third(of_docks(2), of_docks(where_any(held(2), num(0))), shifts) == "number"
+
+
+def test_one_of_the_values_each_a_fraction_is_one():
+    """The mean, the middle or the most of what each row, or each dock, has over what it can."""
+
+    def reads(measure: Measure, over: InnerQuery | None = None) -> str:
+        spec = QuerySpec(answerable=True, measures=[measure], over=over)
+        return spec_readings(KNOWN, spec, [measure.label])[0]
+
+    share = op("/", of("hours"), of("open_hours"))
+    for aggregation in ("avg", "max", "min", "median", "p90"):
+        rate = total(share, aggregation=aggregation)
+        assert reads(rate.model_copy(update={"label": "Named (%)"})) == "percent", aggregation
+        assert reads(rate) == "number", aggregation  # a ratio of two things is no part by itself
+        already = total("uptime_pct", aggregation=aggregation)
+        assert reads(already.model_copy(update={"label": "Named (%)"})) == "number", aggregation
+        for number in (3, op("/", held(0), held(1))):
+            named = of_docks(number, aggregation, "Named (%)")
+            assert reads(named, EACH_DOCK) == "percent", (aggregation, number)
+            assert reads(of_docks(number, aggregation), EACH_DOCK) == "number"
+        assert reads(of_docks(5, aggregation, "Named (%)"), EACH_DOCK) == "number"
+    # What is left of one, and two rates by their weights; a hundred less one is a percentage.
+    left = op("-", num(1), share)
+    both = op("+", op("*", num(0.3), share), op("*", num(0.7), left))
+    for number, reading in ((left, "percent"), (both, "percent"), (op("-", num(100), share), None)):
+        assert reads(averaged(number)) == (reading or "number")
+
+
+def test_the_mean_of_what_each_group_has_or_has_not_is_a_share_whatever_it_is_named():
+    def reads(measure: Measure) -> str:
+        spec = QuerySpec(answerable=True, measures=[measure], over=EACH_DOCK)
+        return spec_readings(KNOWN, spec, [measure.label])[0]
+
+    assert reads(of_docks(4, "avg", "Docks with a late shift")) == "percent"
+    assert reads(of_docks(4, "avg", "Docks with a late shift (%)")) == "percent"
+    assert reads(of_docks(4, "max", "Any late")) == "number"
+    assert reads(of_docks(4, "sum", "Docks with a late shift")) == "number"  # how many
+    assert reads(of_docks(5, "avg", "Uptime")) == "number"
+    assert reads(of_docks(9, "avg", "Late shifts of a dock")) == "number"
+    # The rates of the docks added up are no rate.
+    assert reads(of_docks(3, "sum", "Named (%)")) == "number"
+
+
+def made_of(written, *measures: Measure, label: str = "Named (%)", **asked) -> QuerySpec:
+    """A question of these measures and one computed of them as `written`: a place, a number, or
+    (left, sign, right)."""
+
+    def node(x) -> dict:
+        if isinstance(x, tuple):
+            return {"op": x[1], "left": node(x[0]), "right": node(x[2])}
+        return {"measure": int(x[1:])} if isinstance(x, str) else {"number": x}
+
+    formula = node(written)
+    first = next(int(x[1:]) for x in str(written).replace("'", " ").split() if x[:1] == "m")
+    made = {"label": label, "derive": {"op": "formula", "of": first, "formula": formula}, **asked}
+    return QuerySpec.model_validate({"answerable": True, "measures": [*measures, made]})
+
+
+@pytest.mark.parametrize(
+    ("written", "reading"),
+    [
+        ((("m0", "-", "m1"), "/", "m0"), "percent"),
+        ((("m0", "+", "m1"), "/", ("m0", "+", "m1")), "percent"),
+        ((1, "-", ("m1", "/", "m0")), "percent"),
+        (((0.3, "*", ("m1", "/", "m0")), "+", (0.7, "*", ("m0", "/", "m0"))), "percent"),
+        # Times 100 as it is written, in percent as it is read, and no part of one.
+        (((("m0", "-", "m1"), "/", "m0"), "*", 100), "number"),
+        ((("m2", "-", "m2"), "/", "m0"), "number"),
+        ((("m1", "/", "m0"), "+", 3), "number"),
+        ((("m0", "-", "m1"), "/", "m3"), "number"),
+        ((("m0", "*", "m1"), "/", "m0"), "number"),
+        # What is left of one once a share is taken, and of a hundred.
+        ((1, "-", "m4"), "percent"),
+        ((30, "-", "m4"), "number"),
+    ],
+    ids=str,
+)
+def test_a_figure_computed_of_several_reads_by_what_it_divides(written, reading):
+    figures = (total("open_hours"), total("hours"), total("uptime_pct"), rows())
+    share = Measure(label="share", derive=Derived(op="share", of=1))
+    spec = made_of(written, *figures, share)
+    labels = [m.label for m in spec.measures]
+    assert spec_readings(KNOWN, spec, labels)[-1] == reading
+
+
+def test_a_named_percentage_of_which_nothing_says_the_unit_keeps_the_places_of_a_fraction():
+    """What it is of is not known: shown as it stands, and not rounded away should it be one."""
+    from datetime import date
+
+    from test_query_semantics import _plain, _ran, loaded
+
+    from core.query.plan import compile_plan
+    from core.query.readings import percentages_unsaid
+
+    row = [("s1", "d1", "done", 1.0, 0.94, 1.0, 1.0, 2.0, 1, 1)]
+    docks = [("d1", 5.0, 1.0), ("d2", 5.0, 1.0)]
+
+    def answered(*measures: Measure, label: str = "Named (%)") -> tuple[float, frozenset[int]]:
+        made = Measure(label=label, decimals=1, derive=Derived(op="ratio", of=0, other=1))
+        spec = QuerySpec(answerable=True, measures=[*measures, made])
+        compiled = compile_plan(KNOWN, spec, today_is=date(2026, 9, 27), question="named")
+        world = loaded(KNOWN, {"yard.shift": row, "yard.dock": docks})
+        [values] = _ran(world, compiled.sql)
+        return _plain(values[-1]), percentages_unsaid(KNOWN, spec)
+
+    # A score over the docks: 0.94 / 2, of the score's unit nothing says.
+    assert answered(total("score"), rows("yard.dock")) == (0.47, {2})
+    assert answered(total("score"), rows("yard.dock"), label="Named") == (0.5, frozenset())
+    # A fraction by what it divides is a percentage in the places asked, and one already in
+    # percent, or a mean, is in the places asked.
+    assert answered(total("hours"), total("open_hours")) == (0.5, frozenset())
+    assert answered(total("uptime_pct"), total("open_hours")) == (0.5, frozenset())
+    # So too of a rate over something, and of what is left of one once an unknown part is taken;
+    # times 100 it says itself what it is.
+    score, docks_, hours = total("score"), rows("yard.dock"), total("hours")
+    rate = Measure(label="rate", derive=Derived(op="ratio", of=0, other=1))
+    of_a_rate = Measure(label="Named (%)", derive=Derived(op="ratio", of=2, other=0))
+    spec = QuerySpec(answerable=True, measures=[hours, docks_, rate, of_a_rate])
+    assert percentages_unsaid(KNOWN, spec) == {3}
+    for written, unsaid in (
+        ((1, "-", ("m0", "/", "m1")), {3}),
+        ((1, "-", ("m2", "/", "m2")), set()),
+        ((("m0", "/", "m1"), "*", 100), set()),
+    ):
+        assert percentages_unsaid(KNOWN, made_of(written, score, docks_, hours)) == unsaid
+
+
 def test_only_the_sign_at_the_end_names_a_percentage():
     named = ["Rate (%)", "점유율(%)", "稼働率\uff08\uff05\uff09", "rate %", "rate [%]", "%"]
     assert all(named_percent(x) for x in named)

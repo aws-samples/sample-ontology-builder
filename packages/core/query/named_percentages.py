@@ -17,17 +17,36 @@ which:
   row's is one by itself (1 where a condition holds, else 0; a flag kept as 1 and 0; one column
   over another);
 - an amount kept in percent over one that is not: the percentage already;
-- anything the spec does not say as one of these: not known, and left as it stands.
+- anything the spec does not say as one of these: not known, and left as it stands, in places
+  enough for the fraction it may be (fraction's None, plan/decimals).
+
+A figure made in two steps is read through its first. What an outer query adds up of an inner
+one's sums is what the rows under them add up to; the lesser of two of them, or one of them
+where a condition holds, is an amount in their unit; one value of each group (the room a store
+can hold, said on each of its rows) is an amount once added up, and over how many groups there
+are a mean. A fraction each group has by itself (what it holds over what it can; 1 where any of
+its rows is late) is one in its mean too. Six answers of one unseen business were a fraction
+rounded to the one place asked of a percentage, 0.5 for 47.3 (2026-12-27).
 """
 
 import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial, reduce
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-from core.query.spec import ColumnRef, Expression, InnerQuery, Measure, comes_to
+from core.query.spec import (
+    FRACTION_PLACES,
+    ColumnRef,
+    Expression,
+    ExpressionOp,
+    FigureFormula,
+    InnerQuery,
+    Measure,
+    comes_to,
+)
 
 # A name, or a unit, saying a percentage: it ends in the sign ("Occupancy (%)", "%").
 _SIGN = re.compile(r"%\s*[)\]]?\s*$")
@@ -36,6 +55,12 @@ _HUNDRED = re.compile(r'"number":100(?:\.0+)?[,}]')
 # An outer figure taking an inner query's n-th figure (table "over", column "mN").
 _INNER = re.compile(r"m(\d+)")
 _COUNTED = ("count", "count_distinct")
+# Statistics whose value is one of the values or lies among them: of fractions, a fraction.
+AMONG = frozenset({"avg", "min", "max", "median", "p90", "p95", "p99", "first", "last"})
+# Of these, the ones that are one of the values, whichever they are.
+_ONE_OF_ITS = frozenset({"min", "max", "first", "last"})
+# Derived figures that are a part of one, or of what a figure was, whatever they are of.
+OF_ONE = frozenset({"share", "change_rate"}) | FRACTION_PLACES
 
 
 def named_percent(label: str) -> bool:
@@ -56,6 +81,10 @@ class _Side:
     # Kept in percent; None: nothing it reads says its unit.
     percent: bool | None = False
     counted: bool = False
+    # The same total as the inner query's own rows add up to it: an outer sum of an inner one.
+    within: _Side | None = None
+    # One value of each group below, added up; over how many there are, their mean.
+    one_of_each: bool = False
 
 
 def fraction(
@@ -63,12 +92,20 @@ def fraction(
     measure: Measure,
     measures: Sequence[Measure],
     inner: InnerQuery | None = None,
-) -> bool:
+) -> bool | None:
     """Whether `measure`, one of `measures`, is one figure over another whose value is a
-    fraction of one (module docstring), over `inner` when they take an inner query's figures."""
-    if measure.derive is not None:
-        of, other = measure.derive.of, measure.derive.other
-        if measure.derive.op != "ratio" or other is None:
+    fraction of one (module docstring), over `inner` when they take an inner query's figures;
+    None for one over another where what they are of is not known."""
+    derive = measure.derive
+    if derive is not None:
+        if derive.op in OF_ONE:
+            return True
+        if derive.formula is not None:
+            if _HUNDRED.search(derive.formula.model_dump_json()):
+                return False  # made a hundredfold as it is written
+            return _formula(snapshot, derive.formula, measures, inner)
+        of, other = derive.of, derive.other
+        if derive.op != "ratio" or other is None:
             return False
         if not (0 <= of < len(measures) and 0 <= other < len(measures)):
             return False
@@ -77,21 +114,75 @@ def fraction(
     else:
         metric = _metric(snapshot, measure.metric)
         divided = measure.divide_by or (metric.divide_by if metric is not None else None)
-        if divided is None and measure.aggregation == "avg":
-            mean = _side(snapshot, measure, measures, inner)
-            return mean is not None and all(_alone(snapshot, f) for f in mean.factors)
+        if divided is None and measure.aggregation in AMONG:
+            each = _side(snapshot, measure, measures, inner)
+            return each is not None and all(_alone(snapshot, f, inner) for f in each.factors)
         over = _metric(snapshot, divided)
         if over is None or over.divide_by:
             return False
         above = _side(snapshot, measure, measures, inner, divided=True)
         below = _of_metric(snapshot, over)
-    return above is not None and below is not None and _parts_of_one(snapshot, above, below)
+    return _one_over(snapshot, above, below, inner)
 
 
-def share_of_rows(measure: Measure) -> bool:
-    """Whether a figure is the average of 1 on some rows and 0 on the others: the count of the
-    ones over the count of all, whatever it is named."""
+def _one_over(
+    snapshot: KnowledgeSnapshot,
+    above: _Side | None,
+    below: _Side | None,
+    inner: InnerQuery | None,
+) -> bool | None:
+    if above is None or below is None:
+        return None
+    return _parts_of_one(snapshot, above, below, inner)
+
+
+def _formula(
+    snapshot: KnowledgeSnapshot,
+    made: FigureFormula,
+    measures: Sequence[Measure],
+    inner: InnerQuery | None,
+) -> bool | None:
+    """Whether a formula of figures is a fraction: one amount over another, or fractions and
+    numbers of one put together (what is left of one once a part is taken, two rates by their
+    weights)."""
+    if made.number is not None:
+        return 0 <= made.number <= 1
+    if made.measure is not None:
+        if made.measure >= len(measures):
+            return False
+        return fraction(snapshot, measures[made.measure], measures, inner)
+    assert made.left is not None and made.right is not None
+    if made.op == "/":
+        above, below = (_amounts(snapshot, x, measures, inner) for x in (made.left, made.right))
+        return _one_over(snapshot, above, below, inner)
+    parts = [_formula(snapshot, x, measures, inner) for x in (made.left, made.right)]
+    return None if None in parts else all(parts)
+
+
+def _amounts(
+    snapshot: KnowledgeSnapshot,
+    made: FigureFormula,
+    measures: Sequence[Measure],
+    inner: InnerQuery | None,
+) -> _Side | None:
+    """What a formula of sums and differences of figures adds up."""
+    if made.measure is not None:
+        if made.measure >= len(measures):
+            return None
+        return _side(snapshot, measures[made.measure], measures, inner)
+    if made.op not in ("+", "-") or made.left is None or made.right is None:
+        return None
+    return _together([_amounts(snapshot, x, measures, inner) for x in (made.left, made.right)])
+
+
+def share_of_rows(measure: Measure, inner: InnerQuery | None = None) -> bool:
+    """Whether a figure is the average of 1 on some rows and 0 on the others, or on some of an
+    inner query's groups (the stores with any order late): the count of the ones over the count
+    of all, whatever it is named."""
     number = measure.expression if measure.aggregation == "avg" else None
+    if measure.aggregation == "avg" and measure.table == "over" and measure.column:
+        one = _taken(ColumnRef(table="over", column=measure.column), inner)
+        number = one.expression if one is not None and one.aggregation in _ONE_OF_ITS else None
     if number is None or (number.case is None and number.mapped is None):
         return False
     told = [n.number for n in number.mapped.numbers] if number.mapped is not None else []
@@ -101,9 +192,13 @@ def share_of_rows(measure: Measure) -> bool:
     return {*told} == {0, 1}
 
 
-def _parts_of_one(snapshot: KnowledgeSnapshot, above: _Side, below: _Side) -> bool:
+def _parts_of_one(
+    snapshot: KnowledgeSnapshot, above: _Side, below: _Side, inner: InnerQuery | None
+) -> bool | None:
     if above.counted and below.counted:
         return True
+    if above.within is not None and below.within is not None:
+        return _parts_of_one(snapshot, above.within, below.within, None)
     if below.counted and not above.added:
         return False  # a mean over a count: no figure of anything
     mine, theirs = Counter(map(_written, above.factors)), Counter(map(_written, below.factors))
@@ -112,9 +207,11 @@ def _parts_of_one(snapshot: KnowledgeSnapshot, above: _Side, below: _Side) -> bo
         # Over the rows themselves, or weighted by what is added up below: the mean of the
         # rest of each row's number.
         rest = mine - theirs
-        return all(_alone(snapshot, f) for f in above.factors if _written(f) in rest)
+        return all(_alone(snapshot, f, inner) for f in above.factors if _written(f) in rest)
+    if below.counted and above.one_of_each:
+        return False  # the mean of what each group says of itself, over another's count
     if above.percent is None and (below.counted or len(above.factors) > len(below.factors)):
-        return False  # what its rows' number is of is not known, a percent perhaps
+        return None  # what its rows' number is of is not known, a percent perhaps
     return bool(above.percent) == bool(below.percent)
 
 
@@ -139,7 +236,11 @@ def _of_metric(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> _Side | 
 
 
 def _amount(
-    snapshot: KnowledgeSnapshot, table: str, number: Expression, aggregation: str | None
+    snapshot: KnowledgeSnapshot,
+    table: str,
+    number: Expression,
+    aggregation: str | None,
+    inner: InnerQuery | None = None,
 ) -> _Side | None:
     if _HUNDRED.search(number.model_dump_json()) or any(
         e.definition is not None for e in _nodes(number)
@@ -149,7 +250,7 @@ def _amount(
         table,
         tuple(_factors(number)),
         added=aggregation == "sum",
-        percent=_in_percent(snapshot, number),
+        percent=_in_percent(snapshot, number, inner),
     )
 
 
@@ -207,32 +308,77 @@ def _made(
     if derive.op not in _ONE_AMOUNT:
         return None
     of = comes_to(measures, *derive.reads(), through=_ONE_AMOUNT)
-    sides = [_side(snapshot, measures[i], measures, inner) for i in of]
+    return _together([_side(snapshot, measures[i], measures, inner) for i in of])
+
+
+def _together(sides: Sequence[_Side | None]) -> _Side | None:
+    """Amounts put together, as the one they are; None where one is none, or is not known."""
     if not sides or any(s is None or not s.added for s in sides):
         return None
     known = [s for s in sides if s is not None]
     if len(known) == 1 or all(s.counted for s in known):
         return known[0]
-    # Two amounts together are no mean of either's rows.
-    units = {s.percent for s in known}
-    return _Side(None, (_TIME,), percent=units.pop() if len(units) == 1 else True in units)
+    # Of one table's rows, what each row's numbers come to added up; of two tables', no mean
+    # of either's.
+    tables, units = {s.table for s in known}, {s.percent for s in known}
+    return _Side(
+        tables.pop() if len(tables) == 1 else None,
+        (reduce(partial(_put, "+"), map(_each_row_s, known)),),
+        percent=units.pop() if len(units) == 1 else True in units,
+        within=_together([s.within for s in known]),
+        one_of_each=any(s.one_of_each for s in known),
+    )
+
+
+def _put(op: ExpressionOp, left: Expression, right: Expression) -> Expression:
+    return Expression(op=op, left=left, right=right)
+
+
+def _each_row_s(side: _Side) -> Expression:
+    """What each row is in a side: its number, or 1 of a count."""
+    return reduce(partial(_put, "*"), side.factors or (Expression(number=1),))
 
 
 def _of_inner(
     snapshot: KnowledgeSnapshot, measure: Measure, inner: InnerQuery | None
 ) -> _Side | None:
-    """A figure of an inner query's figure: of its counts, a count; of its amounts, an amount
-    in their unit."""
-    taken = _INNER.fullmatch(measure.column or "")
-    if inner is None or taken is None or int(taken[1]) >= len(inner.measures):
+    """A figure of an inner query's figures (module docstring): of its counts, a count; of its
+    amounts, an amount in their unit, whether it takes one of them or a number made of them."""
+    column = ColumnRef(table="over", column=measure.column or "")
+    number = measure.expression or Expression(column=column)
+    side = _amount(snapshot, "over", number, measure.aggregation, inner)
+    if side is None:
         return None
-    one = _side(snapshot, inner.measures[int(taken[1])], inner.measures, None)
-    if one is None or not one.added:
+    nodes = list(_nodes(number))
+    read = [_below(snapshot, n.column, inner) for n in nodes if n.column is not None]
+    known = [s for s in read if s is not None]
+    if len(known) < len(read):
+        # One of them is no amount: a fraction of its own may weigh in all the same.
+        others = [n for n in nodes if n.column is not None]
+        apart = [n for n, s in zip(others, read, strict=True) if s is None]
+        return side if all(_alone(snapshot, n, inner) for n in apart) else None
+    plain = all(n.op in (None, "+", "-") for n in nodes)
+    return replace(
+        side,
+        counted=side.added and plain and bool(known) and all(s.counted for s in known),
+        within=known[0] if side.added and measure.expression is None and known[0].added else None,
+        one_of_each=side.added and any(not s.added for s in known),
+    )
+
+
+def _taken(column: ColumnRef, inner: InnerQuery | None) -> Measure | None:
+    """The inner query's figure an outer one's number reads."""
+    at = _INNER.fullmatch(column.column) if column.table == "over" else None
+    if inner is None or at is None or int(at[1]) >= len(inner.measures):
         return None
-    if one.counted:
-        return one if measure.aggregation == "sum" else None
-    factor = Expression(column=ColumnRef(table="over", column=measure.column or ""))
-    return _Side("over", (factor,), added=measure.aggregation == "sum", percent=one.percent)
+    return inner.measures[int(at[1])]
+
+
+def _below(
+    snapshot: KnowledgeSnapshot, column: ColumnRef, inner: InnerQuery | None
+) -> _Side | None:
+    one = _taken(column, inner)
+    return None if one is None or inner is None else _side(snapshot, one, inner.measures, None)
 
 
 def _factors(e: Expression) -> Iterable[Expression]:
@@ -249,12 +395,17 @@ def _nodes(e: Expression) -> Iterable[Expression]:
         yield from _nodes(x)
 
 
-def _in_percent(snapshot: KnowledgeSnapshot, e: Expression) -> bool | None:
+def _in_percent(
+    snapshot: KnowledgeSnapshot, e: Expression, inner: InnerQuery | None = None
+) -> bool | None:
     """Whether a row's number is in percent: one it reads is, and is not divided by another;
     None where no column it reads says its unit."""
     if e.op == "/" and e.left is not None and e.right is not None:
-        above, below = _in_percent(snapshot, e.left), _in_percent(snapshot, e.right)
+        above, below = (_in_percent(snapshot, x, inner) for x in (e.left, e.right))
         return above and not below
+    if e.column is not None and e.column.table == "over":
+        side = _below(snapshot, e.column, inner)
+        return None if side is None else side.percent
     if e.column is not None:
         table = next((t for t in snapshot.tables if t.id == e.column.table), None)
         columns = table.columns if table is not None else []
@@ -263,7 +414,7 @@ def _in_percent(snapshot: KnowledgeSnapshot, e: Expression) -> bool | None:
             return None
         said = named_percent(known.unit or "") or named_percent(known.label)
         return True if said else False if known.unit else None
-    read = [_in_percent(snapshot, x) for x in _under(e)]
+    read = [_in_percent(snapshot, x, inner) for x in _under(e)]
     return True if True in read else False if False in read else None
 
 
@@ -276,24 +427,28 @@ def _under(e: Expression) -> list[Expression]:
     return [x for x in under if x is not None]
 
 
-def _alone(snapshot: KnowledgeSnapshot, e: Expression) -> bool:
+def _alone(snapshot: KnowledgeSnapshot, e: Expression, inner: InnerQuery | None = None) -> bool:
     """Whether a row's number is a fraction of one by itself: 0 to 1 as written, by a
-    condition or by a value's reading, a column of no other value than 1 and 0, or one
-    column's number over another's."""
+    condition or by a value's reading, a column of no other value than 1 and 0, one column's
+    number over another's, a figure of the inner query that is one of each group, or such
+    numbers put together (what is left of one once a part is taken)."""
     if e.number is not None:
         return 0 <= e.number <= 1
     if e.column is not None:
+        one = _taken(e.column, inner)
+        if one is not None and inner is not None:
+            return bool(fraction(snapshot, one, inner.measures))
         return _flag(snapshot, e.column)
     if e.mapped is not None:
         told = [n.number for n in e.mapped.numbers]
         told += [] if e.mapped.otherwise is None else [e.mapped.otherwise]
         return all(0 <= n <= 1 for n in told)
-    if e.case is not None or e.rounded is not None:
-        return all(_alone(snapshot, x) for x in _under(e))
     if e.op == "/" and e.left is not None and e.right is not None:
         read = all(any(n.column is not None for n in _nodes(x)) for x in (e.left, e.right))
-        above, below = _in_percent(snapshot, e.left), _in_percent(snapshot, e.right)
+        above, below = (_in_percent(snapshot, x, inner) for x in (e.left, e.right))
         return read and bool(above) == bool(below)
+    if e.case is not None or e.rounded is not None or e.op is not None:
+        return all(_alone(snapshot, x, inner) for x in _under(e))
     return False
 
 
