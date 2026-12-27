@@ -487,3 +487,10 @@ tables. No case recorded before changed.
   and the middle of an even number of orders is halfway between two, so another path answers it.
 - 3ff39183b6c94a6c: a tree partly of the order and partly of its lines, of every order. It does
   not say which orders there are.
+
+## Changed for the exact median (agg.median)
+
+One case, 802e2aeff52cee99 above: a median of every order's fee. The middle of an even number
+of orders is now half the sum of the two in the middle, so the question is answered here and
+not left to another path (`plan.unplanned` before). An order with no fee is one of the orders,
+and its 0 is among the values whose middle is taken (`roster.every`). No other case changed.

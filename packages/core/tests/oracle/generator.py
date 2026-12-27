@@ -9657,3 +9657,146 @@ _TOLD_BY = [
     (PLAYERS, "test_yn"),
     *((PAY, name) for name in ("platform", "status", "tier", "amt", "qty", "price")),
 ]
+
+
+# ======================================================================================
+# The middle of a figure's values (definition table agg.median, D70)
+# ======================================================================================
+
+# The kinds drawn, each the questions of the grammars above with medians for most of the figures
+# that read a value of each row: the main grammar's; of a column of every type; of values far from
+# 0 and close together; of a number computed on each row; of the time between two dates, or from
+# one moment to another; made into others; beside the same of every row; unknown where a value is
+# missing; along a calendar and read back in it; of an inner query's figures, or one of those; of
+# a calculation in steps; beside another table's; of a subject's rows elsewhere; of a daily
+# snapshot; of the one row kept of each thing; and put in order, or made of others in turn.
+MEDIAN_KINDS = (
+    *("drawn", "typed", "near", "row", "between", "made", "whole", "unknown", "along", "over"),
+    *("steps", "tables", "subjects", "days", "one_row", "places"),
+)
+_HAVE_A_MIDDLE = frozenset({"sum", "avg", "min", "max", *_SPREAD_AGGS})
+
+
+def _middle_drawn(c: Chooser, kind: str) -> Example:
+    """A question whose figures are to be medians."""
+
+    def spread(*of: str) -> Example:
+        return spread_example(c, c.pick(of))
+
+    ways: dict[str, list[Callable[[], Example]]] = {
+        "drawn": [lambda: example(c)],
+        "typed": [lambda: typed_example(c)],
+        "near": [lambda: spread("near")],
+        "row": [
+            lambda: spread("row"),
+            lambda: expression_example(c, c.pick(["sum", "mapped", "parent", "quotient"])),
+            lambda: rounded_example(c),
+        ],
+        "between": [
+            lambda: spread("between"),
+            lambda: elapsed_example(c, c.pick([k for k in ELAPSED_KINDS if k != "refused"])),
+        ],
+        "made": [lambda: spread("made"), lambda: formula_example(c)],
+        "whole": [lambda: spread("whole"), lambda: overall_example(c)],
+        "unknown": [
+            lambda: when_missing_example(
+                c, c.pick([k for k in WHEN_MISSING_KINDS if k != "refused"])
+            )
+        ],
+        "along": [lambda: spread("bucket"), lambda: beyond_example(c)],
+        "over": [
+            lambda: spread("over"),
+            lambda: over_example(c),
+            lambda: inner_example(c, c.pick([k for k in INNER_KINDS if k != "along"])),
+        ],
+        "steps": [
+            lambda: step_example(c, c.pick([k for k in STEP_KINDS if k != "refused"])),
+            lambda: over_condition_example(c),
+        ],
+        "tables": [
+            lambda: spread("tables"),
+            lambda: across_example(c, c.pick([k for k in ACROSS_KINDS if k != "refused"])),
+        ],
+        "subjects": [lambda: made_example(c, c.pick([k for k in MADE_KINDS if k != "refused"]))],
+        "days": [
+            lambda: snapshot_day_example(c),
+            lambda: day_sense_example(c),
+            lambda: joined_day_example(c),
+        ],
+        "one_row": [
+            lambda: one_row_example(c, c.pick([k for k in ONE_ROW_KINDS if k != "refused"])),
+            lambda: row_pick_example(c),
+        ],
+        "places": [
+            lambda: rank_example(c, c.pick([k for k in RANK_KINDS if k != "refused"])),
+            lambda: chain_example(c, c.pick([k for k in CHAIN_KINDS if k != "refused"])),
+        ],
+    }
+    return c.pick(ways[kind])()
+
+
+def _with_middles(c: Chooser, w: World, spec: QuerySpec, often: float) -> QuerySpec:
+    """The question, this often a figure that reads a value of each row made the middle of those
+    values: its own, those of its first question and of a subject's rows elsewhere. (The first of
+    some days, or two figures of one column, now and then: both sides refuse their middle.)"""
+    days = {
+        (t.id, x.name)
+        for t in w.snapshot.tables
+        for x in t.columns
+        if x.type.startswith(("date", "timestamp", "varchar", "boolean"))
+    }
+
+    def middles(measures: list[Measure]) -> list[Measure]:
+        made: list[Measure] = []
+        for m in measures:
+            read = m.column or m.expression is not None or m.between is not None
+            known = m.metric is None and m.aggregation in _HAVE_A_MIDDLE and read
+            if known and not m.denominator_scope and not m.repeats and c.chance(often):
+                middle = m.model_copy(update={"aggregation": "median"})
+                alike = any(middle.model_copy(update={"label": x.label}) == x for x in made)
+                if not (alike or (m.table, m.column) in days) or c.chance(0.05):
+                    m = middle
+            made.append(m)
+        return made
+
+    def theirs(r: RowsIn) -> RowsIn:
+        if r.having is None or not r.having.figures:
+            return r
+        figures = [
+            f.model_copy(update={"aggregation": "median"})
+            if f.aggregation in _HAVE_A_MIDDLE and c.chance(often)
+            else f
+            for f in r.having.figures
+        ]
+        return r.model_copy(update={"having": r.having.model_copy(update={"figures": figures})})
+
+    def within(asked: QuerySpec | InnerQuery) -> dict[str, Any]:
+        measures = [
+            m.model_copy(update={"rows_in": [theirs(r) for r in m.rows_in]})
+            for m in middles(asked.measures)
+        ]
+        dimensions = [
+            d.model_copy(update={"rows_in": theirs(d.rows_in)}) if d.rows_in is not None else d
+            for d in asked.dimensions
+        ]
+        rows = [theirs(r) for r in asked.rows_in]
+        return {"measures": measures, "dimensions": dimensions, "rows_in": rows}
+
+    update = within(spec)
+    if isinstance(spec.over, InnerQuery):
+        update["over"] = spec.over.model_copy(update=within(spec.over))
+    return spec.model_copy(update=update)
+
+
+def median_example(c: Chooser, kind: str | None = None) -> Example:
+    """A question of another grammar with the middle of the values for most of its figures; drawn
+    again where none of them reads a value of each row."""
+    kind = kind or c.pick(MEDIAN_KINDS)
+    for _ in range(12):
+        ex = _middle_drawn(c, kind)
+        spec = _with_middles(c, ex.world, ex.spec, 0.7)
+        if spec == ex.spec:
+            spec = _with_middles(c, ex.world, ex.spec, 1)
+        if spec != ex.spec:
+            break
+    return Example(ex.world, spec, ex.features | {f"agg.median.{kind}"})

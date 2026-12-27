@@ -847,22 +847,33 @@ NONE_WET = {"case": {"branches": [{"when": WET, "then": {"number": 0}}], "otherw
 WET_METRIC = {"metric": WET_READINGS.id, "label": "wet"}
 
 
-@pytest.mark.parametrize(
-    ("inner", "more"),
-    [
-        ([READ], {"filters": [EITHER_STATE]}),
-        ([{**READ, "filters": [EITHER_STATE]}], {}),
-        ([figure("readings", "max", expression=NONE_WET)], {}),
-        ([READ], {"each": [PLOT, labelled((WET, "wet"), otherwise="not", of="readings")]}),
-        ([READ], {"each": [EVERY_PLOT]}),
-        ([RYE_KILOS, WET_READ], {}),
-        ([RYE_KILOS, WET_METRIC], {}),
-    ],
-)
-def test_a_middle_of_chosen_subjects_is_left_to_a_way_that_works_it_out(inner, more):
-    """The engine's percentile is one of the values it reads, where the middle of an even
-    number of subjects is halfway between two of them."""
-    for rank in ("median", "p90", "p95", "p99"):
+# What the first question makes of the subjects it chooses, and the middle of it: of the readings
+# of p1, p2 and p3 of either state (2, 1, 1); of their driest (30, 25, 0); of the readings of each
+# plot by its state (1, 1, 2, 1); of every plot's (2, 2, 1, 0); and of the rye of each (100, 30, 0).
+CHOSEN = [
+    ([READ], {"filters": [EITHER_STATE]}, 1),
+    ([{**READ, "filters": [EITHER_STATE]}], {}, 1),
+    ([figure("readings", "max", expression=NONE_WET)], {}, 25),
+    ([READ], {"each": [PLOT, labelled((WET, "wet"), otherwise="not", of="readings")]}, 1),
+    ([READ], {"each": [EVERY_PLOT]}, 1.5),
+    ([RYE_KILOS, WET_READ], {}, 30),
+    ([RYE_KILOS, WET_METRIC], {}, 30),
+]
+
+
+@pytest.mark.parametrize(("inner", "more", "middle"), CHOSEN)
+def test_a_middle_of_chosen_subjects_is_theirs_to_the_half(inner, more, middle):
+    """Of an even number of subjects, halfway between the two in the middle (agg.median)."""
+    asked = over(*inner, outer=[COUNTED, again("m0", "median")], **more)
+    [(_, found)] = answer(asked, MEASURED)
+    assert found == middle
+
+
+@pytest.mark.parametrize(("inner", "more", "middle"), CHOSEN)
+def test_a_percentile_of_chosen_subjects_is_left_to_a_way_that_works_it_out(inner, more, middle):
+    """The engine's percentile is one of the values it reads, where an exact one may stand between
+    two of them."""
+    for rank in ("p90", "p95", "p99"):
         asked = over(*inner, outer=[COUNTED, again("m0", rank)], **more)
         assert refused(asked, MEASURED) == (
             "plan.unplanned",
@@ -871,8 +882,9 @@ def test_a_middle_of_chosen_subjects_is_left_to_a_way_that_works_it_out(inner, m
     assert answer(over(*inner, outer=[COUNTED, again("m0", "avg")], **more), MEASURED)
 
 
-def test_a_middle_of_the_subjects_plain_conditions_keep_is_the_engine_s():
-    middle = [again("m0", "median")]
+def test_a_percentile_of_the_subjects_plain_conditions_keep_is_the_engine_s():
     for inner, more in (([READ], {"filters": [WET]}), ([KILOS, READ], {}), ([KILOS, WET_READ], {})):
-        planned = compile_plan(KNOWN, over(*inner, outer=middle, **more), today_is=T)
-        assert "APPROX_PERCENTILE" in planned.sql.upper()
+        for rank, estimated in (("p90", True), ("median", False)):
+            asked = over(*inner, outer=[again("m0", rank)], **more)
+            planned = compile_plan(KNOWN, asked, today_is=T)
+            assert ("APPROX_PERCENTILE" in planned.sql.upper()) is estimated

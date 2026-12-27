@@ -171,6 +171,32 @@ def test_exact_numbers_stay_exact_and_a_quotient_of_integers_is_never_cut():
     assert dict(got) == {"s1": 3.0, "s2": 0.28, "s3": 0.0, "s4": 3.0}
 
 
+def test_the_middle_of_a_number_of_each_row_is_halfway_between_two_of_them():
+    """definition table agg.median: exact of whole numbers and of decimals, of one place more than
+    the number has; of a quotient, whose row of no divisor has none, a DOUBLE."""
+    twice = figure(op("*", col("hops"), num(2)), "median", "twice")
+    fifth = figure(op("*", col("pattern"), num(0.2)), "median", "fifth")
+    share = figure(op("/", col("hops"), col("browsers")), "median", "share")
+    planned, got = answered(spec(twice, fifth, share))
+    # Twice the hops 2, 20, 50, 80; a fifth of 12.50, 3.25 and 0.10; of 10/30, 25/7 and 1/3.
+    assert got == [(Decimal("35.0"), Decimal("0.650"), pytest.approx(1 / 3))]
+    declared = ("m0 DECIMAL(38,1)", "m1 DECIMAL(38,4)", "m2 DOUBLE")
+    assert all(said in planned.explain for said in declared)
+    assert "APPROX" not in planned.sql.upper()
+    # Beside an average of the same number, by a value of the row, one line's number missing.
+    kept = {"table": "net.sessions", "column": "hops", "op": ">", "value": "5"}
+    by_vpn = [{"table": "net.sessions", "column": "vpn", "label": "vpn"}]
+    middle = {**fifth, "label": "of the longer", "filters": [kept]}
+    whole = {**fifth, "aggregation": "avg", "label": "average"}
+    _, got = answered(spec(whole, fifth, middle, dimensions=by_vpn))
+    assert {k: v for k, *v in got} == {
+        "Yes": [2.5, Decimal("2.5000"), Decimal("2.5000")],
+        "Suspected": [0.65, Decimal("0.6500"), Decimal("0.6500")],
+        "No": [pytest.approx(0.02), Decimal("0.0200"), None],
+        None: [None, None, None],
+    }
+
+
 def test_a_divisor_of_zero_leaves_the_row_without_a_number():
     over_zero = op("/", col("hops"), col("browsers"))
     _, got = answered(spec(figure(over_zero, "max", "q"), dimensions=BY_SESSION))
@@ -312,10 +338,10 @@ def test_each_field_an_expression_is_not_written_beside_is_named():
             spec(figure(hops, "sum", "x", **extra)), expression_refused()[5][1]
         )
         assert (code, params) == ("expression.fields", {"measure": "x", "fields": named}), extra
-    for agg in ("count", "count_distinct", "median", "first"):
+    for agg in ("count", "count_distinct", "p90", "first"):
         code, params = refusal_of(spec(figure(hops, agg, "x")))
         assert (code, params) == ("expression.aggregation", {"measure": "x", "aggregation": agg})
-    for agg in ("sum", "avg", "min", "max"):
+    for agg in ("sum", "avg", "min", "max", "median"):
         assert compile_plan(KNOWN, spec(figure(hops, agg, "x")), today_is=T).sql
     code, params = refusal_of(spec(figure(op("*", col("note"), num(2)), "sum", "x")))
     assert (code, params) == (
@@ -326,6 +352,11 @@ def test_each_field_an_expression_is_not_written_beside_is_named():
     assert refusal_of(metric_spec, known) == ("expression.metric", {"measure": "x"})
     code, params = refusal_of(spec(figure(op("*", num(1e-30), num(1e-20)), "sum", "x")))
     assert (code, params) == ("expression.too_precise", {"measure": "x", "scale": "50"})
+    # Of 38 places an exact total has them all; the mean of two in the middle would have one more.
+    finest = op("*", num(1e-19), num(1e-19))
+    assert compile_plan(KNOWN, spec(figure(finest, "sum", "x")), today_is=T).sql
+    code, params = refusal_of(spec(figure(finest, "median", "x")))
+    assert (code, params) == ("expression.too_precise", {"measure": "x", "scale": "39"})
 
 
 def test_a_column_reached_two_ways_is_refused_at_its_place_in_the_expression():

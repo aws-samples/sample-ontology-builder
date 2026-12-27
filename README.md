@@ -315,7 +315,7 @@ The web app (`http://localhost:4400`) and a development API (`http://localhost:8
 Ordinary tests block the network and real AWS credentials. Evaluations that call a real model and the release tasks are described in `docs/operations/runbook.md`.
 
 > [!NOTE]
-> The full local run reads a corpus of real questions that is never committed (`docs/local/golden/live-r7.json`). In a fresh clone the tests that read it fail, and CI skips them and says why.
+> The full local run reads a corpus of real questions that is never committed (`docs/local/golden/live-r8.json`). In a fresh clone the tests that read it fail, and CI skips them and says why.
 
 ### Release Tasks
 

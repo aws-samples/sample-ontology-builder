@@ -602,9 +602,9 @@ def _inner_column(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) ->
 _OVER_ALONG = frozenset({"running_total", "share", *RANK_OPS})
 # An inner figure of each subject's row among the others: its share, its place (derive.rank).
 _OVER_INNER = frozenset({"share", *RANK_OPS})
-# The figures an exact reading may put between two of the values read, the middle of an even
-# number of them: the engine's is one of the two (plan/lower_figures.py).
-_BETWEEN_VALUES = frozenset({"median", "p90", "p95", "p99"})
+# The figures an exact reading may put between two of the values read: the engine's is one of the
+# two (plan/lower_figures.py). A median is worked out exactly (plan/median.py).
+_BETWEEN_VALUES = frozenset({"p90", "p95", "p99"})
 
 
 def _over(
@@ -661,7 +661,7 @@ def _over(
     inner = resolve(snapshot, inner_spec, today=today, question=question)
     for i, m in enumerate(spec.measures):
         if m.aggregation in _BETWEEN_VALUES and _of_chosen_rows(over, inner):
-            # Left to the next way of answering, which works a middle out exactly.
+            # Left to the next way of answering, which works one out exactly.
             raise Unsupported("plan.unplanned", field=f"measures[{i}].aggregation")
     names = [f"d{i}" for i in range(len(over.dimensions))] + [
         f"m{i}" for i in range(len(over.measures))

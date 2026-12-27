@@ -79394,12 +79394,74 @@
     "today_is": "2026-12-03"
    },
    "expect": {
-    "refusal": {
-     "code": "plan.unplanned",
-     "params": {
-      "field": "measures[0].aggregation"
+    "head": [],
+    "notes": [
+     {
+      "code": "roster.every",
+      "params": {
+       "table": "주문",
+       "breakdown": "주문"
+      },
+      "text": "주문에 있는 주문 항목은 맞는 행이 없어도 빠뜨리지 않고 계산했습니다. 이런 항목의 건수와 합계는 0이고, 평균이나 비율처럼 계산할 수 없는 값은 비어 있습니다."
      },
-     "text": "measures[0].aggregation: 이 모양은 새 컴파일러가 아직 계산하지 않습니다."
+     {
+      "code": "over.twice",
+      "params": {
+       "by": "주문",
+       "measures": "수수료"
+      },
+      "text": "먼저 주문마다 수수료을(를) 구한 뒤, 그 값을 다시 집계했습니다."
+     }
+    ],
+    "basis": [],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last\n    Project outputs: m0 DOUBLE\n      Aggregate measures: m0=median(over.m0) <- measures[0]\n        InnerRows  <- over",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "m0",
+         "label": "가운데 수수료",
+         "type": "DOUBLE",
+         "value": "m0"
+        }
+       ],
+       "input": {
+        "node": "Aggregate",
+        "source": [],
+        "grain": [],
+        "measures": [
+         {
+          "name": "m0",
+          "label": "가운데 수수료",
+          "aggregation": "median",
+          "target": "over.m0",
+          "additivity": "non_additive",
+          "source": [
+           "measures[0]"
+          ]
+         }
+        ],
+        "input": {
+         "node": "InnerRows",
+         "source": [
+          "over"
+         ]
+        }
+       }
+      }
+     }
     }
    },
    "features": [

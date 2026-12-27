@@ -97,8 +97,10 @@ from core.query.plan.expression import (
     expression_one_rows,
     kind_of,
     one_rows_in,
+    sql_type_of,
 )
 from core.query.plan.last_row import one_row_each
+from core.query.plan.median import median_type
 from core.query.plan.near import bound_near
 from core.query.plan.periods import (
     bucket_start,
@@ -509,6 +511,12 @@ def _measure(
             column=target.name,
             column_label=target.label,
         )
+    if agg == "median" and target is not None and median_type(target.type) is None:
+        # Definition table agg.median: the mean of two middle values has one decimal place more
+        # than they hold, which no DECIMAL of 38 places has: never rounded to fit.
+        raise ResolveError(
+            "median.scale", measure=m.label, column=target.name, column_label=target.label
+        )
     by = None
     if agg in ("first", "last"):
         # The value on the row of the smallest (largest) `by` (definition table agg.first_last).
@@ -695,7 +703,10 @@ def _expression(
     if agg not in EXPRESSION_AGGREGATIONS:
         raise ResolveError("expression.aggregation", measure=m.label, aggregation=agg)
     bound = bound_expression(snapshot, counted, m.expression, m.label, f"{source}.expression")
-    kind_of(bound, m.label)  # refused here when past what a decimal holds
+    _, scale = kind_of(bound, m.label)  # refused here when past what a decimal holds
+    if agg == "median" and median_type(sql_type_of(bound, m.label)) is None:
+        # Definition table agg.median: of one decimal place more than the number has.
+        raise ResolveError("expression.too_precise", measure=m.label, scale=str(scale + 1))
     return bound
 
 

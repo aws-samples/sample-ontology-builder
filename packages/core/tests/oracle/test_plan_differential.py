@@ -38,6 +38,7 @@ from oracle.generator import (
     LAST_ROW_KINDS,
     LIST_KINDS,
     MADE_KINDS,
+    MEDIAN_KINDS,
     ONE_ROW_KINDS,
     OVER_CONDITION_KINDS,
     OVERALL_KINDS,
@@ -78,6 +79,7 @@ from oracle.generator import (
     last_row_example,
     list_example,
     made_example,
+    median_example,
     one_row_example,
     over_condition_example,
     over_example,
@@ -818,6 +820,26 @@ def test_how_far_apart_values_lie_answers_as_the_interpreter_counts(kind):
     else:
         least = n // 4 if kind == "drawn" else n // 2
         assert kinds["match"] >= max(DRAWN_AT_LEAST, least), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", MEDIAN_KINDS)
+def test_the_middle_of_the_values_answers_as_the_interpreter_counts(kind):
+    """Definition table agg.median (D70): the middle of a figure's values, or half the two in the
+    middle's sum, of a column, a number of each row or the time between two dates, wherever a
+    figure stands and beside whatever others; the questions are those of every grammar here."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = median_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        # (The grammars draw shapes no plan has, and what `known` names.)
+        if out.kind in ("mismatch", "compiled_undefined", "crash") and not _known(ex, out):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 4), dict(kinds)
     assert not wrong, wrong[:5]
 
 

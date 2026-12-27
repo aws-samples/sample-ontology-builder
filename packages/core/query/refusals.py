@@ -192,7 +192,7 @@ PLAN = {
     ),
     "elapsed.same": "{measure}: 시작과 끝이 같은 때라 걸린 시간이 늘 0입니다.",
     "expression.aggregation": (
-        "{measure}: 행마다 계산하는 식(expression)은 sum·avg·min·max로 집계합니다"
+        "{measure}: 행마다 계산하는 식(expression)은 sum·avg·min·max·median으로 집계합니다"
         " ({aggregation}이(가) 아니라)."
     ),
     "expression.fields": (
@@ -341,6 +341,11 @@ PLAN = {
     "measures.none": (
         "안쪽 질의(over)의 행은 답에 보이지 않고 그 위에서 다시 셉니다: 바깥 측정값(measures)을 "
         "주세요. 행 목록이 필요하면 안쪽 질의 없이 물으세요."
+    ),
+    "median.scale": (
+        "{measure}: {column_label}은(는) 소수 38자리 수라, 그 중앙값(짝수 개면 두 가운데 값의 "
+        "평균)은 소수 39자리가 필요할 수 있어 정확한 수로 담지 못합니다. 중앙값은 어림하지 "
+        "않으므로 이 중앙값은 답하지 않습니다."
     ),
     "membership.time": (
         "발생 당시의 소속을 확인할 이력이 없어 계산할 수 없습니다. "

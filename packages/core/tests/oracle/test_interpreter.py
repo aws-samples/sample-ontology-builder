@@ -3,7 +3,10 @@
 and to the doc's definition tables. It runs no compiler; it is part of the normal suite."""
 
 import importlib.util
+import math
+import sys
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -32,6 +35,7 @@ from oracle.interpreter import (
     holds,
     interpret,
     kept_by_rules,
+    median,
 )
 
 _SEMANTICS = Path(__file__).resolve().parent.parent / "test_query_semantics.py"
@@ -1221,3 +1225,29 @@ def test_a_compare_reads_a_covered_empty_count_as_zero_and_an_unknown_value_as_n
     )
     answer = interpret(known, spec, rows)
     assert [(r.values, r.required) for r in answer.rows] == [(("c3", 3, 0), True)]
+
+
+def test_a_median_is_the_middle_value_or_the_mean_of_the_two_middle_ones():
+    """D70 (definition table agg.median): of 4, 1, 3 and 2, 2.5; of 3, 1 and 2, 2; of one
+    value, itself; equal values each counted (1, 1, 1 and 9: 1); whole numbers and
+    decimals exact (past a double's 2^53, and of 37 digits); of doubles the double nearest
+    their exact mean at every magnitude: 1e308 and 1.5e308, 1.25e308 (their sum is past the
+    largest double); the smallest double, alone or twice, itself; it and 0, 0.0 (the exact
+    mean half the smallest, a tie, to even); of an odd count the middle as it is (-0.0)."""
+    assert median([4, 1, 3, 2]) == Decimal("2.5")
+    assert median([3, 1, 2]) == 2 and median([5]) == 5
+    assert median([1, 1, 1, 9]) == 1
+    big = 2**53
+    assert median([big + 2, big + 1]) == Decimal(big) + Decimal("1.5")
+    low = Decimal("12345678901234567890123456789012345.67")
+    high = Decimal("12345678901234567890123456789012345.68")
+    assert median([high, low]) == Decimal("12345678901234567890123456789012345.675")
+    assert median([0.2, 0.1]) == 0.15000000000000002
+    assert median([1e308, 1.5e308]) == 1.25e308
+    largest, smallest = sys.float_info.max, 5e-324
+    assert median([largest, largest]) == largest and median([-largest, largest]) == 0.0
+    assert median([smallest]) == smallest and median([smallest, smallest]) == smallest
+    assert median([0.0, smallest]) == 0.0 and median([smallest, 3 * smallest]) == 2 * smallest
+    tiny, past = 2.0**-1074, 2.0**-1021 + 2.0**-1073
+    assert median([tiny, past]) == 2.0**-1022 + 2.0**-1073  # halved first: 2.0**-1022 + 2.0**-1074
+    assert math.copysign(1, median([-0.0])) == -1 and median([-0.0, 0.0]) == 0

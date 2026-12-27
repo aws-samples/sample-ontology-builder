@@ -6,8 +6,9 @@ because they recurse into one another: a condition reads another plan's rows, an
 query's rows are a relation.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
+from typing import NamedTuple
 
 from sqlglot import exp
 
@@ -86,6 +87,7 @@ from core.query.plan.lower_values import (
     labelled,
     typed,
 )
+from core.query.plan.median import MEDIAN, median_query, met
 from core.query.plan.near import lowered as near_lowered
 from core.query.plan.nodes import (
     MEMBERSHIP_DISTINCT,
@@ -260,20 +262,22 @@ def _come_to(q: _Query, s: SemiJoin) -> exp.Expr:
     assert having is not None
     inner = _Query(q.names, drop_hidden=q.drop_hidden)
     source = _rows(inner, s.other)
+    names = [f"k{i}" for i in range(len(s.theirs))]
+
+    def whose(rows: _Query) -> list[tuple[str, exp.Expr]]:
+        return [(n, who(rows, theirs)) for n, theirs in zip(names, s.theirs, strict=True)]
+
+    keys = whose(inner)
+    figures, medians, value = _coming(inner, having)
+    items = [*(aliased(k, n) for n, k in keys), *(aliased(f, n) for n, f in figures.items())]
+    if medians:
+        source, values = _met_by_group(inner, s.other, source, keys, whose, figures, medians)
+        keys = [(n, values[n]) for n in names]
+        rows = exp.select(*(aliased(v, n) for n, v in values.items())).from_(source)
+    else:
+        rows = _read(inner, source, items)
+    rows = rows.group_by(*(k.copy() for _, k in keys))
     q.reads |= inner.reads
-    keys = [who(inner, theirs) for theirs in s.theirs]
-    names = [f"k{i}" for i in range(len(keys))]
-    figures, value = _coming(inner, having)
-    rows = exp.select(
-        *(aliased(k, n) for k, n in zip(keys, names, strict=True)),
-        *(aliased(figure, n) for n, figure in figures.items()),
-    ).from_(source)
-    for join in inner.joins:
-        rows = rows.join(join)
-    where = all_of(inner.where)
-    if where is not None:
-        rows = rows.where(where)
-    rows = rows.group_by(*(k.copy() for k in keys))
     alias = q.names("h")
     on: list[exp.Expr] = [
         exp.EQ(this=col(alias, n), expression=who(q, mine))
@@ -287,31 +291,33 @@ def _come_to(q: _Query, s: SemiJoin) -> exp.Expr:
 
 def _coming(
     q: _Query, having: BoundHaving | BoundComing
-) -> tuple[dict[str, exp.Expr], Callable[[str], exp.Expr]]:
+) -> tuple[dict[str, exp.Expr], list[AggMeasure], Callable[[str], exp.Expr]]:
     """The figures of a group of rows that what they come to is read from, each by its name in
-    the select of the groups, and the number they come to, of that select's alias. One that is
-    computed is compared at the digits a double holds, so that 7 of 100, times 100, is not above
-    7 (definition table rows_in.made)."""
+    the select of the groups (the medians apart: each a query of its own, _met_by_group), and
+    the number they come to, of that select's alias. One that is computed is compared at the
+    digits a double holds, so that 7 of 100, times 100, is not above 7 (definition table
+    rows_in.made)."""
     if isinstance(having, BoundHaving):
         target: exp.Expr | None = None
         if having.once is not None:
             value = q.ref(having.column) if having.column is not None else None
-            return {"v": _things(q, having.once, None, value)}, lambda alias: col(alias, "v")
+            return {"v": _things(q, having.once, None, value)}, [], lambda alias: col(alias, "v")
         if having.column is not None:
             ref = q.ref(having.column)
             target = who(q, having.column) if having.agg == "count_distinct" else ref
         read = q.type_of(having.column) if having.column is not None else ""
         figure = _aggregate(having.agg, target, input_type=read)
-        return {"v": figure}, lambda alias: col(alias, "v")
+        return {"v": figure}, [], lambda alias: col(alias, "v")
     q.grouped = True  # a subject of no row is no group
-    figures = {
-        f"m{i}": _measure(q, TimelessAgg(name=f"m{i}", measure=m, own=m.filters))
-        for i, m in enumerate(having.figures)
-    }
+    of: list[AggMeasure] = [
+        TimelessAgg(name=f"m{i}", measure=m, own=m.filters) for i, m in enumerate(having.figures)
+    ]
+    figures, medians = _figures(q, of)
     made = having.made
     if made is None and having.figures[0].agg in ("count", "count_distinct"):
-        return figures, lambda alias: col(alias, "m0")
-    return figures, lambda alias: double_digits(formula_sql(made or BoundFigure(0), alias))
+        return figures, medians, lambda alias: col(alias, "m0")
+    number_of = made or BoundFigure(0)
+    return figures, medians, lambda alias: double_digits(formula_sql(number_of, alias))
 
 
 _HAVING = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
@@ -437,7 +443,39 @@ def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
     return cast(value, output_type)
 
 
-def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
+class _OfRow(NamedTuple):
+    """What a figure reads of each row it is made of."""
+
+    value: exp.Expr | None  # None: the row itself, counted
+    kept: exp.Expr | None  # its own conditions, when it has some
+    by: exp.Expr | None  # what a first, a last or a list is ordered by
+    # The type of its values: "" of a time between two dates or between rows (whole units, or a
+    # DOUBLE).
+    type: str
+
+    def counted(self) -> exp.Expr | None:
+        """The value, NULL on a row its own conditions do not keep: they stay inside the figure,
+        beside the others."""
+        if self.kept is None:
+            return self.value
+        counted = number(1) if self.value is None else self.value.copy()
+        return exp.Case(ifs=[exp.If(this=self.kept, true=counted)])
+
+    def ordered(self) -> exp.Expr | None:
+        if self.by is None or self.kept is None:
+            return self.by
+        return exp.Case(ifs=[exp.If(this=self.kept, true=self.by)])
+
+    def missing(self) -> exp.Expr:
+        """How many of the rows it counts have no value (definition table measure.when_missing)."""
+        assert self.value is not None
+        missing: exp.Expr = exp.Is(this=self.value.copy(), expression=exp.Null())
+        if self.kept is not None:
+            missing = exp.and_(self.kept.copy(), missing)
+        return exp.Count(this=exp.Case(ifs=[exp.If(this=missing, true=number(1))]))
+
+
+def _of_row(q: _Query, m: AggMeasure) -> _OfRow:
     measure = m.measure
     own = [condition(q, p) for p in m.own]
     own += [_presence(q, s) for s in m.presence]
@@ -459,16 +497,7 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
         target = _elapsed(q, m.elapsed)
     if measure.expression is not None:
         target = expression_sql(q.ref, measure.expression, lambda c: condition(q, c))
-    kept = all_of(own)
-    value = target
-    if measure.once is not None:
-        return _empty_as_said(q, m, _things(q, measure.once, kept, value), kept)
-    if kept is not None:
-        # A figure's own conditions stay inside its aggregate, beside the others.
-        target = exp.Case(ifs=[exp.If(this=kept, true=(target or number(1)).copy())])
     by: exp.Expr | None = q.ref(measure.by) if measure.by is not None else None
-    if by is not None and kept is not None:
-        by = exp.Case(ifs=[exp.If(this=kept, true=by)])
     input_type = (
         q.type_of(measure.target)
         if measure.target is not None and measure.gap is None and m.elapsed is None
@@ -476,6 +505,15 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
         if measure.expression is not None
         else ""
     )
+    return _OfRow(target, all_of(own), by, input_type)
+
+
+def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
+    measure = m.measure
+    row = _of_row(q, m)
+    if measure.once is not None:
+        return _empty_as_said(q, m, _things(q, measure.once, row.kept, row.value), row.kept)
+    target, kept = row.counted(), row.kept
     if measure.count_all_inputs:
         assert target is not None and measure.agg == "avg"
         # An explicit ratio of a sum to all its input records. Both aggregates
@@ -486,22 +524,44 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
         figure = _aggregate(
             measure.agg,
             target,
-            by,
-            input_type=input_type,
+            row.ordered(),
+            input_type=row.type,
             descending=measure.descending,
             separator=measure.separator,
         )
     shown = _empty_as_said(q, m, figure, kept)
-    if not measure.whole:
-        return shown
-    # Definition table measure.when_missing: no figure where a row it counts has no value.
-    assert value is not None
-    missing: exp.Expr = exp.Is(this=value.copy(), expression=exp.Null())
-    if kept is not None:
-        missing = exp.and_(kept.copy(), missing)
-    counted = exp.Count(this=exp.Case(ifs=[exp.If(this=missing, true=number(1))]))
-    none = exp.EQ(this=counted, expression=number(0))
-    return exp.Case(ifs=[exp.If(this=none, true=shown)])
+    return _unless_missing(row.missing(), shown) if measure.whole else shown
+
+
+def _unless_missing(missing: exp.Expr, figure: exp.Expr) -> exp.Expr:
+    """Definition table measure.when_missing: no figure where a row it counts has no value."""
+    none = exp.EQ(this=missing, expression=number(0))
+    return exp.Case(ifs=[exp.If(this=none, true=figure)])
+
+
+def _figures(
+    q: _Query, measures: Sequence[AggMeasure]
+) -> tuple[dict[str, exp.Expr], list[AggMeasure]]:
+    """The figures one aggregation makes, by name, and those it does not: the medians."""
+    medians = [m for m in measures if m.measure.agg == "median"]
+    return {m.name: _measure(q, m) for m in measures if m.measure.agg != "median"}, medians
+
+
+def _read(q: _Query, rows: exp.Expr, items: Sequence[exp.Expr] = ()) -> exp.Select:
+    """`items` of the rows below an Aggregate as q reads them: `rows`, its joins and its
+    conditions. Read once the keys and figures are lowered: a figure's own condition can join
+    rows of its own (a snapshot's newest day, _last_day)."""
+    query = exp.Select(expressions=list(items)).from_(rows)
+    for join in q.joins:
+        query = query.join(join)
+    kept = all_of(q.where)
+    return query.where(kept) if kept is not None else query
+
+
+def _grouped(query: exp.Select, shown: Project, keys: Collection[str]) -> exp.Select:
+    """`query`, its outputs those of `shown`, grouped by the ones that are `keys`, by place."""
+    positions = [i + 1 for i, o in enumerate(shown.outputs) if o.value in keys]
+    return query.group_by(*(number(p) for p in positions)) if positions else query
 
 
 def _things(q: _Query, once: BoundOnce, kept: exp.Expr | None, value: exp.Expr | None) -> exp.Expr:
@@ -524,22 +584,86 @@ def _select(q: _Query, shown: Project) -> exp.Select:
     q.grouped = bool(grouped.grain)
     for k in grouped.grain:
         q.keys[k.name] = _key(q, k, types[k.name])
-    for m in grouped.measures:
-        q.measures[m.name] = _measure(q, m)
+    q.measures, medians = _figures(q, grouped.measures)
+    if medians:
+        return _with_medians(q, shown, rows, medians)
+    values = {**q.keys, **q.measures}
     items = []
     for o in shown.outputs:
-        value = _output(q, o.value)
+        value = _output(values, o.value)
         items.append(aliased(value if o.value in q.keys else cast(value, o.sql_type), o.name))
-    query = exp.Select(expressions=items).from_(rows)
-    for join in q.joins:
-        query = query.join(join)
-    kept = all_of(q.where)
-    if kept is not None:
-        query = query.where(kept)
-    positions = [i + 1 for i, o in enumerate(shown.outputs) if o.value in q.keys]
-    if positions:
-        query = query.group_by(*(number(p) for p in positions))
-    return query
+    return _grouped(_read(q, rows, items), shown, q.keys)
+
+
+def _with_medians(
+    q: _Query, shown: Project, rows: exp.Expr, medians: Sequence[AggMeasure]
+) -> exp.Select:
+    """Definition table agg.median: the outputs of an aggregation some of whose figures are
+    medians, every one cast to its type (I14), a key too: a key met has no type the check can
+    read, as the key's own value has."""
+    grouped = shown.input
+    assert isinstance(grouped, Aggregate)
+    types = {o.name: o.sql_type for o in shown.outputs}
+
+    def keyed(again: _Query) -> list[tuple[str, exp.Expr]]:
+        return [(k.name, _key(again, k, types[k.name])) for k in grouped.grain]
+
+    keys = list(q.keys.items())
+    source, values = _met_by_group(q, grouped.input, rows, keys, keyed, q.measures, medians)
+    items = [aliased(cast(_output(values, o.value), o.sql_type), o.name) for o in shown.outputs]
+    return _grouped(exp.Select(expressions=items).from_(source), shown, q.keys)
+
+
+def _met_by_group(
+    q: _Query,
+    plan: Plan,
+    rows: exp.Expr,
+    keys: Sequence[tuple[str, exp.Expr]],
+    keyed: Callable[[_Query], Sequence[tuple[str, exp.Expr]]],
+    figures: Mapping[str, exp.Expr],
+    medians: Sequence[AggMeasure],
+) -> tuple[exp.Expr, dict[str, exp.Expr]]:
+    """Definition table agg.median: the figures of one aggregation, some of them medians. Each
+    median is counted in a query of its own (plan/median.median_query) over the rows of `plan`,
+    read again under names of their own: the same FROM, JOINs and WHERE, each key the same
+    value (`keyed`), and the figure's own conditions inside its value, as every figure's. It
+    meets the aggregation's other figures (`figures`, over `rows` as q read them, in groups of
+    `keys`) by the groups' keys (plan/median.met): the FROM to group by them, and each key's
+    and figure's value there."""
+    aggregated = dict(figures)
+    for m in medians:
+        if m.measure.whole:
+            aggregated[_missing_name(m.name)] = _of_row(q, m).missing()
+    parts: list[tuple[exp.Select, Mapping[str, str]]] = []
+    if keys or aggregated:
+        items = [*(aliased(k, n) for n, k in keys), *(aliased(f, n) for n, f in aggregated.items())]
+        one = _read(q, rows, items)
+        if keys:
+            one = one.group_by(*(number(p) for p in range(1, len(keys) + 1)))
+        parts.append((one, {n: n for n in aggregated}))
+    for m in medians:
+        again = _Query(q.names, drop_hidden=q.drop_hidden)
+        source = _rows(again, plan)
+        by = keyed(again)
+        row = _of_row(again, m)
+        target = row.counted()
+        assert target is not None  # a median reads a value (resolve: measure.needs_column)
+        counted = median_query(_read(again, source), target, q.names, row.type, by)
+        # Its rows, keys and value each read what they read (a date picked of other rows).
+        q.reads |= again.reads
+        parts.append((counted, {m.name: MEDIAN}))
+    names = [*aggregated, *(m.name for m in medians)]
+    found, values = met(parts, [n for n, _ in keys], names, q.names)
+    for m in medians:
+        if m.measure.whole:
+            missing = values.pop(_missing_name(m.name))
+            values[m.name] = _unless_missing(missing, values[m.name])
+    return found, values
+
+
+def _missing_name(figure: str) -> str:
+    """The column saying how many of the rows a median counts have no value."""
+    return f"{figure}_missing"
 
 
 def _rows(q: _Query, plan: Plan) -> exp.Expr:

@@ -67,6 +67,21 @@ def test_a_figure_s_own_day_before_the_newest_is_that_day_not_zero():
     _same_on_all(spec, day_of_rows(BEFORE_NEWEST))
 
 
+def test_a_median_s_own_day_before_the_newest_is_that_day_alone_or_beside_a_count():
+    """A median whose own condition is the day (read through the snapshot's day joined
+    beside the rows, as a count's): that day's median, alone and beside a count of the
+    same day, as the interpreter answers (a median's rows are read once its value is
+    lowered, its day's join among them: plan/median.median_query)."""
+    of_day = [on_key("=", BEFORE_NEWEST)]
+    median = Measure(
+        table="o.daily", aggregation="median", column="level", label="m", filters=of_day
+    )
+    for measures in ([median], [median, counted(*of_day)]):
+        spec = QuerySpec(answerable=True, measures=measures)
+        out = differ(SNAPSHOT, spec, ROWS)
+        assert out.kind == "match", (out.kind, out.detail)
+
+
 def test_a_question_s_day_or_range_on_the_key_is_its_period():
     asked = QuerySpec(answerable=True, measures=[counted()], filters=[on_key("=", BEFORE_NEWEST)])
     _same_on_all(asked, day_of_rows(BEFORE_NEWEST))

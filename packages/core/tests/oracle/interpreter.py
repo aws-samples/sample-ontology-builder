@@ -392,10 +392,11 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # group without a figure, as none of its rows holding a value does (D6). No row at all is
 # not a missing value: a sum of none is as D6 says. A share and a running total of it are
 # refused (one group unknown leaves the whole unknown); a ratio, a difference or a sum of
-# two figures of a group is empty where it is. Of a sum, an average, a least or a most of
-# one column or one computed number. A count of rows reads no value of theirs, so none of
-# them is missing: it is the count it is. A count of a column's values or of its different
-# ones, a figure with a denominator and an average over every row are not covered.
+# two figures of a group is empty where it is. Of a sum, an average, a least, a most, a
+# middle (D70) or how far apart (D52) of one column or one computed number. A count of rows
+# reads no value of theirs, so none of them is missing: it is the count it is. A count of a
+# column's values or of its different ones, a figure with a denominator and an average over
+# every row are not covered.
 
 # D47 (definition table derive.formula) A figure computed from several of its group's: each a
 # base one (an aggregate or a metric, over the group's rows, over every row or moved in
@@ -614,6 +615,16 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # partitions (which of its days the thing's rows are of, D4 leaves to the question), and a
 # condition of `among` on another table's column.
 ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
+
+# D70 (definition table agg.median) A median is the middle of the values its rows hold, a row of
+# no value left out and equal values each counted: of an odd count the middle value, of an even
+# count the mean of the two middle values; of no value, none (D6: over no rows, none). Exact of
+# whole numbers and decimals (a decimal of one place more than its values at most); of a double
+# the one nearest the mean of the two, at every size (the smallest above 0, the largest). Never
+# one value estimated. It is one wherever a figure stands: along time, over every row, of a day's
+# state, of an inner query's rows (D20), of a subject's rows elsewhere (D56), of the time between
+# two dates, and unknown where a value is missing (D46). A percentile (p90, p95, p99) is not
+# covered.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -2413,7 +2424,7 @@ def _unknown_if_missing(m: Measure, agg: str, column: str | None, divide: str | 
     read = column is not None or m.expression is not None
     if agg == "count" and not (read or divide or m.denominator_scope or m.repeats):
         return False
-    reads_each = agg in ("sum", "avg", "min", "max") or agg in SPREADS
+    reads_each = agg in ("sum", "avg", "min", "max", "median") or agg in SPREADS
     if not reads_each or not read or divide or m.denominator_scope:
         raise uncovered("plan.unplanned", "a figure left unknown of this kind")
     return True
@@ -2513,9 +2524,10 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
     numbers = ("sum", "avg", "median", "p90", "p95", "p99", *SPREADS)
     if agg in numbers and column and not _numeric(data.column(table, column).type):
         # Of numbers only: Trino has no sum, average or percentile of text, a date or a
-        # boolean (conformance/trino.json: FUNCTION_NOT_FOUND).
+        # boolean (conformance/trino.json: FUNCTION_NOT_FOUND), and a median (D70) halves its
+        # middle values.
         raise Undefined("measure.not_number", f"{agg} of {table}.{column}")
-    if agg in ("median", "p90", "p95", "p99"):
+    if agg in ("p90", "p95", "p99"):
         raise uncovered("measure.aggregation", agg)
     if agg in ("first", "last"):
         # D22: the value on the row of the smallest (largest) `by`.
@@ -2625,7 +2637,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
 # D33: a number computed on each row
 # ======================================================================================
 
-_EXPRESSION_AGGREGATIONS = ("sum", "avg", "min", "max", *SPREADS)
+_EXPRESSION_AGGREGATIONS = ("sum", "avg", "min", "max", "median", *SPREADS)
 _INTEGERS = ("tinyint", "smallint", "int", "integer", "bigint")
 
 
@@ -2648,6 +2660,8 @@ def _expression_checked(data: Data, table: str, m: Measure, column: str | None, 
         raise Undefined("expression.aggregation", agg)
     assert m.expression is not None
     kind, scale = _expression_type(data, table, m.expression)
+    if agg == "median" and kind == "decimal":
+        scale += 1  # D70: the mean of two of them has one place more
     if scale > 38:
         raise Undefined("expression.too_precise", str(scale))
     return kind
@@ -4137,9 +4151,30 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
         return min(values)
     if agg == "max":
         return max(values)
+    if agg == "median":
+        return median(values)
     if agg in SPREADS:
         return _spread(agg, [Fraction(v) for v in values])
     raise uncovered("measure.aggregation", agg)
+
+
+def median(values: list[Any]) -> Any:
+    """D70: of an odd count the middle value as it is; of an even count the mean of the two in
+    the middle, exact of whole numbers and decimals, of doubles their exact mean as a fraction
+    rounded once to the double nearest (never the engine's steps; an infinite one as IEEE adds
+    it)."""
+    ordered = sorted(values)
+    low, high = ordered[(len(ordered) - 1) // 2], ordered[len(ordered) // 2]
+    if isinstance(low, float) or isinstance(high, float):
+        if len(ordered) % 2:
+            return low
+        low, high = float(low), float(high)
+        if not (math.isfinite(low) and math.isfinite(high)):
+            return (low + high) / 2
+        return float((Fraction(low) + Fraction(high)) / 2)
+    with localcontext() as context:
+        context.prec = max(context.prec, 80)  # a DECIMAL's 38 digits and one place more
+        return (Decimal(low) + Decimal(high)) / 2
 
 
 def _spread(agg: str, values: list[Fraction]) -> float | None:
@@ -7381,8 +7416,9 @@ def _derived_value(
         return series(of, key, rows[1]) if len(rows) == 2 else None
 
     if op == "previous":
+        # The very value of the row before: an exact one is not made a floating-point number.
         before = previous()
-        return before if isinstance(before, Loose) else num(before)
+        return before if isinstance(before, Loose | Decimal) else num(before)
     if op == "change_rate":
         raw = [v, previous()]
         now, before = num(raw[0]), num(raw[1])

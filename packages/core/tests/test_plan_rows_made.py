@@ -220,6 +220,33 @@ def test_each_aggregate_is_the_one_a_figure_of_a_question_is(figure, values):
     assert kept(made(">=", -1, figure)) == "".join(known)
 
 
+def test_the_middle_of_a_subjects_rows_is_halfway_between_two_and_stands_beside_other_figures():
+    """definition table agg.median: g1's fares 10, 20, 70 and 90, g2's 40, g3's none known, g5's
+    50; a trip of no guide is no one's."""
+    middle = {"aggregation": "median", "column": "fare"}
+    held = {**ROWS, "tour.trips": [*ROWS["tour.trips"], ("t8", "g1", "cut", 90, JULY)]}
+    assert kept(made("=", 45, middle), held=held) == "1"
+    assert kept(made("<=", 45, middle), held=held) == "12"
+    assert kept(made("<=", 45, middle, present=False), held=held) == "345"
+    # Of the rows its own condition keeps (g1: 10, 20, 90; g3: none known; no other has one), and
+    # beside a figure of other rows: twice the middle against the whole.
+    of_cut = {**middle, "filters": [cond("state", "=", "cut")]}
+    assert kept(made(">", 0, of_cut), held=held) == "1"
+    whole = {"aggregation": "sum", "column": "fare"}
+    twice = two("-", two("*", at(0), num(2)), at(1))
+    assert kept(made("=", 20 * 2 - 190, of_cut, whole, formula=twice), held=held) == "1"
+    # Two middles, and how many rows there are: none is asked of what the other keeps.
+    between = two("-", at(0), at(1))
+    assert kept(made("=", 25, middle, of_cut, formula=between), held=held) == "1"
+    many = two("*", at(2), two("/", at(0), at(1)))
+    assert kept(made("=", 4 * 45 / 20, middle, of_cut, TRIP_COUNT, formula=many), held=held) == "1"
+    # Of rows whose guide the trip each belongs to says: g1's stops 10 and 20, g2's 5, g5's 30.
+    by = {"table": "tour.trips", "column": "guide_id"}
+    minutes = {"aggregation": "median", "column": "minutes"}
+    assert kept(made("=", 15, minutes, of="tour.stops", by=by)) == "1"
+    assert kept(made(">=", 15, minutes, of="tour.stops", by=by)) == "15"
+
+
 def test_a_number_computed_on_each_row_a_parents_column_and_a_tree_are_read_as_a_figures_are():
     pace = two("/", ref("steps"), ref("minutes"))
     by = {"table": "tour.trips", "column": "guide_id"}

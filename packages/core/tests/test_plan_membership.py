@@ -629,7 +629,8 @@ def test_missing_tables_and_known_dead_relationships_are_not_empty_memberships()
     assert caught.value.code == "data.join_unmet"
 
 
-@pytest.mark.parametrize("aggregation", ["sum", "avg", "count"])
+# A median too (a query of its own over the rows, plan/median): refused, never planned.
+@pytest.mark.parametrize("aggregation", ["sum", "avg", "count", "median"])
 def test_membership_never_turns_other_aggregates_into_distinct_fact_counts(aggregation):
     spec = asked(measures=[Measure(table=F, column="fact_id", aggregation=aggregation, label="n")])
     with pytest.raises(PlanRefusal) as caught:

@@ -54,6 +54,7 @@ from core.query.plan.expression import (
     one_rows_in,
     sql_type_of,
 )
+from core.query.plan.median import median_type
 from core.query.plan.near import nearby
 from core.query.plan.nodes import (
     NOT_SNAPSHOT,
@@ -149,15 +150,11 @@ def _measure_type(m: BoundMeasure) -> str:
         return "BIGINT"
     if m.agg == "list":
         return "VARCHAR"
-    if m.gap is not None:
-        return "DOUBLE"
-    if m.between is not None:
-        return "BIGINT"  # whole days, hours or minutes
-    if m.expression is not None:
-        return sql_type_of(m.expression, m.label)
-    if m.target is None:  # every other figure reads a column (resolve: measure.needs_column)
-        raise PlanBug("bug.no_target", measure=m.label)
-    target = sql_type(m.target.type)
+    if m.agg == "median":
+        typed = median_type(_value_type(m))
+        assert typed is not None, m.label  # refused before planning (median.scale)
+        return typed
+    target = _value_type(m)
     if m.agg == "sum":
         if target in ("INTEGER", "SMALLINT", "TINYINT"):
             return "BIGINT"
@@ -168,6 +165,19 @@ def _measure_type(m: BoundMeasure) -> str:
         if re.fullmatch(r"DECIMAL(?:\s*\(\s*\d+\s*\))?", target):
             return "DECIMAL(38,0)"
     return target
+
+
+def _value_type(m: BoundMeasure) -> str:
+    """The SQL type of what the measure reads of each row."""
+    if m.gap is not None:
+        return "DOUBLE"
+    if m.between is not None:
+        return "BIGINT"  # whole days, hours or minutes
+    if m.expression is not None:
+        return sql_type_of(m.expression, m.label)
+    if m.target is None:  # every other figure reads a column (resolve: measure.needs_column)
+        raise PlanBug("bug.no_target", measure=m.label)
+    return sql_type(m.target.type)
 
 
 def _figures(spec: BoundSpec) -> list[BoundMeasure]:

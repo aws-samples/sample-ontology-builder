@@ -3054,6 +3054,725 @@
     ]
    },
    "recording": "row-times-and-units-2026-12-26"
+  },
+  {
+   "name": "median.even",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (4E0), (1E0), (3E0), (2E0)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "2.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.odd",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (3E0), (1E0), (2E0)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "2.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.single",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (5E0)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "5.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.duplicates",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (1E0), (1E0), (1E0), (9E0)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "1.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.nulls",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST(NULL AS DOUBLE)), (1E0), (CAST(NULL AS DOUBLE)), (3E0)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "2.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.all_null",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST(NULL AS DOUBLE)), (CAST(NULL AS DOUBLE))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.no_rows",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (1E0)) AS t(x) WHERE x > 1E0 AND NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.integer_half",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (1), (2)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "1.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.bigint_exact",
+   "sql": "SELECT median - 9007199254740993 FROM (SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (9007199254740994), (9007199254740993)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0) AS q",
+   "trino": {
+    "rows": [
+     [
+      "0.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.decimal_scale",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST('0.02' AS DECIMAL(10, 2))), (CAST('0.01' AS DECIMAL(10, 2)))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "0.015"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.decimal_exact",
+   "sql": "SELECT median - CAST('123456789012345678' AS DECIMAL(38, 2)) FROM (SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST('123456789012345678.02' AS DECIMAL(38, 2))), (CAST('123456789012345678.01' AS DECIMAL(38, 2)))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0) AS q",
+   "trino": {
+    "rows": [
+     [
+      "0.015"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.grouped",
+   "sql": "SELECT u0.\"g\" AS \"g\", ARBITRARY(u0.\"m\") AS \"m\" FROM (SELECT y0.\"g\" AS \"g\", NULL AS \"m\" FROM (SELECT g AS \"g\" FROM (VALUES ('a', 1E0), ('a', 2E0), ('b', CAST(NULL AS DOUBLE)), ('c', 7E0)) AS t(g, x) GROUP BY 1) AS y0 UNION ALL SELECT y1.\"g\" AS \"g\", y1.\"median\" AS \"m\" FROM (SELECT \"g\", CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT \"g\", MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"g\", \"x\", SUM(\"c\") OVER (PARTITION BY \"g\" ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER (PARTITION BY \"g\") AS \"n\" FROM (SELECT g AS \"g\", x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES ('a', 1E0), ('a', 2E0), ('b', CAST(NULL AS DOUBLE)), ('c', 7E0)) AS t(g, x) WHERE NOT x IS NULL GROUP BY 1, 2) AS v0) AS s0 GROUP BY \"g\") AS m0) AS y1) AS u0 GROUP BY 1 ORDER BY 1",
+   "trino": {
+    "rows": [
+     [
+      "a",
+      "1.5"
+     ],
+     [
+      "b",
+      null
+     ],
+     [
+      "c",
+      "7.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.own_condition",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT CASE WHEN k = 'y' THEN x END AS \"x\", COUNT(*) AS \"c\" FROM (VALUES ('y', 1E0), ('n', 100E0), ('y', 3E0), (CAST(NULL AS VARCHAR), 50E0)) AS t(k, x) WHERE NOT CASE WHEN k = 'y' THEN x END IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "2.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.decimal_near_max",
+   "sql": "SELECT median - CAST('9999999999999999999999999999999999998' AS DECIMAL(38, 0)) FROM (SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST('9999999999999999999999999999999999998' AS DECIMAL(38, 0))), (CAST('9999999999999999999999999999999999999' AS DECIMAL(38, 0)))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0) AS q",
+   "trino": {
+    "rows": [
+     [
+      "0.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.decimal_max_mixed_signs",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST('-99999999999999999999999999999999999999' AS DECIMAL(38, 0))), (CAST('99999999999999999999999999999999999999' AS DECIMAL(38, 0)))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "0.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.decimal_past_range",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST('10000000000000000000000000000000000000' AS DECIMAL(38, 0))), (CAST('10000000000000000000000000000000000000' AS DECIMAL(38, 0)))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "median.decimal_max_scale",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST('0.1' AS DECIMAL(38, 38))), (CAST('0.2' AS DECIMAL(38, 38)))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "median.double_min_subnormal",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (4.9E-324)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "4.9E-324"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.double_two_min_subnormals",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (4.9E-324), (4.9E-324)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "4.9E-324"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.double_rounded_once",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (4.9E-324), (4.450147717014404E-308)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "2.2250738585072024E-308"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.double_max_pair",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (1.7976931348623157E308), (1.7976931348623157E308)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "1.7976931348623157E308"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.double_mixed_signs",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (-1.7976931348623157E308), (1.7976931348623157E308)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "0.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.signed_zero",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (-0E0)) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "-0.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.real_as_double",
+   "sql": "SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT CAST(x AS DOUBLE) AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST(1E0 AS REAL)), (CAST(1.0000001192092896E0 AS REAL))) AS t(x) WHERE NOT CAST(x AS DOUBLE) IS NULL GROUP BY 1) AS v0) AS s0) AS m0",
+   "trino": {
+    "rows": [
+     [
+      "1.0000000596046448"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.running_bigint",
+   "sql": "SELECT x, upto, n FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (9223372036854775807), (-9223372036854775808), (-1), (-1), (0), (5), (CAST(NULL AS BIGINT))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0 ORDER BY x",
+   "trino": {
+    "rows": [
+     [
+      "-9223372036854775808",
+      "1",
+      "6"
+     ],
+     [
+      "-1",
+      "3",
+      "6"
+     ],
+     [
+      "0",
+      "4",
+      "6"
+     ],
+     [
+      "5",
+      "5",
+      "6"
+     ],
+     [
+      "9223372036854775807",
+      "6",
+      "6"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.running_double",
+   "sql": "SELECT x, upto, n FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (2.5E0), (-1.5E0), (-1.5E0), (1.7976931348623157E308), (-4.9E-324), (4.9E-324), (CAST(NULL AS DOUBLE))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0 ORDER BY x",
+   "trino": {
+    "rows": [
+     [
+      "-1.5",
+      "2",
+      "6"
+     ],
+     [
+      "-4.9E-324",
+      "3",
+      "6"
+     ],
+     [
+      "4.9E-324",
+      "4",
+      "6"
+     ],
+     [
+      "2.5",
+      "5",
+      "6"
+     ],
+     [
+      "1.7976931348623157E308",
+      "6",
+      "6"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.running_decimal",
+   "sql": "SELECT x, upto, n FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST('-0.01' AS DECIMAL(38, 2))), (CAST('99999999999999999999999999999999999.99' AS DECIMAL(38, 2))), (CAST('-0.01' AS DECIMAL(38, 2))), (CAST('0.00' AS DECIMAL(38, 2))), (CAST('-99999999999999999999999999999999999.99' AS DECIMAL(38, 2)))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0 ORDER BY x",
+   "trino": {
+    "rows": [
+     [
+      "-99999999999999999999999999999999999.99",
+      "1",
+      "5"
+     ],
+     [
+      "-0.01",
+      "3",
+      "5"
+     ],
+     [
+      "0.00",
+      "4",
+      "5"
+     ],
+     [
+      "99999999999999999999999999999999999.99",
+      "5",
+      "5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.running_by_key",
+   "sql": "SELECT g, x, upto, n FROM (SELECT \"g\", \"x\", SUM(\"c\") OVER (PARTITION BY \"g\" ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER (PARTITION BY \"g\") AS \"n\" FROM (SELECT g AS \"g\", x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES ('a', 3), ('b', 1), ('a', 1), ('a', 3), ('b', 1)) AS t(g, x) WHERE NOT x IS NULL GROUP BY 1, 2) AS v0) AS s0 ORDER BY g, x",
+   "trino": {
+    "rows": [
+     [
+      "a",
+      "1",
+      "1",
+      "3"
+     ],
+     [
+      "a",
+      "3",
+      "3",
+      "3"
+     ],
+     [
+      "b",
+      "1",
+      "2",
+      "2"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.met_by_keys",
+   "sql": "SELECT u0.\"g\" AS \"g\", ARBITRARY(u0.\"n\") AS \"n\", ARBITRARY(u0.\"s\") AS \"s\", ARBITRARY(u0.\"m\") AS \"m\" FROM (SELECT y0.\"g\" AS \"g\", y0.\"n\" AS \"n\", y0.\"s\" AS \"s\", NULL AS \"m\" FROM (SELECT g AS \"g\", COUNT(*) AS \"n\", SUM(x) AS \"s\" FROM (VALUES ('a', 1E0), ('a', 4E0), ('b', CAST(NULL AS DOUBLE)), ('b', CAST(NULL AS DOUBLE)), (CAST(NULL AS VARCHAR), 2E0), (CAST(NULL AS VARCHAR), 3E0), (CAST(NULL AS VARCHAR), 7E0)) AS t(g, x) GROUP BY 1) AS y0 UNION ALL SELECT y1.\"g\" AS \"g\", NULL AS \"n\", NULL AS \"s\", y1.\"median\" AS \"m\" FROM (SELECT \"g\", CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT \"g\", MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"g\", \"x\", SUM(\"c\") OVER (PARTITION BY \"g\" ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER (PARTITION BY \"g\") AS \"n\" FROM (SELECT g AS \"g\", x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES ('a', 1E0), ('a', 4E0), ('b', CAST(NULL AS DOUBLE)), ('b', CAST(NULL AS DOUBLE)), (CAST(NULL AS VARCHAR), 2E0), (CAST(NULL AS VARCHAR), 3E0), (CAST(NULL AS VARCHAR), 7E0)) AS t(g, x) WHERE NOT x IS NULL GROUP BY 1, 2) AS v0) AS s0 GROUP BY \"g\") AS m0) AS y1) AS u0 GROUP BY 1 ORDER BY 1",
+   "trino": {
+    "rows": [
+     [
+      "a",
+      "2",
+      "5.0",
+      "2.5"
+     ],
+     [
+      "b",
+      "2",
+      null,
+      null
+     ],
+     [
+      null,
+      "3",
+      "12.0",
+      "3.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.met_alone",
+   "sql": "SELECT ARBITRARY(u0.\"n\") AS \"n\", ARBITRARY(u0.\"s\") AS \"s\", ARBITRARY(u0.\"m\") AS \"m\" FROM (SELECT y0.\"n\" AS \"n\", y0.\"s\" AS \"s\", NULL AS \"m\" FROM (SELECT COUNT(*) AS \"n\", SUM(x) AS \"s\" FROM (VALUES (CAST(NULL AS DOUBLE)), (CAST(NULL AS DOUBLE))) AS t(x)) AS y0 UNION ALL SELECT NULL AS \"n\", NULL AS \"s\", y1.\"median\" AS \"m\" FROM (SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (CAST(NULL AS DOUBLE)), (CAST(NULL AS DOUBLE))) AS t(x) WHERE NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0) AS y1) AS u0",
+   "trino": {
+    "rows": [
+     [
+      "2",
+      null,
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.met_no_rows",
+   "sql": "SELECT ARBITRARY(u0.\"n\") AS \"n\", ARBITRARY(u0.\"s\") AS \"s\", ARBITRARY(u0.\"m\") AS \"m\" FROM (SELECT y0.\"n\" AS \"n\", y0.\"s\" AS \"s\", NULL AS \"m\" FROM (SELECT COUNT(*) AS \"n\", SUM(x) AS \"s\" FROM (VALUES (1E0)) AS t(x) WHERE x > 1E0) AS y0 UNION ALL SELECT NULL AS \"n\", NULL AS \"s\", y1.\"median\" AS \"m\" FROM (SELECT CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"x\", SUM(\"c\") OVER (ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER () AS \"n\" FROM (SELECT x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES (1E0)) AS t(x) WHERE x > 1E0 AND NOT x IS NULL GROUP BY 1) AS v0) AS s0) AS m0) AS y1) AS u0",
+   "trino": {
+    "rows": [
+     [
+      "0",
+      null,
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median.met_two_medians",
+   "sql": "SELECT u0.\"g\" AS \"g\", ARBITRARY(u0.\"n\") AS \"n\", ARBITRARY(u0.\"m\") AS \"m\", ARBITRARY(u0.\"y\") AS \"y\" FROM (SELECT y0.\"g\" AS \"g\", y0.\"n\" AS \"n\", NULL AS \"m\", NULL AS \"y\" FROM (SELECT g AS \"g\", COUNT(*) AS \"n\" FROM (VALUES ('a', 'y', 1E0), ('a', 'n', 5E0), ('a', 'y', 3E0), ('b', 'n', 2E0)) AS t(g, k, x) GROUP BY 1) AS y0 UNION ALL SELECT y1.\"g\" AS \"g\", NULL AS \"n\", y1.\"median\" AS \"m\", NULL AS \"y\" FROM (SELECT \"g\", CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT \"g\", MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"g\", \"x\", SUM(\"c\") OVER (PARTITION BY \"g\" ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER (PARTITION BY \"g\") AS \"n\" FROM (SELECT g AS \"g\", x AS \"x\", COUNT(*) AS \"c\" FROM (VALUES ('a', 'y', 1E0), ('a', 'n', 5E0), ('a', 'y', 3E0), ('b', 'n', 2E0)) AS t(g, k, x) WHERE NOT x IS NULL GROUP BY 1, 2) AS v0) AS s0 GROUP BY \"g\") AS m0) AS y1 UNION ALL SELECT y2.\"g\" AS \"g\", NULL AS \"n\", NULL AS \"m\", y2.\"median\" AS \"y\" FROM (SELECT \"g\", CASE WHEN \"lo\" >= 4.450147717014403E-308 OR \"hi\" <= -4.450147717014403E-308 THEN \"lo\" * CAST('0.5' AS DECIMAL(1, 1)) + \"hi\" * CAST('0.5' AS DECIMAL(1, 1)) ELSE (\"lo\" + \"hi\") * CAST('0.5' AS DECIMAL(1, 1)) END AS \"median\" FROM (SELECT \"g\", MIN(\"x\") FILTER(WHERE \"upto\" >= \"n\" - CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT)) AS \"lo\", MIN(\"x\") FILTER(WHERE \"upto\" >= CAST(FLOOR(CAST(\"n\" AS DOUBLE) / 2) AS BIGINT) + 1) AS \"hi\" FROM (SELECT \"g\", \"x\", SUM(\"c\") OVER (PARTITION BY \"g\" ORDER BY \"x\" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS \"upto\", SUM(\"c\") OVER (PARTITION BY \"g\") AS \"n\" FROM (SELECT g AS \"g\", CASE WHEN k = 'y' THEN x END AS \"x\", COUNT(*) AS \"c\" FROM (VALUES ('a', 'y', 1E0), ('a', 'n', 5E0), ('a', 'y', 3E0), ('b', 'n', 2E0)) AS t(g, k, x) WHERE NOT CASE WHEN k = 'y' THEN x END IS NULL GROUP BY 1, 2) AS v1) AS s1 GROUP BY \"g\") AS m1) AS y2) AS u0 GROUP BY 1 ORDER BY 1",
+   "trino": {
+    "rows": [
+     [
+      "a",
+      "3",
+      "3.0",
+      "2.0"
+     ],
+     [
+      "b",
+      "1",
+      "2.0",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.even",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (4E0), (1E0), (3E0), (2E0)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "2.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.odd",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (3E0), (1E0), (2E0)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "2.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.single",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (5E0)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "5.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.duplicates",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (1E0), (1E0), (1E0), (9E0)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "1.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.nulls",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (CAST(NULL AS DOUBLE)), (1E0), (CAST(NULL AS DOUBLE)), (3E0)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "2.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.all_null",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (CAST(NULL AS DOUBLE)), (CAST(NULL AS DOUBLE))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.no_rows",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (1E0)) AS t (x) WHERE x > 1E0",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.integer_half",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (1), (2)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "1.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.bigint_exact",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END - 9007199254740993 FROM (VALUES (9007199254740994), (9007199254740993)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "0.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.decimal_scale",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (CAST('0.02' AS DECIMAL(10, 2))), (CAST('0.01' AS DECIMAL(10, 2)))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "0.015"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.decimal_exact",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END - CAST('123456789012345678' AS DECIMAL(38, 2)) FROM (VALUES (CAST('123456789012345678.02' AS DECIMAL(38, 2))), (CAST('123456789012345678.01' AS DECIMAL(38, 2)))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "0.015"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.grouped",
+   "sql": "SELECT g, CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES ('a', 1E0), ('a', 2E0), ('b', CAST(NULL AS DOUBLE)), ('c', 7E0)) AS t (g, x) GROUP BY g ORDER BY g",
+   "trino": {
+    "rows": [
+     [
+      "a",
+      "1.5"
+     ],
+     [
+      "b",
+      null
+     ],
+     [
+      "c",
+      "7.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.own_condition",
+   "sql": "SELECT CASE WHEN COUNT(CASE WHEN k = 'y' THEN x END) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(CASE WHEN k = 'y' THEN x END ORDER BY CASE WHEN k = 'y' THEN x END) FILTER(WHERE NOT CASE WHEN k = 'y' THEN x END IS NULL), COUNT(CASE WHEN k = 'y' THEN x END) - CAST(FLOOR(CAST(COUNT(CASE WHEN k = 'y' THEN x END) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(CASE WHEN k = 'y' THEN x END ORDER BY CASE WHEN k = 'y' THEN x END) FILTER(WHERE NOT CASE WHEN k = 'y' THEN x END IS NULL), CAST(FLOOR(CAST(COUNT(CASE WHEN k = 'y' THEN x END) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(CASE WHEN k = 'y' THEN x END ORDER BY CASE WHEN k = 'y' THEN x END) FILTER(WHERE NOT CASE WHEN k = 'y' THEN x END IS NULL), COUNT(CASE WHEN k = 'y' THEN x END) - CAST(FLOOR(CAST(COUNT(CASE WHEN k = 'y' THEN x END) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(CASE WHEN k = 'y' THEN x END ORDER BY CASE WHEN k = 'y' THEN x END) FILTER(WHERE NOT CASE WHEN k = 'y' THEN x END IS NULL), CAST(FLOOR(CAST(COUNT(CASE WHEN k = 'y' THEN x END) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(CASE WHEN k = 'y' THEN x END ORDER BY CASE WHEN k = 'y' THEN x END) FILTER(WHERE NOT CASE WHEN k = 'y' THEN x END IS NULL), COUNT(CASE WHEN k = 'y' THEN x END) - CAST(FLOOR(CAST(COUNT(CASE WHEN k = 'y' THEN x END) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(CASE WHEN k = 'y' THEN x END ORDER BY CASE WHEN k = 'y' THEN x END) FILTER(WHERE NOT CASE WHEN k = 'y' THEN x END IS NULL), CAST(FLOOR(CAST(COUNT(CASE WHEN k = 'y' THEN x END) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES ('y', 1E0), ('n', 100E0), ('y', 3E0), (CAST(NULL AS VARCHAR), 50E0)) AS t (k, x)",
+   "trino": {
+    "rows": [
+     [
+      "2.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.decimal_near_max",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END - CAST('9999999999999999999999999999999999998' AS DECIMAL(38, 0)) FROM (VALUES (CAST('9999999999999999999999999999999999998' AS DECIMAL(38, 0))), (CAST('9999999999999999999999999999999999999' AS DECIMAL(38, 0)))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "0.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.decimal_max_mixed_signs",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (CAST('-99999999999999999999999999999999999999' AS DECIMAL(38, 0))), (CAST('99999999999999999999999999999999999999' AS DECIMAL(38, 0)))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "0.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.decimal_past_range",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (CAST('10000000000000000000000000000000000000' AS DECIMAL(38, 0))), (CAST('10000000000000000000000000000000000000' AS DECIMAL(38, 0)))) AS t (x)",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "median_sorted.decimal_max_scale",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (CAST('0.1' AS DECIMAL(38, 38))), (CAST('0.2' AS DECIMAL(38, 38)))) AS t (x)",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "median_sorted.double_min_subnormal",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (4.9E-324)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "4.9E-324"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.double_two_min_subnormals",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (4.9E-324), (4.9E-324)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "4.9E-324"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.double_rounded_once",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (4.9E-324), (4.450147717014404E-308)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "2.2250738585072024E-308"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.double_max_pair",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (1.7976931348623157E308), (1.7976931348623157E308)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "1.7976931348623157E308"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.double_mixed_signs",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (-1.7976931348623157E308), (1.7976931348623157E308)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "0.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "median_sorted.signed_zero",
+   "sql": "SELECT CASE WHEN COUNT(x) > 0 THEN CASE WHEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) >= 4.450147717014403E-308 OR ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) <= -4.450147717014403E-308 THEN ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) * CAST('0.5' AS DECIMAL(1, 1)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1) * CAST('0.5' AS DECIMAL(1, 1)) ELSE (ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), COUNT(x) - CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT)) + ELEMENT_AT(ARRAY_AGG(x ORDER BY x) FILTER(WHERE NOT x IS NULL), CAST(FLOOR(CAST(COUNT(x) AS DOUBLE) / 2) AS BIGINT) + 1)) * CAST('0.5' AS DECIMAL(1, 1)) END END FROM (VALUES (-0E0)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "-0.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "element_at.index_zero",
+   "sql": "SELECT ELEMENT_AT(ARRAY[1E0], 0)",
+   "trino": {
+    "error": true
+   },
+   "not_reached": "No SQL the compilers write reads element_at at 0: a first or last value reads it at 1 (plan/lower_figures._aggregate), and a median counts its values (plan/median.median_query)"
   }
  ],
  "additional_recordings": [

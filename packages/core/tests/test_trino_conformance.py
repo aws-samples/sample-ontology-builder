@@ -784,6 +784,227 @@ def test_the_count_of_things_said_by_two_columns_is_bound_to_its_recording():
     assert "COUNT(DISTINCT CASE WHEN x > 1 THEN ROW(a, b) END)" in written
 
 
+# The median probes' rows (definition table agg.median): their VALUES, those columns, a
+# condition on them, and what is taken from the median so that its last places show.
+MEDIAN_ROWS = {
+    "even": ("(4E0), (1E0), (3E0), (2E0)", "x", "", ""),
+    "odd": ("(3E0), (1E0), (2E0)", "x", "", ""),
+    "single": ("(5E0)", "x", "", ""),
+    "duplicates": ("(1E0), (1E0), (1E0), (9E0)", "x", "", ""),
+    "nulls": ("(CAST(NULL AS DOUBLE)), (1E0), (CAST(NULL AS DOUBLE)), (3E0)", "x", "", ""),
+    "all_null": ("(CAST(NULL AS DOUBLE)), (CAST(NULL AS DOUBLE))", "x", "", ""),
+    "no_rows": ("(1E0)", "x", "x > 1E0", ""),
+    "integer_half": ("(1), (2)", "x", "", ""),
+    "bigint_exact": ("(9007199254740994), (9007199254740993)", "x", "", "9007199254740993"),
+    "decimal_scale": (
+        "(CAST('0.02' AS DECIMAL(10, 2))), (CAST('0.01' AS DECIMAL(10, 2)))",
+        "x",
+        "",
+        "",
+    ),
+    "decimal_exact": (
+        "(CAST('123456789012345678.02' AS DECIMAL(38, 2))), "
+        "(CAST('123456789012345678.01' AS DECIMAL(38, 2)))",
+        "x",
+        "",
+        "CAST('123456789012345678' AS DECIMAL(38, 2))",
+    ),
+    "grouped": ("('a', 1E0), ('a', 2E0), ('b', CAST(NULL AS DOUBLE)), ('c', 7E0)", "g, x", "", ""),
+    "own_condition": (
+        "('y', 1E0), ('n', 100E0), ('y', 3E0), (CAST(NULL AS VARCHAR), 50E0)",
+        "k, x",
+        "",
+        "",
+    ),
+    "decimal_near_max": (
+        "(CAST('9999999999999999999999999999999999998' AS DECIMAL(38, 0))), "
+        "(CAST('9999999999999999999999999999999999999' AS DECIMAL(38, 0)))",
+        "x",
+        "",
+        "CAST('9999999999999999999999999999999999998' AS DECIMAL(38, 0))",
+    ),
+    "decimal_max_mixed_signs": (
+        "(CAST('-99999999999999999999999999999999999999' AS DECIMAL(38, 0))), "
+        "(CAST('99999999999999999999999999999999999999' AS DECIMAL(38, 0)))",
+        "x",
+        "",
+        "",
+    ),
+    "decimal_past_range": (
+        "(CAST('10000000000000000000000000000000000000' AS DECIMAL(38, 0))), "
+        "(CAST('10000000000000000000000000000000000000' AS DECIMAL(38, 0)))",
+        "x",
+        "",
+        "",
+    ),
+    "decimal_max_scale": (
+        "(CAST('0.1' AS DECIMAL(38, 38))), (CAST('0.2' AS DECIMAL(38, 38)))",
+        "x",
+        "",
+        "",
+    ),
+    "double_min_subnormal": ("(4.9E-324)", "x", "", ""),
+    "double_two_min_subnormals": ("(4.9E-324), (4.9E-324)", "x", "", ""),
+    "double_rounded_once": ("(4.9E-324), (4.450147717014404E-308)", "x", "", ""),
+    "double_max_pair": ("(1.7976931348623157E308), (1.7976931348623157E308)", "x", "", ""),
+    "double_mixed_signs": ("(-1.7976931348623157E308), (1.7976931348623157E308)", "x", "", ""),
+    "signed_zero": ("(-0E0)", "x", "", ""),
+}
+# The value own_condition's median reads: a figure's own condition inside it.
+KEPT = "CASE WHEN k = 'y' THEN x END"
+
+
+def _x(name: str) -> exp.Expr:
+    return sqlglot.parse_one(KEPT, read="trino") if name == "own_condition" else exp.column("x")
+
+
+def _sorted_probe(name: str) -> str:
+    """A median probe as the compilers wrote the median until 2026-12-11, one aggregate
+    of the values sorted into an array (sorted_median.py, the tests' oracle now)."""
+    from sorted_median import sorted_median
+
+    rows, columns, where, less = MEDIAN_ROWS[name]
+    shown = ("g, " if name == "grouped" else "") + sorted_median(_x(name)).sql("trino")
+    sql = f"SELECT {shown}{f' - {less}' if less else ''} FROM (VALUES {rows}) AS t ({columns})"
+    sql += f" WHERE {where}" if where else ""
+    return sql + (" GROUP BY g ORDER BY g" if name == "grouped" else "")
+
+
+def _read(rows: str, columns: str, where: str = "") -> exp.Select:
+    """A probe's rows, literal VALUES, as a SELECT of no outputs yet."""
+    query = exp.select().from_(f"(VALUES {rows}) AS t ({columns})", dialect="trino")
+    return query.where(where, dialect="trino") if where else query
+
+
+def _met(
+    read: exp.Select,
+    keys: list[str],
+    figures: dict[str, str],
+    medians: dict[str, tuple[exp.Expr, str]],
+) -> str:
+    """The plan's shape of an aggregation with medians (lower_nodes._with_medians): the
+    groups' own row of `figures` (SQL aggregates by name), each median counted
+    (median_query, of its value and type), met by the keys (met), ordered by them."""
+    from core.query.plan.median import MEDIAN, median_query, met
+    from core.sqltree import Names, aliased, number
+
+    keyed = [(k, exp.column(k)) for k in keys]
+    parts: list[tuple[exp.Select, dict[str, str]]] = []
+    if keys or figures:
+        own = read.select(
+            *(aliased(v, k) for k, v in keyed),
+            *(aliased(sqlglot.parse_one(f, read="trino"), n) for n, f in figures.items()),
+        )
+        if keys:
+            own = own.group_by(*(number(i + 1) for i in range(len(keys))))
+        parts.append((own, {n: n for n in figures}))
+    names = Names()
+    for name, (x, of) in medians.items():
+        parts.append((median_query(read, x, names, of, keyed), {name: MEDIAN}))
+    source, values = met(parts, keys, [*figures, *medians], names)
+    shown = [*keys, *figures, *medians]
+    query = exp.Select(expressions=[aliased(values[c], c) for c in shown]).from_(source)
+    if keys:
+        query = query.group_by(*(number(i + 1) for i in range(len(keys)))).order_by(
+            *(exp.Ordered(this=number(i + 1), nulls_first=False) for i in range(len(keys)))
+        )
+    return query.sql("trino")
+
+
+def _running(rows: str, keys: list[str]) -> str:
+    """The running count a median reads its middles at (median_query's query of `upto`):
+    each value of a group once, the rows up to it in the values' order and the group's,
+    ordered."""
+    from core.query.plan.median import median_query
+    from core.sqltree import Names
+
+    read = _read(rows, ", ".join([*keys, "x"]))
+    keyed = [(k, exp.column(k)) for k in keys]
+    counted = median_query(read, exp.column("x"), Names(), keys=keyed)
+    inner = next(q for q in counted.find_all(exp.Subquery) if "upto" in q.this.named_selects)
+    picked = [exp.column(c) for c in (*keys, "x", "upto", "n")]
+    order = [exp.Ordered(this=exp.column(c), nulls_first=False) for c in (*keys, "x")]
+    return exp.select(*picked).from_(inner.copy()).order_by(*order).sql("trino")
+
+
+def _counted_probe(name: str) -> str:
+    """A median probe of MEDIAN_ROWS as the compilers write the median: counted
+    (median_query, a metric's SQL), by a key met with the groups' own rows (met)."""
+    from core.query.plan.median import MEDIAN, median_query
+    from core.sqltree import Names
+
+    rows, columns, where, less = MEDIAN_ROWS[name]
+    read = _read(rows, columns, where)
+    if name == "grouped":
+        return _met(read, ["g"], {}, {"m": (_x(name), "")})
+    query = median_query(read, _x(name), Names()).sql("trino")
+    return f"SELECT {MEDIAN} - {less} FROM ({query}) AS q" if less else query
+
+
+TWO_KINDS = "('a', 'y', 1E0), ('a', 'n', 5E0), ('a', 'y', 3E0), ('b', 'n', 2E0)"
+BY_KEYS = (
+    "('a', 1E0), ('a', 4E0), ('b', CAST(NULL AS DOUBLE)), ('b', CAST(NULL AS DOUBLE)), "
+    "(CAST(NULL AS VARCHAR), 2E0), (CAST(NULL AS VARCHAR), 3E0), (CAST(NULL AS VARCHAR), 7E0)"
+)
+COUNTED = {"n": "count(*)", "s": "sum(x)"}
+
+
+def median_probes() -> dict[str, str]:
+    """Every median probe's SQL by its name: MEDIAN_ROWS counted, the constructs new to the
+    counted median (a REAL read as a DOUBLE; the running counts ordered by a BIGINT, a
+    DOUBLE and a DECIMAL and by a key; medians met with their groups' other figures by a
+    key, a NULL one too, and with none) and the sorted ones they were (median_sorted.*)."""
+    x = exp.column("x")
+    probes = {f"median.{name}": _counted_probe(name) for name in MEDIAN_ROWS}
+    from core.query.plan.median import median_query
+    from core.sqltree import Names
+
+    real = _read("(CAST(1E0 AS REAL)), (CAST(1.0000001192092896E0 AS REAL))", "x")
+    probes["median.real_as_double"] = median_query(real, x, Names(), "REAL").sql("trino")
+    probes["median.running_bigint"] = _running(
+        "(9223372036854775807), (-9223372036854775808), (-1), (-1), (0), (5), "
+        "(CAST(NULL AS BIGINT))",
+        [],
+    )
+    probes["median.running_double"] = _running(
+        "(2.5E0), (-1.5E0), (-1.5E0), (1.7976931348623157E308), (-4.9E-324), (4.9E-324), "
+        "(CAST(NULL AS DOUBLE))",
+        [],
+    )
+    probes["median.running_decimal"] = _running(
+        "(CAST('-0.01' AS DECIMAL(38, 2))), "
+        "(CAST('99999999999999999999999999999999999.99' AS DECIMAL(38, 2))), "
+        "(CAST('-0.01' AS DECIMAL(38, 2))), (CAST('0.00' AS DECIMAL(38, 2))), "
+        "(CAST('-99999999999999999999999999999999999.99' AS DECIMAL(38, 2)))",
+        [],
+    )
+    probes["median.running_by_key"] = _running(
+        "('a', 3), ('b', 1), ('a', 1), ('a', 3), ('b', 1)", ["g"]
+    )
+    probes["median.met_by_keys"] = _met(_read(BY_KEYS, "g, x"), ["g"], COUNTED, {"m": (x, "")})
+    nulls = "(CAST(NULL AS DOUBLE)), (CAST(NULL AS DOUBLE))"
+    probes["median.met_alone"] = _met(_read(nulls, "x"), [], COUNTED, {"m": (x, "")})
+    probes["median.met_no_rows"] = _met(_read("(1E0)", "x", "x > 1E0"), [], COUNTED, {"m": (x, "")})
+    kept = sqlglot.parse_one(KEPT, read="trino")
+    probes["median.met_two_medians"] = _met(
+        _read(TWO_KINDS, "g, k, x"), ["g"], {"n": "count(*)"}, {"m": (x, ""), "y": (kept, "")}
+    )
+    probes |= {f"median_sorted.{name}": _sorted_probe(name) for name in MEDIAN_ROWS}
+    return probes
+
+
+def test_the_median_probes_ask_the_median_the_compilers_write():
+    """Definition table agg.median: each median probe is the compilers' own SQL of it over
+    its literal VALUES (plan/median.median_query, met with the other figures by plan/
+    median.met: median.*), of a column or of a figure's own condition, at its boundaries
+    too (DECIMAL(38, 0) at its largest, DECIMAL(38, 38), the smallest and the largest
+    doubles, signs apart, a negative zero); and the form it replaced on 2026-12-11, the
+    tests' oracle, over the same rows (sorted_median.py: median_sorted.*)."""
+    written = {name: p["sql"] for name, p in PROBES.items() if name.startswith("median")}
+    assert written == median_probes()
+    assert len(written) == 2 * len(MEDIAN_ROWS) + 9
+
+
 @pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))
 def test_decimal_average_input_conversion_keeps_the_native_double_result(name):
     probe = PROBES[name]

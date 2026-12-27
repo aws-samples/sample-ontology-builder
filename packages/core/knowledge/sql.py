@@ -64,13 +64,15 @@ def column_type(table: TableKnowledge, column: str) -> str:
     return next((c.type for c in table.columns if c.name == column), "string")
 
 
-# Medians and percentiles: Athena's default accuracy drifts between runs and can be far
-# off on skewed values; at 0.0001 (weight 1 each) it gives the rank's own value.
-_PERCENTILES = {"median": 0.5, "p90": 0.9, "p95": 0.95, "p99": 0.99}
-AGGREGATIONS = ("sum", "avg", "min", "max", "count", "count_distinct", *_PERCENTILES)
+# Percentiles: Athena's default accuracy drifts between runs and can be far off on skewed
+# values; at 0.0001 (weight 1 each) it gives the rank's own value. A median is exact, a metric's
+# as a plan's: a query of its own (plan/median.median_query), never one aggregate.
+_PERCENTILES = {"p90": 0.9, "p95": 0.95, "p99": 0.99}
+AGGREGATIONS = ("sum", "avg", "min", "max", "count", "count_distinct", "median", *_PERCENTILES)
 # The aggregations of numbers only: Trino has no sum, average or percentile of text, a
-# date or a boolean (FUNCTION_NOT_FOUND; tests/conformance/trino.json).
-NUMBER_AGGREGATIONS = frozenset({"sum", "avg", *_PERCENTILES})
+# date or a boolean (FUNCTION_NOT_FOUND; tests/conformance/trino.json), and a median halves its
+# middle values.
+NUMBER_AGGREGATIONS = frozenset({"sum", "avg", "median", *_PERCENTILES})
 
 
 def is_number(column_type: str) -> bool:
@@ -85,6 +87,8 @@ def aggregate(kind: str, target: exp.Expression | None) -> exp.Expression:
         return fragment("count(*)")
     if kind == "count_distinct":
         return exp.Count(this=exp.Distinct(expressions=[target.copy()]))
+    if kind == "median":
+        raise ValueError("a median is a query of its own (plan/median.median_query)")
     if kind in _PERCENTILES:
         return fragment(
             "approx_percentile(:x, 1, :p, 0.0001)", x=target, p=number(_PERCENTILES[kind])
@@ -1050,29 +1054,45 @@ def metric_query(
     if (only := rule_only(snapshot, metric)) is not None:
         raise only
     denominator = denominator_of(snapshot, metric)
-    if denominator and denominator.table != metric.table:
-        # A ratio of two tables' figures (revenue over ad spend): each read on its own.
+    if denominator and (
+        denominator.table != metric.table
+        or "median" in (metric.aggregation, denominator.aggregation)
+    ):
+        # A ratio of two tables' figures (revenue over ad spend), or of a median, which is a query
+        # of its own: each read on its own.
         above = metric_query(snapshot, metric.model_copy(update={"divide_by": None}), names)
         below = metric_query(snapshot, denominator, names)
         return exp.select(
             exp.alias_(_ratio(exp.paren(above.subquery()), exp.paren(below.subquery())), "value")
         )
     if denominator:
-        value = _ratio(_aggregate(table, metric), _aggregate(table, denominator))
         where: list[exp.Expression] = []
     else:
-        value = aggregate(metric.aggregation, counted(table, metric))
         where = [condition(table, f.column, f.op, f.value) for f in metric.filters]
     where += [*exclusions(snapshot, table), *newest_partition(table)]
     # Named only when a subquery must tell the table's columns from its parent's.
     alias = names("t") if row_rules(snapshot, table).inherited else None
     if alias:
         where += inherited_exclusion_conditions(snapshot, table, alias, names)
-    query = exp.select(exp.alias_(value, "value")).from_(
-        table_ref(table.database, table.name, alias)
-    )
     kept = all_of(where)
-    return query.where(kept) if kept is not None else query
+
+    def of(*shown: exp.Expression) -> exp.Select:
+        rows = exp.select(*shown).from_(table_ref(table.database, table.name, alias))
+        return rows.where(kept) if kept is not None else rows
+
+    if denominator:
+        value = _ratio(_aggregate(table, metric), _aggregate(table, denominator))
+    elif metric.aggregation == "median":
+        from core.query.plan.median import median_query
+
+        target = counted(table, metric)
+        if target is None:
+            raise LiteralError("median needs a column")
+        kind = column_type(table, metric.target_column or "")
+        return median_query(of(), target, names, kind, name="value")
+    else:
+        value = aggregate(metric.aggregation, counted(table, metric))
+    return of(exp.alias_(value, "value"))
 
 
 def metric_sql(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> str:

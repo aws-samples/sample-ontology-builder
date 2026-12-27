@@ -1,10 +1,11 @@
 """What each figure and group key means as SQL (part of lower): a key as shown (who the row
-is, bins, an identifier's name), an aggregate (counts, sums, percentiles, first and last),
-its value over no rows by §2.3, a ratio of two; after aggregating, a figure along time
-(previous, change rate, running total, moving average), one derived from two, and a figure
-compared.
+is, bins, an identifier's name), an aggregate (counts, sums, percentiles, first and last; a
+median is a query of its own, plan/median.py), its value over no rows by §2.3, a ratio of
+two; after aggregating, a figure along time (previous, change rate, running total, moving
+average), one derived from two, and a figure compared.
 """
 
+from collections.abc import Mapping
 from dataclasses import replace
 
 from sqlglot import exp
@@ -80,7 +81,10 @@ def _bins(ref: exp.Expr, edges: tuple[float, ...]) -> exp.Expr:
     return exp.Case(ifs=ifs, default=string(f"≥ {names[-1]}"))
 
 
-_PERCENTILES = {"median": 0.5, "p90": 0.9, "p95": 0.95, "p99": 0.99}
+# A percentile at accuracy 0.0001, each value of weight 1, is the value at its rank: the default
+# accuracy drifts between runs. A median is exact, counted in a query of its own
+# (plan/median.median_query): no one aggregate of the values.
+_PERCENTILES = {"p90": 0.9, "p95": 0.95, "p99": 0.99}
 
 
 def _aggregate(
@@ -106,6 +110,8 @@ def _aggregate(
         return fragment("count(*)")
     if kind == "count_distinct":
         return exp.Count(this=exp.Distinct(expressions=[target.copy()]))
+    if kind == "median":
+        raise PlanBug("bug.node", node="Aggregate", detail="a median is a query of its own")
     if kind in _PERCENTILES:
         return fragment(
             "approx_percentile(:x, 1, :p, 0.0001)", x=target, p=number(_PERCENTILES[kind])
@@ -187,16 +193,14 @@ def _empty_as_said(q: _Query, m: AggMeasure, figure: exp.Expr, kept: exp.Expr | 
     )
 
 
-def _output(q: _Query, value: str | Ratio) -> exp.Expr:
+def _output(values: Mapping[str, exp.Expr], value: str | Ratio) -> exp.Expr:
+    """An output of an Aggregate, of its keys' and figures' values by name: one of them, or a
+    ratio of two figures."""
     if isinstance(value, Ratio):
         return fragment(
-            "CAST(:a AS DOUBLE) / nullif(:b, 0)",
-            a=q.measures[value.above],
-            b=q.measures[value.below],
+            "CAST(:a AS DOUBLE) / nullif(:b, 0)", a=values[value.above], b=values[value.below]
         )
-    if value in q.keys:
-        return q.keys[value]
-    return q.measures[value]
+    return values[value]
 
 
 _COMPARED = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}

@@ -85,7 +85,7 @@ def plain(value: object) -> object:
 
 @pytest.mark.parametrize(
     ("aggregation", "north"),
-    [("sum", 4000.0), ("avg", 2000.0), ("min", 1500.0), ("max", 2500.0)],
+    [("sum", 4000.0), ("avg", 2000.0), ("min", 1500.0), ("max", 2500.0), ("median", 2000.0)],
 )
 def test_a_group_with_a_value_missing_has_no_figure_and_the_others_theirs(aggregation, north):
     planned, rows = answered(spec(weight(aggregation), dimensions=[FARM]))
@@ -126,6 +126,33 @@ def test_a_row_the_figure_does_not_count_leaves_it_known():
     back = {**TAKEN, "value": "sent back"}
     _, rows = answered(spec(weight(filters=[back]), dimensions=[FARM], filters=[]))
     assert rows == [("north", None), ("south", 0)]
+
+
+def test_a_middle_is_unknown_where_a_weight_is_missing_whatever_stands_beside_it():
+    """A median is counted in a query of its own (agg.median); how many of its rows have no value
+    is counted with the other figures, of the rows the median counts."""
+    middle = weight("median")
+    _, rows = answered(spec(middle))
+    assert rows == [(None,)]  # l3 is not weighed
+    of_north = {**TAKEN, "column": "farm_id", "value": "north"}
+    of_back = {**TAKEN, "value": "sent back"}
+    _, rows = answered(spec(weight("median", filters=[of_north]), middle, weight("sum")))
+    assert rows == [(2000, None, None)]
+    # Beside others by a farm: of all its loads, of those taken, of those sent back (none of the
+    # south's, no value missing and none there), and of what is known of it.
+    known = weight("median", label="known", when_missing=None)
+    taken = weight("median", label="taken", filters=[TAKEN])
+    back = weight("median", label="back", filters=[of_back])
+    count = {"table": "yard.loads", "aggregation": "count", "label": "loads"}
+    by_farm = {"dimensions": [FARM], "filters": []}
+    _, rows = answered(spec(count, middle, known, taken, back, **by_farm))
+    assert [(k, n, *(plain(v) for v in more)) for k, n, *more in rows] == [
+        ("north", 3, None, 2000.0, 2000.0, None),
+        ("south", 2, None, 3000.0, None, None),
+    ]
+    half = {"label": "over", "derive": {"op": "ratio", "of": 1, "other": 0}}
+    _, rows = answered(spec(count, middle, half, dimensions=[FARM]))
+    assert [(k, r) for k, _, _, r in rows] == [("north", 1000.0), ("south", None)]
 
 
 def test_a_ratio_and_a_difference_of_it_are_empty_where_it_is():
