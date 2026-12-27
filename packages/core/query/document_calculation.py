@@ -773,7 +773,8 @@ class Record(BaseModel):
     from_day: FromDay | None = Field(
         default=None,
         description="only where the words say of the rows from which day on they are counted so, "
-        "and nothing given says how those before it are",
+        "and nothing given says how those before it are. The day on which a document, or an "
+        "edition of it, was made or came into force is no such day: quote it in `left_out`",
     )
     left_out: list[LeftOut] = []
     missing: list[CalculationLack] = []
