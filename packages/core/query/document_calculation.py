@@ -1182,7 +1182,7 @@ def _in_hundreds_by_two(
         if [in_hundreds(n) for n in told] != [True, True] or not _one_number(x, y):
             continue
         if _is_a_hundredth(view, a, b):
-            return _with_settled(y, x, y)
+            return _with_settled(y, x, y).model_copy(update=_ruled_by(held))
     return None
 
 

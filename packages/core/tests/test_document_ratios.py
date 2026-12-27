@@ -16,6 +16,7 @@ from test_calculation_reading import (
 from test_calculation_things import concept
 from test_query_semantics import column, join, run, snapshot, table
 
+from core.documents.definition_rules import Rule
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
 from core.query import document_calculation as dc
 from core.query.document_ratios import (
@@ -126,12 +127,14 @@ def by_hundred(part: str, whole: str) -> dict:
     return over(part, whole, '100 * "part" / "whole"')
 
 
-def read(d: DocumentDefinition, *records: dict) -> tuple[ReadCalculation, int]:
+def read(
+    d: DocumentDefinition, *records: dict, rules: tuple[Rule, ...] = ()
+) -> tuple[ReadCalculation, int]:
     """What some readings of a definition come to, and how many of them were asked for. Each says
     of its second sentence, whether it computes with it or not, that it tells how a result is
     read."""
     model = writes_sql(*(r | {"left_out": [left_out(d.quotes[1])]} for r in records))
-    found = dc.read(model, "m", BAKERY, d, [d], "the catalog")
+    found = dc.read(model, "m", BAKERY, d, [d], "the catalog", rules)
     return found, len(model.asked)
 
 
@@ -227,6 +230,31 @@ def test_two_of_three_that_tell_a_figure_over_another_in_hundreds_say_it_is(lang
     assert asked == 3 and found.held is not None
     kept = HeldDefinition.model_validate(found.held)
     assert kept.figure is not None and in_hundreds(kept.figure)
+
+
+@pytest.mark.parametrize("lang", ["en", "ko", "ja"])
+def test_what_the_third_of_them_is_computed_by_is_what_all_three_are_held_by(lang):
+    """That the figure is in hundreds is held by its reading too: who may not read what says so is
+    not given the figure. Nor is a rule left to the question where one of the three does not say
+    so."""
+    notice = Rule("What is burnt is told by every 100.", of="Notice.pdf")
+    safe = Rule("What was burnt in a week is shown in the hall.", of="Hall.pdf")
+
+    def says(made: dict, *each: str) -> dict:
+        return made | {"rules": [{"n": n, "use": use} for n, use in enumerate(each, 1)]}
+
+    of_flour = by_hundred(FLOUR, LOAVES)
+    records = (
+        says(over(GAS, LOAVES), "unchanged", "asked"),
+        says(by_hundred(GAS, LOAVES), "unchanged", "asked"),
+    )
+    for third, held_by in (
+        (says(of_flour, "computed", "asked"), ([1], [2])),
+        (says(of_flour, "unchanged", "unchanged"), ([], [])),
+    ):
+        found, asked = read(GAS_RATE[lang], *records, third, rules=(notice, safe))
+        assert asked == 3 and comes_to(found) == 15.0
+        assert (found.carried, found.asked) == held_by
 
 
 @pytest.mark.parametrize(
