@@ -1094,6 +1094,7 @@ class QuestionRunner(TermLearning, NewestData):
         )
 
         chain = self._replies(question, snapshot) if question.term_answer else []
+        replied = self._replied_before(question, snapshot, turns) if told else []
         unanswered = unanswered_before(turns, question, chain) if previous is None else None
         entity_words = entity_replies(turns, question, chain)
         logical_task = question.agent_turn_id or (
@@ -1176,7 +1177,7 @@ class QuestionRunner(TermLearning, NewestData):
                     snapshot,
                     earlier,
                     scope,
-                    answered=answered_words(answered, chain),
+                    answered=answered_words(answered, chain, replied),
                     told_earlier=told_earlier,
                     later=[p for p in later if p.engine == "direct"] if aside else later,
                     on_path=on_path,

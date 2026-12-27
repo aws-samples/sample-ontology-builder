@@ -13,6 +13,7 @@ from core.prompts import text
 from core.query import intent
 from core.query.plan.held import placed
 from core.query.spec import QuerySpec
+from core.query.told_parts import beside
 
 RULE = text("query/intent/held-definitions")
 SPEC_OF_SCORE = {
@@ -93,10 +94,43 @@ def test_one_held_whole_is_named_by_id_its_reference_in_the_schema_and_its_rule_
             "definition": d.id,
             "reads": "figure",
             "table": "bank.risk",
+            "reply": "0.6 x ...",
         }
     ]
     # The answers as given are not changed: the told checks read their words.
     assert answered[0]["meaning"] == "0.6 x ..."
+
+
+def _sent(*answered):
+    snap = with_term(taught(score()))
+    return intent.question_payload("q", snap, date(2026, 9, 27), list(answered))["answered"]
+
+
+def test_a_reply_named_by_id_keeps_all_else_it_says():
+    # The definition holds the calculation; the order, the day counted from and the rows to
+    # keep are in the reply alone.
+    reply = "0.6 x behaviour + 0.4 x relation. Highest first; keep the banks with no score."
+    asked = {"asked": "formula", "replies_to": "How is the risk score computed?"}
+    [sent] = _sent({"term": "risk score", "meaning": beside("The weighted sum.", reply)} | asked)
+    assert sent["definition"] == score().id and "meaning" not in sent
+    assert sent["reply"] == reply and sent["replies_to"] == asked["replies_to"]
+    # Answered twice: both of them, never the model's readings of them.
+    first, then = "0.6 x behaviour + 0.4 x relation", "and only the open banks"
+    twice = f"{beside('The sum.', first)} \u00b7 {beside('Open ones.', then)}"
+    [sent] = _sent({"term": "risk score", "meaning": twice})
+    assert sent["reply"] == f"{first}\n{then}"
+
+
+def test_a_reply_another_answer_holds_is_sent_once():
+    reply = "1) 0.6 x behaviour + 0.4 x relation\n2) highest first"
+    word = {"term": "risk score", "meaning": beside("The weighted sum.", reply)}
+    order = {"term": "sorted", "meaning": " ".join(reply.split())}
+    for answers in ([word, order], [order, word]):
+        sent = {a["term"]: a for a in _sent(*answers)}
+        assert sent["sorted"] == order and "reply" not in sent["risk score"]
+    # Another reply's words hold none of it.
+    other = {"term": "sorted", "meaning": "by name"}
+    assert _sent(word, other)[0]["reply"] == reply
 
 
 def test_a_spec_sent_back_carries_the_reference_it_was_written_with():

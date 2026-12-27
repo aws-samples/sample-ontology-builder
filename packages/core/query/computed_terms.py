@@ -53,16 +53,31 @@ def formula_asked(asked_back: Iterable[Clarification]) -> set[str]:
     return {_key(w.term) for a in asked_back for w in words_asked(a) if w.reads_as == "computed"}
 
 
-def answered_word(term: TermKnowledge, formula_terms: set[str]) -> dict[str, str]:
+def questions_of(asked_back: Iterable[Clarification]) -> dict[str, str]:
+    """The words (casefolded) questions back asked first, each with what the person was asked
+    of it, whole: every one of them, where a word was asked more than once."""
+    found: dict[str, list[str]] = {}
+    for asking in asked_back:
+        found.setdefault(_key(asking.term), []).append(asking.question.strip())
+    return {word: "\n".join(dict.fromkeys(q for q in told if q)) for word, told in found.items()}
+
+
+def answered_word(
+    term: TermKnowledge, formula_terms: set[str], questions: Mapping[str, str] | None = None
+) -> dict[str, str]:
     """A word the person answered, as the intent model reads it (`answered`): of an answer
     to Knoria's proposals, the one they agreed to (`assumption`, applied as this analysis's
     assumption), else the ones offered that they took none of (`offered`, not offered
-    again)."""
+    again). `replies_to`: the question back it answers, whole (questions_of), beside the word
+    it asked first: a reply is read by what it replies to ("yes", "the second one", "1) ...
+    2) ..."), and one reading of several it proposed and the person let stand is theirs."""
     proposal = term.assumption
+    question = (questions or {}).get(_key(term.term), "")
     return {
         "term": term.term,
         "meaning": term.meaning,
         "asked": ASKED_FORMULA if _key(term.term) in formula_terms else ASKED_MEANING,
+        **({"replies_to": question} if question else {}),
         **({"assumption": proposal.agreed} if proposal and proposal.agreed else {}),
         **(
             {"offered": OFFERED_APART.join(proposal.offered)}

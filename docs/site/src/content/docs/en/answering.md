@@ -286,6 +286,8 @@ A reply can answer with a name the project already defines ("by the realised rat
 - An approved term or metric, with its tables, also when the catalog is too large to be shown whole
 - The rules of a document the reply names
 
+The model that writes the answer reads a reply beside the question it replies to, so "yes" or "the second one" means what was asked, and a period it proposed and the person accepted is theirs. Where a definition was read out of the reply, the reply's own words go with it, for what else they say: an order, a rounding, which rows stay, or the day a length of time is counted back from.
+
 Only the person's own words count. A name that only the model's reading of the reply contains adds nothing, and a word that two documents define differently is read with neither.
 
 :::note

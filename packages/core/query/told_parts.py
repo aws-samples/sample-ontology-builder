@@ -212,6 +212,8 @@ class Told:
     formula: str = ""
     # Told in a turn before this question (told_with's `earlier`).
     earlier: bool = False
+    # The question back it answers (computed_terms.questions_of): "yes" is read by it.
+    replies_to: str = ""
     # A document's definition, no person's answer.
     document: bool = False
     # The 100 its words write says a share in percent: every one of them multiplies.
@@ -233,6 +235,7 @@ class Told:
         return {
             "term": self.term,
             "definition": self.words,
+            **({"replies_to": self.replies_to} if self.replies_to else {}),
             **({"formula": self.formula} if self.formula else {}),
             **({"assumption": self.assumption} if self.assumption else {}),
             **({"offered": list(self.offered)} if self.offered and not self.assumption else {}),
@@ -310,6 +313,8 @@ class _Answered:
     # Told in a turn before this question (told_with's `earlier`), not in reply to what
     # this question asked back.
     earlier: bool = False
+    # The question back they answered with it (computed_terms.questions_of).
+    replies_to: str = ""
 
 
 _answered: ContextVar[tuple[_Answered, ...]] = ContextVar("told_answered", default=())
@@ -352,6 +357,7 @@ def told_with(
                 _offered(a),
                 str(a.get("asked", "") or ""),
                 str(a.get("term", "")) in before,
+                str(a.get("replies_to", "") or ""),
             )
             for a in answered or ()
         )
@@ -413,14 +419,15 @@ def told_here() -> tuple[str, ...]:
     """What the person told of this question, in their own words (replies_of): in reply to what
     it asked back, or in a turn before it of a word it says. A question is recorded as first
     asked: a period given in a reply is in these alone ("how far back is recently?", "the
-    past year"). A model's reading of a reply is none of theirs."""
+    past year"), or in the question they answered ("the last 90 days, counted from the newest
+    day: is that right?", "yes"). A model's reading of a reply is none of theirs."""
     asked = _asked.get()
     return tuple(
         dict.fromkeys(
             words
             for a in _answered.get()
             if not a.earlier or (asked and _asks_for(a.term, asked[0]))
-            for words in replies_of(a.meaning)
+            for words in (*replies_of(a.meaning), a.replies_to)
             if words
         )
     )
@@ -450,12 +457,23 @@ def in_hand(
             words = f"{given.assumption}\n{words}".strip()
         if words:
             told = Told(
-                given.term, words, (), given.assumption, given.offered, earlier=given.earlier
+                given.term,
+                words,
+                (),
+                given.assumption,
+                given.offered,
+                earlier=given.earlier,
+                replies_to=given.replies_to,
             )
-            kept = found.setdefault(_flat(words), told)
+            same = _flat(words)
+            asked = found[same].replies_to if same in found else ""
+            if asked and given.replies_to and asked != given.replies_to:
+                # "Yes" to one question is no "yes" to another.
+                same = f"{same}\n{_flat(given.replies_to)}"
+            kept = found.setdefault(same, told)
             if kept.earlier and not given.earlier:
                 # Said again now: this question's own.
-                found[_flat(words)] = replace(kept, earlier=False)
+                found[same] = replace(kept, earlier=False)
     if documents:
         definitions = getattr(snapshot, "_document_definitions", None) or []
         for t in snapshot.terms:

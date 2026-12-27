@@ -437,20 +437,34 @@ def held_answered(
     snapshot: KnowledgeSnapshot, answered: list[dict[str, str]]
 ) -> list[dict[str, Any]]:
     """The person's answers as the writer reads them: one held whole named by its id in
-    place of its meaning. Their words stay the told checks' (told_parts.told_with reads the
-    answers as given, not this)."""
+    place of its meaning, with their reply (`reply`) where no other answer sent holds it. A
+    reply says more than the word it was asked of: what else to show, by what to sort, which
+    rows stay, the day a length of time is counted back from. The definition holds its
+    calculation alone (BIRD-Interact lite, 2026-12-27: named by the id alone in 57 of 390
+    turns, "one year back from the most recent alert time in the sensor data" was counted
+    from today, and an order the reply gave was said to have been left open). Their words
+    stay the told checks' too (told_parts.told_with reads the answers as given, not this)."""
+    from core.query.told_parts import compact_reply, replies_of
+
     held = shown(snapshot)
     if not held:
         return answered
     every = held_in(snapshot)
+    by_id = [held.get(str(given.get("term", "")).strip().casefold()) for given in answered]
+    sent = [
+        compact_reply(str(given.get("meaning", "")))
+        for given, d in zip(answered, by_id, strict=True)
+        if d is None
+    ]
     found: list[dict[str, Any]] = []
-    for given in answered:
-        d = held.get(str(given.get("term", "")).strip().casefold())
-        found.append(
-            given
-            if d is None
-            else {k: v for k, v in given.items() if k != "meaning"} | reference(d, every)
-        )
+    for given, d in zip(answered, by_id, strict=True):
+        if d is None:
+            found.append(given)
+            continue
+        reply = "\n".join(replies_of(str(given.get("meaning", ""))))
+        said = {} if any(compact_reply(reply) in other for other in sent) else {"reply": reply}
+        rest = {k: v for k, v in given.items() if k != "meaning"}
+        found.append(rest | reference(d, every) | said)
     return found
 
 

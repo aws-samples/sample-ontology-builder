@@ -11,7 +11,7 @@ from core.knowledge.document_definitions import documents_in, written_with
 from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.likeness import plain
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
-from core.query.computed_terms import answered_word, formula_asked
+from core.query.computed_terms import answered_word, formula_asked, questions_of
 from core.query.definitions_read import field_sources, field_sources_current
 from core.query.spec import Clarification
 from core.query.terms import term_from_option, term_from_text
@@ -191,24 +191,14 @@ class TermLearning:
         inherited = list(terms.values())
         return apply_changes(snapshot, [TermAdd(term=t) for t in inherited]), inherited
 
-    def _told(
-        self,
-        question: Question,
-        snapshot: KnowledgeSnapshot,
-        turns: list[Question],
-        kept: set[str],
-    ) -> tuple[KnowledgeSnapshot, list[TermKnowledge]]:
-        """The words its asker defined earlier in this conversation, answering what a turn
-        before it asked back, as they were read then (no model call): this conversation's
-        to read with, so a definition told once is never asked again (BIRD s2b: 15
-        follow-ups asked again for a formula told in the first turn). A pick among the
-        options of a choice is that question's value, carried as such where it is
-        (chosen_of, defined_in_conversation); a scope or relationship choice belongs to
-        its spec. This question's own replies (`_learn`) and the words in `kept` (its
-        split's) are its own. `turns` already scope-filtered."""
+    def _replied_before(
+        self, question: Question, snapshot: KnowledgeSnapshot, turns: list[Question]
+    ) -> list[tuple[Question, Question]]:
+        """Each answer its asker gave in a turn before this question to what one asked back,
+        the oldest first, with the turn that asked (_told)."""
         asked = {q.id: q for q in turns}
         own = {holder.id for holder, _ in self._replies(question, snapshot)} | {question.id}
-        terms: dict[str, TermKnowledge] = {}
+        found: list[tuple[Question, Question]] = []
         for holder in sorted(turns, key=lambda t: t.asked_at):
             reply = holder.term_answer
             if (
@@ -228,6 +218,26 @@ class TermLearning:
                 continue
             if clarification.kind == "choice" and reply.option is not None:
                 continue
+            found.append((holder, before))
+        return found
+
+    def _told(
+        self,
+        question: Question,
+        snapshot: KnowledgeSnapshot,
+        turns: list[Question],
+        kept: set[str],
+    ) -> tuple[KnowledgeSnapshot, list[TermKnowledge]]:
+        """The words its asker defined earlier in this conversation, answering what a turn
+        before it asked back, as they were read then (no model call): this conversation's
+        to read with, so a definition told once is never asked again (BIRD s2b: 15
+        follow-ups asked again for a formula told in the first turn). A pick among the
+        options of a choice is that question's value, carried as such where it is
+        (chosen_of, defined_in_conversation); a scope or relationship choice belongs to
+        its spec. This question's own replies (`_learn`) and the words in `kept` (its
+        split's) are its own. `turns` already scope-filtered."""
+        terms: dict[str, TermKnowledge] = {}
+        for holder, before in self._replied_before(question, snapshot, turns):
             for term in self._terms(holder, before, snapshot, now=False):
                 if term.term in kept:
                     continue
@@ -320,18 +330,27 @@ def also_answered(clarification: Clarification, said: str, holder: Question) -> 
 
 
 def answered_words(
-    terms: list[TermKnowledge], chain: list[tuple[Question, Question]]
+    terms: list[TermKnowledge],
+    chain: list[tuple[Question, Question]],
+    before: Iterable[tuple[Question, Question]] = (),
 ) -> list[dict[str, str]]:
     """The words the person taught, as the question is answered with them (`answered`):
     each with what they were asked of it in this chain of replies, how it is computed or
-    what it means (computed_terms)."""
-    asked_back = [
+    what it means (computed_terms), and with the question back it answers, there or in the
+    turns before it (`before`, TermLearning._replied_before)."""
+    asked_back = _asked_back(chain)
+    formula_terms = formula_asked(asked_back)
+    questions = questions_of(_asked_back(before)) | questions_of(asked_back)
+    return [answered_word(term, formula_terms, questions) for term in terms]
+
+
+def _asked_back(replies: Iterable[tuple[Question, Question]]) -> list[Clarification]:
+    """The question back each reply answers."""
+    return [
         asked.answer.clarification
-        for _, asked in chain
+        for _, asked in replies
         if asked.answer is not None and asked.answer.clarification is not None
     ]
-    formula_terms = formula_asked(asked_back)
-    return [answered_word(term, formula_terms) for term in terms]
 
 
 def _add_term(terms: dict[str, TermKnowledge], term: TermKnowledge) -> None:

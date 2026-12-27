@@ -693,6 +693,28 @@ def test_shared_reply_term_names_cannot_exempt_required_values_or_output_labels(
     assert not unheld([definition], [part], provided)
 
 
+def test_a_told_definition_says_the_question_it_answers():
+    which = "1) What is a unit sale? 2) I would sort them by quantity, highest first."
+    first = {"term": "unit sales", "meaning": "yes, both", "replies_to": which}
+    with told_with([first, {"term": "sort them", "meaning": "yes, both"}]):
+        [definition] = in_hand(SNAPSHOT)
+    assert definition.payload() == {
+        "term": "unit sales",
+        "definition": "yes, both",
+        "replies_to": which,
+    }
+    # The same word in reply to another question is another answer; to the same one, one.
+    since = {"term": "recent", "meaning": "yes, both", "replies_to": "Since the newest day?"}
+    with told_with([first, since, first], earlier=["unit sales"]):
+        both = in_hand(SNAPSHOT)
+        assert [(d.term, d.replies_to) for d in both] == [
+            ("unit sales", which),
+            ("recent", "Since the newest day?"),
+        ]
+        assert [d.earlier for d in both] == [True, False]
+        assert [d.term for d in in_hand(SNAPSHOT, earlier=False)] == ["recent"]
+
+
 def test_sql_writing_a_told_quoted_label_otherwise_is_written_again_once_told_which():
     model = _writer(LABELLED.format(high="Risk Zone"), LABELLED.format(high="High Risk Zone"))
     got = _direct(model, answered=({"term": "risk zone", "meaning": ZONES.words},))

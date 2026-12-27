@@ -1655,6 +1655,31 @@ def test_a_length_told_when_recent_was_asked_back_is_the_person_s(asked, length,
         assert said[0].code == "period.recent_default"
 
 
+@pytest.mark.parametrize(
+    ("proposed", "length", "reply"),
+    [
+        ("최근은 올린 날 기준 지난 90일로 보겠습니다. 맞나요?", "90일", "네"),
+        ("2) I would read recently as the last 90 days.", "90 days", "yes, all as you say"),
+        ("最近は直近90日間として数えます。よろしいですか。", "90日間", "はい"),
+    ],
+)
+def test_a_length_agreed_to_is_the_person_s(proposed, length, reply):
+    """Asked whether "recently" is the last 90 days, a person said yes: over 30 days, the
+    answer was not what they had agreed to."""
+    spec = by_country(period_relative=rel("last_n_days", 90, length=length))
+    answered = {"term": "실패", "meaning": beside("상태가 FAILED", reply)}
+    with told_with([answered | {"replies_to": proposed}], [ASKED_BACK]):
+        read, said = resolved(SNAPSHOT, spec, WED, ASKED_BACK)
+    assert (read.period.start, read.period.end) == (D(2026, 4, 30), D(2026, 7, 28))
+    assert "period.recent_default" not in {n.code for n in said}
+    # Another length than the one proposed, or one proposed of another question's word.
+    for asked, before in ((proposed.replace("90", "60"), []), (proposed, ["실패"])):
+        with told_with([answered | {"replies_to": asked}], ["국가별 매출"], earlier=before):
+            read, said = resolved(SNAPSHOT, spec, WED, "국가별 매출")
+        assert (read.period.end - read.period.start).days == 29, asked
+        assert said[0].code == "period.recent_default"
+
+
 def test_days_and_a_year_told_in_a_reply_are_stated():
     july = by_country(period=Period(start=D(2026, 7, 1), end=JUL_END, quote="2026년 7월"))
     december = by_country(period_relative=last_week_of(12, year=2025))
@@ -1669,6 +1694,11 @@ def test_days_and_a_year_told_in_a_reply_are_stated():
         with pytest.raises(PlanRefusal):
             resolved(SNAPSHOT, december, WED, "12월 마지막 주 매출")
     with told_with([{"term": "12월", "meaning": "2025년입니다"}]):
+        read, _ = resolved(SNAPSHOT, december, WED, "12월 마지막 주 매출")
+    assert read.period.start == D(2025, 12, 29)
+    # Agreed to, where they were asked whether it is so.
+    asked = {"term": "12월", "meaning": "네", "replies_to": "2025년 12월을 말씀하시나요?"}
+    with told_with([asked]):
         read, _ = resolved(SNAPSHOT, december, WED, "12월 마지막 주 매출")
     assert read.period.start == D(2025, 12, 29)
 

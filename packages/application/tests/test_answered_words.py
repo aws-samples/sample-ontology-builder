@@ -54,10 +54,34 @@ def test_a_word_asked_how_it_is_computed_says_so_and_one_asked_which_column_does
     chain = [(_reply("r1", "q1", "none, it is calculated"), first)]
     taught = [_term("Signal Health Score", "a calculated score")]
     assert answered_words(taught, chain) == [
-        {"term": "Signal Health Score", "meaning": "a calculated score", "asked": "meaning"}
+        {
+            "term": "Signal Health Score",
+            "meaning": "a calculated score",
+            "asked": "meaning",
+            "replies_to": "Which column?",
+        }
     ]
     chain.append((_reply("r2", "r1", "I don't know it"), second))
-    assert answered_words(taught, chain)[0]["asked"] == "formula"
+    [sent] = answered_words(taught, chain)
+    assert sent["asked"] == "formula" and sent["replies_to"] == "Which column?\nHow?"
+
+
+def test_a_word_is_sent_with_the_question_it_answers_in_this_question_or_a_turn_before_it():
+    told = [_term("recently", "yes"), _term("score", "a + b"), _term("sorted", "yes")]
+    first = Clarification(term="recently", question="The last 90 days?", options=[])
+    again = first.model_copy(update={"question": "By the payment date?"})
+    score = Clarification(term="Score", question="How is it computed?", options=[])
+    before = [(_reply("r1", "q1", "yes"), _asked("q1", first))]
+    chain = [(_reply("r2", "q2", "a + b"), _asked("q2", score))]
+    sent = {w["term"]: w.get("replies_to") for w in answered_words(told, chain, before)}
+    assert sent == {
+        "recently": "The last 90 days?",
+        "score": "How is it computed?",
+        "sorted": None,
+    }
+    # Asked again in this question, it is this question's asking that it answers.
+    chain.append((_reply("r3", "q3", "yes"), _asked("q3", again)))
+    assert answered_words(told[:1], chain, before)[0]["replies_to"] == "By the payment date?"
 
 
 def test_an_answer_to_knoria_s_proposals_is_sent_as_agreed_or_as_offered_and_never_taught():

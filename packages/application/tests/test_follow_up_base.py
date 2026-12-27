@@ -296,7 +296,11 @@ def test_the_words_told_in_a_turn_before_it_are_passed_on_as_told_earlier(monkey
     monkeypatch.setattr(runner, "ask", ask)
     runner._answered(turns[3], EVERYTHING, None, Stop("p", "q4", lambda: False), Billed())
     [options] = calls
-    assert {w["term"] for w in options["answered"]} == {"FSI", "SSF"}
+    # Each with the question it answers, whichever turn asked it.
+    assert {w["term"]: w["replies_to"] for w in options["answered"]} == {
+        "FSI": "What is FSI?",
+        "SSF": "What is SSF?",
+    }
     assert options["told_earlier"] == ["FSI"]
 
 
