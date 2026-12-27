@@ -30,6 +30,7 @@ import json
 import math
 import re
 import struct
+from calendar import monthrange
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -645,7 +646,9 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # time buckets are of (D1), as its rows write it: no zone is moved. The hour of a time that says its
 # zone (a `Z`, an offset, a TIMESTAMP WITH TIME ZONE) is not the hour people there say: not covered.
 # A row of no date, or whose text writes none, has no part, and is read as any column's row of no
-# value (D2). A part is compared with what it can be and nothing else: an hour 24, a day of the week
+# value (D2). A text writes a time of day in the two forms of a time alone, by a clock of 24 hours
+# (0 to 23): a day with nothing after it, with a zone or with words after it has no hour, and never
+# midnight's. A part is compared with what it can be and nothing else: an hour 24, a day of the week
 # 0, a month written 2026-3, two ends of which the first is the later (22 to 6), are refused.
 # A part that is not of the time of day tells days apart, and what is asked of the days of a table
 # is asked of all of them (D4): with no period every partition is read, as where a time bucket is of
@@ -911,7 +914,7 @@ _DAY_PARTS: dict[str, Callable[[date], Any]] = {
     "quarter_of_year": lambda d: (d.month + 2) // 3,
     "month_of_year": lambda d: d.month,
     "day_of_month": lambda d: d.day,
-    "days_left_in_month": lambda d: (shift(d.replace(day=1), "month", 1) - d).days - 1,
+    "days_left_in_month": lambda d: monthrange(d.year, d.month)[1] - d.day,
     "day_of_week": lambda d: d.isoweekday(),
 }
 _TIME_PARTS: dict[str, Callable[[datetime], Any]] = {
@@ -1020,8 +1023,10 @@ def _part(value: Any, part: str) -> Any:
         return None
     if part not in _TIME_PARTS:
         return _DAY_PARTS[part](moment.date())
-    if isinstance(value, str) and (_ISO_DAY.match(value.strip()) or _COMPACT_DAY.match(value)):
-        return None  # a day alone writes no time
+    if isinstance(value, str):
+        written = value.strip()
+        if _ISO_DAY.match(written) or _COMPACT_DAY.match(written) or written[11:13] == "24":
+            return None  # a day alone writes no time, and no clock an hour 24
     return _TIME_PARTS[part](moment)
 
 

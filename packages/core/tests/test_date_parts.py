@@ -213,6 +213,74 @@ def test_a_text_that_writes_a_day_alone_has_no_hour_and_never_midnight():
     assert run(known, night, rows) == [(1,)]
 
 
+# What is written in a column of times, by the form of its times, and the minute each is of.
+# Trino reads a day with a blank, a Z or an offset after it as midnight, and drops the zone of the
+# times written with one (asked of Trino 478 on 2026-12-28; the probes date_part.of_a_text_time and
+# of_a_compact_time ask it of Athena).
+WRITTEN = {
+    "iso": {
+        "2026-03-31 23:59:59.9996": "23:59",
+        "2026-03-01T00:10": "00:10",
+        "2026-03-01 00:00:00": "00:00",
+        " 2026-03-01 09:05:59 ": "09:05",
+        "2026-03-01": None,
+        "2026-03-01 ": None,
+        "2026-03-01T": None,
+        "2026-03-01Z": None,
+        "2026-03-01 +09:00": None,
+        "2026-03-01 late": None,
+        "2026-03-01 10": None,
+        "2026-03-01T10:00:00Z": None,
+        "2026-03-01T10:00:00+09:00": None,
+        "2026-03-01 09:00-18:00": None,
+        "2026-03-01 09:00 PM": None,
+        "2026-03-01 9:05:00": None,
+        "2026-03-01 24:00:00": None,
+        "2026-03-01 20:60": None,
+        "2026-03-01 20:00:60": None,
+        "2026-03-01 20:00.5": None,
+        "2026-02-30 10:00:00": None,
+        "0000-00-00 00:00:00": None,
+        "12026-03-01 10:00:00": None,
+        "10:00:00": None,
+        "": None,
+        None: None,
+    },
+    "compact": {
+        "20260331235959": "23:59",
+        "20260301000000": "00:00",
+        " 20260301090559 ": "09:05",
+        "20260301": None,
+        "2026030109": None,
+        "2026030109055": None,
+        "202603010905590": None,
+        "20260301090559Z": None,
+        "20260301T090559": None,
+        "20260301240000": None,
+        "20260301096000": None,
+        "20260230100000": None,
+        "00000000000000": None,
+        "n/a": None,
+        "": None,
+        None: None,
+    },
+}
+
+
+@pytest.mark.parametrize("form", WRITTEN)
+def test_a_text_is_of_a_time_of_day_only_where_it_writes_one(form):
+    from oracle.interpreter import interpret
+
+    known, texts = snapshot([waterings(form)]), list(WRITTEN[form])
+    each = Dimension(table=POURS, column="watering_id", label="watering")
+    spec = asked(count(), dimensions=[each, by("hour_of_day"), by("time_of_day")])
+    rows = pours(texts, form)
+    of = {f"w{n}": minute for n, minute in enumerate(WRITTEN[form].values())}
+    want = {(w, None if m is None else int(m[:2]), m, 1) for w, m in of.items()}
+    assert set(run(known, spec, rows)) == want
+    assert {r.values for r in interpret(known, spec, rows).rows} == want
+
+
 def test_a_fraction_of_a_second_never_turns_the_minute_or_the_day():
     known = snapshot([waterings("iso")])
     rows = pours(["2026-03-31 23:59:59.9996"], "iso")

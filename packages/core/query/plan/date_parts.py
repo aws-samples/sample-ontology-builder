@@ -42,7 +42,7 @@ from core.query.plan.nodes import Plan
 from core.query.plan.periods import EVERY_DAY, Days
 from core.query.plan.resolve_tables import _is_time, bound_column
 from core.query.spec import Condition
-from core.sqltree import all_of, any_of, cast, fragment, iso_instant
+from core.sqltree import all_of, any_of, cast, fragment, string
 
 _ANY_VALUE = frozenset({"is null", "is not null", "like", "not like"})
 
@@ -119,7 +119,7 @@ def _refuse_no_part(c: Condition, label: str, part: DatePart) -> None:
 def part_expr(column: BoundColumn, part: DatePart, ref: exp.Expr) -> exp.Expr:
     """The part of a date read from its own column `column`, `ref` as SQL reads that one."""
     if part.of_time:
-        moment = _to_the_second(column, ref)
+        moment = _time(column, ref)
         if part.name == "hour_of_day":
             return fragment("hour(:m)", m=moment)
         return fragment("date_format(:m, '%H:%i')", m=moment)
@@ -143,20 +143,25 @@ def _of_day(part: DatePart, day: exp.Expr) -> exp.Expr:
     return fragment(f"{of}(:d)", d=day)
 
 
-def _to_the_second(column: BoundColumn, ref: exp.Expr) -> exp.Expr:
-    """A time as a TIMESTAMP: a text's to its second, what is past it cut before it is read (to
-    the millisecond, 23:59:59.9996 is the next day's). A text of a day alone writes no time, never
-    midnight."""
+# The texts that write a time of day, by their form, and what of each is read. An ISO one is read
+# to its minute: to the millisecond, 23:59:59.9996 is the next day's midnight. A day alone, a day
+# with a zone or anything else after it, and a time that says its zone write none, though the
+# engine reads the first two as midnight and the last as if it said no zone.
+_WRITES_TIME = {
+    "iso_time": r"^\s*([0-9]{4}-[0-9]{2}-[0-9]{2}[ T]([01][0-9]|2[0-3]):[0-5][0-9])"
+    r"(:[0-5][0-9](\.[0-9]+)?)?\s*$",
+    "compact_time": r"^\s*([0-9]{14})\s*$",
+}
+
+
+def _time(column: BoundColumn, ref: exp.Expr) -> exp.Expr:
+    """A time as a TIMESTAMP, a text's where it writes a time of day."""
+    if (form := _WRITES_TIME.get(column.form or "")) is None:
+        return ref.copy()
+    text = fragment("regexp_extract(CAST(:r AS VARCHAR), :form, 1)", r=ref, form=string(form))
     if column.form == "iso_time":
-        text = cast(ref, "VARCHAR")
-        return fragment(
-            "CASE WHEN length(:t) > 10 THEN :m END",
-            t=text,
-            m=iso_instant(fragment("substr(:t, 1, 19)", t=text.copy())),
-        )
-    if column.form == "compact_time":
-        return fragment("try(date_parse(CAST(:r AS VARCHAR), '%Y%m%d%H%i%s'))", r=ref)
-    return ref.copy()
+        return fragment("try(CAST(replace(:t, 'T', ' ') AS TIMESTAMP(3)))", t=text)
+    return fragment("try(date_parse(:t, '%Y%m%d%H%i%s'))", t=text)
 
 
 def read_as(column: BoundColumn) -> tuple[BoundColumn, DatePart] | None:

@@ -3850,8 +3850,8 @@
   },
   {
    "name": "date_part.of_a_text_time",
-   "sql": "SELECT HOUR(CASE WHEN LENGTH(CAST(t AS VARCHAR)) > 10 THEN TRY(CAST(REPLACE(REPLACE(CAST(SUBSTR(CAST(t AS VARCHAR), 1, 19) AS VARCHAR), 'T', ' '), 'Z', '') AS TIMESTAMP(3))) END), DATE_FORMAT(CASE WHEN LENGTH(CAST(t AS VARCHAR)) > 10 THEN TRY(CAST(REPLACE(REPLACE(CAST(SUBSTR(CAST(t AS VARCHAR), 1, 19) AS VARCHAR), 'T', ' '), 'Z', '') AS TIMESTAMP(3))) END, '%H:%i') FROM (VALUES (1, '2026-03-31 23:59:59.9996'), (2, '2026-03-01T00:10:00'), (3, '2026-03-01'), (4, 'n/a'), (5, ''), (6, NULL)) AS v(n, t) ORDER BY n",
-   "awaiting": "a time written as text (definition table date.part): its fraction cut before it is read, a day alone of no hour",
+   "sql": "SELECT HOUR(TRY(CAST(REPLACE(REGEXP_EXTRACT(CAST(t AS VARCHAR), '^\\s*([0-9]{4}-[0-9]{2}-[0-9]{2}[ T]([01][0-9]|2[0-3]):[0-5][0-9])(:[0-5][0-9](\\.[0-9]+)?)?\\s*$', 1), 'T', ' ') AS TIMESTAMP(3)))), DATE_FORMAT(TRY(CAST(REPLACE(REGEXP_EXTRACT(CAST(t AS VARCHAR), '^\\s*([0-9]{4}-[0-9]{2}-[0-9]{2}[ T]([01][0-9]|2[0-3]):[0-5][0-9])(:[0-5][0-9](\\.[0-9]+)?)?\\s*$', 1), 'T', ' ') AS TIMESTAMP(3))), '%H:%i') FROM (VALUES (1, '2026-03-31 23:59:59.9996'), (2, '2026-03-01T00:10'), (3, '2026-03-01 00:00:00'), (4, ' 2026-03-01 09:05:59 '), (5, '2026-03-01'), (6, '2026-03-01 '), (7, '2026-03-01T'), (8, '2026-03-01Z'), (9, '2026-03-01 +09:00'), (10, '2026-03-01 late'), (11, '2026-03-01 10'), (12, '2026-03-01T10:00:00Z'), (13, '2026-03-01T10:00:00+09:00'), (14, '2026-03-01 09:00-18:00'), (15, '2026-03-01 09:00 PM'), (16, '2026-03-01 9:05:00'), (17, '2026-03-01 24:00:00'), (18, '2026-03-01 20:60'), (19, '2026-03-01 20:00:60'), (20, '2026-03-01 20:00.5'), (21, '2026-02-30 10:00:00'), (22, '0000-00-00 00:00:00'), (23, '12026-03-01 10:00:00'), (24, '10:00:00'), (25, ''), (26, NULL)) AS v(n, t) ORDER BY n",
+   "awaiting": "a time written as text (definition table date.part): read to its minute, and none of a day alone, of a zone or of another form",
    "defined": {
     "rows": [
      [
@@ -3861,6 +3861,159 @@
      [
       0,
       "00:10"
+     ],
+     [
+      0,
+      "00:00"
+     ],
+     [
+      9,
+      "09:05"
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_part.of_a_compact_time",
+   "sql": "SELECT HOUR(TRY(DATE_PARSE(REGEXP_EXTRACT(CAST(t AS VARCHAR), '^\\s*([0-9]{14})\\s*$', 1), '%Y%m%d%H%i%s'))), DATE_FORMAT(TRY(DATE_PARSE(REGEXP_EXTRACT(CAST(t AS VARCHAR), '^\\s*([0-9]{14})\\s*$', 1), '%Y%m%d%H%i%s')), '%H:%i') FROM (VALUES (1, '20260331235959'), (2, '20260301000000'), (3, ' 20260301090559 '), (4, '20260301'), (5, '2026030109'), (6, '2026030109055'), (7, '202603010905590'), (8, '20260301090559Z'), (9, '20260301T090559'), (10, '20260301240000'), (11, '20260301096000'), (12, '20260230100000'), (13, '00000000000000'), (14, 'n/a'), (15, ''), (16, NULL)) AS v(n, t) ORDER BY n",
+   "awaiting": "a time written as 14 digits (definition table date.part), and none of any other text",
+   "defined": {
+    "rows": [
+     [
+      23,
+      "23:59"
+     ],
+     [
+      0,
+      "00:00"
+     ],
+     [
+      9,
+      "09:05"
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
+     ],
+     [
+      null,
+      null
      ],
      [
       null,
