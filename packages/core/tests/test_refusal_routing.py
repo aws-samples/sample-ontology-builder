@@ -159,6 +159,59 @@ def test_a_word_s_meaning_is_asked_with_no_options_whatever_the_writer_offered()
     assert Undefined(term="x", question="What is x?").kind == "meaning"
 
 
+def _data_lacks(direct: PathAnswer, gap: Undefined, refused=REFUSED):
+    return _through(
+        _members(json_profile=True),
+        Later(PathAnswer(status="not_answerable", message="undefined", undefined=[gap])),
+        Later(direct),
+        refused=refused,
+    )
+
+
+def test_what_two_paths_found_the_data_lacks_is_said_instead_of_asking_a_word_s_meaning():
+    # A margin where no cost is kept: a formula told for it would read what is not there.
+    margin = Undefined(term="margin", question="How is the margin calculated?")
+    no_cost = PathAnswer(
+        status="not_answerable",
+        message="No table holds a cost.",
+        refused_for="data",
+        lacks=["what a member costs"],
+    )
+    found = _data_lacks(no_cost, margin)
+    assert (found.status, found.clarification) == ("not_answerable", None)
+    assert found.message == REFUSED["reason"]
+    assert [f.engine for f in found.fallthrough] == ["queryspec", "ontop", "direct"]
+    # Said by one of them alone, or of nothing it names, the word is asked.
+    for direct in (
+        no_cost.model_copy(update={"refused_for": "shape"}),
+        no_cost.model_copy(update={"lacks": []}),
+    ):
+        assert _data_lacks(direct, margin).status == "needs_clarification"
+    for less in ({"refused_for": "shape"}, {"lacks": []}):
+        assert _data_lacks(no_cost, margin, REFUSED | less).status == "needs_clarification"
+
+
+def test_a_word_whose_own_definition_is_what_they_lack_is_asked():
+    top = Undefined(term="Top tier", question="What is the top tier?")
+    for lacks in (["the definition of top tier"], ["tier"], ["a cost", "TOP TIER"]):
+        direct = PathAnswer(status="not_answerable", refused_for="data", lacks=lacks)
+        assert _data_lacks(direct, top).status == "needs_clarification", lacks
+    # The spec's own word for what is missing says it as well.
+    named = REFUSED | {"lacks": ["dw.members.tier", "top tier rule"]}
+    direct = PathAnswer(status="not_answerable", refused_for="data", lacks=["a cost"])
+    assert _data_lacks(direct, top, named).status == "needs_clarification"
+    assert _data_lacks(direct, top).status == "not_answerable"
+
+
+def test_ways_to_pick_from_and_numbers_only_the_person_has_are_asked_all_the_same():
+    direct = PathAnswer(status="not_answerable", refused_for="data", lacks=["a cost"])
+    ways = [DerivedWay(way=LATER, refers=[PROFILE]), DerivedWay(way=FIRST_AFTER, refers=[MEMBER])]
+    for kind, options in (("derivable", ways), ("mapping", [])):
+        gap = Undefined(term="ahead", kind=kind, question="Which?", options=options)
+        found = _data_lacks(direct, gap)
+        assert found.status == "needs_clarification", (kind, found.message)
+
+
 def test_a_way_reading_a_column_the_catalog_lacks_is_dropped_and_one_way_is_no_choice():
     gone = TermRef(table="dw.members", column="level_ahead")
     elsewhere = TermRef(table="dw.gone", column="profile")

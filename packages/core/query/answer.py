@@ -5812,7 +5812,8 @@ def _cascade(
                     }
                 )
             )
-        if first.status != "answered" and (asked := _asked_undefined(seen, undefined)):
+        asked = _asked_undefined(seen, undefined) if first.status != "answered" else None
+        if asked is not None and not _data_lacks_it(first, passed, asked):
             # No path answered, one for want of a word's meaning: asked back, not refused.
             return begun.settled(
                 first.model_copy(
@@ -5971,6 +5972,26 @@ def _sent_word_asked(
                 reads_as="condition",
             )
     return None
+
+
+def _data_lacks_it(first: Answer, passed: Sequence[Fallthrough], asked: Clarification) -> bool:
+    """Whether the meaning a later path would ask for gives no figure either: the QuerySpec's
+    writer and a later path each said that the data holds no value the question needs, and named
+    it (a margin where no cost is kept). That is the answer then, and the person is told what is
+    missing instead of being asked for a formula over it. A word that is itself among what they
+    miss is asked: its definition is what they lack. So is one with ways to pick from, or numbers
+    only the person has (`mapping`)."""
+    later = [f.lacks for f in passed[1:] if f.refused_for == "data" and f.lacks]
+    spec = first.spec
+    if spec is None or spec.refused_for != "data" or not spec.lacks or not later:
+        return False
+    word = asked.term.strip().casefold()
+    named = [name.strip().casefold() for name in itertools.chain(spec.lacks, *later)]
+    return (
+        not asked.options
+        and asked.reads_as != "mapping"
+        and not any(word in name or name in word for name in named if name)
+    )
 
 
 def _asked_undefined(
