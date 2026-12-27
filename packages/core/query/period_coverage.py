@@ -74,6 +74,7 @@ from core.query.spec import (
     ConditionTree,
     Dimension,
     During,
+    LabelBranch,
     Measure,
     Period,
     QuerySpec,
@@ -188,6 +189,8 @@ class _Dates:
         said = _numbers_said(quote)
         if not said:
             return self.dated or any(_says(quote, word) for word in self.words)
+        if any(_spelled(quote, day) for day in self.days | self.ends):
+            return True
         years = {n for n in said if _YEAR.fullmatch(str(n))}
         # Of the years a time has, another may be said by its last two digits ("1980~90년대").
         short = {
@@ -848,6 +851,39 @@ def _says(text: str, word: str) -> bool:
     )
 
 
+def _spelled(text: str, day: date) -> bool:
+    """Whether a text writes a day with its month by name ("by March 31"): of its numbers, the
+    day's and none but its year's beside it. A month's last day is said by its month elsewhere, by
+    a number of its own in most languages, and by none in this one."""
+    return (
+        day.day in (said := _numbers_said(text))
+        and said <= {day.day, day.year, day.year % 100}
+        and any(_says(text, f"{day:{shape}}") for shape in ("%B", "%b"))
+    )
+
+
+def says_day(text: str, first: date) -> bool:
+    """Whether a text says, by the calendar, a time that begins on the day `first`, or one that
+    ends the day before: by its year where it is of whole years, by its quarter or its month (and
+    its year) where it is of those, else by the day itself. Every number of the text is one it is
+    said by: "since 2026" begins no time in March."""
+    said = _numbers_said(text)
+    for day, begins, ends in ((first, first, None), (first - _DAY, None, first - _DAY)):
+        years = {day.year, day.year % 100}
+        of_month = day.month in said or any(_says(text, f"{day:{shape}}") for shape in ("%B", "%b"))
+        if _whole(begins, ends, 12) and said and said <= years:
+            # (A month of it by name is another time: "March 2026".)
+            return not any(_says(text, name) for name in calendar.month_name[1:])
+        quarter = (day.month - 1) // 3 + 1
+        if _whole(begins, ends, 3) and quarter in said and said <= years | {quarter}:
+            return True
+        if _whole(begins, ends, 1) and of_month and said and said <= years | {day.month}:
+            return True
+        if of_month and day.day in said and said <= years | {day.month, day.day}:
+            return True
+    return False
+
+
 def _in_time(spec: QuerySpec) -> bool:
     """Whether the spec reads its rows in time some other way than by keeping dates: as they are
     now or till then ("현재", "to date"), a figure for each month, the row of the latest day, the
@@ -1052,6 +1088,16 @@ def _dates(
         found.dated = True
         _count(found, kept)
         found.times[place] = found.times.get(place, frozenset()) | _times(kept)
+    # Rows kept apart have ends of their own, and no end of another's closes one of them: "ordered
+    # in the first half, and not since July" begins one on July 1 and ends the other on June 30
+    # (2026-12-27: each such question was sent back, and refused as it was written again).
+    for apart in _apart(parts):
+        own: dict[tuple[str, str], _Ends] = defaultdict(_Ends)
+        for part in _within(apart):
+            if isinstance(part, Condition) and part.op in _FROM | _TO:
+                _keep(own, part, columns.get((part.table, part.column)))
+        for kept in own.values():
+            _count(found, kept)
     # A word of the project's ("active within 30 days"), and the name of what a figure reads
     # ("sales of 2025", a table or a column for each year): the period may be in what it means.
     named = {t.casefold() for t in terms}
@@ -1069,6 +1115,16 @@ def _dates(
         ]
         found.numbers |= {n for k in named_so for n in _numbers_in(f"{k.label} {k.name}")}
     return found
+
+
+def _apart(parts: Iterable[Any]) -> Iterator[BaseModel]:
+    """What keeps rows apart from the others a figure reads: the rows a thing has in a table, or
+    has none of, each of several alternatives, or of what no row is, and those of one label."""
+    for part in (p for given in parts for p in _within(given)):
+        if isinstance(part, RowsIn | LabelBranch):
+            yield part
+        elif isinstance(part, ConditionTree):
+            yield from (*part.any_of, *part.none_of)
 
 
 def _of_metric(snapshot: KnowledgeSnapshot, figure: Measure) -> list[Condition]:

@@ -2286,6 +2286,162 @@ def test_a_figure_made_of_others_holds_a_period_one_of_them_does():
     assert named(grade_g, every, every, index) == ("3월 지수",)
 
 
+# Orders through March, since April and since June, each kept of rows of its own.
+TO_MARCH = _on("ordered_on", "<=", "2026-03-31", of=ORDERS)
+SINCE_APRIL = _on("ordered_on", ">=", "2026-04-01", of=ORDERS)
+SINCE_JUNE = _on("ordered_on", ">=", "2026-06-01", of=ORDERS)
+
+
+def _ordering(present: bool, when: dict) -> dict:
+    return {"table": ORDERS, "present": present, "filters": [when]}
+
+
+def _split(*branches: tuple[str, dict]) -> dict:
+    labels = {"branches": [{"when": when, "label": label} for label, when in branches]}
+    return {"dimensions": [{"table": ORDERS, "label": "period", "labels": labels}]}
+
+
+SHARE = [
+    _count("both", rows_in=[_ordering(True, TO_MARCH), _ordering(True, SINCE_JUNE)]),
+    _count("of", rows_in=[_ordering(True, TO_MARCH)]),
+    {"label": "share", "derive": {"op": "ratio", "of": 0, "other": 1}},
+]
+# What keeps the rows of each apart; the periods as each language says them; what is counted.
+APART: dict[str, tuple[list[dict], dict, dict[str, tuple[str, list[str]]], list[list]]] = {
+    "ordered then, and no longer": (
+        [_count("n")],
+        {"rows_in": [_ordering(True, TO_MARCH), _ordering(False, SINCE_APRIL)]},
+        {
+            "ko": ("3월까지 주문했고 4월 이후로는 주문이 없는 회원 수는?", ["3월까지", "4월 이후"]),
+            "en": (
+                "How many members ordered by March 31, 2026 and not since April 1, 2026?",
+                ["by March 31, 2026", "since April 1, 2026"],
+            ),
+            "ja": (
+                "3月までに注文し、4月以降は注文がない会員は何人?",
+                ["3月まで", "4月以降"],
+            ),
+        },
+        [["2"]],
+    ),
+    "never till then, and since": (
+        [_count("n")],
+        {"rows_in": [_ordering(False, TO_MARCH), _ordering(True, SINCE_JUNE)]},
+        {
+            "ko": ("3월까지 주문이 없다가 6월 이후 주문한 회원 수는?", ["3월까지", "6월 이후"]),
+            "en": (
+                "How many members had no order by March 31, 2026 and one since June 1, 2026?",
+                ["by March 31, 2026", "since June 1, 2026"],
+            ),
+            "ja": (
+                "3月まで注文がなく、6月以降に注文した会員は何人?",
+                ["3月まで", "6月以降"],
+            ),
+        },
+        [["1"]],
+    ),
+    "the share of the first who are of the second": (
+        SHARE,
+        {},
+        {
+            "ko": ("3월까지 주문한 회원 중 6월 이후 주문한 비율은?", ["3월까지", "6월 이후"]),
+            "en": (
+                "What share of those who ordered by March 31, 2026 ordered since June 1, 2026?",
+                ["by March 31, 2026", "since June 1, 2026"],
+            ),
+            "ja": (
+                "3月までに注文した会員のうち6月以降も注文した割合は?",
+                ["3月まで", "6月以降"],
+            ),
+        },
+        [["0", "2", "0.0"]],
+    ),
+    "either of two": (
+        [_count("n", of=ORDERS)],
+        {"filters": [{"any_of": [TO_MARCH, SINCE_JUNE]}]},
+        {
+            "ko": ("3월까지이거나 6월 이후인 주문은 몇 건?", ["3월까지", "6월 이후"]),
+            "en": (
+                "How many orders are by March 31, 2026 or since June 1, 2026?",
+                ["by March 31, 2026", "since June 1, 2026"],
+            ),
+            "ja": ("3月までか6月以降の注文は何件?", ["3月まで", "6月以降"]),
+        },
+        [["3"]],
+    ),
+    "neither of two": (
+        [_count("n", of=ORDERS)],
+        {"filters": [{"none_of": [TO_MARCH, SINCE_JUNE]}]},
+        {
+            "ko": ("3월까지와 6월 이후를 뺀 주문은 몇 건?", ["3월까지", "6월 이후"]),
+            "en": (
+                "How many orders are left without those by March 31, 2026 and since June 1, 2026?",
+                ["by March 31, 2026", "since June 1, 2026"],
+            ),
+            "ja": ("3月までと6月以降を除いた注文は何件?", ["3月まで", "6月以降"]),
+        },
+        [["1"]],
+    ),
+    "a label for each": (
+        [_count("n", of=ORDERS)],
+        _split(("A", TO_MARCH), ("B", SINCE_APRIL)),
+        {
+            "ko": ("3월까지와 4월 이후로 나눈 주문 수는?", ["3월까지", "4월 이후"]),
+            "en": (
+                "Orders split into by March 31, 2026 and since April 1, 2026?",
+                ["by March 31, 2026", "since April 1, 2026"],
+            ),
+            "ja": ("3月までと4月以降に分けた注文数は?", ["3月まで", "4月以降"]),
+        },
+        [["A", "2"], ["B", "2"]],
+    ),
+}
+
+
+@pytest.mark.parametrize("language", ["ko", "en", "ja"])
+@pytest.mark.parametrize("form", list(APART))
+def test_two_periods_open_at_an_end_are_held_by_rows_kept_apart(form, language):
+    """Who left, who is new, who came back: the end of one's rows closes no other's."""
+    measures, more, said_so, rows = APART[form]
+    question, quotes = said_so[language]
+    found, given = _asked(question, _spec(quotes, *measures, **more))
+    assert (found.status, found.rows, len(given)) == ("answered", rows, 1)
+
+
+def test_a_day_written_with_its_month_by_name_is_that_day():
+    def held(quote: str, op: str, day: str) -> bool:
+        return not _lost([quote], _on("signup_on", op, day))
+
+    # The last day of a month, or its first, before it or on it.
+    assert held("by March 31", "<=", "2026-03-31") and held("by Mar 31", "<", "2026-04-01")
+    assert held("since August 1", ">=", "2026-08-01") and held("after July 31", ">", "2026-07-31")
+    assert held("until June 30, 2026", "<=", "2026-06-30") and held(
+        "by 30 June", "<=", "2026-06-30"
+    )
+    # Another day of it, another month's, another year's; and a month is no day of another.
+    assert not held("by March 31", "<=", "2026-03-15")
+    assert not held("by March 31", "<=", "2026-05-31")
+    assert not held("by March 31, 2025", "<=", "2026-03-31")
+    assert not held("1월", ">=", "2026-08-01") and not held("1月", ">=", "2026-08-01")
+    assert not held("the last 31 days", "<=", "2026-05-31")
+
+
+def test_a_period_of_rows_kept_apart_that_no_condition_holds_is_still_sent_back():
+    def lost(*measures: dict, **more: Any) -> list[str]:
+        asked = ["3월까지", "6월 이후"]
+        return list(unheld(SNAPSHOT, ", ".join(asked), _spec(asked, *measures, **more)).periods)
+
+    who, orders = _count("n"), _count("n", of=ORDERS)
+    # One left out, or another month in its place.
+    assert lost(who, rows_in=[_ordering(True, TO_MARCH)]) == ["6월 이후"]
+    assert lost(who, rows_in=[_ordering(False, SINCE_JUNE)]) == ["3월까지"]
+    other = [_ordering(True, TO_MARCH), _ordering(False, SINCE_APRIL)]
+    assert lost(who, rows_in=other) == ["6월 이후"]
+    # Both of the same rows, which no row is of: written so where either was asked.
+    assert lost(orders, filters=[TO_MARCH, SINCE_JUNE]) == ["3월까지", "6월 이후"]
+    assert lost(orders, filters=[{"all_of": [TO_MARCH, SINCE_JUNE]}]) == ["3월까지", "6월 이후"]
+
+
 def test_a_period_held_some_other_way_than_by_dates_compared_is_held():
     def held(quote: str, **more: Any) -> bool:
         return not unheld(SNAPSHOT, quote, _spec([quote], _count("수", of=ORDERS, **more)))
