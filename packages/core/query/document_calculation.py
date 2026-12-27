@@ -60,7 +60,7 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
 - every value it reads as a number, or keeps rows by, is one the words write (a day, however
   they write it), or a code the documents name with the words quoted that mean it (`_values`);
   and a rule said to be carried out that names a code is one it reads that code's column for
-  (`_uncounted`);
+  (`_uncounted`), and so is what the definition's own sentence says of one (`_own_uncounted`);
 - a day from which on the words say rows are counted so, with nothing said of those before it,
   is one they write, told by a date the catalog holds of those rows, and no condition of the
   calculation is on it (`_from_day`): it stands beside what is computed (HeldDefinition.since).
@@ -1794,6 +1794,7 @@ def held_to_words(
             view, "`definition`", [(own_words(p), "") for p in told], answered, (d, *named), reading
         ),
         *_uncounted(view, "`rules`", [(r.says, r.quote) for r in rules], use, (d, *named), reading),
+        *([] if told else _own_uncounted(view, d, named, reading)),
         *([] if same is not False else [_FORMULA_APART]),
         *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
         *_filled(reading),
@@ -2399,13 +2400,62 @@ def _uncounted(
 ) -> list[Fault]:
     """The rules (or statements) said to be carried out that name a code as the documents
     call it, where the calculation reads no column holding a code of that name: "those
-    called off are left out" is not done by one that never looks whether a stay was. A field
-    of a JSON column whose key is that code holds what is told of it. What the keys of such a
-    column are themselves called ("`pol` the pool") tells no row from another, and is no code
-    to a calculation that reads none of them. What a word `defined` says is the word ("Repair
-    cost" names no code called repair). `given`: each as the analysis words it, and in the
-    document's own words where those are others: two ways to say one thing. A name that a clause
-    left out says, and one of the two says nowhere else, is in that clause in the other too."""
+    called off are left out" is not done by one that never looks whether a stay was. `given`:
+    each as the analysis words it, and in the document's own words where those are others."""
+    named = _codes_unread(view, defined, reading)
+    found = {n: named(ways) for n, ways in enumerate(given, 1) if use[n] == "computed"}
+    told = "; ".join(f"{n} of {where}: {', '.join(names)}" for n, names in found.items() if names)
+    if not told:
+        return []
+    return [
+        Fault(
+            "rule_uncounted",
+            f"said to be computed, and the calculation reads no column that holds the codes "
+            f"named there ({told}). Write what is said of them as a condition on that column. "
+            "Named in passing, the clause is quoted in `left_out`; a rule the number is the "
+            "same without is unchanged, and one that changes it and cannot be written, "
+            "unwritten",
+        )
+    ]
+
+
+def _own_uncounted(
+    view: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    named: Sequence[DocumentDefinition],
+    reading: Reading,
+) -> list[Fault]:
+    """The codes a definition of one statement names itself ("the sum of the fees, but for those
+    called off"), of the tables its calculation reads and in no column it does: a number left
+    out is told back (`_numbers`), and so is this. Of several statements each is answered for.
+    What another table's codes are called is said in passing far more often than of a row."""
+    of = {table for p in reading.parts() for table, _ in _read_columns(p)}
+    names = _codes_unread(view, (d, *named), reading, of)((own_words(d), ""))
+    if not names:
+        return []
+    return [
+        Fault(
+            "code_uncounted",
+            f"its own words name codes of a table it reads, and it reads no column that holds "
+            f"them ({', '.join(names)}). Write what is said of them as a condition on that "
+            "column. Where they are named in passing, the clause is quoted in `left_out`",
+        )
+    ]
+
+
+def _codes_unread(
+    view: KnowledgeSnapshot,
+    defined: Sequence[DocumentDefinition],
+    reading: Reading,
+    tables: Collection[str] | None = None,
+) -> Callable[[tuple[str, str]], list[str]]:
+    """By what is said, in one or two ways to say one thing, the names the documents give the
+    codes of a column (of `tables`, or of any) that a calculation reads none of. A field of a
+    JSON column whose key is that code holds what is told of it. What the keys of such a column
+    are themselves called ("`pol` the pool") tells no row from another, and is no code to a
+    calculation that reads none of them. What a word `defined` says is the word ("Repair cost"
+    names no code called repair). A name that a clause left out says, and one of the two ways
+    says nowhere else, is in that clause in the other too."""
     from core.query.definition_choice import definitions_said
 
     read_ = {column for p in reading.parts() for column in _read_columns(p)}
@@ -2420,10 +2470,19 @@ def _uncounted(
                     continue
                 places[label.meaning.strip()].add((t.id, c.name))
                 under_key |= {label.meaning.strip()} if value in keys else set()
-    unread = [n for n, of in places.items() if n and n not in under_key and not of & read_]
+    unread = [
+        n
+        for n, of in places.items()
+        if n and n not in under_key and not of & read_
+        if tables is None or any(table in tables for table, _ in of)
+    ]
     # As written: a guest some call a walk-in is any guest, not the code named so.
-    said = definitions_said(view, unread, as_written=True)
+    by_themselves = definitions_said(view, unread, as_written=True)
     aside = [*(o.word for o in defined), *(x.quote for x in reading.record.aside)]
+
+    def said(words: str) -> list[str]:  # "called-off stays" as "stays called off"
+        found = {*by_themselves(f"{words}\n{words.replace('-', ' ')}")}
+        return [n for n in unread if n in found or _with_an_ending(n, words)]
 
     def left(words: str) -> str:
         for of in sorted(aside, key=len, reverse=True):
@@ -2440,20 +2499,14 @@ def _uncounted(
         still = [{*said(words)} for words in rest]
         return [n for n in found if n not in in_passing or all(n in each for each in still)]
 
-    found = {n: named(ways) for n, ways in enumerate(given, 1) if use[n] == "computed"}
-    told = "; ".join(f"{n} of {where}: {', '.join(names)}" for n, names in found.items() if names)
-    if not told:
-        return []
-    return [
-        Fault(
-            "rule_uncounted",
-            f"said to be computed, and the calculation reads no column that holds the codes "
-            f"named there ({told}). Write what is said of them as a condition on that column. "
-            "Named in passing, the clause is quoted in `left_out`; a rule the number is the "
-            "same without is unchanged, and one that changes it and cannot be written, "
-            "unwritten",
-        )
-    ]
+    return named
+
+
+def _with_an_ending(name: str, words: str) -> bool:
+    """Whether words write a name with the ending Korean puts on it to say it of a thing:
+    "취소된", called off, of the code called 취소. One syllable begins too many words."""
+    written = rf"(?<![^\W\d_]){re.escape(name)}(?=[가-힣])"
+    return len(name) > 1 and "가" <= name[-1] <= "힣" and re.search(written, words) is not None
 
 
 def _keys_unread(

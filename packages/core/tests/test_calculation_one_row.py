@@ -184,6 +184,12 @@ def kept(sql: str | None, **more) -> dict:
 
 
 def read_as(d: DocumentDefinition, wrote: dict, *rules: Rule, view=BELLS, named=()):
+    """What is held of it. A state its words name and the calculation does not look at is told
+    to be named in passing: whether it is is no matter of which row counts."""
+    if "notes.state" not in str(wrote):
+        states = [w for w in ("rung", "missed", "struck out") if any(w in q for q in d.quotes)]
+        aside = [{"quote": w, "why": "note"} for w in states]
+        wrote = wrote | ({"left_out": [*wrote.get("left_out", []), *aside]} if aside else {})
     return held_to_words(view, d, list(named), wrote, rules)
 
 
@@ -1143,7 +1149,7 @@ def two(wrote: dict, first: dict, second: dict) -> bool:
 
 FULL = defined(
     "Strokes rung", *STROKES["en"].quotes, VOID["en"], "A ringing is of one tower and one ringer."
-)
+).model_copy(update={"kind": "metric"})
 NOT_VOID = {"among": "notes.state <> 'V'", "among_said": VOID["en"]}
 TIMED = {"among": "notes.noted_at IS NOT NULL", "among_said": VOID["en"]}
 SUM = made("SUM(notes.strokes)", codes=[OF_VOID])

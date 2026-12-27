@@ -903,6 +903,70 @@ def test_a_code_named_in_a_clause_left_out_of_one_wording_of_a_rule_is_in_the_ot
         assert faults(takings, aside, other) == ["rule_uncounted"]
 
 
+# What a sentence leaves out by the name of a code, as each language writes it of a thing; and
+# one that names the code in passing, with the clause that does.
+BUT_FOR = {
+    "en": ("Takings are the prices of the stays, but for those called off.", "called off"),
+    "en, joined": ("Takings are the prices of the stays. Called-off stays are out.", "called off"),
+    "ko": ("매출은 취소 건을 뺀 숙박 요금의 합이다.", "취소"),
+    "ko, with an ending": ("매출은 숙박 요금의 합이다. 취소된 숙박은 넣지 않는다.", "취소"),
+    "ja": ("売上は、取消の宿泊を除いた料金の合計である。", "取消"),
+    "ja, with an ending": ("売上は料金の合計である。取消された宿泊は入れない。", "取消"),
+}  # fmt: skip
+
+
+def called_so(names: dict[str, str]):
+    """The stays and the trips of a hotel, with what its guide calls the code X of each."""
+    of = [column("trip_id", "string", "identifier"), column("state", "string", "code")]
+    known = snapshot([STAYS, table("hotel.trips", of, key_columns=["trip_id"])])
+    labels = [
+        {"table": at, "column": "state", "value": "X", "label": name} for at, name in names.items()
+    ]
+    known._document_definitions = [
+        definition("States", "The states.", structure={"mapped": True, "code_labels": labels})
+    ]
+    return with_document_labels(known)
+
+
+@pytest.mark.parametrize("said", BUT_FOR)
+def test_what_a_definition_leaves_out_by_the_name_of_a_code_is_looked_at(said):
+    """By its own sentence as by a rule's: what is left out of a number in words was held with
+    it in, though both readings dropped it alike."""
+    words, called = BUT_FOR[said]
+    view = called_so({"hotel.stays": called})
+    takings = definition("Takings", words, kind="metric")
+    total = over("sum", "takings", column="price")
+
+    def told(wrote: dict, *rules: Rule) -> list[str]:
+        d = definition("Takings", "Takings are what the stays paid.") if rules else takings
+        found = read_as(d, wrote, *rules, view=view)
+        return [] if isinstance(found, ReadCalculation) else [f.code for f in found]
+
+    assert told(measures(total)) == ["code_uncounted"]
+    kept = over("sum", "takings", where("!=", "X"), column="price")
+    written = "Called-off" if "Called-off" in words else called
+    code = {"codes": [quoted("X", written)]}
+    assert told(measures(kept, **code)) == []
+    aside = {"left_out": [{"quote": written, "why": "note"}]}
+    assert told(measures(total, **aside)) == []
+    # So it is of a rule said to be carried out.
+    use = {"rules": uses("computed")}
+    assert told(measures(total, **use), Rule(words)) == ["rule_uncounted"]
+    assert told(measures(kept, **use, **code), Rule(words)) == []
+
+
+def test_a_code_of_a_table_a_definition_does_not_read_is_said_in_passing():
+    """In its own words: a rule answers for each code it names, wherever that is."""
+    says = "Guests are those the stays were for, a trip called off or not."
+    d = definition("Guests", says, kind="metric")
+    guests = measures(over("sum", "guests", column="guests"))
+    found = read_as(d, guests, view=called_so({"hotel.trips": "called off"}))
+    assert isinstance(found, ReadCalculation) and found.held, found
+    both = called_so({"hotel.trips": "called off", "hotel.stays": "called off"})
+    [fault] = read_as(d, guests, view=both)
+    assert fault.code == "code_uncounted" and "(called off)" in fault.said
+
+
 def test_a_rule_that_changes_the_number_and_is_not_written_leaves_it_its_words():
     dropped = measures(over("sum", "Takings", column="price"), rules=uses("unwritten"))
     found = read_as(TAKINGS, dropped, OFF)
