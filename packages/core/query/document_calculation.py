@@ -51,7 +51,10 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   words write is in it or in a clause it quotes exactly as no part of the calculation
   (`_numbers`); where code reads the written formula itself, both compute one value (`_formula`).
   Of one written in letters ("twelve") it quotes the letters, with what they come to: they
-  stand in the words (`_in_letters`), and two readings take them for one number (`_one_number`);
+  stand in the words (`_in_letters`), and two readings take them for one number (`_one_number`).
+  So it does of a unit the column is not kept in, with how many of the column's own that is: the
+  "20kHz" of a column of hertz is 20000 there (`_in_another_unit`). The "80%" of a column the
+  catalog keeps in % is 80, and no part of a whole (`_off_its_unit`);
 - every column and table the written formula names is read by it, a key aside: a key is the
   group the words compute it for, which is the question's to say (`_names`);
 - every value it reads as a number, or keeps rows by, is one the words write (a day, however
@@ -103,9 +106,9 @@ import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Context, Decimal
 from itertools import pairwise, permutations
 from types import MappingProxyType
 from typing import Any, Literal
@@ -814,6 +817,8 @@ class Reading:
     over: Each | None = None
     # The one row of each thing that all of it is of.
     one_row: OneRow | None = None
+    # The units the catalog keeps the columns it reads in.
+    kept_in: frozenset[str] = frozenset()
 
     def parts(self) -> list[BaseModel]:
         """What it computes, to be walked."""
@@ -850,7 +855,7 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
         measures = reader.figures([(m.label, m.sql) for m in record.measures])
     else:
         return None
-    return Reading(
+    reading = Reading(
         record,
         figure,
         condition,
@@ -863,6 +868,9 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
         reader.over,
         reader.one_row,
     )
+    read_ = {column for p in reading.parts() for column in _read_columns(p)}
+    units = (c.unit for t in view.tables for c in t.columns if c.unit and (t.id, c.name) in read_)
+    return replace(reading, kept_in=frozenset(units))
 
 
 def _labels(reader: Reader, classes: Sequence[Class]) -> Labels:
@@ -1780,6 +1788,7 @@ def held_to_words(
         *_numbers(
             view, d, named, reading, same is True, rules, [*done, *of_columns], named_codes, meant
         ),
+        *_off_its_unit(view, reading, known),
         *([] if held is None else _names(view, d, named, reading, held)),
         *_called(reading, whole),
         *_rest(reading, whole),
@@ -2757,7 +2766,9 @@ def _numbers(
     ):
         told = (
             f"numbers the words do not write: {_listed(invented)}. One they write in letters is "
-            "told in `numbers`, and a share is the part it is: 3% is 0.03, not times 100 to show it"
+            "told in `numbers`, and so are the letters of a unit the column is not kept in, with "
+            "how many of its own that is (20kHz of a column of hertz: `kHz`, 1000). A share is the "
+            "part it is: 3% is 0.03, not times 100 to show it"
         )
         if any(_is_number(v) and Decimal(v) in invented for _, _, v in named_codes):
             told += f". {_QUOTE_IT}"
@@ -2809,6 +2820,7 @@ def _numbers(
     asked = _off_units(_without_written(view, _in_digits(_powers(asked)), reading, written))
     percent = {Decimal(n): Decimal(n) / 100 for n in _SHARE.findall(asked)}
     put_on = _signed_shares(asked)
+    units = _in_another_unit(reading, own)
     unused = sorted(
         n
         for n in written_numbers(_PLACED.sub(" ", asked))
@@ -2816,6 +2828,7 @@ def _numbers(
         and -n not in written
         and percent.get(n) not in written
         and not (n / 100 in put_on and 1 + n / 100 in written)
+        and written.isdisjoint(units.get(n, ()))
     )
     if unused:
         faults.append(
@@ -2835,7 +2848,8 @@ def _says(reading: Reading, words: str) -> set[Decimal]:
     not write: that is written as one less it (_structural)."""
     letters = {exact(n.value) for n in _spelled(reading, words)}
     shares = _signed_shares(words) | {n for n in letters if 0 < n < 1}
-    return _said(words) | letters | {n / 100 for n in letters} | {1 + n for n in shares}
+    units = {n for of in _in_another_unit(reading, words).values() for n in of}
+    return _said(words) | letters | {n / 100 for n in letters} | {1 + n for n in shares} | units
 
 
 def _signed_shares(words: str) -> set[Decimal]:
@@ -2858,16 +2872,65 @@ def _spelled(reading: Reading, words: str) -> list[NumberSaid]:
         and n.value != 1
         and said
         and not any(map(str.isdecimal, said))
-        and _stands(n.words.strip(), words, unit=_power_of_ten(n.value))
+        and _stands(n.words.strip(), words, unit=_power_of_ten(n.value), units=reading.kept_in)
     ]
 
 
+def _in_another_unit(reading: Reading, words: str, *of: NumberSaid) -> dict[Decimal, set[Decimal]]:
+    """What each number written with the letters of a unit after it comes to in another, where a
+    reading tells those letters as how many of that one it is: "20kHz" as 20000, `kHz` told as
+    1000, and "1.5時間" as 90 of a column of minutes. `of`: by those it tells alone."""
+    found: dict[Decimal, set[Decimal]] = defaultdict(set)
+    for unit in of or _spelled(reading, words):
+        letters = r"\s+".join(map(re.escape, unit.words.split()))
+        for m in re.finditer(rf"{_COUNTED}[\s-]?{letters}", words, re.IGNORECASE):
+            for n in written_numbers(m[1]):
+                found[n].add(_TWELVE.multiply(n, exact(unit.value)))
+    return found
+
+
+# A number before what it counts; and the digits its product with how many of one unit another is
+# are told apart by (a third of a hundred thirds is what a DOUBLE holds of it).
+_COUNTED = r"(?<![A-Za-z0-9_.,])(\d+(?:[.,]\d+)*)"
+_TWELVE = Context(prec=12)
+
+
+def _off_its_unit(view: KnowledgeSnapshot, reading: Reading, words: str) -> list[Fault]:
+    """The limits held to a column as the hundredth of a number the words write with the very
+    sign, or word, the catalog keeps that column in: 80% of a column of % is 80. It is no part of
+    a whole there, as it is of a column of no unit ("80%" of a rate from 0 to 1)."""
+    units = {(t.id, c.name): c.unit for t in view.tables for c in t.columns if c.unit}
+    said = unicodedata.normalize("NFKC", words)
+    off: dict[str, None] = {}
+    for table, column, value in _limits_of(reading):
+        unit = unicodedata.normalize("NFKC", units.get((table, column)) or "").strip()
+        if not unit or value in written_numbers(said):
+            continue
+        for m in re.finditer(rf"{_COUNTED}\s?\\?{re.escape(unit)}", said, re.IGNORECASE):
+            if value * 100 in written_numbers(m[1]):
+                off[f"{column} is kept in {unit}, as the words write it: {m[1]}, not {value}"] = (
+                    None
+                )
+    return [Fault("off_its_unit", "; ".join(off))] if off else []
+
+
+def _limits_of(reading: Reading) -> Iterator[tuple[str, str, Decimal]]:
+    """Each number a column as it stands is held against, with its table."""
+    for _, m in (x for p in reading.parts() for x in _walk(p)):
+        if isinstance(m, Condition):
+            yield from ((m.table, m.column, Decimal(v)) for v in _each(m.value) if _is_number(v))
+        elif isinstance(m, NumbersCompared) and m.value is not None and m.expression.column:
+            yield m.expression.column.table, m.expression.column.column, exact(m.value)
+
+
 def _in_letters(reading: Reading, words: str, needed: Set[Decimal]) -> dict[str, float]:
-    """Of the numbers it writes that words have to say, those they say in letters."""
+    """Of the numbers it writes that words have to say, those they say in letters, and how many
+    of one unit another is, where it wrote a number of theirs in that one."""
     return {
         n.words: n.value
         for n in _spelled(reading, words)
         if needed & {v := exact(n.value), v / 100, 1 + v}
+        or any(needed & each for each in _in_another_unit(reading, words, n).values())
     }
 
 
@@ -2877,12 +2940,14 @@ def _power_of_ten(n: float) -> bool:
     return digits == (1,)
 
 
-def _stands(letters: str, words: str, *, unit: bool = False) -> bool:
+def _stands(letters: str, words: str, *, unit: bool = False, units: Collection[str] = ()) -> bool:
     """Whether letters stand in words as a word by itself. After them another word may be
     written on ("五分", "세시간", "five-minute"); before them none, where a script leaves spaces
-    between its words, and no numeral where it leaves none ("三" of "十三"). Letters that say
-    how many of one unit another is (`unit`) are written together with it in every script: they
-    stand where the words say that unit by itself too ("kilo" of kilohertz, beside hertz)."""
+    between its words, and of a numeral no other one ("三" of "十三"). Letters that say how many
+    of one unit another is (`unit`) are written together with it in every script: they stand
+    where the words say that unit by itself too ("kilo" of kilohertz, beside hertz). A number in
+    digits before them is what is counted in it ("20kHz"); and the unit the catalog keeps a column
+    in (`units`) is as one the words say."""
     written_so = r"\s+".join(map(re.escape, letters.split()))
     for m in re.finditer(written_so, words, re.IGNORECASE):
         before, after = words[: m.start()][-2:], words[m.end() :][:1]
@@ -2891,12 +2956,17 @@ def _stands(letters: str, words: str, *, unit: bool = False) -> bool:
             continue
         if _LATIN.match(letters[-1]) and _LATIN.match(after):
             of = _LATIN_WORD.match(words, m.end())
-            if not unit or of is None or not _stands(of[0], words):
+            if not unit or of is None or not (of[0] in units or _stands(of[0], words)):
                 continue
-        if any(unicodedata.numeric(x, None) is not None for x in (before[-1:], after) if x):
+        if _is_numeral(after) or (_is_numeral(before[-1:]) and _is_numeral(letters[:1])):
             continue
         return True
     return False
+
+
+def _is_numeral(letter: str) -> bool:
+    """Whether a letter is of a number by itself, a digit or one of a script's own ("十")."""
+    return bool(letter) and unicodedata.numeric(letter, None) is not None
 
 
 # Scripts that leave spaces between their words, and those that leave none.

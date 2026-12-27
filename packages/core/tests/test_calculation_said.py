@@ -4,6 +4,7 @@ piece of work or another figure said in passing has none, in whatever language i
 Synthetic tables and definitions; the models are fakes."""
 
 import json
+import re
 
 import pytest
 from figure_sql import as_written
@@ -428,6 +429,89 @@ def test_letters_joined_to_a_unit_stand_where_the_words_say_the_unit_too(said, l
     [told] = [dc.NumberSaid(words=letters, value=n)]
     reading = dc.Reading(dc.Record(kind="none", numbers=[told]), None, None, None)
     assert bool(dc._spelled(reading, d.meaning)) is stand
+
+
+# A limit told in another unit than its column is kept in, the letters of that unit right after
+# the number or a space on: how many of the column's one is, and what the limit is in those.
+OTHER_UNITS = {
+    "en": ("A check is loud where it hums at 20kHz or more.", "kHz", 1000, 20000),
+    "en, apart": ("A loud check hums at 20 kilohertz or more.", "kilohertz", 1000, 20000),
+    "ko": ("20킬로헤르츠 이상으로 울린 점검은 시끄러운 점검이다.", "킬로헤르츠", 1000, 20000),
+    "ja": ("20キロヘルツ以上で鳴った点検をうるさい点検という。", "キロヘルツ", 1000, 20000),
+    "en, hours": ("A check is loud where it hums for 1.5 hours or more.", "hours", 60, 90),
+    "ko, hours": ("1.5시간 이상 울린 점검은 시끄러운 점검이다.", "시간", 60, 90),
+    "ja, hours": ("1.5時間以上鳴った点検をうるさい点検という。", "時間", 60, 90),
+    "en, a part": ("A check is loud where it hums for 90min or more.", "min", 1 / 60, 1.5),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("told", OTHER_UNITS)
+def test_a_limit_in_another_unit_is_written_in_the_column_s(told):
+    said, letters, many, limit = OTHER_UNITS[told]
+    d, of = definition("Loud check", said), {"words": letters, "value": many}
+
+    def read(sql: str, *numbers: dict):
+        wrote = {"kind": "condition", "condition": f"checks.noise >= {sql}", "says_how": said}
+        return read_as(d, wrote | {"numbers": [*numbers]})
+
+    [number] = re.findall(r"[\d.]*\d", said)
+    worked_out, as_said = read(limit, of), read(f"{number} * {many}", of)
+    assert worked_out.held and worked_out.in_letters == as_said.in_letters == {letters: many}
+    assert dc.alike(PLANT, *(HeldDefinition.model_validate(r.held) for r in (worked_out, as_said)))
+    # Told by nothing, as another many, or of letters the words do not write, it is no number of
+    # theirs.
+    for numbers in ([], [of | {"value": many * 2}], [of | {"words": letters[:-1] + "x"}]):
+        assert "number_invented" in codes_of(read(limit, *numbers))
+
+
+def test_the_letters_of_a_unit_are_those_after_the_number():
+    said = "A check is loud where it hums 20 times. How loud is told in kHz."
+    wrote = {"kind": "condition", "condition": "checks.noise >= 20000", "says_how": said[:39]}
+    found = read_as(definition("Loud check", said), wrote | {"numbers": [KILO]})
+    assert codes_of(found) == ["number_invented", "number_unused"]
+
+
+KILO = {"words": "kHz", "value": 1000}
+
+
+def plant(unit: str | None):
+    checks = next(t for t in PLANT.tables if t.id == "plant.checks")
+    kept = [c.model_copy(update={"unit": unit}) if c.name == "noise" else c for c in checks.columns]
+    others = [t for t in PLANT.tables if t.id != "plant.checks"]
+    return PLANT.model_copy(
+        update={"tables": [*others, checks.model_copy(update={"columns": kept})]}
+    )
+
+
+@pytest.mark.parametrize(("unit", "held"), [("Hz", True), ("dB", False), (None, False)])
+def test_how_many_of_a_unit_another_is_stands_by_the_unit_the_catalog_keeps(unit, held):
+    """The `k` of 20kHz is said to be a thousand where the column is of Hz."""
+    said = "A check is loud where it hums at 20kHz or more."
+    wrote = {"kind": "condition", "condition": "checks.noise >= 20 * 1000", "says_how": said}
+    k = {"words": "k", "value": 1000}
+    found = read_as(definition("Loud check", said), wrote | {"numbers": [k]}, view=plant(unit))
+    assert bool(codes_of(found)) is not held
+
+
+@pytest.mark.parametrize(
+    ("said", "unit", "limit", "codes"),
+    [
+        ("A check is loud where its noise is 80% or more.", "%", 80, []),
+        ("A check is loud where its noise is 80% or more.", "%", 0.8, ["off_its_unit"]),
+        ("소음이 80% 이상인 점검은 시끄러운 점검이다.", "%", 0.8, ["off_its_unit"]),
+        ("소음이 80퍼센트 이상인 점검은 시끄러운 점검이다.", "퍼센트", 0.8, ["off_its_unit"]),
+        ("騒音が80%以上の点検をうるさい点検という。", "\uff05", 0.8, ["off_its_unit"]),
+        ("騒音が80パーセント以上の点検をうるさい点検という。", "パーセント", 80, []),
+        # Of a column of no unit, or of another, it is the part that it is.
+        ("A check is loud where its noise is 80% or more.", None, 0.8, []),
+        ("A check is loud where its noise is 80% or more.", "ratio", 0.8, []),
+        # As it is where the words write that number too.
+        ("A check is loud where its noise is 80% or more, that is 0.8.", "%", 0.8, []),
+    ],
+)  # fmt: skip
+def test_a_limit_in_the_very_unit_of_the_column_is_the_number_written(said, unit, limit, codes):
+    wrote = {"kind": "condition", "condition": f"checks.noise >= {limit}", "says_how": said}
+    assert codes_of(read_as(definition("Loud check", said), wrote, view=plant(unit))) == codes
 
 
 @pytest.mark.parametrize(
