@@ -97,14 +97,17 @@ def known():
     return shot
 
 
-def by_city(**more) -> dict:
+def by_city(by_hand: bool = False, **more) -> dict:
+    """The points by city, by the definition's id or written out as its words say."""
+    written = POINTS.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
     return {
         "answerable": True,
+        "used_terms": [WORD],
         "measures": [
             {
                 "table": STAYS,
                 "aggregation": "sum",
-                "expression": {"definition": ID},
+                "expression": written if by_hand else {"definition": ID},
                 "label": "points",
             }
         ],
@@ -145,11 +148,11 @@ class Conversation:
         self.runner.run({"project_id": "p", "question_id": id})
         return self.questions.get("p", id).answer
 
-    def reply(self, **said):
+    def reply(self, spec: dict | None = None, **said):
         """The last question replied to, and asked again with the reply."""
         id = f"q-{self.asked}"
         update(self.questions, "p", id, lambda q: q.model_copy(update={"status": "clarified"}))
-        return self.ask(term_answer=TermAnswer(question_id=id, **said))
+        return self.ask(spec=spec, term_answer=TermAnswer(question_id=id, **said))
 
 
 def points(answer) -> list[float]:
@@ -182,14 +185,21 @@ def test_the_value_is_asked_of_once_and_the_number_given_is_the_conversation_s()
 LONG = {"table": STAYS, "column": "nights", "op": ">", "value": "1"}
 
 
-@pytest.mark.parametrize("said", [{"option": 0}, {"text": "leave them out"}, {"text": "no idea"}])
-def test_left_out_as_asked_each_answer_after_it_says_how_many_rows_are(said):
+# A reply that gives no number and picks no option is the writer's to read, who writes the
+# calculation out by its words.
+@pytest.mark.parametrize(
+    ("said", "by_hand"),
+    [({"option": 0}, False), ({"text": "leave them out"}, False), ({"text": "no idea"}, True)],
+)
+def test_left_out_as_asked_each_answer_after_it_says_how_many_rows_are(said, by_hand):
     talk = Conversation()
     assert talk.ask().status == "needs_clarification"
-    out = talk.reply(**said)
+    out = talk.reply(spec=by_city(by_hand), **said)
     assert points(out) == [3.0, 8.0]
     assert left_out(out) == [{"column": "Room type", "values": "'dorm'", "rows": "3", "of": "6"}]
-    later = talk.ask("And for stays of over a night?", spec=by_city(filters=[LONG]))
+    [sent] = [json.dumps(c, ensure_ascii=False) for c in talk.model.calls]
+    assert (ID not in sent) is by_hand and ("no idea" in sent) is by_hand
+    later = talk.ask("And for stays of over a night?", spec=by_city(by_hand, filters=[LONG]))
     assert points(later) == [3.0, 6.0]
     assert left_out(later) == [{"column": "Room type", "values": "'dorm'", "rows": "2", "of": "4"}]
 

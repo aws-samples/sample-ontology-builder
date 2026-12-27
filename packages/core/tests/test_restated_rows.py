@@ -2011,8 +2011,11 @@ def test_a_definition_written_by_hand_is_told_with_what_is_not_read():
     total = {"aggregation": "sum", "table": "plant.repairs", "expression": by_hand, "label": "t"}
     asked = spec(total, ref(RATE, excluded_terms=["재작업"]))
     view = world(RATE, terms=[*CONCEPTS, held])
-    sent = read_held(view, asked, "?", may_send_back=True).correction
+    sent = read_held(view, asked, "걸린 시간은?", may_send_back=True).correction
     assert "[held.hand_written]" in sent and f"[{CONSTANT}]" in sent
+    # Told for another question, it is held to none that does not say its word.
+    sent = read_held(view, asked, "?", may_send_back=True).correction
+    assert "[held.hand_written]" not in sent and f"[{CONSTANT}]" in sent
 
 
 # A stored spec, read again.
