@@ -33,6 +33,10 @@ test_trino_conformance.py):
   format is another syntax, its printf the same.
 - MAP_AGG is a map of the pairs whose key is not NULL: DuckDB makes one of a list of pairs, and
   fails on a key met twice. Not yet pinned by a recorded Athena answer.
+- A CASE, an IF or a COALESCE gives values of one type on Trino, and a text is no other:
+  `CASE WHEN x < 0 THEN '0' ELSE x END` of a number is refused before it runs (TYPE_MISMATCH).
+  DuckDB reads the text as the number, so it fails here too, where what is written says which
+  each is (_kind). A column's own type is not known here: one beside a text runs.
 - A text in exponents cast to a DECIMAL rounds as the number it writes on Trino: DuckDB 1.5
   rounds one below a tenth of the last place by its first digit ('6.5e-05' to two places is
   0.01). It is read at the most places the digits before the point leave room for, which
@@ -52,6 +56,47 @@ SEQUENCE_MOST = 10_000  # Trino's (lower_calendar.SEQUENCE_MOST)
 EARTH_RADIUS_M = 6_371_010.0  # Trino's (GeoFunctions.EARTH_RADIUS_KM * 1000)
 _COMPLETE_UNITS = {"YEAR", "DAY", "HOUR", "MINUTE", "SECOND", "MILLISECOND"}
 _COMPUTED = (exp.AggFunc, exp.Binary, exp.Case, exp.If, exp.Paren, exp.Neg)
+
+
+_NUMBERS = {"BIGINT", "INT", "SMALLINT", "TINYINT", "DOUBLE", "FLOAT", "DECIMAL"}
+_TEXTS = {"VARCHAR", "CHAR", "TEXT"}
+_NUMBER_OF = (exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Neg, exp.Sum, exp.Avg, exp.Count, exp.Round)
+_TEXT_OF = (exp.Concat, exp.DPipe, exp.Lower, exp.Upper, exp.JSONExtractScalar)
+
+
+class TypeMismatch(ValueError):
+    """What Trino refuses before it runs for the types of what is written."""
+
+
+def _branches(node: exp.Expression) -> list[exp.Expression]:
+    if isinstance(node, exp.Case):
+        return [i.args["true"] for i in node.args["ifs"]] + [d for d in [node.args["default"]] if d]
+    if isinstance(node, exp.If):
+        return [b for b in (node.args["true"], node.args.get("false")) if b is not None]
+    return [node.this, *node.expressions]
+
+
+def _kind(node: exp.Expression) -> str:
+    """Whether what is written is a "number" or a "text", "" where it does not say."""
+    node = node.unnest()
+    if isinstance(node, exp.Literal):
+        return "text" if node.is_string else "number"
+    if isinstance(node, (exp.Cast, exp.TryCast)):
+        name = node.to.this.name
+        return "number" if name in _NUMBERS else "text" if name in _TEXTS else ""
+    if isinstance(node, (exp.Case, exp.If, exp.Coalesce)):
+        return next((kind for kind in map(_kind, _branches(node)) if kind), "")
+    return (
+        "number" if isinstance(node, _NUMBER_OF) else "text" if isinstance(node, _TEXT_OF) else ""
+    )
+
+
+def _of_one_type(tree: exp.Expression) -> None:
+    for node in tree.find_all(exp.Case, exp.If, exp.Coalesce):
+        if isinstance(node.parent, exp.Case) and isinstance(node, exp.If):
+            continue  # a WHEN of its CASE
+        if {"number", "text"} <= {_kind(b) for b in _branches(node)}:
+            raise TypeMismatch(f"TYPE_MISMATCH: values of one type: {node.sql('trino')[:200]}")
 
 
 def _rewrite(node: exp.Expression) -> exp.Expression:
@@ -194,6 +239,7 @@ def to_duckdb(sql: str) -> str:
     the nodes under it, so a rewrite that wraps a node's children (a cast's rounding) keeps
     their own (a percentile in it): one translation of a construct, whatever surrounds it."""
     tree = sqlglot.parse_one(sql, read="trino")
+    _of_one_type(tree)
     # Reversed depth-first order: every node after all of its descendants.
     for node in reversed(list(tree.walk(bfs=False))):
         rewritten = _rewrite(node)

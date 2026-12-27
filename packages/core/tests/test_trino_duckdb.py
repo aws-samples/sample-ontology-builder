@@ -3,7 +3,7 @@ surrounds it: a rewrite of a node keeps the rewrites of the nodes under it."""
 
 import duckdb
 import pytest
-from trino_duckdb import to_duckdb
+from trino_duckdb import TypeMismatch, to_duckdb
 
 ROWS = "(VALUES (1, 'a'), (5, 'a'), (9, 'a'), (2, 'b'), (8, 'b')) AS t(x, g)"
 
@@ -23,6 +23,43 @@ def test_a_percentile_is_the_value_at_its_rank_whatever_surrounds_it(figure):
     assert "APPROX_QUANTILE" not in translated.upper()
     # Rank floor(0.9 * n) of the sorted values: a's third of three, b's second of two.
     assert duckdb.connect().execute(translated).fetchall() == [("a", 9), ("b", 8)]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "CASE WHEN x > 5 THEN '0' ELSE CAST(x AS DOUBLE) END",
+        "CASE WHEN x > 5 THEN x / 2.0 WHEN x > 1 THEN '0' END",
+        "IF(x > 5, '0', x * 2)",
+        "COALESCE(CAST(x AS BIGINT), '0')",
+        "AVG(CASE WHEN x > 5 THEN '0' ELSE (CASE WHEN x > 1 THEN NULL ELSE 1.5 END) END)",
+        "CAST(CASE WHEN x > 5 THEN '0' ELSE (x + 1) END AS BIGINT)",
+        "COALESCE(CAST(g AS VARCHAR), 0)",
+    ],
+)
+def test_values_of_two_types_are_refused_as_trino_refuses_them(written):
+    """DuckDB reads the text as the number, and so gave an answer no warehouse gives: SQL made
+    of `IF(?x < 0, 0, ?x)`, whose 0 it writes '0' (2026-12-27: 20 of 4,004 stored answers)."""
+    with pytest.raises(TypeMismatch, match="TYPE_MISMATCH"):
+        to_duckdb(f"SELECT {written} AS v FROM {ROWS}")
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "CASE WHEN x > 5 THEN 0 ELSE CAST(x AS DOUBLE) END",
+        "CASE WHEN g = 'a' THEN 'first' WHEN g = 'b' THEN g ELSE CAST(x AS VARCHAR) END",
+        "CASE WHEN g = '0' THEN 1 ELSE 2.5 END",
+        "IF(x > 5, NULL, 'low')",
+        "COALESCE(NULLIF(g, 'a'), 'none')",
+        "COALESCE(SUM(x), 0)",
+        # Its type is the column's, which is not known here.
+        "CASE WHEN x > 5 THEN '0' ELSE g END",
+    ],
+)
+def test_values_of_one_type_run(written):
+    grouped = " GROUP BY g" if "SUM(" in written else ""
+    duckdb.connect().execute(to_duckdb(f"SELECT {written} AS v FROM {ROWS}{grouped}")).fetchall()
 
 
 def test_a_rewrite_inside_a_percentile_is_kept_too():
