@@ -1,0 +1,353 @@
+"""The one row a document counts of each thing, held to its words (definition table cond.one_row).
+
+"A card that is wrong is written again, and the last one counts", "the same ringing is now and
+then noted twice": every figure of such a table is of one row of each thing, and of all its rows
+it is another number that looks as right. A reading tells that row apart from what it computes
+(`OneRowSaid`) and writes the rest as if the table held no other row of the thing, so that no
+part of it can forget the row, or pick it another way. Code holds what it told to the words, and
+writes it into the calculation:
+
+- the clause that says one of them counts stands in the words the calculation is written by;
+- what says which thing a row is of is told by the words as what gathers the rows of a thing is
+  (core.query.document_things): each key or code the rows are alike in is of a thing they name,
+  the clause and what it stands in before the rest of them, or of the one thing the rows are of
+  at all. Where every row is a thing by itself there is nothing to pick (`astray`);
+- a date the clause names is what the rows are put in order by, where it names one. Which column
+  says the order the clause seldom names otherwise ("the last one"), nor by which day two rows
+  are of one day: two readings agree on that, as on the rest;
+- the rows that cannot be the one at all (`among`) are told by columns of the same table, and a
+  clause of the words says that they cannot. What the row has to be once it is picked is a
+  condition like any other, and gives another number: an older row that is so counts for none;
+- it is written into every figure of the rows of that table, and of rows that each belong to one
+  of its, as a condition a question computes (`placed`). A figure of rows that belong to them,
+  beside one of theirs, that says nothing of them, may be of all its rows: that is not computed.
+
+Two readings pick one row where they say the same things are told apart, the same order, and
+rows that are the same can be it (`told_by_columns`): that a row is picked is no more to a row
+made up for the two (core.query.same_figures) than that a column holds something.
+"""
+
+import re
+from collections.abc import Sequence, Set
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.document_things import (
+    Words,
+    _called_by,
+    _column,
+    _column_names,
+    _kinds,
+    _names,
+    _one_a_row,
+    _refers,
+    _said,
+)
+from core.query.held import HeldDefinition, only_where
+from core.query.plan.held import _rewritten, _walk
+from core.query.same_figures import conditions_alike
+from core.query.spec import (
+    ColumnRef,
+    Condition,
+    ConditionTree,
+    Expression,
+    Measure,
+    OneRow,
+    RowOrder,
+    condition_columns,
+)
+from core.query.written_sql import NotComputed, NotRead, Reader
+
+type Rows = Condition | ConditionTree
+
+
+class OneRowSaid(BaseModel):
+    """The one row that counts of several rows of one thing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    quote: str = Field(description="the clause that says one of them counts, copied exactly")
+    each: list[str] = Field(
+        min_length=1,
+        max_length=4,
+        description="what the rows of one thing are alike in, each table.column: every column "
+        "that says which thing a row is of",
+    )
+    order: list[str] = Field(
+        default=[],
+        max_length=5,
+        description="what tells which of them counts, the deciding column first: "
+        "`table.column DESC` for the last, `table.column ASC` for the first. Empty only where the "
+        "words say no more than that the same is written several times",
+    )
+    among: str | None = Field(
+        default=None,
+        description="only where the words say that some rows cannot be the one: those that can, "
+        "one SQL condition on that table's own columns",
+    )
+    among_said: str | None = Field(
+        default=None,
+        description="of `among`: the clause that says the other rows cannot be it, copied exactly",
+    )
+
+
+# A column with the way it is read in. (A row of no value comes last, whichever way.)
+_ORDERED = re.compile(r"(?is)(?P<column>.+?)\s+(?P<way>ASC|DESC)(?P<first>\s+NULLS\s+\w+)?")
+
+
+# The conditions a row has to meet to be the one, at most (spec.OneRow).
+_MOST_CONDITIONS = 16
+
+
+def read(reader: Reader, said: OneRowSaid) -> OneRow:
+    """The row a reading tells, as a question keeps it. Raises what of it is not read, or what
+    no question picks a row by."""
+    each = [reader.column(x) for x in said.each]
+    order = [_ordered(reader, x) for x in said.order]
+    table = each[0].table
+    if any(c.table != table for c in (*each, *(c for c, _ in order))):
+        raise NotRead(
+            "`each` and `order` of `one_row` are columns of one table: the one that holds the "
+            "several rows"
+        )
+    among: list[Rows] = []
+    if (said.among or "").strip():
+        rows = reader.rows(said.among or "")
+        among = [*rows.all_of] if isinstance(rows, ConditionTree) and rows.all_of else [rows]
+        elsewhere = any(of != table for c in among for of, _ in condition_columns(c))
+        if elsewhere or len(among) > _MOST_CONDITIONS:
+            raise NotComputed(said.among or "")
+    (by, earliest), *then = order or [(None, False)]
+    return OneRow(
+        table=table,
+        each=list(dict.fromkeys(c.column for c in each)),
+        by=by and by.column,
+        earliest=earliest,
+        then=[RowOrder(column=c.column, earliest=least) for c, least in then if c],
+        among=among,
+    )
+
+
+def _ordered(reader: Reader, said: str) -> tuple[ColumnRef | None, bool]:
+    told = _ORDERED.fullmatch(said.strip())
+    if told is None:
+        raise NotRead(
+            f"{said.strip()[:200]!r} in `order` of `one_row` says no way: a column with DESC is "
+            "the last by it, with ASC the first"
+        )
+    if (told["first"] or "").upper().split()[-1:] == ["FIRST"]:
+        raise NotComputed(said.strip())
+    return reader.column(told["column"]), told["way"].upper() == "ASC"
+
+
+# ---- held to the words ---------------------------------------------------------------
+
+
+def astray(
+    view: KnowledgeSnapshot,
+    row: OneRow,
+    told: Sequence[str],
+    words: Words,
+    read_: Set[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """What of the row does not hold to the words, each by its code. `told`: the clause that says
+    it, then the statements and rules it stands in; `read_`: the columns the calculation reads."""
+    table = view.table(row.table)
+    keys = [table.key_columns] if table.key_verified else []
+    if any(key and {*key} <= {*row.each} for key in (*keys, *table.unique_sets)):
+        return [
+            (
+                "one_row_of_one",
+                f"no two rows of {table.name} are alike in {', '.join(row.each)}, so there is "
+                "nothing to pick: `each` of `one_row` is what the several rows of one thing are "
+                "alike in. Where each row is a thing by itself, `one_row` is omitted",
+            )
+        ]
+    return _of_no_thing(view, row) or [
+        *_of_another(view, row, told, words, read_),
+        *_by_another_day(view, row, told[0]),
+    ]
+
+
+def _of_no_thing(view: KnowledgeSnapshot, row: OneRow) -> list[tuple[str, str]]:
+    """That what the rows are said to be alike in is no thing: a size, or no more than a day of
+    rows that are of some thing."""
+    table = view.table(row.table)
+    roles = {name: c.role for name in row.each if (c := _column(view, row.table, name))}
+    sizes = [name for name in row.each if roles.get(name) == "measure"]
+    others = [c for c in _refers(view, row.table) if not _one_a_row(view, row.table, c)]
+    if not sizes and (not others or any(role != "time" for role in roles.values())):
+        return []
+    told = f"{', '.join(sizes)} is a size" if sizes else "a day alone is none"
+    return [
+        (
+            "one_row_of_no_thing",
+            f"`each` of `one_row` is what says which thing a row of {table.name} is of, and "
+            f"{told}: the rows of one thing are alike in a key or a code, and with it in a day "
+            "where the words say so. Where they do not say which rows are of one thing, that "
+            "goes to `missing`",
+        )
+    ]
+
+
+def _of_another(
+    view: KnowledgeSnapshot,
+    row: OneRow,
+    told: Sequence[str],
+    words: Words,
+    read_: Set[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """That the words tell of another thing than the rows are said to be of, or of none where
+    these rows are of several. The clause itself is asked first, then what it stands in, then
+    the definition, then all that is said."""
+    of, name = row.table, view.table(row.table).name
+    each = [n for n in row.each if (c := _column(view, of, n)) and c.role != "time"]
+    names = {n: _called_by(view, of, ColumnRef(table=of, column=n)) for n in each}
+    others = {
+        c: _names(view, of, c)
+        for c in _refers(view, of)
+        if c not in row.each and not _one_a_row(view, of, c)
+    }
+    texts = [*told, *words.nearest(words.own)]
+    said = _said(view, [*names.values(), *others.values()], texts)
+    untold = [n for n in each if not names[n] & said]
+    if len(untold) < len(each):  # of several columns, one may be said in another place
+        untold = [n for n in untold if not _said(view, [names[n]], texts)]
+    elif not said and not others and len(each) == 1:
+        by = ColumnRef(table=of, column=each[0])
+        if not _said(view, _kinds(view, of, by, read_), told[:1]):
+            untold = []  # the one thing these rows are of
+    if not untold:
+        return []
+    named = [f"{name}.{c} ({', '.join(sorted(x & said))})" for c, x in others.items() if x & said]
+    how = f"tell of another thing: {'; '.join(named)}" if named else "do not tell of that thing"
+    return [
+        (
+            "one_row_unsaid",
+            "`each` of `one_row` says that the rows of one thing are alike in "
+            f"{', '.join(f'{name}.{n}' for n in untold)}, and the words {how}. It holds the "
+            "columns of what the words say has several rows; where they do not say what that is, "
+            "it goes to `missing`",
+        )
+    ]
+
+
+def _by_another_day(view: KnowledgeSnapshot, row: OneRow, quote: str) -> list[tuple[str, str]]:
+    """That the clause names a date of the rows, and they are put in order by nothing it names."""
+    table, order = view.table(row.table), [name for name, _ in row.order()]
+    called = {c.name: _column_names(view, row.table, c.name) for c in table.columns}
+    dates = [c.name for c in table.columns if c.role == "time" and c.name not in row.each]
+    said = _said(view, [called[c] for c in {*dates, *order}], [quote])
+    named = [c for c in dates if called[c] & said]
+    if not order or not named or any(called[c] & said for c in order):
+        return []
+    return [
+        (
+            "one_row_by_another",
+            f"`order` of `one_row` puts the rows in order by {table.name}.{order[0]}, and its "
+            f"clause names {', '.join(f'{table.name}.{c}' for c in named)}. The first of `order` "
+            "is what the words tell the last, or the first, by; a clause that names a date in "
+            "passing is quoted without it",
+        )
+    ]
+
+
+# ---- written into the calculation ----------------------------------------------------
+
+
+def placed(view: KnowledgeSnapshot, held: HeldDefinition, row: OneRow) -> HeldDefinition | None:
+    """`held` of that row of each thing alone, wherever it reads those rows, or rows that each
+    belong to one of them; None where it reads none. Raises where whether a figure is of the
+    rows that count is not told."""
+    if held.condition == ConditionTree(one_row=row):  # those rows, and nothing asked of them
+        return held
+    if held.kind != "measures":
+        parts = [x for x in (held.figure, held.condition, held.labels) if x is not None]
+        kept = _kept(view, row, held.table, parts)
+        return None if kept is None else only_where(held, lambda _: kept)
+    measures = held.measures if held.over is None else held.over.measures
+    each = [m for m in measures if m.derive is None and m.table is not None]
+    found = [_kept(view, row, m.table or "", [m]) for m in each]
+    theirs = [m.table == row.table or _reads(m, row.table) for m in each]
+    if any(theirs) and any(x is not None and not own for x, own in zip(found, theirs, strict=True)):
+        raise NotComputed(f"one row of each: {view.table(row.table).name}")
+    if not any(found):
+        return None
+    by_figure = [*zip(each, found, strict=True)]
+
+    def of(m: Measure | None) -> ConditionTree | None:
+        return next((rows for x, rows in by_figure if x is m), None)
+
+    return only_where(held, of)
+
+
+def _kept(
+    view: KnowledgeSnapshot, row: OneRow, root: str, parts: Sequence[BaseModel]
+) -> ConditionTree | None:
+    """The condition as a row of `root` meets it, by the relation its parts read that table
+    through; None where a row of it is of none of its rows."""
+    from core.query.plan.resolve_tables import candidate_paths
+
+    if root == row.table:
+        return ConditionTree(one_row=row)
+    if not candidate_paths(view, root, row.table):
+        return None
+    read_ = [m for p in parts for _, m in _walk(p) if getattr(m, "table", None) == row.table]
+    ways = {tuple(via) for m in read_ if (via := getattr(m, "via", None))}
+    if len(ways) > 1:
+        raise NotComputed(f"one row of each: {view.table(row.table).name}")
+    via = next(iter(ways), ())
+    return ConditionTree(one_row=row.model_copy(update={"via": [*via]}))
+
+
+def _reads(m: Measure, table: str) -> bool:
+    return any(getattr(x, "table", None) == table for _, x in _walk(m))
+
+
+# ---- two readings of one -------------------------------------------------------------
+
+# A column that no catalog has: whether a row is the one picked, for each way of picking it.
+_PICKED = "\x00the one row"
+
+
+def told_by_columns[T: BaseModel](
+    of: Sequence[T], days: Set[tuple[str, str]] = frozenset()
+) -> list[T]:
+    """`of`, readings to compare, with each row picked told by a column that holds something of
+    that row alone: one column for the picks that are one."""
+    met: list[OneRow] = []
+
+    def column(_: str, x: Expression | Rows, __: bool) -> Rows | None:
+        if not isinstance(x, ConditionTree) or (row := x.one_row) is None:
+            return None
+        at = next((i for i, other in enumerate(met) if _one_pick(row, other, days)), len(met))
+        if at == len(met):
+            met.append(row)
+        name = f"{_PICKED} {at}"
+        picked = Condition(table=row.table, column=name, op="is not null", value="")
+        filled = [c for c in row.among if _holds_the_order(row, c)]
+        return ConditionTree(all_of=[picked, *filled]) if filled else picked
+
+    return [_rewritten(x, column) for x in of]
+
+
+def _one_pick(a: OneRow, b: OneRow, days: Set[tuple[str, str]]) -> bool:
+    """Whether two readings pick the same row of the same things, whichever way the rows that can
+    be it are written."""
+    if (a.table, {*a.each}, a.order()) != (b.table, {*b.each}, b.order()):
+        return False
+    one, other = ([c for c in x.among if not _holds_the_order(x, c)] for x in (a, b))
+    if not one or not other:
+        return one == other
+    return conditions_alike(_all(one), _all(other), days)
+
+
+def _holds_the_order(row: OneRow, c: Rows) -> bool:
+    """Whether what a row has to be to be picked is that it holds what the rows are put in order
+    by. One that does not is picked only where none does: the same is asked of the row picked."""
+    return isinstance(c, Condition) and (c.op, c.column) == ("is not null", row.by)
+
+
+def _all(rows: Sequence[Rows]) -> Rows:
+    return rows[0] if len(rows) == 1 else ConditionTree(all_of=[*rows])

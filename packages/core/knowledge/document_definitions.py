@@ -1175,6 +1175,8 @@ def read_by(part: Any, table: str = "") -> Iterator[tuple[str, str | None, bool]
     for key in ("column", "other", "by", "time_column"):
         if isinstance(part.get(key), str) and part[key]:
             yield table, part[key], counted and key == "column"
+    if isinstance(alike := part.get("each"), list):  # what one row of each is kept by
+        yield from ((table, name, False) for name in alike if isinstance(name, str))
     for each in part.values():
         yield from read_by(each, table)
 

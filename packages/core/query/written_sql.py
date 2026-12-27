@@ -30,7 +30,7 @@ number that is not 0, which is a number, as SQL has it (`Reader._told_by`).
 import math
 import operator
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from difflib import get_close_matches
@@ -43,7 +43,7 @@ from sqlglot.errors import SqlglotError
 
 from core.knowledge.days import day_of
 from core.knowledge.json_columns import field_of
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
+from core.knowledge.model import ColumnKnowledge, JoinKnowledge, KnowledgeSnapshot
 from core.knowledge.sql import date_form
 from core.literals import exact_literal
 from core.query.exact_numbers import SPREAD_FUNCTIONS
@@ -70,6 +70,7 @@ from core.query.spec import (
     Measure,
     Moment,
     NumbersCompared,
+    OneRow,
     Spread,
 )
 from core.query.text_match import said_not
@@ -254,10 +255,13 @@ class Reader:
     (the 0 a sign is taken off by, the 1 and 0 of whether something holds, the 14 days of
     INTERVAL '2' WEEK); `lengths`, those of the lengths of time, which a structure may hold in
     another unit than they are written in (that 2). `over`: the numbers of each thing the
-    figures read are made of, by their places the columns "m0", "m1" of the table "over"."""
+    figures read are made of, by their places the columns "m0", "m1" of the table "over".
+    `one_row`: the one row its writer says is counted of each thing, told apart from the SQL
+    (core.query.document_one_row): what is written is of that row alone."""
 
     view: KnowledgeSnapshot
     through: Sequence[Through] = ()
+    one_row: OneRow | None = None
     numbers: set[Decimal] = field(default_factory=set)
     free: set[Decimal] = field(default_factory=set)
     lengths: set[Decimal] = field(default_factory=set)
@@ -293,6 +297,16 @@ class Reader:
     def rows(self, sql: str) -> Rows:
         """The rows a condition holds on."""
         return self._whole(lambda: self._rows(self._parsed(sql)))
+
+    def column(self, sql: str) -> ColumnRef:
+        """A column written by itself."""
+
+        def read() -> ColumnRef:
+            if (found := self._column(self._parsed(sql))) is None:
+                raise NotRead(f"{sql.strip()[:200]} is more than a column, table.column")
+            return found
+
+        return self._whole(read)
 
     def things(self, sql: str) -> tuple[Rows | None, list[Limit]]:
         """A condition as the one on the thing's own row (None: there is none), and the limits
@@ -563,6 +577,8 @@ class Reader:
             e, so = _open(e.this), not so
         held: list[tuple[CompareOp, exp.Expr]] = []
         of = e.this
+        if isinstance(e, exp.EQ):
+            self._no_row_picked(of, e.expression)
         if isinstance(e, exp.Between) and so:
             held = [(">=", e.args["low"]), ("<=", e.args["high"])]
         elif (op := _COMPARISONS.get(type(e))) is not None:
@@ -977,6 +993,8 @@ class Reader:
             left, op, right = right, _FLIPPED[op], left
         if isinstance(right, exp.Null) or isinstance(left, exp.Null):
             raise NotRead("whether a value is missing is IS NULL or IS NOT NULL")
+        if op == "=":
+            self._no_row_picked(left, right)
         if (timed := self._times.compared(left, op, right)) is not None:
             return timed
         folded = isinstance(left, exp.Lower | exp.Upper | exp.Trim)
@@ -992,6 +1010,22 @@ class Reader:
         if column is not None and other is not None:
             return ConditionTree(columns=ColumnsCompared(column=column, op=op, other=other))
         return compared(self._number(left), op, self._number(right))
+
+    def _no_row_picked(self, left: exp.Expr, right: exp.Expr) -> None:
+        """Tell back a comparison that picks the last or the first of a thing's rows: the row
+        whose value is the most of them, or the first by an order of its own
+        (`ROW_NUMBER() OVER (PARTITION BY ...) = 1`)."""
+        for one, other in ((left, right), (right, left)):
+            one, other = _open(one), _open(other)
+            if isinstance(other, exp.Window) and other.args.get("partition_by"):
+                ranked = isinstance(_open(other.this), exp.RowNumber | exp.Rank | exp.DenseRank)
+                if ranked and self._literal(one) == 1:
+                    raise NotRead(_ROW_PICKED)
+            if _is_each(other) and len(other.expressions) > 1:
+                most = _open(_given(other)[1])
+                its_own = isinstance(most, exp.Max | exp.Min) and self._path(most.this)
+                if its_own and its_own == self._path(one):
+                    raise NotRead(_ROW_PICKED)
 
     def _told_by(self, column: ColumnRef, op: str, value: str | list[str]) -> Rows:
         """The rows of a column's values. "A stay with children", `children <> 0`, is none of
@@ -1420,6 +1454,12 @@ class _Figures:
     ) -> Measure:
         if via:  # a column of a table a relation is named for is read from the row it is of
             said.pop("column")
+        elif (tie := self._by_its_row(table, kept, said, expression)) is not None:
+            if said.pop("column", None) is None and tie.coverage != 1:
+                # A row that belongs to none of `table` counts for no row of it.
+                own = Condition(table=table, column=tie.pairs[0][1], op="is not null", value="")
+                kept = [*kept, own]
+            table = tie.child_table
         elif "column" in said:
             expression = None
         filters: list[Rows] = []
@@ -1429,6 +1469,35 @@ class _Figures:
         return Measure.model_validate(
             {"label": "", "table": table, "filters": filters, "expression": expression, **said}
         )
+
+    def _by_its_row(
+        self,
+        table: str,
+        kept: Sequence[Rows],
+        said: Mapping[str, object],
+        number: Expression | None,
+    ) -> JoinKnowledge | None:
+        """The relation by which a figure of the rows of `table` is counted by the one row kept
+        of each thing (Reader.one_row): where its condition is on that row, and each belongs to
+        a row of `table` of its own. "The weight sent out, of the crates whose last weighing
+        says one" is added up by those weighings: a crate has one such at most. A row of `table`
+        that has none meets no such condition; one it would meet (that no weight is there) is
+        of the table by itself."""
+        row = self.reader.one_row
+        if row is None or row.table == table or not said.keys() <= {"aggregation", "column"}:
+            return None
+        if "column" in said and number is None:  # its different values, or those there are
+            return None
+        if not any(_of_a_row_of(row.table, c) for rows in kept for c in _each_of(rows)):
+            return None
+        ties = [
+            j
+            for j in self.reader.view.joins
+            if (j.child_table, j.parent_table) == (row.table, table)
+            and j.cardinality in ("N:1", "1:1")
+            and {*row.each} <= {child for child, _ in j.pairs}
+        ]
+        return ties[0] if len(ties) == 1 else None
 
     def _share(self, at: exp.Expr, of: exp.Expr, kept: list[Rows], e: exp.Expr) -> Measure:
         """The value a share of the rows lie below: the median, or a percentile kept."""
@@ -1481,6 +1550,10 @@ _DATES_OR_CLOCK = (
     "the clock, in hours: write the one the words mean"
 )
 _NOW = (exp.CurrentTimestamp, exp.Localtimestamp)
+_ROW_PICKED = (
+    "which of a thing's several rows counts is told in `one_row`, by what those rows are alike in "
+    "and in what order they come, and the rest is written as if the table held that row alone"
+)
 # How long a time is: its days by the calendar, its seconds by the clock.
 type _Length = tuple[Decimal, Decimal]
 
@@ -2110,6 +2183,20 @@ def _any(rows: Sequence[Rows]) -> Rows:
         x for r in rows for x in (r.any_of if isinstance(r, ConditionTree) and r.any_of else [r])
     ]
     return flat[0] if len(flat) == 1 else ConditionTree(any_of=flat)
+
+
+def _each_of(rows: Rows) -> list[Rows]:
+    """The conditions a row of these meets, every one."""
+    return [*rows.all_of] if isinstance(rows, ConditionTree) and rows.all_of else [rows]
+
+
+def _of_a_row_of(table: str, rows: Rows) -> bool:
+    """Whether a condition reads a value of a row of `table`, and holds for none that is not
+    there: a complement does."""
+    if isinstance(rows, Condition):
+        return rows.table == table and rows.op not in ("is null", "!=", "not in", "not like")
+    told = rows.compared is not None or rows.columns is not None
+    return told and table in {t for t, _ in _columns(rows)}
 
 
 def _all_or_none(rows: Sequence[Rows]) -> Rows | None:

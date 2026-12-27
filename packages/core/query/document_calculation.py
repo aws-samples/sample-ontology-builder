@@ -129,9 +129,10 @@ from core.knowledge.model import MODEL, KnowledgeSnapshot
 from core.knowledge.written_formula import Node, arithmetic_of, checked, numbers_of
 from core.knowledge.written_scales import swapped
 from core.prompts import text
-from core.query import asked_relations
+from core.query import asked_relations, document_one_row
 from core.query.context import converse_within
 from core.query.document_held import document_id
+from core.query.document_one_row import OneRowSaid, told_by_columns
 from core.query.document_statements import folded, written
 from core.query.document_things import Gathered, Words, gathered, one_thing, rows_alike
 from core.query.held import HeldDefinition, OpenClass, Since
@@ -163,6 +164,7 @@ from core.query.spec import (
     Measure,
     Moment,
     NumbersCompared,
+    OneRow,
     QuerySpec,
 )
 from core.query.text_figures import numbers as figures_said
@@ -571,11 +573,20 @@ class Record(BaseModel):
         "where no words say it: kind is none",
     )
     kind: Literal["figure", "condition", "classes", "measures", "none"]
+    # Before the SQL, which is written of that row alone.
+    one_row: OneRowSaid | None = Field(
+        default=None,
+        description="only where the words say that of the several rows of one thing one counts, "
+        "the last or the first of them or one of those written twice: which. All else is written "
+        "as if the table held that row alone",
+    )
     figure: str | None = Field(
         default=None, description="of a figure: the number of one row, one SQL expression"
     )
     condition: str | None = Field(
-        default=None, description="of a condition: the rows it means, one SQL condition"
+        default=None,
+        description="of a condition: the rows it means, one SQL condition; omitted only where "
+        "they are no less than the rows `one_row` leaves",
     )
     filled: Literal["which_rows", "what_it_is"] | None = Field(
         default=None,
@@ -668,10 +679,12 @@ class Reading:
     # each that the measures are made of.
     limits: tuple[Limit, ...] = ()
     over: Each | None = None
+    # The one row of each thing that all of it is of.
+    one_row: OneRow | None = None
 
     def parts(self) -> list[BaseModel]:
         """What it computes, to be walked."""
-        one = (self.figure, self.condition, self.labels, self.over)
+        one = (self.figure, self.condition, self.labels, self.over, self.one_row)
         return [x for x in (*one, *self.limits, *self.measures) if x is not None]
 
     def of_many(self) -> list[Sequence[Measure]]:
@@ -687,6 +700,8 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
     """`record` with its SQL read; None where the field of its kind is not written. Raises
     what the SQL is not (NotRead) or what no spec computes (NotComputed)."""
     reader = Reader(view, record.through)
+    if record.one_row is not None:
+        reader.one_row = document_one_row.read(reader, record.one_row)
     figure = condition = labels = None
     limits: list[Limit] = []
     measures: list[Measure] = []
@@ -694,6 +709,8 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
         figure = reader.number(record.figure)
     elif record.kind == "condition" and record.condition:
         condition, limits = reader.things(record.condition)
+    elif record.kind == "condition" and reader.one_row is not None:
+        pass  # the rows it means are the one of each thing
     elif record.kind == "classes" and record.classes:
         labels = _labels(reader, record.classes)
     elif record.kind == "measures" and record.measures:
@@ -711,6 +728,7 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
         frozenset(reader.lengths),
         tuple(limits),
         reader.over,
+        reader.one_row,
     )
 
 
@@ -984,8 +1002,9 @@ def _one_is_the_total(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinit
     row, total = (a, b) if a.figure is not None else (b, a)
     if (_whose(row), _whose(total)) != ("each", "all"):
         return False
-    [added] = total.measures
-    days, own = _of_days(view, row, total), {"column": None, "expression": row.figure}
+    days = _of_days(view, row, total)
+    row, total = told_by_columns([row, total], days)
+    [added], own = total.measures, {"column": None, "expression": row.figure}
     each = added.model_copy(update=own | {"table": row.table, "filters": []})
     return all(
         measures_alike(*([m.model_copy(update={"aggregation": way})] for m in (each, added)), days)
@@ -1021,6 +1040,7 @@ def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool
     if a.kind != b.kind or (a.over is None) != (b.over is None) or not _from_one_day(a, b):
         return False
     days = _of_days(view, a, b)
+    a, b = told_by_columns([a, b], days)
     if a.measures:
         one, other = ([_rows_counted(view, m) for m in x.measures] for x in (a, b))
         if a.over is None or b.over is None:
@@ -1433,9 +1453,11 @@ def held_to_words(
         return [Fault("sql", f"the SQL is not read: {_as_told(unread, named)}")]
     if reading is None:
         return [Fault("form", f"kind is {record.kind}, but its field is not written")]
+    if (lack := _with_one_row(reading)) is not None:
+        return ReadCalculation(why="open", lacks=[lack, *limits], written_with=written_with)
+    words = Words(d.word, own_words(d), theirs, whole)
     things = None
     if reading.limits or reading.over is not None:
-        words = Words(d.word, own_words(d), theirs, whole)
         things = gathered(
             view, reading.limits, reading.condition, reading.over, reading.measures, words
         )
@@ -1453,8 +1475,16 @@ def held_to_words(
     # Of rows gathered as the words do not say there is no calculation: all that is wrong with
     # what was written is told at once.
     astray = [] if things is None else [Fault(*told) for told in things.told]
+    astray += _one_row_astray(view, reading, words, [*map(own_words, (d, *named)), *done])
     since, undated = _from_day(view, reading)
     held = None if astray else _held(view, d, named, reading, things, since)
+    if held is not None and reading.one_row is not None:
+        try:
+            held = document_one_row.placed(view, held, reading.one_row)
+        except NotComputed as lacking:
+            lacks = [CalculationLack(name=lacking.operation, why="operation"), *limits]
+            return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
+        astray = [] if held is not None else [_ONE_ROW_UNREAD]
     chosen = [] if held is None else _relations(view, held, untold)
     if chosen:
         lacks = [*chosen, *limits]
@@ -1491,13 +1521,16 @@ def held_to_words(
         *([_DIVISOR_UNSAID] if _divisor_unsaid(reading, whole) else []),
     ]
     if held is not None and (refused := unbound(view, held)) is not None:
+        if refused[0] == "condition.one_row_order":  # nothing given says which row it is
+            lacks = [CalculationLack(name=refused[1], why="operation"), *limits]
+            return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
         faults.append(Fault(refused[0], f"the catalog does not compute it: {refused[1]}"))
     elif held is not None and (untold_by := _untold_by_day(view, held)) is not None:
         said = f"the date in `from_day` does not tell the rows it counts: {untold_by}"
         faults.append(Fault("from_day_unread", said))
     if faults or held is None:
         return faults
-    if about and (held.labels is None or not _of_none(view, held.labels, about, whole)):
+    if about and (reading.labels is None or not _of_none(view, reading.labels, about, whole)):
         return ReadCalculation(why="open", lacks=limits, written_with=written_with)
     result = ReadCalculation(
         held=held.model_dump(mode="json"),
@@ -1550,13 +1583,16 @@ def _held(
         table = next(m.table for m in reversed(reading.measures) if m.table)
     else:
         table = _whose_rows(view, reading, words)
+    condition = reading.condition
+    if reading.record.kind == "condition" and condition is None and reading.one_row:
+        condition = ConditionTree(one_row=reading.one_row)
     return HeldDefinition(
         id=document_id(d.document_id, d.word),
         term=d.word,
         kind=reading.record.kind,  # type: ignore[arg-type]
         table=table,
         figure=reading.figure,
-        condition=reading.condition,
+        condition=condition,
         rows_in=[] if things is None else list(things.rows_in),
         labels=reading.labels,
         open_classes=reading.record.open_classes,
@@ -1568,11 +1604,62 @@ def _held(
     )
 
 
+def _with_one_row(reading: Reading) -> CalculationLack | None:
+    """What stands beside the one row of each thing and no question computes of it alone: things
+    kept by what their many rows come to, and a day from which on rows are counted so."""
+    if reading.one_row is None:
+        return None
+    said = [x.of.sql for x in reading.limits] + [x.quote for x in reading.record.dated]
+    return CalculationLack(name=said[0], why="operation") if said else None
+
+
+def _one_row_astray(
+    view: KnowledgeSnapshot, reading: Reading, words: Words, given: Sequence[str]
+) -> list[Fault]:
+    """What of the one row told of each thing does not hold to the words (core.query.
+    document_one_row), each statement and rule of them by itself (`given`)."""
+    row, said = reading.one_row, reading.record.one_row
+    if row is None or said is None:
+        return []
+    quote, among = _letters(said.quote), _letters(said.among_said or "")
+    holding = [x for x in given if quote and quote in _letters(x)]
+    if not holding:
+        told = (
+            f"`one_row` quotes what the words do not say: {said.quote!r}. The clause that says one "
+            "of a thing's several rows counts is copied exactly from the definition, one of "
+            "`others` or a rule said to be computed; where none says so, `one_row` is omitted"
+        )
+        return [Fault("misquoted", told)]
+    if row.among and not among:
+        told = (
+            "`among` of `one_row` leaves rows out before the one is picked, and `among_said` "
+            "quotes no clause that says they cannot be it. What that row has to be once it is "
+            "picked is a condition of the calculation"
+        )
+        return [Fault("one_row_among_unsaid", told)]
+    if row.among and among not in _letters(words.whole):
+        told = f"`among_said` quotes what the words do not say: {said.among_said!r}"
+        return [Fault("misquoted", told)]
+    read_ = {column for p in reading.parts() for column in _read_columns(p)}
+    found = document_one_row.astray(view, row, [said.quote, *holding], words, read_)
+    return [Fault(*told) for told in found]
+
+
+_ONE_ROW_UNREAD = Fault(
+    "one_row_unread",
+    "nothing the calculation counts is a row of the table in `one_row`, or belongs to one of its: "
+    "what is counted of each thing is written on that table, and where its several rows change "
+    "nothing of the number, `one_row` is omitted",
+)
+
+
 def _read_columns(part: BaseModel) -> Iterator[tuple[str, str]]:
     """Each column a part of a calculation reads, as its table and its name, in order: none of
     the numbers of each thing a figure is made of, which are read where they are made."""
     for _, m in _walk(part):
         table, column = getattr(m, "table", None), getattr(m, "column", None)
+        if isinstance(m, OneRow):
+            yield from ((m.table, name) for name in m.columns())
         if isinstance(table, str) and isinstance(column, str) and table != OVER:
             yield table, column
 
@@ -2058,8 +2145,10 @@ def _column_alone(d: DocumentDefinition, reading: Reading) -> bool:
     where the reading leaves some of the words out ("0 to 90, above 40 is worn", all of it
     added up): "the average price of a stay" is one, whatever kind of statement it was kept
     as, and so are words that say how often each one counts (`pair`), or what a variance is
-    divided by."""
+    divided by, or which of a thing's rows it is of."""
     if any(figured(p) or (p.partial or {}).get("aggregation") for p in d.parts):
+        return False
+    if reading.one_row is not None:
         return False
     if reading.figure is not None:
         return reading.figure.column is not None or _of_some_rows(reading.figure)
@@ -2234,6 +2323,10 @@ _MARKS = [
 ]
 
 
+# A 1 and no more, in either width.
+_BY_ITSELF = re.compile(r"(?<![\d.])[1\uff11](?!\.?\d)")
+
+
 def _unlisted(asked: str, own: str) -> str:
     """`asked`, what is left of the words `own`, without the marks these number a list by, in
     order from the first ("either (1) at a loss of 5% or (2) after 30 days"): no number of what
@@ -2392,6 +2485,8 @@ def _numbers(
     }
     for name in sorted(names, key=len, reverse=True):
         asked = asked.replace(name, " ")
+    if (row := reading.record.one_row) is not None:  # "the last 1 counts": it is one row
+        asked = asked.replace(row.quote, _BY_ITSELF.sub(" ", row.quote))
     asked = _unlisted(asked, own)
     asked = _off_units(_without_written(view, _in_digits(_powers(asked)), reading, written))
     percent = {Decimal(n): Decimal(n) / 100 for n in _SHARE.findall(asked)}
@@ -2616,8 +2711,9 @@ def _names(
         for _, m in _walk(p):
             if isinstance(t := getattr(m, "table", None), str):
                 tables.add(t)
-            for field in ("column", "by"):
-                if isinstance(c := getattr(m, field, None), str):
+            said_by = [getattr(m, field, None) for field in ("column", "by")]
+            for c in m.columns() if isinstance(m, OneRow) else said_by:
+                if isinstance(c, str):
                     read_ |= {c.casefold(), *(part.casefold() for part in c.split("."))}
     if (pair := reading.record.pair) is not None:
         tables.add(pair.table)
@@ -3052,6 +3148,9 @@ def _of_another(
     taken = [f"{n:f}" for n in sorted(numbers - of_none[0])]
     taken += [v for v in values if v not in of_none[1]]
     taken += [f"the condition on {c}" for c in _wordless(view, reading)]
+    row = reading.record.one_row
+    if row is not None and _letters(row.quote) not in _letters("\n".join(its_own)):
+        taken.append("the row in `one_row`")
     if not taken:
         return []
     each = "; ".join(f"rule {n} is of {about!r}" for n, about in theirs.items())
