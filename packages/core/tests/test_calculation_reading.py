@@ -807,6 +807,40 @@ def test_the_codes_of_a_column_are_the_short_forms_of_the_words_where_every_one_
     assert isinstance(found, list) or found.grounds == []
 
 
+@pytest.mark.parametrize(
+    ("words", "code", "said"),
+    [
+        # An article is no code, wherever a sentence writes it.
+        ("An idle belt is a belt nobody started.", "A", False),
+        ("A belt nobody started is idle.", "A", False),
+        ("Idle belts are left as they are. A belt of that kind is not cleaned.", "A", False),
+        ("A belt nobody started is idle, one of size A as well.", "A", True),
+        ("Belts of size A are idle.", "A", True),
+        ("A: idle; B: started", "A", True),
+        ("크기가 A인 벨트는 쉬는 벨트이다.", "A", True),
+        ("サイズがAのベルトは休止中とする。", "A", True),
+        # Nor is any other small word.
+        ("Belts in use have no idle day.", "IN", False),
+        ("No belt in use is idle.", "NO", False),
+        ("Belts marked IN are in use.", "IN", True),
+        ("Belts marked in-house are left out.", "in", True),
+        # A longer code is no small word, and a letter of no case is what it is.
+        ("Belts on hold are idle.", "HOLD", True),
+        ("Belts of kind p1 are idle.", "P1", True),
+        ("소형 벨트는 쉬는 벨트이다.", "소형", True),
+    ],
+)
+def test_a_code_as_short_as_a_small_word_is_written_in_its_own_case(words, code, said):
+    view = belts("A", "IN", "in", "NO", "HOLD", "P1", "소형")
+    idle = definition("Idle belt", words)
+    said_so = {"kind": "condition", "condition": f"belts.size = '{code}'"}
+    found = held_to_words(view, idle, (), {"says_how": words, **said_so})
+    assert isinstance(found, ReadCalculation) is said, found
+    if not said:
+        assert [f.code for f in found] == ["value_unsaid"]
+    assert dc.unsaid_values(view, [("plant.belts", "size", code)], words) == [code][said:]
+
+
 def test_a_code_that_only_begins_as_a_word_does_is_no_short_form_of_it():
     size = "Belt points: Active is 1 and basic is 2."
     scored = definition("Belt points", size)

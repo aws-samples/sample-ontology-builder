@@ -3501,7 +3501,7 @@ def unsaid_values(
         called = [label.meaning, label.display] if label is not None else []
         held = Condition(table=table, column=column, op="=", value=value)
         if not (
-            _written_in(value.strip(), said)
+            _value_written(value.strip(), words, said)
             or any(_flat(name) in said for name in called if _flat(name))
             or _a_day_said(held, value, days)
         ):
@@ -3514,7 +3514,7 @@ def _unsaid(
 ) -> dict[str, None]:
     """The values of a reading that `whole` neither writes nor means (`meant`), in order. A yes
     or no column's are said by its name ("WristFlag ? 1 : 0")."""
-    words, days = _flat(whole), _days(whole)
+    said, days = _flat(whole), _days(whole)
     flags = {(t.id, c.name) for t in view.tables for c in t.columns if yes_or_no(c)}
     unsaid: dict[str, None] = {}
     for p in reading.parts():
@@ -3531,7 +3531,7 @@ def _unsaid(
             for v in values:
                 if (
                     v
-                    and not _written_in(v, words)
+                    and not _value_written(v, whole, said)
                     and (m.table, m.column, v) not in meant
                     and not _a_day_said(m, v, days)
                 ):
@@ -3767,6 +3767,25 @@ def _written_in(value: str, words: str) -> bool:
     if len(said) > 3 or not said.isascii():
         return said in words
     return re.search(rf"(?<![a-z0-9_]){re.escape(said)}(?![a-z0-9_])", words) is not None
+
+
+# A letter by itself that a sentence begins with, a word after it: how a word of one letter is
+# written there, whatever its case is elsewhere ("A shift of that kind is ...").
+_BEGINS_ONE = re.compile(r"(?:^|[.!?\u3002]\s+)([^\W\d_])(?=\s+[^\W\d_])", re.MULTILINE)
+
+
+def _value_written(value: str, words: str, said: str) -> bool:
+    """Whether `words` (`said`, flat) write the value rows are kept by. A code of one letter or
+    two is as short as the small words of a sentence ("a shift", "in", "no"): it is written
+    where its case is its own, and not by the letter a sentence begins with."""
+    if not _written_in(value, said):
+        return False
+    code = value.strip()
+    if len(code) > 2 or not (code.isascii() and code.isalpha()):
+        return True
+    first = {m.start(1) for m in _BEGINS_ONE.finditer(words)}
+    places = re.finditer(rf"(?<![A-Za-z0-9_]){code}(?![A-Za-z0-9_])", words)
+    return any(m.start() not in first for m in places)
 
 
 def _flat(words: str) -> str:
