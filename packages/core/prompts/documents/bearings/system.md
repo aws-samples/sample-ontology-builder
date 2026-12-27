@@ -19,8 +19,10 @@ one of which that is so.
 
 A rule is of what its own section defines, unless its words or its place say more: a section of
 general rules is of the sections after it; "this figure" or "the above" is of what stands just
-before. Where a rule may bear on something and the words do not settle it, name it: a rule left
-out is lost to whoever computes the figure, one too many is only read.
+before. One that says a unit or a time zone is of every number written in that unit, or every time
+written in that zone, whichever section it stands in. Where a rule may bear on something and the
+words do not settle it, name it: a rule left out is lost to whoever computes the figure, one too
+many is only read.
 
 `role`: what of the computing the rule says, the one that fits best.
 - counts: which rows or subjects are taken, and which are left out
