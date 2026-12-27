@@ -9,7 +9,8 @@ import pytest
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge import evidence
 from application.knowledge.views import spoken_of, view_of, words_in
-from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+from core.knowledge.model import TermKnowledge
 from core.knowledge.wording import mark
 from core.query.firewall import EVERYTHING, DataScope
 
@@ -98,6 +99,32 @@ def test_a_definition_held_beside_the_knowledge_is_in_its_documents_words(whole)
     assert not spoken_of(artifacts, whole, [], KEPT)
     assert spoken_of(artifacts, whole, held, KEPT)
     assert not spoken_of(artifacts, whole, held, READER)
+
+
+@pytest.mark.parametrize("is_adopted", [False, True])
+def test_what_is_computed_of_a_definition_is_in_the_words_of_whose_rule_it_carries_out(
+    whole, is_adopted
+):
+    """An answer made with more documents than its reader has is not theirs where what it was
+    computed by is another's, though that one defines nothing."""
+    d = DocumentDefinition(word="Active vendor", meaning="as the policy", document_id="policy")
+    for taken, is_spoken in (["manual"], True), ([], False):
+        read = ReadCalculation(held={"kind": "-"}, taken_from=taken)
+        computed = d.model_copy(update={"calculation": read})
+        held, known = [computed], whole
+        if is_adopted:
+            term = TermKnowledge(
+                term=d.word,
+                meaning=d.meaning,
+                source="document:policy",
+                added_by="u",
+                added_at=whole.created_at,
+                document_definition=computed.model_dump(mode="json"),
+            )
+            held, known = [], whole.model_copy(update={"terms": [*whole.terms, term]})
+        assert spoken_of(InMemoryArtifactStore(), known, held, READER) == is_spoken
+        both = DataScope(tables=TABLES, documents=READER.documents | {"document:manual"})
+        assert not spoken_of(InMemoryArtifactStore(), known, held, both)
 
 
 def test_the_knowledge_is_cut_to_a_person_in_one_place():

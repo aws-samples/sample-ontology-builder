@@ -511,6 +511,37 @@ def held_with(
     )  # fmt: skip
 
 
+# What a release before it was kept what a calculation is taken from knows of one.
+RELEASED = {"pair", "held", "why", "detail", "lacks", "left_out", "written_with"}
+
+
+@pytest.mark.parametrize("lang", SAID)
+def test_a_figure_written_again_without_what_it_was_taken_from_is_its_words(monkeypatch, lang):
+    """2026-12-27: that release, put back for a while, leaves out what it does not know wherever it
+    writes a definition again. Whose rule the figure is counted by is not known then, nor whether
+    that document is there: it is the guide's words until it is read again."""
+
+    def written_again(world: World) -> None:
+        for d in pending(world.records, "p"):
+            kept = d.calculation.model_dump(mode="json", include=RELEASED)
+            again = {"calculation": ReadCalculation.model_validate(kept)}
+            _keep_pending(world.records, "p", d.model_copy(update=again))
+
+    world = World(monkeypatch, lang)
+    world.publish("memo", {world.off: "Bench"})
+    assert world.given() == ["state"]
+    written_again(world)
+    assert world.given() == "its words"
+    world.gone("p")
+    assert world.given() == ["state"] and world.started == ["guide"]
+    # One the guide's own rules make is the guide's, whoever writes it.
+    world = World(monkeypatch, lang, rules_itself=True)
+    written_again(world)
+    assert world.given() == ["state"]
+    world.gone("p")
+    assert world.started == []
+
+
 def test_what_is_read_again_is_what_took_something_from_one_that_is_gone():
     """Not what was only read with it; and all that was, where what it took was not kept. Nor of a
     document that is gone itself."""

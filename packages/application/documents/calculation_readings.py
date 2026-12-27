@@ -78,6 +78,7 @@ from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.codes_told import Place, places_read, places_told
 from core.knowledge.columns_told import columns_told, with_columns_told
 from core.knowledge.document_definitions import (
+    OF_ANOTHER,
     QUOTED,
     CalculationLack,
     DocumentDefinition,
@@ -681,6 +682,8 @@ class CalculationReader:
                 words = sorted(defined_elsewhere(one.named) - {*of})
                 now = {**with_tellers(its.looked_for, result.held), "carried": None}
                 now |= {"taken_from": [*of, *words], "words_from": words}
+                if of:
+                    now["written_with"] = {**result.written_with, OF_ANOTHER: ""}
                 result = result.model_copy(update=now)
             keep(one.d, stands_still(one, result))
             return True

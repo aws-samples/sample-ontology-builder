@@ -13,8 +13,11 @@ import pytest
 
 from core.analysis.athena import QueryResult
 from core.knowledge.document_definitions import (
+    OF_ANOTHER,
     DocumentDefinition,
+    ReadCalculation,
     concept_names,
+    held_in_view,
     said_at,
 )
 from core.knowledge.model import Concept, ConceptBinding, MetricKnowledge
@@ -27,7 +30,7 @@ from core.query.definitions_read import (
     held_digest,
     read_with,
 )
-from core.query.document_held import MOST_PARTS, minted
+from core.query.document_held import MOST_PARTS, document_id, minted
 from core.query.engines import ReplayEngine
 from core.query.spec import Dimension, Measure, QuerySpec
 
@@ -188,6 +191,58 @@ def test_two_readings_differ_by_what_changed_went_or_came():
     assert changes(then, {"a": "1", "b": "9", "d": "4"}) == ("definition_changed", ["b", "c", "d"])
     assert changes(then, {"a": "1", "b": "2"}) == ("definition_deleted", ["c"])
     assert changes(then, {**then, "d": "4"}) == ("definition_added", ["d"])
+
+
+TAKINGS = {
+    "en": ("Takings", "What the orders brought in.", "How much are the takings?"),
+    "ko": ("매출", "주문으로 받은 돈.", "매출은 얼마야?"),
+    "ja": ("売上", "注文で受け取ったお金。", "売上はいくらですか?"),
+}
+BOTH = {"rules_of": {"doc-1": 1, "memo": 1}}
+
+
+@pytest.mark.parametrize("lang", TAKINGS)
+@pytest.mark.parametrize(
+    ("kept", "taken"),
+    [
+        (BOTH | {"taken_from": ["memo"]}, ["memo"]),
+        (BOTH | {"taken_from": []}, []),
+        # What stands beside it may be said by any it was read with.
+        (BOTH | {"taken_from": [], "left_out": ["a page on"]}, ["doc-1", "memo"]),
+        # What a word of it means, its own definition says, read as every word is.
+        (BOTH | {"taken_from": ["memo"], "words_from": ["memo"]}, []),
+        # Read before that was kept, and since written again without it.
+        (BOTH, ["doc-1", "memo"]),
+        ({"written_with": {OF_ANOTHER: ""}}, [""]),
+        ({}, []),
+    ],
+)
+def test_an_answer_keeps_the_documents_what_it_computed_was_taken_from(kept, taken, lang):
+    """2026-12-27: an answer that left out what the memo says to was shown with its SQL to its
+    asker after the memo was taken back from them, where the memo defines no word itself."""
+    word, says, question = TAKINGS[lang]
+    amount = {"table": "dw.orders", "aggregation": "sum", "column": "amt"}
+    held = {
+        "id": document_id("doc-1", word), "term": word, "words": says, "whole": True,
+        "kind": "measures", "table": "dw.orders", "measures": [amount | {"label": word}],
+    }  # fmt: skip
+    plain = defined(word, says, usable=True, structure={"mapped": True, **amount})
+    d = plain.model_copy(update={"calculation": ReadCalculation(held=held, **kept)})
+
+    def documents(*reads: str) -> tuple[dict[str, str], set[str]]:
+        view, theirs = held_in_view(KNOWN, [d], whole=not reads, reads=lambda at: at in reads)
+        found = read_with(view, theirs, question, ON_ORDERS)
+        return found, {key.partition("#")[0] for key in found if key != definition_key(d)}
+
+    now, others = documents()
+    assert others == {*taken}
+    # A confirmed case is held to what its words say, and no document's leave takes it away.
+    then = read_with(KNOWN, [plain], question, ON_ORDERS)
+    assert changes(then, now) == changes(now, then) == ("", [])
+    # Who asks is never told by a document they may not read, so their answer stays theirs.
+    for reads in (["doc-1"], ["doc-1", "memo"]):
+        found, others = documents(*reads)
+        assert definition_key(d) in found and others <= {*reads}
 
 
 def test_said_at_with_the_concept_names_read_once_says_what_it_says_alone():

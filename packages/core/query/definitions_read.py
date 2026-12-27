@@ -27,6 +27,9 @@ Read with (`read_with`), from what the answer carried, never a model's reading:
   held to it, as it is not to a column's description (`changes`);
 - each its spec computes by id: a question changing an answer says no word of the
   definition that answer was computed with (definition_choice.referred);
+- each document that what is computed of one of these is taken from, though it may define no
+  word (ReadCalculation.told_by): the SQL carries out its rule, or says its value. Kept as the
+  last is, for whose words they are, and no confirmed case is held to it (`changes`);
 - each whose word their words say, as deep as a formula's reader is given them
   (definition_choice.FORMULA_DEPTH): a formula built on another, a list's figures, the
   rest of another word;
@@ -118,8 +121,9 @@ def held_digest(held: Iterable[DocumentDefinition]) -> str:
     return _digest("\n".join(sorted(whole(d) for d in held)))
 
 
-# In the key of a definition read for what it says of a column.
-_OF_A_COLUMN = "#column-"
+# In the key of a definition read for what it says of a column, and of a document that what is
+# computed of one is taken from: whose words they are, and no definition the case is held to.
+_OF_A_COLUMN, _TAKEN = "#column-", "#taken"
 
 
 def _line_key(d: DocumentDefinition) -> str:
@@ -262,6 +266,8 @@ def read_with(
     digests: dict[str, set[str]] = defaultdict(set)
     for d in read:
         digests[definition_key(d)].add(definition_digest(d))
+        for document in d.calculation.told_by if d.calculation is not None else ():
+            digests[f"{document}{_TAKEN}"].add(definition_digest(d))
     for d in held:
         if d._of_column is not None and d._of_column[0] in tables:
             digests[_line_key(d)].add(definition_digest(d))
@@ -280,11 +286,12 @@ def changes(then: Mapping[str, str], now: Mapping[str, str]) -> tuple[str, list[
     then and not now, held no more or no longer reached; definition_added, a key read now
     that was not then, the first of these that is so), and every key that differs, changed
     first. Either reading past what code reads in full: definitions_unverifiable, no key. What
-    a document says of a column defines no word of the case, and tells no two apart."""
+    a document says of a column defines no word of the case, nor does one that a calculation
+    takes something from: neither tells two apart."""
     if UNVERIFIABLE in then or UNVERIFIABLE in now:
         return "definitions_unverifiable", []
     then, now = (
-        {key: digest for key, digest in read.items() if _OF_A_COLUMN not in key}
+        {k: digest for k, digest in read.items() if _OF_A_COLUMN not in k and _TAKEN not in k}
         for read in (then, now)
     )
     changed = sorted(k for k in then.keys() & now.keys() if then[k] != now[k])

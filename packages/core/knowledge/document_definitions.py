@@ -118,6 +118,13 @@ class PairBinding(BaseModel):
     basis: str
 
 
+# Among the words a calculation was written with (ReadCalculation.written_with), that it stands on
+# another document (stands_on), which is told beside it by a release that knows how. One that does
+# not leaves that out where it writes the definition again, and keeps this. No definition is of a
+# word written so.
+OF_ANOTHER = "document:"
+
+
 class ReadCalculation(BaseModel):
     """How a document's words compute a definition, read onto the catalog once and held to
     those words by code (core.query.document_calculation): what a question saying its word
@@ -188,14 +195,26 @@ class ReadCalculation(BaseModel):
     @property
     def comes_from(self) -> list[str]:
         """The documents something of it is taken from. Of one read before those were kept, all it
-        was read with."""
-        return list(self.rules_of if self.taken_from is None else self.taken_from)
+        was read with; of one that says it is of another and no longer of which (OF_ANOTHER), one
+        nobody can name, which is there for no one and nobody kept to part reads."""
+        if self.taken_from is not None:
+            return list(self.taken_from)
+        lost = self.held is not None and OF_ANOTHER in self.written_with
+        return [""] if lost else list(self.rules_of)
 
     @property
     def stands_on(self) -> list[str]:
         """Of those, the ones that give it more than a word's meaning: it is computed so while
         each of them is there, for who may read them all."""
         return [at for at in self.comes_from if at not in self.words_from]
+
+    @property
+    def told_by(self) -> list[str]:
+        """The documents whose words may be in it, a word's meaning apart: those it stands on and,
+        where anything stands beside what is computed, each it was read with."""
+        asked = any(q.name or q.asks for q in self.settled)
+        beside = self.left_out or self.grounds or self.read_anew or asked
+        return [*dict.fromkeys([*self.stands_on, *(self.rules_of if beside else [])])]
 
 
 class WeightRoute(BaseModel, frozen=True):
@@ -1364,7 +1383,7 @@ def _as_theirs(d: DocumentDefinition, reads: Callable[[str], bool]) -> DocumentD
     is such a document. It is then what its own sentence says, as before any rule was read. Of
     one read beside such a document and taken from none, what is computed alone: what stands
     beside that may be in the words of any it was read with."""
-    if (read := d.calculation) is None or all(map(reads, [*read.stands_on, *read.rules_of])):
+    if (read := d.calculation) is None or all(map(reads, read.told_by)):
         return d
     if not all(map(reads, read.stands_on)):
         return d.model_copy(update={"calculation": None})

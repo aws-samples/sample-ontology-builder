@@ -112,6 +112,7 @@ from core.knowledge.codes_told import places_read, places_told
 from core.knowledge.days import day_of
 from core.knowledge.definition_structure import _counts_rows, catalog_names
 from core.knowledge.document_definitions import (
+    OF_ANOTHER,
     CalculationLack,
     DocumentDefinition,
     PairWords,
@@ -265,7 +266,7 @@ def as_read(
     # Another document defines the word and was read otherwise: theirs is to settle first.
     if any(o.document_id in d.calculation.otherwise and same_word(o, d) for o in others):
         return None
-    pinned = dict(d.calculation.written_with)
+    pinned = {w: said for w, said in d.calculation.written_with.items() if w != OF_ANOTHER}
     # What its document says of its word now, in every statement of it: read of one, it
     # stands while that is the only one, and of several, while they are those.
     read_of = pinned.pop(held.id, None) or says(d.parts[0])
@@ -290,7 +291,7 @@ def as_read(
         return None
     # Read with the rules of these documents, each in this analysis: one that says its words
     # and is none of them, or is analysed again since, may count it otherwise.
-    told = [*d.calculation.written_with, *d.calculation.of_words]
+    told = [*pinned, *d.calculation.of_words]
     if (read_in := d.calculation.rules_of) and any(
         o.document_id not in read_in or analysis_of(o) not in (None, read_in[o.document_id])
         for o in told_by(snapshot, d, told, others)

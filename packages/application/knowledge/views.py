@@ -16,7 +16,12 @@ from collections.abc import Iterable
 
 from application.artifacts import ArtifactStore
 from application.knowledge import evidence
-from core.knowledge.document_definitions import DocumentDefinition, as_shown, documents_in
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    adopted,
+    as_shown,
+    documents_in,
+)
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.wording import Words, items, spoken, target_of, unread, without
 from core.query.firewall import EVERYTHING, DataScope, visible
@@ -68,8 +73,9 @@ def spoken_of(
     scope: DataScope,
 ) -> bool:
     """Whether anything `whole` says, or one of the documents' definitions `held` beside it,
-    is in the words of a document a person of `scope` may not read: what `view_of` leaves
-    out for its documents. Read of an answer made with more of them than its reader has."""
+    or what is computed of one, is in the words of a document a person of `scope` may not read:
+    what `view_of` leaves out for its documents. Read of an answer made with more of them than
+    its reader has."""
     if scope == EVERYTHING:
         return False
     ledger = evidence.read(artifacts, whole.project_id, whole.version)
@@ -80,9 +86,12 @@ def spoken_of(
         *((target_of("relation_type", r.name), r.source) for r in whole.relation_types),
         *((target_of("individual", i.name), i.source) for i in whole.individuals),
     ]
+    held = list(held)
+    computed = [d.calculation for d in [*held, *adopted(whole)]]
     documents = {
         *(f"document:{d.document_id}" for d in held),
         *(document for term in whole.terms for document in documents_in(term)),
+        *(f"document:{at}" for read in computed if read is not None for at in read.told_by),
     }
     return (
         any(target not in own and not scope.reads_source(source) for target, source in sources)

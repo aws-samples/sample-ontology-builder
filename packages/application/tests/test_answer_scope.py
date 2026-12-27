@@ -835,6 +835,11 @@ SPOKEN = QuestionReads(LEGACY.names, dict, lambda version, scope: True)
         # A definition of a document it was read with is said by its SQL, whoever asked.
         ("no document", {"payroll#word-1": "d"}, LEGACY, set()),
         ("every document", {"guide#word-1": "d"}, LEGACY, {GUIDE}),
+        # So is what it was computed by of a document that defines no word of it, or of one
+        # nobody can name.
+        ("every document", {"guide#word-1": "d", "guide#taken": "d"}, LEGACY, {GUIDE}),
+        ("every document", {"guide#word-1": "d", "payroll#taken": "d"}, LEGACY, set()),
+        ("every document", {"guide#word-1": "d", "#taken": "d"}, LEGACY, set()),
         # Nothing tells what the knowledge says: it is not shown.
         ("every document", {}, LEGACY.names, set()),
         ("no document", {}, LEGACY.names, {GUIDE, ""}),

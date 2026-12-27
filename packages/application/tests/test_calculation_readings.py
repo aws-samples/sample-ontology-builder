@@ -50,7 +50,12 @@ from core.documents.model import (
     StatementShape,
 )
 from core.knowledge.definition_structure import read_definition
-from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation, for_questions
+from core.knowledge.document_definitions import (
+    OF_ANOTHER,
+    DocumentDefinition,
+    ReadCalculation,
+    for_questions,
+)
 from core.knowledge.model import STORED
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
@@ -468,7 +473,9 @@ def test_a_calculation_keeps_the_documents_that_say_what_a_word_it_is_made_of_me
     stated = [d, *(p for p in parts if p.document_id == "guide")]
     [found, *_] = reader(KNOWN, stated, records)
     kept = found.calculation
-    assert kept is not None and [*kept.written_with] == [part]
+    # Where it is taken from more than a word, that is said among the words too.
+    more = [OF_ANOTHER] if {*taken} - {*words} else []
+    assert kept is not None and [*kept.written_with] == [part, *more]
     assert kept.taken_from == taken and kept.words_from == words
     # Read again from what was kept of the reading: of the same documents.
     [again, *_] = reader(KNOWN, stated, records)
@@ -527,6 +534,7 @@ def test_a_calculation_is_taken_from_the_documents_whose_rules_it_carries_out(
     assert asked == [given]
     kept = found.calculation
     assert kept.taken_from == taken and kept.words_from == [] and kept.carried is None
+    assert kept.written_with == ({OF_ANOTHER: ""} if taken else {})
     # Every one of them was read with it: another of its analyses is read with it again.
     assert kept.rules_of == {"guide": 1, "far": 1, "near": 1}
     # Read again from what was kept of the reading: of the same documents.

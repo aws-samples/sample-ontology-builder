@@ -20,6 +20,7 @@ from test_query_semantics import snapshot
 from test_same_rows import measured
 
 from core.knowledge.document_definitions import (
+    OF_ANOTHER,
     DocumentDefinition,
     ReadCalculation,
     SettledRelation,
@@ -687,19 +688,24 @@ def test_a_calculation_with_a_rule_of_a_document_not_theirs_is_not_given_them(
     assert view.terms == [] or view.terms[0].document_definition == d.model_dump(mode="json")
 
 
+MEMO_S = "the memo's own words"
+BESIDE = {
+    "left_out": {"left_out": [MEMO_S]},
+    "grounds": {"grounds": [MEMO_S]},
+    "read_anew": {"read_anew": {"words": MEMO_S}},
+    "name": {"settled": [SettledRelation(name=MEMO_S, ways=[["a"], ["b"]])]},
+    "asks": {"settled": [SettledRelation(name="", asks=MEMO_S, ways=[["a"], ["b"]])]},
+}
+
+
 @pytest.mark.parametrize("is_adopted", [False, True])
+@pytest.mark.parametrize("beside", BESIDE.values(), ids=list(BESIDE))
 def test_a_calculation_only_read_beside_a_document_is_given_without_what_stands_beside_it(
-    is_adopted,
+    beside, is_adopted
 ):
     """What a reading left out, what it took from the data, what it asked and what a later one
     makes of the words may each be in the words of any document it was read with."""
-    said, memo_s = SAID["en"], "the memo's own words"
-    beside = {
-        "left_out": [memo_s],
-        "grounds": [memo_s],
-        "read_anew": {"words": memo_s},
-        "settled": [SettledRelation(name=memo_s, asks=memo_s, ways=[["a"], ["b"]])],
-    }
+    said, memo_s = SAID["en"], MEMO_S
     read = {"rules_of": {"guide": 1, "memo": 1}, "taken_from": [], **beside}
     d, view = guide(said, **read), snapshot([STAYS])
     if is_adopted:
@@ -719,7 +725,48 @@ def test_a_calculation_only_read_beside_a_document_is_given_without_what_stands_
     left = {"left_out", "grounds", "read_anew", "settled"}
     assert theirs.model_dump(exclude=left) == whole.model_dump(exclude=left)
     assert [q.ways for q in theirs.settled] == [q.ways for q in whole.settled]
-    assert d.calculation.left_out == [memo_s]
+    assert memo_s in d.calculation.model_dump_json()
+
+
+@pytest.mark.parametrize("is_adopted", [False, True])
+@pytest.mark.parametrize(
+    ("kept", "is_given"),
+    [
+        ({"rules_of": {"guide": 1, "memo": 1}, "taken_from": ["memo"]}, True),
+        # Written again by a release that keeps neither, or only what it was read with.
+        ({}, False),
+        ({"rules_of": {"guide": 1}}, False),
+    ],
+)
+def test_what_is_another_document_s_and_no_longer_says_whose_is_no_one_s_kept_to_part(
+    kept, is_given, is_adopted
+):
+    """2026-12-27: a definition whose calculation carried out the manual's rule was written again
+    by the release before, put back for a while, which knew nothing of what it was taken from:
+    who may read the guide alone was counted by the manual's rule from then on."""
+    said = SAID["ko"]
+    d, view = guide(said, written_with={OF_ANOTHER: ""}, **kept), snapshot([STAYS])
+    if is_adopted:
+        view = apply_changes(view, [TermAdd(term=adopted(d))])
+    held = [] if is_adopted else [d]
+    # It names no word: for who reads every document, what is computed stands.
+    assert held_in(asked(said.ask, *held, view=view))
+    assert bool(held_in(asked(said.ask, *held, view=view, reads="guide memo"))) == is_given
+    assert not held_in(asked(said.ask, *held, view=view, reads="guide"))
+    # One read to nothing held computes nothing by anyone's rule: what it asks is still asked.
+    unheld = ReadCalculation(why="open", written_with={OF_ANOTHER: ""})
+    assert unheld.comes_from == unheld.told_by == []
+
+
+def test_a_document_calling_itself_one_says_nothing_of_what_is_another_document_s():
+    """That it is another's is kept among the words it is made of, and is none: no document is one
+    that may rule of it for saying so."""
+    view, d = snapshot([STAYS]), guide(SAID["en"], rules_of={"guide": 1, "manual": 1})
+    d.calculation.written_with[OF_ANOTHER] = ""
+    other = definition("Folder", "A document: what the desk keeps.", of="memo")
+    assert dc.as_read(view, d, [other]) is not None
+    d.calculation.written_with["Folder"] = dc.says(other)
+    assert dc.as_read(view, d, [other]) is None
 
 
 def test_the_sentence_a_person_may_read_says_what_it_says_without_the_rule():
