@@ -225,7 +225,7 @@ from core.query.spec import (
     column_leaves,
     condition_columns,
 )
-from core.query.spec_attempt import SENT_BACK, AttemptState
+from core.query.spec_attempt import ROLES_KEPT, SENT_BACK, AttemptState
 from core.query.spec_result import all_empty as _all_empty
 from core.query.spec_result import says_nothing as _says_nothing
 from core.query.spec_result import zero as _zero
@@ -1492,7 +1492,13 @@ def _spec_path(
                 kept_paths = with_paths_of(state.written, authored.spec, state.snapshot)
                 authored = replace(authored, spec=kept_paths)
             if not state.keeps(authored.spec):
-                return state.doubted or _relationship_unkept(result, state)
+                if state.doubted:
+                    return state.doubted
+                if state.why == "compile":
+                    # The compiler built nothing of the one before it: the relationships it
+                    # selected are a later path's to read too (_held).
+                    return _not_answered(result, state)
+                return _relationship_unkept(result, state)
             if state.may_leave is not None:
                 state = replace(state, kept=None)  # what it selects now is its own to keep
         if moved:
@@ -2514,7 +2520,7 @@ def _spec_path(
             replayed=authored.replayed,
             relationship_refusal=lambda: _refusal("review.relationship_unconfirmed", {}),
             diagnostic=_DOUBTED.format(problem=verdict.problem)
-            + (_ROLES_KEPT if state.roles_locked else ""),
+            + (ROLES_KEPT if state.roles_locked else ""),
         )
         if isinstance(reviewed, FinishedReading):
             return reviewed.outcome
@@ -3972,11 +3978,6 @@ def _log_retried(question: str, why: str, reason: str) -> None:
 _DOUBTED = (
     "실행은 됐지만, 결과를 질문과 대조해 보니 질문과 다른 것을 계산했습니다: {problem} "
     "질문이 묻는 계산으로 다시 답하세요."
-)
-# Beside it where a relationship is chosen: what may be written again of it, and what not.
-_ROLES_KEPT = (
-    " 고른 관계(via)와 세는 대상은 그대로 두고 지적된 부분만 고치세요. via를 적지 않아 다른 "
-    "관계로 읽힌 컬럼이 문제라면 그 컬럼의 via만 적으면 됩니다."
 )
 
 # Why the QuerySpec did not answer that no later path answers better: the engine read the

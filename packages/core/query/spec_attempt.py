@@ -79,6 +79,12 @@ SENT_BACK = "sent_back"
 # own failure to write it, none of the question's. A later path writes its own query, told the
 # person's words (answer._by_spec).
 UNWRITTEN = ("held.unapplied", "held.unknown")
+# Said beside what is wrong with a reading a relationship is chosen in: what may be written
+# again of it, and what not.
+ROLES_KEPT = (
+    " 고른 관계(via)와 세는 대상은 그대로 두고 지적된 부분만 고치세요. via를 적지 않아 다른 "
+    "관계로 읽힌 컬럼이 문제라면 그 컬럼의 via만 적으면 됩니다."
+)
 
 
 @dataclass(frozen=True)
@@ -121,8 +127,7 @@ class AttemptState:
     def can_read(self, attempt: int) -> bool:
         """Whether a turn is left for this reading. After one whose roles are locked, or whose
         one reference is repaired, only to mend a part of it (mend, `via_repair`), its
-        relationships kept: one that failed to compile or run is not written again, only it may
-        run."""
+        relationships kept: one that failed to run is not written again, only it may run."""
         to_mend = self.roles_locked or self.via_repair is not None
         return attempt < self.readings and (not to_mend or self.mended == attempt - 1)
 
@@ -137,10 +142,10 @@ class AttemptState:
         may_leave: QuerySpec | None = None,
     ) -> AttemptState:
         """This reading read once more to mend one part of it (`why`, told `diagnostic`):
-        a number told, a condition, a value, the days, an output's label, what its answer is
-        doubted for, never its relationships. Of one whose roles are locked, those it selects
-        are kept, but for what it is told it may leave out (`rows_told`, or what `may_leave` is
-        without)."""
+        a number told, a condition, a value, the days, an output's label, what the compiler
+        refused it or its answer is doubted for, never its relationships. Of one whose roles
+        are locked, those it selects are kept, but for what it is told it may leave out
+        (`rows_told`, or what `may_leave` is without)."""
         kept = self.kept
         if kept is None and self.roles_locked and self.written is not None:
             kept = relationship(self.written, self.snapshot)

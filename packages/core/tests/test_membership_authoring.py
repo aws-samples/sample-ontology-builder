@@ -5,8 +5,9 @@ from datetime import date
 
 import duckdb  # noqa: F401 — load native extensions before transitive test fixtures
 import pytest
-from test_plan_membership import TODAY, B, C, E, F, asked, membership, world
+from test_plan_membership import J_BC, J_BE, TODAY, B, C, E, F, asked, membership, world
 
+from core.analysis.athena import QueryResult
 from core.query.answer import answer
 from core.query.engines import Authored, ReplayEngine, SpecRequest, spec_engine
 from core.query.intent import IntentError, catalog, fitted_catalog, to_spec, tool_spec
@@ -335,6 +336,45 @@ def test_invalid_current_membership_cannot_be_erased_by_a_rewrite_or_later_path(
     assert result.status == "not_answerable"
     assert protected(result.spec)
     assert result.spec.dimensions[0].table == C
+
+
+def test_one_the_compiler_refuses_is_written_again_its_membership_kept():
+    """The membership is no reason to leave another part of the reading as it is; written again
+    without it, or into another, it is not run, and no later path is asked."""
+    unknown = Condition(table=F, column="tolls", op="=", value="1")
+    first = asked().model_copy(update={"filters": [unknown]})
+    swapped = {"table": B, "entity_join": J_BC, "category_join": J_BE}
+    other = asked(member=membership(bridge=swapped))
+
+    def found(again):
+        written, ran = [first, again], []
+
+        class Writer(Model):
+            def converse(self, **request):
+                self.spec = written[min(len(self.calls), 1)]
+                return super().converse(**request)
+
+        model = Writer(first)
+        counted = QueryResult(columns=["d0", "m0"], rows=[["A", "2"]], scanned_bytes=0)
+        result = answer(
+            "category counts",
+            world(),
+            client=model,
+            model_id="test",
+            engine=spec_engine("llm_membership", client=model, model_id="test"),
+            today=TODAY,
+            check=False,
+            run_sql=lambda *a: ran.append(a[1]) or counted,
+            later=[Path("direct", lambda *_: pytest.fail("membership cannot fall back"))],
+        )
+        assert len(model.calls) == 2 and "tolls" in str(model.calls[1]["messages"])
+        return result, ran
+
+    mended, ran = found(asked())
+    assert mended.status == "answered" and len(ran) == 1 and "tolls" not in ran[0]
+    for again in (asked().model_copy(update={"dimensions": []}), other, first):
+        refused, ran = found(again)
+        assert refused.status == "not_answerable" and not ran and protected(refused.spec)
 
 
 @pytest.mark.parametrize("question", ["category counts", "당시 소속별 건수"])

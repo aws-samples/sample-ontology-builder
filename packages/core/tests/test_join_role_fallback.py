@@ -218,8 +218,8 @@ def test_a_role_a_person_picked_stays_theirs_where_the_rows_so_far_reach_one(mon
 def test_a_role_the_model_wrote_unasked_on_a_spec_the_plan_never_read_goes_on(monkeypatch):
     """The role is the model's, read from the question's words, and the plan refused the
     spec before it ran: the later paths read the same words and take their own joins
-    (2026-12-05 ruling, extended; BIRD-Interact s2, 2026-12-06). The model is not asked
-    again, so no reading of it changes the role."""
+    (2026-12-05 ruling, extended; BIRD-Interact s2, 2026-12-06). The model is asked once
+    more, and a reading of it that changes the role is not run."""
     known, spec, rows = selected()
 
     def unsupported(*_args, **_kwargs):
@@ -238,9 +238,10 @@ def test_a_role_the_model_wrote_unasked_on_a_spec_the_plan_never_read_goes_on(mo
         engine=ModelSpecEngine(model, "scripted"), run_sql=on_duck(known, rows),
         today=date(2026, 11, 5), later=[Path("direct", later)],
     )  # fmt: skip
-    assert model.calls == 1 and asked == ["direct"]
+    assert model.calls == 2 and asked == ["direct"]
     assert (found.status, found.engine) == ("answered", "direct")
     assert found.fallthrough[0].kind == "compile"
+    assert found.fallthrough[0].code == "plan.unplanned"
 
 
 def only_one():

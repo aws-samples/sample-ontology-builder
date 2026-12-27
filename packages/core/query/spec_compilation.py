@@ -11,6 +11,7 @@ from core.query.path import Fallthrough
 from core.query.plan.resolve_tables import DATA_UNMET
 from core.query.spec import QuerySpec
 from core.query.spec_attempt import (
+    ROLES_KEPT,
     AttemptState,
     Control,
     FinishedReading,
@@ -127,6 +128,10 @@ def after_compile(
         )
         if made.ended:
             return StoppedReading(state)
+        if state.roles_locked:
+            # A relationship chosen in it is no reason to leave the rest as it is: it is
+            # written again like any other, the relationship kept, or a later path is asked.
+            state = state.mend(reading, spec, made.told + ROLES_KEPT, "compile")
         return RetryReading(state)
     if state.previous_sql == compiled.sql and state.why == "run" and state.semantic_run:
         if state.doubted:

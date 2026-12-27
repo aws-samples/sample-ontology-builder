@@ -3,7 +3,8 @@ tables: answer._spec_path) is read again to mend another part of it, its relatio
 kept (spec_attempt.AttemptState.mend, plan_only.relationship): a number told that the spec
 has no place for, a label, an output, what its answer is doubted for. A reading again that
 changes the relationship it chose (a path's role, its start or end, a membership, what its
-figures count) is refused with why it was read again, never run nor passed on. A follow-up
+figures count) is refused with why it was read again, never run nor passed on. One the
+compiler refused is read again so too, and passed on where that does not mend it. A follow-up
 is never sent back for the numbers of a definition told in a turn before it
 (told_parts.spec_unheld).
 
@@ -23,12 +24,13 @@ from test_query_semantics import column, join, on_duck, snapshot, table
 from core.analysis.athena import QueryFailed
 from core.knowledge.model import TermKnowledge
 from core.query.answer import RELATIONSHIP_UNKEPT, Answer, _held, answer
-from core.query.path import Path
+from core.query.engines import ReplayEngine
+from core.query.path import Path, PathAnswer
 from core.query.plan_only import all_kept, left_out_alone, relationship, with_paths_of
 from core.query.refusals import SAID
 from core.query.restated_rows import RowsTold
 from core.query.review import Review
-from core.query.spec import Condition, Dimension, Measure, QuerySpec
+from core.query.spec import Clarification, Condition, Dimension, Measure, QuerySpec
 from core.query.spec_attempt import SENT_BACK, AttemptState
 
 answer_module = importlib.import_module("core.query.answer")
@@ -646,6 +648,95 @@ def test_a_doubted_one_whose_mended_reading_does_not_run_is_refused_for_the_doub
     assert len(model.calls) == len(ran) == 2
     assert found.refusal.code == "review.relationship_unconfirmed" and not found.rows
     assert private not in found.model_dump_json()
+
+
+# The follow-up's reading, and one of a column no table has: the compiler builds nothing of it.
+NOT_BUILT = counts().model_copy(update={"filters": [UNKNOWN]})
+
+
+def not_built(*readings: QuerySpec | dict, **options):
+    """The follow-up read so, a later path there to answer it: the writer, what comes of it,
+    and whether that path was asked."""
+    model, asked = Model(*readings), []
+
+    def later(*_args):
+        asked.append("direct")
+        return PathAnswer(status="answered", sql="SELECT 1 AS n", columns=["n"], rows=[["1"]])
+
+    found = answer(
+        FOLLOW_UP,
+        KNOWN,
+        client=model,
+        model_id="scripted",
+        today=TODAY,
+        run_sql=on_duck(KNOWN, ROWS),
+        answered=REPLIES,
+        told_earlier=[READY, MARGIN],
+        later=[Path("direct", later)],
+        **options,
+    )
+    return model, found, asked
+
+
+@pytest.mark.parametrize("again", [counts(), _without_paths(counts())], ids=["whole", "no path"])
+def test_one_the_compiler_refuses_is_mended_once_its_chosen_relationship_kept(again):
+    """A relationship chosen in it kept every mistake of it from being written again: any other
+    reading is, once (2026-12-27: a period in words the question does not say)."""
+    model, found, asked = not_built(NOT_BUILT, again)
+    assert (found.status, found.engine, len(model.calls)) == ("answered", "queryspec", 2)
+    assert dict(found.rows) == {"Low": "1", "Off": "2", "On": "1"} and not asked
+    assert "answer.retried_compile" in [n.code for n in found.notes]
+    # Told the compiler's words, and what is not to be written again.
+    told = sent(model.calls[1])
+    assert "[column.unknown]" in told and "고른 관계(via)" in told
+    # One with no relationship chosen is told the first alone.
+    alone = counts().model_copy(update={"dimensions": []})
+    model, _, _ = not_built(alone.model_copy(update={"filters": [UNKNOWN]}), alone)
+    told = sent(model.calls[1])
+    assert "[column.unknown]" in told and "고른 관계(via)" not in told
+
+
+@pytest.mark.parametrize(
+    "again",
+    [
+        pytest.param(NOT_BUILT, id="not built again"),
+        pytest.param(counts(via="backup"), id="the other role"),
+        pytest.param(counts(counted=(CABINS.id, "cabin_id")), id="another table counted"),
+        pytest.param(QuerySpec(answerable=False, reason="No load is recorded."), id="a refusal"),
+    ],
+)
+def test_one_that_cannot_be_mended_so_is_a_later_path_s(again):
+    """The compiler built nothing of the first: the later paths read the words its relationship
+    was read from, as they do where it is not written again (2026-12-05 ruling, extended)."""
+    model, found, asked = not_built(NOT_BUILT, again)
+    assert len(model.calls) == 2 and asked == ["direct"]
+    assert (found.status, found.engine) == ("answered", "direct")
+    [fell] = found.fallthrough
+    assert (fell.kind, fell.code) == ("compile", "column.unknown") and "tolls" in fell.reason
+    assert "고른 관계(via)" not in fell.reason and not fell.held_by
+
+
+def test_one_not_built_may_ask_what_it_could_not_read():
+    asking = Clarification(question="Which load is meant?", term="load", options=[])
+    model, found, asked = not_built(NOT_BUILT, QuerySpec(answerable=False, clarify=asking))
+    assert (found.status, len(model.calls), asked) == ("needs_clarification", 2, [])
+    assert found.clarification.question == asking.question
+
+
+def test_the_plan_s_own_mistake_and_a_person_s_pick_are_not_written_again(monkeypatch):
+    # The route a person picked is resumed as it was: the same reading again.
+    picked = ReplayEngine(NOT_BUILT)
+    model, found, asked = not_built(NOT_BUILT, engine=picked)
+    assert not model.calls and not asked and found.status == "not_answerable"
+    assert found.fallthrough[0].held_by == "join.via"
+
+    def crash(*_args, **_kwargs):
+        raise RuntimeError("the plan's own")
+
+    monkeypatch.setattr(answer_module.plan_compiler, "compile_plan", crash)
+    model, found, asked = not_built(counts())
+    assert len(model.calls) == 1 and asked == ["direct"]
+    assert found.fallthrough[0].code == "plan.crash"
 
 
 def test_a_reading_sent_back_and_not_read_again_ends_with_its_cause_never_none():
