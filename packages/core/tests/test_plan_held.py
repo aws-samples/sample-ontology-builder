@@ -305,6 +305,10 @@ def test_a_percent_is_its_hundredth_and_a_number_of_the_word_itself_need_not_be_
     )
     assert d.whole
     assert said_numbers("20% and 3") == {exact(20), exact(0.2), exact(3)}
+    # A Japanese text writes the sign, and at times the digits, at full width.
+    assert said_numbers("稼働率が80\uff05以上の支店、または1.5 \uff05") == {
+        *(exact(80), exact(0.8), exact(1.5), exact(0.015)),
+    }
     held = minted(
         SNAP,
         term="top 10 risk",
@@ -1037,11 +1041,16 @@ def test_a_figure_by_a_number_the_person_states_may_be_their_own():
         [found] = hand_written(written, held, question, **said).unequal
         return found.more
 
-    for question in ("a margin of 25%?", "마진을 25%로 보면?", "マージンが25%なら?", "0.25?"):
+    for question in ("a margin of 25%?", "마진을 25%로 보면?", "マージンが25\uff05なら?", "0.25?"):
         assert more(0.25, question), question
         assert not more(0.2, question), question  # nobody's
     # What a percentage leaves of the whole, and what it comes to with it.
-    for question in ("at a 10% discount?", "10% 할인하면?", "10%割引すると?"):
+    for question in (
+        "at a 10% discount?",
+        "10% 할인하면?",
+        "10%割引すると?",
+        "10\uff05割引すると?",
+    ):
         assert more(0.9, question) and more(1.1, question) and not more(0.8, question)
     assert not more(0.9, "at 10?")
     # In reply to another word, never to this one.

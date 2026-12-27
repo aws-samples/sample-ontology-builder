@@ -149,7 +149,8 @@ _WRITTEN = re.compile(
     r"(?<![A-Za-z0-9_.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A-Za-z0-9_])"
 )
 # A number written as a percent: its n/100 is the person's too.
-_PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+# "%" and the full-width "\uff05" a Japanese text writes.
+_PERCENT = re.compile("(\\d+(?:\\.\\d+)?)\\s*[%\uff05]")
 _COMPARE_OPS = frozenset(get_args(CompareOp))
 # The decimal exponents of the doubles, from the least above zero's (5e-324) to the
 # largest's (1.8e308): every number a spec computes or compares with is a double
