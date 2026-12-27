@@ -2,6 +2,7 @@
 whether anything of it is in the words of a document they may not read (views.spoken_of)."""
 
 import ast
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from application.artifacts import InMemoryArtifactStore
 from application.knowledge import evidence
 from application.knowledge.views import spoken_of, view_of, words_in
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
-from core.knowledge.model import TermKnowledge
+from core.knowledge.model import RowIdentity, TermKnowledge
 from core.knowledge.wording import mark
 from core.query.firewall import EVERYTHING, DataScope
 
@@ -125,6 +126,26 @@ def test_what_is_computed_of_a_definition_is_in_the_words_of_whose_rule_it_carri
         assert spoken_of(InMemoryArtifactStore(), known, held, READER) == is_spoken
         both = DataScope(tables=TABLES, documents=READER.documents | {"document:manual"})
         assert not spoken_of(InMemoryArtifactStore(), known, held, both)
+
+
+def test_who_a_row_is_by_an_identifier_kept_from_them_is_for_their_questions_alone(whole):
+    """A question of theirs is held to it (some rows of the column say no one: nothing is counted
+    by it), and nothing they are shown says there is something they may not see."""
+    said = [
+        RowIdentity(column="vendor_id", marker="-", instead="card"),
+        RowIdentity(column="card", marker="-", instead="vendor_id"),
+        RowIdentity(column="vendor_id", marker="0", instead="active_flag"),
+    ]
+    vendor = whole.tables[0].model_copy(update={"row_identities": said})
+    known = whole.model_copy(update={"tables": [vendor, *whole.tables[1:]]})
+    scope = replace(KEPT, denied_columns=frozenset({"shop.vendor.card"}))
+
+    def identities(**how):
+        view = view_of(InMemoryArtifactStore(), known, scope, **how)
+        return view.table("shop.vendor").row_identities
+
+    assert identities() == said[2:]
+    assert identities(asking=True) == [said[0].model_copy(update={"instead": ""}), said[2]]
 
 
 def test_the_knowledge_is_cut_to_a_person_in_one_place():

@@ -23,7 +23,7 @@ from core.knowledge.concept_roles import roles_as_seen
 from core.knowledge.concepts import relations_as_seen
 from core.knowledge.days import clock_column
 from core.knowledge.document_definitions import columns_kept, documents_in
-from core.knowledge.identifiers import binding_key
+from core.knowledge.identifiers import binding_key, column_parts
 from core.knowledge.json_columns import field_name, own_columns
 from core.knowledge.metric_names import metrics_decided
 from core.knowledge.model import (
@@ -34,6 +34,7 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.knowledge.name_collisions import figure_names
+from core.knowledge.scope_coverage import scoped_by
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
 from core.knowledge.term_labels import labelled_as_seen
 from core.knowledge.wording import Words, target_of, unread, without
@@ -738,11 +739,22 @@ def visible(
     if held is not None:
         shown -= held.fenced
 
+    kept_from = {t.id: scope.denied_in(t.id) for t in snapshot.tables}
+    physical = {t.id: {c.name for c in t.columns} for t in snapshot.tables if kept_from[t.id]}
+
     def ok(table: str | None, *columns: str | None) -> bool:
         if table is None:
             return True
-        denied = scope.denied_in(table)
-        return table in shown and not any(c in denied for c in columns if c)
+        if table not in shown:
+            return False
+        if not (denied := kept_from[table]):
+            return True
+        named = [c for c in columns if c]
+        # A field of a JSON column is read of that column, by its name and the field's
+        # (json_columns.field_name): kept from the column, they are kept from its fields.
+        fields = [c for c in named if c not in physical[table]]
+        within = tuple(f"{column}{opens}" for column in denied for opens in ".[")
+        return denied.isdisjoint(named) and not any(f.startswith(within) for f in fields)
 
     domains = [
         d
@@ -750,12 +762,31 @@ def visible(
         if ok(d.table, d.code_column, d.label_column, *(c for c, _ in d.conditions))
     ]
     domain_ids = {d.id for d in domains}
+    joins = [
+        # What it met under a scope is said by the scope's own column (scope_coverage.scope_key).
+        j.model_copy(
+            update={
+                "scope_coverage": {k: v for k, v in j.scope_coverage.items() if ok(*scoped_by(k))}
+            }
+        )
+        for j in snapshot.joins
+        if ok(j.child_table, *(c for c, _ in j.pairs), *(j.aligned_on or ()))
+        and ok(j.parent_table, *(p for _, p in j.pairs), *(c for c, _ in j.parent_conditions))
+    ]
+    join_ids = {j.id for j in joins}
+
+    def through(item: Any) -> Any:
+        """A concept's binding or a relation without the join it was found through, where that is
+        not theirs to see: its id is its tables' names and its columns'."""
+        kept = item.join is None or item.join in join_ids
+        return item if kept else item.model_copy(update={"join": None})
+
     tables = []
     hidden_clocks = set(held.found) if held is not None else set()
     for table in snapshot.tables:
         if table.id not in shown:
             continue
-        denied = scope.denied_in(table.id)
+        denied = kept_from[table.id]
         if (
             denied
             and not table.temporal_partition_keys
@@ -775,7 +806,7 @@ def visible(
                                 "members": [
                                     member
                                     for member in decision.members
-                                    if "." in member and ok(*member.rsplit(".", 1))
+                                    if "." in member and ok(*column_parts(member))
                                 ],
                                 # Shown where it is what the data's source says of it.
                                 "evidence": decision.evidence
@@ -785,11 +816,26 @@ def visible(
                         )
                         for decision in c.value_decisions
                     ],
+                    # What was measured of it by another column names that one, as does who a
+                    # row is where it holds no value.
+                    "no_value_groups": {
+                        name: held for name, held in c.no_value_groups.items() if ok(table.id, name)
+                    },
+                    "value_resolutions": [
+                        r
+                        if ok(table.id, r.substitute_identifier)
+                        else r.model_copy(update={"substitute_identifier": None})
+                        for r in c.value_resolutions
+                    ],
                 }
             )
             for c in table.columns
             if c.name not in denied
         ]
+        # What the last analysis could not count: the table's own (verify.py), and by its columns
+        # and joins those of theirs; why, the engine said in words that may name any it read.
+        parts = {"key", "unique_sets", "partition_lag", *(f"join:{i}" for i in join_ids)}
+        parts |= {f"exclusion:{c.name}" for c in columns}
         keyed = not denied & set(table.key_columns)
         tables.append(
             worded("table", table.id, table).model_copy(
@@ -800,21 +846,43 @@ def visible(
                         for identity in table.proposed_row_identities
                         if ok(table.id, identity.column, identity.instead, *identity.groups)
                     ],
-                    "grain_columns": [c for c in table.grain_columns if c not in denied],
+                    # One that says who a row is by an identifier kept from them stays, without its
+                    # name: who those rows are is then said to be withheld (row_identity.withheld),
+                    # where nothing said of them would count them all as one.
+                    "row_identities": [
+                        i.model_copy(
+                            update={
+                                "instead": i.instead if ok(table.id, i.instead) else "",
+                                "groups": {k: v for k, v in i.groups.items() if ok(table.id, k)},
+                            }
+                        )
+                        for i in table.row_identities
+                        if ok(table.id, i.column)
+                    ],
+                    "column_bytes": {
+                        name: size
+                        for name, size in table.column_bytes.items()
+                        if ok(table.id, name)
+                    },
+                    "scope_values": [v for v in table.scope_values if ok(v.table, v.column)],
+                    "unverified": {
+                        part: "" if denied else why
+                        for part, why in table.unverified.items()
+                        if part in parts
+                    },
+                    "grain_columns": [c for c in table.grain_columns if ok(table.id, c)],
                     "key_columns": table.key_columns if keyed else [],
                     "key_verified": table.key_verified and keyed,
-                    "unique_sets": [s for s in table.unique_sets if not denied & set(s)],
-                    "counted_not_unique": [
-                        s for s in table.counted_not_unique if not denied & set(s)
-                    ],
+                    "unique_sets": [s for s in table.unique_sets if ok(table.id, *s)],
+                    "counted_not_unique": [s for s in table.counted_not_unique if ok(table.id, *s)],
                     "names": {
                         k: n
                         for k, n in table.names.items()
-                        if k not in denied and n not in denied and n not in table._name_declarations
+                        if ok(table.id, k, n) and n not in table._name_declarations
                     },
                     "repeated_names": {},
                     "partition_lag": {
-                        k: lag for k, lag in table.partition_lag.items() if k not in denied
+                        k: lag for k, lag in table.partition_lag.items() if ok(table.id, k)
                     },
                     # Its coordinates, while both columns are theirs to read.
                     "geo": table.geo
@@ -826,12 +894,6 @@ def visible(
         tables[-1]._name_declarations = {}
         tables[-1]._display_references = {}
     located = {t.id for t in tables if t.geo is not None}
-    joins = [
-        j
-        for j in snapshot.joins
-        if ok(j.child_table, *(c for c, _ in j.pairs), *(j.aligned_on or ()))
-        and ok(j.parent_table, *(p for _, p in j.pairs), *(c for c, _ in j.parent_conditions))
-    ]
 
     # Relationships that reach one row do so by the joins they see, and by no table on the way
     # whose rows are kept from them: one may then lose the row the other still meets. How many
@@ -888,7 +950,7 @@ def visible(
     ]
     concepts = []
     for concept in snapshot.concepts:
-        bindings = [b for b in concept.bindings if ok(b.table, *b.columns)]
+        bindings = [through(b) for b in concept.bindings if ok(b.table, *b.columns)]
         if concept.bindings and not bindings:
             continue
         # A role's bindings in columns the person may see only (concept_roles).
@@ -896,7 +958,12 @@ def visible(
         if not concept.bindings and concept.role_bindings and not roles:
             continue
         # What was found wrong with it is said of every binding it had.
-        kept: dict[str, Any] = {"bindings": bindings, "role_bindings": roles, "problems": []}
+        kept: dict[str, Any] = {
+            "identifiers": [i for i in concept.identifiers if ok(*column_parts(i))],
+            "bindings": bindings,
+            "role_bindings": roles,
+            "problems": [],
+        }
         if not readable("concept", concept.name, concept.source):
             if not bindings and not roles:
                 continue
@@ -920,7 +987,7 @@ def visible(
         for c in concepts
     ]
     relations = [
-        worded("relation", r.id, r)
+        worded("relation", r.id, through(r))
         for r in snapshot.concept_relations
         if ok(r.table, *r.columns) and r.subject in names and r.object in names
     ]
@@ -1002,7 +1069,7 @@ def visible(
             "unconfirmed_pairs": [a for a in snapshot.unconfirmed_pairs if both(a)],
             "code_domains": domains,
             "code_sets": [
-                s.model_copy(update={"columns": [c for c in s.columns if ok(*c.rsplit(".", 1))]})
+                s.model_copy(update={"columns": [c for c in s.columns if ok(*column_parts(c))]})
                 for s in snapshot.code_sets
                 if ok(s.table, s.code_column, *(c for c, _ in s.key), *(s.valid or ()))
             ],
@@ -1026,7 +1093,12 @@ def visible(
             "metrics": metrics,
             # A pair one of whose metrics this person may not see is no pair to them.
             "definition_pairs": [
-                p for p in snapshot.definition_pairs if set(p.metrics) <= {m.id for m in metrics}
+                # Counted against the other's rows by a column of theirs to see, or not said so.
+                p
+                if p.summary is None or ok(*column_parts(p.summary.column))
+                else p.model_copy(update={"summary": None})
+                for p in snapshot.definition_pairs
+                if set(p.metrics) <= {m.id for m in metrics}
             ],
             # A word naming several metrics names, to this person, only those they see:
             # one left of them is no choice to ask about.
@@ -1045,7 +1117,10 @@ def visible(
             # A family combined only where every member and its identity key is seen: one
             # a member of which is kept from them is another family to them (and asked).
             "partitioned_families": [
+                # Cut by a date kept from them, its members are all read (plan/combined.py).
                 p
+                if all(ok(member, p.ranged_by) for member in p.members)
+                else p.model_copy(update={"ranges": {}, "ranged_by": ""})
                 for p in snapshot.partitioned_families
                 if all(ok(member, p.key) for member in p.members)
             ],

@@ -21,8 +21,10 @@ from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,
+    RowIdentity,
     TableKnowledge,
 )
+from core.knowledge.row_identity import row_identity_of, withheld
 from core.knowledge.scope_coverage import scope_key
 from core.knowledge.sql import (
     Inherited,
@@ -182,6 +184,17 @@ def bound_column(
         via=via,
         via_selected=via_selected,
     )
+
+
+def other_identifier(column: BoundColumn) -> RowIdentity | None:
+    """What says who a row is where `column` holds a placeholder (definition table id.per_group),
+    or None. Kept from the person asking, it leaves them no count and no breakdown by `column`."""
+    known = column.table.knowledge
+    if withheld(known, column.name):
+        raise ResolveError(
+            "identity.unsaid", table_label=known.label or known.id, column_label=column.label
+        )
+    return row_identity_of(known, column.name)
 
 
 def _bound_join(

@@ -327,7 +327,8 @@ class RowIdentity(Persisted):
     """Who a row of the table is: `column`, except on the rows where it holds its no-value
     `marker`, where `instead` (another identifier of the same thing) says it: measured
     (knowledge/row_identity.py), the groups it was measured on said. A count or a breakdown of
-    `column` reads the two together (row_identity.person_key)."""
+    `column` reads the two together (row_identity.person_key). In the view of a person who may not
+    see that identifier, `instead` is empty (row_identity.withheld)."""
 
     column: str
     marker: str

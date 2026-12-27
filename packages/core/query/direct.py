@@ -43,7 +43,7 @@ from core.knowledge.model import (
     TableKnowledge,
     TermKnowledge,
 )
-from core.knowledge.row_identity import row_identity_of
+from core.knowledge.row_identity import row_identity_of, withheld
 from core.knowledge.semantics import (
     catalog_counts,
     dynamics_shown,
@@ -428,7 +428,9 @@ def catalog(
                         ),
                     }
                     for c in table.columns
-                    if c.name not in fields
+                    # One that does not say who all its rows are, and may not be told what does:
+                    # SQL written for this person could only count those rows as one.
+                    if c.name not in fields and not withheld(table, c.name)
                 ],
                 **({"partition": partition} if (partition := _partition(table)) else {}),
                 # Written for an alias `t` of this table.
@@ -454,6 +456,10 @@ def catalog(
         if j.child_table in by_id
         and j.parent_table in by_id
         and (only is None or j.child_table in only or j.parent_table in only)
+        and not any(
+            withheld(by_id[j.child_table], c) or withheld(by_id[j.parent_table], p)
+            for c, p in j.pairs
+        )
     ]
     metrics = []
     # What a metric counts in time, beside those whose label names several things.

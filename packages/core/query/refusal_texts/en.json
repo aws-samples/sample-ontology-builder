@@ -98,6 +98,7 @@
   "gap.between": "{{measure}}: a gap and the time between two dates cannot be counted as one value, so it was not calculated.",
   "gap.column": "{{measure}}: the gap to count could not be set up, so it was not calculated.",
   "gap.metric": "{{measure}}: a registered metric cannot be counted as a gap, so it was not calculated.",
+  "identity.unsaid": "Some rows of {{table_label}} have no real value in {{column_label}}, so it is not known what they are of. Nothing was counted or broken down by {{column_label}}.",
   "join.day_form": "{{join}}: the child date ({{child}}) and parent date ({{parent}}) use different formats and cannot be matched to the same day.",
   "join.day_unmatched": "The state in {{table_label}} cannot be read on each counted row's day: no relationship joining the two tables day by day was confirmed, so only the newest day's ({{newest}}) state is read. Please ask as of now, without a period.",
   "join.unverified_scope": "The relationship joining the two tables is not verified for this period or condition, so it was not calculated.",

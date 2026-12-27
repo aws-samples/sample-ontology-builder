@@ -52,6 +52,7 @@ from core.query.plan.nodes import (
     PartitionWindow,
     Pin,
 )
+from core.query.plan.resolve_tables import other_identifier
 from core.sqltree import Names, aliased, all_of, any_of, cast, fragment, number, subquery
 from core.sqltree import column as col
 from core.sqltree import table as table_ref
@@ -327,6 +328,7 @@ def in_code_set(q: _Query, p: BoundPredicate) -> exp.Expr:
 def who(q: _Query, column: BoundColumn) -> exp.Expr:
     """A column a count, a breakdown or a tie of subjects reads, as who each row is
     (row_identity.who: another identifier where this one holds its placeholder)."""
+    other_identifier(column)
     return row_who(
         column.table.knowledge, column.name, lambda name: q.ref(replace(column, name=name))
     )

@@ -6,14 +6,16 @@ The oracle is the W3C reading of the mapping (tests/r2rml.py over the rows view 
 DuckDB), set against SQL written by hand.
 """
 
+import pytest
 import sqlglot
 from r2rml import materialize
 from test_query_semantics import column, join, loaded, snapshot, table
 
 from core.knowledge.model import RowIdentity
 from core.knowledge.ontop import db_metadata
-from core.knowledge.ontop_rows import expand, read_as, who_columns
+from core.knowledge.ontop_rows import ExpandError, expand, read_as, who_columns
 from core.knowledge.rdf import RR, column_property, join_property, mapping_graph
+from core.query.firewall import DataScope, visible
 
 DAY = "2026-07-29"
 
@@ -134,6 +136,22 @@ def test_ontop_is_told_who_each_row_is_as_text_and_its_sql_reads_it_from_the_vie
         f'WHERE r1."{name}" IS NOT NULL'
     )
     assert _duck(expand(ontop, SNAPSHOT).sql) == [(4,)]
+
+
+def test_a_person_kept_from_the_other_identifier_reads_the_rows_and_not_who_they_are():
+    """The mapping is the project's, its rows are read by the person's own view: a query of theirs
+    that asks nothing of who the rows are is answered, and one that does is not run."""
+    seen = visible(SNAPSHOT, DataScope(denied_columns=frozenset({"dw.pays.alt_ref"})))
+    pays = 'FROM "knoria_rows_v0001"."dw__pays" r1'
+    [name] = [n for n, _ in who_columns(PAYS)]
+    total = f'SELECT r1."unit_cd" AS "u", SUM(r1."amt") AS "s" {pays} GROUP BY r1."unit_cd"'
+    read = expand(total, seen).sql
+    assert "alt_ref" not in read and sorted(_duck(read)) == [("A", 22.0), ("B", 13.0)]
+    with pytest.raises(ExpandError) as refused:
+        expand(f'SELECT COUNT(DISTINCT r1."{name}") AS "n" {pays}', seen)
+    assert name in str(refused.value) and "alt_ref" not in str(refused.value)
+    # Read by its place among them all, whichever of them this person may read.
+    assert read_as(seen.table("dw.pays"), "account_ref") == name
 
 
 def test_a_table_with_no_row_identity_is_mapped_as_it_was():

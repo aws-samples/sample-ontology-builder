@@ -96,6 +96,17 @@ A name the knowledge does not hold is refused with 422. Each change is logged as
 
 A question from a member with a scope is handled in the order below. The model is given only the knowledge the member may see, and then two independent guards hold the scope. This page calls them walls.
 
+The knowledge is cut by name. A table or a column the member may not read is left out wherever its name stands, not only in the list of tables and columns:
+
+| Where the name stands | What the member gets |
+|---|---|
+| Something measured of another column by it: the sizes of columns, the groups in which a value is missing, what a table was compared with | The measurement without that part |
+| A relationship, a concept, a metric, a term or a named set of codes that reads it | Nothing, or for a concept and a set of codes the parts the member may read |
+| The reason a measurement of a table with a denied column failed, in the words of the query engine | That it failed, without the reason |
+| A field inside a JSON column | Nothing. A field is read of its column, so with `payload` denied, a term with a value of `payload.status`, or a metric on it, is left out too |
+
+In some tables a second identifier says who a row is about where the first one holds a placeholder. A member who may read only the first one can still filter by it and see everything else about the rows, but nothing is counted or broken down by it for them: all the rows with the placeholder would count as one. The answer says that those rows do not say who they are about.
+
 The walls do not depend on which path the SQL came from. The diagram below names four paths. The QuerySpec compiler is the code that makes SQL from a QuerySpec (the fixed form in which the model writes the question down), and Ontop is a translator that turns SPARQL the model writes into SQL. The other two are SQL that the model writes itself and a steward's measurement, in which the steward computes a metric or an aggregate in the knowledge chat.
 
 ```

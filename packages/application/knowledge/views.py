@@ -22,7 +22,7 @@ from core.knowledge.document_definitions import (
     as_shown,
     documents_in,
 )
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.wording import Words, items, spoken, target_of, unread, without
 from core.query.firewall import EVERYTHING, DataScope, visible
 
@@ -45,7 +45,19 @@ def view_of(
     kept = evidence.read(artifacts, whole.project_id, whole.version)
     words, own = evidence.words_of(kept, whole), evidence.persons(kept)
     view = visible(whole, scope, words=words, own=own)
-    return view if asking else as_shown(view)
+    return view if asking else as_shown(_identities_told(view))
+
+
+def _identities_told(view: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """The view without what says who a row is by an identifier its person may not see: only a
+    question of theirs is held to it (row_identity.withheld)."""
+
+    def told(table: TableKnowledge) -> TableKnowledge:
+        kept = [i for i in table.row_identities if i.instead]
+        same = len(kept) == len(table.row_identities)
+        return table if same else table.model_copy(update={"row_identities": kept})
+
+    return view.model_copy(update={"tables": [told(t) for t in view.tables]})
 
 
 def words_in(artifacts: ArtifactStore, whole: KnowledgeSnapshot, scope: DataScope) -> Words:

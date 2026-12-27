@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from sqlglot import exp
 
 from core.analysis.athena import QueryFailed, QueryResult
+from core.knowledge.identifiers import column_parts
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledge, TermRef
 from core.knowledge.read_budget import ReadBudget
 from core.knowledge.sql import newest_partition
@@ -45,6 +46,11 @@ CARRIED = "carried: the figure published before, the join and its data unchanged
 def scope_key(ref: TermRef) -> str:
     """A default filter's scope as joins key its coverage: table.column=values."""
     return f"{ref.table}.{ref.column}=" + ",".join(sorted(ref.values))
+
+
+def scoped_by(key: str) -> tuple[str, str]:
+    """The table and the column a scope_key is of."""
+    return column_parts(key.partition("=")[0])
 
 
 def _id(name: str) -> str:

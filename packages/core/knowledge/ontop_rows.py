@@ -126,6 +126,15 @@ def who_columns(table: TableKnowledge) -> list[tuple[str, str]]:
     return _named_apart("knoria_who", ids, taken)
 
 
+def _who_read(table: TableKnowledge) -> list[tuple[str, str]]:
+    """Those of `who_columns` the rows can be read with. In the view of a person kept from the
+    identifier that says who some rows are, none is: a query reading it is refused (`expand`), and
+    one that asks nothing of who the rows are is not."""
+    from core.knowledge.row_identity import withheld
+
+    return [(name, column) for name, column in who_columns(table) if not withheld(table, column)]
+
+
 def read_as(table: TableKnowledge, column: str) -> str:
     """The view's column the mapping reads `column` of the table as: who each row is
     where the table knows it (who_columns), else the column itself."""
@@ -336,9 +345,7 @@ def _computed(snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str):
 
     made = {name: _key_value(col(alias, key)) for name, key in key_columns(table)}
     made |= {name: cast(col(alias, day), "VARCHAR") for name, day in day_columns(snapshot, table)}
-    made |= {
-        name: who(table, column, lambda c: col(alias, c)) for name, column in who_columns(table)
-    }
+    made |= {name: who(table, column, lambda c: col(alias, c)) for name, column in _who_read(table)}
     return made
 
 
@@ -348,7 +355,7 @@ def view_columns(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[str
         *(c.name for c in table.columns),
         *(n for n, _ in key_columns(table)),
         *(n for n, _ in day_columns(snapshot, table)),
-        *(n for n, _ in who_columns(table)),
+        *(n for n, _ in _who_read(table)),
     ]
 
 

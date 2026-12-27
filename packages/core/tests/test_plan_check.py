@@ -10,6 +10,7 @@ import pytest
 from sqlglot import exp
 
 from core.knowledge.model import Filter as MetricFilter
+from core.knowledge.model import RowIdentity
 from core.query import refusals as refusal_table
 from core.query.firewall import Refused, guard_sql, source_columns
 from core.query.join_contract import JoinVerification
@@ -1190,7 +1191,20 @@ def plan_refusals() -> set[str]:
         signature="outdated-comparison",
         measured_at=datetime.now(UTC),
     )
+    # The view of a person who may not see what says who some of the rows are of.
+    withheld = SHOP.model_copy(deep=True)
+    withheld.table(orders).row_identities = [RowIdentity(column="user_id", marker="0", instead="")]
     return {
+        _refusal(
+            spec(
+                measures=[
+                    Measure(
+                        table=orders, column="user_id", aggregation="count_distinct", label="구매자"
+                    )
+                ]
+            ),
+            withheld,
+        ),
         # The newest day has a row of every user: a last value over them all is one user's.
         _refusal(
             spec(

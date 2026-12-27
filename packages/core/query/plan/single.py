@@ -101,7 +101,7 @@ from core.query.plan.nodes import (
     walk,
 )
 from core.query.plan.periods import bucket_start
-from core.query.plan.resolve_tables import bound_column
+from core.query.plan.resolve_tables import bound_column, other_identifier
 from core.query.spec import ROWS_SHOWN, SPREADS
 
 _ADDING = frozenset({"sum", "count", "count_distinct"})
@@ -586,7 +586,7 @@ def identity_of(d: BoundDimension) -> RowIdentity | None:
     """Definition table id.per_group: the identity a breakdown is by, where its column's values as
     they are say who the rows are. A bucket, a range, a label or a presence is a group of its own,
     whatever column it is read from."""
-    return row_identity_of(d.column.table.knowledge, d.column.name) if d.plain else None
+    return other_identifier(d.column) if d.plain else None
 
 
 def grain_keys(spec: BoundSpec) -> list[GrainKey]:

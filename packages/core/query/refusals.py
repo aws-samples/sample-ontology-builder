@@ -274,6 +274,11 @@ PLAN = {
     "gap.metric": (
         "{measure}: 지표에는 간격(gap)을 붙이지 않습니다. 임시 집계로 table·aggregation을 적으세요."
     ),
+    # Of a person kept from what does say it: said of the rows they see, never that another does.
+    "identity.unsaid": (
+        "{table_label}의 일부 행은 {column_label}에 실제 값이 없어 어느 대상의 행인지 알 수 "
+        "없습니다. 그래서 {column_label} 기준으로 세거나 나누지 않았습니다."
+    ),
     "join.day_form": (
         "{join}: 자식 날짜({child})와 부모 날짜({parent})의 형식이 달라 같은 날로 맞출 수 없습니다."
     ),

@@ -293,6 +293,22 @@ def row_identity_of(table: TableKnowledge, column: str) -> RowIdentity | None:
     return next((i for i in table.row_identities if i.column == column), None)
 
 
+def withheld(table: TableKnowledge, column: str) -> bool:
+    """Whether who some rows of `column` are is said by an identifier the person asking may not
+    see, so left out of their view by name (firewall.visible). Counted, broken down or tied by the
+    column alone, all those rows would be one subject: nothing of theirs is."""
+    found = row_identity_of(table, column)
+    return found is not None and not found.instead
+
+
+class IdentityWithheld(ValueError):
+    """SQL asked for of who the rows of a column are, where that is `withheld`."""
+
+    def __init__(self, table: str, column: str) -> None:
+        self.table, self.column = table, column
+        super().__init__(f"{table}.{column}: who some rows are is not this person's to read.")
+
+
 def marker_literal(identity: RowIdentity, text: bool) -> exp.Expr:
     """The marker as the column compares it: text, or a number in a numeric column (a
     marker of digits a person said, '-1')."""
@@ -330,6 +346,8 @@ def who(table: TableKnowledge, column: str, ref_of: Callable[[str], exp.Expr]) -
     found = row_identity_of(table, column)
     if found is None:
         return ref
+    if withheld(table, column):
+        raise IdentityWithheld(table.id, column)
     return person_key(found, ref, ref_of(found.instead), text=is_text(table, column))
 
 

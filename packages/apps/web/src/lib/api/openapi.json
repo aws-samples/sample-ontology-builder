@@ -37206,7 +37206,7 @@
      "instead"
     ],
     "title": "RowIdentity",
-    "description": "Who a row of the table is: `column`, except on the rows where it holds its no-value\n`marker`, where `instead` (another identifier of the same thing) says it: measured\n(knowledge/row_identity.py), the groups it was measured on said. A count or a breakdown of\n`column` reads the two together (row_identity.person_key)."
+    "description": "Who a row of the table is: `column`, except on the rows where it holds its no-value\n`marker`, where `instead` (another identifier of the same thing) says it: measured\n(knowledge/row_identity.py), the groups it was measured on said. A count or a breakdown of\n`column` reads the two together (row_identity.person_key). In the view of a person who may not\nsee that identifier, `instead` is empty (row_identity.withheld)."
    },
    "RowIdentityAdd": {
     "properties": {
