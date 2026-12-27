@@ -10,7 +10,8 @@ part it does.
 
 Stated days are the question's own words naming their year in its number (Period.quote,
 checked as the plan checks it: plan.periods.check_quote), or those of the answer the question
-follows (`carried`). A spec writing days the question does not state so (a relative phrase, a
+follows (`carried`; and `_kept`, where the question has words of its own for them: "that month").
+A spec writing days the question does not state so (a relative phrase, a
 month or a day without its year, or no quote at all), or beside a period the writer listed as
 the question's (QuerySpec.stated) that they do not hold, is read once more, asked to name the
 kind (`days_not_stated`); read so twice, the QuerySpec path does not answer it (period.unstated):
@@ -21,6 +22,7 @@ says is the writer's structure, checked against its words.
 import re
 from collections.abc import Sequence
 from datetime import date, timedelta
+from typing import TYPE_CHECKING
 
 from core.documents.evidence import of_tables
 from core.knowledge.days import newest_day
@@ -42,6 +44,9 @@ from core.query.spec import (
     RelativePeriod,
     column_leaves,
 )
+
+if TYPE_CHECKING:
+    from core.query.spec_edit import SpecEdit
 
 # How a year is said beside its number, by language.
 _YEAR_SAID = {"ko": "년", "ja": "年"}
@@ -136,29 +141,52 @@ def as_said(question: str, spec: QuerySpec, today: date) -> QuerySpec:
     return spec
 
 
-def days_not_stated(question: str, spec: QuerySpec) -> bool:
+def days_not_stated(question: str, spec: QuerySpec, edit: SpecEdit | None = None) -> bool:
     """The spec writes days the question does not state: with no quote of the question's words
     naming their year ("7월" written as 07-01..07-29, the data's days, not the question's), or
-    beside a period of the question it does not hold (unheld_periods).
+    beside a period of the question it does not hold (unheld_periods), but for words without a
+    number where the writer's record of its `edit` keeps the last answer's days (_kept).
 
     An agent's calculation (its question its own rewording) states the days the person's
     words state: "어제(2026-07-31)" asked by the agent as "어제" is the person's 07-31,
     not a relative day to find."""
     from core.query.service_choice import person_words
 
-    found = _days_not_stated(question, spec)
+    found = _days_not_stated(question, spec, edit)
     person = person_words()
     if found and person and person.strip() != (question or "").strip():
-        return _days_not_stated(person, spec)
+        return _days_not_stated(person, spec, edit)
     return found
 
 
-def _days_not_stated(question: str, spec: QuerySpec) -> bool:
+def _days_not_stated(question: str, spec: QuerySpec, edit: SpecEdit | None) -> bool:
     if not spec.answerable or spec.period is None or spec.period_relative is not None:
         return False
-    if unheld_periods(question, spec):
+    unheld = unheld_periods(question, spec)
+    if unheld and not (_kept(spec, edit) and not any(map(_numbered, unheld))):
         return True
     return not (_said_with_year(spec.period, question) or carried(spec))
+
+
+def _numbered(words: str) -> bool:
+    return any(c.isnumeric() for c in words)
+
+
+def _kept(spec: QuerySpec, edit: SpecEdit | None) -> bool:
+    """Whether a question that edits the last answer keeps its days: the spec is of the same
+    ones, and its writer, listing what it changed of that answer, lists no period. The words it
+    lists as the question's own for a period ("in that month") then name those days (2026-12-27:
+    of 171 follow-ups of business questions 10 were read again for such words, a call of the
+    model each; the 6 whose answers may be looked at were right as first written)."""
+    from core.query.previous_answer import previous_answer
+
+    before, period = previous_answer(), spec.period
+    if edit is None or not edit.edits_previous or any(c.part == "period" for c in edit.changed):
+        return False
+    days = before.spec.period if before is not None and before.spec is not None else None
+    if days is None or period is None:
+        return False
+    return (days.start, days.end) == (period.start, period.end)
 
 
 def _said_with_year(period: Period, words: str) -> bool:

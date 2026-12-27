@@ -139,6 +139,7 @@ from core.query.refusals import KO, UNRESOLVED_EMPTY
 from core.query.relative_days import (
     PeriodAsked,
     as_carried,
+    carried,
     days_not_stated,
     month_last_weeks,
     resolved,
@@ -1934,7 +1935,7 @@ def _spec_path(
             from core.query.relative_days import as_said
 
             spec = as_said(question, spec, today)
-        if not authored.replayed and days_not_stated(question, spec):
+        if not authored.replayed and days_not_stated(question, spec, authored.edit):
             # Days the question does not state (a relative phrase, a date without its
             # year, no quote of its words): code's to find, never the model's
             # (relative_days). Read once more, naming its kind; read so twice, not answered
@@ -1946,7 +1947,12 @@ def _spec_path(
                 return result.model_copy(update={"message": unstated.text}), _fell(
                     "period.unstated", unstated.text
                 )
-            state = state.mend(attempt, spec, _RELATIVE_DAYS, "relative_days")
+            state = state.mend(
+                attempt,
+                spec,
+                _RELATIVE_DAYS + (_DAYS_KEPT if carried(spec) else ""),
+                "relative_days",
+            )
             continue
         if not authored.replayed:
             spec = as_carried(question, spec)
@@ -4207,6 +4213,11 @@ _RELATIVE_DAYS = (
     "연도와 함께 말한 날짜만 적고, 그 말을 quote에 질문 그대로 적으세요. 상대로 말한 기간(어제, "
     "지난주, 최근 N일·N주·N개월, 올해)이나 연도 없는 날짜(7월, 7월 3일)는 날짜를 쓰지 말고 "
     "period_relative에 그 종류만 적으세요(period는 null)."
+)
+# Told beside it where the days are the last answer's: right, but the words for them were lost.
+_DAYS_KEPT = (
+    " 직전 답의 기간을 그대로 두라는 말이라면 period의 날짜는 그대로 두고, quote에 이 질문이 그 "
+    "기간을 가리킨 말을 질문 그대로 적으세요."
 )
 _UNLIKE = (
     "결과에 맞는 행이 없는데, 조건 값의 모양이 그 컬럼에 저장된 값과 다릅니다: {said}. 카탈로그의 "

@@ -471,14 +471,14 @@ OF_JUNE = PreviousAnswer(
 )
 
 
-def _follow_up(question, before, days, quote, stated=()):
-    """The answer to a follow-up written once over `days` quoting `quote`: the SQL that ran,
-    the model's calls, the answer."""
+def _follow_up(question, before, days, quote, stated=(), edit=None):
+    """The answer to a follow-up written once over `days` quoting `quote`, with the writer's
+    record of its `edit` of the answer before: the SQL that ran, the model's calls, the answer."""
     written = by_country(
         period=Period(start=days[0], end=days[1], quote=quote),
         stated=[Stated(kind="period", quote=q) for q in stated],
     )
-    model, ran = FakeModel(written.model_dump(mode="json")), []
+    model, ran = FakeModel(written.model_dump(mode="json") | (edit or {})), []
     with following(before):
         found = answer(
             question,
@@ -527,6 +527,107 @@ def test_days_carried_are_those_of_the_answer_before_and_no_others():
     assert len(ran) == 1 and len(calls) == 1 and not found.fallthrough
     ran, _, found = _follow_up("그 달 매출", elsewhere, JUNE, "그 달")
     assert ran == [] and [f.kind for f in found.fallthrough] == refused
+
+
+BY_COUNTRY = {"part": "grain", "previous": "", "now": "country"}
+EDITS = {"edits_previous": True, "changed": [BY_COUNTRY]}
+THAT_MONTH = [
+    ("그 달 매출을 국가별로 나눠 줘", "그 달"),
+    ("By country, what did we sell in that month?", "that month"),
+    ("その月の売上を国別に見せて", "その月"),
+]
+
+
+@pytest.mark.parametrize(("question", "words"), THAT_MONTH)
+def test_an_edit_that_lists_no_change_of_period_keeps_the_days_its_words_name(question, words):
+    """The writer lists the question's words for a period and writes the days with the words of
+    the question before: right, and read again for the words nothing holds (2026-12-27)."""
+    ran, calls, found = _follow_up(question, OF_JUNE, JUNE, "2026년 6월", [words], EDITS)
+    assert len(calls) == 1 and not found.fallthrough
+    assert len(ran) == 1 and "2026-06-01" in ran[0] and "2026-06-30" in ran[0]
+    # What it says of nothing changed is no change of the period either.
+    ran, calls, _ = _follow_up(
+        question, OF_JUNE, JUNE, None, [words], {"edits_previous": True, "changed": []}
+    )
+    assert len(ran) == len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("days", "words", "edit"),
+    [
+        # It lists a period among what it changed, and writes the one before.
+        (
+            JUNE,
+            "그 다음 달",
+            {**EDITS, "changed": [BY_COUNTRY, {"part": "period", "now": "그 다음 달"}]},
+        ),
+        # Other days than the answer's are its own, a part of them too.
+        (MAY, "그 달", EDITS),
+        ((JUNE[0], D(2026, 6, 15)), "그 달", EDITS),
+        ((D(2026, 6, 16), JUNE[1]), "그 달", EDITS),
+        # Words that write a number say days of their own.
+        (JUNE, "7월", EDITS),
+        (JUNE, "七月", EDITS),
+        # A question of its own, or one whose writer does not say, keeps nothing.
+        (JUNE, "그 달", {"edits_previous": False, "changed": []}),
+        (JUNE, "그 달", None),
+    ],
+)
+def test_no_other_words_for_a_period_are_taken_for_the_days_before(days, words, edit):
+    question = f"{words} 매출을 국가별로 나눠 줘"
+    ran, calls, found = _follow_up(question, OF_JUNE, days, "2026년 6월", [words], edit)
+    assert ran == [] and len(calls) == 2
+    assert [f.kind for f in found.fallthrough] == ["period.unstated"]
+
+
+def test_an_agent_s_rewording_keeps_the_days_the_person_s_words_name():
+    """An agent asking "그 달(30일간)" for a person who said "그 달": the length is its own."""
+    from core.query.service_choice import asked_by_person
+    from core.query.spec_edit import edit_of
+
+    spec = by_country(
+        period=Period(start=JUNE[0], end=JUNE[1], quote="2026년 6월"),
+        stated=[Stated(kind="period", quote=q) for q in ("그 달", "30일간")],
+    )
+    agent, edit = "그 달(30일간) 매출을 국가별로", edit_of(EDITS)
+    with following(OF_JUNE):
+        assert days_not_stated(agent, spec, edit)
+        with asked_by_person("그 달은 국가별로 어때?"):
+            assert not days_not_stated(agent, spec, edit)
+            assert days_not_stated(agent, spec)
+
+
+def test_an_answer_of_no_days_leaves_none_to_keep():
+    for before in (None, replace(OF_JUNE, spec=by_country())):
+        ran, _, _ = _follow_up("그 달 매출", before, JUNE, "2026년 6월", ["그 달"], EDITS)
+        assert ran == []
+
+
+def test_the_writer_of_the_days_before_is_told_to_keep_them_in_the_question_s_words():
+    """Read again it says them with this question's own words, and is answered; days that are
+    not that answer's are no days to keep."""
+    question, words = THAT_MONTH[0]
+
+    def reading(days, quote):
+        return by_country(
+            period=Period(start=days[0], end=days[1], quote=quote),
+            stated=[Stated(kind="period", quote=words)],
+        ).model_dump(mode="json")
+
+    for first, quote, told in ((JUNE, "2026년 6월", True), (MAY, words, False)):
+        model, ran = Readings(reading(first, quote), reading(JUNE, words)), []
+        with following(OF_JUNE):
+            found = answer(
+                question,
+                SNAPSHOT,
+                client=model,
+                model_id="m",
+                run_sql=lambda *a, ran=ran: ran.append(a[1]) or result_rows(),
+                today=D(2026, 10, 5),
+            )
+        assert len(model.calls) == 2 and len(ran) == 1 and not found.fallthrough
+        again = json.dumps(model.calls[1]["messages"], ensure_ascii=False)
+        assert ("날짜는 그대로 두고, quote에 이 질문이" in again) is told
 
 
 def test_days_a_follow_up_says_itself_keep_its_words():
