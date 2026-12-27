@@ -163,6 +163,12 @@ def test_a_number_below_zero_and_a_share_in_percent_are_the_words_own():
     assert held(part, figure(op("*", num(0.2), col("noise")))).figure.left.number == 0.2
 
 
+@pytest.mark.parametrize("sign", ["%", "\\%", "\uff05", " \uff05"])
+def test_the_sign_of_a_share_is_one_in_either_width(sign):
+    part = definition("負荷", f"負荷は騒音の20{sign}とする。")
+    assert held(part, figure(op("*", num(0.2), col("noise")))).figure.left.number == 0.2
+
+
 def test_a_power_is_the_number_it_is_and_a_root_or_an_index_is_said_by_structure():
     small = definition("Load", formula="Load = heat / 10^3")
     assert held(small, figure(op("/", col("heat"), num(1000)))).figure.right.number == 1000

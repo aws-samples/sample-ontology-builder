@@ -2616,7 +2616,7 @@ _PLACED = re.compile(r"[_^]\s*\{?\s*(?:[a-z]\s*=\s*)?-?\d+(?:\.\d+)?\s*\}?")
 # A share: a number with the sign, or with a word after it, as each language writes one
 # ("85 per cent", "3퍼센트", "3パーセント"). Which word is a percentage no list here says: a
 # hundredth of the number is taken for one the words write, and two readings agree on it.
-_SHARE = re.compile(r"(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)\s*(?:\\?%|[^\W\d_])")
+_SHARE = re.compile("(?<![A-Za-z0-9_.])(\\d+(?:\\.\\d+)?)\\s*(?:\\\\?[%\uff05]|[^\\W\\d_])")
 # One with the sign alone, which is a share whatever stands after it.
 _SIGNED_SHARE = re.compile("(?<![A-Za-z0-9_.])(\\d+(?:\\.\\d+)?)\\s*\\\\?[%\uff05]")
 # A number of a name with the word before it ("Joint 1", "PHQ-9").
