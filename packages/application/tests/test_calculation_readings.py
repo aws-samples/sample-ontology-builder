@@ -1969,6 +1969,9 @@ def test_what_other_checks_read_is_read_again(reader, monkeypatch):
         ("named", False),
         ("again", True),
         ("file", False),
+        # Its file was not kept with it: its analysis tells.
+        ("unfiled", True),
+        ("unfiled, again", False),
         # Another document rules of the word since; or its own does, not read then.
         ("unseen", False),
         ("unruled", False),
@@ -1987,11 +1990,13 @@ def test_it_stands_while_all_it_was_read_with_is_what_it_was(reader, monkeypatch
     )
     if changed == "unruled":
         before = before.model_copy(update={"rules_of": {}, "rules_in": {}})
+    if "unfiled" in (changed or ""):
+        before = before.model_copy(update={"rules_in": {}})
     far, elsewhere = far.model_copy(update={"calculation": before}), []
     stated = [far, reach.model_copy(update={"candidate_id": "c2"})]
     if changed == "named":
         stated[1] = stated[1].model_copy(update={"meaning": "Reach is the farthest a move gets."})
-    if changed in ("again", "file"):
+    if changed in ("again", "file", "unfiled, again"):
         now = {"analysis_version": 2, **({"sha256": "b" * 64} if changed == "file" else {})}
         reader.documents.put(published("guide").model_copy(update=now))
         analysis = load_analysis(reader.files, "p", "guide", 1).model_copy(update={"version": 2})
@@ -2035,6 +2040,249 @@ def test_two_readings_of_the_same_words_that_part_leave_the_first(reader, monkey
     monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: now)
     [found] = reader(KNOWN, [more], registered([more]))
     assert found.calculation.held == now.held and found.calculation.read_anew is None
+
+
+# Another document's figure made of the far moves: it rules nothing of them.
+FAR_SHARES = {
+    "en": ("Long haul share", "The miles of every Far move over all miles driven."),
+    "ko": ("장거리 비중", "먼 이동의 거리를 전체 거리로 나눈 값."),
+    "ja": ("長距離の割合", "遠い移動の距離を全体の距離で割った値。"),
+}
+
+
+def far_read(
+    lang: str = "en", limit: str = "5", **more: Any
+) -> tuple[DocumentDefinition, ReadCalculation, DocumentDefinition]:
+    """A far move, what its words were read to, and the figure another document makes of it."""
+    word, says, _ = FAR_MOVES[lang]
+    d = said(word, says, partial=left("condition"), candidate_id="c1")
+    clause = says.split("。" if lang == "ja" else ". ")[1]
+    share = said(*FAR_SHARES[lang], document_id="memo", candidate_id="c2", **more)
+    return d, held_over(d, limit, left_out=[clause.rstrip(".。")]), share
+
+
+def read_since(
+    reader: CalculationReader,
+    monkeypatch,
+    d: DocumentDefinition,
+    first: ReadCalculation,
+    then: ReadCalculation,
+    *since: DocumentDefinition,
+    rules: dict[str, str] | None = None,
+    known: Any = KNOWN,
+) -> DocumentDefinition:
+    """`d` read to `first`, and once more to `then` when other documents have come: what they
+    define (`since`), and rule (`rules`, by what they say: the word each is of)."""
+    ruled(reader, d.document_id, {}, d.meaning)
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: first)
+    [d] = reader(known, [d], registered([d]))
+    assert d.calculation.held == first.held and d.calculation.given
+    assert [*d.calculation.rules_of] == [d.document_id]
+    for o in since:
+        reader.documents.put_new(published(o.document_id))
+        ruled(reader, o.document_id, rules or {}, o.meaning)
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: then)
+    reader.model = "another"
+    [d] = reader(known, [d], registered([d, *since]))
+    return d
+
+
+A_SLIP = ReadCalculation(why="number_unused", detail=["-"])
+TWO_CODES = snapshot(
+    [
+        table(
+            "dw.moves",
+            [column(n, "string", "dimension", values=["OK", "XX"]) for n in ("state", "kind")],
+        )
+    ]
+)
+
+
+def by_a_code(
+    tells: dict[str, str],
+) -> tuple[DocumentDefinition, ReadCalculation, DocumentDefinition]:
+    """The same three, the far moves told by a code, and one code named by the other document."""
+    labels = {"mapped": True, "code_labels": [{"table": "dw.moves", "label": "-", **tells}]}
+    d, first, share = far_read(structure=labels)
+    code = {"table": "dw.moves", "column": "state", "op": "=", "value": "XX"}
+    held = {**first.held, "condition": code}
+    read = ReadCalculation(held=held, left_out=["over 5 far", "9 is"], checks=module.dc.CHECKS)
+    return d, read, share
+
+
+@pytest.mark.parametrize("lang", FAR_MOVES)
+@pytest.mark.parametrize(
+    ("then", "stands"),
+    [
+        (A_SLIP, True),
+        (ReadCalculation(why="readings_apart"), True),
+        # A question asked with that document there is heard, whatever it asks.
+        (asking("other"), False),
+        (asking("no_column"), False),
+        (ReadCalculation(why="statements_apart"), False),
+    ],
+)
+def test_a_document_that_makes_a_figure_of_the_word_lets_a_slip_undo_nothing(
+    reader, monkeypatch, lang, then, stands
+):
+    """2026-12-27: a calculation stood over two slips and was let go at the next document, which
+    made a figure of its own of the word and ruled nothing of it. All that was given to each of
+    its readings was the same."""
+    d, first, share = far_read(lang)
+    found = read_since(reader, monkeypatch, d, first, then, share)
+    assert (found.calculation.held == first.held) is stands
+    if stands:
+        # A question reads it beside that figure, as it would one read with it there.
+        assert module.dc.as_read(KNOWN, found, [found, share]) is not None
+        assert found.calculation.rules_in == {"guide": "a" * 64, "memo": "a" * 64}
+    else:
+        assert found.calculation.why == then.why
+
+
+def test_a_later_document_that_defines_what_its_word_holds_is_one_it_was_read_with(
+    reader, monkeypatch
+):
+    """What is ruled of a move from now on is ruled of a far one: none was, and that was read."""
+    d = said("Far move", "Over 5 far.", partial=left("condition"), candidate_id="c1")
+    first = held_over(d, "5")
+    move = said("Move", "One drive of a truck.", document_id="memo", candidate_id="c2")
+    found = read_since(reader, monkeypatch, d, first, A_SLIP, move)
+    assert found.calculation.held == first.held
+    assert (found.calculation.of_words, found.calculation.rules_of) == (
+        ["Move"],
+        {"guide": 1, "memo": 1},
+    )
+    note = said("Night work", "A Move after ten.", document_id="note", candidate_id="c3")
+    assert module.dc.as_read(KNOWN, found, [found, move]) is not None
+    assert module.dc.as_read(KNOWN, found, [found, move, note]) is None
+
+
+def test_what_a_later_document_rules_of_the_word_has_the_later_reading_stand(reader, monkeypatch):
+    holiday = {"A Far move of a holiday is none.": "Far move"}
+    for then in (A_SLIP, held_over(far_read()[0], "7")):
+        reader.documents = InMemoryDocumentRepository()
+        reader.documents.put_new(published("guide"))
+        reader.files, reader.model = InMemoryDocumentFiles(), "synthetic"
+        d, first, share = far_read()
+        found = read_since(reader, monkeypatch, d, first, then, share, rules=holiday)
+        assert (found.calculation.held, found.calculation.why) == (then.held, then.why)
+        assert found.calculation.read_anew is None
+
+
+@pytest.mark.parametrize(
+    ("tells", "stands"),
+    [
+        ({"column": "state", "value": "XX"}, False),
+        # What another of its codes is may be what this one is not.
+        ({"column": "state", "value": "OK"}, False),
+        ({"column": "kind", "value": "XX"}, True),
+    ],
+)
+def test_a_later_document_that_says_what_its_code_is_has_the_later_reading_heard(
+    reader, monkeypatch, tells, stands
+):
+    """The names of codes stand in the catalog a reading is given, not in what is kept of it."""
+    d, first, share = by_a_code(tells)
+    found = read_since(reader, monkeypatch, d, first, A_SLIP, share, known=TWO_CODES)
+    assert (found.calculation.held == first.held) is stands
+
+
+def test_a_code_the_document_that_named_it_is_gone_of_has_the_later_reading_heard(
+    reader, monkeypatch
+):
+    d, first, share = by_a_code({"column": "state", "value": "XX"})
+    ruled(reader, "guide", {}, d.meaning)
+    reader.documents.put_new(published("memo"))
+    ruled(reader, "memo", {}, share.meaning)
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: first)
+    [d] = reader(TWO_CODES, [d], registered([d, share]))
+    assert d.calculation.held == first.held and [*d.calculation.rules_of] == ["guide", "memo"]
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: A_SLIP)
+    reader.model = "another"
+    [found] = reader(TWO_CODES, [d], registered([d, share]))
+    assert found.calculation.held == first.held
+    [found] = reader(TWO_CODES, [d], registered([d]))
+    assert found.calculation.held is None
+
+
+@pytest.mark.parametrize("file", ["b", "a"])
+def test_a_new_edition_that_says_the_same_of_the_word_lets_a_slip_undo_nothing(
+    reader, monkeypatch, file
+):
+    d, first, share = far_read()
+    ruled(reader, "guide", {}, d.meaning)
+    reader.documents.put_new(published("memo"))
+    ruled(reader, "memo", {}, share.meaning)
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: first)
+    [d] = reader(KNOWN, [d], registered([d, share]))
+    assert d.calculation.rules_of == {"guide": 1, "memo": 1}
+    now = {"analysis_version": 2, "sha256": file * 64}
+    reader.documents.put(published("memo").model_copy(update=now))
+    analysis = load_analysis(reader.files, "p", "memo", 1).model_copy(update={"version": 2})
+    save_analysis(reader.files, analysis)
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: A_SLIP)
+    reader.model = "another"
+    [found] = reader(KNOWN, [d], registered([d, share]))
+    assert found.calculation.held == first.held
+    assert found.calculation.rules_of == {"guide": 1, "memo": 2}
+    assert found.calculation.rules_in == {"guide": "a" * 64, "memo": file * 64}
+    # Kept before the digest of what it was given was: only the same file says the same.
+    older = d.calculation.model_copy(update={"given": ""})
+    d = d.model_copy(update={"calculation": older})
+    [found] = reader(KNOWN, [d], registered([d, share]))
+    assert (found.calculation.held == first.held) is (file == "a")
+
+
+def test_two_readings_that_part_leave_the_first_whatever_figure_is_made_of_the_word(
+    reader, monkeypatch
+):
+    d, first, share = far_read()
+    then = held_over(d, "7")
+    found = read_since(reader, monkeypatch, d, first, then, share)
+    assert found.calculation.held == first.held and found.calculation.read_anew == then.held
+
+
+def sizes(d: DocumentDefinition, *columns: str) -> ReadCalculation:
+    """What `d` was read as: what a size of each of `columns` is called."""
+    of = {"id": module.dc.document_id(d.document_id, d.word), "term": d.word, "words": "-"}
+    called = [
+        {"label": n, "when": {"table": "dw.moves", "column": c, "op": "<=", "value": "5"}}
+        for n, c in zip(("near", "low"), columns, strict=False)
+    ]
+    labels = {"branches": called, "otherwise": "far"}
+    whole = {**of, "kind": "classes", "table": "dw.moves", "labels": labels, "whole": True}
+    return ReadCalculation(held=whole, checks=module.dc.CHECKS)
+
+
+@pytest.mark.parametrize("since", [False, True])
+@pytest.mark.parametrize(
+    ("columns", "are_one"),
+    [(["distance"], True), (["climb"], False), (["distance", "climb"], False)],
+)
+def test_the_sizes_of_a_column_stand_over_the_column_alone_whichever_was_read_first(
+    reader, monkeypatch, columns, are_one, since
+):
+    """2026-12-27: "how far a move went; up to 5 is near, more is far" was held as the column by
+    one reading and as what its sizes are called by the next. Both are said, and who asks for
+    either is told more by the second."""
+    d, _, share = far_read()
+    of = {"id": module.dc.document_id(d.document_id, d.word), "term": d.word, "words": "-"}
+    figure = {"column": {"table": "dw.moves", "column": "distance"}}
+    alone = ReadCalculation(
+        held={**of, "kind": "figure", "table": "dw.moves", "figure": figure, "whole": True},
+        left_out=["A move over 5 far", "9 is a day's drive"],
+        checks=module.dc.CHECKS,
+    )
+    named = sizes(d, *columns)
+    beside = [share] if since else []
+    for first, then in ((alone, named), (named, alone)):
+        reader.documents = InMemoryDocumentRepository()
+        reader.documents.put_new(published("guide"))
+        reader.files, reader.model = InMemoryDocumentFiles(), "synthetic"
+        found = read_since(reader, monkeypatch, d, first, then, *beside, known=HILLS)
+        stands = named if are_one else first
+        assert found.calculation.held == stands.held
+        assert found.calculation.read_anew == (None if are_one else then.held)
 
 
 @pytest.mark.parametrize(
