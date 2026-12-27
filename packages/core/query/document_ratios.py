@@ -63,6 +63,19 @@ def made_of(measures: Sequence[Measure]) -> FigureFormula:
     return formula_of(last.derive)
 
 
+def of_tables(measures: Sequence[Measure]) -> set[str]:
+    """The tables whose rows the last of some figures counts or adds up, by itself or by those it
+    is made of."""
+
+    def of(at: int) -> set[str]:
+        m = measures[at]
+        if m.derive is None:
+            return {m.table} if m.table else set()
+        return {table for i in formula_of(m.derive).reads() for table in of(i)}
+
+    return of(len(measures) - 1)
+
+
 def in_hundreds(made: Made) -> bool:
     """Whether a number is told in hundreds: a hundred is written above its line."""
     return _HUNDRED in _line(made).above

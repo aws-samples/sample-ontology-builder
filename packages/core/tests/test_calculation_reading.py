@@ -1176,6 +1176,37 @@ def test_a_count_of_every_row_and_of_its_key_is_one_count():
     assert not dc.alike(PLANT, a, machines)
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Heat per check is the heat of the checks over how many there are, of machines or moves.",
+        "검사당 열은 checks의 heat를 machines나 moves의 수로 나눈 값이다.",
+        "検査ごとの熱は、checksのheatをmachinesまたはmovesの数で割った値とする。",
+    ],
+)
+def test_the_rows_of_two_tables_are_two_counts(words):
+    """2026-12-27: one number over the rows of one table, and over those of another that has some
+    of them, were taken for one figure: rows made up tell two tables by the columns read of them,
+    and nothing is read of one whose rows are counted alone."""
+    of = definition("Heat per check", words)
+
+    def reading(counted: str, label: str = "how many", **more) -> HeldDefinition:
+        heat = {"aggregation": "sum", "table": "plant.checks", "column": "heat", "label": "heat"}
+        rows = {"aggregation": "count", "table": counted, "label": label, **more}
+        rate = {"derive": {"op": "ratio", "of": 0, "other": 1}, "label": "Heat per check"}
+        return held(of, {"kind": "measures", "measures": [heat, rows, rate]})
+
+    one, checks = reading("plant.checks"), reading("plant.checks", "checks")
+    machines, moves = reading("plant.machines"), reading("plant.moves")
+    assert dc.alike(PLANT, one, checks) and dc.alike(PLANT, moves, reading("plant.moves", "moves"))
+    for a, b in ((one, moves), (one, machines), (machines, moves), (moves, machines)):
+        assert not dc.alike(PLANT, a, b)
+    # An average is of the rows it is the average of, and one of the same rows is that number.
+    average = {"aggregation": "avg", "table": "plant.checks", "column": "heat", "label": "heat"}
+    mean = held(of, {"kind": "measures", "measures": [average]})
+    assert dc.alike(PLANT, one, mean) and not dc.alike(PLANT, moves, mean)
+
+
 def test_the_definitions_a_word_names_are_given_with_it_and_held_to_what_they_said():
     wear = definition("Wear", formula="Wear = heat / (noise + 1)")
     twice = definition("Twice Wear", formula="Twice Wear = 2 * Wear")

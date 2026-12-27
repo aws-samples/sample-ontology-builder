@@ -145,6 +145,7 @@ from core.query.document_ratios import (
     in_hundreds,
     last_a_hundredfold,
     made_of,
+    of_tables,
     over_another,
     share_of_its_whole,
 )
@@ -1145,7 +1146,8 @@ def _ever(read: ReadCalculation) -> int:
 
 def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool:
     """Two readings of one definition compute one thing (core.query.same_figures), and from
-    one day on."""
+    one day on. How many rows a table has is no number told on rows made up, each a row of every
+    table: of two tables they are two."""
     if a.kind != b.kind or (a.over is None) != (b.over is None) or not _from_one_day(a, b):
         return False
     days = _of_days(view, a, b)
@@ -1153,7 +1155,7 @@ def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool
     if a.measures:
         one, other = ([_rows_counted(view, m) for m in x.measures] for x in (a, b))
         if a.over is None or b.over is None:
-            return measures_alike(one, other, days)
+            return of_tables(one) == of_tables(other) and measures_alike(one, other, days)
         if a.table != b.table or not one_thing(view, a.over, b.over, a.table):
             return False
         each, theirs = ([_rows_counted(view, m) for m in x.measures] for x in (a.over, b.over))
