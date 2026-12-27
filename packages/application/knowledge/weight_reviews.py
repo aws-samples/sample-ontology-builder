@@ -14,9 +14,8 @@ and keys it is grouped by changed, to be decided again. A decision withdrawn lea
 and its marker: a card opened before it is refused. Each change is kept (its audit row).
 """
 
-from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository, Row
@@ -33,6 +32,9 @@ from core.query.calculation_review import (
     wordings,
 )
 from core.query.document_held import document_id
+
+if TYPE_CHECKING:
+    from application.knowledge.document_definitions import Usable
 
 Choice = Literal["once", "each", "clear"]
 # The decisions, by document and word; the record of each change of them.
@@ -110,7 +112,7 @@ def decide(
     choice: Choice,
     actor: str,
     *,
-    usable: Callable[[str, str], bool],
+    usable: Usable,
 ) -> None:
     """Keep the owner's choice for the card `token` was offered with, or refuse it
     (ExpansionConflict) where anything it was made on has changed since."""
@@ -124,7 +126,7 @@ def decide(
         or not actor
         or not document.analysis_version
         or document.status != "analyzed"
-        or not usable(project, document.id)
+        or document.id not in usable(project, [document.id])
     ):
         raise ExpansionConflict("Document changed")
     row = records.get(project, _pending_key(document.id, candidate_id))

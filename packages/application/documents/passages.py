@@ -5,23 +5,23 @@ quotes a sentence of it. Found when they are read, and never kept with them."""
 from collections import defaultdict
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from typing import Protocol
 
 from application.artifacts import ArtifactNotFound
-from application.documents.document_store import (
-    DocumentRepository,
-    JsonFiles,
-    load_analysis,
-    load_segment,
-)
-from core.documents.model import DocumentAnalysis, DocumentStatement, Segment
+from application.documents.document_store import JsonFiles, load_analysis, load_segment
+from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Segment
 from core.documents.passages import own_passage
 from core.knowledge.document_definitions import QUOTED, DocumentDefinition
 
 _AT_ONCE = 8
 
 
+class Documents(Protocol):
+    def get(self, project_id: str, document_id: str) -> Document | None: ...
+
+
 class Passages:
-    def __init__(self, files: JsonFiles, documents: DocumentRepository, project_id: str) -> None:
+    def __init__(self, files: JsonFiles, documents: Documents, project_id: str) -> None:
         self._files, self._documents, self._project = files, documents, project_id
         self._analyses: dict[str, DocumentAnalysis | None] = {}
         # The statements of each document by what a definition keeps of their quotes.

@@ -618,7 +618,7 @@ def create_app(
         app.state.expansion_records,
         project_id,
         with_decisions=True,
-        usable=usable_documents(app.state.documents, app.state.expansion_records),
+        usable=usable_documents(app.state.document_reads, app.state.expansion_records),
     )
     runner.definitions_revision = pending_revision(app.state.expansion_records, app.state.knowledge)
     runner.documents = lambda project_id: app.state.document_reads.list(project_id)
@@ -790,13 +790,30 @@ def create_app(
                     "project_id": project,
                 },
             )
+
+        def read_calculations(project: str, document: str) -> None:
+            invoke_worker(
+                settings.question_function_name,
+                {"action": "document_bearings", "project_id": project, "document_id": document},
+            )
     else:
         from application.documents.field_dictionaries import backfill as backfill_document_fields
 
         def backfill_fields(project: str) -> None:
             backfill_document_fields(app.state.source_knowledge, project)
 
+        def read_calculations(project: str, document: str) -> None:
+            if pipeline := getattr(app.state.document_starter, "_pipeline", None):
+                pipeline.bearings_round(project, document)
+
     app.state.backfill_document_fields = backfill_fields
+    from application.documents.documents_gone import DocumentsGone
+
+    # A document deleted, or a page an import took away: what was read with it, read again.
+    app.state.documents_gone = DocumentsGone(
+        app.state.expansion_records, app.state.document_reads, read_calculations
+    )
+    app.state.document_collections.documents_gone = app.state.documents_gone
     if analysis_pipeline is not None:
         analysis_pipeline.document_field_backfill = backfill_fields
     if (

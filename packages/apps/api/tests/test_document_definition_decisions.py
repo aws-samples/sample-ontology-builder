@@ -546,6 +546,18 @@ def test_a_decision_outlives_the_document_analysed_again_until_it_says_something
     assert current()._weight.policy == "each" and len(current()._weight.wordings) == 2
 
 
+def test_a_document_whose_reading_was_rejected_is_no_longer_decided_about(app, client, as_user):
+    """The card was open on the owner's screen when another owner rejected what was read of it."""
+    view, _, d, read, submit, current, _ = _weight_setup(app, client, as_user)
+    card = read()[0]["questions"][0]
+    key = "SOURCE_BLOCK#" + d.document_id
+    records = app.state.expansion_registry.records
+    records.transact(view.project_id, {key: None}, {key: {}})
+    assert submit(card, "once").status_code == 409
+    records.transact(view.project_id, {key: 1}, {}, {key})
+    assert submit(card, "once").status_code == 200 and current()._weight.policy == "once"
+
+
 def test_another_key_of_the_links_is_asked_about_anew(app, client, as_user):
     view, _, _, read, submit, current, _ = _weight_setup(app, client, as_user)
     assert submit(read()[0]["questions"][0], "each").status_code == 200
@@ -702,9 +714,7 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
             modified.terms[0].document_definition["quotes"] = ["Different formula"]
         else:
             # The document is gone: the term people adopted from it stays, as decided.
-            proofs = pending(
-                registry.records, project, with_decisions=True, usable=lambda *_: False
-            )
+            proofs = pending(registry.records, project, with_decisions=True, usable=lambda *_: ())
         visible, defs = held_in_view(modified, proofs, whole=True, reads=EVERYTHING.reads_document)
         assert any(t.term == d.word for t in visible.terms), change
         [found] = [item for item in defs if item.word == d.word]

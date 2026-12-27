@@ -389,7 +389,7 @@ def pending_definitions(
     if records is None:
         # A surface without the registry (the remote MCP backend): none it can read.
         return {"items": [], "total": 0}
-    found = pending(records, project_id, usable=usable_documents(state.documents, records))
+    found = pending(records, project_id, usable=usable_documents(state.document_reads, records))
     active = state.knowledge.active(project_id) if found else None
     snapshot = load_snapshot(state.artifacts, active) if active else None
     words = query.strip().casefold()

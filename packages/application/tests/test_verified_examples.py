@@ -723,6 +723,10 @@ def warm_runners(n: int = 2):
     own process's, on one project's stores (in memory, as DynamoDB holds them for every
     process): the knowledge published, LOYAL and SALARY_BAND pending of their documents,
     and the case of LOYAL_ASKED confirmed on the definitions its question was read with."""
+    from application.documents.collection_store import (
+        InMemoryCollectionRepository,
+        VisibleDocuments,
+    )
     from application.documents.document_store import InMemoryDocumentRepository
     from application.knowledge.document_definitions import (
         _keep_pending,
@@ -759,6 +763,7 @@ def warm_runners(n: int = 2):
         records.transact("p", {candidate: None}, {candidate: {"status": "open"}})
         _keep_pending(records, "p", d)
     memory = InMemorySearchIndex(DIM)
+    usable = usable_documents(VisibleDocuments(documents, InMemoryCollectionRepository()), records)
     runners = [
         QuestionRunner(
             InMemoryQuestionRepository(),
@@ -768,9 +773,7 @@ def warm_runners(n: int = 2):
             "m",
             model_client=lambda: None,
             query_factory=lambda *_: None,
-            definitions=lambda project: pending(
-                records, project, usable=usable_documents(documents, records)
-            ),
+            definitions=lambda project: pending(records, project, usable=usable),
             definitions_revision=pending_revision(records, versions),
             knowledge_search=KnowledgeSearch(artifacts, memory.index(), embed_of([]), "nova-t"),
         )

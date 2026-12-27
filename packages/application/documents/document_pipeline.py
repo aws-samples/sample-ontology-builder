@@ -23,6 +23,7 @@ from typing import Any, Literal, Protocol, cast
 import core.documents.prepare as preparing
 from application.analysis.analysis import QueryFactory
 from application.artifacts import ArtifactStore
+from application.documents.collection_store import InMemoryCollectionRepository, VisibleDocuments
 from application.documents.content_snapshot import snapshot_legacy_content
 from application.documents.counted_client import Counted
 from application.documents.document_store import (
@@ -328,6 +329,14 @@ class DocumentPipeline:
     # own (the worker's `register_document`), where its publish has no time left to read
     # them in: (project, document, analysis version). None: they stay as they were.
     start_registering: Callable[[str, str, int], None] | None = None
+
+    @property
+    def _shown(self) -> VisibleDocuments:
+        """The documents as the project's people see them, which is what a definition is read
+        with: a page that a later import of its collection replaced or left out is among
+        `documents` still, analyzed, and says nothing any more."""
+        collections = getattr(self.source_knowledge, "collections", None)
+        return VisibleDocuments(self.documents, collections or InMemoryCollectionRepository())
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
@@ -1578,7 +1587,7 @@ class DocumentPipeline:
         try:
             analysis = passages.analysis(document.id)
             rules = rulings(analysis.statements) if analysis is not None else []
-            return self.expansion.counted_with(document, passages.place, rules)
+            return self.expansion.counted_with(document, passages.place, rules, self._shown)
         except Exception as error:
             log.warning("document.calculations_beside error=%s", type(error).__name__)
             return []
@@ -1832,7 +1841,7 @@ class DocumentPipeline:
 
         return CalculationReader(
             self.files,
-            self.documents,
+            self._shown,
             self._model_for(document),
             lambda: self._counted(document),
             remaining_s,

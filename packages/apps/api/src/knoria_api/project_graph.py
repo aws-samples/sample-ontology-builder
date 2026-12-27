@@ -408,7 +408,7 @@ def decide_weight(
             body.token,
             body.choice,
             principal.sub,
-            usable=usable_documents(state.documents, registry.records),
+            usable=usable_documents(state.document_reads, registry.records),
         )
     except ExpansionConflict as error:
         raise HTTPException(

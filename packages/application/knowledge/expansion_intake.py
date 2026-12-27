@@ -7,7 +7,7 @@ from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from threading import RLock
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ValidationError
 
@@ -28,6 +28,9 @@ from core.knowledge.held_edits import HeldEdit, held_edits, may_hold
 from core.knowledge.identifier_references import remap_references
 from core.knowledge.proposal_identity import fingerprint, source_family
 from core.knowledge.registration import DecisionNeed, Said, classify
+
+if TYPE_CHECKING:
+    from application.documents.collection_store import VisibleDocuments
 
 log = logging.getLogger(__name__)
 
@@ -283,16 +286,19 @@ class ExpansionIntake:
         self,
         document: Document,
         place: Callable[[list[DocumentDefinition]], object],
-        rules: Collection[str] = (),
+        rules: Collection[str],
+        documents: VisibleDocuments,
     ) -> list[str]:
-        """The other documents whose figures this one may change
-        (document_definitions.counted_with)."""
-        from application.knowledge.document_definitions import counted_with
+        """The other documents whose figures this one may change, of those the project's people
+        are shown (document_definitions.counted_with)."""
+        from application.knowledge.document_definitions import counted_with, usable_documents
 
         current = self._stored_snapshot(document)
         if current is None:
             return []
-        return counted_with(self.registry.records, document, current, place, rules)
+        records = self.registry.records
+        usable = usable_documents(documents, records)
+        return counted_with(records, document, current, place, rules, usable)
 
     def _stored_snapshot(self, document: Document):
         """The active knowledge as stored (its metric ids those questions read); None

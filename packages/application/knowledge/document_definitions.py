@@ -24,10 +24,10 @@ case, and the context's need as any analysis decision's.
 import json
 import logging
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from application.knowledge.expansion_models import Candidate, ReviewCase
 from application.knowledge.expansion_registry import ExpansionRegistry
@@ -99,6 +99,9 @@ from core.knowledge.registration import DecisionNeed, classify
 from core.query.metric_choice import metric_conditions
 from core.query.plan.held import written_numbers
 from core.query.scan_estimate import upper_bound
+
+if TYPE_CHECKING:
+    from application.documents.collection_store import VisibleDocuments
 
 log = logging.getLogger(__name__)
 
@@ -1628,19 +1631,28 @@ def _prune(
         after = following
 
 
+# Which of these documents of a project are still there, by id (usable_documents).
+type Usable = Callable[[str, Collection[str]], Container[str]]
+
+
 def pending(
     records: ExpansionRepository,
     project: str,
     *,
     with_decisions: bool = False,
-    usable: Callable[[str, str], bool] = lambda _project, _document: True,
+    usable: Usable = lambda _project, documents: documents,
 ) -> list[DocumentDefinition]:
     """The documents' definitions whose card is not decided yet: its case open, prepared
     or deferred, its candidate open (not adopted, rejected or kept apart), its document
-    still `usable` (not deleted or blocked); and those pending of their comparison (no
+    still `usable` (not deleted, replaced or blocked); and those pending of their comparison (no
     card: said beside an answer, never asked), whose candidate is open. `with_decisions`:
     what owners decided of their averages listed with them, those adopted as terms among
     them (weight_reviews.decided: a question's list, document_definitions.for_questions).
+
+    One computed by what another document says too is computed so while that one is there: with
+    the memo gone that said which rows a figure leaves out, nobody says it any more, and the
+    figure was counted without them from then on (2026-12-27). It is its document's words then,
+    until it is read again (read_with_one_gone).
 
     Listed as the documents say them, by name, each in the order of its passages: a candidate's
     id is drawn anew at each registration, and in the order of the ids the same documents gave
@@ -1656,18 +1668,9 @@ def pending(
         for row in every(records, project, CANDIDATE)
         if row.data.get("status") == "open"
     }
-    there: dict[str, bool] = {}
-
-    def held(d: DocumentDefinition) -> bool:
-        if d.candidate_id not in undecided:
-            return False
-        if d.document_id not in there:
-            there[d.document_id] = usable(project, d.document_id)
-        return there[d.document_id]
-
     for row in every(records, project, PENDING):
         d = DocumentDefinition.model_validate(row.data["definition"], context=STORED)
-        if not held(d):
+        if d.candidate_id not in undecided:
             continue
         # A structure is less than what its document says where no calculation of all of it
         # could be held (definition_meaning.short_of_rules); one of words alone is its words.
@@ -1678,9 +1681,40 @@ def pending(
         case = records.get(project, "CASE#" + row.key.removeprefix(CONTEXT))
         if case is None or ReviewCase.model_validate(case.data).state not in _UNDECIDED:
             continue
-        found += [d for d in alternatives if held(d)]
+        found += [d for d in alternatives if d.candidate_id in undecided]
+    asked = dict.fromkeys(at for d in found for at in (d.document_id, *_stands_on(d)))
+    there = usable(project, asked.keys())
+    found = [_while_there(d, there) for d in found if d.document_id in there]
     found.sort(key=as_written)
     return [*(decided(records, project) if with_decisions else []), *found]
+
+
+def _stands_on(d: DocumentDefinition) -> list[str]:
+    """The documents what is computed of a definition is taken from."""
+    return d.calculation.stands_on if d.calculation is not None else []
+
+
+def _while_there(d: DocumentDefinition, there: Container[str]) -> DocumentDefinition:
+    """`d`, what is computed of it kept only while all it is taken from is `there`. What that was
+    stays: who may not read one of them is given it as before any rule was read (scoped), whether
+    that one is there or gone."""
+    read = d.calculation
+    if read is None or all(at in there for at in _stands_on(d)):
+        return d
+    of_none = ReadCalculation(
+        why="rules_unread", rules_of=read.rules_of, taken_from=read.taken_from
+    )
+    return d.model_copy(update={"calculation": of_none})
+
+
+def read_with_one_gone(records: ExpansionRepository, project: str, usable: Usable) -> list[str]:
+    """The documents with a definition computed by what one says that is there no more, by id:
+    its calculations are to be read again (application/documents/documents_gone)."""
+    held = [d for d in listed(records, project) if _stands_on(d)]
+    asked = dict.fromkeys(at for d in held for at in (d.document_id, *_stands_on(d)))
+    there = usable(project, asked.keys())
+    left = [d for d in held if d.document_id in there and _while_there(d, there) is not d]
+    return sorted({d.document_id for d in left})
 
 
 def as_written(d: DocumentDefinition) -> tuple[Any, ...]:
@@ -1959,16 +1993,17 @@ def compared_in(
     return list(found.values())
 
 
-def usable_documents(documents: Any, records: ExpansionRepository) -> Callable[[str, str], bool]:
-    """Whether a document is still there, analyzed, and its derived knowledge not blocked
-    (source_knowledge.usable_claim_documents: a rejected extraction is not offered)."""
+def usable_documents(documents: VisibleDocuments, records: ExpansionRepository) -> Usable:
+    """Which documents are still there: shown to the project's people (collection_store.
+    VisibleDocuments), analyzed, and their derived knowledge not blocked (source_knowledge.
+    usable_claim_documents: a rejected extraction is not offered). Asked of the view and never of
+    the store itself: a page a later import replaced or left out is stored all the same, read as
+    analyzed, and nobody is shown it to delete it."""
     from application.documents.source_knowledge import usable_claim_documents
 
-    def usable(project: str, document_id: str) -> bool:
-        document = documents.get(project, document_id)
-        if document is None or document.status != "analyzed":
-            return False
-        return bool(usable_claim_documents(records, project, [document]))
+    def usable(project: str, asked: Collection[str]) -> Container[str]:
+        there = [d for d in documents.among(project, asked) if d.status == "analyzed"]
+        return {d.id for d in usable_claim_documents(records, project, there)} if there else set()
 
     return usable
 
@@ -2160,6 +2195,7 @@ def counted_with(
     current: KnowledgeSnapshot,
     place: Callable[[list[DocumentDefinition]], object],
     rules: Collection[str] = (),
+    usable: Usable = lambda _project, documents: documents,
 ) -> list[str]:
     """The other documents whose figures this one may change: each with a definition its
     words compute whose word this one's definitions or `rules` (what its rules say) say, or
@@ -2168,11 +2204,14 @@ def counted_with(
     this document was published no longer is. Where this one says what columns are by their
     names, so is each that reads one of them, and each nothing is held of: what a column is may
     be all that it asks. `place`: gives definitions the passages they are
-    read in (application/documents/passages), asked for those whose quotes name none."""
+    read in (application/documents/passages), asked for those whose quotes name none. `usable`:
+    a page a later import replaced has its definitions still, and is read no more."""
     from core.query.definition_choice import definitions_said
     from core.query.document_calculation import own_words
 
-    every = [d for _, found in _rows(records, document.project_id, PENDING) for d in found]
+    every = listed(records, document.project_id)
+    there = usable(document.project_id, dict.fromkeys(d.document_id for d in every).keys())
+    every = [d for d in every if d.document_id in there or d.document_id == document.id]
     ours = [f"{d.word}\n{own_words(d)}" for d in every if d.document_id == document.id]
     aside = built_on(current, every)
     figures = [

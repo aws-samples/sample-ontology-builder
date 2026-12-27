@@ -397,7 +397,9 @@ class Registry:
         self.done, self.fails, self.left, self.changes = done, fails, list(left), list(changes)
         self.late = late
 
-    def counted_with(self, _document: Document, place: Any, rules: list[str]) -> list[str]:
+    def counted_with(
+        self, _document: Document, place: Any, rules: list[str], _documents: Any
+    ) -> list[str]:
         assert place([]) is False and all(isinstance(rule, str) for rule in rules)
         return self.changes
 

@@ -37,7 +37,7 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from functools import cache, partial
+from functools import cache, cached_property, partial
 from threading import Lock
 from typing import Any
 
@@ -74,7 +74,7 @@ from core.documents.definition_rules import (
     words_changed,
 )
 from core.documents.given_rules import plain
-from core.documents.model import DocumentAnalysis
+from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.codes_told import Place, places_read, places_told
 from core.knowledge.columns_told import columns_told, with_columns_told
 from core.knowledge.document_definitions import (
@@ -214,8 +214,34 @@ class _Asked:
 
 
 @dataclass
+class _There:
+    """The project's documents one of them (`own`) may be read with: those its people are shown
+    (CalculationReader.documents), analyzed, their claims not withheld. Listed once, for all the
+    definitions of that one, and only where some are to be read; itself is looked up alone."""
+
+    documents: DocumentRepository
+    records: ExpansionRepository
+    project: str
+    own: str
+
+    @cached_property
+    def all(self) -> dict[str, Document]:
+        blocked = Blocked(blocked_keys(self.records, self.project))
+        analyzed = [d for d in self.documents.list(self.project) if d.status == "analyzed"]
+        return {d.id: d for d in analyzed if not blocked.blocked(d)}
+
+    def get(self, project_id: str, document_id: str) -> Document | None:
+        """As the store of them gives one (application/documents/passages)."""
+        if document_id == self.own:
+            return self.documents.get(project_id, document_id)
+        return self.all.get(document_id)
+
+
+@dataclass
 class CalculationReader:
     files: JsonFiles
+    # As the project's people see them (collection_store.VisibleDocuments): a page that an import
+    # replaced or left out is stored still, and rules of nothing any more.
     documents: DocumentRepository
     model: str
     client: Callable[[], Any]
@@ -240,24 +266,18 @@ class CalculationReader:
         if not definitions or not snapshot.tables:
             return definitions
         project = snapshot.project_id
+        document = definitions[0].document_id
+        own = f"document:{document}"
+        there = _There(self.documents, records, project, document)
         # What a definition says is computed may be told in its passage alone.
-        passages = Passages(self.files, self.documents, project)
+        passages = Passages(self.files, there, project)
         passages.place(definitions)
         if not any(computed(d) or d.structure for d in definitions):
             return definitions
-        document = definitions[0].document_id
-        blocked = Blocked(blocked_keys(records, project))
-        own = f"document:{document}"
-
-        @cache
-        def usable(project_id: str, document_id: str) -> bool:
-            doc = self.documents.get(project_id, document_id)
-            return doc is not None and doc.status == "analyzed" and not blocked.blocked(doc)
-
-        if not usable(project, document):
+        if document not in there.all:
             return definitions
 
-        undecided = pending(records, project, usable=usable)
+        undecided = pending(records, project, usable=lambda _project, _asked: there.all)
         others = [
             d for d in undecided if d.document_id != document and not d.metrics and not d.terms
         ]
@@ -283,7 +303,7 @@ class CalculationReader:
                 and term.source == f"document:{d.document_id}"
                 and d.word == term.term
                 and d.meaning == term.meaning
-                and usable(project, d.document_id)
+                and d.document_id in there.all
             ):
                 others.append(d)
         others.extend(stands)
@@ -307,7 +327,7 @@ class CalculationReader:
                 return None
             bearings = load_bearings(self.files, project, document_id, analysis.version)
             if bearings is None and parts_of(analysis.statements):
-                its = self.documents.get(project, document_id)
+                its = there.get(project, document_id)
                 if its is None or its.source is None or its.source.reading not in CODE_TIERS:
                     return None
             return analysis, bearings
@@ -330,7 +350,7 @@ class CalculationReader:
         beside = [
             d
             for d in listed(records, project)
-            if d.document_id != document and usable(project, d.document_id)
+            if d.document_id != document and d.document_id in there.all
         ]
         beside.sort(key=as_written)  # their rows are kept by ids, which are drawn
         # Which of all their words a text says: read once for every definition.
@@ -354,8 +374,7 @@ class CalculationReader:
         @cache
         def ruling() -> dict[str, list[str]]:
             """What the rules of each other document say."""
-            beside = [d.id for d in self.documents.list(project) if d.id != document]
-            found = {at: analysed(at) for at in beside if usable(project, at)}
+            found = {at: analysed(at) for at in there.all if at != document}
             return {at: rulings(a.statements) for at, a in found.items() if a is not None}
 
         @cache
@@ -463,7 +482,7 @@ class CalculationReader:
                     placed = {r.says for r in found}
                     more = rules_limiting(analysis.statements, limits, said)
                     found += [r for r in more if r.says not in placed]
-                its = self.documents.get(project, at)
+                its = there.get(project, at)
                 if at != document:
                     found = [r._replace(of=its.name if its else at) for r in found]
                     taken += [at] if found else []
@@ -494,7 +513,7 @@ class CalculationReader:
             read_in, files = dict(looked_for["rules_of"]), dict(looked_for["rules_in"])
             for at in sorted({at for each in held for at in columns_elsewhere(each)}):
                 if at not in read_in and (analysis := analysed(at)) is not None:
-                    its = self.documents.get(project, at)
+                    its = there.get(project, at)
                     read_in[at], files[at] = analysis.version, its.sha256 if its else ""
             return {**looked_for, "rules_of": read_in, "rules_in": files}
 

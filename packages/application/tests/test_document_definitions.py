@@ -288,9 +288,9 @@ def test_a_decided_or_deleted_definition_is_no_longer_pending(intake):
     gone = {"doc-bands"}
     assert [
         d.document_id
-        for d in pending(registry.records, PROJECT, usable=lambda _p, d: d not in gone)
+        for d in pending(registry.records, PROJECT, usable=lambda _p, asked: {*asked} - gone)
     ] == ["doc-policy"]
-    [held] = pending(registry.records, PROJECT, usable=lambda _p, d: d == "doc-policy")
+    [held] = pending(registry.records, PROJECT, usable=lambda _p, _asked: {"doc-policy"})
     row = registry.records.get(PROJECT, "CANDIDATE#" + held.candidate_id)
     rejected = Candidate.model_validate(row.data).model_copy(update={"status": "rejected"})
     registry.records.transact(

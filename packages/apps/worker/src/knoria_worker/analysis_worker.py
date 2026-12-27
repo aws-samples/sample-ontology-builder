@@ -84,6 +84,7 @@ from application.documents.document_translation import ROUNDS as DOCUMENT_TRANSL
 from application.documents.document_translation import DocumentTranslation
 from application.documents.documents_before_tables import ROUNDS as DOCUMENTS_BEFORE_TABLES_ROUNDS
 from application.documents.documents_before_tables import DocumentsBeforeTables
+from application.documents.documents_gone import DocumentsGone
 from application.documents.field_dictionaries import backfill_after_promotion
 from application.documents.statement_bearings import ROUNDS as BEARINGS_ROUNDS
 from application.documents.web_sources import WebSources, tier_readings
@@ -555,6 +556,14 @@ def _queue() -> SqsDocumentQueue:
     )
 
 
+def _documents_gone() -> DocumentsGone:
+    """What was read with a page that an import took away, read again without it: each document's
+    in an invocation of its own, as after its publish."""
+    store = _source_knowledge()
+    shown = VisibleDocuments(store.documents, store.collections)
+    return DocumentsGone(store.records, shown, _start_bearings)
+
+
 @cache
 def _collections() -> Collections:
     settings = get_settings()
@@ -576,6 +585,7 @@ def _collections() -> Collections:
         queue=_queue(),
         drop_vectors=_document_search().forget,
         spend=DynamoImportSpend(settings.table_name),
+        documents_gone=_documents_gone(),
     )
 
 

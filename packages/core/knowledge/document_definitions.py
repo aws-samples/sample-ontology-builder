@@ -177,6 +177,13 @@ class ReadCalculation(BaseModel):
     # figure: while one of them says the word, this one is not used.
     otherwise: list[str] = Field(default=[], exclude_if=lambda v: not v)
 
+    @property
+    def stands_on(self) -> list[str]:
+        """The documents something of it is taken from: it is computed so while each of them is
+        there, for who may read them all. Of one read before those were kept, all it was read
+        with."""
+        return list(self.rules_of if self.taken_from is None else self.taken_from)
+
 
 class WeightRoute(BaseModel, frozen=True):
     """The grouping an owner weighs a repeated subject in, as the catalog holds it. Only the
@@ -1339,10 +1346,9 @@ def _as_theirs(d: DocumentDefinition, reads: Callable[[str], bool]) -> DocumentD
     """`d` as a person who may read some documents is given it: read with a rule of one kept
     from them it is computed by what that one says, which is not theirs to see, nor that there
     is such a document. It is then what its own sentence says, as before any rule was read."""
-    if (read := d.calculation) is None:
+    if (read := d.calculation) is None or all(map(reads, read.stands_on)):
         return d
-    of = read.rules_of if read.taken_from is None else read.taken_from
-    return d if all(map(reads, of)) else d.model_copy(update={"calculation": None})
+    return d.model_copy(update={"calculation": None})
 
 
 def _adopted_as_theirs(

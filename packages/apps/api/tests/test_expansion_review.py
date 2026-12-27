@@ -298,6 +298,30 @@ def test_rejection_memory_survives_support_addition_and_retry_is_idempotent(
     assert client.get(base + "/cases", headers=as_user("alice")).json()["items"] == []
 
 
+@pytest.mark.parametrize("action", ["reject", "adopt"])
+def test_a_document_whose_reading_is_rejected_is_there_no_more_for_what_is_computed_by_it(
+    expansion_world, app, client, as_user, monkeypatch, action
+):
+    """What other documents' definitions are computed by of its words is read again
+    (application/documents/documents_gone.py)."""
+    world, observe = expansion_world
+    candidate, gone = observe(), []
+    monkeypatch.setattr(app.state, "documents_gone", gone.append)
+    decided = client.post(
+        f"/projects/{world.project}/knowledge/review/cases/{candidate.case_id}/decisions",
+        headers=as_user("alice"),
+        json={
+            "revision": 1,
+            "selected": selected(candidate),
+            "action": action,
+            "reason": "Reviewed",
+            "operation_id": "same-request",
+        },
+    )
+    assert decided.status_code == 200, decided.text
+    assert gone == ([world.project] if action == "reject" else [])
+
+
 def test_counterevidence_arriving_at_activation_is_atomically_refused(
     expansion_world,
     client,

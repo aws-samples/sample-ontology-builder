@@ -189,6 +189,28 @@ def test_what_else_is_ruled_by_a_limit_it_took_from_a_rule_is_read_with_it(
         assert len(asked) == 1 and struck not in asked[0] and found.calculation.held
 
 
+@pytest.mark.parametrize("lang", LINES)
+def test_what_a_document_that_is_gone_called_the_rows_brings_no_rule_of_them(
+    reader, monkeypatch, lang
+):
+    """The one that said what the code is was deleted: what another rules of its word is of
+    nothing the figure reads any more."""
+    word, says, line, struck = LINES[lang]
+    d, lines = figure(word, says, whole="R"), listing(line)
+    reader.documents.put_new(published("notes"))
+    ruled(reader, "guide", {})
+    ruled(reader, "manual", {}, lines.meaning)
+    # Its own word is called so in the notes too, which say no code of it.
+    ruled(reader, "notes", {f"{line}: {struck}": line})
+    asked = readings(monkeypatch, "R")
+    records = registered([d, lines])
+    reader(KNOWN, [d], records)
+    reader.documents.withdraw(reader.documents.get("p", "manual"))
+    reader.files.items = {k: v for k, v in reader.files.items.items() if "/calculations/" not in k}
+    reader(KNOWN, [d], records)
+    assert asked == [(word, [f"{line}: {struck}"]), (word, [])]
+
+
 def test_a_code_nothing_is_ruled_of_is_not_read_again(reader, monkeypatch):
     """Its document is one the reading was made with all the same: another that says what the
     code is, since, may rule of it."""

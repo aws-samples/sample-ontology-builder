@@ -119,7 +119,7 @@ def deployed_runner(
             pending_definitions,
             expansion,
             with_decisions=True,
-            usable=usable_documents(documents, expansion),
+            usable=usable_documents(current_documents, expansion),
         ),
         definitions_revision=pending_revision(expansion, versions),
         documents=visible_documents.list,

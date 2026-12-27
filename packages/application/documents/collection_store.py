@@ -2,6 +2,7 @@
 
 import builtins
 import threading
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -211,6 +212,14 @@ class VisibleDocuments:
             for document in self.documents.get_many(project_id, ids)
             if (shown := self.present(document)) is not None
         ]
+
+    def among(self, project_id: str, ids: Iterable[str]) -> builtins.list[Document]:
+        """Those of `ids` that `list` shows, the project's other documents not read: of a page
+        and the one an import under way replaces it with, both asked of, the one in its place."""
+        asked = builtins.list(dict.fromkeys(ids))
+        if not asked:
+            return []
+        return self.list(project_id, candidates=self.documents.get_many(project_id, asked))
 
     def present(self, document):
         if document is None:

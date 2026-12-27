@@ -109,6 +109,8 @@ class Collections:
         # What each import's documents have cost on the model (DocumentPipeline adds).
         spend: ImportSpend | None = None,
         source_knowledge=None,
+        # Has what was read with a page that is there no more read again (documents_gone).
+        documents_gone: Callable[[str], None] | None = None,
     ):
         self.records, self.documents, self.files = records, documents, files
         self.knowledge, self.artifacts, self.changes = knowledge, artifacts, changes
@@ -117,6 +119,7 @@ class Collections:
         self.expansion = expansion
         self.source_knowledge = source_knowledge
         self.spend = spend
+        self.documents_gone = documents_gone
 
     def head(self, project, id) -> Collection:
         found = self.records.get(project, id)
@@ -152,8 +155,7 @@ class Collections:
                     ),
                     found.version,
                 )
-                if self.source_knowledge is not None:
-                    self.source_knowledge.reconcile_collection(project, found.collection_id)
+                self._given_up(failed)
                 return failed
             except CollectionChanged:
                 return self.imported(project, id)
@@ -692,6 +694,7 @@ class Collections:
         head, item = self._current(event)
         if item.phase == "review" and head.active_import == item.id:
             self._restore_graphs(head)
+            self._read_without_the_gone(head.project_id)
             return {"done": True, "documents": len(head.document_ids)}
         if item.phase != "analyzing":
             raise CollectionChanged("Import analysis has ended")
@@ -792,7 +795,13 @@ class Collections:
                     finally:
                         self.changes.release(item.project_id, change.id, claim)
         self.retire(head)
+        self._read_without_the_gone(head.project_id)
         return {"done": True, "documents": len(accepted)}
+
+    def _read_without_the_gone(self, project: str) -> None:
+        """What was read with a page the collection no longer has is read again."""
+        if self.documents_gone is not None:
+            self.documents_gone(project)
 
     def _restore_graphs(self, head) -> None:
         if self.source_knowledge is None:
@@ -885,9 +894,15 @@ class Collections:
             item.version,
         )
         self._unqueue(item)
+        self._given_up(item)
+        return {"failed": True}
+
+    def _given_up(self, item: CollectionImport) -> None:
+        """The pages of an import that ended without them are shown no more, and those the
+        collection had are."""
         if self.source_knowledge is not None:
             self.source_knowledge.reconcile_collection(item.project_id, item.collection_id)
-        return {"failed": True}
+        self._read_without_the_gone(item.project_id)
 
     def _unqueue(self, item: CollectionImport) -> None:
         """The import's documents still waiting their turn, failed: their jobs, taken
@@ -922,8 +937,7 @@ class Collections:
         )
         if item.phase == "analyzing":
             self._unqueue(item)
-        if self.source_knowledge is not None:
-            self.source_knowledge.reconcile_collection(project, item.collection_id)
+        self._given_up(item)
         return cancelled
 
     def over_budget(self, job: QueueJob) -> str | None:

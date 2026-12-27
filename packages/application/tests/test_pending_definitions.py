@@ -3,6 +3,7 @@ documents it holds, and they are read a page of rows at a time
 (application/knowledge/document_definitions.pending)."""
 
 from collections import Counter
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 import pytest
@@ -74,16 +75,16 @@ def test_the_document_uploaded_last_is_read_however_many_came_before(registry):
     assert found == {f"doc-{d}": EACH - 1 for d in range(7)}
 
 
-def test_a_page_of_rows_is_read_at_a_time_and_each_document_looked_up_once(registry):
-    asked: list[str] = []
+def test_a_page_of_rows_is_read_at_a_time_and_the_documents_looked_up_together_once(registry):
+    asked: list[list[str]] = []
 
-    def usable(_project: str, document: str) -> bool:
-        asked.append(document)
-        return document != "doc-3"
+    def usable(_project: str, documents: Collection[str]) -> set[str]:
+        asked.append(list(documents))
+        return {*documents} - {"doc-3"}
 
     found = {d.document_id for d in pending(registry, PROJECT, usable=usable)}
     assert found == {"doc-0", "doc-1", "doc-2", "doc-4", "doc-5", "doc-6"}
-    assert asked == [f"doc-{d}" for d in range(7)]
+    assert asked == [[f"doc-{d}" for d in range(7)]]
     # 420 candidates and 420 definitions, a hundred at a time, and the cards' (none).
     assert registry.read["get"] == 0
     assert registry.read["page"] <= 11

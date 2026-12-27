@@ -742,7 +742,8 @@ def delete_document(
     documents: Documents,
     files: Files,
 ) -> None:
-    """The original, its segments, analyses, pages, search vectors and its graph go."""
+    """The original, its segments, analyses, pages, search vectors and its graph go, and what
+    another document's definitions are computed by of its words (documents_gone)."""
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     document = documents.get(project_id, document_id) or documents.withdrawn(
         project_id, document_id
@@ -771,6 +772,7 @@ def delete_document(
         request.app.state.document_graph_loader(
             project_id, document_id, None, document.analysis_version
         )
+    request.app.state.documents_gone(project_id)
     if getattr(request.app.state, "expansion_registry", None) is not None:
         from application.knowledge.expansion_evidence import ExpansionEvidence
         from knoria_api.knowledge_evidence import service as evidence_service

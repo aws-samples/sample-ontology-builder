@@ -265,7 +265,7 @@ To read a document again, open it and select **Analyze again**. You can say what
 | A late result from an older attempt | Refused: only the current attempt can publish |
 | A turn cannot begin | It is given back to the queue; taken more than 3 times, the document fails and leaves the queue |
 
-**Delete** removes the original, segments, page images, analyses, search vectors and the graph. It is refused while the document is being analyzed, when a [source context](./sources.md#source-context) (documents attached to a data source to describe its data) uses it, and for collection documents (exclude those in the collection's import instead).
+**Delete** removes the original, segments, page images, analyses, search vectors and the graph. It is refused while the document is being analyzed, when a [source context](./sources.md#source-context) (documents attached to a data source to describe its data) uses it, and for collection documents (exclude those in the collection's import instead). A rule that the document stated about another document's definition stops with it: the figure is no longer calculated by that rule. Until the worker has read that definition again, a question is given its words and not a calculation. The same holds for a page that a later import of its collection replaces or leaves out.
 
 ---
 

@@ -384,6 +384,8 @@ def prepare(
             document = request.app.state.documents.get(project_id, document_id)
             if document is not None:
                 request.app.state.source_knowledge.block(document, case_id, info["reason"])
+        if info["blocked_sources"]:
+            request.app.state.documents_gone(project_id)
     return decision
 
 

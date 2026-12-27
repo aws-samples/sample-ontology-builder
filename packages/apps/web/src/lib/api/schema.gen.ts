@@ -3189,7 +3189,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Document
-         * @description The original, its segments, analyses, pages, search vectors and its graph go.
+         * @description The original, its segments, analyses, pages, search vectors and its graph go, and what
+         *     another document's definitions are computed by of its words (documents_gone).
          */
         delete: operations["delete_document_projects__project_id__documents__document_id__delete"];
         options?: never;
