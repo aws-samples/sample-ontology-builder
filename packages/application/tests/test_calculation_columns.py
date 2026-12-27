@@ -127,14 +127,21 @@ def test_what_a_document_says_of_a_column_is_shown_and_kept_as_what_it_is_taken_
     ("lines", "read_of", "taken"),
     [
         ([line(document="notes"), line()], "nz_lv", ["manual", "notes"]),
-        # Its own document says it too, or the calculation reads another column.
+        # Its own document says the same, or the calculation reads another column.
         ([line(), line(document="guide")], "nz_lv", []),
+        # Its own says what the column is, and not that a value of it is no measure.
+        ([line(), line("`nz_lv`: how loud it ran.", "guide")], "nz_lv", ["manual"]),
+        (
+            [line(document="notes"), line("`nz_lv`: how loud.", "guide"), line()],
+            "nz_lv",
+            ["manual", "notes"],
+        ),
         ([line()], "rn_ct", []),
         ([line(name="rn_ct"), line()], "rn_ct", ["manual"]),
         ([], "nz_lv", []),
     ],
 )
-def test_it_is_taken_from_the_documents_that_alone_say_what_a_column_it_reads_is(
+def test_it_is_taken_from_the_documents_that_say_of_a_column_what_its_own_does_not(
     reader, monkeypatch, lines, read_of, taken
 ):
     reader.documents.put_new(published("notes"))

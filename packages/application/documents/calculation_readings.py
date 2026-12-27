@@ -476,11 +476,15 @@ class CalculationReader:
             return rules, {"rules_of": read_in, "rules_in": files, **by}
 
         def columns_elsewhere(held: Any) -> set[str]:
-            """The other documents that alone say what a column a calculation reads is, by its
-            name (columns_told)."""
-            read = {(table, column) for table, column, _ in read_by(held) if column}
-            by = [{said.document_id for said in of_columns.get(at, ())} for at in read]
-            return {at for those in by if document not in those for at in those}
+            """The other documents that say of a column a calculation reads, by its name
+            (columns_told), what this one does not say itself: that a value of it means
+            nobody measured, where this one says only what the column is."""
+            found: set[str] = set()
+            for at in {(table, column) for table, column, _ in read_by(held) if column}:
+                lines = of_columns.get(at, ())
+                own_words = {said.says for said in lines if said.document_id == document}
+                found |= {said.document_id for said in lines if said.says not in own_words}
+            return found
 
         def with_tellers(looked_for: dict[str, Any], *held: Any) -> dict[str, Any]:
             """What a definition was read with, those documents among them: one that says
@@ -497,7 +501,7 @@ class CalculationReader:
         def named_elsewhere(held: Any) -> set[str]:
             """The other documents that alone say what a code of a calculation is: neither this
             one names it nor the catalog its column's (with_document_labels); and those that
-            alone say what a column of it is."""
+            say of a column of it what this one does not."""
             found = columns_elsewhere(held)
             for at in places_read(held):
                 those = {by for by, _ in telling().get(at, ())} if len(at) > 1 else set()
