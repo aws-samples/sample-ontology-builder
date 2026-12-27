@@ -7,7 +7,7 @@ its thing (cond.one_row).
 """
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from itertools import count
@@ -31,6 +31,7 @@ from core.query.plan.bound import (
     OwnRule,
     ParentRule,
 )
+from core.query.plan.date_parts import part_expr, read_as
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
 from core.query.plan.expression import IN_ORDER, compared_by_day, value_kind
 from core.query.plan.lower_values import (
@@ -96,11 +97,15 @@ class _Query:
 
     def ref(self, column: BoundColumn) -> exp.Expr:
         """The column as these rows read it: a JSON column's field from that column
-        (knowledge/json_columns.py), any other by its name."""
+        (knowledge/json_columns.py), a part of a date from the date (date_parts.py), any other
+        by its name."""
         if column in self.projected:
             return col(self.base, self.projected[column])
-        chain = tuple(j.id for j in column.via)
-        return read_expr(column.table.knowledge, column.name, self.aliases[chain])
+        alias = self.aliases[tuple(j.id for j in column.via)]
+        if (read := read_as(column)) is not None:
+            of, part = read
+            return part_expr(of, part, col(alias, of.name))
+        return read_expr(column.table.knowledge, column.name, alias)
 
     def type_of(self, column: BoundColumn) -> str:
         return self.input_types.get(column.name, column.type) if not column.via else column.type
@@ -271,6 +276,12 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
     raise PlanBug("bug.node", node="condition", detail=f"a {type(c).__name__} on a row")
 
 
+def on_own_rows(names: Names, conditions: Iterable[BoundCondition]) -> list[exp.Expr]:
+    """Conditions on a table's own columns, of its rows read alone and by no name."""
+    q = _Query(names, aliases={(): ""})
+    return [exp.paren(condition(q, c)) for c in conditions]
+
+
 def _of_a_thing(c: BoundCondition) -> bool:
     """Whether a condition holds, fails or is not known by which row is kept of each thing: it
     asks it, or a group of it does (a number compared is one or none, whatever chose it)."""
@@ -346,7 +357,8 @@ def _inside(inside: BoundInside, own: exp.Expr, start: exp.Expr, end: exp.Expr) 
 
 def _last_day(q: _Query, pick: LastPer) -> exp.Expr:
     """The rows of the newest day the snapshot was taken on in each bucket (in the
-    period): joined beside, read as the row's own day."""
+    period), of the days its conditions on the parts of the day keep: joined beside, read as the
+    row's own day."""
     table = pick.day.table
     alias = q.names("l")
     day = col(None, pick.day.name)
@@ -364,6 +376,8 @@ def _last_day(q: _Query, pick: LastPer) -> exp.Expr:
     days = exp.select(*items).from_(table_ref(table.database, table.name))
     if pick.start is not None and pick.end is not None:
         days = days.where(in_period(pick.day, day, pick.start, pick.end))
+    if pick.kept:
+        days = days.where(*on_own_rows(q.names, pick.kept))
     if pick.bucket is not None:
         days = days.group_by(number(1))
     q.joins.append(

@@ -909,9 +909,10 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
                 if covered is None
                 else exp.Case(ifs=[exp.If(this=covered, true=number(0))])
             )
-        items.append(
-            aliased(exp.Case(ifs=[exp.If(this=none.copy(), true=empty)], default=col(a, c)), c)
-        )
+        value: exp.Expr = exp.Case(ifs=[exp.If(this=none.copy(), true=empty)], default=col(a, c))
+        if found.coverage.kept:
+            value = _of_days_asked(col(a, axis), covered, value)
+        items.append(aliased(value, c))
     flags = [
         aliased(
             number(1)
@@ -932,6 +933,14 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
         *counted,
     )
     return _Rel(source.select(*items), columns)
+
+
+def _of_days_asked(day: exp.Expr, covered: exp.Expr | None, value: exp.Expr) -> exp.Expr:
+    """A figure of the days asked of a snapshot (Coverage.kept), in the bucket of `day`: none where
+    the bucket holds no such day, whatever the rows of its other days come to."""
+    assert covered is not None
+    no_day = exp.Is(this=day, expression=exp.Null())
+    return exp.Case(ifs=[exp.If(this=exp.or_(no_day, covered.copy()), true=value)])
 
 
 PRESENT = "present"
@@ -999,21 +1008,25 @@ def _met(ctx: _Lowering, meet: Meet) -> _Rel:
         here = owner[f.name]
         absent = exp.Is(this=col(here, PRESENT), expression=exp.Null())
         empty: exp.Expr = exp.Null()
+        covered = None
+        if f.coverage is not None and axis_value is not None and grain is not None:
+            covered = _covered(f.coverage, axis_value, taken, grain)
         if f.adds:
             kept: list[exp.Expr] = [
                 exp.not_(exp.Is(this=key(n, len(aliases)), expression=exp.Null())) for n in f.dated
             ]
-            if f.coverage is not None and axis_value is not None and grain is not None:
-                covered = _covered(f.coverage, axis_value, taken, grain)
-                if covered is not None:
-                    kept.append(covered)
+            if covered is not None:
+                kept.append(covered)
             if not f.covered:
                 empty = exp.Null()
             elif kept:
                 empty = exp.Case(ifs=[exp.If(this=all_of(kept), true=number(0))])
             else:
                 empty = number(0)
-        value = exp.Case(ifs=[exp.If(this=absent, true=empty)], default=col(here, f.name))
+        value: exp.Expr = exp.Case(ifs=[exp.If(this=absent, true=empty)], default=col(here, f.name))
+        if f.coverage is not None and f.coverage.kept:
+            assert axis_value is not None
+            value = _of_days_asked(axis_value.copy(), covered, value)
         items.append(aliased(value, f.name))
         names.append(f.name)
     met = _Rel(source.select(*items), tuple(names))

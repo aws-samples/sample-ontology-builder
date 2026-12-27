@@ -57,6 +57,7 @@ from core.query.plan.bound import (
     keeps_its_own,
 )
 from core.query.plan.check import conditions_of, keeps_null, readings
+from core.query.plan.date_parts import read_as
 from core.query.plan.expression import (
     columns_of,
     compared_in,
@@ -259,6 +260,12 @@ def _null_kept(said: Said, node: Part, p: BoundPredicate) -> None:
                 "filter.null_kept", column=_column_label(p.column), op=p.op, value=_value(p.values)
             ),
         )
+
+
+def _in_words(c: BoundCondition) -> bool:
+    """Whether a condition is said in words. A column's own is not: it is read back from the SQL and
+    shown beside the answer (query/read.py), where one on a part of a date is no column's."""
+    return not isinstance(c, BoundPredicate) or read_as(c.column) is not None
 
 
 def _unmeasured(said: Said, node: Part, column: BoundColumn) -> None:
@@ -589,9 +596,10 @@ def _negates(c: BoundCondition) -> bool:
 def _tree_notes(
     said: Said, node: Part, c: BoundCondition, measure: str | None, other: str | None = None
 ) -> None:
-    """A tree, numbers compared, or the one row kept of each thing, of the question's rows, of a
-    figure's own or of the rows of an `other` table (cond.tree): said in words, and where a row
-    of no value falls; each column's condition keeping NULL rows said as one alone is."""
+    """A tree, numbers compared, the one row kept of each thing, or a part of a date compared, of
+    the question's rows, of a figure's own or of the rows of an `other` table (cond.tree): said in
+    words, and where a row of no value falls; each column's condition keeping NULL rows said as one
+    alone is."""
     cases: list[Apart] = []
     condition = condition_said(c, cases=cases)
     if other is not None:
@@ -827,7 +835,7 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
     _cases_notes(said, node, None, cases)
     for n in reversed(list(walk_own(s.other))):
         for c in conditions_of(n):
-            if not isinstance(c, BoundPredicate):
+            if not isinstance(c, BoundPredicate) or (_in_words(c) and not apart):
                 _tree_notes(said, node, c, None, named)
     followed = [_followed_note(subject, one_of) for one_of in s.followed]
     for told in [*_read_elsewhere(s, period), *followed]:
@@ -1029,6 +1037,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
         if isinstance(n, GrainKey) and n.labels is not None:
             _row_labels_notes(said, n)
             continue
+        if isinstance(n, GrainKey) and n.grain is None and read_as(n.column) is not None:
+            # A day of the week is a number: which day it is stands in the part's name.
+            said.add(n, note("groups.date_part", dimension=n.label, column=_column_label(n.column)))
         if isinstance(n, TimedAgg | TimelessAgg):
             for s in n.presence:
                 _elsewhere_notes(said, n, s, period)
@@ -1092,10 +1103,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     said.add(n, note("period.on", column=_column_label(p.column)))
                 elif isinstance(p, InPeriod) and len(_own_dates(table)) > 1:
                     said.add(n, note("period.on", column=p.column.label))
-            if isinstance(p, BoundPredicate):
-                _null_kept(said, n, p)
-            elif isinstance(p, BoundCompared | BoundOneRow | BoundTree):
-                _tree_notes(said, n, p, None)
+            if isinstance(p, BoundPredicate | BoundCompared | BoundOneRow | BoundTree):
+                if _in_words(p):
+                    _tree_notes(said, n, p, None)
+                elif isinstance(p, BoundPredicate):
+                    _null_kept(said, n, p)
         elif isinstance(n, TimedAgg | TimelessAgg):
             m = n.measure
             for text in m.caveats:
@@ -1104,10 +1116,10 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 named = ", ".join(c.label or c.name for c in m.divided_by.defined_on)
                 said.add(n, note("ratio.defined_rows", measure=m.label, columns=named))
             for own in n.own:
-                if isinstance(own, BoundPredicate):
-                    _null_kept(said, n, own)
-                else:
+                if _in_words(own):
                     _tree_notes(said, n, own, m.label)
+                elif isinstance(own, BoundPredicate):
+                    _null_kept(said, n, own)
             held = n.empty.of or m.table
             if n.empty.past_data is not None:
                 named = held.label or held.name
@@ -1121,9 +1133,8 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 said.add(n, note("measure.period_on", measure=m.label, column=n.time_dim.label))
             if isinstance(n, TimedAgg) and n.pick is not None:
                 each = note("period.each_bucket") if n.pick.bucket else note("period.the_period")
-                said.add(
-                    n, note("period.snapshot_last", table=m.table.label or m.table.name, each=each)
-                )
+                last = "period.snapshot_last_asked" if n.pick.kept else "period.snapshot_last"
+                said.add(n, note(last, table=m.table.label or m.table.name, each=each))
         elif isinstance(n, GrainKey) and n.grain:
             _unmeasured(said, n, n.column)
             inside = id(n) in under and spec.inner is not None
@@ -1882,6 +1893,8 @@ def describe(node: Part) -> dict[str, Any]:
             out["answer_from"] = str(node.question_start)
         if node.off:
             out["off"] = [f"{first}~{last}" for first, last in node.off]
+        if node.days:
+            out["days"] = [_condition_text(c) for c in node.days]
     elif isinstance(node, Window):
         out.update(
             figures=[

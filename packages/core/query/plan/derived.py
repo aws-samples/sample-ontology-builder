@@ -47,6 +47,15 @@ from core.query.plan.bound import (
     BoundTree,
     TimedMeasure,
 )
+from core.query.plan.date_parts import (
+    EVERY_YEAR,
+    asks_a_day_of,
+    asks_days,
+    by_part,
+    day_conditions,
+    days_kept_by,
+    of_parts,
+)
 from core.query.plan.errors import Unsupported
 from core.query.plan.lower_relations import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from core.query.plan.nodes import (
@@ -94,6 +103,7 @@ from core.query.plan.periods import (
     EVERY_DAY,
     Days,
     apart_days,
+    bucket_last,
     bucket_start,
     buckets_off,
     days_kept,
@@ -221,6 +231,25 @@ def _tables_of(parts: Iterable[BoundSpec]) -> dict[str, TableKnowledge]:
     return {m.table.id: m.table.knowledge for bound in parts for m in bound.measures}
 
 
+def _taken_on(spec: BoundSpec, m: BoundMeasure, axis: GrainKey) -> tuple[BoundCondition, ...]:
+    """The conditions on the parts of a snapshot's day that a bucket holds a day of, for the
+    figure to be read there (Coverage.kept): taken on another of its days, nothing is known of
+    those asked."""
+    return day_conditions(spec, m, daily=axis.grain == "day")
+
+
+def _taken_alike(figures: Sequence[MetFigure | SpineFigure]) -> None:
+    """The buckets a snapshot was taken in are found once, for all its figures: two that ask of
+    different parts of its day (definition table date.part) are not read on one calendar yet."""
+    kept: dict[str, tuple[BoundCondition, ...]] = {}
+    for f in figures:
+        taken = f.coverage.taken if f.coverage is not None else None
+        if f.coverage is None or taken is None:
+            continue
+        if kept.setdefault(taken.table.id, f.coverage.kept) != f.coverage.kept:
+            raise Unsupported("plan.unplanned", field="measures")
+
+
 def _met_figures(
     bound: BoundSpec,
     shown: Project,
@@ -252,7 +281,7 @@ def _met_figures(
                 first = period.rows_held[1]
                 since = first if first is not None and reads_from < first else None
             coverage = (
-                Coverage(taken=axis.column, days=days)
+                Coverage(taken=axis.column, days=days, kept=_taken_on(bound, m, axis))
                 if day is not None and axis.column.name == day and not axis.column.via
                 else Coverage(until=empty.covered_until, since=since)
             )
@@ -274,6 +303,7 @@ def _meet(
     for bound, rows in parts:
         question = rows.question if isinstance(rows, Combine) else rows
         figures += _met_figures(bound, question, axis, met, reads_from)
+    _taken_alike(figures)
     ratios = tuple(
         MetRatio(name=f"m{m.index}", above=f"m{m.index}_above", below=f"m{m.index}_below")
         for m in spec.measures
@@ -438,6 +468,23 @@ def _unplanned(spec: BoundSpec, base: _Aggregated, calendar: bool) -> None:
         raise Unsupported("plan.unplanned", field=f"{off.source}")
 
 
+def _part_beside(base: _Aggregated) -> bool:
+    """Whether a breakdown is by a part of the date of a figure's time bucket that tells its days
+    apart (definition table date.part): which buckets hold a day of one of its groups, a calendar
+    of every bucket for every group does not say."""
+    axis = base.axis
+    if axis is None:
+        return False
+    return any(
+        by_part(d, k.column.table, {k.column.name})
+        for bound, keys in base.parts
+        for k in keys
+        if k.name == axis.name and not k.column.via
+        for d in bound.dimensions
+        if d.index != axis.dimension
+    )
+
+
 def _off_own_time(base: _Aggregated) -> BoundMeasure | None:
     """A figure the time bucket is not the own date of (none: every figure is bucketed
     by its own date, and the calendar is of their data)."""
@@ -451,12 +498,29 @@ def _off_own_time(base: _Aggregated) -> BoundMeasure | None:
     return None
 
 
+def _refuse_days_of_its_own(base: _Aggregated, axis: GrainKey) -> None:
+    """Which buckets a snapshot was taken in on a day a figure's own conditions ask is read of a
+    calendar (Coverage.kept): with none, a bucket of its other days alone would be a 0 never
+    counted."""
+    for bound, keys in base.parts:
+        own = next(k for k in keys if k.name == axis.name)
+        asked_of_all = replace(bound, filters=())
+        for m in bound.measures:
+            if own.column.name != m.table.day_key or own.column.via:
+                continue
+            for x in (m, m.divided_by):
+                if x is not None and _taken_on(asked_of_all, x, own):
+                    raise Unsupported("plan.unplanned", field=f"{m.source}.filters")
+
+
 def _one_day_each(spec: BoundSpec, day_keys: list[GrainKey]) -> bool:
     """Whether each group of a snapshot's figure is of one of its days: a daily bucket
     of its day, else no period (the newest day) or a period of one day."""
     if day_keys:
         return day_keys[0].grain == "day"
-    return spec.period is None or spec.period.start == spec.period.end
+    if spec.period is None:
+        return not asks_days(spec)  # every day a part of its day says, else the newest
+    return spec.period.start == spec.period.end
 
 
 def _amounts(spec: BoundSpec, d: BoundDerived) -> list[BoundMeasure]:
@@ -512,8 +576,10 @@ def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
                 "table_label": m.table.label or m.table.name,
                 "hint": f" {_one_day_ways(spec, m.table, day, d.op)}",
             }
+            parts = {x.index for x in bound.dimensions if day and by_part(x, m.table, {day})}
+            by_day = [k for k in keys if k in day_keys or k.dimension in parts]
             sums = (d.op == "running_total" and axis is not None and axis in day_keys) or (
-                d.op == "share" and any(k.dimension != d.within for k in day_keys)
+                d.op == "share" and any(k.dimension != d.within for k in by_day)
             )
             one_day = _one_day_each(bound, day_keys)
             if readds_snapshot_days(m.agg, one_day_each=one_day, sums_its_day=sums):
@@ -579,7 +645,7 @@ def _spine_figures(
             snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
             first = since if period is not None else _first_beside(m.table, figure_tables)
             coverage = (
-                Coverage(taken=axis.column, days=days)
+                Coverage(taken=axis.column, days=days, kept=_taken_on(bound, m, axis))
                 if snapshot_day and not axis.column.via
                 else Coverage(until=until, since=first)
             )
@@ -592,6 +658,7 @@ def _spine_figures(
                     table=m.table,
                 )
             )
+    _taken_alike(figures)
     if isinstance(base.rows, Meet):
         # The met figures, a ratio of two parts' among them, are the calendar's.
         sides = {x for r in base.rows.ratios for x in (r.above, r.below)}
@@ -686,6 +753,7 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
     # another date than the one measured, or newer, is of a bucket outside it (definition
     # table spine.beyond).
     beyond = start is not None and not on_period
+    days, off = _left_out(spec, axes, grain, (start, end), past=beyond and bool(back))
     spine = TimeSpine(
         input=rows,
         axis=axis.name,
@@ -697,9 +765,12 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         question_start=question_start,
         unmeasured=unmeasured,
         back_from_rows=before_rows,
-        off=_off_calendar(spec, axes, grain, start, end),
+        off=off,
+        days=days,
         beyond=beyond,
-        skipped=_off_calendar(spec, axes, grain, None, None) if beyond else (),
+        skipped=_off_calendar([c for _, c in spec.filters], axes, grain, None, None)
+        if beyond
+        else (),
         source=reading | filled,
     )
     rel: SpineAligned = spine
@@ -748,8 +819,41 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
     return shown, carried
 
 
-def _off_calendar(
+# The most runs of buckets left out that are written out: more conditions in one WHERE are
+# deeper than what reads it back goes.
+RUNS_MOST = 400
+
+
+def _left_out(
     spec: BoundSpec,
+    axes: set[tuple[str, str]],
+    grain: str,
+    ends: tuple[date | None, date | None],
+    *,
+    past: bool,
+) -> tuple[tuple[BoundCondition, ...], tuple[tuple[date, date], ...]]:
+    """What the calendar leaves out (definition table spine.kept_days): what each of its days is
+    asked (TimeSpine.days: the conditions on the parts of the date alone, of a calendar of days)
+    and, by the other conditions, its runs of buckets no row can be of (TimeSpine.off). `past`: a
+    figure counts back over buckets past the calendar's ends."""
+    conditions = [c for _, c in spec.filters]
+    days: tuple[BoundCondition, ...] = ()
+    if grain == "day" and len(axes) == 1:
+        days = tuple(c for c in conditions if of_parts(c, axes))
+    others = [c for c in conditions if c not in days]
+    # With no ends, or past them, which buckets hold no day asked is not known: none is one where
+    # a bucket of any year holds one (the first of each month).
+    open_ended = conditions if past else others if ends[0] is None else []
+    if asks_a_day_of(open_ended, axes) and _off_calendar(open_ended, axes, grain, *EVERY_YEAR):
+        raise Unsupported("plan.unplanned", field="filters")
+    off = _off_calendar(others, axes, grain, *ends)
+    if len(off) > RUNS_MOST:
+        raise Unsupported("plan.unplanned", field="filters")
+    return days, off
+
+
+def _off_calendar(
+    conditions: Iterable[BoundCondition],
     axes: set[tuple[str, str]],
     grain: str,
     start: date | None,
@@ -763,20 +867,24 @@ def _off_calendar(
     if len(axes) != 1:
         return ()
     kept = EVERY_DAY
-    for _, f in spec.filters:
-        kept = meet_days(kept, _days_of(f, axes)[0])
+    ends = (start, bucket_last(end, grain) if end is not None else None)
+    for f in conditions:
+        kept = meet_days(kept, _days_of(f, axes, ends)[0])
     return buckets_off(kept, grain, start, end)
 
 
-def _days_of(c: BoundCondition, axes: set[tuple[str, str]]) -> tuple[Days, Days]:
+def _days_of(
+    c: BoundCondition, axes: set[tuple[str, str]], ends: tuple[date | None, date | None]
+) -> tuple[Days, Days]:
     """The days a row a condition keeps can be on (`may`), and those every row of the day is
     kept on (`must`), by its conditions on the question's own date (spine.kept_days): a
     condition on that date its days; any other, or a date of a form not said, every day
     may and none must; a group's its conditions' met (all_of), joined (any_of), or the
     complement of those any of them must, and must on the complement of those any may
-    (none_of)."""
+    (none_of). One on a part of that date keeps the days it holds on (date_parts.py), looked for
+    between the calendar's `ends`."""
     if isinstance(c, BoundTree):
-        found = [_days_of(x, axes) for x in c.items]
+        found = [_days_of(x, axes, ends) for x in c.items]
         may, must = [m for m, _ in found], [m for _, m in found]
         if c.kind == "all_of":
             return reduce(meet_days, may, EVERY_DAY), reduce(meet_days, must, EVERY_DAY)
@@ -785,6 +893,8 @@ def _days_of(c: BoundCondition, axes: set[tuple[str, str]]) -> tuple[Days, Days]
         if c.kind == "any_of":
             return either
         return apart_days(either[1]), apart_days(either[0])
+    if isinstance(c, BoundPredicate) and (days := days_kept_by(c, axes, *ends)) is not None:
+        return days, days if None not in ends else ()
     if (
         not isinstance(c, BoundPredicate)
         or c.code_set is not None
@@ -935,20 +1045,24 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     # of it) decides the bucket: crossed with the calendar it makes groups no row can be
     # of (compiler_semantics.ko.txt; oracle seed 5319). The bucket is each figure's own
     # date, and one calendar serves them all: any figure's (oracle seeds 4302, 6817). Then no
-    # calendar: the rows'.
+    # calendar: the rows'. So is one beside a part of that date (definition table date.part).
     own_grouped = own_time_key(base.rows, axis.name) if axis is not None else None
-    if own_grouped is not None:
+    parted = _part_beside(base)
+    if own_grouped is not None or parted:
         asking = next(
             (d.source for d in spec.derived if d.along_time),
             next((f"{d.source}.fill" for d in spec.dimensions if d.fill), None),
         )
-        if asking is not None:
+        if asking is not None and own_grouped is None:
+            raise Unsupported("plan.unplanned", field=asking)
+        if asking is not None and own_grouped is not None:
             on = own_grouped[0]
             assert on.grain is not None
             raise Unsupported("time.own_grouped", column=on.column.name, grain=on.grain)
     calendar = (
         axis is not None
         and own_grouped is None
+        and not parted
         and (
             any(d.fill for d in spec.dimensions)
             or any(d.along_time for d in spec.derived)
@@ -959,6 +1073,8 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
             )
         )
     )
+    if axis is not None and not calendar:
+        _refuse_days_of_its_own(base, axis)
     _unplanned(spec, base, calendar)
     _refuse_readding(spec, base)
     rel: Relation = _rostered(spec, base) if spec.roster is not None else base.rows

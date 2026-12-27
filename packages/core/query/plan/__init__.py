@@ -32,6 +32,7 @@ from core.query.plan.check import (
     project_of,
 )
 from core.query.plan.combined import Members, combined_notes, combined_view, with_members
+from core.query.plan.date_parts import check_days_read, with_parts_of
 from core.query.plan.decimals import shown_rounded
 from core.query.plan.derived import made_after, plan_derived
 from core.query.plan.errors import PartUnmet, PlanBug, PlanRefusal, ResolveError, Unsupported
@@ -208,6 +209,8 @@ def compile_plan(
 
     written = spec  # its figures read as the answer reads them (readings.py)
     spec = canonical_tables(spec, snapshot.table_aliases)
+    # Definition table date.part: the parts of dates it names, as columns of their tables.
+    known, snapshot = snapshot, with_parts_of(snapshot, spec)
     from core.query.plan.held import unplaced
 
     if left := unplaced(spec):
@@ -300,6 +303,8 @@ def compile_plan(
     plan = shown_rounded(snapshot, written, plan)
     _record_population(plan, spec, members)
     check_plan(plan, bound)
+    if snapshot is not known:
+        check_days_read(plan)
     if rewrite:
         plan = share_scans(plan)
         check_plan(plan, bound, rewritten=True)
@@ -437,9 +442,13 @@ def _taken(
             and f"m{d.index}" in at
             and any(measures[x].table.id == table.id for x in bound.comes_to(d.of))
         )
-        found.append(
-            Taken(table=table_label(snapshot, table.id), grain=spine.grain, averages=averages)
+        asked = any(
+            f.coverage.kept
+            for f in spine.figures
+            if f.coverage.taken is not None and f.coverage.taken.table.id == table.id
         )
+        named = table_label(snapshot, table.id)
+        found.append(Taken(table=named, grain=spine.grain, averages=averages, asked=asked))
     return tuple(found)
 
 

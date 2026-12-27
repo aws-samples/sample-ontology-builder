@@ -72,11 +72,13 @@ def taken_counts(flag: exp.Expression, bucket: exp.Expression) -> list[exp.Expre
 @dataclass(frozen=True)
 class Taken:
     """A snapshot read along its days over a calendar, and the moving averages of it:
-    (their column among the answer's own, label, periods)."""
+    (their column among the answer's own, label, periods). `asked`: only the days its
+    conditions on the parts of the day keep are counted (definition table date.part)."""
 
     table: str
     grain: str
     averages: tuple[tuple[int, str, int], ...] = ()
+    asked: bool = False
 
 
 def not_taken(taken: Taken, own: list[list[Any]], side: dict[str, Any], j: int) -> list[Note]:
@@ -92,17 +94,15 @@ def not_taken(taken: Taken, own: list[list[Any]], side: dict[str, Any], j: int) 
         "all": note(f"periods.{taken.grain}", n=total),
         "taken": note(f"periods.{taken.grain}", n=days),
     }
+    average, some = "empty.snapshot_average", "empty.snapshot_days"
+    if taken.asked:
+        average, some = "empty.snapshot_asked_average", "empty.snapshot_asked_days"
     empty = [
-        note(
-            "empty.snapshot_average",
-            measure=label,
-            window=note(f"periods.{taken.grain}", n=periods),
-            **read,
-        )
+        note(average, measure=label, window=note(f"periods.{taken.grain}", n=periods), **read)
         for at, label, periods in taken.averages
         if all(row[at] is None for row in own)
     ]
-    return empty or [note("empty.snapshot_days", **read)]
+    return empty or [note(some, **read)]
 
 
 def said_of(taken: Sequence[Taken], own: list[list[Any]], side: dict[str, Any]) -> list[Note]:

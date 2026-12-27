@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlglot import exp
 
+from core.query.plan.date_parts import on_day
 from core.query.plan.lower_relations import (
     HAD,
     LOOKBACK_ONLY,
@@ -19,6 +20,7 @@ from core.query.plan.lower_relations import (
     _Rel,
     _where,
 )
+from core.query.plan.lower_rows import on_own_rows
 from core.query.plan.lower_values import _day_literal, as_day, bucket, in_period
 from core.query.plan.nodes import Coverage, SpineFigure, TimeSpine
 from core.query.plan.periods import bucket_start, shifted_bucket
@@ -118,19 +120,22 @@ def _calendar(ctx: _Lowering, spine: TimeSpine) -> exp.Query:
         s=_sequence(spine, _day_literal(spine.start), _day_literal(spine.end)),
     )
     assert isinstance(days, exp.Select)
-    return days.where(_laid(spine, col(unnested, "d"))) if spine.off else days
+    laid = _laid(spine, col(unnested, "d"))
+    return days if laid is None else days.where(laid)
 
 
-def _laid(spine: TimeSpine, day: exp.Expr) -> exp.Expr:
-    """A bucket of the calendar in none of its runs left off (TimeSpine.off: some)."""
-    laid = all_of(
+def _laid(spine: TimeSpine, day: exp.Expr) -> exp.Expr | None:
+    """A bucket of the calendar in none of its runs left off (TimeSpine.off), a day that holds
+    what its days are asked (TimeSpine.days); None: every one is laid."""
+    return all_of(
         [
-            exp.not_(exp.Between(this=day.copy(), low=_day_literal(a), high=_day_literal(b)))
-            for a, b in spine.off
+            *(
+                exp.not_(exp.Between(this=day.copy(), low=_day_literal(a), high=_day_literal(b)))
+                for a, b in spine.off
+            ),
+            *(on_day(c, cast(day, "DATE")) for c in spine.days),
         ]
     )
-    assert laid is not None
-    return laid
 
 
 def _rows_on_calendar(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> _Rel:
@@ -291,16 +296,17 @@ def _exploded(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> tuple[_Rel, tuple
         .join(unnest, join_type="CROSS")
         .group_by(*(number(p) for p in range(1, len(spine.groups) + 2)))
     )
-    if spine.off:
+    if (laid := _laid(spine, day)) is not None:
         # A row of no date keeps its own, off the calendar.
         no_day = exp.Is(this=day.copy(), expression=exp.Null())
-        query = query.where(exp.or_(no_day, _laid(spine, day)))
+        query = query.where(exp.or_(no_day, laid))
     columns = (axis, *spine.groups, *figures, HAD, *carried, *first_bucket)
     return _Rel(query, columns), (*carried, *first_bucket)
 
 
 def _taken(ctx: _Lowering, grain: str, coverage: Coverage) -> exp.Query:
-    """The buckets a snapshot was taken in (its days), within the days read."""
+    """The buckets a snapshot was taken in (its days), within the days read, on one its conditions
+    on the parts of the day keep (Coverage.kept)."""
     day = coverage.taken
     assert day is not None
     table = day.table
@@ -313,7 +319,7 @@ def _taken(ctx: _Lowering, grain: str, coverage: Coverage) -> exp.Query:
     ranges = [in_period(day, ref, start, end) for start, end in coverage.days]
     if ranges:
         taken = taken.where(any_of(ranges) if len(ranges) > 1 else ranges[0])
-    return taken
+    return taken.where(*on_own_rows(ctx.names, coverage.kept)) if coverage.kept else taken
 
 
 def _taken_counts(

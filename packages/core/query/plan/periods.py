@@ -378,7 +378,7 @@ def buckets_off(
         gaps = [(a[1] + _ONE, b[0] - _ONE) for a, b in pairwise(kept)]
     else:
         assert end is not None
-        low, high = start, _bucket_last(end, grain)
+        low, high = start, bucket_last(end, grain)
         gaps = [(max(a, low), min(b, high)) for a, b in _apart(kept)]
     runs = [_whole_buckets(a, b, grain) for a, b in gaps if a <= b]
     return tuple(r for r in runs if r is not None)
@@ -393,7 +393,7 @@ def buckets_in(first: date, last: date, grain: str) -> int:
     return (months if grain == "month" else months // 12) + 1
 
 
-def _bucket_last(start: date, grain: str) -> date:
+def bucket_last(start: date, grain: str) -> date:
     """The last day of the bucket starting on `start` (the calendar's last: date.max)."""
     try:
         return shifted_bucket(start, grain, 1) - _ONE
@@ -409,7 +409,7 @@ def _whole_buckets(a: date, b: date, grain: str) -> tuple[date, date] | None:
         if first < a:
             first = shifted_bucket(first, grain, 1)
         last = bucket_start(b, grain)
-        if _bucket_last(last, grain) > b:
+        if bucket_last(last, grain) > b:
             last = shifted_bucket(last, grain, -1)
     except OverflowError, ValueError:
         return None

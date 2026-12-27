@@ -47,6 +47,7 @@ from core.query.plan.bound import (
     keeps_its_own,
 )
 from core.query.plan.conditions import required
+from core.query.plan.date_parts import asks_days, day_conditions, elsewhere_asks_days
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
 from core.query.plan.expression import (
     columns_of,
@@ -333,6 +334,8 @@ def _days(spec: BoundSpec, times: list[BoundColumn], keys: list[GrainKey]) -> Da
         return Each()
     if any(k.grain and k.column.name == day and not k.column.via for k in keys):
         return Each()
+    if asks_days(spec):
+        return Each()  # of the days a part of its day says, never of the newest alone
     return Newest()
 
 
@@ -385,7 +388,8 @@ def _partition(
     if period is not None:
         reason = "period_elsewhere"
     elif isinstance(days, Each) or (
-        table.day_key is None and any(k.grain and not k.column.via for k in keys)
+        table.day_key is None
+        and (any(k.grain and not k.column.via for k in keys) or asks_days(spec))
     ):
         reason = "series"
     elif table.latest:
@@ -556,11 +560,19 @@ def _agg(
             bucket=per.name if per else None,
             start=period.start if period else None,
             end=period.end if period else None,
+            kept=day_conditions(spec, m, daily=per is not None and per.grain == "day"),
         )
     elif as_of(m) and period is not None and day is not None:
         # One day for the whole period, whatever its buckets of the other date.
         taken = bound_column(m.table.knowledge, day)
-        pick = LastPer(day=taken, grain=None, bucket=None, start=period.start, end=period.end)
+        pick = LastPer(
+            day=taken,
+            grain=None,
+            bucket=None,
+            start=period.start,
+            end=period.end,
+            kept=day_conditions(spec, m),
+        )
     return TimedAgg(
         name=name,
         measure=m,
@@ -924,9 +936,8 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
         set_fields=frozenset(),
     )
     figures = r.having.figures if isinstance(r.having, BoundComing) else ()
-    rows, _, times, partition_period = rows_of(
-        own, [], every=r.every_row or r.series, figures=figures
-    )
+    every = r.every_row or r.series or (period is None and elsewhere_asks_days(own, r.having))
+    rows, _, times, partition_period = rows_of(own, [], every=every, figures=figures)
     # The rows each belongs to that say whose it is, or that what they come to reads.
     joined, picked = _chains(own, []), _picked(own, [], figures)
     for chain in _chains(replace(own, measures=figures, period=None), [], beside=r.theirs):
@@ -1154,6 +1165,9 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
     own = own_figures(spec)
     keys = grain_keys(spec)
     gap = _gap_of(own)
+    if gap is not None and spec.period is None and asks_days(spec):
+        # The rows a gap is reported of are the newest day's; every one is read before them.
+        raise Unsupported("plan.unplanned", field=f"{gap.source}.gap")
     plan, days, times, _ = _read(spec, keys, gap, inner=inner, measured=True)
     kept = inner and len(own.measures) == 1 and gap is None
     read = _Read(len(times) > 1, days, keys, axis_of(spec, keys))

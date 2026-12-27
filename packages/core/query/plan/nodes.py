@@ -110,13 +110,16 @@ DaySelection = NotSnapshot | Newest | Within | Each
 class LastPer:
     """A snapshot's count reads one day of each bucket (the newest the table was taken on
     within the bucket and the period), the same day for every group: counted once, not
-    once a day. `bucket`: the grain key it is read per; None: the whole period."""
+    once a day. `bucket`: the grain key it is read per; None: the whole period. `kept`: the
+    conditions on the parts of the day it is the newest of (definition table date.part: the
+    first of each month)."""
 
     day: BoundColumn
     grain: Grain | None
     bucket: str | None
     start: date | None
     end: date | None
+    kept: tuple[BoundCondition, ...] = ()
 
 
 # ======================================================================================
@@ -972,11 +975,13 @@ class Coverage:
     """How far a figure's data covers the calendar (§2.3 empty values): from the bucket of
     `since` (its first partition) to the bucket of `until` (the data's newest day; None:
     no end), or, for a snapshot read along its day (`taken`), the buckets holding a day
-    it was taken on within `days`."""
+    it was taken on within `days`, one its figure's conditions on the parts of the day keep
+    (`kept`, definition table date.part)."""
 
     until: date | None = None
     taken: BoundColumn | None = None
     days: tuple[tuple[date, date], ...] = ()
+    kept: tuple[BoundCondition, ...] = ()
     # The data's first day (its first partition): a bucket ending before it is not covered.
     since: date | None = None
 
@@ -1025,6 +1030,9 @@ class TimeSpine(Part):
     # The runs of buckets (first, last) no day the question's conditions on its date keep
     # is in: not laid (definition table spine.kept_days).
     off: tuple[tuple[date, date], ...] = ()
+    # Of a calendar of days, the question's conditions on the parts of its date alone: each day
+    # laid holds them (definition table date.part), never a run written out for each weekend.
+    days: tuple[BoundCondition, ...] = ()
     beyond: bool = False
     # With `beyond`, those runs between two days kept, on the calendar or past it: a window
     # counts none of their buckets.
@@ -1058,6 +1066,8 @@ class TimeSpine(Part):
             _refuse(self, "the buckets before the rows are laid only on a calendar of the rows")
         if any(first > last for first, last in (*self.off, *self.skipped)):
             _refuse(self, "a run of buckets left off begins at or before its last")
+        if self.days and self.grain != "day":
+            _refuse(self, "only a calendar of days asks its days")
         if self.beyond and (self.start is None or self.question_start is not None):
             _refuse(self, "rows are outside a calendar of the measured days alone")
         if self.skipped and not self.beyond:
