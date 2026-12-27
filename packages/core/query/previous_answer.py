@@ -44,6 +44,7 @@ from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.tokens import TokenType
 
+from core.knowledge.model import KnowledgeSnapshot
 from core.prompts import text
 from core.query.explored import Premise
 from core.query.joined_text import in_sql as joined_in
@@ -129,10 +130,13 @@ def previous_answer() -> PreviousAnswer | None:
     return _previous.get()
 
 
-def payload(reader: Reader, *, for_literals: bool = False) -> dict[str, Any]:
+def payload(
+    reader: Reader, *, for_literals: bool = False, snapshot: KnowledgeSnapshot | None = None
+) -> dict[str, Any]:
     """What a model request says of the previous answer, beside the question: nothing for
     a question with none (its request as before). The QuerySpec writer reads its spec when
-    the QuerySpec wrote it, Ontop's its SPARQL when Ontop did; else each reads the SQL."""
+    the QuerySpec wrote it, Ontop's its SPARQL when Ontop did; else each reads the SQL.
+    `snapshot`: whose default filters the spec shown is without (default_filter.without_placed)."""
     previous = _previous.get()
     if previous is None:
         request = _unanswered.get()
@@ -158,11 +162,13 @@ def payload(reader: Reader, *, for_literals: bool = False) -> dict[str, Any]:
         }
     said: dict[str, Any] = {"question": previous.question}
     if reader == "spec" and previous.spec is not None:
+        from core.query.default_filter import without_placed
         from core.query.plan.held import collapsed
 
         # A held definition the code placed is shown as the reference written for it
         # (`{"definition": id}`): the writer keeps the id, never the numbers to edit.
-        said["spec"] = collapsed(previous.spec).model_dump(
+        shown = previous.spec if snapshot is None else without_placed(snapshot, previous.spec)
+        said["spec"] = collapsed(shown).model_dump(
             mode="json", exclude_none=True, exclude_defaults=True
         )
     elif reader == "sparql" and previous.sparql.strip():

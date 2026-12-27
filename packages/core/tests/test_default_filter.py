@@ -12,6 +12,7 @@ Hand computations (devices of service "svc-x", state ACTIVE counted):
 """
 
 import sys
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -20,15 +21,19 @@ import pytest
 from core.analysis.athena import QueryResult
 from core.knowledge.edit import EditError, TermAdd, TermUpdate, apply_change
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
+from core.query.answer import answer
 from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
+    counted_without,
     default_filter_notes,
     lifted_notes,
     unapplied_notes,
     with_default_filters,
+    without_placed,
 )
 from core.query.path import PathAnswer
 from core.query.plan import answer_rows, compile_plan
+from core.query.previous_answer import PreviousAnswer, following, payload
 from core.query.spec import (
     ColumnRef,
     Condition,
@@ -45,10 +50,13 @@ from core.query.spec import (
     RowsIn,
     StatedScope,
 )
+from core.query.spec_edit import SpecChange, SpecEdit
 from core.query.stated_scopes import reading
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
+from test_held_answer import NoModel
+from test_query_semantics import _plain, _ran, column, join, loaded, on_duck, snapshot, table
+from test_spec_edit import Edits
 
 T = date(2026, 9, 27)
 DEVICES, TICKETS, SERVICES = "dw.devices", "dw.tickets", "dw.services"
@@ -1767,3 +1775,191 @@ def test_rows_inside_the_asker_s_periods_are_not_held_by_the_price_s_too():
     held, rows = _asked(known, _worth(), data=data, during=lasting)
     assert held.filters == [] and [c.column for c in held.during.filters] == ["customer_id"]
     assert rows == [(100,)] and _told(known, held) == ["offers"]
+
+
+# A follow-up keeps the scope of the answer it edits: one that asked for all of them, or broke the
+# figures down by the column, was counted without the default, and so is what is asked of it next.
+SHOP_SALES = "shop.sales"
+SALE_ROWS = {
+    SHOP_SALES: [
+        ("s1", "seoul", "web", 100.0),
+        ("s2", "seoul", "app", 50.0),
+        ("s3", "busan", "web", 30.0),
+        ("s4", "busan", "app", 7.0),
+    ]
+}
+SAID_SO = {
+    "ko": {
+        "word": "우리 지역", "column": "지역", "every": "전체 지역",
+        "all": "전체 지역의 매출은?", "sales": "매출은?",
+        "by": "채널별로는?", "web": "web만", "regions": "지역별 매출은?", "sum": "그 합계는?",
+        "ours": "우리 지역만 보면?", "wide": "전체 지역으로 보면?",
+    },
+    "en": {
+        "word": "our region", "column": "region", "every": "all regions",
+        "all": "What are the sales of all regions?",
+        "sales": "What are the sales?", "by": "By channel?", "web": "Only web",
+        "regions": "What are the sales by region?", "sum": "And their total?",
+        "ours": "And for our region?", "wide": "And for all regions?",
+    },
+    "ja": {
+        "word": "自社の地域", "column": "地域", "every": "すべての地域",
+        "all": "すべての地域の売上は?", "sales": "売上は?",
+        "by": "チャネル別では?", "web": "webだけ", "regions": "地域別の売上は?",
+        "sum": "その合計は?", "ours": "自社の地域だけでは?", "wide": "すべての地域では?",
+    },
+}  # fmt: skip
+SUM = {"table": SHOP_SALES, "aggregation": "sum", "column": "amount", "label": "sales"}
+CHANNEL = {"table": SHOP_SALES, "column": "channel", "label": "channel"}
+REGION = {"table": SHOP_SALES, "column": "region", "label": "region"}
+WEB = {"table": SHOP_SALES, "column": "channel", "op": "=", "value": "web"}
+SEOUL = {"table": SHOP_SALES, "column": "region", "op": "=", "value": "seoul"}
+
+
+class _Anew(Edits):
+    """A writer to whom the question is one of its own."""
+
+    def author(self, request):
+        return replace(super().author(request), edit=SpecEdit(edits_previous=False))
+
+
+class _Talk:
+    """A conversation over the sales of two regions, the asker's own being Seoul."""
+
+    def __init__(self, said: dict[str, str]):
+        columns = [
+            column("sale_id", "string", "identifier"),
+            column("region", "string", "code", label=said["column"], values=["seoul", "busan"]),
+            column("channel", "string", "code", values=["web", "app"]),
+            column("amount", "double", "measure"),
+        ]
+        sales = table(SHOP_SALES, columns, key_columns=["sale_id"], key_verified=True)
+        ours = TermKnowledge(
+            term=said["word"],
+            meaning="seoul",
+            refers=[TermRef(table=SHOP_SALES, column="region", values=["seoul"])],
+            default_filter=True,
+            source="user",
+            added_by="u",
+            added_at=datetime(2026, 7, 1, tzinfo=UTC),
+        )
+        self.known = snapshot([sales]).model_copy(update={"terms": [ours]})
+        self.column, self.every = said["column"], said["every"]
+        self.previous: PreviousAnswer | None = None
+        self.shown: dict = {}
+
+    def ask(
+        self,
+        question: str,
+        *changed: tuple[str, str],
+        wide: bool = False,
+        anew: bool = False,
+        **spec,
+    ):
+        given = {"answerable": True, "measures": [SUM], **spec}
+        if wide:
+            every = {"quote": self.every, "reading": "every", "of": self.column, "kind": "value"}
+            given["scopes"] = [every]
+        listed = [SpecChange(part=part, previous=previous) for part, previous in changed]
+        engine = (_Anew if anew else Edits)([(given, listed)])
+        with following(self.previous):
+            self.shown = payload("spec", snapshot=self.known)
+            found = answer(
+                question,
+                self.known,
+                client=NoModel(),
+                model_id="m",
+                engine=engine,
+                run_sql=on_duck(self.known, SALE_ROWS),
+                today=T,
+                check=False,
+            )
+        self.previous = PreviousAnswer(
+            question=question, engine="queryspec", sql=found.sql or "SELECT 1", spec=found.spec
+        )
+        told = [n.code for n in found.notes if n.code.startswith("scope.default_filter")]
+        rows = [[*names, f"{float(sales):g}"] for *names, sales in found.rows]
+        return sorted(rows), told, len(engine.asked)
+
+
+LIFTED, KEPT = ["scope.default_filter_lifted"], ["scope.default_filter"]
+
+
+def _then(talk: _Talk, said: dict[str, str]) -> None:
+    """What is asked next of an answer of every region."""
+    by_channel = [["app", "57"], ["web", "130"]]
+    grain = ("grain", said["column"])
+    assert talk.ask(said["by"], grain, dimensions=[CHANNEL]) == (by_channel, LIFTED, 1)
+    web = talk.ask(said["web"], dimensions=[CHANNEL], filters=[WEB])
+    assert web == ([["web", "130"]], LIFTED, 1)
+    # Asked for by its own word, the default is back, and stays.
+    ours = talk.ask(said["ours"], dimensions=[CHANNEL], filters=[WEB])
+    assert ours == ([["web", "100"]], KEPT, 1)
+    assert talk.ask(said["sales"], ("grain", ""), ("subject", "")) == ([["150"]], KEPT, 1)
+
+
+@pytest.mark.parametrize("language", list(SAID_SO))
+def test_a_question_that_edits_an_answer_of_each_of_them_is_of_all_of_them(language):
+    said = SAID_SO[language]
+    talk = _Talk(said)
+    regions = [["busan", "37"], ["seoul", "150"]]
+    assert talk.ask(said["regions"], dimensions=[REGION]) == (regions, LIFTED, 1)
+    _then(talk, said)
+
+
+# (Words that say all of them together with their kind, as Japanese writes them, are read as no
+# scope yet, whatever was asked before: stated_scopes.)
+@pytest.mark.parametrize("language", ["ko", "en"])
+def test_a_question_that_edits_an_answer_of_all_of_them_is_of_all_of_them(language):
+    said = SAID_SO[language]
+    talk = _Talk(said)
+    assert talk.ask(said["all"], wide=True) == ([["187"]], LIFTED, 1)
+    _then(talk, said)
+    assert talk.ask(said["wide"], wide=True) == ([["187"]], LIFTED, 1)
+
+
+@pytest.mark.parametrize("language", list(SAID_SO))
+def test_the_total_of_what_was_broken_down_by_the_column_is_of_every_one(language):
+    said = SAID_SO[language]
+    talk = _Talk(said)
+    regions = [["busan", "37"], ["seoul", "150"]]
+    assert talk.ask(said["regions"], dimensions=[REGION]) == (regions, LIFTED, 1)
+    assert talk.ask(said["sum"], ("grain", said["column"])) == ([["187"]], LIFTED, 1)
+
+
+@pytest.mark.parametrize("language", list(SAID_SO))
+def test_a_condition_the_code_placed_is_not_shown_as_the_writer_s_own(language):
+    said = SAID_SO[language]
+    talk = _Talk(said)
+    assert talk.ask(said["sales"]) == ([["150"]], KEPT, 1)
+    # The spec that was counted holds it; the one shown does not, and so none is lost without it.
+    assert talk.previous is not None and talk.previous.spec is not None
+    assert [c.column for c in talk.previous.spec.filters if isinstance(c, Condition)] == ["region"]
+    assert talk.ask(said["by"], dimensions=[CHANNEL])[2] == 1
+    assert "filters" not in talk.shown["previous_answer"]["spec"]
+    # What a figure is held to by a condition of its own is the writer's.
+    share = SUM | {"label": "seoul", "filters": [SEOUL]}
+    held = QuerySpec.model_validate(
+        {"answerable": True, "measures": [share], "filters": [SEOUL], "defaulted": [said["word"]]}
+    )
+    assert without_placed(talk.known, held) == held
+
+
+def test_a_question_of_its_own_is_the_asker_s_again():
+    said = SAID_SO["en"]
+    talk = _Talk(said)
+    talk.ask(said["all"], wide=True)
+    edits = talk.previous
+    assert talk.ask(said["sales"], anew=True) == ([["150"]], KEPT, 1)
+    assert edits is not None and edits.spec is not None
+    assert counted_without(talk.known, edits.spec) == {said["word"]}
+    # Asked anew, or by the term, whatever the answer before it was of.
+    asked = QuerySpec.model_validate({"answerable": True, "measures": [SUM]})
+    assert with_default_filters(talk.known, asked, said["by"]).defaulted == [said["word"]]
+    widened = {said["word"]}
+    assert not with_default_filters(talk.known, asked, said["by"], widened).defaulted
+    by_term = asked.model_copy(update={"used_terms": [said["word"]]})
+    assert with_default_filters(talk.known, by_term, said["by"], widened).defaulted
+    of_seoul = asked.model_copy(update={"filters": [Condition.model_validate(SEOUL)]})
+    assert with_default_filters(talk.known, of_seoul, said["by"], widened).defaulted
+    assert with_default_filters(talk.known, asked, "And seoul?", widened).defaulted

@@ -976,7 +976,7 @@ def written(
 
     payload = question_payload(question, snapshot, today, answered, chosen)
     # The answer shown before it, when there is one: what an edit of it starts from.
-    payload |= previous_payload("spec")
+    payload |= previous_payload("spec", snapshot=snapshot)
     from core.query.worked_examples import payload as examples_payload
 
     # Confirmed answers alike, when there are some: how they were computed, in the

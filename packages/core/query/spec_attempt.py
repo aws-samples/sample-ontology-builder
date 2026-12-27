@@ -19,6 +19,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query import open_classes, period_coverage, value_gaps
 from core.query.age_reference import age_reference
 from core.query.default_filter import (
+    counted_without,
     lifted_notes,
     uncovered_reads,
     with_default_filters,
@@ -562,14 +563,18 @@ def read_scope(
     rows: RunSpec,
     service_notes: Sequence[Note],
     on_spec: Callable[[QuerySpec], None],
+    edits: QuerySpec | None = None,
 ) -> ScopeReading:
+    """A spec read within the asker's scope (default_filter); `edits`, the spec of the answer
+    before it that the question edits, whose scope it keeps."""
     original = spec
-    spec = with_default_filters(snapshot, spec, question)
+    widened = counted_without(snapshot, edits) if edits is not None else frozenset[str]()
+    spec = with_default_filters(snapshot, spec, question, widened)
     on_spec(spec)
     every: list[Note] = []
     if picked(snapshot, spec) == "all":
         every = picked_all_notes(snapshot, spec)
-        spec = every_reading(snapshot, spec, original, question)
+        spec = every_reading(snapshot, spec, original, question, widened)
         on_spec(spec)
     elif (
         asking := scope_choice(
@@ -577,7 +582,7 @@ def read_scope(
         )
     ) is not None:
         return ScopeReading(original, spec, asking=asking)
-    if not every and (missing := uncovered_reads(snapshot, spec, question)):
+    if not every and (missing := uncovered_reads(snapshot, spec, question, widened)):
         # The asker's scope not known on a table read: asked before counting, never the
         # table's every row instead.
         from core.query.scope_choice import uncovered_choice
@@ -585,7 +590,7 @@ def read_scope(
         return ScopeReading(original, spec, asking=uncovered_choice(snapshot, missing))
     notes = (
         *service_notes,
-        *lifted_notes(snapshot, original, question),
+        *lifted_notes(snapshot, original, question, widened),
         *every,
     )
     return ScopeReading(original, spec, notes)

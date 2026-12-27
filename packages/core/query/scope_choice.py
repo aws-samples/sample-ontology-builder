@@ -16,7 +16,7 @@ one saying nothing of who asks keeps the default, as before; one naming the defa
 own value (its customer's id) asks nothing either: the person said whose rows.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 from core.knowledge.labels import note_names
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
@@ -71,7 +71,11 @@ def _defaults(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[tuple[TermKn
 
 
 def every_reading(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, undefaulted: QuerySpec, question: str
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    undefaulted: QuerySpec,
+    question: str,
+    widened: Collection[str] = (),
 ) -> QuerySpec:
     """`spec` read over every one of the asked default's kind: the spec before the
     defaults, given every other default again (another identifier's, a branch, too) and
@@ -81,7 +85,7 @@ def every_reading(
     others = snapshot.model_copy(
         update={"terms": [t for t in snapshot.terms if t.term not in lifted]}
     )
-    return with_default_filters(others, undefaulted, question)
+    return with_default_filters(others, undefaulted, question, widened)
 
 
 def picked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Reading | None:

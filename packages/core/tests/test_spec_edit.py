@@ -325,7 +325,8 @@ def test_the_days_of_another_table_are_no_period_of_what_is_counted(month):
     sites = {"table": "grid.sites", "aggregation": "count", "label": "Sites"}
     counted = spec(measures=[sites], filters=[OPENED])
     assert lost_of(counted, spec(measures=[sites]), ("period", month)) == []
-    of_metric = spec(measures=[{"metric": "grid.meters.usage", "label": "Usage"}])
+    # (One of conditions of its own: no column of it is read in its place.)
+    of_metric = spec(measures=[{"metric": "grid.meters.heavy usage", "label": "Usage"}])
     since = where("installed_on", "2026-01-01", ">=")
     dated = of_metric.model_copy(update={"filters": shown(filters=[since]).filters})
     assert lost_of(dated, of_metric, ("period", month)) == []

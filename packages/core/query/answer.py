@@ -65,6 +65,7 @@ from core.query.default_filter import (
     uncovered_reason,
     uncovered_tables,
     with_default_filters,
+    without_placed,
 )
 from core.query.defined_rows_said import defined_rows_unsaid
 from core.query.definition_choice import (
@@ -1233,7 +1234,19 @@ def _edit_unkept(
         return []
     if not edit.edits_previous:
         return []
-    return spec_edit.unkept(previous.spec, spec, edit.changed, held_in(snapshot), said, snapshot)
+    # (Without the default filters the code placed, as its writer was shown it.)
+    before = without_placed(snapshot, previous.spec)
+    return spec_edit.unkept(before, spec, edit.changed, held_in(snapshot), said, snapshot)
+
+
+def _spec_edited(authored: Authored) -> QuerySpec | None:
+    """The spec of the answer shown before this question, where its writer edits it."""
+    from core.query.previous_answer import previous_answer
+
+    previous = previous_answer()
+    if previous is None or authored.edit is None or not authored.edit.edits_previous:
+        return None
+    return previous.spec
 
 
 def _redefined_notes(
@@ -2208,7 +2221,15 @@ def _spec_path(
             state = state.retry_values(attempt, spec, values.correction)
             continue
         picked_said = values.notes
-        scope = read_scope(state.snapshot, spec, question, rows_of, service_said, record_spec)
+        scope = read_scope(
+            state.snapshot,
+            spec,
+            question,
+            rows_of,
+            service_said,
+            record_spec,
+            _spec_edited(authored),
+        )
         undefaulted, spec = scope.original, scope.spec
         if scope.asking is not None:
             return _asked_back(result, state.snapshot, scope.asking)

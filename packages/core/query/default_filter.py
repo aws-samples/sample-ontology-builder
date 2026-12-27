@@ -38,6 +38,7 @@ Both SQL-writing paths reject a missing default before execution.
 import json
 import re
 from collections import Counter
+from collections.abc import Collection
 from typing import Any
 
 import sqlglot
@@ -597,10 +598,13 @@ def placed_refs(
 
 
 def _decided(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str, widened: Collection[str] = ()
 ) -> list[tuple[TermKnowledge, TermRef, bool]]:
     """Each default filter on a table the spec reads, and whether it holds (False: the
-    spec or the question asked for another scope, the default lifted)."""
+    spec or the question asked for another scope, the default lifted). `widened`: the terms the
+    answer this question edits was counted without (counted_without). "And by channel?" after the
+    sales of all regions is of all regions still, unless it says the default's own word or value:
+    a question that edits an answer changes what it says, and says no region."""
     defaults = default_filters(snapshot)
     if not defaults or not spec.answerable:
         return []
@@ -620,9 +624,43 @@ def _decided(
             or _metric_named(snapshot, spec, ref)
             or _broken_down(snapshot, spec, ref)
             or _named_other(snapshot, term, ref, question, spec.used_terms, spec)
+            or (
+                term.term in widened
+                and not held
+                and term.term not in spec.used_terms
+                and not _said(term, question.lower(), question)
+                and not own_value_said(term, question)
+            )
         )
         decided.append((term, ref, not lifted))
     return _per_term(decided)
+
+
+def counted_without(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozenset[str]:
+    """The default filters an answer's spec was counted without, on a table it reads: its
+    question, or one before it that it edits, asked for another scope."""
+    read = set(_read(snapshot, spec, scope_refs=True))
+    return frozenset(
+        term.term
+        for term, ref in default_filters(snapshot)
+        if ref.table in read
+        and term.term not in spec.defaulted
+        and _has_place(snapshot, spec, term, ref)
+    )
+
+
+def without_placed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    """An answer's spec without the conditions of the default filters it was counted with: as its
+    writer wrote it, and as the writer of the question after it is shown it. The code places them
+    on every question that keeps them. Shown as one of the spec's own, one was copied into "and
+    for all regions?", which counted one region and said that it had not. A default whose column
+    a figure holds by a condition of its own ("the share of Seoul") is left as it is."""
+    for term in {t.term: t for t, _ in placed_refs(snapshot, spec)}.values():
+        own = {(r.table, r.column) for r in term.refers}
+        figures = [*spec.measures, *(spec.over.measures if spec.over else ())]
+        if not any((c.table, c.column) in own for m in figures for c in required(m.filters)):
+            spec = without_default(spec, term)
+    return spec
 
 
 def _per_term(
@@ -636,7 +674,10 @@ def _per_term(
 
 
 def kept_defaults(
-    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None = None
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    spec: QuerySpec | None = None,
+    widened: Collection[str] = (),
 ) -> list[tuple[TermKnowledge, TermRef]]:
     """The default filters a question is still read with: those its words lift on none of
     their columns (another value, all of them, the default turned away) and, of a
@@ -651,20 +692,24 @@ def kept_defaults(
         if _named_other(snapshot, term, ref, question, used, spec)
     }
     if spec is not None:
-        lifted |= {term.term for term, _, holds in _decided(snapshot, spec, question) if not holds}
+        decided = _decided(snapshot, spec, question, widened)
+        lifted |= {term.term for term, _, holds in decided if not holds}
     return [(term, ref) for term, ref in defaults if term.term not in lifted]
 
 
 def with_default_filters(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None = None,
+    widened: Collection[str] = (),
 ) -> QuerySpec:
     """`spec` with each default filter's condition added on the tables it refers to that
     the spec reads, for a question naming no value of that column (the module's rule);
     the terms whose condition it holds in `defaulted`. A spec naming none is as it was;
-    what it lifted, lifted_notes says."""
+    what it lifted, lifted_notes says. `widened`: _decided."""
     applied: list[str] = []
     asked = spec
-    for term, ref, holds in _decided(snapshot, asked, question or ""):
+    for term, ref, holds in _decided(snapshot, asked, question or "", widened):
         if holds:
             spec = _placed(snapshot, spec, term, ref, asked)
             applied.append(term.term)
@@ -751,14 +796,18 @@ def sql_scope(
 
 
 def uncovered_reads(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None,
+    widened: Collection[str] = (),
 ) -> list[tuple[TermKnowledge, TermRef]]:
     """Each default filter the question keeps that does not reach a table the spec reads,
     though the table holds the term's kind of column (uncovered), the spec holding none of
     that table's roles of it: the asker's scope unknown there. Asked before anything is
     counted (scope_choice.uncovered_choice), never counted over every customer instead
     (the uploads' figures every customer's, said beside them)."""
-    kept = {term.term: term for term, _ in kept_defaults(snapshot, question or "", spec)}
+    defaults = kept_defaults(snapshot, question or "", spec, widened)
+    kept = {term.term: term for term, _ in defaults}
     read = set(_read(snapshot, spec, scope_refs=True))
     return [
         (term, r)
@@ -820,13 +869,18 @@ def _held_to(
     return False
 
 
-def lifted_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None) -> list[Note]:
+def lifted_notes(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None,
+    widened: Collection[str] = (),
+) -> list[Note]:
     """What an answer of `spec` (as the model wrote it, before with_default_filters) says
     of each default filter on a table it reads that it was not counted with: the question
     named another value or all of them, or broke the figures down by the column
     (scope.default_filter_lifted). A lift is never silent."""
     said: list[Note] = []
-    for term, ref, holds in _decided(snapshot, spec, question or ""):
+    for term, ref, holds in _decided(snapshot, spec, question or "", widened):
         if holds:
             continue
         found = note(
