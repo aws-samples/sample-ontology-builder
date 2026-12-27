@@ -38,6 +38,8 @@ from core.query.matched_values import (
 )
 from core.query.membership_intent import requested_time
 from core.query.notes import Note, note
+from core.query.own_limits import own_limits
+from core.query.own_limits import repair as own_repair
 from core.query.path import Fallthrough
 from core.query.plan.binding import Misbound, misbound
 from core.query.plan.errors import Unsupported
@@ -275,6 +277,9 @@ class HeldReading:
     conditions: tuple[Condition | ConditionTree, ...] = ()
     # What `correction` tells of rows (AttemptState.rows_told).
     rows_told: RowsTold | None = None
+    # The definitions `correction` asks of: whether what is written is one of them or another
+    # limit, the person's own (own_limits). What its writer writes then stands.
+    asked: tuple[str, ...] = ()
 
 
 def read_held(
@@ -292,7 +297,8 @@ def read_held(
     expanded and tagged, a figure or a condition written by hand as a definition is that
     definition, one written otherwise sent back once (`may_send_back`), then applied over
     when it is one definition in one place, else refused, but for one that may be another
-    figure or condition than the definition's (plan/held.Unequal.more), which is its writer's.
+    figure or condition than the definition's (plan/held.Unequal.more), or that is by a limit of
+    the person's own (query/own_limits.py), which is its writer's.
     So is a metric taken for a
     word that is defined otherwise (query/metrics_told.py). A replayed spec is not compared
     (it is no new writing): placed as it was stored. With nothing held and nothing
@@ -320,8 +326,8 @@ def read_held(
         return HeldReading(spec, asking=needed)
     repairs: list[str] = []
     hand = HandWritten(spec)
+    said = _said(snapshot, held, question)
     if not replayed:
-        said = _said(snapshot, held, question)
         read_by, carried = _read_by(snapshot, spec, held, said, before)
         hand = hand_written(
             spec,
@@ -334,8 +340,21 @@ def read_held(
         )
     spec = hand.spec
     notes: list[Note] = open_classes.told_notes(spec, held)
+    # A word counted by a limit of the person's own is never the definition's put over what they
+    # said: it is said, and its writer is asked of it with what else it wrote by hand (of one
+    # that may be another figure, below).
+    own = own_limits(snapshot, question, spec, {i: d for i, d in held.items() if i in said})
+    maybe = {u.definition for u in hand.unequal if u.more}
+    changed = {i: d for i, d in own.items() if i not in maybe and may_send_back and hand.unequal}
+    if changed:
+        repairs.append(own_repair(changed))
+    hand = replace(
+        hand, unequal=tuple(u for u in hand.unequal if u.more or u.definition not in own)
+    )
+    otherwise = [d.term for d in own.values()]
     # Written again where it may be another than the definition's, it is.
     unequal = [u for u in hand.unequal if may_send_back or not u.more]
+    asked = (*changed, *(u.definition for u in unequal if u.more))
     if unequal:
         if may_send_back:
             repairs.append(hand.repair(held))
@@ -349,8 +368,8 @@ def read_held(
         # said, where the answer shows none by it.
         shown = referenced(spec)
         others = [u for u in hand.unequal if u.definition in said and u.definition not in shown]
-        others = [u for u in others if held[u.definition].kind == "figure"]
-        notes += [note("held.otherwise", term=t) for t in dict.fromkeys(u.term for u in others)]
+        otherwise += [u.term for u in others if held[u.definition].kind == "figure"]
+    notes += [note("held.otherwise", term=term) for term in dict.fromkeys(otherwise)]
     if may_send_back and (left := value_gaps.unsaid(spec, held, snapshot)):
         repairs.append(left)
     taken = [] if replayed else metrics_told.taken_otherwise(snapshot, spec, held, question)
@@ -409,6 +428,7 @@ def read_held(
         restated=beside.restated,
         conditions=beside.conditions,
         rows_told=beside.told,
+        asked=asked,
     )
 
 

@@ -1435,8 +1435,10 @@ def used_definition_notes(
     """What an answer read with a document's definition says: whose, and that it is the
     document's, not approved (figure.document_definition_used): of each word the question
     says, of each the spec refers to by id (referred: the answer it changes said it), and of
-    each the person's reply said that the spec says it read (_said_used). And where one asks
-    for a value no row holds (definition_notes.unseen_notes)."""
+    each the person's reply said that the spec says it read (_said_used). One counted by a limit
+    of the person's own (own_limits), or that the answer before was counted by ("and with 500 or
+    more?"), is said to be that (held.otherwise), not the document's. And where one asks for a
+    value no row holds (definition_notes.unseen_notes)."""
     said = [
         *_usable(snapshot, question),
         *_listings(snapshot, question),
@@ -1446,17 +1448,29 @@ def used_definition_notes(
         if (d.document_id, d.word) not in {(o.document_id, o.word) for o in said}:
             said.append(d)
     from core.query.definition_notes import unseen_notes
+    from core.query.document_held import document_id
     from core.query.document_pairs import repeat_notes
+    from core.query.own_limits import of_documents
+    from core.query.previous_answer import previous_answer
 
+    earlier = previous_answer()
+    counted = referred(snapshot, earlier.spec) if earlier is not None else []
+    own = of_documents(snapshot, question, spec, [*said, *counted]) if spec is not None else {}
+    documented = [d for d in said if document_id(d.document_id, d.word) not in own]
     return [
-        note(
-            "figure.document_definition_used",
-            word=d.word,
-            document=d.document_name or d.document_id,
-            definition=d.meaning[:200],
-        )
-        for d in said
-    ] + [*repeat_notes(snapshot, spec), *unseen_notes(snapshot, spec)]
+        *(note("held.otherwise", term=d.term) for d in own.values()),
+        *(
+            note(
+                "figure.document_definition_used",
+                word=d.word,
+                document=d.document_name or d.document_id,
+                definition=d.meaning[:200],
+            )
+            for d in documented
+        ),
+        *repeat_notes(snapshot, spec),
+        *unseen_notes(snapshot, spec),
+    ]
 
 
 # The most a question back offers of the documents' definitions its term is about.

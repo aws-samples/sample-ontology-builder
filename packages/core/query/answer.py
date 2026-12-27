@@ -35,6 +35,7 @@ from core.query import (
     empty_items,
     given_numbers,
     joined_text,
+    own_limits,
     period_coverage,
     second_look,
     spec_edit,
@@ -1386,8 +1387,11 @@ def _spec_path(
     # by a named one (paths_apart): once, whichever reading it was.
     apart_sent = False
     # Whether a reading was sent back for a formula the question says that it does not
-    # compute (the formula gate, _what_it_asks): once, in the readings' own turns.
+    # compute (the formula gate, _what_it_asks): once, in the readings' own turns. And the
+    # definitions its writer was asked of, whether it counts one or the person's own limit in
+    # its place (own_limits): what it writes then stands.
     formula_sent = False
+    own_asked: set[str] = set()
     # Whether the writer was told of an answer that leaves rows out of a sum one item of which
     # they lack (empty_items), or shows a figure empty in every row (blank_figures): once,
     # whichever reading it was, the reading after it (`lacking_spent`) no other check's.
@@ -1586,6 +1590,8 @@ def _spec_path(
                     if asking is not None:
                         result.spec = spec
                         return _asked_back(result, state.snapshot, asking)
+        # Asked of a definition (own_asked) and written the same again: the first left out nothing.
+        same_again = bool(own_asked) and state.why == SENT_BACK and state.written == spec
         state = replace(state, written=spec)
         # Kept with the answer this reading gives (a reading doubted keeps its own copy).
         result.written = spec
@@ -1640,6 +1646,7 @@ def _spec_path(
                 }
             ), _fell("compile", error.text, shape=field, code=error.code)
         spec = held.spec
+        own_asked.update(held.asked)
         held_said = [
             *held.notes,
             *_redefined_notes(state.snapshot, held.notes, spec),
@@ -2133,6 +2140,7 @@ def _spec_path(
             service_said,
             deferred,
             narrow=_narrow(hinted, authored),
+            own_asked=None if authored.replayed else own_asked,
         )
         if (
             ended is not None
@@ -2143,9 +2151,12 @@ def _spec_path(
             and state.via_repair is None
             and (uncomputed := uncomputed_formulas(state.snapshot, question, spec))
         ):
-            again = state.mend(
-                attempt, spec, formula_repair(uncomputed), SENT_BACK, FORMULA_SENT_BACK
-            )
+            own, uncomputed = own_limits.apart(state.snapshot, question, spec, uncomputed)
+            asks = [
+                *([formula_repair(uncomputed)] if uncomputed else []),
+                *([own_limits.repair(own)] if own else []),
+            ]
+            again = state.mend(attempt, spec, "\n".join(asks), SENT_BACK, FORMULA_SENT_BACK)
             if again.can_read(attempt + 1):
                 # A formula a document defines that the question says, not computed by the
                 # reading (the columns it is built on read by no part computing a number or
@@ -2153,8 +2164,10 @@ def _spec_path(
                 # more, told which and what of it, never refused for the shape when a
                 # reading of the turns allowed is left (2026-12-06); read so again, a later
                 # path, writing SQL with the formula, answers.
-                words = ", ".join(u.definition.word for u in uncomputed)
-                sent_back.append(note(FORMULA_SENT_BACK, words=words))
+                if uncomputed:
+                    words = ", ".join(u.definition.word for u in uncomputed)
+                    sent_back.append(note(FORMULA_SENT_BACK, words=words))
+                own_asked.update(own)
                 formula_sent, state = True, again
                 continue
         if (
@@ -2505,7 +2518,8 @@ def _spec_path(
                 shown = _shown(result, spec, compiled, state.snapshot, period_said, reading, scoped)
                 result.notes.append(every.ruled)
         if attempt and state.failed:
-            result.notes.append(note(f"answer.retried_{state.why}"))
+            if not same_again:
+                result.notes.append(note(f"answer.retried_{state.why}"))
             _log_retried(question, state.why, str(state.failed[1]))
         found, rows = _found(
             result,
@@ -2830,6 +2844,7 @@ def _what_it_asks(
     said: list[Note] | None = None,
     deferred: list[bool] | None = None,
     narrow: bool = False,
+    own_asked: set[str] | frozenset[str] | None = frozenset(),
 ) -> tuple[QuerySpec, tuple[Answer, Fallthrough | None] | None]:
     """What a spec read and settled asks for before any SQL: a reply (a greeting), its
     parts, a question back, a refusal, the answer then (no path after tries but a refusal
@@ -2837,7 +2852,8 @@ def _what_it_asks(
     question picked (kept in `result` too). The metric choices left for after the service
     question are marked in `deferred` (_metric_asks). `narrow`: the catalog the spec was
     written over is narrower than a later path reads (_narrow), so its refusal for want of
-    something goes on (SPEC_NARROW)."""
+    something goes on (SPEC_NARROW). `own_asked`: the definitions its writer was asked of, whether
+    it counts one or the person's own limit in its place (own_limits); None: any, of a spec kept."""
     if (resolved_metric := answered_namesake(snapshot, spec, question)) is not spec:
         spec = resolved_metric
         result.spec = spec
@@ -2870,6 +2886,10 @@ def _what_it_asks(
     # the word a document defines; never of a refusal, its parts or a question back about
     # another word, the writer's, honoured as written (2026-12-06).
     uncomputed = uncomputed_formulas(snapshot, question, spec)
+    if uncomputed:
+        own, others = own_limits.apart(snapshot, question, spec, uncomputed)
+        if own_asked is None or own.keys() <= own_asked:
+            uncomputed = others
     if not spec.answerable and uncomputed:
         # A question back about a word a document defines as a formula (CCS = (1 -
         # FalsePosProb) x DecodeConf ...): never asked; sent back once (_spec_path), then a
@@ -4848,6 +4868,7 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
         if given.sql
         else []
     )
+    notes, documented = own_limits.said_once(notes, documented)
     # Its calculation, counted on the rows the question says beside it.
     if given.engine == "queryspec":
         documented += answer_notes(snapshot, given.spec, given.columns, given.rows)
