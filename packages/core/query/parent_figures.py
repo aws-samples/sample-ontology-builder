@@ -25,6 +25,10 @@ rows the inner question keeps by a place among them (the latest of each parent) 
 parent, and is not read here. A question whose groups are said by the child's rows (the parents
 with such a row, and the others) is the parent's own rows broken down by how many there are.
 
+Rows elsewhere that a figure's rows are to have, and the whole a figure is of beside each group's
+own, say which rows are read and not how often each: such a figure is read as any other
+(2026-12-28).
+
 A sum is not refused: a parent's value summed over its child's rows is also what a unit price
 summed over its sales makes. Nor is a least or a greatest: a value read twice is the same. A
 published metric is as published. A document's average whose
@@ -117,11 +121,19 @@ def _plain(d: BoundDimension) -> bool:
 
 
 def _plainly(measure: BoundMeasure) -> bool:
-    """A figure of what its rows hold, with nothing asked of which rows count or how often: no
-    published metric, weight decided, window, presence elsewhere or divisor of its own."""
-    shaped = (measure.window, measure.gap, measure.between, measure.by, measure.overall)
-    said = (measure.metric, measure.weighed, measure.rows_in, *shaped)
-    return not any(said) and measure.divided_by is None
+    """A figure of what its rows hold, with nothing asked of how often one counts: no published
+    metric, weight decided, window or divisor of its own. Which rows count (those that have rows
+    elsewhere), and of which group (the whole beside each group's own), asks nothing of it."""
+    shaped = (measure.window, measure.gap, measure.between, measure.by)
+    return not any((measure.metric, measure.weighed, *shaped)) and measure.divided_by is None
+
+
+def _groups(spec: BoundSpec, measure: BoundMeasure) -> Sequence[BoundDimension]:
+    """The breakdowns a figure is counted by: the question's, or those the whole it is of keeps
+    (definition table measure.overall)."""
+    if measure.overall is None:
+        return spec.dimensions
+    return [d for d in spec.dimensions if d.index in measure.overall.keeps]
 
 
 def _figure_reads(measure: BoundMeasure) -> list[BoundColumn]:
@@ -139,7 +151,7 @@ def _parent_read(spec: BoundSpec, measure: BoundMeasure) -> BoundTable | None:
     if measure.agg not in OF_EVERY_ROW or not _plainly(measure):
         return None
     kept = (*(c for _, c in spec.filters), *_own_conditions(measure))
-    return _one_parent(measure.table, _figure_reads(measure), spec.dimensions, kept)
+    return _one_parent(measure.table, _figure_reads(measure), _groups(spec, measure), kept)
 
 
 def _one_parent(
@@ -185,7 +197,9 @@ def _parent_read_within(
     places = [int(at[2]) for at in asked if at and at[2]]
     figures = [held[at] for place in places for at in inner.comes_to(place)]
     of = [(part, m.table) for part, m in figures] or [(inner, table) for table in inner.tables]
-    if len({table.id for _, table in of}) != 1 or not all(_plainly(m) for _, m in figures):
+    if len({table.id for _, table in of}) != 1:
+        return None
+    if not all(_plainly(m) and m.overall is None for _, m in figures):
         return None
     part, child = of[0]
     groups = {d.index: d for d in part.dimensions}
@@ -205,7 +219,7 @@ def _parent_read_within(
         return groups[int(at[1])] if at and at[1] and _plain(d) else d
 
     kept = [*(c for _, c in part.filters), *said]
-    parent = _one_parent(child, read, [of_rows(d) for d in bound.dimensions], kept)
+    parent = _one_parent(child, read, [of_rows(d) for d in _groups(bound, measure)], kept)
     return (parent, child) if parent is not None else None
 
 

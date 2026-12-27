@@ -111,6 +111,43 @@ def test_an_average_of_the_parent_s_columns_over_the_child_s_rows_is_refused():
     assert _refused(_spec()) is not None
 
 
+TAGS = table(
+    "dw.tags",
+    [column("tag_id", "string", "identifier"), column("signal_id", "string", "identifier")],
+    key_columns=["tag_id"],
+    key_verified=True,
+)
+TAGGED = snapshot(
+    [SIGNALS, OBSERVATORIES, TAGS],
+    [TO_STATION, join("dw.tags", "dw.signals", ["signal_id", "signal_id"])],
+)
+
+
+def test_which_rows_count_and_of_which_group_asks_nothing_of_how_often_a_parent_does():
+    """The observatories' interference over the signals with a tag, and over every signal beside
+    each group's own, weigh an observatory by its signals as the plain average does."""
+    with_a_tag = {"rows_in": [{"table": TAGS.id, "present": True}]}
+    count = {"table": SIGNALS.id, "aggregation": "count", "label": "signals"}
+    signal, station = _by(SIGNALS.id, "signal_id"), _by(OBSERVATORIES.id, "station", VIA)
+
+    def said(*by: dict, **more) -> tuple | None:
+        figure = {"table": SIGNALS.id, "aggregation": "avg", "expression": INTERFERENCE}
+        measures = [count, {**figure, "label": "interference", **more}]
+        asked = {"answerable": True, "measures": measures, "dimensions": [*by]}
+        return _refused(QuerySpec.model_validate(asked), TAGGED)
+
+    assert said(**with_a_tag) and said(_by(SIGNALS.id, "band"), **with_a_tag)
+    assert said(signal, **with_a_tag) is None
+    # Of the whole it is no group's own: beside each signal too, unless each signal is the whole.
+    assert said(signal, overall={"within": []})
+    assert said(signal, station, overall={"within": [1]})
+    assert said(signal, station, overall={"within": [0]}) is None
+    # Made of each signal first it is the same average, and an inner figure of the whole is none.
+    assert _refused(_in_two([_each(**with_a_tag)]), TAGGED)
+    assert _refused(_in_two([_each()], ("d0",))) is None
+    assert _refused(_in_two([_each()], ("d0",), asked={"overall": {"within": []}}))
+
+
 @pytest.mark.parametrize("figure", ["median", "var_pop", "var_samp", "stddev_pop", "stddev_samp"])
 def test_a_middle_and_a_spread_of_the_parent_s_columns_are_refused_as_an_average_is(figure):
     station, band = _by(OBSERVATORIES.id, "station", VIA), _by(SIGNALS.id, "band")
@@ -396,9 +433,9 @@ def test_what_says_something_of_the_child_row_beside_the_parent_s_value_is_its_o
     often = {"table": "dw.readings", "aggregation": "count", "label": "readings"}
     assert _refused(_in_two([_each(), often], of=times), known) is None
     assert _refused(_in_two([_each(), often]), known) is not None
-    # And whether it was: of the signals read alone, as over the rows themselves.
+    # Whether it was says which signals count, and nothing of how often an observatory does.
     was_read = {"rows_in": [{"table": "dw.readings", "within": "ever"}]}
-    assert _refused(_in_two([_each(**was_read)]), known) is None
+    assert _refused(_in_two([_each(**was_read)]), known) is not None
 
 
 def test_a_child_row_s_own_value_and_one_of_each_parent_are_averaged_in_two_steps():
