@@ -319,7 +319,7 @@ export default {
     dates:
       'The figures of {{table}} were each counted by their own date and met on the time breakdown.',
     axis: '{{a}} and {{b}} were taken as the same breakdown ({{n}} values in common).',
-    met: 'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. A value only one side has is left empty.',
+    met: 'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. Where one side has no rows for an item, its counts and sums are 0 there and other values are left empty.',
     met_along:
       'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. Where one side has no rows in a period, its counts and sums are 0 there and other values are left empty.',
     figures_unmet:
