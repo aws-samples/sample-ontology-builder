@@ -108,6 +108,7 @@ from core.knowledge.merge import SourceMerge, merge_source
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.namesakes import fold_published, one_per_definition
 from core.knowledge.null_meanings import with_null_readings
+from core.knowledge.paired_references import joined_as_paired
 from core.knowledge.reference_readings import (
     ReferenceReading,
     ReferenceReadings,
@@ -901,6 +902,8 @@ class Pipeline:
             # stage measured it.
             read = self._references(run, fresh, remaining_s)
             fresh = joined_as_read(fresh, relationships, read, run.source_id)
+            # And one a join of two keys sets beside a column whose reference is known by now.
+            fresh = joined_as_paired(fresh, relationships, run.source_id)
         # What each metric's number is in time (events, a day's state, a total to date),
         # from how its columns move across the newest days: one query per snapshot table,
         # all of them within a cap of their own, a share of the run's budget.

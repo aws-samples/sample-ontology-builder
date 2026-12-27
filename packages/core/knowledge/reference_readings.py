@@ -279,36 +279,54 @@ def joined_as_read(
     source_id: str,
 ) -> KnowledgeSnapshot:
     """The snapshot with each column read to refer to a table joined to it, where the rows bear
-    it out as the link stage measured them (`relationships`, of the source `source_id`): a join
-    that says it was read, and no longer a pair to confirm."""
+    it out: a join that says it was read, and no longer a pair to confirm."""
+    have = {(j.child_table, child) for j in snapshot.joins for child, _ in j.pairs}
+    read = [(r.table, r.column, r.parent) for r in readings if (r.table, r.column) not in have]
+    return joined_where_borne_out(snapshot, relationships, read, source_id, by_reading=True)
+
+
+def borne_out(rel: Relationship) -> bool:
+    """Whether the rows bear out a reference said of a column, as the link stage measured them:
+    DESCRIBED_FOUND of those naming a key find it, one row a key."""
+    m = rel.measurement
+    return (
+        m is not None
+        and m.named_containment >= DESCRIBED_FOUND
+        and m.max_parent_rows_per_child_key <= 1
+        and (m.max_rows_per_parent_key or 0) <= 1
+    )
+
+
+def joined_where_borne_out(
+    snapshot: KnowledgeSnapshot,
+    relationships: Iterable[Relationship],
+    refers: Iterable[tuple[str, str, str]],
+    source_id: str,
+    *,
+    by_reading: bool = False,
+) -> KnowledgeSnapshot:
+    """The snapshot with each column said to refer to a table (`refers`: its table, itself, that
+    table) joined to its one key, once a column, where the rows bear it out as the link stage
+    measured them (`relationships`, of the source `source_id`), and no longer a pair to confirm.
+    `by_reading`: a model said so (JoinKnowledge.by_reading)."""
     keys = {t.id: k.name for t in snapshot.tables if (k := one_key(t)) is not None}
     measured = {
         (r.child_table, r.parent_table, r.pairs[0].child, r.pairs[0].parent): r
         for r in relationships
         if len(r.pairs) == 1 and not r.parent_conditions
     }
-    have = {(j.child_table, child) for j in snapshot.joins for child, _ in j.pairs}
-    joins, joined = [*snapshot.joins], set()
-    for one in readings:
-        pair = (one.table, one.parent, one.column, keys.get(one.parent, ""))
+    joins, joined = [*snapshot.joins], dict[tuple[str, str], tuple[str, str, str, str]]()
+    for table, column, parent in refers:
+        pair = (table, parent, column, keys.get(parent, ""))
         rel = measured.get(pair)
-        m = rel.measurement if rel is not None else None
-        if (
-            rel is None
-            or m is None
-            or (one.table, one.column) in have
-            or m.named_containment < DESCRIBED_FOUND
-            or m.max_parent_rows_per_child_key > 1
-            or (m.max_rows_per_parent_key or 0) > 1
-        ):
+        if rel is None or not borne_out(rel) or (table, column) in joined:
             continue
         join = measured_join(rel, snapshot.project_id, source_id)
-        joins.append(join.model_copy(update={"by_reading": True}))
-        have.add((one.table, one.column))
-        joined.add(pair)
+        joins.append(join.model_copy(update={"by_reading": True}) if by_reading else join)
+        joined[table, column] = pair
     pairs = [
         p
         for p in snapshot.unconfirmed_pairs
-        if (p.table, p.other_table, p.column, p.other_column) not in joined
+        if (p.table, p.other_table, p.column, p.other_column) not in joined.values()
     ]
     return snapshot.model_copy(update={"joins": joins, "unconfirmed_pairs": pairs})
