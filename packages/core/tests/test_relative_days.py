@@ -27,7 +27,17 @@ from core.query.relative_days import (
     resolved,
     told_lengths,
 )
-from core.query.spec import Period, RelativePeriod, Stated
+from core.query.spec import (
+    Dimension,
+    InnerQuery,
+    Measure,
+    Period,
+    QuerySpec,
+    RelativePeriod,
+    RowsIn,
+    Stated,
+)
+from core.query.spec_edit import edit_of
 from core.query.told_parts import beside, told_with
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -424,8 +434,6 @@ def test_a_relative_word_without_its_date_beside_it_is_still_read_as_its_kind(
 def test_a_population_s_own_stated_days_hold_the_period_listed_for_them():
     """ "2026년 6월 구매자의 2026년 7월 매출": the writer lists both periods; the population's
     own days (rows_in.period) hold the first, the figure's the second. Neither is unread."""
-    from core.query.spec import RowsIn
-
     question = "2026년 6월 구매자의 2026년 7월 국가별 매출"
     june = Period(start=D(2026, 6, 1), end=D(2026, 6, 30), quote="2026년 6월")
     spec = by_country(
@@ -583,7 +591,6 @@ def test_no_other_words_for_a_period_are_taken_for_the_days_before(days, words, 
 def test_an_agent_s_rewording_keeps_the_days_the_person_s_words_name():
     """An agent asking "그 달(30일간)" for a person who said "그 달": the length is its own."""
     from core.query.service_choice import asked_by_person
-    from core.query.spec_edit import edit_of
 
     spec = by_country(
         period=Period(start=JUNE[0], end=JUNE[1], quote="2026년 6월"),
@@ -643,6 +650,156 @@ def test_days_a_follow_up_says_itself_keep_its_words():
     assert as_carried("그 달 매출", alone) is alone
     with following(OF_JUNE):
         assert not carried(by_country())
+
+
+def _averaged(within: Period | None, **more) -> QuerySpec:
+    """The average of the countries' sales: the days are of the rows counted within."""
+    return QuerySpec(
+        answerable=True,
+        over=InnerQuery(
+            measures=[Measure(metric="dw.sales.revenue", label="매출")],
+            dimensions=[Dimension(table="dw.sales", column="country_cd", label="국가")],
+            period=within,
+        ),
+        measures=[Measure(aggregation="avg", table="over", column="m0", label="국가 평균 매출")],
+        **more,
+    )
+
+
+def _asked_over(question, before, *readings):
+    """The answer to a question whose writer reads it so, each reading in turn (a spec, or one
+    with its record of an edit): the SQL that ran, the model's calls, the answer."""
+    written = [
+        spec.model_dump(mode="json") | edit
+        for spec, edit in (r if isinstance(r, tuple) else (r, {}) for r in readings)
+    ]
+    model, ran = Readings(*written), []
+    one = QueryResult(columns=["m0"], rows=[["12"]], scanned_bytes=0)
+    with following(before):
+        found = answer(
+            question,
+            SNAPSHOT,
+            client=model,
+            model_id="m",
+            run_sql=lambda *a: ran.append(a[1]) or one,
+            today=D(2026, 10, 5),
+        )
+    return ran, model.calls, found
+
+
+def _of(days, quote: str | None) -> Period:
+    return Period(start=days[0], end=days[1], quote=quote)
+
+
+# The answer before, its days the question's or those of the rows it counts within.
+WITHIN_JUNE = replace(OF_JUNE, spec=_averaged(_of(JUNE, "2026년 6월")))
+
+
+@pytest.mark.parametrize("before", [OF_JUNE, WITHIN_JUNE], ids=["the question's", "within it"])
+@pytest.mark.parametrize("quote", ["2026년 6월", "그 달", None])
+def test_the_days_of_the_rows_counted_within_are_the_answer_s_before_too(before, quote):
+    """Written so and right, they quoted words of the question before, which no check of the
+    question's days read and the plan then refused (2026-12-27: a team's scores averaged for
+    each person, asked of "that quarter")."""
+    ran, calls, found = _asked_over("그 달 국가 평균 매출은?", before, _averaged(_of(JUNE, quote)))
+    assert len(calls) == len(ran) == 1 and not found.fallthrough
+    assert "2026-06-01" in ran[0] and "2026-06-30" in ran[0]
+    assert found.spec.over.period == _of(JUNE, None)
+    # A question of its own holds them to its own words, as it does its own days.
+    ran, calls, found = _asked_over("그 달 국가 평균 매출은?", None, _averaged(_of(JUNE, quote)))
+    assert ran == [] and len(calls) == 2
+    assert [f.kind for f in found.fallthrough] == ["period.unstated"]
+
+
+def test_days_of_the_rows_counted_within_are_held_to_the_question_s_words():
+    own = _averaged(_of(JUNE, "2026년 6월"))
+    for before in (None, OF_JUNE):
+        ran, calls, found = _asked_over("2026년 6월 국가 평균 매출은?", before, own)
+        assert len(calls) == len(ran) == 1 and found.spec.over.period.quote == "2026년 6월"
+    # Other days than the answer's before are its writer's own.
+    for quote in ("그 달", None):
+        may = _averaged(_of(MAY, quote))
+        ran, calls, found = _asked_over("그 달 국가 평균 매출은?", OF_JUNE, may)
+        assert ran == [] and len(calls) == 2, quote
+        assert [f.kind for f in found.fallthrough] == ["period.unstated"]
+
+
+def test_every_period_a_spec_counts_by_is_held():
+    """The question's and the one within: one said and the other not is not said."""
+    asked, said, unsaid = "2026년 6월 국가 평균 매출", _of(JUNE, "2026년 6월"), _of(MAY, None)
+    for own, within, sent in (
+        (said, None, False),
+        (said, said, False),
+        (said, unsaid, True),
+        (unsaid, said, True),
+        (None, unsaid, True),
+        (None, None, False),
+    ):
+        assert days_not_stated(asked, _averaged(within, period=own)) is sent, (own, within)
+    # A period said relative to now is its kind, which code finds: nothing of it is held here.
+    relative = _averaged(unsaid, period_relative=rel("last_month"))
+    assert not days_not_stated(asked, relative)
+    # As the answer's before, each of them is.
+    with following(WITHIN_JUNE):
+        assert carried(_averaged(_of(JUNE, None))) and not carried(_averaged(None))
+        assert carried(_averaged(_of(JUNE, None), period=_of(JUNE, None)))
+        assert not carried(_averaged(_of(JUNE, None), period=_of(MAY, None)))
+        assert not carried(_averaged(_of(MAY, None), period=_of(JUNE, None)))
+
+
+def test_a_period_listed_is_held_by_the_days_of_the_rows_counted_within():
+    listed = {"stated": [Stated(kind="period", quote="그 달")]}
+    within = _averaged(_of(JUNE, "2026년 6월"), **listed)
+    # An edit that lists no change of the period keeps them, asked once.
+    ran, calls, _ = _asked_over("그 달 국가 평균 매출은?", WITHIN_JUNE, (within, EDITS))
+    assert len(ran) == len(calls) == 1
+    # One that does not say so is asked for the question's words, told to keep the days.
+    again = _averaged(_of(JUNE, "그 달"), **listed)
+    ran, calls, found = _asked_over("그 달 국가 평균 매출은?", WITHIN_JUNE, within, again)
+    assert len(calls) == 2 and len(ran) == 1 and not found.fallthrough
+    told = json.dumps(calls[1]["messages"], ensure_ascii=False)
+    assert "날짜는 그대로 두고, quote에 이 질문이" in told
+    # Two periods listed and one of them held: the other is not, whichever holds the first.
+    two = {"stated": [Stated(kind="period", quote=q) for q in ("2026년 6월", "2026년 5월")]}
+    asked, june = "2026년 6월과 2026년 5월 국가 평균 매출", _of(JUNE, "2026년 6월")
+    assert days_not_stated(asked, _averaged(june, **two))
+    # The days of a population counted within hold what is listed for them.
+    counted = _averaged(june, **two)
+    counted.over.rows_in = [RowsIn(table="dw.sales", period=_of(MAY, "2026년 5월"))]
+    assert not days_not_stated(asked, counted)
+    of_a_figure = _averaged(june, **two)
+    of_a_figure.over.measures[0].rows_in = counted.over.rows_in
+    assert not days_not_stated(asked, of_a_figure)
+    of_a_class = _averaged(june, **two)
+    of_a_class.over.dimensions[0].rows_in = counted.over.rows_in[0]
+    assert not days_not_stated(asked, of_a_class)
+
+
+def test_the_words_kept_name_the_days_before_beside_others_the_question_says():
+    """ "그 달" is the month of the answer before, wherever the spec counts by it; the other
+    period is held to the question's own words all the same."""
+    words = {"stated": [Stated(kind="period", quote="그 달")]}
+    june, edit = _of(JUNE, "2026년 6월"), edit_of(EDITS)
+    with following(OF_JUNE):
+        for quote, sent in (("2026년 5월", False), ("그 달", True)):
+            spec = _averaged(_of(MAY, quote), period=june, **words)
+            assert days_not_stated("그 달과 2026년 5월의 평균 매출", spec, edit) is sent, quote
+
+
+def test_only_the_words_of_days_carried_are_left_out():
+    said, kept = _of(JUNE, "2026년 6월"), _of(JUNE, None)
+    with following(OF_JUNE):
+        both = as_carried("국가 평균 매출", _averaged(said, period=said))
+        assert (both.period, both.over.period) == (kept, kept)
+        assert as_carried("국가 평균 매출", _averaged(None, period=said)).period == kept
+        # Those the question says for itself, those of no words, and none: as they were.
+        for asked, spec in (
+            ("2026년 6월 국가 평균 매출", _averaged(said, period=said)),
+            ("국가 평균 매출", _averaged(kept)),
+            ("국가 평균 매출", _averaged(None)),
+            ("국가 평균 매출", _averaged(_of(MAY, "2026년 5월"))),
+        ):
+            assert as_carried(asked, spec) is spec
 
 
 def test_a_relative_word_beside_its_date_is_answered_on_that_date_at_once():

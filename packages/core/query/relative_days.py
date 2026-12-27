@@ -11,6 +11,7 @@ part it does.
 Stated days are the question's own words naming their year in its number (Period.quote,
 checked as the plan checks it: plan.periods.check_quote), or those of the answer the question
 follows (`carried`; and `_kept`, where the question has words of its own for them: "that month").
+They are the question's, or its inner query's where that counts the rows (`_asked_days`).
 A spec writing days the question does not state so (a relative phrase, a
 month or a day without its year, or no quote at all), or beside a period the writer listed as
 the question's (QuerySpec.stated) that they do not hold, is read once more, asked to name the
@@ -63,19 +64,25 @@ def _quoted_at(quote: str, question: str) -> re.Match[str] | None:
     return re.search(r"\s*".join(letters), question) if letters else None
 
 
+def _asked_days(spec: QuerySpec) -> list[Period]:
+    """The stated days the rows of a spec are counted in: the question's, or its inner query's."""
+    inner = spec.over.period if spec.over is not None else None
+    return [p for p in (spec.period, inner) if p is not None]
+
+
 def _held_quotes(spec: QuerySpec) -> list[str]:
     """The words of the stated days the spec holds: its period's, an inner query's, and each
-    population's own (rows_in.period)."""
-    periods = [spec.period, spec.over.period if spec.over is not None else None]
-    periods += [
-        r.period
-        for r in (
-            *spec.rows_in,
-            *(r for m in spec.measures for r in m.rows_in),
-            *(d.rows_in for d in spec.dimensions if d.rows_in is not None),
-        )
-    ]
-    return [p.quote for p in periods if p is not None and p.quote]
+    population's own (rows_in.period), of either."""
+    periods = _asked_days(spec)
+    for query in (spec, spec.over):
+        if query is not None:
+            populations = (
+                *query.rows_in,
+                *(r for m in query.measures for r in m.rows_in),
+                *(d.rows_in for d in query.dimensions if d.rows_in is not None),
+            )
+            periods += [r.period for r in populations if r.period is not None]
+    return [p.quote for p in periods if p.quote]
 
 
 def _one_period(held: str, stated: str, question: str) -> bool:
@@ -98,7 +105,7 @@ def unheld_periods(question: str, spec: QuerySpec) -> list[str]:
     words the question's) that the spec writing stated days holds nowhere: "어제(2026-07-31)와
     지난주" written as 07-31 alone left 지난주 unread. None when the spec writes no stated
     days (a relative period is the kind's, found by code)."""
-    if not spec.answerable or spec.period is None or spec.period_relative is not None:
+    if not spec.answerable or not _asked_days(spec) or spec.period_relative is not None:
         return []
     held = _held_quotes(spec)
     return [
@@ -160,12 +167,12 @@ def days_not_stated(question: str, spec: QuerySpec, edit: SpecEdit | None = None
 
 
 def _days_not_stated(question: str, spec: QuerySpec, edit: SpecEdit | None) -> bool:
-    if not spec.answerable or spec.period is None or spec.period_relative is not None:
+    if not spec.answerable or spec.period_relative is not None:
         return False
     unheld = unheld_periods(question, spec)
     if unheld and not (_kept(spec, edit) and not any(map(_numbered, unheld))):
         return True
-    return not (_said_with_year(spec.period, question) or carried(spec))
+    return not all(_said_with_year(p, question) or _before(p) for p in _asked_days(spec))
 
 
 def _numbered(words: str) -> bool:
@@ -178,15 +185,19 @@ def _kept(spec: QuerySpec, edit: SpecEdit | None) -> bool:
     lists as the question's own for a period ("in that month") then name those days (2026-12-27:
     of 171 follow-ups of business questions 10 were read again for such words, a call of the
     model each; the 6 whose answers may be looked at were right as first written)."""
-    from core.query.previous_answer import previous_answer
-
-    before, period = previous_answer(), spec.period
     if edit is None or not edit.edits_previous or any(c.part == "period" for c in edit.changed):
         return False
-    days = before.spec.period if before is not None and before.spec is not None else None
-    if days is None or period is None:
+    return any(_of_the_answer_before(p) for p in _asked_days(spec))
+
+
+def _of_the_answer_before(period: Period) -> bool:
+    """Whether some days are those the answer shown before this question counts its rows in."""
+    from core.query.previous_answer import previous_answer
+
+    before = previous_answer()
+    if before is None or before.spec is None:
         return False
-    return (days.start, days.end) == (period.start, period.end)
+    return any((p.start, p.end) == (period.start, period.end) for p in _asked_days(before.spec))
 
 
 def _said_with_year(period: Period, words: str) -> bool:
@@ -207,26 +218,37 @@ def carried(spec: QuerySpec) -> bool:
     March's were says no period at all: the days are the conversation's, not the model's
     (2026-12-25: such a period, written right, was sent back, written so again, and the
     question refused)."""
+    asked = _asked_days(spec)
+    return bool(asked) and all(map(_before, asked))
+
+
+def _before(period: Period) -> bool:
+    """Whether some days are the answer's shown before this question, or its question's."""
     from core.query.previous_answer import previous_answer
 
-    before, period = previous_answer(), spec.period
-    if before is None or period is None:
+    before = previous_answer()
+    if before is None:
         return False
-    kept = before.spec.period if before.spec is not None else None
-    if kept is not None and (kept.start, kept.end) == (period.start, period.end):
-        return True
-    return _said_with_year(period, before.question)
+    return _of_the_answer_before(period) or _said_with_year(period, before.question)
 
 
 def as_carried(question: str, spec: QuerySpec) -> QuerySpec:
     """`spec` with days carried from the answer before it (`carried`) as days no words of this
-    question are checked for: the plan holds a quote to the question's own words."""
-    period = spec.period
-    if period is None or period.quote is None or _said_with_year(period, question):
+    question are checked for: the plan holds a quote to the question's own words, an inner
+    query's too (2026-12-27: of a score counted within the question, asked of "that quarter"
+    after an answer of it, the days quoted that answer's question, and the plan refused them)."""
+
+    def plain(period: Period | None) -> Period | None:
+        if period is None or period.quote is None or _said_with_year(period, question):
+            return period
+        return period.model_copy(update={"quote": None}) if _before(period) else period
+
+    own, inner = plain(spec.period), spec.over
+    if inner is not None and (within := plain(inner.period)) is not inner.period:
+        inner = inner.model_copy(update={"period": within})
+    if own is spec.period and inner is spec.over:
         return spec
-    if not carried(spec):
-        return spec
-    return spec.model_copy(update={"period": period.model_copy(update={"quote": None})})
+    return spec.model_copy(update={"period": own, "over": inner})
 
 
 def _dated_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[TableKnowledge]:
