@@ -232,7 +232,7 @@ from core.query.spec_result import says_nothing as _says_nothing
 from core.query.spec_result import zero as _zero
 from core.query.spec_running import plans, spec_runs
 from core.query.terms import grounded_options
-from core.query.value_gaps import unnumbered
+from core.query.value_gaps import unnumbered, with_said
 from core.query.value_probe import (
     Probe,
     literals,
@@ -1248,9 +1248,11 @@ def _redefined_notes(
     if previous is None or previous.spec is None:
         return []
     already = {n.params.get("term") for n in said if n.code == "held.changed"}
+    # As that answer read it, with a number its own question gave a value of it.
+    held = with_said(held_in(snapshot), [previous.spec], snapshot)
     return [
         note("held.changed", term=term)
-        for term in spec_edit.redefined(previous.spec, spec, held_in(snapshot))
+        for term in spec_edit.redefined(previous.spec, spec, held)
         if term not in already
     ]
 

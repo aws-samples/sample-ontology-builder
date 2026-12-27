@@ -181,8 +181,17 @@ def _value(node: exp.Expr | None) -> str | None:
     return str(node.this) if isinstance(node, exp.Literal) else None
 
 
+def _false(node: exp.Expr) -> bool:
+    return isinstance(node, exp.Boolean) and not node.this
+
+
 def _tested(test: exp.Expr) -> tuple[exp.Expr, list[str]] | None:
-    """What a searched CASE branch compares with values, and those values (= or IN)."""
+    """What a searched CASE branch compares with values, and those values (= or IN), alone or
+    false where it is unknown, as a condition is compiled (COALESCE(x = 'v', FALSE))."""
+    while isinstance(test, exp.Paren) or (
+        isinstance(test, exp.Coalesce) and [_false(e) for e in test.expressions] == [True]
+    ):
+        test = test.this
     if isinstance(test, exp.EQ):
         left, right = _itself(test.left), _itself(test.right)
         for side, other in ((left, right), (right, left)):
@@ -646,16 +655,26 @@ def _written_in(piece: str) -> set[float]:
     return {n for m in _PAIRED.finditer(piece) for n in _says(m)}
 
 
-def _own_word(mapping: Mapping, words: Iterable[str]) -> set[tuple[str, float]]:
-    """The pairs of `mapping` the person's own words say of the value alone: a piece writes
-    that value, none other of those mapped, and the number ("what if web were 1.5?")."""
-    values = {v for v, _ in mapping.pairs}
-    alone: dict[str, set[float]] = {}
-    for piece in pieces(words):
-        written = [v for v in values if _spans(v, piece)]
-        if len(written) == 1:
-            alone.setdefault(written[0], set()).update(_written_in(piece))
-    return {(v, n) for v, n in mapping.pairs if n in alone.get(v, ())}
+def writes_both(value: str, number: float, piece: str) -> bool:
+    return bool(_spans(value, piece)) and number in _written_in(piece)
+
+
+def numbers_beside(value: str, values: Iterable[str], words: Iterable[str]) -> set[float]:
+    """The numbers the pieces `words` write with `value` and none other of `values`."""
+    others = {v for v in values if v != value}
+    return {
+        n
+        for piece in words
+        if _spans(value, piece) and not any(_spans(v, piece) for v in others)
+        for n in _written_in(piece)
+    }
+
+
+def own_pairs(mapping: Mapping, words: Iterable[str]) -> set[tuple[str, float]]:
+    """The pairs of `mapping` the person's own words say of the value alone: a piece of them
+    writes that value, none other of those mapped, and the number ("what if web were 1.5?")."""
+    parts, values = pieces(words), [v for v, _ in mapping.pairs]
+    return {(v, n) for v, n in mapping.pairs if n in numbers_beside(v, values, parts)}
 
 
 def _as_told(pairs: Collection[tuple[str, float]], values: Sequence[str], piece: str) -> bool:
@@ -679,7 +698,7 @@ def unsourced(
     number (`paired`), where the mapping is not as one piece may say it, whole (_as_told); a
     mapping that marks the rows kept alone is none (0 and 1, or 0 and 100 averaged), nor is a
     value's own number, nor a pair the person's `own_words` say of that value alone, whatever
-    else was given for it (_own_word)."""
+    else was given for it (own_pairs)."""
     parts = pieces(given)
     found: list[Unsourced] = []
     for mapping in mappings:
@@ -693,7 +712,7 @@ def unsourced(
             for p in [*parts, *pieces(own)]
             if any(_writes(v, p) for v in values) or any(_writes(n, p) for n in names)
         ]
-        theirs = _own_word(mapping, own_words)
+        theirs = own_pairs(mapping, own_words)
         said = {n for p in sayers for n in _numbers(p)} | {n for _, n in theirs}
         given_pairs = _pairs_given(sayers, values)
         # Each additional number is credited only to the pair it was given for.

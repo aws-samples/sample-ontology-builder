@@ -18,9 +18,11 @@ from core.query import told_parts, value_gaps
 from core.query.answer import answer
 from core.query.asked_words import READER
 from core.query.direct import answer_directly
+from core.query.engines import ReplayEngine
 from core.query.held import HeldDefinition, held_id, held_in, shown
 from core.query.path import Path, PathAnswer
 from core.query.plan.held import placed
+from core.query.previous_answer import PreviousAnswer, following
 from core.query.spec import Clarification, Expression, QuerySpec
 from core.query.told_parts import in_hand, spec_unheld, told_with
 from core.query.told_parts import unsourced as told_unsourced
@@ -834,18 +836,19 @@ def test_a_reply_the_code_does_not_read_leaves_the_definition_to_its_writer():
 
 
 class Scripted:
-    """An engine writing one spec whatever it is asked."""
+    """An engine writing the specs given in turn, the last again whatever it is asked."""
 
     name = "scripted"
 
-    def __init__(self, spec: dict):
-        self.spec, self.asked = spec, []
+    def __init__(self, *specs: dict):
+        self.specs, self.asked = specs, []
 
     def author(self, request):
         from core.query.engines import Authored
 
         self.asked.append(request)
-        return Authored(QuerySpec.model_validate(self.spec), {})
+        spec = self.specs[min(len(self.asked), len(self.specs)) - 1]
+        return Authored(QuerySpec.model_validate(spec), {})
 
 
 class NoModel:
@@ -860,11 +863,11 @@ DIRECT = (
 )
 
 
-def by_spec(known=KNOWN, spec=None, answered=(), engine=None):
+def by_spec(known=KNOWN, spec=None, answered=(), engine=None, asked=ASKED, **more):
     return answer(
-        ASKED, known, client=NoModel(), model_id="m",
+        asked, known, client=NoModel(), model_id="m",
         engine=engine or Scripted(spec or by_city(FIGURE)),
-        run_sql=ran(known=known), today=T, answered=list(answered), check=False, later=(),
+        run_sql=ran(known=known), today=T, answered=list(answered), check=False, later=(), **more,
     )  # fmt: skip
 
 
@@ -920,6 +923,28 @@ def test_whichever_path_left_the_rows_out_the_person_is_asked(engine):
     last = found.fallthrough[-1]
     assert (last.engine, last.kind) == (engine, "value.unnumbered") and last.sql
     assert found.rows == [] and found.sql == "" and found.notes == []
+
+
+def test_a_scale_written_as_conditions_is_one_as_the_compiler_writes_them():
+    """2026-12-27: a condition is compiled false where it is unknown, COALESCE(x = 'v', FALSE):
+    a scale written as a `case` was no scale, and its value of no number left out unsaid."""
+    figure = {"op": "*", "left": FIGURE["left"], "right": cased(THREE)}
+    found = by_spec(spec=by_city(figure))
+    assert found.status == "needs_clarification", (found.message, found.fallthrough)
+    assert found.clarification.term == "Room type 'dorm'"
+    # In brackets, of several values, or false said in another way: no test of a value.
+    for tested, read in (
+        ("COALESCE(s.room = 'suite', FALSE)", True),
+        ("(COALESCE((s.room IN ('suite', 'twin')), FALSE))", True),
+        ("COALESCE(s.room = 'suite', TRUE)", False),
+        ("COALESCE(s.room = 'suite', s.floor = 1, FALSE)", False),
+        ("NOT COALESCE(s.room = 'suite', FALSE)", False),
+    ):
+        sql = DIRECT.replace("CASE s.room WHEN 'suite' THEN 3", f"CASE WHEN {tested} THEN 3")
+        sql = sql.replace(
+            "WHEN 'twin' THEN 2 WHEN 'single' THEN 1", "WHEN s.room = 'single' THEN 1"
+        )
+        assert bool(gaps(sql)) is read, tested
 
 
 def test_a_scale_of_fractions_is_read_as_the_compiler_writes_it():
@@ -998,3 +1023,118 @@ def test_no_model_is_asked_and_nothing_counted_for_an_answer_with_no_scale():
     plain = "SELECT s.city_cd, SUM(s.nights) FROM inn.stays AS s GROUP BY s.city_cd"
     assert unnumbered(KNOWN, plain, ran(executed)) == (None, [])
     assert executed == []
+
+
+# A number the question itself gives the value.
+
+BESIDE = {
+    "en": "Room points by city, with dorm as 0.5?",
+    "ko": "dorm은 0.5로 쳐서 도시별 객실 점수는?",
+    "ja": "dormを0.5として、都市ごとの部屋ポイントは?",
+}
+WITH_DORM = {**FIGURE, "right": mapped(**THREE, dorm=0.5)}
+
+
+def points(found) -> list[float]:
+    assert found.status == "answered", (found.status, found.message, found.fallthrough)
+    return [float(r[-1]) for r in found.rows]
+
+
+@pytest.mark.parametrize("language", sorted(BESIDE))
+def test_a_number_the_question_gives_the_value_is_the_definition_s_as_its_writer_wrote_it(
+    language,
+):
+    """2026-12-27: "with store as 3" was asked back for the number it gives, or refused where
+    the definition was written out with it."""
+    asked_ = BESIDE[language]
+    known, of = holding(FIGURE)
+    for figure in (
+        WITH_DORM,
+        {"op": "*", "left": FIGURE["left"], "right": cased(THREE | {"dorm": 0.5})},
+    ):
+        engine = Scripted(by_city(figure))
+        found = by_spec(known, engine=engine, asked=asked_)
+        assert points(found) == [10.0, 6.0] and len(engine.asked) == 1
+        # The definition with the person's number, said as theirs.
+        assert found.spec.measures[0].expression.held.startswith(f"{of}@")
+        said = {
+            n.params["term"]: n.params["words"] for n in found.notes if n.code == "held.applied"
+        }
+        assert "0.5" in said["Room type 'dorm'"]
+    # Referred to without it, its writer is told once: it writes it out, or the person is asked.
+    by_id = by_city({"definition": of})
+    engine = Scripted(by_id, by_city(WITH_DORM))
+    assert points(by_spec(known, engine=engine, asked=asked_)) == [10.0, 6.0]
+    assert "질문은 'dorm'을(를) 수(0.5)와 함께 말했습니다" in str(engine.asked[1].failed[1])
+    engine = Scripted(by_id)
+    found = by_spec(known, engine=engine, asked=asked_)
+    assert found.status == "needs_clarification" and len(engine.asked) == 2
+    assert found.clarification.term == "Room type 'dorm'"
+    # The question after it keeps the number, by the definition's id.
+    first = by_spec(known, by_city(WITH_DORM), asked=asked_).spec
+    before = PreviousAnswer(question=asked_, engine="queryspec", sql="SELECT 1", spec=first)
+    engine = Scripted(by_id | {"edits_previous": True})
+    with following(before):
+        found = by_spec(known, engine=engine, asked="?", history=[{"question": asked_}])
+    assert points(found) == [10.0, 6.0] and len(engine.asked) == 1
+    assert "held.changed" not in [n.code for n in found.notes]
+
+
+def cased(numbers_: dict[str, float]) -> dict:
+    """A scale written as conditions."""
+    branches = [
+        {
+            "when": {"table": "inn.stays", "column": "room", "op": "=", "value": value},
+            "then": {"number": number},
+        }
+        for value, number in numbers_.items()
+    ]
+    return {"case": {"branches": branches, "otherwise": None}}
+
+
+def test_a_number_of_something_else_beside_the_value_is_never_filled_in():
+    """ "The points of dorm in 2 cities": only its writer reads whose number it is."""
+    known, of = holding(FIGURE)
+    engine = Scripted(by_city({"definition": of}))
+    found = by_spec(known, engine=engine, asked="Room points of dorm in the 2 cities?")
+    assert found.status == "needs_clarification"
+    # Another value beside it, no number, a value that has one: nothing is told of.
+    for asked_ in ("dorm and suite at 2, by city", "Points of dorm by city", "suite at 2"):
+        engine = Scripted(by_city({"definition": of}))
+        by_spec(known, engine=engine, asked=asked_)
+        assert len(engine.asked) == 1, asked_
+    # Nor of a scale that has a number for every other value.
+    every = {**FIGURE, "right": {"mapped": {**mapped(**THREE)["mapped"], "otherwise": 1}}}
+    known, of = holding(every)
+    engine = Scripted(by_city({"definition": of}))
+    assert points(by_spec(known, engine=engine, asked="dorm at 0.5")) == [12.0, 10.0]
+    assert len(engine.asked) == 1
+
+
+def test_a_number_the_question_gives_is_said_in_the_words_that_give_it():
+    known, _ = holding(FIGURE)
+    found = by_spec(known, by_city(WITH_DORM), asked="What of dorm? Count dorm as 0.5.")
+    said = [n.params["words"] for n in found.notes if n.code == "held.applied"]
+    assert "Count dorm as 0.5." in said
+    # Kept as it was, whoever runs it again.
+    again = by_spec(known, engine=ReplayEngine(found.spec), asked="Count dorm as 0.5.")
+    assert points(again) == points(found) == [10.0, 6.0]
+    assert "held.changed" not in [n.code for n in again.notes]
+
+
+def test_a_scale_completed_is_the_one_its_writer_wrote_whole():
+    known, of = holding(FIGURE)
+    with told_with([], ["dorm at 0.5"]):
+        for wrote, whole in (
+            (WITH_DORM, True),
+            ({**FIGURE, "right": mapped(dorm=0.5, suite=3)}, False),
+            ({**FIGURE, "right": mapped(suite=5, twin=2, single=1, dorm=0.5)}, False),
+            ({**FIGURE, "right": mapped(**THREE, dorm=0.7)}, False),  # no one's number
+        ):
+            spec = QuerySpec.model_validate(by_city(wrote))
+            read = value_gaps.with_said(held_in(known), [None, spec], known)[of]
+            assert (read != held_in(known)[of]) is whole, wrote
+    # Said by no one, it is nobody's.
+    with told_with([], ["dorm?"]):
+        spec = QuerySpec.model_validate(by_city(WITH_DORM))
+        assert value_gaps.with_said(held_in(known), [spec], known) == held_in(known)

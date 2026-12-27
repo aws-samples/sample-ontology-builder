@@ -16,7 +16,7 @@ from core.analysis.athena import QueryResult
 from core.knowledge.identifiers import canonical_tables
 from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot
-from core.query import open_classes, period_coverage
+from core.query import open_classes, period_coverage, value_gaps
 from core.query.age_reference import age_reference
 from core.query.default_filter import (
     lifted_notes,
@@ -298,17 +298,18 @@ def read_held(
     if not held and not tagged(spec) and not unplaced(spec):
         return HeldReading(spec)
     spec = named_by_word(canonical_tables(spec, snapshot.table_aliases), held)
+    earlier = previous_answer()
+    before = earlier.spec if earlier is not None else None
+    # A value the question itself gives a number, as this spec or the answer before wrote it.
+    held = value_gaps.with_said(held, [spec, before], snapshot)
     needed = open_classes.needs(snapshot, spec, held, question)
     if isinstance(needed, Unsupported):
         return HeldReading(spec, unplanned=needed)
     if needed is not None:
         return HeldReading(spec, asking=needed)
-    notes: list[Note] = open_classes.told_notes(spec, held)
     repairs: list[str] = []
     hand = HandWritten(spec)
     if not replayed:
-        earlier = previous_answer()
-        before = earlier.spec if earlier is not None else None
         said = _said(snapshot, held, question)
         read_by, carried = _read_by(snapshot, spec, held, said, before)
         hand = hand_written(
@@ -321,6 +322,7 @@ def read_held(
             carried=carried,
         )
     spec = hand.spec
+    notes: list[Note] = open_classes.told_notes(spec, held)
     # Written again where it may be another than the definition's, it is.
     unequal = [u for u in hand.unequal if may_send_back or not u.more]
     if unequal:
@@ -338,6 +340,8 @@ def read_held(
         others = [u for u in hand.unequal if u.definition in said and u.definition not in shown]
         others = [u for u in others if held[u.definition].kind == "figure"]
         notes += [note("held.otherwise", term=t) for t in dict.fromkeys(u.term for u in others)]
+    if may_send_back and (left := value_gaps.unsaid(spec, held, snapshot)):
+        repairs.append(left)
     taken = [] if replayed else metrics_told.taken_otherwise(snapshot, spec, held, question)
     if taken and may_send_back:
         repairs.append(metrics_told.repair(taken))

@@ -28,14 +28,20 @@ quoted). Said as one number, it is the scale's from then on, wherever a definiti
 conversation computes with it (`with_numbers`, held.held_in); said otherwise ("twice High", "three
 times"), the definition is shown in its words, for the writer to write with theirs. Only the pick
 that leaves the values out says that they have none.
+
+A question may give the number itself ("with store as 3"). Which of its numbers is a value's no
+place in it tells, so its writer does: a definition written out with the value's number is that
+definition with the number (`with_said`), where the person's words write the two together; and
+where it is referred to without it, its writer is told of it once (`unsaid`).
 """
 
 import logging
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from functools import partial
+from itertools import chain
 from typing import Any, cast
 
 import sqlglot
@@ -63,6 +69,7 @@ from core.query.spec import (
     Mapped,
     MappedNumber,
     Option,
+    QuerySpec,
 )
 from core.query.sql_reads import _conjuncts
 from core.query.untold_values import _field, _json_field
@@ -449,13 +456,21 @@ class _Told:
 
     name: str
     values: tuple[str, ...]
-    term: TermKnowledge
+    word: str
+    source: str
+    words: str
+    # The scale a writer completed by the person's question, and the number of each value of it.
+    wrote: tuple[tuple[str, float], ...] = ()
 
     def number(self, value: str, scale: Mapping[str, float]) -> float | None:
         """The number their words give `value`; None where they pick to leave it out, or give
         another value alone one. Unread where they say it some other way: beside another value of
         the scale, several, as a percentage, or as no figure the code reads ("three times")."""
-        text = self.term.meaning.replace(self.name, " ")
+        if self.wrote:
+            wrote = {_key(v): n for v, n in self.wrote}
+            same = all(wrote.get(_key(v)) == n for v, n in scale.items())
+            return wrote[_key(value)] if same else None
+        text = self.words.replace(self.name, " ")
         others = {v: n for v, n in scale.items() if _key(v) not in {_key(x) for x in self.values}}
         written = [v for v in self.values if value_mappings._writes(v, text)]
         if written and value not in written:
@@ -481,7 +496,7 @@ class _Told:
             for kind in ("unnumbered_out", "unnumbered_out_meant")
             for language in LANGUAGE_NAMES
         )
-        words = _name(self.term.meaning)
+        words = _name(self.words)
         return any(_name(pick) in words for pick in picks)
 
 
@@ -492,7 +507,7 @@ class Unread(ValueError):
 def told_values(snapshot: KnowledgeSnapshot) -> list[_Told]:
     """The replies the conversation, or the project, keeps of values with no number."""
     return [
-        _Told(word[0], tuple(word[1]), t)
+        _Told(word[0], tuple(word[1]), t.term, t.source, t.meaning)
         for t in snapshot.terms
         if (word := _of_word(t.term)) is not None
     ]
@@ -529,13 +544,13 @@ def with_numbers(
                     continue
                 if number is not None:
                     found.append(MappedNumber(value=value, number=number))
-                    used[one.term.term] = HeldDefinition(
-                        id=held_id(one.term.source, one.term.term),
-                        term=one.term.term,
+                    used[one.word] = HeldDefinition(
+                        id=held_id(one.source, one.word),
+                        term=one.word,
                         kind="figure",
                         table=scale.table,
                         figure=Expression(number=number),
-                        words=one.term.meaning,
+                        words=one.words,
                         whole=True,
                     )
         return found
@@ -579,3 +594,88 @@ def with_numbers(
         return d
     found._told = (*d._told, *used.values())
     return found
+
+
+# The number a person's question gives a value itself.
+
+
+def _scales(x: Any) -> Iterator[Mapped]:
+    """Every scale with no number for every other value that `x` reads a column by."""
+    from core.query.plan.held import case_mapping
+
+    if isinstance(x, Mapped):
+        scale: Mapped | None = x
+    else:
+        scale = case_mapping(x) if isinstance(x, Case) else None
+    if scale is not None and scale.otherwise is None:
+        yield scale
+    if isinstance(x, BaseModel):
+        for name in type(x).model_fields:
+            yield from _scales(getattr(x, name))
+    elif isinstance(x, list):
+        for each in x:
+            yield from _scales(each)
+
+
+def _own_words(snapshot: KnowledgeSnapshot) -> list[str]:
+    from core.query.told_parts import asked_words, in_hand
+
+    return [*asked_words(), *(t.words for t in in_hand(snapshot, documents=False))]
+
+
+def with_said(
+    held: Mapping[str, HeldDefinition],
+    specs: Iterable[QuerySpec | None],
+    snapshot: KnowledgeSnapshot,
+) -> dict[str, HeldDefinition]:
+    """`held` with each value a scale of theirs gives no number read as `specs` write it, where
+    they write that scale whole and the person's own words say the number of that value alone
+    (value_mappings.own_pairs): said as theirs, as a reply is (with_numbers)."""
+    told: list[_Told] = []
+    words = value_mappings.pieces(_own_words(snapshot))
+    for scale in chain.from_iterable(_scales(spec) for spec in specs if spec is not None):
+        pairs = tuple((pair.value, pair.number) for pair in scale.numbers)
+        written = value_mappings.Mapping(scale.column, scale.table, pairs)
+        for value, number in sorted(value_mappings.own_pairs(written, words)):
+            piece = next(p for p in words if value_mappings.writes_both(value, number, p))
+            word = word_of(_label(snapshot, scale), [value])
+            told.append(_Told(scale.column, (value,), word, "question", piece, pairs))
+    if not told:
+        return dict(held)
+    return {i: with_numbers(d, told, snapshot) for i, d in held.items()}
+
+
+def _label(snapshot: KnowledgeSnapshot, scale: Mapped) -> str:
+    columns = (c for t in snapshot.tables if t.id == scale.table for c in t.columns)
+    return next((c.label for c in columns if c.name == scale.column and c.label), scale.column)
+
+
+def unsaid(spec: QuerySpec, held: Mapping[str, HeldDefinition], snapshot: KnowledgeSnapshot) -> str:
+    """What the writer is told of a definition it refers to that gives a value of its column no
+    number, where the person's words write that value with one: whether the number is the
+    value's is the writer's to read. "" where there is none."""
+    from core.query.plan.held import referenced
+
+    words = value_mappings.pieces(_own_words(snapshot))
+    columns = {(t.id, c.name): c for t in snapshot.tables for c in t.columns}
+    said: dict[str, None] = {}
+    for d in (held[i] for i in dict.fromkeys(referenced(spec)) if i in held):
+        for scale in _scales(d):
+            column = columns.get((scale.table, scale.column))
+            if column is None:
+                continue
+            pairs = tuple((pair.value, pair.number) for pair in scale.numbers)
+            read = value_mappings.Mapping(scale.column, scale.table, pairs)
+            values = [v for v, _ in pairs]
+            for value in _uncovered(column, read, column.values or []):
+                every = [*values, *(column.values or [])]
+                numbers = value_mappings.numbers_beside(value, every, words)
+                if numbers:
+                    shown = ", ".join(f"{n:g}" for n in sorted(numbers))
+                    said[
+                        f"- '{d.term}'의 정의에는 '{value}'의 수가 없는데, 질문은 '{value}'을(를) "
+                        f"수({shown})와 함께 말했습니다. 그 값의 수를 말한 것이면 "
+                        f'{{"definition": "{d.id}"}} 자리에 정의의 식을 직접 쓰고 '
+                        f"'{value}'에 그 수를 넣으세요. 다른 것을 말한 수면 그대로 두세요."
+                    ] = None
+    return "[held.value_unsaid] 정의에 수가 없는 값이 있습니다:\n" + "\n".join(said) if said else ""
