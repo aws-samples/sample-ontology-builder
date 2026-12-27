@@ -383,6 +383,45 @@ def test_one_relationship_and_one_of_several_as_near_are_none():
     assert apart(two) == []
 
 
+STAFF = table(
+    "firm.staff",
+    [
+        column("id", "string", "identifier", label="Person"),
+        column("boss", "string", "identifier", label="Boss"),
+        column("name", "string", "attribute", label="Name"),
+        column("grade", "string", "code", label="Grade", values=["A", "B"]),
+    ],
+    key_columns=["id"], key_verified=True, label="Staff",
+)  # fmt: skip
+BOSS = named("boss", STAFF, STAFF, ("boss", "id"))
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "등급 A 직원 수를 상사의 이름별로 보여줘",
+        "How many grade A staff are there, by their boss's name?",
+        "等級Aの職員数を上司の名前別に教えて",
+    ],
+)
+def test_a_row_s_own_column_is_read_by_no_relationship_beside_another_row_of_its_table(question):
+    """Staff of one grade by their boss's name: the grade is each one's own. Taken for one the
+    writer named no relationship for, it was told of a relationship there is none of, and the
+    question failed."""
+    known = snapshot([STAFF], [BOSS])
+    rows = {STAFF.id: [("1", None, "Ann", "A"), ("2", "1", "Bo", "A"), ("3", "1", "Cy", "B")]}
+    spec = {
+        "answerable": True,
+        "measures": [{"table": STAFF.id, "aggregation": "count", "label": "Staff"}],
+        "dimensions": [{"table": STAFF.id, "column": "name", "via": ["boss"], "label": "Boss"}],
+        "filters": [{"table": STAFF.id, "column": "grade", "op": "=", "value": "A"}],
+    }
+    engine = Writes(spec)
+    found = by_spec(engine, known=known, run=on_duck(known, rows), asked=question)
+    assert (found.status, len(engine.asked)) == ("answered", 1)
+    assert found.rows[0] == ["Ann", "1"] and [row[1] for row in found.rows] == ["1", "1"]
+
+
 def test_a_doubt_of_it_after_that_is_mended_too():
     engine = Writes(trips(), trips(), trips(*BY_OWNER))
     found = asked(engine, client=Reviews(False, True), check=True)

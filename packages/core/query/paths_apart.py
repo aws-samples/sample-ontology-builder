@@ -9,9 +9,10 @@ Whether it did only it can say: told once how each is read, it writes the path o
 Compared over each level of a spec by itself (the question's rows, its inner question's), for each
 table its figures count. A part with rows of its own (a condition of rows in another table, a
 window's anchor) starts from those and is not compared, nor is a table reached by several nearest
-relationships: the compiler asks which (path.ambiguous). What a definition placed in it reads is
-read as its owner said, and no path is the writer's to write there: it is only what others are read
-beside.
+relationships: the compiler asks which (path.ambiguous). Nor are the columns of the rows counted
+themselves, beside another row of their table (staff, by their boss's name): no relationship reads
+them. What a definition placed in it reads is read as its owner said, and no path is the writer's
+to write there: it is only what others are read beside.
 """
 
 import json
@@ -85,7 +86,7 @@ def _of_level(snapshot: KnowledgeSnapshot, level: QuerySpec | InnerQuery) -> Ite
                 named.setdefault(ref.table, {}).setdefault(tuple(ref.via), []).append(ref.column)
         for table, paths in named.items():
             nearest = relationships(snapshot, start, table)
-            if len(nearest) != 1 or table not in unsaid:
+            if len(nearest) != 1 or table not in unsaid or table == start:
                 continue
             alike = [tuple(join.id for join in chain) for chain in nearest[0]]
             alike += _further(snapshot, alike[0])
