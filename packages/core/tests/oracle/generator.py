@@ -2018,6 +2018,55 @@ def rostered_example(c: Chooser, w: World | None = None) -> Example:
     return Example(w, q, feats)
 
 
+def rostered_over_two_example(c: Chooser, w: World | None = None) -> Example:
+    """Every one of the things a question over an inner query is by (definition table
+    roster.every), where the inner figures are of two tables: each thing's payments and its
+    logins counted once, then again by it, by what its own row says, or by both. Drawn apart
+    from `rostered_example` so that the examples it numbers stay as they were."""
+    w = w or world(c)
+    feats = set(w.features) | {"roster.every", "roster.over", "roster.over.two"}
+    first = c.pick([PAY, LOGINS])
+    tables = [first, LOGINS if first == PAY else PAY]
+    keyed = c.pick([PLAYERS, PLAYERS, first])
+    inner_of = [
+        Dimension(table=keyed, column="player_id", label="player"),
+        Dimension(table=PLAYERS, column="country", label="country"),
+    ]
+    if c.chance(0.3):
+        inner_of = inner_of[:1]
+    filters: list[Any] = []
+    for t, col, kind in c.subset(_conditions_for(w, LOGINS), 0, 2):  # of the player's own row
+        filters.append(_cond(c, t, col, kind))
+    if len(filters) == 2 and c.chance(0.3):
+        filters = [ConditionTree(**{c.pick(["any_of", "all_of", "none_of"]): filters})]
+        feats.add("roster.tree")
+    period = _period(c, w, first, feats) if c.chance(0.6) else None
+    inner = InnerQuery(
+        measures=[_measure(c, w, t, feats, allow_rows_in=False) for t in tables],
+        dimensions=inner_of,
+        filters=filters,
+        period=period,
+    )
+    shown = c.pick([[0], [len(inner_of) - 1], list(range(len(inner_of)))])
+    filled = c.pick([[0], [len(shown) - 1], list(range(len(shown)))])
+    outer = [
+        Dimension(table="over", column=f"d{at}", label=inner_of[at].label, fill=i in filled)
+        for i, at in enumerate(shown)
+    ]
+    feats.add(f"roster.over.two.{'.'.join(inner_of[at].column for at in shown)}")
+    measures = [Measure(table="over", aggregation="count", label="n")]
+    for i in c.subset([0, 1], 0, 2):
+        agg = c.pick(["max", "min", "count_distinct"])
+        measures.append(Measure(table="over", column=f"m{i}", aggregation=agg, label=f"of {i}"))
+    kept: list[Any] = []
+    if c.chance(0.3):
+        kept.append(Condition(table="over", column=c.pick(["m0", "m1"]), op=">", value="1"))
+    if c.chance(0.2):
+        kept.append(Condition(table="over", column="d0", op=c.pick(["is not null", "is null"])))
+    q = QuerySpec(answerable=True, over=inner, measures=measures, dimensions=outer, filters=kept)
+    return Example(w, q, feats)
+
+
 # What a subject's rows of each table can come to (definition table rows_in.having): an
 # aggregation and its column (None: the rows counted).
 HAVING_FIGURES = {

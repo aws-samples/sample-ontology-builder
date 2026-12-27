@@ -1266,7 +1266,7 @@ def _met(
         parts=tuple(replace(p, roster=None) for p in parts),
         axes=tuple(dict.fromkeys(axes)),
         shares=_shares(snapshot, spec),
-        roster=one_roster(parts),
+        roster=one_roster([p.roster for p in parts]),
     )
 
 

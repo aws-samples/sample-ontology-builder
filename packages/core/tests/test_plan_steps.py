@@ -509,6 +509,10 @@ def test_which_registered_subjects_are_asked_for_is_said_or_refused():
     )
     known = KNOWN.model_copy(update={"shared_axes": [alike]})
     assert refused(two(READ, KILOS, by=[EVERY_PLOT], filters=[WET]), known) == kept
+    # Nor of what is asked again of every plot of the two.
+    for figures in ([READ, KILOS], [KILOS, READ]):
+        assert refused(over(*figures, by=[every], filters=[WET]), known) == kept
+        assert answer(over(*figures, by=[every])) == [("p1", 1), ("p2", 1), ("p3", 1), ("p4", 0)]
 
 
 def test_a_tree_of_the_question_is_read_from_each_table_s_own_rows():

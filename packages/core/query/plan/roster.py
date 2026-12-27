@@ -83,7 +83,8 @@ def bound_roster(
     inner: BoundSpec | None = None,
 ) -> BoundRoster | None:
     """The things `spec`'s breakdown asks every one of (Dimension.fill with no time bucket),
-    None where it asks for none. `inner`: the inner query its rows are of."""
+    None where it asks for none. `inner`: the inner query its rows are of; where that one's
+    figures are of several tables, the breakdown is read on each, and is by the same things."""
     filled = {i for i, d in enumerate(spec.dimensions) if d.fill and d.time_grain is None}
     asked = [d for d in dimensions if d.index in filled]
     if not asked:
@@ -99,10 +100,13 @@ def bound_roster(
     kept = list(filters)
     tied = list(presences)
     if inner is not None:
-        # Its first n subjects, or its figures of several tables: whose conditions keep which
-        # of the things is not read here.
-        if any((inner.top, inner.offset, inner.parts, inner.windows, inner.near, inner.during)):
+        # Its first n subjects: whose conditions keep which of the things is not read here.
+        if any((inner.top, inner.offset, inner.windows, inner.near, inner.during)):
             raise unplanned
+        if inner.parts:
+            return one_roster(
+                [bound_roster(snapshot, spec, dimensions, kept, tied, p) for p in inner.parts]
+            )
         kept += inner.filters
         tied += inner.rows_in
     registered = []
@@ -163,9 +167,9 @@ def bound_roster(
     )
 
 
-def one_roster(parts: Sequence[BoundSpec]) -> BoundRoster | None:
-    """The things of a question whose figures are aggregated in several parts: each part's
-    breakdown is by the same ones, else which are meant is not known."""
+def one_roster(rosters: Sequence[BoundRoster | None]) -> BoundRoster | None:
+    """The things of a question whose figures are aggregated in several parts, `rosters` as
+    each reads them: its breakdown is by the same ones, else which are meant is not known."""
 
     def said(r: BoundRoster | None) -> object:
         if r is None:
@@ -173,10 +177,10 @@ def one_roster(parts: Sequence[BoundSpec]) -> BoundRoster | None:
         named = [(i, c.table.id, c.name, n and (n.table.id, n.name)) for i, c, n in r.keys]
         return r.table.id, named, [path for path, _ in r.filters]
 
-    first = parts[0].roster
-    for p in parts[1:]:
-        if said(p.roster) != said(first):
-            asked = first or p.roster
+    first = rosters[0]
+    for other in rosters[1:]:
+        if said(other) != said(first):
+            asked = first or other
             assert asked is not None
             raise Unsupported("plan.unplanned", field=min(asked.source))
     return first

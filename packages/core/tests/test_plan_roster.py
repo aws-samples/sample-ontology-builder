@@ -526,12 +526,12 @@ def test_parts_whose_things_differ_are_left_to_another_path():
     def bound(*dimensions, **fields):
         return resolve(KNOWN, spec([COUNT], [*dimensions], **fields), today=T)
 
-    named, keyed = bound(NAMED), bound(shop())
-    plain = bound(NAMED.model_copy(update={"fill": False}))
-    fewer = bound(NAMED, filters=[where("x.shops", "region", "north")])
-    assert one_roster([named, bound(NAMED)]) is named.roster is not None
-    assert one_roster([plain, plain]) is None
-    for parts in (
+    named, keyed = bound(NAMED).roster, bound(shop()).roster
+    plain = bound(NAMED.model_copy(update={"fill": False})).roster
+    fewer = bound(NAMED, filters=[where("x.shops", "region", "north")]).roster
+    assert one_roster([named, bound(NAMED).roster]) is named is not None
+    assert one_roster([plain, plain]) is plain is None
+    for rosters in (
         [named, keyed],
         [named, fewer],
         [named, plain],
@@ -539,7 +539,7 @@ def test_parts_whose_things_differ_are_left_to_another_path():
         [named, named, keyed],
     ):
         with pytest.raises(Unsupported) as error:
-            one_roster(parts)
+            one_roster(rosters)
         assert error.value.code == "plan.unplanned"
         assert error.value.params == {"field": "dimensions[0].fill"}
 
@@ -598,6 +598,74 @@ def test_a_question_over_an_inner_query_shows_every_one_of_the_inner_breakdown()
     others = [where("over", "d0", "s2", op="!=")]
     twice = over({"dimensions": EACH_KIND, "filters": [north]}, [every], filters=others)
     assert [r[0] for r in answer(twice)] == ["s1"]
+
+
+def met_over(dimensions, asked, **fields) -> QuerySpec:
+    """The repairs and the visits of each of `dimensions` counted once, then each of `asked`
+    shown with both and the repairs a visit."""
+    inner = {k: v for k, v in fields.items() if k in InnerQuery.model_fields and k != "filters"}
+    inner["filters"] = fields.get("inside", [])
+    return QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="over", column="m0", aggregation="sum", label="repairs"),
+            Measure(table="over", column="m1", aggregation="sum", label="visits"),
+            Measure(label="a visit", derive=Derived(op="ratio", of=0, other=1)),
+        ],
+        dimensions=asked,
+        filters=fields.get("outside", []),
+        over=InnerQuery(
+            measures=[COUNT, SEEN], dimensions=dimensions, **{"period": MARCH, **inner}
+        ),
+    )
+
+
+def test_a_question_over_figures_of_two_tables_shows_every_one_of_the_inner_breakdown():
+    """The things are read once, whichever of the two tables' rows name them: one of neither
+    is a row of 0 and 0, and of no ratio."""
+    shops = [shop(table_="x.shops", fill=False), REGION]
+    region = Dimension(table="over", column="d1", label="region", fill=True)
+    asked = met_over(shops, [region])
+    assert answer(asked) == [
+        ("east", 0, 0, None),
+        ("north", 3, 1, 3.0),
+        ("south", 0, 2, 0.0),
+        (None, 2, 0, None),
+    ]
+    assert [n.code for n in compiled(asked).notes].count("roster.every") == 1
+    # By the key the counted rows hold, as each table's own rows name the shop.
+    each = Dimension(table="over", column="d0", label="shop", fill=True)
+    keyed = met_over([shop(fill=False)], [each])
+    assert [(r[0], *r[-3:]) for r in answer(keyed)] == [
+        ("s1", 2, 1, 2.0),
+        ("s2", 1, 0, None),
+        ("s3", 0, 2, 0.0),
+        ("s4", 0, 0, None),
+        ("s7", 1, 0, None),
+        (None, 1, 0, None),
+    ]
+    # What is said of the shops, inside or outside, says which there are; what is said of the
+    # rows one of the two counts says which of them are counted.
+    north = where("x.shops", "region", "north")
+    assert [r[0] for r in answer(met_over(shops, [region], inside=[north]))] == ["north"]
+    others = [where("over", "d1", "north", op="!=")]
+    kept = answer(met_over(shops, [region], outside=others))
+    assert [r[0] for r in kept] == ["east", "south", None]
+    busy = [where("over", "m0", "1", op=">")]
+    assert [r[:3] for r in answer(met_over(shops, [region], outside=busy))] == [
+        ("east", 0, 0),
+        ("north", 2, 1),
+        ("south", 0, 0),
+        (None, 2, 0),
+    ]
+
+
+def test_the_first_ones_of_an_inner_query_of_two_tables_are_not_every_one():
+    shops = [shop(table_="x.shops", fill=False)]
+    each = Dimension(table="over", column="d0", label="shop", fill=True)
+    assert compiled(met_over(shops, [each]))
+    first = refused(met_over(shops, [each], top=Top(n=1)))
+    assert (first.code, first.params) == ("plan.unplanned", {"field": "dimensions[0].fill"})
 
 
 def test_what_leaves_a_registered_one_out_is_a_rule_of_a_question_over_an_inner_query_too():
