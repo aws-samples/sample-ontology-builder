@@ -131,6 +131,7 @@ from core.knowledge.written_scales import swapped
 from core.prompts import text
 from core.query import asked_relations, document_one_row
 from core.query.context import converse_within
+from core.query.document_days import added_up, days_of
 from core.query.document_held import document_id
 from core.query.document_one_row import OneRowSaid, told_by_columns
 from core.query.document_statements import folded, written
@@ -646,6 +647,11 @@ class Record(BaseModel):
         default=None,
         description="only of a variance or a standard deviation: the words that tell whether it "
         "is divided by how many values there are or by one less, copied exactly",
+    )
+    days_added: str | None = Field(
+        default=None,
+        description="only of a total of what a table holds of each thing day by day, the state it "
+        "is in: the words that say one day's is added to the next day's, copied exactly",
     )
     from_day: FromDay | None = Field(
         default=None,
@@ -1532,6 +1538,8 @@ def held_to_words(
         *undated,
         *astray,
         *_ever_unsaid(reading, whole),
+        # (Of rows gathered by no thing, what they come to is not told.)
+        *([] if astray else _days_added(view, reading, whole)),
         *([_ROUNDED] if any(map(digits_lost, reading.of_many())) else []),
         *([_DIVISOR_UNSAID] if _divisor_unsaid(reading, whole) else []),
     ]
@@ -2931,6 +2939,32 @@ def _ever_unsaid(reading: Reading, whole: str) -> list[Fault]:
             "row counts whenever it is of, nothing stands there",
         )
     ]
+
+
+def _days_added(view: KnowledgeSnapshot, reading: Reading, whole: str) -> list[Fault]:
+    """The states it adds up over the days a table holds them for (core.query.document_days),
+    where it quotes none of the words (`whole`) that say so."""
+    states = added_up(view, reading.measures, reading.over, reading.limits, reading.one_row)
+    said = (reading.record.days_added or "").strip()
+    if not states or (said and _written_in(said, _flat(whole))):
+        return []
+    names = {t.id: t.name for t in view.tables}
+    told = []
+    for of in dict.fromkeys(x.of for x in states):
+        numbers = [f"{names[x.table]}.{x.column}" for x in states if x.of == of]
+        day = f"{names[of]}.{min(days_of(view.table(of)))}"
+        told.append(
+            f"it adds up {', '.join(numbers)} over every {day}: {names[of]} holds the state each "
+            "thing is in once for each of them, and what stays as it is counts again on every one. "
+            "Which day's state is meant is the words' to say: the last one's is "
+            f"MAX_BY({numbers[0]}, {day}) of each thing, in EACH, and that of a day they name has "
+            f"a condition on {day}. Where they say that one day's is added to the next day's, "
+            "quote that in `days_added`, copied exactly. Where they say neither, ask in `missing` "
+            "which day's state is meant, or whether the days are added up"
+        )
+    if said:
+        told.append(f"`days_added` quotes what the words do not say: {said!r}")
+    return [Fault("days_added", x) for x in told]
 
 
 _ROUNDED = Fault(
