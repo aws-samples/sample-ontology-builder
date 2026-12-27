@@ -2079,20 +2079,24 @@ def _uncounted(
 ) -> list[Fault]:
     """The rules (or statements) said to be carried out that name a code as the documents
     call it, where the calculation reads no column holding a code of that name: "those
-    called off are left out" is not done by one that never looks whether a stay was. What a
-    word `defined` says is the word ("Repair cost" names no code called repair). `given`: each
+    called off are left out" is not done by one that never looks whether a stay was. A field
+    of a JSON column whose key is that code holds what is told of it. What a word `defined`
+    says is the word ("Repair cost" names no code called repair). `given`: each
     as the analysis words it, and in the document's own words where those are others: two ways
     to say one thing. A name that a clause left out says, and one of the two says nowhere else,
     is in that clause in the other too."""
     from core.query.definition_choice import definitions_said
 
     read_ = {column for p in reading.parts() for column in _read_columns(p)}
+    keys = {name.rpartition(".")[2] for _, name in read_ if "." in name}
     places: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    under_key: set[str] = set()
     for t in view.tables:
         for c in t.columns:
-            for label in c.value_labels.values():
+            for value, label in c.value_labels.items():
                 places[label.meaning.strip()].add((t.id, c.name))
-    unread = [name for name, of in places.items() if name and not of & read_]
+                under_key |= {label.meaning.strip()} if value in keys else set()
+    unread = [n for n, of in places.items() if n and n not in under_key and not of & read_]
     # As written: a guest some call a walk-in is any guest, not the code named so.
     said = definitions_said(view, unread, as_written=True)
     aside = [*(o.word for o in defined), *(x.quote for x in reading.record.aside)]

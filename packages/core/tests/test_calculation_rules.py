@@ -12,6 +12,7 @@ from figure_sql import as_written, held_to_words
 from test_calculation_reading import Writes, col, num, op
 from test_query_semantics import column, run, snapshot, table
 
+from core.analysis.json_text import JsonField
 from core.documents.bearings import Bearing, DocumentBearings
 from core.documents.definition_rules import (
     Rule,
@@ -27,6 +28,7 @@ from core.knowledge.document_definitions import (
     ReadCalculation,
     with_document_labels,
 )
+from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import Concept, ValueLabel
 from core.query import document_calculation as dc
 from core.query.definition_choice import definitions_said
@@ -64,11 +66,11 @@ def definition(word: str, *quotes: str, of: str = "guide", version: int = 1, **e
     )
 
 
-def hotel():
+def hotel(stays=STAYS):
     """The stays, their codes named by the document's own table of them."""
     labels = [CODES | {"value": v, "label": name} for v, name in NAMES]
     labels += [CODES | {"column": "sort", "value": "2", "label": "walk-in"}]
-    known = snapshot([STAYS])
+    known = snapshot([stays])
     known._document_definitions = [
         definition("Stay states", "The states.", structure={"mapped": True, "code_labels": labels})
     ]
@@ -511,6 +513,26 @@ def test_a_rule_said_to_be_carried_out_is_where_the_codes_it_names_are_looked_at
     every = [Rule("A guest pays the price.")]
     found = read_as(takings, measures(total, **said), *every, view=known)
     assert isinstance(found, ReadCalculation) and found.held, found
+
+
+def test_a_code_a_field_is_kept_under_is_looked_at_where_the_field_is_read():
+    """What was given back of each state is written under the state's own code."""
+    fields = [JsonField(path=["back", code], kind="number", seen=3) for code in ("X", "D")]
+    back = column("sums", "string", "dimension").model_copy(update={"json_fields": fields})
+    stays = STAYS.model_copy(update={"columns": [*STAYS.columns, back]})
+    view = with_field_columns(hotel(stays))
+    given_back = definition("Given back", "What the stays were given back, added up.")
+    rule = Rule("What a stay called off was given back counts.")
+
+    def read(field: str):
+        sql = {"label": "back", "sql": f"SUM(stays.sums.back.{field})"}
+        wrote = {"kind": "measures", "measures": [sql], "rules": uses("computed")}
+        return held_to_words(view, given_back, [], wrote, [rule])
+
+    found = read("X")
+    assert isinstance(found, ReadCalculation) and found.held, found
+    other = read("D")
+    assert isinstance(other, list) and [f.code for f in other] == ["rule_uncounted"]
 
 
 @pytest.mark.parametrize(
