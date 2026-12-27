@@ -212,6 +212,8 @@ KO = {
     "moment.earliest_of": "{moments} 중 가장 이른 것",
     "filter.case": "{case}은(는) 행마다 처음 맞는 조건의 값입니다: {branches}.",
     "groups.labels": "{dimension}: 행마다 처음 맞는 조건의 이름표로 나눴습니다: {branches}.",
+    # A part of a date (definition table date.part), named with what its values are.
+    "groups.date_part": "{dimension}: {column} 값으로 나눴습니다.",
     "measure.labels": "{measure}: 그룹마다 수치가 처음 맞는 조건의 이름표입니다: {branches}.",
     # Which of a sticky value's two readings was counted (query/sticky.py).
     "condition.entries": (
@@ -324,6 +326,10 @@ KO = {
     "period.snapshot_last": (
         "{table}은(는) 날마다 찍은 스냅샷이라, 건수는 {each} 마지막 기준일의 행으로 셌습니다."
     ),
+    "period.snapshot_last_asked": (
+        "{table}은(는) 날마다 찍은 스냅샷이라, 건수는 {each} 조건에 맞는 마지막 기준일의 행으로 "
+        "셌습니다."
+    ),
     "period.each_bucket": "구간마다",
     "period.the_period": "기간의",
     "period.on": "기간은 {column} 기준으로 셌습니다.",
@@ -404,6 +410,16 @@ KO = {
         "{table}은(는) 날마다 찍은 스냅샷인데 {start}~{end}의 {all} 중 스냅샷이 있는 것은 "
         "{taken}입니다. 스냅샷이 없는 기간의 값은 0이 아니라 빈칸이고, 그 기간을 읽는 값(직전 "
         "값, 이동 평균)도 빈칸입니다."
+    ),
+    "empty.snapshot_asked_days": (
+        "{table}은(는) 날마다 찍은 스냅샷인데 {start}~{end}의 {all} 중 조건에 맞는 날의 스냅샷이 "
+        "있는 것은 {taken}입니다. 그런 스냅샷이 없는 기간의 값은 0이 아니라 빈칸이고, 그 기간을 "
+        "읽는 값(직전 값, 이동 평균)도 빈칸입니다."
+    ),
+    "empty.snapshot_asked_average": (
+        "{measure}: {table}은(는) 날마다 찍은 스냅샷인데 {start}~{end}의 {all} 중 조건에 맞는 날의 "
+        "스냅샷이 있는 것은 {taken}뿐이라 {window} 이동 평균을 낼 수 없습니다. 날짜별 값이나 더 "
+        "짧은 창으로 물어 보세요."
     ),
     "empty.snapshot_average": (
         "{measure}: {table}은(는) 날마다 찍은 스냅샷인데 {start}~{end}의 {all} 중 스냅샷이 있는 "

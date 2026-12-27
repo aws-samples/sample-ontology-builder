@@ -87,6 +87,7 @@ export default {
   groups: {
     labels:
       '{{dimension}}: rows grouped by the label of the first condition each meets: {{branches}}.',
+    date_part: '{{dimension}}: rows grouped by {{column}}.',
     elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.',
     other_identifier:
       '{{label}}: rows told apart by {{other}} have no name of this identifier, left empty.',
@@ -284,6 +285,8 @@ export default {
     read_back:
       '{{measures}}: {{start}}–{{end}}, before the period asked, was read to compute it. Only the period asked is shown.',
     snapshot_last: '{{table}} is a daily snapshot: counts are read on the last day of {{each}}.',
+    snapshot_last_asked:
+      '{{table}} is a daily snapshot: of the days in {{each}} that meet the conditions, counts are read on the last one.',
     each_bucket: 'each period',
     the_period: 'the period',
     on: 'The period is counted by {{column}}.',
@@ -336,6 +339,10 @@ export default {
       '{{table}} is a daily snapshot: a period with no snapshot, if any, is left empty rather than 0, and so is what reads it (the previous value, a moving average).',
     snapshot_days:
       '{{table}} is a daily snapshot: of the {{all}} from {{start}} to {{end}}, {{taken}} have a snapshot. A period with no snapshot is left empty rather than 0, and so is what reads it (the previous value, a moving average).',
+    snapshot_asked_days:
+      '{{table}} is a daily snapshot: of the {{all}} from {{start}} to {{end}}, {{taken}} have a snapshot of a day that meets the conditions. A period with none is left empty rather than 0, and so is what reads it (the previous value, a moving average).',
+    snapshot_asked_average:
+      '{{measure}}: {{table}} is a daily snapshot, and of the {{all}} from {{start}} to {{end}} only {{taken}} have a snapshot of a day that meets the conditions, so no {{window}} moving average can be computed. Ask for the values by date or for a shorter window.',
     snapshot_average:
       '{{measure}}: {{table}} is a daily snapshot, and of the {{all}} from {{start}} to {{end}} only {{taken}} have a snapshot, so no {{window}} moving average can be computed. Ask for the values by date or for a shorter window.',
     after_newest:

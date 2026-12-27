@@ -86,6 +86,7 @@ export default {
   },
   groups: {
     labels: '{{dimension}}: 行ごとに最初に当てはまる条件のラベルで分けました: {{branches}}。',
+    date_part: '{{dimension}}: {{column}}の値で分けました。',
     elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。',
     other_identifier:
       '{{label}}: {{other}}で区別される行はこの識別子の名前が見つからず、空にしました。',
@@ -276,6 +277,8 @@ export default {
       '{{measures}}：質問期間の前の{{start}}〜{{end}}も読んで計算しました。表示する行は質問期間のものだけです。',
     snapshot_last:
       '{{table}}は毎日のスナップショットのため、件数は{{each}}最終基準日の行で数えました。',
+    snapshot_last_asked:
+      '{{table}}は毎日のスナップショットのため、件数は{{each}}基準日のうち条件に合う最後の日の行で数えました。',
     each_bucket: '区間ごとの',
     the_period: '期間の',
     on: '期間は{{column}}基準で数えました。',
@@ -327,6 +330,10 @@ export default {
       '{{table}}は毎日のスナップショットのため、スナップショットがない期間があればその値は0ではなく空欄で、その期間を読む値（直前の値、移動平均）も空欄です。',
     snapshot_days:
       '{{table}}は毎日のスナップショットで、{{start}}〜{{end}}の{{all}}のうちスナップショットがあるのは{{taken}}です。スナップショットがない期間の値は0ではなく空欄で、その期間を読む値（直前の値、移動平均）も空欄です。',
+    snapshot_asked_days:
+      '{{table}}は毎日のスナップショットで、{{start}}〜{{end}}の{{all}}のうち条件に合う日のスナップショットがあるのは{{taken}}です。それがない期間の値は0ではなく空欄で、その期間を読む値（直前の値、移動平均）も空欄です。',
+    snapshot_asked_average:
+      '{{measure}}: {{table}}は毎日のスナップショットで、{{start}}〜{{end}}の{{all}}のうち条件に合う日のスナップショットがあるのは{{taken}}だけのため、{{window}}の移動平均を出せません。日付ごとの値か、より短い期間で聞いてください。',
     snapshot_average:
       '{{measure}}: {{table}}は毎日のスナップショットで、{{start}}〜{{end}}の{{all}}のうちスナップショットがあるのは{{taken}}だけのため、{{window}}の移動平均を出せません。日付ごとの値か、より短い期間で聞いてください。',
     after_newest:

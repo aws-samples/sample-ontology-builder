@@ -645,6 +645,7 @@ COMPUTED_NOTES = frozenset(
         "filter.tree_null",
         "measure.filter_tree",
         "groups.labels",
+        "groups.date_part",
         "measure.labels",
         "condition.group",
         "condition.and",
@@ -688,6 +689,7 @@ COMPUTED_NOTES = frozenset(
         "window.rows_partial",
         "period.snapshot",
         "period.snapshot_last",
+        "period.snapshot_last_asked",
         "period.on",
         "measure.period_on",
         "sense.own_date",  # the counted table's own date the period was read on
@@ -734,6 +736,8 @@ COMPUTED_NOTES = frozenset(
         "empty.snapshot",
         "empty.snapshot_days",
         "empty.snapshot_average",
+        "empty.snapshot_asked_days",
+        "empty.snapshot_asked_average",
         "empty.after_newest",
         "empty.before_earliest",
         "groups.lookback_only",  # the groups its own rows carried
