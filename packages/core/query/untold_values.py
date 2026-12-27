@@ -24,6 +24,7 @@ restricting_words holds a question's restricting words to.
 import json
 import re
 from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -484,6 +485,7 @@ def spec_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
     # _conditions also traverses labels and local measure filters; those do not
     # establish that the outer report filtered this source dimension.
     outer_rows = {id(c) for c in _conditions(spec.filters)} if projected else set()
+    limits = _limits(spec)
     found: list[Kept] = []
     for c in _conditions(spec):
         if c.defined is not None or c.code_set is not None:
@@ -510,10 +512,10 @@ def spec_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
                 True,
                 op,
                 tuple(values) if text and c.op not in ("like", "not like") else (),
-                () if text else tuple(values),
+                () if text or id(c) in limits else tuple(values),
             )
         )
-    return [*found, *_figure_conditions(snapshot, by_id, spec)]
+    return [*found, *_figure_conditions(snapshot, by_id, spec, limits)]
 
 
 def _nested[T: BaseModel](value: Any, kind: type[T]) -> Iterator[T]:
@@ -528,8 +530,40 @@ def _nested[T: BaseModel](value: Any, kind: type[T]) -> Iterator[T]:
             yield from _nested(child, kind)
 
 
+def _limits(spec: QuerySpec) -> set[int]:
+    """The comparisons of a spec that keep a number of the row within a limit, by their ids: of
+    a case that is the limit on one side of it and the number itself on the other ("a score is
+    never under 0"). The limit is what the number may come to, and cuts no word of the question
+    off (2026-12-27: a score's own floor of 0 was sent back as a guessed cut-off)."""
+    from core.query.spec import Case, ColumnRef, Condition, ConditionTree, Expression
+
+    def compared(when: Condition | ConditionTree) -> tuple[int, Expression, str] | None:
+        """What compares a number of the row with one written, that number and the one."""
+        if isinstance(when, Condition):
+            read = Expression(column=ColumnRef(table=when.table, column=when.column, via=when.via))
+            return id(when), read, str(when.value)
+        if when.compared is None or when.compared.value is None:
+            return None
+        return id(when.compared), when.compared.expression, _plain(when.compared.value)
+
+    found = set()
+    for case in _nested(spec, Case):
+        read = compared(case.branches[0].when) if len(case.branches) == 1 else None
+        if read is None or case.otherwise is None:
+            continue
+        at, number, limit = read
+        ends = (case.branches[0].then, case.otherwise)
+        for one, other in (ends, ends[::-1]):
+            if one.number is not None and _plain(one.number) == limit and other == number:
+                found.add(at)
+    return found
+
+
 def _figure_conditions(
-    snapshot: KnowledgeSnapshot, tables: Mapping[str, TableKnowledge], spec: QuerySpec
+    snapshot: KnowledgeSnapshot,
+    tables: Mapping[str, TableKnowledge],
+    spec: QuerySpec,
+    limits: AbstractSet[int] = frozenset(),
 ) -> list[Kept]:
     """The conditions of a spec on what rows come to, never a column compared itself: what a
     subject's rows in a table come to (rows_in.having), or that it has any there; a number
@@ -566,7 +600,8 @@ def _figure_conditions(
         found.append(Kept(held([(rows.table, None)]), False, "IN" if rows.present else "NOT IN"))
     for row in _nested(spec, NumbersCompared):
         read = [(r.table, r.column) for r in _nested(row, ColumnRef)]
-        found.append(Kept(held(read), False, row.op, (), _numbers(row.value)))
+        numbers = () if id(row) in limits else _numbers(row.value)
+        found.append(Kept(held(read), False, row.op, (), numbers))
     for pair in _nested(spec, ColumnsCompared):
         both = [(r.table, r.column) for r in (pair.column, pair.other)]
         found.append(Kept(held(both), False, pair.op))

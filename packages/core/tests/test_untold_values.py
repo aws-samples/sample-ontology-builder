@@ -20,6 +20,8 @@ from core.knowledge.rdf import column_property, table_class
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.sparql import to_sparql
 from core.query.spec import (
+    Case,
+    CaseBranch,
     ColumnRef,
     ColumnsCompared,
     Condition,
@@ -385,6 +387,53 @@ def test_a_number_of_a_row_two_columns_of_one_and_a_group_s_figure_are_read_too(
     # Never a text nothing given says: what a spec keeps so is no value of a column.
     spec = QuerySpec(answerable=True, measures=[total], compare=[big])
     assert untold_in(given(BOUGHT, "buyers"), spec_conditions(BOUGHT, spec)) == []
+
+
+def _case(when, then, otherwise=None) -> Expression:
+    branch = CaseBranch(when=when, then=then)
+    return Expression(case=Case(branches=[branch], otherwise=otherwise))
+
+
+def test_what_a_number_is_never_under_or_over_is_its_limit_and_no_cut_off():
+    """ "A score is never under 0" is a case of a formula below 0, and of a word of the question
+    no more than the formula is (2026-12-27: such a score was sent back as a guessed cut-off)."""
+
+    def ref(name: str) -> Expression:
+        return Expression(column=ColumnRef(table="dw.buys", column=name))
+
+    def is_(op: str, value: float) -> ConditionTree:
+        return ConditionTree(compared=NumbersCompared(expression=owed, op=op, value=value))
+
+    def of(figure: Expression) -> list[tuple[set[str], str, tuple[str, ...]]]:
+        measure = Measure(table="dw.buys", aggregation="avg", expression=figure, label="Owed")
+        kept = spec_conditions(BOUGHT, QuerySpec(answerable=True, measures=[measure]))
+        return [({c.name for _, c in k.columns}, k.op, k.numbers) for k in kept]
+
+    owed = Expression(op="-", left=ref("amount"), right=ref("paid"))
+    none, most = Expression(number=0), Expression(number=0.7)
+    both = {"amount", "paid"}
+    # What it reads is read still: a word kept by those columns is kept.
+    assert of(_case(is_("<", 0), none, owed)) == [(both, "<", ())]
+    assert of(_case(is_(">=", 0), owed, none)) == [(both, ">=", ())]
+    assert of(_case(is_(">", 0.7), most, owed)) == [(both, ">", ())]
+    low = Condition(table="dw.buys", column="amount", op="<", value="0")
+    assert of(_case(low, none, ref("amount"))) == [({"amount"}, "<", ())]
+    # A number that is another on one side of it is cut off there.
+    assert of(_case(is_("<", 0), Expression(number=1), owed)) == [(both, "<", ("0",))]
+    assert of(_case(is_("<", 0), none, ref("amount"))) == [(both, "<", ("0",))]
+    assert of(_case(is_("<", 0), none)) == [(both, "<", ("0",))]
+    assert of(_case(is_("<", 0), owed, most)) == [(both, "<", ("0",))]
+    assert of(_case(low, none, ref("paid"))) == [({"amount"}, "<", ("0",))]
+    two = [CaseBranch(when=is_("<", 0), then=none), CaseBranch(when=is_(">", 0.7), then=most)]
+    assert of(Expression(case=Case(branches=two, otherwise=owed))) == [
+        (both, "<", ("0",)),
+        (both, ">", ("0.7",)),
+    ]
+    # Compared with another number of the row, or by rows of either kind, it has no limit.
+    beside = ConditionTree(compared=NumbersCompared(expression=owed, op="<", other=ref("paid")))
+    assert of(_case(beside, none, owed)) == [(both, "<", ())]
+    either = ConditionTree(any_of=[is_("<", 0), low])
+    assert of(_case(either, none, owed)) == [({"amount"}, "<", ("0",)), (both, "<", ("0",))]
 
 
 def test_a_group_s_figure_a_metric_names_is_read_by_the_metric_s_column():

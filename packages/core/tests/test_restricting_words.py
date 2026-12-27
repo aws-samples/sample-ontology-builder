@@ -489,3 +489,28 @@ def test_a_term_or_a_metric_a_measure_uses_carries_its_word():
         CLUB.model_copy(update={"metrics": [metric]}), "How many regulars?", spec
     )
     assert found.status == "answered" and len(model.calls) == 1
+
+
+def test_a_word_of_a_score_that_is_never_under_0_is_not_kept_by_a_guess():
+    """The floor of the score's own formula is compared with 0 in it: no cut-off anyone chose
+    for the word its writer recorded by the column (2026-12-27). A cut-off is one still."""
+    from core.query.spec import Expression
+
+    def score(floor: float) -> QuerySpec:
+        pressure = {"column": {"table": "dw.flows", "column": "pressure"}}
+        left = {"op": "-", "left": {"number": 100}, "right": pressure}
+        under = {"compared": {"expression": left, "op": "<", "value": floor}}
+        case = {"branches": [{"when": under, "then": {"number": 0}}], "otherwise": left}
+        measure = Measure(
+            table="dw.flows",
+            aggregation="avg",
+            expression=Expression.model_validate({"case": case}),
+            label="Score",
+        )
+        return QuerySpec(answerable=True, measures=[measure])
+
+    question = "The average flow grade"
+    for floor, found in ((0, []), (40, ["flows.pressure < 40"])):
+        kept = spec_conditions(KNOWN, score(floor))
+        lost = unkept(KNOWN, given(KNOWN, question), [_words("flow grade", "pressure")], kept)
+        assert [g for u in lost for g in u.guessed] == found
