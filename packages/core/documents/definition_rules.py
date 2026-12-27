@@ -135,6 +135,14 @@ def _no_class(
 _CHANGES: frozenset[Role] = frozenset({"counts", "once", "missing", "computes"})
 
 
+def changing(statements: Sequence[DocumentStatement], bearings: DocumentBearings) -> set[str]:
+    """What the rules of a document say (Rule.says) that make a number another whatever is asked
+    of it. One a reading leaves to the question all the same ("those open on that day") is none
+    of what it computes, and is to be said beside it."""
+    those = {b.statement for b in bearings.bearings if b.role in _CHANGES}
+    return {rule_of(s).says for s in statements if s.id in those}
+
+
 def words_changed(statements: Sequence[DocumentStatement], bearings: DocumentBearings) -> set[str]:
     """The words (plain) that a document defines and whose own sentence is not all it says of
     what is counted: a rule bears on that very sentence, or on everything the document defines,

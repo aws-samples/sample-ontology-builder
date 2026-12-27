@@ -993,7 +993,11 @@ def _executable(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> HeldDefin
     # A name of a formula may be another definition's word (document_held: composed).
     others = getattr(snapshot, "_document_definitions", None) or []
     by_code = minted(snapshot, d, others).held if one_passage(d.parts) else None
-    return by_code or as_read(snapshot, d, others)
+    held = by_code or as_read(snapshot, d, others)
+    if by_code or held is None or d.calculation is None or not d.calculation.not_in_it:
+        return held
+    left = [rule.says for rule in d.calculation.not_in_it]
+    return held.model_copy(update={"not_in_it": left})
 
 
 def _refers(structure: StructuredDefinition, *, earlier: bool = False) -> list[TermRef]:

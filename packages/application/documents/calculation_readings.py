@@ -75,6 +75,7 @@ from core.documents.bearings import BEARING, DocumentBearings, parts_of
 from core.documents.definition_rules import (
     LimitSaid,
     Rule,
+    changing,
     rule_of,
     rules_limiting,
     rules_on,
@@ -93,6 +94,7 @@ from core.knowledge.document_definitions import (
     CalculationLack,
     DocumentDefinition,
     ReadCalculation,
+    RuleLeft,
     one_passage,
     read_by,
     together,
@@ -588,6 +590,30 @@ class CalculationReader:
             return {at for of in each if document not in of for at in of}
 
         @cache
+        def changing_in(document_id: str) -> set[str]:
+            """What the rules of a document say that make a number another whatever is asked."""
+            if (held := stated(document_id)) is None or held[1] is None:
+                return set()
+            return changing(held[0].statements, held[1])
+
+        def left_by(its: _Ruled, read: ReadCalculation) -> list[RuleLeft]:
+            """The rules of the word that make a calculation another number and that it leaves to
+            what is asked, each with the other documents that say it where this one does not."""
+            numbers: dict[str, list[int]] = defaultdict(list)
+            for n, rule in enumerate(its.rules, 1):
+                if not rule.about:
+                    numbers[rule.says].append(n)
+            read_with = its.looked_for.get("rules_of", ())
+            changes = {says for at in read_with for says in changing_in(at)}
+            found = []
+            for says, those in numbers.items():  # two documents may say one rule
+                if says in changes and {*those} <= {*read.asked}:
+                    by = [its.said_by[n - 1] for n in those]
+                    of = [] if [] in by else [*dict.fromkeys(at for each in by for at in each)]
+                    found.append(RuleLeft(says=says, of=of))
+            return found
+
+        @cache
         def labelled_itself() -> set[Place]:
             """The columns whose codes the catalog names."""
             return {(t.id, c.name) for t in snapshot.tables for c in t.columns if c.value_labels}
@@ -731,8 +757,9 @@ class CalculationReader:
                 told = sorted(named_elsewhere(result.held))
                 of = [*(carried_from(its, result) | answered_by(one) | dict.fromkeys(told))]
                 words = sorted(defined_elsewhere(one.named) - {*of})
-                now = {**with_tellers(its.looked_for, result.held), "carried": None}
+                now = {**with_tellers(its.looked_for, result.held), "carried": None, "asked": []}
                 now |= {"taken_from": [*of, *words], "words_from": words}
+                now |= {"not_in_it": left_by(its, result)}
                 if of:
                     now["written_with"] = {**result.written_with, OF_ANOTHER: ""}
                 result = result.model_copy(update=now)

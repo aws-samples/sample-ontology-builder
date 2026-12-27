@@ -267,7 +267,11 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-26: a number brought to a unit on each row before the rows are added
         # up is the expression `rounded`, which a document that says so was left to another
         # path for (`rules_unheld`).
-        == "f3adbf43e23350a78e0de1f441becc32630623e04c5782e8eed4ef54646d4fb2"
+        # Repinned 2026-12-28: a rule the documents state of a term and its definition does not
+        # compute is written, asked or left out by what the question says of it
+        # (query/intent/held-rules); sent only where one is shown, so no request without one
+        # changed.
+        == "f0e5034cb2e0a603134d9101180fe9b93122234af8af51cf39c1976555b4028f"
     )
 
 

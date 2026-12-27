@@ -32,6 +32,7 @@ from core.query.held import (
     held_in,
     is_document,
     is_session,
+    leaves_rules,
     names_classes,
     of_each_thing,
     over_many_rows,
@@ -79,6 +80,7 @@ def system() -> str:
         "query/intent/held-measures",
         "query/intent/held-classes",
         "query/intent/held-things",
+        "query/intent/held-rules",
         "query/intent/concepts",
         *DOCUMENT_RULES,
     )
@@ -100,6 +102,7 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
         *([] if over_many_rows(held.values()) else ["query/intent/held-measures"]),
         *([] if names_classes(held.values()) else ["query/intent/held-classes"]),
         *([] if of_each_thing(held.values()) else ["query/intent/held-things"]),
+        *([] if leaves_rules(held.values()) else ["query/intent/held-rules"]),
         *([] if concept_columns(snapshot) else ["query/intent/concepts"]),
         *([] if snapshot._document_rules else DOCUMENT_RULES),
     ]

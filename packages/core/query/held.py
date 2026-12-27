@@ -150,6 +150,9 @@ class HeldDefinition(BaseModel):
     open_classes: list[OpenClass] = Field(default=[], exclude_if=lambda value: not value)
     # From which day on its document counts rows so, where it says nothing of those before.
     since: Since | None = Field(default=None, exclude_if=lambda value: value is None)
+    # What the documents say of it that it does not compute and leaves to what is asked
+    # (ReadCalculation.not_in_it): given with one question, for its writer.
+    not_in_it: list[str] = Field(default=[], exclude_if=lambda value: not value)
     # The person's words it was minted from (told_parts.reply_of).
     words: str
     whole: bool
@@ -181,8 +184,8 @@ class HeldDefinition(BaseModel):
         return self
 
     def structure(self) -> dict[str, Any]:
-        """Its figure, condition, measures or classes as JSON, its tags left out, and the day
-        it is counted from, which changes nothing it computes."""
+        """Its figure, condition, measures or classes as JSON, its tags left out, and what changes
+        nothing it computes: the day it is counted from, what it leaves to a question."""
 
         def written(*parts: tuple[str, BaseModel | list[Any] | None]) -> dict[str, Any]:
             return {name: _as_json(part) for name, part in parts if part}
@@ -418,6 +421,8 @@ def reference(
             shown["within"] = ["question", "ever"]
     if held.over is not None:
         shown["of_each"] = [f"{d.table}.{d.column}" for d in held.over.dimensions]
+    if held.not_in_it:
+        shown["rules_not_in_it"] = list(held.not_in_it)
     if held.labels is None:
         return shown
     called: dict[str, str] = {}
@@ -503,6 +508,11 @@ def of_each_thing(shown: Iterable[HeldDefinition]) -> bool:
     """Whether a definition shown is decided by the many rows of each thing, or made of each
     one's number."""
     return any(d.rows_in or d.over is not None for d in shown)
+
+
+def leaves_rules(shown: Iterable[HeldDefinition]) -> bool:
+    """Whether of a definition shown its documents say what it leaves to a question."""
+    return any(d.not_in_it for d in shown)
 
 
 def undated(shown: Iterable[HeldDefinition]) -> bool:

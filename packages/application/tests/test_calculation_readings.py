@@ -665,6 +665,79 @@ def test_what_a_document_rules_of_its_own_definition_of_the_word_is_given(
     assert given == ({} if decided else {"Reach": [memo, guide]})
 
 
+# A word and another, a rule of the guide's that a question has to say something for, one of a
+# memo's, one that both say, and one of the memo's other word that says this one in passing.
+TO_THE_QUESTION = {
+    "en": (
+        ("Reach", "Pace"),
+        "Only the moves still under way on the day asked of have a reach.",
+        "Reach by night is counted apart from that by day.",
+        "A move of a crew in training has no reach on the days it trains.",
+        "Reach past 900 is told beside the pace.",
+    ),
+    "ko": (
+        ("도달거리", "속도"),
+        "묻는 날에 아직 가는 중인 이동만 도달거리에 넣는다.",
+        "밤의 도달거리는 낮과 따로 센다.",
+        "교육 중인 조의 이동은 그 기간에 도달거리가 없다.",
+        "도달거리가 900을 넘으면 속도 옆에 적는다.",
+    ),
+    "ja": (
+        ("到達距離", "速さ"),
+        "尋ねた日にまだ移動中のものだけを到達距離に入れる。",
+        "夜の到達距離は昼と分けて数える。",
+        "訓練中の組の移動は、その期間は到達距離がない。",
+        "到達距離が900を超えたら速さの横に書く。",
+    ),
+}
+
+
+@pytest.mark.parametrize(("role", "is_kept"), [("counts", True), ("once", True), ("date", False)])
+@pytest.mark.parametrize("lang", TO_THE_QUESTION)
+def test_a_rule_left_to_the_question_is_kept_beside_what_is_computed_with_whose_it_is(
+    reader, monkeypatch, lang, role, is_kept
+):
+    """A handbook counts what is still open on the day asked of, and every reading left that to the
+    question: the figure was held of all there is, and nothing told whoever asked that there was a
+    rule (2026-12-28). The day a row is in, and how a figure is shown, any question has to say."""
+    (word, other), ours, theirs, both, passing = TO_THE_QUESTION[lang]
+    reader.documents.put_new(published("memo"))
+    ruled(reader, "guide", {ours: word, both: word}, role=role)
+    ruled(reader, "memo", {theirs: word, both: word, passing: other}, role=role)
+    mine = definition(word).model_copy(update={"candidate_id": "c0"})
+    memo = [
+        definition(w, "memo").model_copy(update={"candidate_id": f"c{n}"})
+        for n, w in enumerate((word, other), 1)
+    ]
+    records = registered([mine, *memo])
+    given: list[list[tuple[str, str]]] = []
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules):
+        given.append([(r.says, r.about) for r in rules])
+        return summed(d, asked=[*range(1, len(rules) + 1)])
+
+    def left() -> list[tuple[str, list[str]]]:
+        [found] = reader(KNOWN, [mine], records)
+        assert found.calculation.held is not None and found.calculation.asked == []
+        return [(r.says, r.of) for r in found.calculation.not_in_it]
+
+    monkeypatch.setattr(module.dc, "read", read)
+    # The memo is named where it alone says the rule: who may not read it is told nothing of it.
+    kept = [(ours, []), (both, []), (theirs, ["memo"])] if is_kept else []
+    assert left() == kept
+    assert given == [[(ours, ""), (both, ""), (theirs, ""), (both, ""), (passing, other)]]
+    # What was read is on file by the rules' numbers, and is as good the next time.
+    assert left() == kept and len(given) == 1
+    [at] = [k for k in reader.files.items if "/calculations/" in k]
+    before = ReadCalculation.model_validate_json(reader.files.get_json(at), context=STORED)
+    assert before.asked == [1, 2, 3, 4, 5] and before.not_in_it == []
+    # One answered otherwise where the other document says it is not left to the question; and
+    # one read before the numbers were kept says nothing of any.
+    for asked, now in (([1, 3, 4, 5], [kept[0], kept[2]] if is_kept else []), ([], [])):
+        reader.files.put_json(at, before.model_copy(update={"asked": asked}).model_dump_json())
+        assert left() == now and len(given) == 1
+
+
 def test_a_word_another_document_was_read_otherwise_of_waits_for_its_owner(reader, monkeypatch):
     """The guide's figure is held, and the memo's of the same word is not, or is another: the
     guide's is used once the memo's definition is settled, with no model asked again."""

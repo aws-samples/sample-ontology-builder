@@ -125,6 +125,16 @@ class PairBinding(BaseModel):
 OF_ANOTHER = "document:"
 
 
+class RuleLeft(BaseModel):
+    """A rule that a calculation was read with and does not carry out: its document leaves it to
+    what is asked ("those still open on the day asked of")."""
+
+    says: str
+    # The other documents that say it, where the definition's own does not: who may not read them
+    # is given what is computed without it.
+    of: list[str] = Field(default=[], exclude_if=lambda v: not v)
+
+
 class ReadCalculation(BaseModel):
     """How a document's words compute a definition, read onto the catalog once and held to
     those words by code (core.query.document_calculation): what a question saying its word
@@ -186,6 +196,12 @@ class ReadCalculation(BaseModel):
     # The other documents that define its word and were read to nothing held, or to another
     # figure: while one of them says the word, this one is not used.
     otherwise: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # The rules that make it another number and are none of it: every reading it was held by left
+    # them to what is asked. Told beside it to whoever writes a question's query.
+    not_in_it: list[RuleLeft] = Field(default=[], exclude_if=lambda v: not v)
+    # Of the rules it was read with, the numbers of all that are left so. A reading's alone: which
+    # of them make it another number is `not_in_it`.
+    asked: list[int] = Field(default=[], exclude_if=lambda v: not v)
 
     # Of the rules it was read with, the numbers of those something of it is of, by any of the
     # readings it was held by (document_calculation.held_to_words). A reading's alone: which
@@ -222,11 +238,13 @@ class ReadCalculation(BaseModel):
 
     @property
     def told_by(self) -> list[str]:
-        """The documents whose words may be in it, a word's meaning apart: those it stands on and,
-        where anything stands beside what is computed, each it was read with."""
+        """The documents whose words may be in it, a word's meaning apart: those it stands on, those
+        that alone say a rule told beside it, and, where anything else stands beside what is
+        computed, each it was read with."""
         asked = any(q.name or q.asks for q in self.settled)
         beside = self.left_out or self.grounds or self.read_anew or asked
-        return [*dict.fromkeys([*self.stands_on, *(self.rules_of if beside else [])])]
+        rules = [at for rule in self.not_in_it for at in rule.of]
+        return [*dict.fromkeys([*self.stands_on, *rules, *(self.rules_of if beside else [])])]
 
 
 class WeightRoute(BaseModel, frozen=True):
@@ -1364,8 +1382,11 @@ def scoped(
     document that is not (_as_theirs)."""
     from core.query.row_values import definitions_kept, with_documents_names
 
-    snapshot = _adopted_as_theirs(snapshot, reads)
-    asked = for_questions(snapshot, [_as_theirs(d, reads) for d in held if reads(d.document_id)])
+    told = _may_be_told(snapshot, held)
+    snapshot = _adopted_as_theirs(snapshot, reads, told)
+    asked = for_questions(
+        snapshot, [_as_theirs(d, reads, told) for d in held if reads(d.document_id)]
+    )
     adopted = {
         i: DocumentDefinition.model_validate(t.document_definition)
         for i, t in enumerate(snapshot.terms)
@@ -1389,23 +1410,53 @@ def scoped(
     return snapshot, kept
 
 
-def _as_theirs(d: DocumentDefinition, reads: Callable[[str], bool]) -> DocumentDefinition:
+def _may_be_told(
+    view: KnowledgeSnapshot, held: Sequence[DocumentDefinition]
+) -> Callable[[str], bool]:
+    """Whether a rule of a document a person may read is theirs to be told beside a calculation:
+    none that names a column their view leaves out, as of the words beside a structure
+    (_names_kept), or another's rows (row_values.says_another). What is computed is theirs all
+    the same."""
+    from core.query.row_values import says_another, with_documents_names
+
+    kept: ColumnsKept | None = view._columns_kept
+    left_out = {*kept.names, *kept.fields} if kept else set()
+    rows = view._row_view
+    names = with_documents_names(rows.names, held) if rows is not None else None
+
+    def told(says: str) -> bool:
+        written = {m.casefold() for m in FORMULA_NAME.findall(says)}
+        another = names is not None and says_another(names, says)
+        return written.isdisjoint(left_out) and not another
+
+    return told
+
+
+def _as_theirs(
+    d: DocumentDefinition, reads: Callable[[str], bool], told: Callable[[str], bool]
+) -> DocumentDefinition:
     """`d` as a person who may read some documents is given it: computed by a rule of one kept
     from them it is computed by what that one says, which is not theirs to see, nor that there
     is such a document. It is then what its own sentence says, as before any rule was read. Of
     one read beside such a document and taken from none, what is computed alone: what stands
-    beside that may be in the words of any it was read with."""
-    if (read := d.calculation) is None or all(map(reads, read.told_by)):
+    beside that may be in the words of any it was read with. Of the rules it leaves to a question,
+    those they may read and be told (`told`)."""
+    if (read := d.calculation) is None:
         return d
     if not all(map(reads, read.stands_on)):
         return d.model_copy(update={"calculation": None})
-    asked = [q.model_copy(update={"name": "", "asks": ""}) for q in read.settled]
-    beside = {"left_out": [], "grounds": [], "read_anew": None, "settled": asked}
+    left = [r for r in read.not_in_it if all(map(reads, r.of)) and told(r.says)]
+    beside: dict[str, Any] = {"not_in_it": left}
+    if not all(map(reads, read.told_by)):
+        asked = [q.model_copy(update={"name": "", "asks": ""}) for q in read.settled]
+        beside |= {"left_out": [], "grounds": [], "read_anew": None, "settled": asked}
+    elif len(left) == len(read.not_in_it):
+        return d
     return d.model_copy(update={"calculation": read.model_copy(update=beside)})
 
 
 def _adopted_as_theirs(
-    snapshot: KnowledgeSnapshot, reads: Callable[[str], bool]
+    snapshot: KnowledgeSnapshot, reads: Callable[[str], bool], told: Callable[[str], bool]
 ) -> KnowledgeSnapshot:
     """The view, its terms adopted from a document each as _as_theirs gives it."""
 
@@ -1413,7 +1464,7 @@ def _adopted_as_theirs(
         if not (stored := t.document_definition or {}).get("calculation"):
             return t
         d = DocumentDefinition.model_validate(stored)
-        if (now := _as_theirs(d, reads)) is d:
+        if (now := _as_theirs(d, reads, told)) is d:
             return t
         kept = {key: part for key, part in stored.items() if key != "calculation"}
         if now.calculation is not None:

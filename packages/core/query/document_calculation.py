@@ -1147,7 +1147,7 @@ def _by_two_on_each(
         made = [y for y, b in others if _one_number(x, y) and _one_is_the_total(view, a, b)]
         if made and any(_whose(a) == _whose(b) for _, b in others):
             read = _with_settled(x, x, made[0])
-            return read.model_copy(update={"carried": _carried_by(held)})
+            return read.model_copy(update=_ruled_by(held))
     return None
 
 
@@ -1241,17 +1241,21 @@ def _one_number(a: ReadCalculation, b: ReadCalculation) -> bool:
 def _with_settled(read: ReadCalculation, *of: ReadCalculation) -> ReadCalculation:
     """The reading of two that is held, with what either asked and the data left nothing of: a
     question one of them raised is no less open, once the data parts, for the other's not having.
-    So of the rules either says it is computed by."""
+    So of the rules either says it is computed by; and of those each leaves to what is asked, what
+    both do."""
     each: dict[str, SettledRelation] = {}
     for question in (q for x in of for q in x.settled):
         each.setdefault(json.dumps(sorted(question.ways)), question)
-    return read.model_copy(update={"settled": list(each.values()), "carried": _carried_by(of)})
+    return read.model_copy(update={"settled": list(each.values()), **_ruled_by(of)})
 
 
-def _carried_by(of: Sequence[ReadCalculation]) -> list[int] | None:
-    """The rules something of any of these readings is of; None where one of them does not say."""
+def _ruled_by(of: Sequence[ReadCalculation]) -> dict[str, Any]:
+    """What readings of one definition say of its rules: those something of any of them is of
+    (None where one of them does not say), and those that each leaves to what is asked."""
     each = [read.carried for read in of if read.carried is not None]
-    return sorted({n for those in each for n in those}) if len(each) == len(of) else None
+    carried = sorted({n for those in each for n in those}) if len(each) == len(of) else None
+    asked = [n for n in of[0].asked if all(n in x.asked for x in of)]
+    return {"carried": carried, "asked": asked}
 
 
 def _ever(read: ReadCalculation) -> int:
@@ -1841,6 +1845,7 @@ def held_to_words(
         written_with=written_with,
         carried=_of_rules(held, theirs, rules, use),
         checks=CHECKS,
+        asked=[n for n, said in use.items() if said == "asked"],
     )
     if record.pair is not None:
         from core.query.document_pairs import bind_pair
