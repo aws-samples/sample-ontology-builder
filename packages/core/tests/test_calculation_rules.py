@@ -770,6 +770,59 @@ def test_a_code_a_field_is_kept_under_is_looked_at_where_the_field_is_read():
 
 
 @pytest.mark.parametrize(
+    ("called", "rule"),
+    [
+        ("pool", "A stay that waits at the pool is counted from the bell as before."),
+        ("수영장", "수영장에서 기다린 손님의 숙박은 예전처럼 벨이 울린 때부터 센다."),
+        ("プール", "プールで待つ客の宿泊は、これまでどおり呼び鈴から数える。"),
+    ],
+)
+def test_what_a_json_column_s_own_keys_are_called_is_no_code_to_who_reads_none(called, rule):
+    """The marks a stay gives each thing of the house are kept under that thing's key, and the
+    guide says what each key is. A rule that says such a thing names no kind of stay."""
+
+    def marked(name: str, *paths: list[str]):
+        fields = [JsonField(path=path, kind="number", seen=3) for path in paths]
+        made = column(name, "string", "attribute")
+        return made.model_copy(update={"json_fields": fields})
+
+    marks = marked("marks", ["pol"], ["bed"], ["spa", "tub"])
+    stays = STAYS.model_copy(
+        update={"columns": [*STAYS.columns, marks, marked("extras", ["cot"], ["fan"])]}
+    )
+
+    def told(value: str, sql: str) -> list[str]:
+        """What is said back of a calculation, where `value` is what the guide calls so."""
+        labels = [{"table": "hotel.stays", "column": "marks", "value": value, "label": called}]
+        known = snapshot([stays])
+        known._document_definitions = [
+            definition("Marks", "The marks.", structure={"mapped": True, "code_labels": labels})
+        ]
+        found = held_to_words(
+            with_field_columns(with_document_labels(known)),
+            definition("Counted", "What is added up of the stays."),
+            [],
+            {
+                "kind": "measures",
+                "measures": [{"label": "n", "sql": sql}],
+                "rules": uses("computed"),
+            },
+            [Rule(rule)],
+        )
+        return [] if isinstance(found, ReadCalculation) else [f.code for f in found]
+
+    assert told("pol", "SUM(stays.guests)") == []
+    assert told("spa", "SUM(stays.guests)") == []
+    # The keys of another column tell nothing of whether this one's are read.
+    assert told("pol", "SUM(stays.extras.cot)") == []
+    # One that adds the marks up, and this thing's are not in it, does not do what is said of it.
+    assert told("pol", "SUM(stays.marks.bed)") == ["rule_uncounted"]
+    assert told("pol", "SUM(stays.marks.pol)") == []
+    # What is no key of the column is a code its values hold.
+    assert told("old", "SUM(stays.guests)") == ["rule_uncounted"]
+
+
+@pytest.mark.parametrize(
     ("words", "says", "quote", "clause"),
     [
         (

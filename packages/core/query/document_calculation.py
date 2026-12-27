@@ -130,8 +130,8 @@ from core.knowledge.document_definitions import (
     together,
 )
 from core.knowledge.identifiers import canonical_tables, written_ids
-from core.knowledge.json_columns import with_field_columns
-from core.knowledge.model import MODEL, KnowledgeSnapshot
+from core.knowledge.json_columns import field_columns, with_field_columns
+from core.knowledge.model import MODEL, ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.written_formula import Node, arithmetic_of, checked, numbers_of
 from core.knowledge.written_scales import swapped
 from core.prompts import text
@@ -2264,11 +2264,12 @@ def _uncounted(
     """The rules (or statements) said to be carried out that name a code as the documents
     call it, where the calculation reads no column holding a code of that name: "those
     called off are left out" is not done by one that never looks whether a stay was. A field
-    of a JSON column whose key is that code holds what is told of it. What a word `defined`
-    says is the word ("Repair cost" names no code called repair). `given`: each
-    as the analysis words it, and in the document's own words where those are others: two ways
-    to say one thing. A name that a clause left out says, and one of the two says nowhere else,
-    is in that clause in the other too."""
+    of a JSON column whose key is that code holds what is told of it. What the keys of such a
+    column are themselves called ("`pol` the pool") tells no row from another, and is no code
+    to a calculation that reads none of them. What a word `defined` says is the word ("Repair
+    cost" names no code called repair). `given`: each as the analysis words it, and in the
+    document's own words where those are others: two ways to say one thing. A name that a clause
+    left out says, and one of the two says nowhere else, is in that clause in the other too."""
     from core.query.definition_choice import definitions_said
 
     read_ = {column for p in reading.parts() for column in _read_columns(p)}
@@ -2277,7 +2278,10 @@ def _uncounted(
     under_key: set[str] = set()
     for t in view.tables:
         for c in t.columns:
+            own = _keys_unread(t, c, read_) if c.value_labels and c.json_fields else set()
             for value, label in c.value_labels.items():
+                if value in own:
+                    continue
                 places[label.meaning.strip()].add((t.id, c.name))
                 under_key |= {label.meaning.strip()} if value in keys else set()
     unread = [n for n, of in places.items() if n and n not in under_key and not of & read_]
@@ -2314,6 +2318,16 @@ def _uncounted(
             "unwritten",
         )
     ]
+
+
+def _keys_unread(
+    table: TableKnowledge, column: ColumnKnowledge, read_: Set[tuple[str, str]]
+) -> set[str]:
+    """The keys of a JSON column of which a calculation reads none."""
+    of = {name: f for name, (its, f) in field_columns(table).items() if its.name == column.name}
+    if any((table.id, name) in read_ for name in of):
+        return set()
+    return {str(step) for f in of.values() for step in f.path}
 
 
 # ---- the formula as code reads it ----------------------------------------------------
