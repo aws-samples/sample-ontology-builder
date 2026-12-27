@@ -868,6 +868,7 @@ SAID_NOTES = frozenset(
         "held.applied",
         "held.changed",
         "held.applied_over",
+        "held.otherwise",
         # What is said of the rows beside a document's calculation, in the question's terms
         # and the knowledge's labels (query/restated_rows.py).
         "held.restated",

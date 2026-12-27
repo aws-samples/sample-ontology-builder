@@ -347,7 +347,7 @@ def test_a_condition_the_question_states_is_counted_as_stated_beside_a_word_of_i
         found = asked(engine, d, words, name, question, **before)
         assert (found.status, found.rows, len(engine.asked)) == ("answered", [["2"]], 2), question
         assert "질문이 따로 말한 조건이면 그대로 두세요" in str(engine.asked[1].failed[1])
-        assert "held.applied_over" not in [n.code for n in found.notes]
+        assert not {"held.applied_over", "held.otherwise"} & {n.code for n in found.notes}
     # Beside the word itself, there is nothing to ask.
     kinds = [({"definition": d.id}, "word"), (under, "rest")]
     both = [{**count, "label": label, "filters": [c]} for c, label in kinds]
@@ -397,10 +397,9 @@ def test_a_definition_told_for_another_question_is_held_to_none_that_says_nothin
     found = asked(engine, d, question=plain, **before)
     assert found.status == "answered" and len(engine.asked) == 1
     assert found.spec.measures[0].expression.held is None
-    # Said by the question, told in reply to it, or said by its writer to be it: it is held to.
+    # Told in reply to the question, or said by its writer to be it: it is held to.
     label = [{**spec["measures"][0], "label": "Risk score"}]
     for question, wrote, options in (
-        ("average risk score by customer", spec, before),
         (plain, spec, {}),
         (plain, spec | {"used_terms": ["risk score"]}, before),
         (plain, spec | {"restricting": [{"words": "risk score", "by": ["behaviour"]}]}, before),
@@ -427,6 +426,61 @@ def test_a_definition_told_for_another_question_is_held_to_none_that_says_nothin
         assert len(engine.asked) == 1 and found.spec.measures[0].expression.held is None
 
 
+# A word told by a formula, and questions that name it for another figure: its own number
+# changed, and the word set aside.
+OTHER_FIGURE = {
+    "en": (
+        "margin",
+        "margin: 30% of behaviour",
+        "With a margin of 25%?",
+        "Not the margin: at 10% off?",
+    ),
+    "ko": ("마진", "마진: 행동 점수의 30%", "마진을 25%로 보면?", "마진 말고 10% 할인하면?"),
+    "ja": (
+        "マージン",
+        "マージン: 行動の30%",
+        "マージンを25%とすると?",
+        "マージンではなく、10%割引すると?",
+    ),
+}
+
+
+@pytest.mark.parametrize("language", sorted(OTHER_FIGURE))
+def test_a_figure_by_the_person_s_own_number_is_no_miscopy_of_the_word_it_names(language):
+    """2026-12-27: "with a margin of 25%?" was answered with the margin of 30%, and "not the
+    margin, the revenue at a 10% discount" with the margin."""
+    name, words, changed, aside = OTHER_FIGURE[language]
+
+    def of(share: float) -> dict:
+        return {"op": "*", "left": col("behaviour"), "right": {"number": share}}
+
+    d = score(words, of(0.3)).model_copy(update={"term": name})
+    before = {"told_earlier": [name]}
+    used = {"used_terms": [name]}
+    kinds = [(changed, 0.25, used), (changed, 0.25, {}), (aside, 0.9, {})]
+    # Named beside another figure, whose number no one wrote: its writer says it used none of it.
+    kinds += [(f"{name} / cost?", 0.7, {})]
+    for question, share, records in kinds:
+        engine = Writes([by_customer(of(share)) | records])
+        found = asked(engine, d, words, name, question, **before)
+        assert found.status == "answered" and len(engine.asked) == 2, question
+        assert "다른 수치의 식이면 그대로 두세요" in str(engine.asked[1].failed[1])
+        assert rows(found) == [["c1", f"{10 * share:g}"], ["c2", "0"], ["c3", f"{5 * share:g}"]]
+        # What the word it says is not computed by is said.
+        assert [n.params for n in found.notes if n.code == "held.otherwise"] == [{"term": name}]
+    # Beside the word itself there is no more to say.
+    both = [avg_of({"definition": d.id}, name), avg_of(of(0.25), "25%")]
+    spec = by_customer(of(0.25)) | {"measures": both}
+    found = asked(Writes([spec]), d, words, name, changed, **before)
+    assert found.status == "answered" and sorted(found.rows)[0][1:] == ["3.0", "2.5"]
+    assert "held.otherwise" not in [n.code for n in found.notes]
+    # A number that is nobody's, of what its writer says is the word: the word's own.
+    for question in (f"{name}?", changed):
+        found = asked(Writes([by_customer(of(0.2)) | used]), d, words, name, question, **before)
+        assert rows(found) == [["c1", "3"], ["c2", "0"], ["c3", "1.5"]]
+        assert "held.applied_over" in [n.code for n in found.notes]
+
+
 def test_a_figure_in_the_place_of_the_one_the_answer_before_computed_is_its_writers():
     d = score()
     first = QuerySpec.model_validate(by_customer({"definition": d.id}))
@@ -442,6 +496,8 @@ def test_a_figure_in_the_place_of_the_one_the_answer_before_computed_is_its_writ
         )
     assert len(engine.asked) == 2 and "그대로 두세요" in str(engine.asked[1].failed[1])
     assert found.status == "answered" and found.spec.measures[0].expression.held is None
+    # The question says no word that it is not computed by.
+    assert "held.otherwise" not in [n.code for n in found.notes]
     # Set aside by its writer, there is nothing to ask.
     engine = Writes([wrote | {"excluded_terms": ["risk score"]}])
     with following(previous):

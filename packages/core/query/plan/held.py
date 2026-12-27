@@ -1352,6 +1352,13 @@ def _percent_of(words: str) -> dict[Decimal, Decimal]:
     }
 
 
+def _with_percent(words: str) -> set[Decimal]:
+    """What is left of a whole less each percentage words write, and what it comes to with it
+    ("at a 10% discount": 0.9; "with 10% tax": 1.1)."""
+    shares = _percent_of(words).values()
+    return {exact(float(1 + by * share)) for share in shares for by in (-1, 1)}
+
+
 # Minting.
 
 
@@ -1714,7 +1721,7 @@ def hand_written(
         return HandWritten(spec)
     figures = [h for h in shapes if h.d.kind == "figure"]
     conditions = [h for h in shapes if h.d.kind == "condition"]
-    asked = asked_numbers(question)
+    asked, whole = asked_numbers(question), _with_percent(question)
     replies = [(word_key(term), asked_numbers(words)) for term, words in told]
     kept = {canonical(without_routes(x)) for x in _leaves(collapsed(before))} if before else set()
     referred = set(referenced(spec))
@@ -1777,7 +1784,10 @@ def hand_written(
                     continue
                 if not (h.columns <= columns or (columns & h.columns and written & h.numbers)):
                     continue
-                more = figure[1] != h.columns or beside(h)
+                changed = written - h.numbers
+                # The definition by a number of the person's own ("with a margin of 25%?").
+                more = bool(changed) and changed <= theirs(h) | whole
+                more = more or figure[1] != h.columns or beside(h)
                 if at in limits and (times := _in_another_unit(h.whole, node)) is not None:
                     # Its limit is in its own unit: the definition in its place would keep
                     # other rows, whoever wrote them.

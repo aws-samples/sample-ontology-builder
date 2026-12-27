@@ -676,6 +676,7 @@ KO = {
     "held.applied_over": (
         "처음 해석이 '{term}'을(를) 정한 정의와 다르게 써서, 정한 정의로 바꿔 계산했습니다."
     ),
+    "held.otherwise": "이 답의 수치는 '{term}'을(를) 정한 정의와 다른 식으로 계산했습니다.",
     # What is said of the rows beside a document's calculation (query/restated_rows.py): its
     # own condition said again, and the rows every figure of it was counted on.
     "held.restated": (

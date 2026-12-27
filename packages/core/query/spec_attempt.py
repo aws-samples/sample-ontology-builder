@@ -7,7 +7,7 @@ Existing spec/knowledge objects are passed through, not copied into a second mod
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -309,7 +309,8 @@ def read_held(
     if not replayed:
         earlier = previous_answer()
         before = earlier.spec if earlier is not None else None
-        read_by, carried = _read_by(snapshot, spec, held, question, before)
+        said = _said(snapshot, held, question)
+        read_by, carried = _read_by(snapshot, spec, held, said, before)
         hand = hand_written(
             spec,
             held,
@@ -330,6 +331,13 @@ def read_held(
             notes.append(note("held.applied_over", term=unequal[0].term))
         else:
             return HeldReading(spec, refused=("held.unapplied", {"term": unequal[0].term}))
+    elif hand.unequal:
+        # A figure of the word the question says, by another calculation than the word's: so
+        # said, where the answer shows none by it.
+        shown = referenced(spec)
+        others = [u for u in hand.unequal if u.definition in said and u.definition not in shown]
+        others = [u for u in others if held[u.definition].kind == "figure"]
+        notes += [note("held.otherwise", term=t) for t in dict.fromkeys(u.term for u in others)]
     taken = [] if replayed else metrics_told.taken_otherwise(snapshot, spec, held, question)
     if taken and may_send_back:
         repairs.append(metrics_told.repair(taken))
@@ -387,42 +395,52 @@ def read_held(
     )
 
 
+def _said(
+    snapshot: KnowledgeSnapshot, held: Mapping[str, HeldDefinition], question: str
+) -> set[str]:
+    """The definitions whose word the question says: a document's in any of the project's
+    languages."""
+    from core.query.definition_choice import definition_said_at, said_in_replies
+    from core.query.document_held import document_id
+
+    named = {document_id(d.document_id, d.word) for d in said_in_replies(snapshot, [question])}
+    return {
+        i
+        for i, d in held.items()
+        if i in named or definition_said_at(snapshot, d.term, question) is not None
+    }
+
+
 def _read_by(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
     held: Mapping[str, HeldDefinition],
-    question: str,
+    said: Set[str],
     before: QuerySpec | None,
 ) -> tuple[set[str], set[str]]:
-    """The definitions this question is read by, so that what is written by hand is held to
-    them: those it says, those told in reply to what it asked back, and those its writer refers
-    to or says it used, none it sets aside (`excluded_terms`). One told for another question (a
-    margin of 30%) is no word of this one (the sales at a 10% discount), nor is a document's
-    that only a reply names, it may be to set it aside ("not the free rate but the used
-    rate"). Then those of the rest the answer before was computed with: a follow-up that keeps
-    one refers to it, and one that computes another figure in its place writes that."""
-    from core.query.definition_choice import definition_said_at, said_in_replies
-    from core.query.document_held import document_id
+    """The definitions a question is read by, so that what is written by hand is held to them:
+    those told in reply to what it asked back, those its writer refers to or says it used, and
+    the conditions it says (`said`), none its writer sets aside (`excluded_terms`). One told for
+    another question (a margin of 30%) is no word of this one (the sales at a 10% discount), nor
+    is a document's that only a reply names, it may be to set it aside ("not the free rate but
+    the used rate").
 
+    Then those that may be what is written: the figures it says that its writer does not say it
+    used ("not the margin, the revenue at a discount"), and those the answer before was computed
+    with. A follow-up that keeps one refers to it, and one that computes another figure in its
+    place writes that."""
     recorded = [t.term for t in in_hand(snapshot, documents=False, earlier=False)]
     recorded += [*spec.used_terms, *(a.term for a in spec.assumed_terms)]
     recorded += [w for r in spec.restricting for w in (r.words, *r.by)]
     recorded += [m.label for m in spec.measures if m.label]
     aside = [*spec.excluded_terms, *(t for m in spec.measures for t in m.excluded_terms)]
     used, left_out = {word_key(w) for w in recorded}, {word_key(w) for w in aside}
-    # A document's is said by its word in any of the project's languages.
-    named = {document_id(d.document_id, d.word) for d in said_in_replies(snapshot, [question])}
-    named |= {definition_of(i) for i in referenced(spec)}
-    read_by = {
-        i
-        for i, d in held.items()
-        if i in named
-        or word_key(d.term) in used
-        or definition_said_at(snapshot, d.term, question) is not None
-    }
+    read_by = {definition_of(i) for i in referenced(spec)}
+    read_by |= {i for i, d in held.items() if word_key(d.term) in used}
+    read_by |= {i for i in said if held[i].kind != "figure"}
     carried = {definition_of(i) for i in referenced(before)} if before is not None else set()
     set_aside = {i for i, d in held.items() if word_key(d.term) in left_out}
-    return read_by - set_aside, carried - read_by - set_aside
+    return read_by - set_aside, (carried | said) - read_by - set_aside
 
 
 def _of_this_question(

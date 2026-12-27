@@ -1025,6 +1025,47 @@ def test_a_condition_attempts_one_by_its_numbers_and_is_said_by_the_definition_a
     assert hand_written(own, held, "overdue over 0.5?").unequal == ()
 
 
+def test_a_figure_by_a_number_the_person_states_may_be_their_own():
+    def of(share: float, column: str = "behaviour") -> dict:
+        return times(col(column), num(share))
+
+    margin = score("margin: 30% of behaviour", of(0.3))
+    held = {margin.id: margin}
+
+    def more(share: float, question: str, **said) -> bool:
+        written = spec(measures=[avg_of(of(share))])
+        [found] = hand_written(written, held, question, **said).unequal
+        return found.more
+
+    for question in ("a margin of 25%?", "마진을 25%로 보면?", "マージンが25%なら?", "0.25?"):
+        assert more(0.25, question), question
+        assert not more(0.2, question), question  # nobody's
+    # What a percentage leaves of the whole, and what it comes to with it.
+    for question in ("at a 10% discount?", "10% 할인하면?", "10%割引すると?"):
+        assert more(0.9, question) and more(1.1, question) and not more(0.8, question)
+    assert not more(0.9, "at 10?")
+    # In reply to another word, never to this one.
+    assert more(0.25, "q", told=[("cut", "25%")])
+    assert not more(0.25, "q", told=[("Risk  Score", "25%")])
+    # Every number it changes is to be theirs.
+    kinds = {"A": 1.2, "B": 1.0}
+
+    def by_segment(**numbers: float) -> dict:
+        pairs = [{"value": v, "number": n} for v, n in numbers.items()]
+        read = {"table": "bank.risk", "column": "segment", "numbers": pairs}
+        return times(col("behaviour"), {"mapped": read})
+
+    weighed = score("behaviour, A by 1.2 and B by 1.0", by_segment(**kinds))
+    for numbers, theirs in (
+        ({"A": 1.5, "B": 1.0}, True),
+        ({"A": 1.5, "B": 0.9}, False),
+        ({"A": 1.0, "B": 1.2}, False),  # none of another: turned about
+    ):
+        written = spec(measures=[avg_of(by_segment(**numbers))])
+        [found] = hand_written(written, {weighed.id: weighed}, "A at 1.5?").unequal
+        assert found.more is theirs, numbers
+
+
 def test_a_condition_the_person_states_by_a_definitions_number_may_be_their_own():
     """ "Big orders are 700 or more", then "what about those under 700?": it was to be the
     definition, and the rows the question does not ask of were counted."""

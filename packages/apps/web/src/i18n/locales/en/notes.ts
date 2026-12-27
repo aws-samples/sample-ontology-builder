@@ -483,6 +483,8 @@ export default {
     changed: "The definition of '{{term}}' changed, so it was calculated again by the new one.",
     applied_over:
       "The first reading used '{{term}}' unlike its definition, so it was calculated by the definition given.",
+    otherwise:
+      "The figure in this answer is calculated by another formula than the definition of '{{term}}'.",
     restated:
       "'{{said}}' was read as part of the definition of '{{term}}', so the rows it counts were not narrowed further.",
     narrowed:
