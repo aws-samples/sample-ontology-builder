@@ -528,6 +528,12 @@ class CalculationReader:
                     found |= those
             return found
 
+        def defined_elsewhere(named: list[DocumentDefinition]) -> set[str]:
+            """The other documents that say what a word it is made of means, where this one does
+            not: of a word several of them say alike (each_as_one), each."""
+            each = ({p.document_id for p in o.parts} for o in named)
+            return {at for of in each if document not in of for at in of}
+
         @cache
         def labelled_itself() -> set[Place]:
             """The columns whose codes the catalog names."""
@@ -646,9 +652,9 @@ class CalculationReader:
             _, looked_for = with_rules[id(one.d)]
             if result.held is not None:
                 told = sorted(named_elsewhere(result.held))
-                if told or "taken_from" in looked_for:
-                    of = [*looked_for.get("taken_from", []), *told]
-                    looked_for["taken_from"] = list(dict.fromkeys(of))
+                of = [*dict.fromkeys([*looked_for.get("taken_from", []), *told])]
+                words = sorted(defined_elsewhere(one.named) - {*of})
+                looked_for |= {"taken_from": [*of, *words], "words_from": words}
                 result = result.model_copy(update=with_tellers(looked_for, result.held))
             keep(one.d, stands_still(one, result))
             return True

@@ -644,6 +644,11 @@ def test_a_person_is_told_by_the_documents_they_may_read_and_of_no_other(said):
         ({"rules_of": {"guide": 1, "memo": 1}, "taken_from": ["memo"]}, False),
         # It was looked at, and ruled nothing of it.
         ({"rules_of": {"guide": 1, "memo": 1}, "taken_from": []}, True),
+        # It says what a word of it means, which the definitions they are given say or do not.
+        (
+            {"rules_of": {"guide": 1, "memo": 1}, "taken_from": ["memo"], "words_from": ["memo"]},
+            True,
+        ),
         # Read before that was kept: it may be in it.
         ({"rules_of": {"guide": 1, "memo": 1}}, False),
         ({}, True),
@@ -701,6 +706,38 @@ def test_the_sentence_a_person_may_read_says_what_it_says_without_the_rule():
     theirs = asked(ask, d, other, reads="guide")
     [mine] = theirs._document_definitions
     assert mine.structure == structure and mine.calculation is None and held_in(theirs) == {}
+
+
+def test_a_figure_of_a_word_another_document_defines_is_its_words_for_who_may_not_read_that():
+    """ "A shared stay is a stay with 2 guests or more that is confirmed", and a memo that says
+    which are: its sentence alone is read as less than it says, and that is not given as it."""
+    said = "A shared stay is a stay with 2 guests or more that is a confirmed stay."
+    structure = {
+        "mapped": True, "table": "hotel.stays", "aggregation": "count",
+        "conditions": [where(">=", "2", "guests")],
+    }  # fmt: skip
+    d = definition("Shared stay", said, usable=True, structure=structure)
+    rows = {"mapped": True, "table": "hotel.stays", "conditions": [where("!=", "X")]}
+    called = {"of": "memo", "usable": True, "structure": rows}
+    confirmed = definition("Confirmed stay", "One not called off.", **called)
+    both = {"all_of": [where(">=", "2", "guests"), where("!=", "X")]}
+    held = HeldDefinition.model_validate(
+        {
+            "kind": "condition", "table": "hotel.stays", "id": document_id("guide", d.word),
+            "term": d.word, "words": said, "whole": True, "condition": both,
+        }
+    )  # fmt: skip
+    d.calculation = ReadCalculation(
+        held=held.model_dump(mode="json"),
+        written_with={confirmed.word: dc.says(confirmed)},
+        taken_from=["memo"],
+        words_from=["memo"],
+    )
+    ask = "How many shared stays are there?"
+    assert [*held_in(asked(ask, d, confirmed, reads="guide memo"))] == [held.id]
+    theirs = asked(ask, d, confirmed, reads="guide")
+    [mine] = theirs._document_definitions
+    assert held_in(theirs) == {} and mine.structure is None and mine.meaning == said
 
 
 # ---- a class nobody gave a limit --------------------------------------------------------

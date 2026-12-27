@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from core.knowledge.document_definitions import written_with
+from core.knowledge.document_definitions import as_shown, written_with
 from core.knowledge.model import (
     Assumption,
     ColumnKnowledge,
@@ -288,6 +288,104 @@ def test_an_item_a_person_has_worded_since_is_shown_and_its_document_is_not_name
     seen = visible(known, KEPT)
     assert (seen.terms, seen.concepts[0].label) == ([], "shop")
     assert visible(known, READER).terms == visible(known, READER, words={}).terms == [word]
+
+
+# A figure of the guide's, the one word of it that the memo alone defines, and what that one says.
+ADOPTED = {
+    "en": ("Takings", "What the settled visits paid.", "Settled is every visit but the 8462."),
+    "ko": ("수납액", "정산한 방문이 낸 돈.", "정산한 방문은 8462를 뺀 모두이다."),
+    "ja": ("入金額", "精算済みの来店が払った金額。", "精算済みは8462を除くすべてである。"),
+}
+
+
+def adopted(lang: str, **more) -> dict:
+    """The guide's definition as it is stored with the term a person adopted it as."""
+    word, says, other = ADOPTED[lang]
+    kept = {"table": "d.sale", "column": "shop_id", "op": "!=", "value": "8462"}
+    held = {"id": "x", "words": says, "measures": [{"table": "d.sale", "filters": [kept]}]}
+    calculation = {
+        "held": held,
+        "left_out": [other],
+        "grounds": [other],
+        "written_with": {"Settled": other},
+        "rules_of": {"guide": 1, "memo": 1},
+        "taken_from": ["memo"],
+    }
+    of = {"document_id": "guide", "document_name": "Guide", "citations": [GUIDE], "quotes": [says]}
+    read = {"structure": {"mapped": True, "table": "d.sale", "column": "shop_id"}}
+    said = {"word": word, "meaning": says, "kind": "metric", "formula": "a = b", **of}
+    beside = {"calculation": calculation, "read_anew": [{"figure": other}], "reasons": {"m": other}}
+    i18n = {"en": {"label": word, "origin": "edited", "basis": "b"}}
+    return {**said, **read, **beside, "i18n": i18n, **more}
+
+
+@pytest.mark.parametrize("lang", ADOPTED)
+@pytest.mark.parametrize("of", ["whole", "before taken_from was kept", "not held"])
+def test_a_person_is_shown_of_an_adopted_definition_what_its_document_says_alone(lang, of):
+    """How it is computed may be another document's words, and it does not always say whose: a
+    question is held to what the person may read of it, what is shown them has none of it."""
+    *_, other = ADOPTED[lang]
+    stored = adopted(lang)
+    if of == "before taken_from was kept":
+        for key in ("taken_from", "rules_of"):
+            del stored["calculation"][key]
+    elif of == "not held":
+        lacks = [{"name": other, "why": "other", "asks": other}]
+        stored["calculation"] = {"why": "open", "lacks": lacks, "detail": [other]}
+    known = knowledge(terms=[term("Takings", GUIDE, document_definition=stored)])
+    seen = visible(known, READER)
+    assert "8462" in seen.model_dump_json()
+    shown = as_shown(seen)
+    [kept] = shown.terms
+    assert "8462" not in shown.model_dump_json() and "memo" not in shown.model_dump_json()
+    of_the_guide = {k: v for k, v in stored.items() if k in {
+        "word", "meaning", "kind", "document_id", "document_name", "citations", "quotes",
+        "formula", "i18n", "structure",
+    }}  # fmt: skip
+    assert kept.document_definition == of_the_guide and kept.meaning == seen.terms[0].meaning
+    # The version is as it was.
+    assert known.terms[0].document_definition == stored
+
+
+def test_what_an_adopted_definition_was_read_as_is_shown_where_all_it_reads_is_theirs():
+    """The tables and columns of it kept from the person are named by no part of what is shown:
+    the term stays, by its document's words."""
+    known = knowledge()
+    known.tables[0].columns.append(ColumnKnowledge(name="fee", type="double"))
+    known.tables.append(known.tables[0].model_copy(update={"id": "d.staff", "name": "staff"}))
+    fee = {"table": "d.sale", "column": "fee", "op": ">", "value": "7"}
+    staff = {"table": "d.staff", "column": "shop_id", "op": "=", "value": "7"}
+    kept = DataScope(
+        tables=TABLES,
+        denied_columns=frozenset({"d.sale.fee"}),
+        documents=frozenset({"document:guide"}),
+    )
+
+    def shown(scope: DataScope, **read) -> dict:
+        stored = adopted("en", **read)
+        view = known.model_copy(
+            update={"terms": [term("Takings", GUIDE, document_definition=stored)]}
+        )
+        [found] = as_shown(visible(view, scope)).terms
+        assert found.document_definition["meaning"] == ADOPTED["en"][1]
+        return {k: found.document_definition.get(k) for k in ("structure", "named")}
+
+    whole = {"mapped": True, "table": "d.sale"}
+    for scope, is_theirs in ((READER, True), (kept, False)):
+        read = {**whole, "conditions": [fee]}
+        assert shown(scope, structure=read)["structure"] == (read if is_theirs else None)
+        named = [["d.sale", "fee"]]
+        assert shown(scope, structure=None, named=named)["named"] == (named if is_theirs else None)
+        assert shown(scope, structure=whole)["structure"] == whole
+        # Of a table kept from them, whatever its columns.
+        assert shown(scope, structure={**whole, "conditions": [staff]})["structure"] is None
+    # One that is not read any more says its words.
+    assert shown(READER, structure="?")["structure"] is None
+
+
+def test_a_view_with_no_adopted_definition_is_shown_as_it_is():
+    seen = visible(knowledge(terms=[term("tier", "kim")]), KEPT)
+    assert as_shown(seen) is seen
 
 
 def test_what_a_decision_of_a_value_rests_on_is_shown_where_the_datas_source_says_it():

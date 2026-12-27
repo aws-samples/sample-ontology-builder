@@ -164,7 +164,7 @@ def test_one_read_before_its_own_document_s_rules_keeps_whose_words_it_is_taken_
     [found] = reader(KNOWN, [d], registered([d, line()]))
     assert found.calculation.rules_of == {} and found.calculation.taken_from == ["manual"]
     [found] = reader(KNOWN, [d], registered([d]))
-    assert found.calculation.taken_from is None
+    assert found.calculation.taken_from == []
 
 
 @pytest.mark.parametrize("why", ["turned down", "unread", "no document"])

@@ -5,18 +5,20 @@ counted as it says, the kinds of thing and the relations it introduces, the defi
 read beside them, its name and its text. All of it here says MARK. vera may read every
 table the documents are about, and neither document; ivan may read the same tables and was
 granted both, one by itself and one with its collection. Every GET route, every reading
-tool, every resource, and every prompt a question of theirs is answered with. Synthetic
-throughout."""
+tool, every resource, every prompt a question of theirs is answered with, and all the
+knowledge chat looks up for them. Synthetic throughout."""
 
 import asyncio
 import json
 import re
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from mcp.shared.uri_template import UriTemplate
+from strands.models import Model
 
 sys.path.insert(0, str(Path(__file__).parents[3] / "application" / "tests"))
 sys.path.append(str(Path(__file__).parents[3] / "core" / "tests"))
@@ -28,6 +30,7 @@ from application.documents.collection_store import Collection, CollectionImport
 from application.documents.collections import prefix
 from application.documents.document_store import outline_key, save_analysis, save_segment
 from application.knowledge import evidence
+from application.knowledge.chat_store import InMemoryChatRepository
 from application.knowledge.document_definitions import Comparer
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.knowledge_store import load_snapshot, publish_version
@@ -54,10 +57,13 @@ from core.knowledge.model import (
     TermRef,
     TextForm,
 )
+from core.knowledge.steward import Check
+from core.query.document_held import document_id
 from core.query.firewall import DataScope
 from core.sources.athena_glue import AthenaGlueConfig
 from knoria_api.auth import Principal
 from knoria_api.mcp_bridge import project_client
+from knoria_steward.conversation import Services, turn
 
 MARK = "zqx"
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
@@ -77,10 +83,40 @@ OF_THE_GUIDE = (
 )  # fmt: skip
 OF_THE_MANUAL = (
     "zqx manual", "zqx/manual", "zqx: of a manual", "zqx held", "zqx: of a collection",
-    "zqx: found in all of them", "zqx: a word to define", BAND,
+    "zqx: found in all of them", "zqx: a word to define", BAND, "zqx struck", "zqx: it strikes",
 )  # fmt: skip
 OF_BOTH = ("zqx several", "zqx: of several documents")
 LANGUAGES = ("en", "ja")
+# How the definition adopted from the policy is computed: with a code and a reason the manual
+# alone gives, and nothing that names the manual, as one was stored before that was kept.
+COMPUTED = {
+    "held": {
+        "id": document_id(GUIDE, "Zqx adopted"),
+        "term": "Zqx adopted",
+        "kind": "measures",
+        "table": "shop.vendor",
+        "whole": True,
+        "words": "zqx: adopted",
+        "measures": [
+            {
+                "aggregation": "count_distinct",
+                "table": "shop.vendor",
+                "column": "vendor_id",
+                "label": "Zqx adopted",
+                "filters": [
+                    {
+                        "table": "shop.vendor",
+                        "column": "active_flag",
+                        "op": "!=",
+                        "value": "Zqx struck",
+                    }
+                ],
+            }
+        ],
+    },
+    "grounds": ["zqx: it strikes these"],
+    "written_with": {"Approval band": "0" * 16},
+}
 
 COMPARER = Comparer(
     structure=lambda _snapshot, _tables, _word, meaning: (
@@ -143,6 +179,7 @@ def _said(known):
                         "meaning": "zqx: adopted",
                         "document_id": GUIDE,
                         "quotes": ["zqx: adopted"],
+                        "calculation": COMPUTED,
                     },
                 ),
                 term("Liked vendor", OWN, "alice", refers=flagged),
@@ -570,6 +607,82 @@ def every_resource(world, who: str) -> dict[str, str]:
     return asyncio.run(told())
 
 
+class LooksUp(Model):
+    """A model of the knowledge chat that looks one thing up and is done, with all each call
+    of it was sent."""
+
+    def __init__(self, kind: str, id: str):
+        self.asks = json.dumps({"kind": kind, "id": id})
+        self.sent: list[str] = []
+
+    def update_config(self, **config):
+        pass
+
+    def get_config(self):
+        return {}
+
+    async def structured_output(self, *args, **kwargs):
+        raise NotImplementedError
+        yield
+
+    async def stream(self, messages, *given, **more):
+        self.sent.append(json.dumps([messages, given, more], ensure_ascii=False, default=str))
+        first = len(self.sent) == 1
+        asked = {"toolUse": {"toolUseId": "t1", "name": "look_up"}}
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"start": asked if first else {}}}
+        said = {"toolUse": {"input": self.asks}} if first else {"text": "ok"}
+        yield {"contentBlockDelta": {"delta": said}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "tool_use" if first else "end_turn"}}
+
+
+def every_look_up(world, who: str) -> dict[str, str]:
+    """What the model of the knowledge chat is sent for `who`, by what it looks up: everything
+    the knowledge names, and either document. Less the name it asks by, which it is given back
+    though no such thing is there. Its services are the chat's own (knoria_steward.main): its
+    runner reads none of the documents' definitions."""
+    state = world.app.state
+    known = load_snapshot(state.artifacts, state.knowledge.active(world.project))
+    named = {
+        "term": [t.term for t in known.terms],
+        "concept": [c.name for c in known.concepts],
+        "metric": [m.id for m in known.metrics],
+        "table": [t.id for t in known.tables],
+        "document": [GUIDE, BUNDLED],
+    }
+    runner = replace(state.question_runner, definitions=None, definitions_revision=None)
+    services = Services(
+        projects=state.projects,
+        chats=InMemoryChatRepository(),
+        changes=state.knowledge_changes,
+        documents=state.documents,
+        questions=runner.questions,
+        artifacts=state.artifacts,
+        files=state.document_files,
+        snapshot=runner.snapshot,
+        read_by=runner.read_by,
+        relations=state.question_runner.relations,
+        measurer=lambda _project, _user: lambda _asked: Check(label="n"),
+        model_id="m",
+        region="ap-northeast-2",
+    )
+    asked = {"project_id": world.project, "message": "What is it?"}
+
+    async def told(kind: str, id: str) -> str:
+        model = LooksUp(kind, id)
+        async for _ in turn(replace(services, model=model), who, asked):
+            pass
+        assert len(model.sent) == 2, model.sent
+        return model.sent[-1].replace(id, "it")
+
+    return {
+        f"look_up {kind} {id}": asyncio.run(told(kind, id))
+        for kind, ids in named.items()
+        for id in ids
+    }
+
+
 def test_no_route_says_what_a_document_says_to_a_member_not_granted_it(world):
     told = {who: every_get(world, who) for who in ("alice", "vera", "ivan")}
     leaked = [path for path, text in told["vera"].items() if says(text)]
@@ -660,6 +773,17 @@ def test_no_tool_of_an_agent_says_what_a_document_says_to_a_member_not_granted_i
     } <= read
 
 
+def test_the_knowledge_chat_is_told_what_a_document_says_for_who_may_read_it_alone(world):
+    told = {who: every_look_up(world, who) for who in ("alice", "vera", "ivan")}
+    leaked = [name for name, text in told["vera"].items() if says(text)]
+    assert not leaked, {n: _around(told["vera"][n]) for n in leaked}
+    named = [name for name, text in told["vera"].items() if (GUIDE in text or BUNDLED in text)]
+    assert not named, {n: _around(told["vera"][n], GUIDE) for n in named}
+    adopted = "look_up term Zqx adopted"
+    for who in ("alice", "ivan"):
+        assert "zqx: adopted" in told[who][adopted], who
+
+
 def test_no_resource_says_what_a_document_says_to_a_member_not_granted_it(world):
     told = {who: every_resource(world, who) for who in ("alice", "vera", "ivan")}
     leaked = [name for name, text in told["vera"].items() if says(text)]
@@ -691,7 +815,7 @@ def test_a_member_granted_one_of_the_documents_is_told_what_that_one_says(
 
     def told(reader: str) -> dict[str, str]:
         found = every_get(world, reader) | every_tool(world, reader)
-        found |= every_resource(world, reader)
+        found |= every_resource(world, reader) | every_look_up(world, reader)
         for text in (ASKED, BANDED):
             asked, sent = world.ask(reader, text)
             found[text] = json.dumps([asked, world.read(reader, asked["id"])]) + sent

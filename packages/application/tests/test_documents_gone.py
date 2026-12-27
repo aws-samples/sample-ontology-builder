@@ -502,6 +502,47 @@ def test_what_is_read_again_is_what_took_something_from_one_that_is_gone():
     assert rows == {"took", "beside", "before", "own", "gone"}
 
 
+def test_one_whose_rule_is_gone_is_its_words_for_who_may_not_read_who_defines_a_word_of_it():
+    """As for everyone: its sentence is less than what it was read with, and is no figure of it.
+    Who may not read the one that ruled of it is given it as before any rule was read."""
+    fee = {"table": "dw.repairs", "column": "fee", "aggregation": "sum"}
+    taken = {"taken_from": ["memo", "manual"], "words_from": ["manual"]}
+    read = ReadCalculation(held={"id": "x"}, rules_of={"guide": 1, "memo": 1}, **taken)
+    took = held_with("guide", None, {}, structure={"mapped": True, **fee}, usable=True)
+    records = registered([took.model_copy(update={"calculation": read})])
+    left = pending(records, "p", usable=lambda _project, asked: {*asked} - {"memo"})
+    for unread, as_words in (("manual", True), ("memo", False)):
+        _, [d] = held_in_view(KNOWN, left, whole=False, reads=lambda at, no=unread: at != no)
+        assert (d.structure is None, d.read_as_words) == (as_words, as_words)
+
+
+def test_one_made_of_a_word_that_is_gone_is_read_again_but_where_someone_adopted_the_word():
+    """Whether it may be used meanwhile, the word's definitions tell (document_calculation.
+    as_read): it is left with what it was read as. A word adopted as a term is a person's, and
+    a question is given it: read again, the figure would be one of a word nobody defines."""
+    of_memo = {"taken_from": ["memo"], "rules_of": {"built": 1, "memo": 1}}
+    of_memo["written_with"] = {"Settled": "0" * 16}
+    held = {"held": {"id": "x"}, **of_memo}
+    built = held_with("built", ["memo"], {}).model_copy(
+        update={"calculation": ReadCalculation(**held, words_from=["memo"])}
+    )
+    ruled_too = held_with("ruled", ["memo"], {}).model_copy(
+        update={"calculation": ReadCalculation(**held)}
+    )
+    settled = said("Settled", "Paid in full.", document_id="memo", candidate_id="c-memo")
+    records = registered([built, ruled_too, settled])
+
+    def usable(_project: str, asked: Any) -> set[str]:
+        return {*asked} - {"memo"}
+
+    assert read_with_one_gone(records, "p", usable) == ["built", "ruled"]
+    left = {d.document_id: d.calculation for d in pending(records, "p", usable=usable)}
+    assert left["built"] == built.calculation and left["ruled"].held is None
+    key = "CANDIDATE#c-memo"
+    records.transact("p", {key: records.get("p", key).revision}, {key: {"status": "adopted"}})
+    assert read_with_one_gone(records, "p", usable) == ["ruled"]
+
+
 def test_a_document_is_there_as_its_people_see_it_whatever_is_done_to_it_now():
     """Analysed again, it is as it was published until that is done; one no analysis of was ever
     published says nothing, and one whose reading was rejected neither."""

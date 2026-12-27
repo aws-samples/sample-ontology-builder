@@ -1702,19 +1702,40 @@ def _while_there(d: DocumentDefinition, there: Container[str]) -> DocumentDefini
     if read is None or all(at in there for at in _stands_on(d)):
         return d
     of_none = ReadCalculation(
-        why="rules_unread", rules_of=read.rules_of, taken_from=read.taken_from
+        why="rules_unread",
+        rules_of=read.rules_of,
+        taken_from=read.taken_from,
+        words_from=read.words_from,
     )
     return d.model_copy(update={"calculation": of_none})
 
 
 def read_with_one_gone(records: ExpansionRepository, project: str, usable: Usable) -> list[str]:
     """The documents with a definition computed by what one says that is there no more, by id:
-    its calculations are to be read again (application/documents/documents_gone)."""
-    held = [d for d in listed(records, project) if _stands_on(d)]
-    asked = dict.fromkeys(at for d in held for at in (d.document_id, *_stands_on(d)))
+    its calculations are to be read again (application/documents/documents_gone). Not for a word
+    whose meaning alone that one gave and a person adopted as a term: a question is given it."""
+    all_ = listed(records, project)
+    held = [(d, read) for d in all_ if (read := d.calculation) is not None and read.comes_from]
+    asked = dict.fromkeys(at for d, read in held for at in (d.document_id, *read.comes_from))
     there = usable(project, asked.keys())
-    left = [d for d in held if d.document_id in there and _while_there(d, there) is not d]
-    return sorted({d.document_id for d in left})
+    if all(at in there for at in asked):
+        return []
+    adopted = {
+        row.key.removeprefix(CANDIDATE)
+        for row in every(records, project, CANDIDATE)
+        if row.data.get("status") == "adopted"
+    }
+    terms = {(d.document_id, d.word) for d in all_ if d.candidate_id in adopted}
+
+    def gone(read: ReadCalculation) -> bool:
+        words = [
+            at
+            for at in read.words_from
+            if not any((at, word) in terms for word in read.written_with)
+        ]
+        return any(at not in there for at in (*read.stands_on, *words))
+
+    return sorted({d.document_id for d, read in held if d.document_id in there and gone(read)})
 
 
 def as_written(d: DocumentDefinition) -> tuple[Any, ...]:

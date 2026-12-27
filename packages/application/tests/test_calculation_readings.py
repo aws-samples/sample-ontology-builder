@@ -405,12 +405,74 @@ def test_the_rules_of_another_document_s_word_are_given_and_pinned(reader, monke
     assert asked == [("Reach", ["Span"], rules)]
     assert found.calculation is not None
     assert found.calculation.rules_of == {"guide": 1, "manual": 1}
-    # A person who may not read the manual is not given it; one it rules nothing of is.
-    assert found.calculation.taken_from == ["manual"]
+    # A person who may not read the manual is not given it; of one it rules nothing of, whether
+    # they are told what the word means decides.
+    assert found.calculation.taken_from == found.calculation.stands_on == ["manual"]
     ruled(reader, "manual", {})
     [found] = reader(KNOWN, [reach], records)
     assert found.calculation.rules_of == {"guide": 1, "manual": 1}
-    assert found.calculation.taken_from == []
+    assert found.calculation.taken_from == ["manual"] and found.calculation.stands_on == []
+
+
+# A figure the guide defines, the word it is made of, what that means and a rule of it.
+MADE_OF = {
+    "en": (
+        "Reach",
+        "The Span of a move, twice.",
+        "Span",
+        "How far apart its ends are.",
+        "is whole.",
+    ),
+    "ko": ("도달", "이동폭을 두 배 한 것.", "이동폭", "양 끝이 떨어진 거리.", "은 정수이다."),
+    "ja": ("到達", "移動幅を二倍したもの。", "移動幅", "両端が離れた距離。", "は整数である。"),
+}
+
+
+@pytest.mark.parametrize("lang", MADE_OF)
+@pytest.mark.parametrize(
+    ("tell", "rule", "taken", "words"),
+    [
+        # The manual alone says what the word means, and rules nothing of it.
+        (["manual"], [], ["manual"], ["manual"]),
+        # It rules of it too: more is taken of it than what a word means.
+        (["manual"], ["manual"], ["manual"], []),
+        # Two say it alike, one of them ruling of it.
+        (["manual", "notes"], [], ["manual", "notes"], ["manual", "notes"]),
+        (["manual", "notes"], ["notes"], ["notes", "manual"], ["manual"]),
+        # Its own document says what it means, whoever says so too.
+        (["guide", "manual"], [], [], []),
+        (["guide", "manual"], ["manual"], ["manual"], []),
+        (["guide"], [], [], []),
+    ],
+)
+def test_a_calculation_keeps_the_documents_that_say_what_a_word_it_is_made_of_means(
+    reader, monkeypatch, lang, tell, rule, taken, words
+):
+    word, says, part, means, ruling = MADE_OF[lang]
+    d = definition(word, meaning=says).model_copy(update={"candidate_id": "c"})
+    parts = [
+        definition(part, of, means).model_copy(update={"candidate_id": f"c-{of}"}) for of in tell
+    ]
+    for of in ("manual", "notes"):
+        reader.documents.put_new(published(of))
+    for of in ("guide", "manual", "notes"):
+        # In a sentence of its own document's: where the word is of its definition alone.
+        ruled(reader, of, {f"{part} {ruling}": part} if of in rule else {}, means)
+    held = {"id": "x", "table": "dw.moves", "measures": []}
+
+    def read(_client, _model, _snapshot, d, named, _shown, _rules, **_: Any) -> ReadCalculation:
+        return ReadCalculation(held=held, written_with={o.word: o.meaning for o in named})
+
+    monkeypatch.setattr(module.dc, "read", read)
+    records = registered([d, *parts])
+    stated = [d, *(p for p in parts if p.document_id == "guide")]
+    [found, *_] = reader(KNOWN, stated, records)
+    kept = found.calculation
+    assert kept is not None and [*kept.written_with] == [part]
+    assert kept.taken_from == taken and kept.words_from == words
+    # Read again from what was kept of the reading: of the same documents.
+    [again, *_] = reader(KNOWN, stated, records)
+    assert again.calculation == kept
 
 
 def summed(d: DocumentDefinition, column: str = "distance", **more: Any) -> ReadCalculation:

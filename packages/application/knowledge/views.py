@@ -16,23 +16,31 @@ from collections.abc import Iterable
 
 from application.artifacts import ArtifactStore
 from application.knowledge import evidence
-from core.knowledge.document_definitions import DocumentDefinition, documents_in
+from core.knowledge.document_definitions import DocumentDefinition, as_shown, documents_in
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.wording import Words, items, spoken, target_of, unread, without
 from core.query.firewall import EVERYTHING, DataScope, visible
 
 
 def view_of(
-    artifacts: ArtifactStore, whole: KnowledgeSnapshot, scope: DataScope
+    artifacts: ArtifactStore,
+    whole: KnowledgeSnapshot,
+    scope: DataScope,
+    *,
+    asking: bool = False,
 ) -> KnowledgeSnapshot:
     """`whole`, a version's knowledge as it is stored, as a person of `scope` may see it.
     Its evidence is read for a person kept to part of the data alone: one of all of it reads
     every document. Evidence that cannot be read is no leave to show what it would say:
-    the read fails, and with it what was asked."""
+    the read fails, and with it what was asked. `asking`: to compute a question by, with how the
+    definitions adopted from documents are computed, for who asks to hold to what the person may
+    read of them (document_definitions.held_in_view); else none of that is in it (as_shown)."""
     if scope == EVERYTHING:
         return whole
     kept = evidence.read(artifacts, whole.project_id, whole.version)
-    return visible(whole, scope, words=evidence.words_of(kept, whole), own=evidence.persons(kept))
+    words, own = evidence.words_of(kept, whole), evidence.persons(kept)
+    view = visible(whole, scope, words=words, own=own)
+    return view if asking else as_shown(view)
 
 
 def words_in(artifacts: ArtifactStore, whole: KnowledgeSnapshot, scope: DataScope) -> Words:

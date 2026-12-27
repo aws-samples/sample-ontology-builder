@@ -157,10 +157,13 @@ class ReadCalculation(BaseModel):
     rules_of: dict[str, int] = Field(default={}, exclude_if=lambda v: not v)
     # The file of each of those, by its hash: analysed again, it rules what it did.
     rules_in: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
-    # The other documents something of it is taken from: a rule it was read with, or what a code
-    # it reads is, said by none of its own. Who may not read one of them is not given it
-    # (scoped). None: read before that was kept, and it may be any of `rules_of`.
+    # The other documents something of it is taken from: a rule it was read with, what a code it
+    # reads is, or a word it is made of, said by none of its own. None: read before that was
+    # kept, and it may be any of `rules_of`.
     taken_from: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Those of them that give it no more than what a word it is made of means: whether that is
+    # said still, and to whom, the definitions a question is given tell (written_with).
+    words_from: list[str] = Field(default=[], exclude_if=lambda v: not v)
     # The digest of all the words it was read from, its own and those given beside them: read
     # again from the same, another figure is another reading of them, no news.
     given: str = Field(default="", exclude_if=lambda v: not v)
@@ -178,11 +181,16 @@ class ReadCalculation(BaseModel):
     otherwise: list[str] = Field(default=[], exclude_if=lambda v: not v)
 
     @property
-    def stands_on(self) -> list[str]:
-        """The documents something of it is taken from: it is computed so while each of them is
-        there, for who may read them all. Of one read before those were kept, all it was read
-        with."""
+    def comes_from(self) -> list[str]:
+        """The documents something of it is taken from. Of one read before those were kept, all it
+        was read with."""
         return list(self.rules_of if self.taken_from is None else self.taken_from)
+
+    @property
+    def stands_on(self) -> list[str]:
+        """Of those, the ones that give it more than a word's meaning: it is computed so while
+        each of them is there, for who may read them all."""
+        return [at for at in self.comes_from if at not in self.words_from]
 
 
 class WeightRoute(BaseModel, frozen=True):
@@ -1368,6 +1376,46 @@ def _adopted_as_theirs(
     if all(now is t for now, t in zip(terms, snapshot.terms, strict=True)):
         return snapshot
     return snapshot.model_copy(update={"terms": terms})
+
+
+# What of a document's definition that document says itself: its words, where they stand, and the
+# formula it writes.
+_SAID = frozenset(
+    {
+        "word", "meaning", "kind", "document_id", "document_name", "citations", "quotes",
+        "formula", "i18n",
+    }
+)  # fmt: skip
+
+
+def as_shown(view: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """The view of a person kept to part of the data (firewall.visible) where it is shown or told
+    them, and no question of theirs is computed: each term adopted from a document with what that
+    document says. What it is computed by may be taken from documents they may not read, and one
+    read before those were kept does not say so: only a question holds that to what they may read
+    (scoped), and nobody is shown it. The tables and columns its sentence was read as are theirs
+    where they may read them all (within_view)."""
+
+    def shown(t: TermKnowledge) -> TermKnowledge:
+        if (stored := t.document_definition) is None:
+            return t
+        said = {key: part for key, part in stored.items() if key in _SAID}
+        read = {key: stored[key] for key in ("structure", "named") if stored.get(key)}
+        if read and _is_within(view, said | read):
+            said |= read
+        return t.model_copy(update={"document_definition": said})
+
+    if all(t.document_definition is None for t in view.terms):
+        return view
+    return view.model_copy(update={"terms": [shown(t) for t in view.terms]})
+
+
+def _is_within(view: KnowledgeSnapshot, stored: dict[str, Any]) -> bool:
+    """Whether a definition as stored reads nothing kept from the view's person."""
+    try:
+        return within_view(view, DocumentDefinition.model_validate(stored))
+    except ValueError:
+        return False
 
 
 def held_in_view(

@@ -11,21 +11,26 @@ and wording."""
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from application.artifacts import InMemoryArtifactStore
+from application.knowledge.change_store import ChangeSet, InMemoryChangeRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from application.projects.source_store import InMemorySourceRepository
 from application.questions.conversation_state import with_documents
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import InMemoryQuestionRepository
+from application.questions.verified_examples import PickedCases
 from core.analysis.json_text import JsonField
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     ReadCalculation,
     within_view,
 )
+from core.knowledge.edit import TermAdd
 from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
@@ -35,6 +40,7 @@ from core.knowledge.model import (
     TermKnowledge,
     TextForm,
 )
+from core.query.document_held import document_id
 from core.query.firewall import EVERYTHING, DataScope
 
 NOW = datetime(2026, 12, 2, tzinfo=UTC)
@@ -245,6 +251,95 @@ def test_a_term_adopted_from_a_definition_out_of_the_view_leaves_it(runner):
     assert {t.term for t in view.terms} == {"완료 결제 금액"}
     whole = runner.snapshot("p", scope=EVERYTHING)
     assert {t.term for t in whole.terms} == {"완료 결제 금액", "VIP 카드 등급"}
+
+
+def computed_by(word: str, of: list[str], value: str = "8462") -> DocumentDefinition:
+    """The guide's figure of the payments, its calculation leaving out a value that `of` said."""
+    held = {
+        "id": document_id("guide", word), "term": word, "kind": "measures", "table": PAYMENT,
+        "words": "-", "whole": True,
+        "measures": [{"table": PAYMENT, "aggregation": "sum", "column": "amount", "label": word,
+                      "filters": [{**condition(PAYMENT, "status", value), "op": "!="}]}],
+    }  # fmt: skip
+    return defined(word, table=PAYMENT, aggregation="sum", column="amount").model_copy(
+        update={
+            "kind": "metric",
+            "calculation": ReadCalculation(
+                held=held,
+                rules_of=dict.fromkeys(["guide", *of], 1),
+                taken_from=of,
+            ),
+        }
+    )
+
+
+@pytest.mark.parametrize("of", [["memo"], []])
+def test_how_an_adopted_definition_is_computed_is_given_a_question_alone(of):
+    """A person kept to part of the data reads a term adopted from the guide. By what another
+    document said of it their question is computed where they may read that one too; the
+    knowledge chat, whose runner reads no definitions, and every page of the knowledge are told
+    none of it, of whichever document it is, nor of a term of theirs that waits for review."""
+    term = adopted("결제 합계", computed_by("결제 합계", of))
+    waiting = adopted("결제 총액", computed_by("결제 총액", of))
+    data = knowledge().model_copy(update={"terms": [term]})
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(artifacts, versions, data, origin="t", applied="automatic", replaces=None)
+    changes = InMemoryChangeRepository()
+    changes.put(
+        ChangeSet(
+            id="c", project_id="p", title="t", changes=[TermAdd(term=waiting)], author="bob",
+            created_at=NOW, status="pending", base_version=1,
+        )
+    )  # fmt: skip
+    both = replace(SCOPE, documents=SCOPE.documents | {"document:memo"})
+
+    def told(scope: DataScope, definitions: Any) -> dict[str, bool]:
+        """Each term, and whether how it is computed is with it."""
+        snapshot = QuestionRunner(
+            InMemoryQuestionRepository(),
+            versions,
+            artifacts,
+            InMemorySourceRepository(),
+            "unused",
+            model_client=unused,
+            query_factory=unused,
+            changes=changes,
+            scopes=lambda _project, _user: scope,
+            definitions=definitions,
+        ).snapshot("p", "bob")
+        assert ("8462" in snapshot.model_dump_json()) == any(
+            (t.document_definition or {}).get("calculation") for t in snapshot.terms
+        )
+        return {t.term: "calculation" in (t.document_definition or {}) for t in snapshot.terms}
+
+    every = {term.term: True, waiting.term: True}
+    none = dict.fromkeys(every, False)
+    for scope in (SCOPE, both):
+        assert told(scope, None) == none
+        assert told(scope, lambda _project: []) == (none if of and scope is SCOPE else every)
+    # Who reads all of the data reads every document.
+    assert told(EVERYTHING, None) == told(EVERYTHING, lambda _project: []) == every
+
+
+def test_a_confirmed_case_is_read_with_what_its_asker_s_question_was(monkeypatch, runner):
+    """How an adopted definition is computed among it: without, every case of a person kept to
+    part of the data was read otherwise than its question had been, and shown to nobody."""
+    seen: list[Any] = []
+
+    class Cases:
+        def __init__(self, *_of: Any) -> None: ...
+
+        def picked(self, _project: str, _text: str, _asker: Any, now: Any, *_: Any, **__: Any):
+            seen.append(now())
+            return PickedCases()
+
+    monkeypatch.setattr("application.questions.question_runner.VerifiedExamples", Cases)
+    runner.knowledge_search = SimpleNamespace(index_records=None, embed=None)
+    runner.cases("p", "결제 합계", knowledge(), SCOPE, None, object())
+    [now] = seen
+    term = adopted("결제 합계", computed_by("결제 합계", []))
+    whole = knowledge().model_copy(update={"terms": [term]})
+    assert now.view(whole, SCOPE).terms == [term]
 
 
 def test_what_a_document_says_beside_a_synonym_is_theirs_who_may_read_the_document():

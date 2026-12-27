@@ -104,6 +104,7 @@ from application.refusals import Refused
 from core.documents.model import Document
 from core.knowledge.document_definitions import (
     DocumentDefinition,
+    as_shown,
     documents_in,
     held_in_view,
     read_unread,
@@ -1536,7 +1537,7 @@ class QuestionRunner(TermLearning, NewestData):
                     knowledge = snapshot
                 held = self._definitions_held(project_id) if self.definitions is not None else []
                 definitions = None if held is None else read_unread(knowledge, held)
-                seen = partial(view_of, self.artifacts)
+                seen = partial(view_of, self.artifacts, asking=True)
                 whole.append(Current(knowledge, definitions, seen, scope.collected))
             return whole[0]
 
@@ -1584,7 +1585,7 @@ class QuestionRunner(TermLearning, NewestData):
                 "볼 수 있는 행을 정한 규칙이 가리키던 대상을 지금 지식에서 찾을 수 없어 데이터를 "
                 "읽지 않습니다. 프로젝트 소유자에게 데이터 범위를 다시 정해 달라고 해 주세요."
             )
-        snapshot = view_of(self.artifacts, whole, within)
+        snapshot = view_of(self.artifacts, whole, within, asking=True)
         if within != EVERYTHING:
             tables, columns = hidden(whole, snapshot)
             snapshot._hidden = (frozenset(tables), frozenset(columns))
@@ -1612,6 +1613,10 @@ class QuestionRunner(TermLearning, NewestData):
                 snapshot, held, whole=within == EVERYTHING, reads=within.reads_document
             )
             snapshot._document_definitions = found
+        elif within != EVERYTHING:
+            # What nothing holds to the documents they may read is not told them (the knowledge
+            # chat's runner reads no definitions).
+            snapshot = as_shown(snapshot)
         revisions = load_revisions(self.artifacts, snapshot) if snapshot.source_context else []
         ordinary = (
             self.field_dictionaries(whole, snapshot, user, within)
