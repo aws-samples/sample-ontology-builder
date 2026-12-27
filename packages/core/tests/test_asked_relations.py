@@ -15,6 +15,7 @@ from test_same_rows import held_by_files, joined, measured
 
 from core.analysis.athena import QueryFailed
 from core.knowledge.document_definitions import CalculationLack, ReadCalculation
+from core.knowledge.model import ValueLabel
 from core.knowledge.same_rows import (
     CARRIED,
     MOST,
@@ -408,6 +409,18 @@ def test_what_one_reading_asked_stays_with_the_one_that_is_held():
     for records in ((asks,), (asks, whole)):
         found, calls = read(apart, *records)
         assert (found.held, found.why, calls) == (None, "open", 1)
+
+
+def test_what_it_was_asked_before_is_answered_beside_the_question():
+    """A code called "daily", which the words say in passing: asked of it once, the reading that
+    then asks by which relation as well is not asked of it again."""
+    known = measured(library(), rows()).model_copy(deep=True)
+    [copy_id] = [c for t in known.tables if t.id == LOANS for c in t.columns if c.name == "copy_id"]
+    copy_id.value_labels = {"c1": ValueLabel(meaning="daily")}
+    whole, asks = asking(), asking(which(BY_COPY, BY_DESK))
+    found, calls = read(known, whole, asks, whole, asks)
+    assert found.held is not None and calls == 4
+    assert [sorted(q.ways) for q in found.settled] == [[BY_COPY, BY_DESK]]
 
 
 def test_each_of_several_questions_is_to_stand():

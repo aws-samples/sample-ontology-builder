@@ -967,6 +967,75 @@ def test_a_code_of_a_table_a_definition_does_not_read_is_said_in_passing():
     assert fault.code == "code_uncounted" and "(called off)" in fault.said
 
 
+# What a figure is, a rule of its rows, and the common word of that rule that is what a code is
+# called by as well.
+IN_PASSING = {
+    "en": (
+        "Takings are the prices of the stays.",
+        "A stay is of the day its guest was expected to arrive.",
+        "expected",
+    ),
+    "ko": ("매출은 숙박 요금의 합이다.", "숙박은 손님이 오기로 예정된 날의 것이다.", "예정"),
+    "ja": ("売上は料金の合計である。", "宿泊は、客の到着が予定された日のものである。", "予定"),
+}
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["of a rule", "of its own words"])
+@pytest.mark.parametrize("language", IN_PASSING)
+def test_a_name_said_in_passing_is_asked_of_once_and_so_answered(language, own):
+    """No code tells a name from the common word it is: a reading that wrote the same after it
+    was asked was lost for it, and what each of 15 lost so computed was right (2026-12-28)."""
+    figure, rule, called = IN_PASSING[language]
+    view = called_so({"hotel.stays": called})
+    takings = definition("Takings", *([figure, rule] if own else [figure]), kind="metric")
+    use = {} if own else {"rules": uses("computed")}
+    total = measures(over("sum", "Takings", column="price"), **use)
+    left = over("sum", "Takings", where("!=", "X"), column="price")
+    kept = measures(left, codes=[quoted("X", called)], **use)
+    code = "code_uncounted" if own else "rule_uncounted"
+    rows = {"hotel.stays": [stay("a", "D", price=70.0), stay("b", "X", price=20.0)]}
+
+    def read(*records: dict) -> Any:
+        """What two readings of three hold, by what it comes to; else why none does."""
+        model = Writes(*records)
+        rules = [] if own else [Rule(rule)]
+        found = dc.read(model, "m", view, takings, [takings], "the catalog", rules)
+        assert not model.records
+        # Each is told of it once, and in the same words as ever.
+        said = [m["content"][0]["toolResult"]["content"][0]["text"] for m in model.asked[1][2:]]
+        assert len(said) == 1 and f"{called})" in said[0]
+        if found.held is None:
+            return found.why
+        return run(view, dc.alone(HeldDefinition.model_validate(found.held)), rows)
+
+    [fault] = held_to_words(view, takings, [], as_written(total), [] if own else [Rule(rule)])
+    assert fault.code == code and len(fault.asks) == 1
+    assert read(total, total, total, total) == [(90.0,)]
+    # Mended, it is held as it is then; and what one insists on is one reading's word.
+    assert read(total, kept, kept) == read(total, total, kept, kept) == [(70.0,)]
+    assert read(total, total, kept, total, total) == [(90.0,)]
+
+
+def test_what_was_not_asked_of_a_name_is_not_answered():
+    view = hotel(names=[("B", "expected"), ("X", "called off")])
+    day = Rule("A stay is of the day its guest was expected to arrive.")
+    total = over("sum", "Takings", column="price")
+
+    def read(*each: tuple[str, str]) -> ReadCalculation:
+        model = Writes(*(measures(total, rules=uses(*two)) for two in each))
+        found = dc.read(model, "m", view, TAKINGS, [TAKINGS], "the catalog", [day, OFF])
+        assert not model.records
+        return found
+
+    one, said = ("computed", "asked"), ("computed", "computed")
+    # Asked of the one, it says as much of the other: that one it was not asked of.
+    assert read(one, said, one, said).why == "rule_uncounted"
+    # Asked of both, it is taken at its word for both; and says of one that it is not written.
+    assert read(said, said, said, said).held is not None
+    found = read(said, ("computed", "unwritten"))
+    assert (found.held, found.why, [x.name for x in found.lacks]) == (None, "open", [OFF.says])
+
+
 # Words that call a code by its name, as each language says it of a thing, that name, and what
 # another code of the column and a third are called.
 CALLED = {

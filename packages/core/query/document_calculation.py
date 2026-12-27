@@ -62,7 +62,8 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   they write it), or a code the documents name with the words quoted that mean it (`_values`),
   which are not the name of another code of the column (`_quoted_of_another`);
   and a rule said to be carried out that names a code is one it reads that code's column for
-  (`_uncounted`), and so is what the definition's own sentence says of one (`_own_uncounted`);
+  (`_uncounted`), and so is what the definition's own sentence says of one (`_own_uncounted`).
+  That is asked of a reading once: a code's name may be a common word, said in passing;
 - a day from which on the words say rows are counted so, with nothing said of those before it,
   is one they write, told by a date the catalog holds of those rows, and no condition of the
   calculation is on it (`_from_day`): it stands beside what is computed (HeldDefinition.since).
@@ -934,6 +935,9 @@ class Fault:
 
     code: str
     said: str
+    # What it asks of, where code cannot tell for sure that it is wrong: a reading told of it
+    # once that writes the same of it again has answered (_once).
+    asks: frozenset[str] = frozenset()
 
 
 TOOL = "record_calculation"
@@ -1531,7 +1535,8 @@ def _once(
     """One reading, each kind of fault of it told once: what comes to light when one is
     mended was not told, and what is written again after it was told is not mended by
     telling it more (2026-12-26: a name no column has took the one telling, and what it
-    computed was lost three times to the next fault)."""
+    computed was lost three times to the next fault). What a fault only asks (Fault.asks) is
+    answered by what is written after it."""
     given = _given(d, named, rules, headings, answers)
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": json.dumps(given, ensure_ascii=False)}]}
@@ -1542,16 +1547,19 @@ def _once(
             {**given, "check_repeats": True}, ensure_ascii=False
         )
     told: set[str] = set()
+    answered: set[str] = set()
     while True:
         wrote = ask(messages)
         if wrote is None:
             return ReadCalculation(why="unwritten")
-        found = held_to_words(view, d, named, wrote, rules, headings)
+        found = held_to_words(view, d, named, wrote, rules, headings, answered)
         if isinstance(found, ReadCalculation):
             if _ONLY_FILLED.code in told and _held_by_what_is_filled(found):
                 # That the words tell rows by it after all is said for having been told.
                 return ReadCalculation(why=_ONLY_FILLED.code, detail=[_ONLY_FILLED.said])
-            found = _but_for_relations(view, d, named, wrote, rules, headings, found, read_rows)
+            found = _but_for_relations(
+                view, d, named, wrote, rules, headings, found, read_rows, answered
+            )
             found._but_for = _but_for_its_word(view, d, named, wrote, rules, headings, found)
             if found.pair is not None:
                 # A repeated first answer cannot itself confirm the counterfactual.
@@ -1566,6 +1574,7 @@ def _once(
                 why=found[0].code, detail=detail, lacks=_asks(_open_classes(wrote))
             )
         told |= codes
+        answered.update(*(f.asks for f in found))
         messages += _sent_back(wrote, found, len(messages) // 2)
 
 
@@ -1578,6 +1587,7 @@ def _but_for_relations(
     headings: Mapping[str, str],
     found: ReadCalculation,
     read_rows: asked_relations.ReadRows | None = None,
+    answered: Set[str] = frozenset(),
 ) -> ReadCalculation:
     """What a reading holds where all it asks is which relation is meant, of relations that
     every one take each row to one row (core.query.asked_relations): what it computes is told
@@ -1587,7 +1597,7 @@ def _but_for_relations(
     asked = _recorded(wrote).missing
     if not asked or not all(lack.ways for lack in asked):
         return found
-    whole = held_to_words(view, d, named, {**wrote, "missing": []}, rules, headings)
+    whole = held_to_words(view, d, named, {**wrote, "missing": []}, rules, headings, answered)
     if not isinstance(whole, ReadCalculation) or whole.held is None:
         return found
     read_by = _read_by(view, HeldDefinition.model_validate(whole.held))
@@ -1697,9 +1707,11 @@ def held_to_words(
     wrote: dict[str, Any],
     rules: Sequence[Rule] = (),
     headings: Mapping[str, str] | None = None,
+    answered: Set[str] = frozenset(),
 ) -> ReadCalculation | list[Fault]:
     """What the model wrote of `d` as a calculation held (or what it says is missing), or
-    every fault of it. `view`: the knowledge with its JSON fields as columns."""
+    every fault of it. `view`: the knowledge with its JSON fields as columns. `answered`: what it
+    was asked before (Fault.asks) and has written this after."""
     try:
         record = _recorded(wrote)
     except ValidationError as error:
@@ -1723,10 +1735,10 @@ def held_to_words(
     if record.kind == "none" or record.missing or (about and not _told_beside(record.classes)):
         lacks = [*record.missing, *limits]
         return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
-    answered = _uses(len(told), record.stated)
+    stated = _uses(len(told), record.stated)
     use = _uses(len(rules), record.rules)
     if unwritten := [
-        *_unwritten([own_words(p) for p in told], answered),
+        *_unwritten([own_words(p) for p in told], stated),
         *_unwritten([r.says for r in rules], use),
     ]:
         lacks = [*unwritten, *limits]
@@ -1788,21 +1800,27 @@ def held_to_words(
         lacks = [*chosen, *limits]
         return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
     # Another statement, or a rule, that it carries out may take some rows from the formula.
-    more = bool(carried) or list(answered.values()).count("computed") > 1
+    more = bool(carried) or list(stated.values()).count("computed") > 1
     same = _formula(d, named, reading, apart=more)
     faults = [
         *_how_said(view, d, reading, whole),
-        *_unanswered(
-            "statement", "`stated`, one against another with its number in `of`", answered
-        ),
+        *_unanswered("statement", "`stated`, one against another with its number in `of`", stated),
         *_unanswered("rule", "`rules`", use),
         *_undated("`definition`", [(own_words(p),) * 2 for p in told], reading),
         *_undated("`rules`", [(r.words(), r.quote or r.says) for r in rules], reading),
         *_uncounted(
-            view, "`definition`", [(own_words(p), "") for p in told], answered, (d, *named), reading
+            view,
+            "`definition`",
+            [(own_words(p), "") for p in told],
+            stated,
+            (d, *named),
+            reading,
+            answered,
         ),
-        *_uncounted(view, "`rules`", [(r.says, r.quote) for r in rules], use, (d, *named), reading),
-        *([] if told else _own_uncounted(view, d, named, reading)),
+        *_uncounted(
+            view, "`rules`", [(r.says, r.quote) for r in rules], use, (d, *named), reading, answered
+        ),
+        *([] if told else _own_uncounted(view, d, named, reading, answered)),
         *([] if same is not False else [_FORMULA_APART]),
         *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
         *_filled(reading),
@@ -2427,13 +2445,21 @@ def _uncounted(
     use: dict[int, str],
     defined: Sequence[DocumentDefinition],
     reading: Reading,
+    answered: Set[str],
 ) -> list[Fault]:
     """The rules (or statements) said to be carried out that name a code as the documents
     call it, where the calculation reads no column holding a code of that name: "those
     called off are left out" is not done by one that never looks whether a stay was. `given`:
-    each as the analysis words it, and in the document's own words where those are others."""
+    each as the analysis words it, and in the document's own words where those are others.
+
+    The name may be said in passing, or be a common word ("expected"), which no code can tell: a
+    reading asked of it that says again it carries the rule out is taken at its word."""
     named = _codes_unread(view, defined, reading)
-    found = {n: named(ways) for n, ways in enumerate(given, 1) if use[n] == "computed"}
+    found = {
+        n: [name for name in named(ways) if f"{n} of {where}: {name}" not in answered]
+        for n, ways in enumerate(given, 1)
+        if use[n] == "computed"
+    }
     told = "; ".join(f"{n} of {where}: {', '.join(names)}" for n, names in found.items() if names)
     if not told:
         return []
@@ -2445,6 +2471,7 @@ def _uncounted(
             "Named in passing, the clause is quoted in `left_out`; a rule the number is the "
             "same without is unchanged, and one that changes it and cannot be written, "
             "unwritten",
+            frozenset(f"{n} of {where}: {name}" for n, names in found.items() for name in names),
         )
     ]
 
@@ -2454,13 +2481,16 @@ def _own_uncounted(
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
     reading: Reading,
+    answered: Set[str],
 ) -> list[Fault]:
     """The codes a definition of one statement names itself ("the sum of the fees, but for those
     called off"), of the tables its calculation reads and in no column it does: a number left
-    out is told back (`_numbers`), and so is this. Of several statements each is answered for.
-    What another table's codes are called is said in passing far more often than of a row."""
+    out is told back (`_numbers`), and so is this, once as of a rule (`_uncounted`). Of several
+    statements each is answered for. What another table's codes are called is said in passing far
+    more often than of a row."""
     of = {table for p in reading.parts() for table, _ in _read_columns(p)}
     names = _codes_unread(view, (d, *named), reading, of)((own_words(d), ""))
+    names = [name for name in names if f"its own: {name}" not in answered]
     if not names:
         return []
     return [
@@ -2469,6 +2499,7 @@ def _own_uncounted(
             f"its own words name codes of a table it reads, and it reads no column that holds "
             f"them ({', '.join(names)}). Write what is said of them as a condition on that "
             "column. Where they are named in passing, the clause is quoted in `left_out`",
+            frozenset(f"its own: {name}" for name in names),
         )
     ]
 
