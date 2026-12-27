@@ -996,10 +996,10 @@ def _from_its_own(
             raise Unsupported("plan.unplanned", field="definition")
         return [j.id for j in standing_for(snapshot, groups[0])]
 
-    def as_read[T](node: T, tag: str | None, counted: set[str | None]) -> T:
+    def as_read[T](node: T, tag: str, counted: set[str | None]) -> T:
         """What a definition placed, as it is read on its own table's rows."""
-        d = held.get(split_tag(tag)[0]) if tag else None
-        if d is None or not (others := counted - {d.table, None}):
+        d = held.get(split_tag(tag)[0])
+        if d is None or not (others := {t for t in counted if t and t != d.table}):
             return node
 
         def there(table: str, column: str, via: list[str]) -> tuple[str, str, list[str]]:
@@ -1007,7 +1007,7 @@ def _from_its_own(
             if via and start in others:
                 return table, column, via  # as a person chose it (placed)
             named = [*way(d.table, start), *via]
-            if named and not all(relationships(snapshot, t, d.table) for t in others if t):
+            if named and not all(relationships(snapshot, t, d.table) for t in others):
                 # A customer "of a large branch" says nothing of the branches themselves.
                 raise Unsupported("plan.unplanned", field="definition")
             return table, column, named

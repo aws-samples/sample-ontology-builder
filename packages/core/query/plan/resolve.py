@@ -858,7 +858,7 @@ def _said_of(
     part: str,
     counted: Collection[str],
     via: Sequence[str],
-    told: bool = False,
+    told: bool,
 ) -> Sequence[str]:
     """A path a column is named by, as far as it is said of the part's rows. One from another
     counted table is that table's figures': of these rows it says nothing, and they are read by

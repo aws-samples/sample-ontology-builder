@@ -4,6 +4,7 @@ grade whose office has 20 desks or more. Of a parcel, that office is its sender'
 took the parcel in, and where a parcel names two people the person asking says whose it is. By hand,
 and by the interpreter. Synthetic data."""
 
+import json
 from datetime import date
 
 import pytest
@@ -64,6 +65,16 @@ SENT = way("sent", PARCELS, PEOPLE, "sender", "person_id")
 FOR = way("for", PARCELS, PEOPLE, "receiver", "person_id")
 OF_OFFICE = way("of-office", PEOPLE, OFFICES, "office_id", "office_id")
 TAKEN_AT = way("taken-at", PARCELS, OFFICES, "office", "office_id")
+CALLS = table(
+    "mail.calls",
+    [column(c, "string", "identifier") for c in ("call_id", "caller", "office")],
+    key_columns=["call_id"],
+    key_verified=True,
+)
+CALLED = way("called", CALLS, PEOPLE, "caller", "person_id")
+HEARD_AT = way("heard-at", CALLS, OFFICES, "office", "office_id")
+CALL_COUNT = {"table": CALLS.id, "aggregation": "count", "label": "calls"}
+HEARD = [("c1", "p1", "small"), ("c2", "p2", "big"), ("c3", "p1", "big"), ("c4", "p3", "big")]
 ROWS = {
     OFFICES.id: [("small", 10, "east"), ("big", 30, "west")],
     PEOPLE.id: [("p1", "gold", "big"), ("p2", "gold", "small"), ("p3", "plain", "big")],
@@ -228,25 +239,15 @@ def test_a_way_chosen_for_the_parcels_leaves_the_people_beside_them_their_own():
 def test_a_way_chosen_for_the_parcels_leads_the_calls_beside_them_on_from_their_own_person():
     """Chosen of the parcels, the way goes on from the person to the office. A call comes to its
     caller by the one way it has, and on to that person's office: not the one that took the call."""
-    calls = table(
-        "mail.calls",
-        [column(c, "string", "identifier") for c in ("call_id", "caller", "office")],
-        key_columns=["call_id"],
-        key_verified=True,
-    )
-    called = way("called", calls, PEOPLE, "caller", "person_id")
-    heard_at = way("heard-at", calls, OFFICES, "office", "office_id")
-    joins = [SENT, FOR, OF_OFFICE, TAKEN_AT, called, heard_at]
-    known = snapshot([PARCELS, PEOPLE, OFFICES, calls], joins)
+    joins = [SENT, FOR, OF_OFFICE, TAKEN_AT, CALLED, HEARD_AT]
+    known = snapshot([PARCELS, PEOPLE, OFFICES, CALLS], joins)
     held = regular(known, GOLD, DESKS)
-    figures = [SENT_COUNT, {"table": calls.id, "aggregation": "count", "label": "calls"}]
-    first = written(known, asked(*figures, filters=[{"definition": held.id}]), held)
+    first = written(known, asked(SENT_COUNT, CALL_COUNT, filters=[{"definition": held.id}]), held)
     where = {"start": PARCELS.id, "goal": PEOPLE.id, "field": "filters.0.all_of.0"}
     asking = offer(known, first, where)
     assert asking is not None and asking.options[0].join_path.via == ["for"]
     chosen = written(known, apply(known, first, asking.options[0].join_path), held)
-    rows = [("c1", "p1", "small"), ("c2", "p2", "big"), ("c3", "p1", "big"), ("c4", "p3", "big")]
-    assert answered(known, chosen, {**ROWS, calls.id: rows}) == [(3, 2)]
+    assert answered(known, chosen, {**ROWS, CALLS.id: HEARD}) == [(3, 2)]
 
 
 def test_a_definition_with_no_one_way_to_its_own_things_is_left_to_another_path():
@@ -278,6 +279,22 @@ def test_a_placed_definition_is_placed_again_unless_a_person_chose_its_way():
     other = chosen.model_dump()
     other["filters"][0]["all_of"][0]["value"] = "plain"
     assert written(known, QuerySpec.model_validate(other), held) == first
+
+
+def test_a_way_chosen_for_a_definition_made_of_another_is_that_of_both():
+    known = world(SENT, FOR, OF_OFFICE)
+    desks = {"column": {"table": OFFICES.id, "column": "desks"}}
+    standing = regular(known, figure=desks, words="the desks of the person's office")
+    line = {"compared": {"expression": {"definition": standing.id}, "op": ">=", "value": 20}}
+    held = regular(known, GOLD, line, others=[standing])
+    spec = asked(SENT_COUNT, filters=[{"definition": held.id}])
+    first = written(known, spec, held, standing)
+    where = {"start": PARCELS.id, "goal": PEOPLE.id, "field": "filters.0.all_of.0"}
+    asking = offer(known, first, where)
+    assert asking is not None and asking.options[0].join_path.via == ["for"]
+    chosen = apply(known, first, asking.options[0].join_path)
+    assert written(known, chosen, held, standing) == chosen
+    assert answered(known, chosen) == [(3,)]
 
 
 def test_a_way_chosen_for_a_definition_is_that_of_its_own_columns():
@@ -369,6 +386,14 @@ def test_a_number_and_the_classes_of_a_definition_are_its_own_things_too():
     inner = {"measures": [SENT_COUNT], "dimensions": by_size}
     of_each = {"table": "over", "column": "m0", "aggregation": "max", "label": "most"}
     assert answered(known, written(known, asked(of_each, over=inner), classes)) == [(3,)]
+    # On its own table's rows alone a class is as it was placed, and a label the question writes
+    # by a definition's condition is read as that definition is.
+    own = asked(PEOPLE_COUNT, dimensions=[{**by_size[0], "table": PEOPLE.id}])
+    assert answered(known, written(known, own, classes)) == [("big", 2), ("small", 1)]
+    whose = {"branches": [{"when": {"definition": of_line.id}, "label": "regular"}]}
+    by_whose = {"table": PARCELS.id, "label": "whose", "labels": {**whose, "otherwise": "other"}}
+    spec = written(known, asked(SENT_COUNT, dimensions=[by_whose]), of_line, standing)
+    assert answered(known, spec) == [("other", 4), ("regular", 2)]
 
 
 def test_a_way_named_from_another_table_s_rows_comes_after_the_one_way_there():
@@ -594,9 +619,45 @@ def test_a_way_the_question_names_from_another_counted_table_is_that_table_s():
     assert answered(known, spec) == [(3, 3)]
 
 
+def test_a_way_named_for_two_tables_figures_is_of_the_rows_it_starts_from():
+    grade = {"table": PEOPLE.id, "column": "grade", "label": "grade", "via": ["for"]}
+    by_grade = asked(SENT_COUNT, PEOPLE_COUNT, dimensions=[grade])
+    received = [("gold", 5, 2), ("plain", 0, 1), (None, 1, 0)]
+    assert answered(world(SENT, FOR, OF_OFFICE), by_grade) == received
+    # From a table neither counts: after the way each has there, whichever office took it in.
+    side = {"table": OFFICES.id, "column": "side", "label": "side", "via": ["of-office"]}
+    joins = [SENT, OF_OFFICE, TAKEN_AT, CALLED, HEARD_AT]
+    known = snapshot([PARCELS, PEOPLE, OFFICES, CALLS], joins)
+    by_side = asked(SENT_COUNT, CALL_COUNT, dimensions=[side])
+    of_persons = [("east", 2, 1), ("west", 3, 3), (None, 1, 0)]
+    assert answered(known, by_side, {**ROWS, CALLS.id: HEARD}) == of_persons
+    # One through a relationship that is not there is of no table's rows.
+    wrong = asked(PEOPLE_COUNT, SENT_COUNT, dimensions=[{**side, "via": ["nowhere", "of-office"]}])
+    with pytest.raises(PlanRefusal) as said:
+        compile_plan(world(SENT, OF_OFFICE, TAKEN_AT), wrong, today_is=T)
+    assert said.value.code == "path.invalid"
+
+
+def test_the_ways_to_choose_from_go_on_as_the_path_named_does():
+    side = {"table": OFFICES.id, "column": "side", "label": "side"}
+    for via in (["of-office"], ["of-office", "nowhere"]):
+        spec = asked(SENT_COUNT, dimensions=[{**side, "via": via}])
+        with pytest.raises(PlanRefusal) as said:
+            compile_plan(world(SENT, FOR, OF_OFFICE), spec, today_is=T)
+        assert said.value.code == "path.ambiguous"
+        ways = said.value.params
+        assert [len(ways[k].split(", ")) for k in ("chains", "routes")] == [2, 2]
+        assert sorted(json.loads(ways["via_options"])) == [
+            ["for", "of-office"],
+            ["sent", "of-office"],
+        ]
+
+
 def test_a_definition_s_tag_stands_whatever_way_it_is_read_by():
     known = world(SENT, OF_OFFICE)
     held = regular(known, GOLD, DESKS)
     spec = written(known, asked(SENT_COUNT, filters=[{"definition": held.id}]), held)
     assert tagged(spec) == [held.tag()]
     assert written(known, spec, held) == spec
+    # A replayed one, which no session holds, stays as it was stored.
+    assert placed(spec, {}, snapshot=known).spec == spec

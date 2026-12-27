@@ -10,11 +10,13 @@ import sys
 from datetime import date
 from itertools import product
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from core.analysis.athena import QueryResult
 from core.knowledge.model import JoinKnowledge, SameRows
+from core.query import parent_figures
 from core.query.answer import answer
 from core.query.parent_figures import CODE, parent_over_child
 from core.query.plan import compile_plan
@@ -66,6 +68,22 @@ INTERFERENCE = {
     "left": _of(OBSERVATORIES.id, "glare", VIA),
     "right": _of(OBSERVATORIES.id, "haze", VIA),
 }
+
+
+HOW_OFTEN = ("metric", "weighed", "window", "gap", "between", "by", "divided_by")
+
+
+@pytest.mark.parametrize("said", HOW_OFTEN)
+def test_a_figure_that_says_how_often_a_row_counts_is_not_plainly_of_its_rows(said):
+    nothing = dict.fromkeys(HOW_OFTEN)
+    assert parent_figures._plainly(SimpleNamespace(**nothing))
+    assert not parent_figures._plainly(SimpleNamespace(**nothing | {said: "so"}))
+
+
+def test_an_inner_figure_that_says_how_often_a_row_counts_is_no_child_row_s_own(monkeypatch):
+    assert _refused(_in_two([_each()])) is not None
+    monkeypatch.setattr(parent_figures, "_plainly", lambda measure: measure.agg != "max")
+    assert _refused(_in_two([_each()])) is None
 
 
 def _by(table_id: str, name: str, via=()) -> dict:
