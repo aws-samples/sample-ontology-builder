@@ -161,6 +161,11 @@ def test_a_year_of_an_era_and_figures_in_letters_write_a_day_as_any_other(day):
         ("平成元年1月8日", "1989-01-08"),
         ("平成三十一年四月三十日", "2019-04-30"),
         ("令和元年五月", "2019-05-01"),
+        ("令和1年5月1日", "2019-05-01"),
+        ("令和一年五月一日", "2019-05-01"),
+        ("平成1年1月8日", "1989-01-08"),
+        ("令和30年4月1日", "2048-04-01"),
+        ("令和九十九年十二月三十一日", "2117-12-31"),
         ("令和１３年１０月２０日", "2031-10-20"),
         ("令和十年十月十日", "2028-10-10"),
         ("二〇三〇年十二月二十一日", "2030-12-21"),
@@ -170,6 +175,13 @@ def test_a_year_of_an_era_and_figures_in_letters_write_a_day_as_any_other(day):
 def test_an_era_s_years_are_counted_from_its_first(written, day):
     [((start, end), found)] = dc.day_places(f"第3版は{written}に出た。")
     assert found.isoformat() == day and written.startswith(f"第3版は{written}"[start:end])
+
+
+def test_a_day_of_an_era_s_year_still_to_come_is_counted_from():
+    said, clause = SAID["ja"], "令和30年4月1日以降に終わった宿泊に適用する。"
+    since = {**record(said, clause=clause)["from_day"], "day": "2048-04-01"}
+    found = held(words(said, clause), {**record(said), "from_day": since})
+    assert found.since is not None and found.since.rows.value == "2048-04-01"
 
 
 @pytest.mark.parametrize(
