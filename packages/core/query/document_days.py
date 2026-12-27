@@ -4,8 +4,10 @@
 that column over all its rows counts the same water once for every morning it stood there. It
 looks as right as any total does, and two readings of "the water in all the tanks" write it
 alike. Whether the state of one day is meant (the last, the one a month begins with) or each
-day's added to the next one's, as a bill by the day has it, is the words' to say. A reading that
-adds the days up is told back, and holds only with the clause that says they are
+day's added to the next one's, as a bill by the day has it, is the words' to say. A table of the
+same form may hold what came about on each day alone, what a shop sold, and its total is right:
+the form does not tell the two apart. A reading that adds the days up is told back, and holds
+only with words that say they are, the document's or those the catalog shows of the very column
 (`Record.days_added`).
 
 That a table is kept so is the analysis's (TableKnowledge.time_character: `periodic`, a row of

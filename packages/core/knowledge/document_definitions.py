@@ -138,8 +138,9 @@ class ReadCalculation(BaseModel):
     # (how a result is read, an example): said beside it, never dropped in silence.
     left_out: list[str] = Field(default=[], exclude_if=lambda v: not v)
     # What it took from the data itself, where the document's words alone do not say it: each
-    # column found by what its source says of it, with those words, and each code read as the
-    # short form of a word of the document's. For whoever reviews it, never part of the number.
+    # column found by what its source says of it, with those words, each code read as the short
+    # form of a word of the document's, and each number added up over its days as the catalog says
+    # of its column. For whoever reviews it, never part of the number.
     grounds: list[str] = Field(default=[], exclude_if=lambda v: not v)
     # The numbers its words write in letters, each by those letters ("twelve": 12), as two
     # readings took them.

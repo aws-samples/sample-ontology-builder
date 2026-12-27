@@ -175,7 +175,8 @@ def test_the_days_are_added_up_where_the_words_quoted_say_so(language):
     # Said by the words and not found by the reading, or said by it and by no words.
     assert len(told(word, made(TOTAL))) == 1
     adds, quotes = told(water(language=language), made(TOTAL, days_added=DAILY[language]))
-    assert "`days_added` quotes what the words do not say" in quotes and quotes not in adds
+    assert "`days_added` quotes what neither the words nor the catalog say" in quotes
+    assert quotes not in adds
     assert len(told(word, made(TOTAL, days_added="  "))) == 1
 
 
@@ -393,11 +394,127 @@ def test_a_dated_partition_is_the_day_of_its_rows():
     assert told(word, made(f"{TOTAL} FILTER (WHERE levels.filled_on = '2031-05-05')"), view)
 
 
+# What a shop sold and took back, a row of each shop for each day, as the source says of it.
+SHOPS = "town.daily"
+SALES = {
+    "en": (
+        ("Net sales", "Net sales are what was sold less what was taken back."),
+        ("Sold", "What the shop sold on that day, in coins."),
+        ("Taken back", "What the shop took back on that day, in coins."),
+    ),
+    "ko": (
+        ("순매출", "순매출은 판매액에서 반품액을 뺀 것이다."),
+        ("판매액", "그날 하루 동안 가게가 판 금액."),
+        ("반품액", "그날 하루 동안 가게가 돌려받은 금액."),
+    ),
+    "ja": (
+        ("純売上", "純売上は販売額から返品額を引いたものである。"),
+        ("販売額", "その日一日に店が売った金額。"),
+        ("返品額", "その日一日に店が返品を受けた金額。"),
+    ),
+}
+SOLD = [("n", FOURTH, 9, 1), ("n", FIFTH, 7, 2), ("s", FIFTH, 4, 0)]
+NET = "SUM(daily.sold - daily.taken_back)"
+
+
+def town(language: str, **said: str) -> KnowledgeSnapshot:
+    """The shops' days in a language; `said`: what else is known of the column `sold`."""
+    _, sold, back = SALES[language]
+    numbers = [
+        column("sold", "bigint", "measure", label=sold[0], source_description=sold[1]),
+        column("taken_back", "bigint", "measure", label=back[0], source_description=back[1]),
+    ]
+    numbers[0] = numbers[0].model_copy(update=said)
+    days = table(
+        SHOPS,
+        [
+            column("shop_id", "string", "identifier"),
+            column("sold_on", "date", "time", label="Day"),
+            *numbers,
+        ],
+        role="snapshot",
+        grain_columns=["sold_on", "shop_id"],
+        time_character="periodic",
+        key_columns=["shop_id", "sold_on"],
+        key_verified=True,
+        label="Shops by day",
+    )
+    return snapshot([days])
+
+
+def sales(language: str) -> DocumentDefinition:
+    return defined(*SALES[language][0])
+
+
+@EACH_LANGUAGE
+def test_what_came_about_on_each_day_is_added_up_as_its_column_says(language):
+    view, word = town(language), sales(language)
+    said = SALES[language][1][1]
+    # Told once, and held as the source's own words of one of its two columns say.
+    total, quoted = made(NET), made(NET, days_added=said)
+    [adds] = told(word, total, view)
+    assert "adds up daily.sold, daily.taken_back over every daily.sold_on" in adds
+    writes = Writes(total, quoted, quoted)
+    found = dc.read(writes, "m", view, word, [word], "the catalog")
+    assert found.held is not None and writes.records == []
+    [measures] = run(view, dc.alone(HeldDefinition.model_validate(found.held)), {SHOPS: SOLD})
+    assert measures[-1] == 9 - 1 + 7 - 2 + 4
+    # The words are the catalog's: whoever reviews it is shown which column's.
+    assert found.grounds == [f"daily.sold: {said}"]
+
+
+@EACH_LANGUAGE
+def test_a_reading_that_quotes_them_at_once_is_told_nothing(language):
+    for view, word, quote in (
+        (town(language), sales(language), SALES[language][2][1]),
+        (WORKS, water(DAILY[language], language=language), DAILY[language]),
+    ):
+        quoted = made(NET if word.word == SALES[language][0][0] else TOTAL, days_added=quote)
+        writes = Writes(quoted, quoted)
+        found = dc.read(writes, "m", view, word, [word], "the catalog")
+        assert found.held is not None and writes.records == []
+        assert bool(found.grounds) is (view is not WORKS)
+
+
+@EACH_LANGUAGE
+def test_a_stock_nothing_is_quoted_of_is_not_held(language):
+    word = water(language=language)
+    writes = Writes(*[made(TOTAL)] * 4)
+    found = dc.read(writes, "m", WORKS, word, [word], "the catalog")
+    assert (found.held, found.why) == (None, "days_added")
+
+
+def test_only_the_words_shown_of_a_column_it_adds_up_are_its_own():
+    label = "Takings of the day"
+    word, view = sales("en"), town("en", label=label, description="Sales of one day.")
+    (_, source), (_, back) = SALES["en"][1:]
+    alone = "SUM(daily.sold)"
+    # Its label and what its source says; what the analysis says of it is not shown.
+    assert told(word, made(alone, days_added=label), view) == []
+    found = read_as(word, made(alone, days_added=f"  {source} "), view)
+    assert isinstance(found, ReadCalculation) and found.grounds == [f"daily.sold: {source}"]
+    # The document's own where it says the same.
+    said = defined("Net sales", f"{word.meaning} {source}")
+    found = read_as(said, made(alone, days_added=source), view)
+    assert isinstance(found, ReadCalculation) and found.held and found.grounds == []
+    assert len(told(word, made(alone, days_added="Sales of one day."), view)) == 2
+    shown = view.model_copy(update={"source_context": {view.tables[0].source_id: "v1"}})
+    assert told(word, made(alone, days_added="Sales of one day."), shown) == []
+    # Another column's are another number's, unless the total is made of both.
+    assert len(told(word, made(alone, days_added=back), view)) == 2
+    assert told(word, made(NET, days_added=back), view) == []
+    # Nor do those of a column of another table tell of a day: its row is the same on each.
+    load = defined("Load", "What the tanks come to with the litres in them.")
+    both = "SUM(tanks.weight + levels.litres)"
+    [adds, _] = told(load, made(both, days_added="Weight"))
+    assert "levels.litres, tanks.weight" in adds
+
+
 def test_a_reading_told_so_once_holds_with_the_clause_and_not_without():
     word = water(DAILY["en"])
     total, quoted = made(TOTAL), made(TOTAL, days_added=DAILY["en"])
     found = dc.read(Writes(total, quoted, quoted), "m", WORKS, word, [word], "the catalog")
-    assert found.held is not None
+    assert found.held is not None and found.grounds == []
     found = dc.read(Writes(total, total, total, total), "m", WORKS, word, [word], "the catalog")
     assert (found.held, found.why) == (None, "days_added")
     # What the words leave open is asked, once it is told.

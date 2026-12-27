@@ -131,7 +131,7 @@ from core.knowledge.written_scales import swapped
 from core.prompts import text
 from core.query import asked_relations, document_one_row
 from core.query.context import converse_within
-from core.query.document_days import added_up, days_of
+from core.query.document_days import State, added_up, days_of
 from core.query.document_held import document_id
 from core.query.document_one_row import OneRowSaid, told_by_columns
 from core.query.document_statements import folded, written
@@ -140,6 +140,7 @@ from core.query.held import HeldDefinition, OpenClass, Since
 from core.query.in_force import only_from
 from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, own_numbers, said_numbers, written_numbers
+from core.query.prompt_knowledge import description_shown, source_says
 from core.query.same_figures import (
     classes_alike,
     conditions_alike,
@@ -650,8 +651,10 @@ class Record(BaseModel):
     )
     days_added: str | None = Field(
         default=None,
-        description="only of a total of what a table holds of each thing day by day, the state it "
-        "is in: the words that say one day's is added to the next day's, copied exactly",
+        description="only of a total, over its days, of a number a table holds of each thing day "
+        "by day: the words that say one day's is added to the next day's, or that it is what came "
+        "in or went out on that day alone; the document's, or those the catalog shows of that very "
+        "column; copied exactly",
     )
     from_day: FromDay | None = Field(
         default=None,
@@ -1558,7 +1561,7 @@ def held_to_words(
     result = ReadCalculation(
         held=held.model_dump(mode="json"),
         left_out=_left_out(reading),
-        grounds=_grounds(view, d, named, reading, shortened),
+        grounds=_grounds(view, d, named, reading, shortened, whole),
         in_letters=_in_letters(reading, whole, _needed(reading, meant)),
         written_with=written_with,
     )
@@ -2942,11 +2945,11 @@ def _ever_unsaid(reading: Reading, whole: str) -> list[Fault]:
 
 
 def _days_added(view: KnowledgeSnapshot, reading: Reading, whole: str) -> list[Fault]:
-    """The states it adds up over the days a table holds them for (core.query.document_days),
-    where it quotes none of the words (`whole`) that say so."""
-    states = added_up(view, reading.measures, reading.over, reading.limits, reading.one_row)
+    """The numbers it adds up over the days a table holds them for (core.query.document_days),
+    where it quotes none of the words (`whole`, or a column's own) that say so."""
+    states = _added_up(view, reading)
     said = (reading.record.days_added or "").strip()
-    if not states or (said and _written_in(said, _flat(whole))):
+    if not states or (said and (_written_in(said, _flat(whole)) or _day_s_own(view, reading))):
         return []
     names = {t.id: t.name for t in view.tables}
     told = []
@@ -2954,17 +2957,41 @@ def _days_added(view: KnowledgeSnapshot, reading: Reading, whole: str) -> list[F
         numbers = [f"{names[x.table]}.{x.column}" for x in states if x.of == of]
         day = f"{names[of]}.{min(days_of(view.table(of)))}"
         told.append(
-            f"it adds up {', '.join(numbers)} over every {day}: {names[of]} holds the state each "
-            "thing is in once for each of them, and what stays as it is counts again on every one. "
-            "Which day's state is meant is the words' to say: the last one's is "
+            f"it adds up {', '.join(numbers)} over every {day}: {names[of]} has a row of each "
+            "thing for each of them, and a number that stays as it is counts again on every one. "
+            "Quote in `days_added`, copied exactly, the words that say that one day's is added to "
+            "the next day's, or that it is what came in or went out on that day alone: the "
+            "document's, or those the catalog shows of that very column. Where none say so, one "
+            "day's is meant, and which is the words' to say: the last one's is "
             f"MAX_BY({numbers[0]}, {day}) of each thing, in EACH, and that of a day they name has "
-            f"a condition on {day}. Where they say that one day's is added to the next day's, "
-            "quote that in `days_added`, copied exactly. Where they say neither, ask in `missing` "
-            "which day's state is meant, or whether the days are added up"
+            f"a condition on {day}. Where they do not say, ask in `missing` which day's is meant, "
+            "or whether the days are added up"
         )
     if said:
-        told.append(f"`days_added` quotes what the words do not say: {said!r}")
+        told.append(
+            f"`days_added` quotes what neither the words nor the catalog say of it: {said!r}"
+        )
     return [Fault("days_added", x) for x in told]
+
+
+def _added_up(view: KnowledgeSnapshot, reading: Reading) -> list[State]:
+    return added_up(view, reading.measures, reading.over, reading.limits, reading.one_row)
+
+
+def _day_s_own(view: KnowledgeSnapshot, reading: Reading) -> list[tuple[str, str]]:
+    """The columns of the numbers it adds up over their days that the catalog shows as the
+    reading quotes them in `days_added`: their label, what is said of them, or their source's
+    words. One of those a sum is made of is enough: sales, and what was taken back of them."""
+    said = (reading.record.days_added or "").strip()
+    found = []
+    for x in _added_up(view, reading) if said else []:
+        table = view.table(x.table)
+        column = next(c for c in table.columns if c.name == x.column)
+        shown = {**description_shown(view, table, column), **source_says(column)}
+        words = [column.label, shown.get("description", ""), shown.get("source_says", "")]
+        if x.table == x.of and _written_in(said, _flat("\n".join(words))):
+            found.append((x.table, x.column))
+    return found
 
 
 _ROUNDED = Fault(
@@ -3066,10 +3093,12 @@ def _grounds(
     named: Sequence[DocumentDefinition],
     reading: Reading,
     shortened: Mapping[Code, str],
+    whole: str,
 ) -> list[str]:
-    """What the reading took from the data and not from the words, as it is kept for whoever
-    reviews it: a column it reads for a name of the written formula that no column has, where
-    the source gives the column that name, and a code read as the short form of its words."""
+    """What the reading took from the data and not from the words (`whole`), as it is kept for
+    whoever reviews it: a column it reads for a name of the written formula that no column has,
+    where the source gives the column that name, a code read as the short form of its words, and
+    a number added up over its days as the catalog alone tells of it."""
     names = {t.id: t.name for t in view.tables}
     read_ = dict.fromkeys(column for p in reading.parts() for column in _read_columns(p))
     held = {c.name.rpartition(".")[2].casefold() for t in view.tables for c in t.columns}
@@ -3086,6 +3115,9 @@ def _grounds(
         for (table, column, value), words in shortened.items()
         if (table, column) in read_
     ]
+    adds = (reading.record.days_added or "").strip()
+    if adds and not _written_in(adds, _flat(whole)):
+        said += [f"{names[table]}.{c}: {adds}" for table, c in _day_s_own(view, reading)]
     return list(dict.fromkeys(said))
 
 
