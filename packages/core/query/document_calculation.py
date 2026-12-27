@@ -54,7 +54,8 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   stand in the words (`_in_letters`), and two readings take them for one number (`_one_number`).
   So it does of a unit the column is not kept in, with how many of the column's own that is: the
   "20kHz" of a column of hertz is 20000 there (`_in_another_unit`). The "80%" of a column the
-  catalog keeps in % is 80, and no part of a whole (`_off_its_unit`);
+  catalog keeps in % is 80, and no part of a whole (`_off_its_unit`). A 0 written for the rows a
+  figure says nothing of is none of its: such a row has no number (`_with_no_zero_unsaid`);
 - every column and table the written formula names is read by it, a key aside: a key is the
   group the words compute it for, which is the question's to say (`_names`);
 - every value it reads as a number, or keeps rows by, is one the words write (a day, however
@@ -1760,6 +1761,7 @@ def held_to_words(
     # words say, or none. It is no word of how the number is made.
     of_columns = [said for _, said in _columns_said(view, reading)]
     known = "\n".join([whole, *of_columns])
+    reading = _with_no_zero_unsaid(reading, known)
     shortened = _shortened(view, reading, named_codes, known)
     meant = _meant(reading, named_codes, known) | shortened.keys()
     # Of rows gathered as the words do not say there is no calculation: all that is wrong with
@@ -1867,6 +1869,26 @@ def _of_rules(
         return any(_written_in(said, words) for said in others)
 
     return [n for n, rule in enumerate(rules, 1) if use[n] == "computed" or writes_one(rule)]
+
+
+def _with_no_zero_unsaid(reading: Reading, words: str) -> Reading:
+    """`reading` with no number for the rows its figure gives a 0 that no words write. "The fee of
+    a finished repair, less its discount" says nothing of one not finished: a 0 there adds up to
+    the same, and is one more number for an average to be of. Left as they are: a number written
+    and not read of the row (whether something is so is 1, else 0), and one whose rows are told by
+    itself alone, as where it is missing (COALESCE), or below 0."""
+    case = None if reading.figure is None else reading.figure.case
+    if case is None or case.otherwise is None or case.otherwise.number != 0:
+        return reading
+    if any(
+        b.then.number is not None or {*_read_columns(b.when)} <= {*_read_columns(b.then)}
+        for b in case.branches
+    ):
+        return reading
+    if _ZERO in _said(words) or any(n.value == 0 for n in _spelled(reading, words)):
+        return reading
+    of_those = Expression(case=case.model_copy(update={"otherwise": None}))
+    return replace(reading, figure=of_those)
 
 
 def _of_the_word(record: Record, word: str) -> Record:

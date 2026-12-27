@@ -431,6 +431,62 @@ def test_letters_joined_to_a_unit_stand_where_the_words_say_the_unit_too(said, l
     assert bool(dc._spelled(reading, d.meaning)) is stand
 
 
+# A number of each row that only some rows have, as each language says it; that the others have 0;
+# and the letters that say it is.
+OF_SOME = {
+    "en": ("The din of a check hotter than 10 is twice (2) its noise.", "Else it is 0."),
+    "ko": ("열이 10을 넘는 점검의 소란은 소음의 2배이다.", "그 밖의 점검은 0이다."),
+    "ja": ("熱が10を超える点検の喧騒は、騒音の2倍である。", "ほかの点検は0とする。"),
+}
+
+
+@pytest.mark.parametrize("language", OF_SOME)
+def test_a_row_the_words_give_no_number_has_none_where_a_reading_writes_0(language):
+    """It adds up to the same, and an average of it was one of the rows it says nothing of."""
+    said, none = OF_SOME[language]
+    of_those = "CASE WHEN checks.heat > 10 THEN 2 * checks.noise"
+    rows = {"plant.checks": [("c1", "m1", 30, 10), ("c2", "m1", 50, 20), ("c3", "m1", 5, 9)]}
+
+    def read(words: str, sql: str, *numbers: dict):
+        wrote = {"kind": "figure", "figure": sql, "says_how": said, "numbers": [*numbers]}
+        return read_as(definition("Din", words, kind="metric"), wrote)
+
+    def average(found) -> float:
+        kept = HeldDefinition.model_validate(found.held)
+        [(value,)] = run(PLANT, dc.alone(kept), rows)
+        return value
+
+    assert average(read(said, f"{of_those} END")) == 30
+    assert average(read(said, f"{of_those} ELSE 0 END")) == 30
+    # Theirs is the 0 that they write, in digits or in letters.
+    assert average(read(f"{said} {none}", f"{of_those} ELSE 0 END")) == 20
+    nil = {"words": "nil", "value": 0}
+    assert average(read(f"{said} (nil)", f"{of_those} ELSE 0 END", nil)) == 20
+    assert average(read(said, f"{of_those} ELSE 0 END", nil)) == 30
+
+
+@pytest.mark.parametrize(
+    ("sql", "stays"),
+    [
+        # Whether something is so is 1 or 0, and an addend a row does not have is 0 of the sum.
+        ("CASE WHEN checks.heat > 10 THEN 1 ELSE 0 END", True),
+        ("checks.noise + CASE WHEN checks.heat > 10 THEN checks.noise ELSE 0 END", True),
+        # What a missing number is taken for, and one that is never below 0.
+        ("COALESCE(checks.noise, 0)", True),
+        ("COALESCE(checks.noise / checks.heat, 0)", True),
+        ("CASE WHEN checks.noise > checks.heat THEN checks.noise - checks.heat ELSE 0 END", True),
+        ("CASE WHEN checks.heat > 10 THEN checks.noise ELSE 0 END", False),
+    ],
+)
+def test_a_0_that_is_a_part_of_the_number_stays(sql, stays):
+    said = "The load is told by the noise of a check, its heat over 10 or not."
+    d = definition("Load", said, kind="metric")
+    aside = [] if "10" in sql else [{"quote": "its heat over 10 or not", "why": "note"}]
+    wrote = {"kind": "figure", "figure": sql, "says_how": "the noise of a check"}
+    found = read_as(d, wrote | {"left_out": aside})
+    assert ("'number': 0.0" in str(found.held["figure"])) is stays
+
+
 # A limit told in another unit than its column is kept in, the letters of that unit right after
 # the number or a space on: how many of the column's one is, and what the limit is in those.
 OTHER_UNITS = {
