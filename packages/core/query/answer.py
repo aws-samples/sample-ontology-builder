@@ -1788,6 +1788,7 @@ def _spec_path(
                         else []
                     ),
                     *([restricting_words.sent_back(unread, ASK_CLARIFY)] if unread else []),
+                    *([untold_values.REST_KEPT] if untold or unread else []),
                 ]
                 # Said on the answer, coded (what was sent back, and its values); a word
                 # sent back to be asked if nothing defines it is asked, not refused, when

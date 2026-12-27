@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from core.documents import given_rules as module
-from core.documents.evidence import GivenRule, of_tables, prepared
+from core.documents.evidence import GivenRule, of_question, of_tables, prepared
 from core.documents.given_rules import (
     EVERYTHING_DEFINED,
     About,
@@ -946,6 +946,44 @@ def test_a_statement_known_to_be_of_the_tables_asked_alone_is_for_the_code_to_ca
     assert tied(snapshot(), ["dw.scans"]) == []
     # What is said of no document's place (a rule given by hand) is as it was.
     assert of_tables({"says": "x"}) and of_tables(GivenRule(says="x"))
+
+
+def test_a_rule_of_what_is_asked_is_of_the_question_though_no_table_of_it_is_known():
+    """A word held as words alone reads no table: a rule of the yield a question asked, that
+    cuttings marked spoilt do not count, was taken for another matter's (2026-12-27)."""
+    book = sheet(
+        "book",
+        said("The yield of a plot is the mean of its cuttings.", "metric", word="Yield"),
+        said("Cuttings marked spoilt do not count."),
+        said("Staff are paid on Fridays."),
+        said("A branch is a registered office.", "definition", word="Branch"),
+    )._replace(bears=((0, 1), (3, 2)), read=(1, 2))
+
+    def told(*about: int) -> dict[str, tuple[bool, bool, bool]]:
+        found = given_rules(snapshot(), ["dw.loans"], [About(book, met(*about))])
+        return {
+            g["says"].split()[0]: (of_tables(g), g.asked, of_question(g))
+            for g in found
+            if isinstance(g, GivenRule)
+        }
+
+    asked, unknown = (False, True, True), (False, False, False)
+    assert told(0) == {"The": asked, "Cuttings": asked, "Staff": unknown, "A": unknown}
+    assert set(told().values()) == {unknown}
+    # Of one that is of its tables, the question need not come to it.
+    known = snapshot()
+    known._document_definitions = [
+        DocumentDefinition(
+            word="Yield", meaning="m", kind="metric", document_id="book", document_name="b",
+            named=[("dw.loans", "state")],
+        )
+    ]  # fmt: skip
+    found = given_rules(known, ["dw.loans"], [About(book)])
+    assert [(of_tables(g), of_question(g)) for g in found] == [(True, True)] * 2 + [
+        (False, False)
+    ] * 2
+    # One given by hand is the question's.
+    assert of_question({"says": "x"}) and of_question(GivenRule(says="x"))
 
 
 def test_all_that_is_written_to_give_the_statements_is_bounded_too(monkeypatch):

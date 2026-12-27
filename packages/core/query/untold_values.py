@@ -59,6 +59,10 @@ if TYPE_CHECKING:
 _KEEPS = {"=", "!=", "IN", "NOT IN"}
 # How what is sent back begins (a writer's loop tells its own send-back by it).
 UNTOLD_SAID = "질문, 사용자가 알려 준 답, 용어나 지표의 정의 어디에도 없는 값으로 행을 거릅니다:"
+# Said last to a writer that writes the whole of a query again for a condition it is told of:
+# written anew, it lost what no one had pointed at (a day the rows were kept by, the things with
+# no row), and a right reading was spoiled by its correction (2026-12-27).
+REST_KEPT = "가리키지 않은 조건, 기간, 묶음(fill 포함), 수치는 이 spec에 쓴 그대로 두세요."
 
 
 # Who added a term, when and where: no word of its definition. Read for its digits, the minute

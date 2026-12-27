@@ -22,7 +22,7 @@ beside a value that is a word ("Cancelled orders are not counted", never "Stores
 weekdays"), two such values ("open and closed"), what the value is called alone, and the name
 of a flag, whose two values no text writes ("test specimens are left out" of qc_yn = 'N', never
 "the fire alarm test is on Monday"): the whole of it, or the words its own name and what it is
-called share, for the rest says that it is a flag ("reviews declared void" of void_yn, the "Void
+called share, for the rest says that it is a flag ("flows declared void" of void_yn, the "Void
 flag").
 
 A number cuts a word of the question off where its statement is of that word (what it defines
@@ -36,7 +36,7 @@ import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from core.documents.evidence import of_tables, prepared
+from core.documents.evidence import of_question, prepared
 from core.documents.given_rules import DEFINES
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 
@@ -82,7 +82,7 @@ class Statement:
     says: str
     # What it is given as being of: what it defines or is about, and what it bears on.
     of: str = ""
-    # Known to be of the question's tables (GivenRule.of_tables).
+    # Known to be of the question's tables, or what the question comes to (evidence.of_question).
     here: bool = True
     # Read to decide something: it defines a word, or bears on what one is computed by.
     decides: bool = True
@@ -100,7 +100,7 @@ def statements(snapshot: KnowledgeSnapshot) -> tuple[Statement, ...]:
         Statement(
             rule["says"],
             "\n".join(of for key in ("about", "bears_on") if (of := rule.get(key))),
-            of_tables(rule),
+            of_question(rule),
             rule.get("kind") in DEFINES or bool(rule.get("bears_on")),
             prepared(rule),
         )

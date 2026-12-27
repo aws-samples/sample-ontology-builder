@@ -38,6 +38,7 @@ from core.query.restricting_words import (
 from core.query.sparql import to_sparql
 from core.query.spec import Condition, Measure, QuerySpec, RowsHaving, RowsIn
 from core.query.untold_values import (
+    REST_KEPT,
     UNTOLD_SAID,
     given,
     sparql_conditions,
@@ -214,6 +215,8 @@ def test_a_spec_dropping_a_word_is_sent_back_once_told_to_ask_it_with_clarify():
     )
     assert result.status == "answered" and len(model.calls) == 2
     assert "'고액'" in told(model.calls[1]) and "clarify" in told(model.calls[1])
+    # It writes the whole of the query again, and is told what stays as it was.
+    assert REST_KEPT in told(model.calls[1])
     # A code its dictionary names as the question does: read as written, once.
     model = FakeModel(kept)
     result = answer(
@@ -225,6 +228,16 @@ def test_a_spec_dropping_a_word_is_sent_back_once_told_to_ask_it_with_clarify():
         today=date(2026, 9, 24),
     )
     assert result.status == "answered" and len(model.calls) == 1
+
+
+def test_a_spec_sent_back_for_a_value_no_one_gave_is_told_what_stays_as_it_was():
+    guessed = by_country(
+        filters=[Condition(table="dw.sales", column="user_type_cd", op="=", value="NEW")]
+    )
+    model = FakeModel(guessed.model_dump(mode="json"))
+    assert _spec_answer(model, "국가별 매출").status == "answered" and len(model.calls) == 2
+    again = told(model.calls[1])
+    assert UNTOLD_SAID in again and RESTRICTING_SAID not in again and REST_KEPT in again
 
 
 def test_what_is_sent_back_names_each_word_and_why():

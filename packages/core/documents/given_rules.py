@@ -279,6 +279,7 @@ def given_rules(
     for n, i in _to_the_point(library, here, [found for _, found in about]):
         if i in here[n] and i not in chosen[n] and room.fits([size(n, i)]):
             chosen[n].add(i)
+    met = [set(at) for at in chosen]
     # Then the rest, first of the document most of which is known to be of the question: the
     # rules of staff leave take no room a handbook's own are left out for.
     share = [len(chosen[n] | of_them[n]) / max(1, len(here[n])) for n in range(len(sheets))]
@@ -301,7 +302,7 @@ def given_rules(
             if others := again.get((n, i)):
                 entries[n][i]["also_defined_in"] = "; ".join(others)
             entries[n][i]["says"] = says
-            entries[n][i].of_tables = i in tied
+            entries[n][i].of_tables, entries[n][i].asked = i in tied, i in met[n]
             given.append(entries[n][i])
     return given
 

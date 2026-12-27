@@ -30,6 +30,7 @@ from core.query.period_coverage import (
     with_its_periods,
 )
 from core.query.spec import QuerySpec
+from core.query.untold_values import REST_KEPT
 
 sys.path.append(str(Path(__file__).parent))
 from test_query import FakeModel
@@ -596,6 +597,7 @@ def test_a_share_asked_about_with_more_that_it_left_out_is_answered_as_it_is_rea
     found, given = _asked(question, first, again, known=MONTHLY_KNOWN, rows=MONTHLY_ROWS)
     assert found.rows == [["3", "6", "0.5"]] and len(given) == 2
     assert ASKED_ABOUT in given[1] and condition_coverage.repair(["2번 이상"]) in given[1]
+    assert REST_KEPT not in given[1]  # its condition is added to what it wrote, nothing taken out
 
 
 def test_a_share_asked_about_alone_leaves_the_reading_that_mends_a_mistake():

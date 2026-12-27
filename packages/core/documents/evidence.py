@@ -69,6 +69,9 @@ class GivenRule(dict[str, str]):
     # Whether it is known to be of the question's tables: of what an entity linked to one is
     # about, of a word whose definition reads one, or bearing on one of these.
     of_tables: bool = True
+    # Whether the question comes to it by its own words: it says what one of them means, bears
+    # on what does, or is what that is computed with (given_rules._to_the_point).
+    asked: bool = False
     # Its words in the project's other languages, as they were prepared
     # (kept_evidence.Said.texts): for the code to tell a word of the document's by, never
     # among what the writer reads.
@@ -85,6 +88,14 @@ def of_tables(rule: dict[str, str]) -> bool:
     show amounts in, the day a month is counted back from): one known to be of the question's
     tables. A writer weighs what the others are of; the code does not."""
     return getattr(rule, "of_tables", True)
+
+
+def of_question(rule: dict[str, str]) -> bool:
+    """Whether what a statement given says may be why its writer wrote a condition: one known
+    to be of the question's tables, or one the question comes to by its words. That a document
+    says how a word is counted and no table of it is known (its calculation is not held) makes
+    its rule no other table's."""
+    return of_tables(rule) or getattr(rule, "asked", False)
 
 
 class Asked(NamedTuple):

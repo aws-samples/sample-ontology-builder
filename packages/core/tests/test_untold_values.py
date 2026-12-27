@@ -578,7 +578,7 @@ def test_a_flag_is_given_by_the_statement_that_names_it():
 
 
 def test_a_flag_is_given_by_what_it_marks_its_rows_as():
-    """ "Reviews declared void do not count" was sent back of void_yn, the "Void flag": the
+    """ "Flows declared void do not count" was sent back of void_yn, the "Void flag": the
     words its own name and what it is called share say what it marks, and the rest that it is a
     flag (2026-12-27: all 5 values sent back so over two runs of one business)."""
     void = _held("void_yn", "Y", "N", label="Void flag", synonyms=["voided"])
@@ -589,12 +589,20 @@ def test_a_flag_is_given_by_what_it_marks_its_rows_as():
     # What the statement is given as being of says it too, and in capitals.
     of = {"says": "They do not count.", "about": "Void flows", "bears_on": "Tonnes carried"}
     assert not _sent(_ruled(of, known=void), "void_yn", "N")
-    # Not by one that decides nothing, nor of a document known to be of no table of these.
+    # Not by one that decides nothing, nor by one nothing ties to the question: no table of its
+    # is known to be of it, and the question does not come to it.
     assert _sent(_ruled(said, known=void), "void_yn", "N")
     elsewhere = _ruled(_decides(said), known=void)
-    elsewhere._document_rules = [GivenRule({"document": "d", "kind": "rule", **_decides(said)})]
-    elsewhere._document_rules[0].of_tables = False
+    [rule] = elsewhere._document_rules = [
+        GivenRule({"document": "d", "kind": "rule", **_decides(said)})
+    ]
+    rule.of_tables = False
     assert _sent(elsewhere, "void_yn", "N")
+    # What the rule bears on is asked, and is held in words alone (no calculation of it says
+    # which table it is of): the rule is the question's still. Sent back of the right reading,
+    # the writer dropped two conditions and the things with no row (2026-12-27).
+    rule.asked = True
+    assert not _sent(elsewhere, "void_yn", "N")
     # What only one of the two says marks nothing: that it is a flag, or its name's own word.
     for word in ("A flag is raised at noon.", "The YN form is blue.", "An avoidable delay."):
         assert _sent(_ruled(_decides(word), known=void), "void_yn", "N"), word
@@ -619,14 +627,16 @@ def test_what_a_value_is_called_gives_it_and_a_number_what_it_cuts_off():
     known = _held("st", "V", "K", value_labels={"V": ValueLabel(display="void")})
     void = _decides("A void line is not counted.")
     assert _sent(known, "st", "V") and not _sent(_ruled(void, known=known), "st", "V")
-    # One that decides nothing, and one of a document known to be of no table of the
-    # question's, say it by the column's name alone.
+    # One that decides nothing, and one that nothing ties to the question, say it by the
+    # column's name alone.
     assert _sent(_ruled("The void between two docks is wide.", known=known), "st", "V")
     assert not _sent(_ruled("An st is void once it is torn.", known=known), "st", "V")
     elsewhere = _ruled(void, known=known)
-    elsewhere._document_rules = [GivenRule({"document": "d", "kind": "rule", **void})]
-    elsewhere._document_rules[0].of_tables = False
+    [rule] = elsewhere._document_rules = [GivenRule({"document": "d", "kind": "rule", **void})]
+    rule.of_tables = False
     assert _sent(elsewhere, "st", "V")
+    rule.asked = True
+    assert not _sent(elsewhere, "st", "V")
 
     volume = next(c for c in FLOWS.columns if c.name == "volume")
     seven = {"says": "Late is more than 7 days past due.", "kind": "definition"}
