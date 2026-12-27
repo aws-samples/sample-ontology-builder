@@ -11,10 +11,12 @@ from core.knowledge.document_definitions import documents_in, written_with
 from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.likeness import plain
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.query.chosen_relationship import Chosen, taken
 from core.query.computed_terms import answered_word, formula_asked, questions_of
 from core.query.definitions_read import field_sources, field_sources_current
 from core.query.spec import Clarification
-from core.query.terms import term_from_option, term_from_text
+from core.query.terms import relationship_taken, term_from_option, term_from_text
+from core.query.told_parts import compact_reply
 
 # How many answers to one question's clarifications are followed back.
 _MOST_REPLIES = 6
@@ -104,6 +106,27 @@ class TermLearning:
             held=kept.held,
             documents=kept.documents,
         )
+
+    def _relationships(
+        self, question: Question, snapshot: KnowledgeSnapshot, found: TermKnowledge | None
+    ) -> list[Chosen]:
+        """The relationships its asker chose of those this question asked back, the oldest
+        first: clicked, or taken in words, as the newest reply is read (`found`) and those
+        before it were."""
+        chosen: list[Chosen] = []
+        for holder, asked in self._replies(question, snapshot):
+            reply, before = holder.term_answer, asked.answer
+            if reply is None or before is None or before.clarification is None:
+                continue
+            asking, said = before.clarification, compact_reply(reply.text or "")
+            option = reply.option
+            if option is None:
+                then = holder.applied_answer or holder.knowledge_added
+                read = found if holder is question else then
+                option = relationship_taken(asking, said, read.meaning if read else "")
+            if (one := taken(asking, before.spec, option, said)) is not None:
+                chosen.append(one)
+        return chosen
 
     def _terms(
         self, holder: Question, asked: Question, snapshot: KnowledgeSnapshot, *, now: bool

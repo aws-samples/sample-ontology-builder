@@ -18,6 +18,7 @@ from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot
 from core.query import open_classes, period_coverage, value_gaps
 from core.query.age_reference import age_reference
+from core.query.chosen_relationship import as_chosen
 from core.query.default_filter import (
     counted_without,
     left_behind_notes,
@@ -398,6 +399,7 @@ def read_held(
         found = placed(spec, held, rows, snapshot=snapshot)
         if (chosen := spec if replayed else edits) is not None:
             found = replace(found, spec=placed_as_chosen(snapshot, chosen, found.spec))
+        found = replace(found, spec=as_chosen(snapshot, found.spec))
     except HeldRefused as refused:
         return HeldReading(spec, refused=(refused.code, refused.params))
     except Unsupported as error:
@@ -605,6 +607,7 @@ def read_scope(
     spec = with_default_filters(snapshot, spec, question, widened)
     if edits is not None:
         spec = placed_as_chosen(snapshot, edits, spec)
+    spec = as_chosen(snapshot, spec)
     on_spec(spec)
     every: list[Note] = []
     if picked(snapshot, spec) == "all":

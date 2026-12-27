@@ -49,6 +49,7 @@ from core.query.asked_words import asked as asked_sentence
 from core.query.assumed_words import READ_AS, READ_BY, assumed_asked, person_said, read_as
 from core.query.catalog_lacks import Found, lacks_all
 from core.query.catalog_lacks import found as found_held
+from core.query.chosen_relationship import as_chosen
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
 from core.query.code_set_choice import code_set_choice
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema, unknown_schema
@@ -1513,6 +1514,9 @@ def _spec_path(
             result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
                 (time.monotonic() - started) * 1000
             )
+        if not authored.replayed:
+            # A relationship its asker chose when this question asked which is not asked again.
+            authored = replace(authored, spec=as_chosen(state.snapshot, authored.spec))
         if state.via_repair is not None:
             candidate = authored.spec
             if (grounded := _grounded_asked(candidate)) is not None:

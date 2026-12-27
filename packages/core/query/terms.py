@@ -11,6 +11,7 @@ from core.bedrock import READING_ANSWER_TOKENS, SHORT_ANSWER_TOKENS
 from core.knowledge.identifiers import canonical_tables, written_ids
 from core.knowledge.model import MODEL, Assumption, KnowledgeSnapshot, TermKnowledge, TermRef
 from core.prompts import text
+from core.query import chosen_relationship
 from core.query.context import converse_within
 from core.query.execution_trace import start_span
 from core.query.held import HeldDefinition, definition_of, held_id, held_in, with_references
@@ -230,10 +231,15 @@ def term_from_text(
     schema.pop("title", None)
     if structured and others:
         schema = with_references(schema)
+    # What was offered to take: proposals of a value, or relationships, one of these or none.
+    shown = offered(clarification)
+    routes = chosen_relationship.offered(clarification)
+    if routes:
+        schema["properties"]["agreed"]["enum"] = ["", *routes]
     payload: dict[str, Any] = {
         "term": clarification.term,
         "asked": clarification.question,
-        **({"offered": offered(clarification)} if offered(clarification) else {}),
+        **({"offered": shown or routes} if shown or routes else {}),
         "answer": text,
         **(
             {
@@ -296,11 +302,17 @@ def term_from_text(
     )
     # A reply to a proposal: what was offered, and the one agreed to, if any (a reply that
     # leaves the choice back agrees to none, and nothing is applied from it).
-    agreed = draft.agreed.strip()
-    shown = offered(clarification)
+    agreed, meaning = draft.agreed.strip(), draft.meaning
+    if routes:
+        # A relationship taken is what the person means, in its own name (relationship_taken):
+        # no proposal of a value, nor a definition of the word it was asked of.
+        way = chosen_relationship.named(clarification, agreed)
+        if way is not None:
+            meaning, held = clarification.options[way].meaning, None
+        agreed = ""
     return TermKnowledge(
         term=clarification.term,
-        meaning=with_words(draft.meaning, text),
+        meaning=with_words(meaning, text),
         refers=ground(draft.refers, snapshot),
         synonyms=draft.synonyms,
         source=source,
@@ -311,3 +323,17 @@ def term_from_text(
         # Read with what was asked: a reply of "yes" is read as the sentence it says yes to.
         documents=clarification.documents_shown(),
     )
+
+
+def relationship_taken(clarification: Clarification, said: str, meaning: str) -> int | None:
+    """Which of the relationships a question back offers a reply in words, `said`, took: the one
+    its words name, else the one it was read as (term_from_text), by the `meaning` kept of it."""
+    way = chosen_relationship.named(clarification, said)
+    if way is not None:
+        return way
+    read = (
+        place
+        for place, option in enumerate(clarification.options)
+        if option.join_path is not None and with_words(option.meaning, said) == meaning
+    )
+    return next(read, None)

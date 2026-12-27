@@ -64,6 +64,7 @@ from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.identifiers import on_source, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
+from core.query.chosen_relationship import Chosen, chosen_by_asker, taken
 from core.query.column_schema import project_schema, read_schema
 from core.query.computed_terms import answered_word, formula_asked, questions_of
 from core.query.evaluate import read_only_tables
@@ -72,7 +73,8 @@ from core.query.explore import held_now
 from core.query.explored import rested_on
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.spec import Clarification
-from core.query.terms import term_from_text
+from core.query.terms import relationship_taken, term_from_text
+from core.query.told_parts import compact_reply
 from core.stopping import Cancelled
 
 log = logging.getLogger(__name__)
@@ -440,26 +442,29 @@ def _engine_answer(
     taught: list[dict[str, str]] = []
     # What each reply was asked (computed_terms): said with the word it is read as.
     asked_back: list[Clarification] = []
+    # The relationships its replies took of those asked back (QuestionRunner's own answers).
+    chose: list[Chosen] = []
     while True:
         control.check()
         spent.turns += 1
         started = time.monotonic()
-        answer = observed_answer(
-            runner.ask,
-            run.project_id,
-            case.question,
-            snapshot,
-            scope=EVERYTHING,
-            answered=taught or None,
-            pins=pins,
-            today=pins.today,
-            later=runner.later(
-                run.project_id, EVERYTHING, today=pins.today, billed=billed, stop=control.stop
-            ),
-            split=runner.split_questions,
-            billed=billed,
-            stop=control.stop,
-        )
+        with chosen_by_asker(chose):
+            answer = observed_answer(
+                runner.ask,
+                run.project_id,
+                case.question,
+                snapshot,
+                scope=EVERYTHING,
+                answered=taught or None,
+                pins=pins,
+                today=pins.today,
+                later=runner.later(
+                    run.project_id, EVERYTHING, today=pins.today, billed=billed, stop=control.stop
+                ),
+                split=runner.split_questions,
+                billed=billed,
+                stop=control.stop,
+            )
         spent.elapsed += int((time.monotonic() - started) * 1000)
         record_actual(answer)
         control.check()
@@ -471,9 +476,10 @@ def _engine_answer(
             break
         # Parsing a supplied clarification is setup for the next answer, not its latency.
         control.check(MODEL_SECONDS)
+        reply = case.replies[spent.turns - 1]
         term = term_from_text(
             answer.clarification,
-            case.replies[spent.turns - 1],
+            reply,
             snapshot,
             runner.model_client(),
             runner.model_id,
@@ -482,6 +488,10 @@ def _engine_answer(
         )
         control.check()
         snapshot = apply_changes(snapshot, [TermAdd(term=term)])
+        said = compact_reply(reply)
+        way = relationship_taken(answer.clarification, said, term.meaning)
+        if (one := taken(answer.clarification, answer.spec, way, said)) is not None:
+            chose.append(one)
         asked_back.append(answer.clarification)
         taught.append(answered_word(term, formula_asked(asked_back), questions_of(asked_back)))
     evidence_mode: Literal["base", "unavailable", "none"] = (

@@ -218,8 +218,9 @@ class Told:
     document: bool = False
     # The 100 its words write says a share in percent: every one of them multiplies.
     percent: bool = False
-    # A document's words with a day left blank that the person said tells no rows apart
-    # (in_force.to_hold): what of them the SQL holds, each in its own place.
+    # Its words with what is no value of theirs left blank, each in its own place: a day of a
+    # document's that the person said tells no rows apart (in_force.to_hold), the number of an
+    # option a reply took (chosen_relationship.without_place). What of them the SQL holds.
     held_to: str = ""
 
     def asks(self, part: ToldPart) -> ToldPart:
@@ -441,6 +442,7 @@ def in_hand(
     definitions read in as its terms (definition_choice.document_terms: added by the
     document, of this question only), each in the document's own words. One said twice is
     one."""
+    from core.query.chosen_relationship import without_place
     from core.query.held import held_of
     from core.query.in_force import to_hold
 
@@ -456,6 +458,7 @@ def in_hand(
             # proposal is what they agreed to, its numbers held to the SQL as theirs.
             words = f"{given.assumption}\n{words}".strip()
         if words:
+            left = without_place(words)
             told = Told(
                 given.term,
                 words,
@@ -464,6 +467,7 @@ def in_hand(
                 given.offered,
                 earlier=given.earlier,
                 replies_to=given.replies_to,
+                held_to=left if left != words else "",
             )
             same = _flat(words)
             asked = found[same].replies_to if same in found else ""
@@ -611,6 +615,14 @@ def unnumbered(words: str) -> str:
     active = _CLOSED.sub(lambda m: m[0] if _opened(words, m.start()) else " " * len(m[0]), words)
     active = _ITEM_MARK.sub(lambda m: " " * len(m[0]), active)
     return _BOLD_ITEM.sub(lambda m: " " * len(m[0]), active)
+
+
+def without_number(words: str, number: float) -> str:
+    """The words with the first `number` they write left blank."""
+    first = next((m for m in _NUMBER.finditer(words) if _value(m) == number), None)
+    if first is None:
+        return words
+    return words[: first.start()] + " " * len(first[0]) + words[first.end() :]
 
 
 def stated(words: str) -> list[float]:
@@ -1666,15 +1678,16 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
 
     missing = []
     for told in definitions:
-        required, durations = held_windows(snapshot, spec, told.words)
-        counted = _counted_in(told.words, days)
+        said = told.held_to or told.words
+        required, durations = held_windows(snapshot, spec, said)
+        counted = _counted_in(said, days)
         for n in stated(required):
             if n in durations:
                 satisfied = numerical_operand([written, metrics], n, required, spec)
             else:
                 satisfied = n in held or n in counted or n in numbers(told.term)
             if not satisfied:
-                clause = _piece(told.words, n)
+                clause = _piece(told.words, n, told.held_to)
                 if not holds_percentage(snapshot, spec, clause, n):
                     missing.append(Unheld("number", told.term, clause, f"{n:g}"))
     return missing

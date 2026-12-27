@@ -8,7 +8,7 @@ import pytest
 from test_left_empty_told import Reviews, Writes
 from test_query_semantics import column, join, on_duck, snapshot, table
 
-from core.knowledge.model import TermKnowledge, TermRef
+from core.knowledge.model import MetricKnowledge, TermKnowledge, TermRef
 from core.query.answer import answer
 from core.query.engines import ReplayEngine
 from core.query.held import HeldDefinition
@@ -527,6 +527,29 @@ def test_a_choice_is_of_no_other_rows_and_of_nothing_said_otherwise():
     choice = offered_at(known, spec).options[0].join_path
     chosen = apply(known, spec, choice)
     assert chosen.filters[0].via == choice.via and chosen.period.column.via == []
+
+
+def test_what_a_ratio_divides_by_is_counted_too():
+    """The parcels are only what the bills are divided by, and are asked of as any counted are."""
+    bills = table(
+        "post.bills", [column("id", "string", "identifier")],
+        key_columns=["id"], key_verified=True, label="Bills",
+    )  # fmt: skip
+    every = [
+        MetricKnowledge(
+            id=f"every-{of}", name=of, label=of, table=of, aggregation="count",
+            target_column=None, time_column=None,
+        )
+        for of in (bills.id, PARCELS)
+    ]  # fmt: skip
+    known = post()
+    known = known.model_copy(update={"tables": [*known.tables, bills], "metrics": every})
+    each = {"metric": every[0].id, "divide_by": every[1].id, "label": "Bills each"}
+    spec = QuerySpec.model_validate(of_gold(measures=[each]))
+    asking = offered_at(known, spec)
+    assert asking.term == "Country, Clients · Grade"
+    chosen = apply(known, spec, asking.options[0].join_path)
+    assert chosen == QuerySpec.model_validate(of_gold("receiver", measures=[each]))
 
 
 def test_columns_named_by_one_path_that_is_none_are_asked_of_together():

@@ -118,6 +118,7 @@ from core.query.alike_tables import selected_scope
 from core.query.answer import MOST_PARTS, Answer, answer, early_choice, early_missing
 from core.query.asker import asked_as_person
 from core.query.choices import decision_key
+from core.query.chosen_relationship import Chosen, chosen_by_asker
 from core.query.definition_choice import words_to_find_by
 from core.query.definitions_read import field_sources
 from core.query.direct import answer_directly
@@ -1055,11 +1056,15 @@ class QuestionRunner(TermLearning, NewestData):
         if selected_relationship is not None and self.operational:
             answer_metrics.relationship_chosen()
         added = applied = None
+        chose: list[Chosen] = []
         snapshot, answered = self._inherited_terms(question, snapshot, turns)
         # The words defined earlier in the conversation: read as told, not asked again.
         snapshot, told = self._told(question, snapshot, turns, {t.term for t in answered})
         if question.term_answer and selected_relationship is None:
             snapshot, found, answered = self._learn(question, snapshot, answered)
+            # The spec it is written into names a relationship chosen in words no more than
+            # the one that asked did: the code keeps it (core.query.chosen_relationship).
+            chose = self._relationships(question, snapshot, found)
             # An answer to Knoria's proposals is this conversation's assumption: never
             # taught to the knowledge, whatever the reply asked (2026-12-05 ruling).
             if question.term_answer.remember and found.assumption is None:
@@ -1169,6 +1174,7 @@ class QuestionRunner(TermLearning, NewestData):
                 ),
                 reusing(reuse),
                 selected_scope(question.question, chosen),
+                chosen_by_asker(chose),
                 asked_by_person(question.person_words),
                 asked_as_person(question.asked_as),
                 ontop_turn(question.project_id, logical_task),
@@ -1201,10 +1207,10 @@ class QuestionRunner(TermLearning, NewestData):
         result = asking()
         if (
             question.term_answer
+            and selected_relationship is None
             and self.direct
             and result.status == "not_answerable"
-            and result.refusal is not None
-            and result.refusal.code in _ROUTE_REFUSED
+            and _route_unread(result)
             # Not when the model's SQL already read it (a refusal with no route to ask goes
             # on to the later paths in the cascade itself: answer.ROUTE_UNWRITTEN).
             and not any(f.engine == "direct" for f in result.fallthrough)
@@ -1212,10 +1218,11 @@ class QuestionRunner(TermLearning, NewestData):
         ):
             # A relationship asked back and answered in the person's own words, then refused
             # by the QuerySpec as a relationship it cannot write (its own route ambiguous or
-            # none): the route is no longer the paths' to guess, it is told. The model's SQL
-            # alone reads the question with those words (BIRD-Interact full1: "use the first
-            # option: patient to assessment to diagnosis" ended "the relationship specified is
-            # not valid"). Its refusal stands when that path does not answer either.
+            # none), or one its query did not run by: the route is no longer the paths' to
+            # guess, it is told. The model's SQL alone reads the question with those words
+            # (BIRD-Interact full1: "use the first option: patient to assessment to diagnosis"
+            # ended "the relationship specified is not valid"). Its refusal stands when that
+            # path does not answer either.
             aside = asking(aside=True)
             spent = {
                 k: result.tokens.get(k, 0) + aside.tokens.get(k, 0)
@@ -2346,6 +2353,14 @@ def _own_words(meanings: Iterable[str]) -> list[str]:
     meanings of the words they defined, their own words alone (told_parts.replies_of). A
     name only a model's reading of a reply says is none they said."""
     return list(dict.fromkeys(said for m in meanings for said in replies_of(m) if said))
+
+
+def _route_unread(result: Answer) -> bool:
+    """Whether the QuerySpec did not answer for a relationship: one it cannot write, or the one
+    it was written by, which keeps the question from every later path (answer._held)."""
+    if result.refusal is not None and result.refusal.code in _ROUTE_REFUSED:
+        return True
+    return any(fell.held_by == "join.via" for fell in result.fallthrough)
 
 
 def _route_told_in_words(replies: Sequence[tuple[Question, Question]]) -> bool:

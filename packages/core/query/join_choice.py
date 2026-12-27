@@ -140,6 +140,8 @@ def read_from(snapshot: KnowledgeSnapshot, level: QuerySpec | InnerQuery) -> dic
     for i, measure in enumerate(level.measures):
         if table := on.get(measure.metric) if measure.metric else measure.table:
             found.setdefault(table, [*shared]).extend(_read(measure, f"measures.{i}", tag))
+        if below := on.get(measure.divide_by or ""):
+            found.setdefault(below, [*shared])  # what a ratio divides by is counted by itself
     if isinstance(level, QuerySpec) and level.records_from is not None:
         found.setdefault(level.records_from.table, [*shared])
     return found
@@ -438,13 +440,19 @@ def apply(snapshot: KnowledgeSnapshot, spec: QuerySpec, choice: JoinPathChoice) 
     found = dict(references(spec)).get(choice.field)
     if found is None or getattr(found, "table", None) != choice.table:
         raise ValueError("relationship choice no longer identifies the same reference")
-    ends = choice.via[len(choice.via) - len(found.via) :]
-    on = found.via if ends == found.via != choice.via else []
+    on = onward(found, choice)
     beside = _asked_with(snapshot, spec, choice.start, choice.field, on)
     paths = _each(choice.field, choice.via, on, beside)
     if on or not found.via:  # else a path that was none is replaced, and says nothing of others
         spec = _of_their_things(snapshot, spec, paths, choice.via[: len(choice.via) - len(on)])
     return _by(spec, paths)
+
+
+def onward(asked: Reads, choice: JoinPathChoice) -> list[str]:
+    """The way on from other rows that what was asked of names itself, where the one chosen leads
+    to those rows first (path.from_elsewhere); none where it named none, or one that is none."""
+    ends = choice.via[len(choice.via) - len(asked.via) :]
+    return asked.via if ends == asked.via != choice.via else []
 
 
 def _of_their_things(
