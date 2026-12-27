@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import ValidationError, create_model
 
 from core.query.condition_coverage import dropped
 from core.query.contradiction import contradiction
@@ -46,11 +46,13 @@ from core.query.plan.single import plan_single
 from core.query.spec import (
     CONDITION_DEPTH,
     CONDITION_NODES,
+    ColumnRef,
     ConditionTree,
     QuerySpec,
     column_leaves,
     required,
     tree_shape,
+    with_columns,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -1291,3 +1293,22 @@ def test_the_rows_any_figure_counts_are_read_by_each_figure_s_tree():
     assert set(read_paths(kept)) == {"filters[0].any_of[0]", "filters[0].any_of[1]"}
     anyone = replace(kept, predicate=AnyFigure(((tree,), ())))
     assert set(read_paths(anyone)) == {"filters[0].any_of[0]", "filters[0].any_of[1]"}
+
+
+def test_what_a_spec_says_is_read_in_the_order_its_fields_are_declared_in():
+    """The first thing refused of a spec is what the person is told. The names of the fields a
+    model was given come in an order of their own in every process, never the one they are read
+    in."""
+    names = [f"column_{n}" for n in range(12)]
+    many = create_model("Many", **{n: (ColumnRef | None, None) for n in [*names, "unsaid"]})
+    given = many(**{n: ColumnRef(table="t", column=n) for n in reversed(names)})
+    told: list[str] = []
+
+    def heard(of: str, name: str, via: list[str]) -> tuple[str, str, list[str]]:
+        told.append(name)
+        return of, name.upper() if name == "column_3" else name, via
+
+    read = with_columns(given, heard)
+    assert told == names
+    assert read.column_3.column == "COLUMN_3" and read.column_4.column == "column_4"
+    assert "unsaid" not in read.model_fields_set

@@ -950,11 +950,12 @@ def comes_to(
 
 def _written_as[T](value: T, now: Callable[[BaseModel], BaseModel | None]) -> T:
     """A spec, or a part of one, with each model of it that `now` has another for as that one,
-    the outermost first; as it is where `now` has none (None)."""
+    the outermost first; as it is where `now` has none (None). The fields are read in the order
+    they are declared in, so that what `now` refuses first is the same each time it is asked."""
     if isinstance(value, BaseModel):
         if (other := now(value)) is not None:
             return cast(T, other)
-        read = {name: getattr(value, name) for name in value.model_fields_set}
+        read = {name: getattr(value, name) for name in type(value).model_fields}
         written = {name: _written_as(held, now) for name, held in read.items()}
         changed = {name: held for name, held in written.items() if held is not read[name]}
         return value.model_copy(update=changed) if changed else value
