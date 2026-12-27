@@ -10,6 +10,41 @@ from typing import Any
 
 import pytest
 from oracle.engine import differ
+from test_plan_one_row import (
+    BY_DAY,
+    CHECK_COLUMNS,
+    CHECKED,
+    CHECKS,
+    DAY,
+    JANUARY,
+    KEY,
+    KEYED,
+    LENT,
+    LENT_COLUMNS,
+    NUMBER,
+    ON_DAY,
+    ROWS,
+    SECOND,
+    SENT,
+    STATE,
+    TO_TOOL,
+    TOOL_COLUMNS,
+    TOOLS,
+    UNKEYED,
+    YARD,
+    YARD_ROWS,
+    A,
+    D,
+    T,
+    answered,
+    by_state,
+    counted,
+    of,
+    one,
+    scored,
+    slept,
+)
+from test_query_semantics import column, join, snapshot, table
 
 from core.knowledge.model import Filter as MetricFilter
 from core.knowledge.model import GeoColumns, MetricKnowledge, RowIdentity
@@ -57,41 +92,6 @@ from core.query.spec import (
     RowsIn,
     Window,
 )
-from packages.core.tests.test_plan_one_row import (
-    BY_DAY,
-    CHECK_COLUMNS,
-    CHECKED,
-    CHECKS,
-    DAY,
-    JANUARY,
-    KEY,
-    KEYED,
-    LENT,
-    LENT_COLUMNS,
-    NUMBER,
-    ON_DAY,
-    ROWS,
-    SECOND,
-    SENT,
-    STATE,
-    TO_TOOL,
-    TOOL_COLUMNS,
-    TOOLS,
-    UNKEYED,
-    YARD,
-    YARD_ROWS,
-    A,
-    D,
-    T,
-    answered,
-    by_state,
-    counted,
-    of,
-    one,
-    scored,
-    slept,
-)
-from packages.core.tests.test_query_semantics import column, join, snapshot, table
 
 OFF = Condition(table=CHECKS, column="state", op="=", value="off")
 LONG = Condition(table=CHECKS, column="nights", op=">", value="3")

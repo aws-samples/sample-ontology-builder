@@ -10,13 +10,13 @@ from datetime import date
 
 import pytest
 from oracle.engine import differ
+from test_query_semantics import column, join, snapshot, table
 
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.errors import PlanBug
 from core.query.plan.nodes import TimeSpine, walk
 from core.query.plan.periods import buckets_in
 from core.query.spec import Condition, Derived, Dimension, Measure, Period, QuerySpec
-from packages.core.tests.test_query_semantics import column, join, snapshot, table
 
 ORDERS = "d.orders"
 T = date(2026, 9, 27)

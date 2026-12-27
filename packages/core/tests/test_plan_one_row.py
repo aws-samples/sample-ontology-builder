@@ -11,6 +11,7 @@ import pytest
 from oracle.engine import differ
 from pydantic import ValidationError
 from sqlglot import exp, parse_one
+from test_query_semantics import column, join, snapshot, table
 
 from core.knowledge.sql import row_rules, with_row_rules
 from core.query.parent_figures import parent_over_child
@@ -39,7 +40,6 @@ from core.query.spec import (
     condition_columns,
     condition_leaves,
 )
-from packages.core.tests.test_query_semantics import column, join, snapshot, table
 
 LOANS, CHECKS, TOOLS = "d.loans", "d.checks", "d.tools"
 T = date(2026, 9, 27)
