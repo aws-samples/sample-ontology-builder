@@ -483,6 +483,7 @@ def _listing_term(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> TermKno
     read, refers = _listing_read(snapshot, d)
     return TermKnowledge(
         term=d.word,
+        synonyms=[*d._names],
         meaning=f"자료 기준(미승인), {of_document(d)} 정의: {d.meaning} {read}",
         refers=refers,
         source=f"document:{d.document_id}",
@@ -867,7 +868,7 @@ def _formula_term(d: DocumentDefinition) -> TermKnowledge:
     said = "문서가 정한 규칙 전체(원문)" if d.rules else "정의(식)"
     return TermKnowledge(
         term=d.word,
-        synonyms=[f for f in word_forms(d.word) if f != d.word],
+        synonyms=[*(f for f in word_forms(d.word) if f != d.word), *d._names],
         meaning=f"자료 기준(미승인), {of_document(d)} {said}: {formula_words(d)}",
         refers=[TermRef(table=t, column=c) for t, c in d.named],
         source=f"document:{d.document_id}",
@@ -903,6 +904,8 @@ def _adopted_calculation(
         d = DocumentDefinition.model_validate(term.document_definition)
     except ValueError:
         return None
+    # The names its document gives it stand among the term's (document_definitions.with_names).
+    d._names = [*term.synonyms]
     if (
         not (d.formula or (d.calculation and d.calculation.held))
         or term.term != d.word
@@ -1037,6 +1040,7 @@ def document_term(
     if structure is None or structure.table is None:
         return TermKnowledge(
             term=d.word,
+            synonyms=[*d._names],
             meaning=f"{said}, {of_document(d)} 정의: {d.meaning}",
             source=f"document:{d.document_id}",
             added_by=added_by,
@@ -1044,6 +1048,7 @@ def document_term(
         )
     return TermKnowledge(
         term=d.word,
+        synonyms=[*d._names],
         meaning=(
             f"{said}, {of_document(d)} 정의: {d.meaning} "
             f"[카탈로그로: {described(snapshot, structure, earlier=earlier)}]"

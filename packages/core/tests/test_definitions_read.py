@@ -161,6 +161,7 @@ def test_where_and_how_a_definition_is_said_is_no_change_of_what_it_says():
         update={
             "citations": ["document:doc-1#analysis-4/segment-9"],
             "quotes": ["우수 매장은 매출 상위 10%"],
+            "also_called": ["으뜸 매장"],
             "document_name": "매장 정의서 v2",
             "reasons": {"m.active": "다른 기준"},
             "case_id": "case-2",

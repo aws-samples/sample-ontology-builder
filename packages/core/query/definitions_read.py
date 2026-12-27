@@ -68,9 +68,12 @@ from core.query.document_held import composed_of, document_id, document_ids
 from core.query.evaluate import read_only_tables
 
 # What says where a definition was said and how it is shown, never what it says: read
-# again (another analysis's citation, its words prepared in another language, its document
-# renamed, a card's reasons, the case it is registered under), it is the same definition.
-_SAID_BY = frozenset({"citations", "quotes", "i18n", "document_name", "reasons", "case_id"})
+# again (another analysis's citation, its words prepared in another language, another name its
+# document gives it, its document renamed, a card's reasons, the case it is registered under), it
+# is the same definition.
+_SAID_BY = frozenset(
+    {"citations", "quotes", "i18n", "also_called", "document_name", "reasons", "case_id"}
+)
 # What was made of its words, never what they say: how they are computed on the catalog
 # (core.query.document_calculation), read again whenever either changes, and what a reading
 # of them left out (definition_structure.LeftOut), each reader's own words of it.

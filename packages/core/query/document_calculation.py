@@ -116,7 +116,7 @@ from itertools import pairwise, permutations
 from types import MappingProxyType
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from core.bedrock import EXPLORING_ANSWER_TOKENS
 from core.documents.definition_rules import LimitSaid, Rule, limits_said
@@ -146,6 +146,8 @@ from core.query import asked_relations, document_one_row
 from core.query.context import converse_within
 from core.query.document_days import State, added_up, days_of
 from core.query.document_held import document_id
+from core.query.document_names import OtherName, names_found, well_formed
+from core.query.document_names import letters as _letters
 from core.query.document_one_row import OneRowSaid, told_by_columns
 from core.query.document_ratios import (
     hundredfold,
@@ -779,6 +781,17 @@ class Record(BaseModel):
     )
     left_out: list[LeftOut] = []
     missing: list[CalculationLack] = []
+    also_called: list[OtherName] = Field(
+        default=[],
+        description="each other name the words of `definition` themselves give `word`: written out "
+        "or shortened, or as some people or another language call it. Not what a part of it, one "
+        "of its classes, a code or a column is called",
+    )
+
+    @field_validator("also_called", mode="before")
+    @classmethod
+    def _of_their_form(cls, written: Any) -> list[OtherName]:
+        return well_formed(written)
 
     @property
     def open_classes(self) -> list[OpenClass]:
@@ -996,11 +1009,36 @@ def read(
     named, apart = each_as_one(named_in(snapshot, d, others, also=answers))
     if apart:
         return ReadCalculation(why="ambiguous_dependency", detail=apart)
-    under = headings or {}
+    names: list[list[OtherName]] = []
 
     def ask(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
-        return _asked(client, model_id, shown, messages)
+        wrote = _asked(client, model_id, shown, messages)
+        if len(messages) == 1:  # another reading, and not one told what is wrong with it
+            names.append([])
+        names[-1] += _names_in(wrote)
+        return wrote
 
+    found = _of_readings(ask, view, d, named, rules, headings or {}, read_rows, answers)
+    found.also_called = names_found(d.word, own_words(d), names)
+    return found
+
+
+def _names_in(wrote: dict[str, Any] | None) -> list[OtherName]:
+    """The other names a record writes, whatever else of it is of no form."""
+    return well_formed(decoded((wrote or {}).get("also_called"), overclosed=True))
+
+
+def _of_readings(
+    ask: Callable[[list[dict[str, Any]]], dict[str, Any] | None],
+    view: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    named: Sequence[DocumentDefinition],
+    rules: Sequence[Rule],
+    under: Mapping[str, str],
+    read_rows: asked_relations.ReadRows | None,
+    answers: Mapping[str, str],
+) -> ReadCalculation:
+    """What the readings of `d` hold together (read)."""
     held: list[ReadCalculation] = []
     lost: list[ReadCalculation] = []
     asking: ReadCalculation | None = None
@@ -2227,12 +2265,6 @@ def _how_said(
         )
         return [Fault("how_left_out", told)]
     return []
-
-
-def _letters(words: str) -> str:
-    """The letters and digits of words, without case: a clause copied with another mark, space
-    or bracket is that clause."""
-    return re.sub(r"[\W_]", "", unicodedata.normalize("NFKC", words)).casefold()
 
 
 _FILLED_UNSAID = Fault(

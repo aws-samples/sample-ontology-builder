@@ -218,6 +218,9 @@ class ReadCalculation(BaseModel):
     # Of one held: the checks it was held to its words by (document_calculation.CHECKS). One held
     # by others is not kept over what is read of the same words now. None: before that was kept.
     checks: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    # The other names its words give the word itself, held or not, each by how many of the
+    # readings found it, 0 where one of them says it is another thing's (with_names_read).
+    also_called: dict[str, int] = Field(default={}, exclude_if=lambda v: not v)
 
     # Of one reading that is open, what alone leaves it so where what it wrote holds to the
     # words: a rule it says is not in it, or a day from which on it says the many rows of each
@@ -308,6 +311,9 @@ class DocumentDefinition(BaseModel):
     # Of a rule, read for the class it puts rows in before it is a definition of any word:
     # what its document calls it. Never stored.
     _ruled: str = PrivateAttr(default="")
+    # Of `also_called` those that name nothing else a question may mean, where one is read with
+    # it (with_names). Never stored.
+    _names: list[str] = PrivateAttr(default_factory=list)
     # Of what a rule says of the word it puts rows in the class of (its reading `assigns`),
     # where a question is read with it (for_questions): `own` where its document defines the
     # word, or none does; `another` where another document alone defines it. Never stored.
@@ -361,6 +367,11 @@ class DocumentDefinition(BaseModel):
     negated: bool | None = Field(default=None, exclude_if=lambda v: v is None)
     items: list[str] = Field(default=[], exclude_if=lambda v: not v)
     complement_of: str = Field(default="", exclude_if=lambda v: not v)
+    # The other names its document gives its word, as written: those the analysis read beside its
+    # statement (StatementShape.synonyms); where the definitions a question may be read with are
+    # listed, those that two readings found (with_names_read). No part of what was observed.
+    # Additive: absent, none.
+    also_called: list[str] = Field(default=[], exclude_if=lambda v: not v)
     # Why, by metric id, in the person's words (the card's and the note's).
     reasons: dict[str, str] = {}
     # The definition as a structure of the catalog (definition_structure), when read.
@@ -688,11 +699,96 @@ _JOINT = re.compile(rf"\s|{_HYPHEN}")
 
 
 def called(definition: DocumentDefinition) -> list[str]:
-    """What a definition is called: its document's word, and that word in the project's
-    other languages (`i18n`, prepared with the document's analysis): a question asked in one
-    of those says it by that ("common menu", of a guide written in Japanese)."""
+    """What a definition is called: its document's word, that word in the project's other
+    languages (`i18n`, prepared with the document's analysis: "common menu", of a guide written
+    in Japanese), and the other names its document gives it (`_names`: "the crew room calls it
+    the full rate"): a question says it by any of them."""
     labels = [form.label for form in definition.i18n.values() if form.label.strip()]
-    return list(dict.fromkeys([definition.word, *labels]))
+    return list(dict.fromkeys([definition.word, *labels, *definition._names]))
+
+
+# How many readings of what a document says of a word are to find another name of it: one that a
+# single reading took for its name would give the definition to every question that says it. The
+# analysis's own is one of them (StatementShape.synonyms), and so is each made of its calculation.
+_NAMED_BY = 2
+
+
+def with_names_read(
+    stated: Iterable[tuple[DocumentDefinition, ReadCalculation | None]],
+) -> list[DocumentDefinition]:
+    """Each definition, beside what was read of its calculation (held or not), with the names two
+    readings found its document to give its word, in whichever of its statements; none that one of
+    them says is another thing's."""
+    each = list(stated)
+    said: dict[tuple[str, str], dict[str, tuple[str, set[str], list[int]]]] = {}
+    for d, read in each:
+        names = said.setdefault((d.document_id, _compact(d.word)), {})
+        for name in d.also_called:
+            names.setdefault(_compact(name), (name, set(), []))[1].add("analysis")
+        for name, by in (read.also_called if read else {}).items():
+            names.setdefault(_compact(name), (name, set(), []))[2].append(by)
+
+    def found(d: DocumentDefinition) -> list[str]:
+        names = said[d.document_id, _compact(d.word)].values()
+        return [
+            name
+            for name, analysis, read in names
+            if 0 not in read and len(analysis) + max(read, default=0) >= _NAMED_BY
+        ]
+
+    return [
+        d if (names := found(d)) == d.also_called else d.model_copy(update={"also_called": names})
+        for d, _ in each
+    ]
+
+
+def with_names(
+    view: KnowledgeSnapshot,
+    held: Sequence[DocumentDefinition],
+    told: Callable[[str], bool] = lambda _: True,
+) -> tuple[KnowledgeSnapshot, list[DocumentDefinition]]:
+    """A view and `held`, what a question asked in it is read with, each definition found by the
+    other names its document gives it too (called), and so each term a person adopted from one
+    (its synonyms). Not by a name that is another's here: a word another definition is of or is
+    called by, a metric, a person's own term, a table or a column. What a question saying it means
+    is then what goes by that name, as it was before anyone wrote that the word has it. `told`:
+    whether the words of a document are theirs to be told (_may_be_told)."""
+    adopted = [(t.document_definition or {}).get("also_called") or [] for t in view.terms]
+    if not any(adopted) and not any(d.also_called for d in held):
+        return view, list(held)
+    from core.query.definition_choice import word_forms
+
+    canon = canonical(view)
+    whose: dict[str, set[str]] = {}
+
+    def go_by(names: Iterable[str], word: str) -> None:
+        for form in (form for name in names for form in word_forms(name)):
+            whose.setdefault(canon(form), set()).add(word)
+
+    for d in held:
+        go_by([*called(d), *d.also_called], canon(d.word))
+    for t, names in zip(view.terms, adopted, strict=True):
+        go_by([t.term, *t.synonyms, *names], canon(t.term))
+    # What goes by a name and is no word a document defines.
+    go_by((n for m in view.metrics if m.status == "valid" for n in names_of(m)), "")
+    go_by((n for t in view.tables for x in (t, *t.columns) for n in (x.name, x.label)), "")
+
+    def its(word: str, names: Sequence[str]) -> list[str]:
+        return [n for n in names if whose.get(canon(n)) == {canon(word)} and told(n)]
+
+    found = []
+    for d in held:
+        if names := its(d.word, d.also_called):
+            d = d.model_copy()
+            d._names = names
+        found.append(d)
+    terms = [
+        t.model_copy(update={"synonyms": list(dict.fromkeys([*t.synonyms, *more]))})
+        if (more := its(t.term, names))
+        else t
+        for t, names in zip(view.terms, adopted, strict=True)
+    ]
+    return (view.model_copy(update={"terms": terms}) if any(adopted) else view), found
 
 
 def said_at(
@@ -1141,6 +1237,7 @@ def of_each(d: DocumentDefinition, each: Sequence[DocumentDefinition]) -> Docume
         }
     )
     whole._parts = d.parts
+    whole._names = list(dict.fromkeys(name for o in of for name in o._names))
     whole._stated_in = [o.document_id for o in of]
     return whole
 
@@ -1486,7 +1583,7 @@ def _adopted_as_theirs(
 _SAID = frozenset(
     {
         "word", "meaning", "kind", "document_id", "document_name", "citations", "quotes",
-        "formula", "i18n",
+        "formula", "i18n", "also_called",
     }
 )  # fmt: skip
 
@@ -1537,7 +1634,8 @@ def held_in_view(
     them, or reading a table or column kept from them, is no definition of theirs. One a
     metric's synonym alone kept from every question is given beside it (_beside_synonyms)."""
     view, kept = (view, for_questions(view, held)) if whole else scoped(view, held, reads)
-    return view, _beside_synonyms(view, kept, whole)
+    kept = _beside_synonyms(view, kept, whole)
+    return with_names(view, kept) if whole else with_names(view, kept, _may_be_told(view, held))
 
 
 def _beside_synonyms(

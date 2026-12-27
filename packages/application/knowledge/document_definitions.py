@@ -87,6 +87,7 @@ from core.knowledge.document_definitions import (
     terms_named,
     unread,
     with_document_labels,
+    with_names_read,
 )
 from core.knowledge.document_definitions import named as same_name
 from core.knowledge.edit import TermAdd
@@ -127,6 +128,7 @@ _UNDECIDED = {"open", "prepared", "deferred"}
 # What of a definition is no part of what was observed of it (register).
 _NOT_OBSERVED: dict[str, Any] = {
     "i18n": True,
+    "also_called": True,
     "formula": True,
     "calculation": True,
     "partial": True,
@@ -172,6 +174,9 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
             held.negated = None if s.shape is None else True
         if not held.formula:
             held.formula = s.formula
+        if s.shape is not None:
+            names = [*held.also_called, *s.shape.synonyms]
+            held.also_called = list(dict.fromkeys(names))
         for concept in (entities[e].concept for e in s.entities if e in entities):
             if concept not in held.concepts:
                 held.concepts.append(concept)
@@ -203,6 +208,7 @@ def _shaped(statement: DocumentStatement) -> dict[str, Any]:
         "negated": shape.negated,
         "items": shape.items,
         "complement_of": shape.complement_of,
+        "also_called": shape.synonyms,
     }
 
 
@@ -1018,6 +1024,7 @@ def one_per_structure(
             update={
                 "citations": list(dict.fromkeys([*first.citations, *d.citations])),
                 "quotes": list(dict.fromkeys([*first.quotes, *d.quotes]))[:3],
+                "also_called": list(dict.fromkeys([*first.also_called, *d.also_called])),
             }
         )
     return kept
@@ -1659,7 +1666,8 @@ def pending(
     a question one sentence of a word here and another there (2026-12-24: 13 of 779 words)."""
     from application.knowledge.weight_reviews import decided
 
-    found: list[DocumentDefinition] = []
+    # Each with what was read of its calculation, held or not.
+    stated: list[tuple[DocumentDefinition, ReadCalculation | None]] = []
     # Read a page of rows at a time, and each document looked up once: read one definition
     # at a time they were cut short past two hundred, in the order of the documents' ids, and
     # no question was given what the others define (2026-12-24).
@@ -1674,14 +1682,16 @@ def pending(
             continue
         # A structure is less than what its document says where no calculation of all of it
         # could be held (definition_meaning.short_of_rules); one of words alone is its words.
-        found += _of_row(row.key, row.data) if d.structure else [d]
+        [read] = _of_row(row.key, row.data)
+        stated.append((read if d.structure else d, read.calculation))
     for row in every(records, project, CONTEXT):
         if not (alternatives := _held(row.data)):
             continue
         case = records.get(project, "CASE#" + row.key.removeprefix(CONTEXT))
         if case is None or ReviewCase.model_validate(case.data).state not in _UNDECIDED:
             continue
-        found += [d for d in alternatives if d.candidate_id in undecided]
+        stated += [(d, d.calculation) for d in alternatives if d.candidate_id in undecided]
+    found = with_names_read(stated)
     asked = dict.fromkeys(at for d in found for at in (d.document_id, *_stands_on(d)))
     there = usable(project, asked.keys())
     found = [_while_there(d, there) for d in found if d.document_id in there]
@@ -1800,17 +1810,20 @@ def held_of(
     records: ExpansionRepository, project: str, candidate: Candidate
 ) -> DocumentDefinition | None:
     """The document's definition a candidate is held as (its card's alternative, or kept
-    apart: PENDING), with the structure it was read as; None when neither holds it."""
+    apart: PENDING), with the structure it was read as and the names its document gives it; None
+    when neither holds it."""
     row = records.get(project, CONTEXT + candidate.case_id)
     for d in _held(row.data if row else None):
         if d.candidate_id == candidate.id:
-            return d
+            return with_names_read([(d, d.calculation)])[0]
     after = ""
     while True:
         rows, following = records.page(project, PENDING, 100, after)
         for r in rows:
             if r.key.endswith("#" + candidate.id):
-                return DocumentDefinition.model_validate(r.data["definition"], context=STORED)
+                d = DocumentDefinition.model_validate(r.data["definition"], context=STORED)
+                [read] = _of_row(r.key, r.data)
+                return with_names_read([(d, read.calculation)])[0]
         if following is None:
             return None
         after = following
@@ -1851,6 +1864,7 @@ def adopted_term(
             "formula",
             "named",
             "calculation",
+            "also_called",
         },
     )
     return term.model_copy(
