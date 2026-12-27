@@ -705,6 +705,50 @@ def test_a_rule_said_to_be_carried_out_is_where_the_codes_it_names_are_looked_at
     assert isinstance(found, ReadCalculation) and found.held, found
 
 
+@pytest.mark.parametrize(
+    ("word", "says", "unsaid"),
+    [
+        (
+            "Rooms in use",
+            "Rooms in use is the stays that were not called off.",
+            "A stay with no state is taken as booked.",
+        ),
+        (
+            "사용 객실",
+            "사용 객실은 called off가 아닌 투숙의 수다.",
+            "상태가 비어 있는 투숙은 booked로 본다.",
+        ),
+        (
+            "使用室数",
+            "使用室数は called off でない宿泊の数である。",
+            "状態が空欄の宿泊は booked とみなす。",
+        ),
+    ],
+)
+def test_a_row_of_no_code_is_read_as_the_one_the_document_takes_it_for(word, says, unsaid):
+    """2026-12-27: `COALESCE(state, 'B') <> 'X'`, "with no state it is booked", was told to be a
+    text where a number is computed, and written otherwise it was the same rows."""
+    rows = {"hotel.stays": [stay("a", "D"), stay("b", "X"), stay("c", None), stay("d", "Q")]}
+    told = {"rules": uses("computed"), "says_how": says}
+    told["codes"] = [quoted("X", "called off"), quoted("B", "booked")]
+
+    def counted(sql: str) -> HeldDefinition:
+        count = {"label": "n", "sql": f"COUNT(stays.*) FILTER (WHERE {sql})"}
+        wrote = {"kind": "measures", "measures": [count], **told}
+        found = dc.held_to_words(HOTEL, definition(word, says), (), wrote, [Rule(unsaid)])
+        assert isinstance(found, ReadCalculation) and found.held, found
+        return HeldDefinition.model_validate(found.held)
+
+    kept = counted("COALESCE(stays.state, 'B') <> 'X'")
+    assert run(HOTEL, dc.alone(kept), rows) == [(3,)]
+    for same in ("stays.state IS NULL OR stays.state <> 'X'", "stays.state <> 'X'"):
+        assert dc.alike(HOTEL, kept, counted(same))
+    # Taken as one of those called off it is not among the others.
+    other = counted("COALESCE(stays.state, 'X') <> 'X'")
+    assert run(HOTEL, dc.alone(other), rows) == [(2,)]
+    assert not dc.alike(HOTEL, kept, other)
+
+
 def test_a_code_a_field_is_kept_under_is_looked_at_where_the_field_is_read():
     """What was given back of each state is written under the state's own code."""
     fields = [JsonField(path=["back", code], kind="number", seen=3) for code in ("X", "D")]

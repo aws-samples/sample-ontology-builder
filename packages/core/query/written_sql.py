@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from difflib import get_close_matches
-from typing import Literal
+from typing import Any, Literal
 
 import sqlglot
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError
@@ -152,7 +152,7 @@ _OPPOSITE: dict[CompareOp, CompareOp] = {
     "<": ">=",
     "<=": ">",
 }
-_HOLDS: dict[CompareOp, Callable[[float, float], bool]] = {
+_HOLDS: dict[CompareOp, Callable[[Any, Any], bool]] = {
     "=": operator.eq,
     "!=": operator.ne,
     ">": operator.gt,
@@ -997,6 +997,10 @@ class Reader:
             self._no_row_picked(left, right)
         if (timed := self._times.compared(left, op, right)) is not None:
             return timed
+        if _a_value(right) and (read := self._read_as(left)) is not None:
+            of, column, text = read
+            [value] = self._values(column, [right])
+            return self._with_none(column, self._compared(of, op, right), _HOLDS[op](text, value))
         folded = isinstance(left, exp.Lower | exp.Upper | exp.Trim)
         column = self._column(_open(left.this) if folded else _uncast(left))
         if _a_value(right) and column is not None:
@@ -1010,6 +1014,25 @@ class Reader:
         if column is not None and other is not None:
             return ConditionTree(columns=ColumnsCompared(column=column, op=op, other=other))
         return compared(self._number(left), op, self._number(right))
+
+    def _read_as(self, e: exp.Expr) -> tuple[exp.Expr, ColumnRef, str] | None:
+        """A column of texts that is read as one of them where it holds none, a day of no state
+        as an idle one (`COALESCE(state, 'idle')`): as it is written, the column, that text."""
+        e = _uncast(e)
+        if not isinstance(e, exp.Coalesce) or len(e.expressions) != 1:
+            return None
+        column, text = self._column(_uncast(e.this)), _uncast(e.expressions[0])
+        if column is None or not text.is_string or value_kind(self.known(column).type) != "text":
+            return None
+        return e.this, column, str(text.this)
+
+    def _with_none(self, column: ColumnRef, rows: Rows, so: bool) -> Rows:
+        """The rows of a condition on a column, and with them those it holds nothing for where
+        the text they are read as meets it (`so`). Those are of the others by themselves where a
+        value is left out (`_told_by`)."""
+        if isinstance(rows, Condition) and rows.op in ("!=", "not in"):
+            return rows if so else _all([rows, _condition(column, "is not null", "")])
+        return _any([rows, _condition(column, "is null", "")]) if so else rows
 
     def _no_row_picked(self, left: exp.Expr, right: exp.Expr) -> None:
         """Tell back a comparison that picks the last or the first of a thing's rows: the row
@@ -1068,6 +1091,12 @@ class Reader:
         column = self._column(_open(of.this) if folded else _uncast(of))
         if not e.expressions or e.args.get("query") is not None:
             raise NotComputed(self._written(e))
+        if (read := self._read_as(of)) is not None:
+            inside, column, text = read
+            same = e.copy()
+            same.set("this", inside.copy())
+            so = text in self._values(column, e.expressions)
+            return self._with_none(column, self._among(same, op), so == (op == "in"))
         if column is None:
             number = self._number(of)
             each = [compared(number, "=", self._number(x)) for x in e.expressions]
@@ -1092,6 +1121,8 @@ class Reader:
         if isinstance(what, exp.Null):
             if column is not None:
                 return _condition(column, "is null" if so else "is not null", "")
+            if self._read_as(e.this) is not None:
+                raise NotRead(f"{self._written(e.this)} is never missing")
             moment = self._times.when(e.this)
             held = self._told(moment.moment) if moment else self._held(self._number(e.this))
             if held is None:

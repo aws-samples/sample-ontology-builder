@@ -228,10 +228,43 @@ def kept(sql: str) -> set[str]:
         "checks.heat > 10 OR (checks.noise < 10 AND checks.turns IS NULL)",
         "(checks.heat + checks.noise) IS NULL",
         "checks.heat / checks.turns IN (10, 5)",
+        "COALESCE(checks.state, 'ok') = 'ok'",
+        "COALESCE(checks.state, '') = 'ok'",
+        "COALESCE(checks.state, 'broken') <> 'ok'",
+        "COALESCE(checks.state, 'ok') <> 'ok'",
+        "'ok' <> (COALESCE(checks.state, 'ok'))",
+        "NOT COALESCE(checks.state, 'ok') = 'ok'",
+        "COALESCE(checks.state, 'broken') IN ('ok', 'broken')",
+        "COALESCE(checks.state, 'idle') IN ('ok', 'broken')",
+        "COALESCE(checks.state, 'idle') NOT IN ('ok', 'broken')",
+        "COALESCE(checks.state, 'broken') NOT IN ('ok', 'broken')",
+        "COALESCE(checks.state, 'broken') NOT IN ('broken')",
+        "COALESCE(checks.state, 'z') > 'ok'",
+        "COALESCE(checks.state, 'a') > 'b'",
+        "NOT (COALESCE(checks.state, 'ok') = 'ok' AND checks.turns IS NULL)",
+        "CASE COALESCE(checks.state, 'ok') WHEN 'ok' THEN 1 WHEN 'Worn' THEN 2 ELSE 3 END = 1",
     ],
 )
 def test_the_rows_of_a_condition_are_those_the_sql_keeps(sql):
     assert kept(sql) == {r[0] for r in raw(f"SELECT checks.check_id {FROM_ALL} WHERE {sql}")}
+
+
+def test_a_row_of_no_value_read_as_another_is_as_the_plain_condition_has_it():
+    """2026-12-27: "a day with no state is idle", written so, was told to be a text where a
+    number is computed, and a calculation written right was not kept."""
+    read = Reader(PLANT).rows
+    assert read("COALESCE(checks.state, 'idle') <> 'ok'") == read("checks.state <> 'ok'")
+    assert read("COALESCE(checks.state, 'idle') NOT IN ('ok', 'Worn')") == read(
+        "checks.state NOT IN ('ok', 'Worn')"
+    )
+    assert read("COALESCE(checks.state, 'idle') = 'ok'") == read("checks.state = 'ok'")
+    for never in ("COALESCE(checks.state, 'idle') IS NULL", "COALESCE(checks.state, '') IS NULL"):
+        with pytest.raises(NotRead, match="never missing"):
+            read(never)
+    # A number is no text, nor is another column one: told as before.
+    for other in ("COALESCE(checks.turns, 'none')", "COALESCE(checks.state, checks.stopped)"):
+        with pytest.raises(NotRead, match="is text where a number is computed"):
+            read(f"{other} = 'ok'")
 
 
 def test_what_is_not_so_keeps_the_rows_nothing_is_said_of():
