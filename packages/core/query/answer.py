@@ -9,9 +9,9 @@ import re
 import threading
 import time
 import traceback
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -38,6 +38,7 @@ from core.query import (
     period_coverage,
     spec_edit,
     told_parts,
+    whole_list,
 )
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
@@ -707,26 +708,29 @@ def _kept_whole(spec: QuerySpec, field: str) -> bool:
     return field.endswith(_ASKED_OF_A_FIGURE) or "one_row" in field.split(".") or any(every)
 
 
-def _keys_compiled(
+def _more_compiled(
     snapshot: KnowledgeSnapshot,
-    keyed: QuerySpec,
+    more: QuerySpec,
     question: str,
     today: date,
     sense_read: tuple[int, ...],
+    added: str,
 ) -> _Compile | None:
-    """A spec with the other keys of its rows added (query/row_keys.py) compiled, None
-    where it is not: the keys are the code's addition to a spec that compiled, so a plan
-    refusing them, or failing on them, leaves the spec as written (said at INFO, never as
-    the plan's crash on the person's question)."""
+    """A spec with what the code adds to it (`added`: the other keys of its rows,
+    query/row_keys.py; every one of the things it is by, query/whole_list.py) compiled, None
+    where it is not: the spec it is added to compiled, so a plan refusing the addition, or
+    failing on it, leaves the spec as written (said at INFO, never as the plan's crash on the
+    person's question)."""
     try:
         plan_compiler.compile_plan(
-            snapshot, keyed, today_is=today, question=question, sense_read=sense_read
+            snapshot, more, today_is=today, question=question, sense_read=sense_read
         )
     except Exception as error:
-        said = {"spec_hash": digest(keyed.model_dump_json()), "error": type(error).__name__}
-        log.info("row_keys.uncompiled %s", json.dumps({**said, "code": getattr(error, "code", "")}))
+        said = {"spec_hash": digest(more.model_dump_json()), "error": type(error).__name__}
+        code = getattr(error, "code", "")
+        log.info("%s.uncompiled %s", added, json.dumps({**said, "code": code}))
         return None
-    made = _compiled(snapshot, keyed, question, today, sense_read=sense_read)
+    made = _compiled(snapshot, more, question, today, sense_read=sense_read)
     return made if made.ready is not None else None
 
 
@@ -1298,6 +1302,7 @@ def _spec_path(
     (_gives_none)."""
     from core.query.membership_intent import failed_authoring, historical
     from core.query.membership_intent import refused as membership_refused
+    from core.query.previous_answer import previous_answer
     from core.query.refusals import KO
     from core.query.spec_attempt import (
         UNWRITTEN,
@@ -2249,15 +2254,33 @@ def _spec_path(
                 result.spec = spec
                 scoped.append(left_out)
             added_keys: tuple[str, ...] = ()
+            more = partial(
+                _more_compiled,
+                state.snapshot,
+                question=question,
+                today=today,
+                sense_read=reading.read,
+            )
             if (
                 made.ready is not None
                 and (keyed := with_row_keys(state.snapshot, spec, question))
-                and (beside := _keys_compiled(state.snapshot, keyed, question, today, reading.read))
+                and (beside := more(keyed, added="row_keys"))
             ):
                 # The other keys of each row whose id was asked, shown beside it
                 # (query/row_keys.py); the spec as written where those do not compile.
                 added_keys = tuple(d.label for d in keyed.dimensions[len(spec.dimensions) :])
                 spec, made = keyed, beside
+                result.spec = spec
+            earlier = previous_answer()
+            as_before = whole_list.kept_empty(spec, earlier.spec if earlier else None)
+            if (
+                made.ready is not None
+                and as_before is not spec
+                and (beside := more(as_before, added="listing"))
+            ):
+                # What the answer before it shows of one with nothing, kept where it lists the
+                # same things.
+                spec, made = as_before, beside
                 result.spec = spec
             unmet = made.refusal is not None and made.refusal.code in DATA_UNMET
             refused_by_default = False
@@ -2329,6 +2352,7 @@ def _spec_path(
             # What an earlier reading of the question ran is not this one's: nothing ran.
             unrun = result.model_copy(update={"sql": "", "sql_pretty": "", "read": None})
             return _missing_outputs(unrun, asked_outputs.unshown(unnamed, []))
+        said_before = result.said
         shown = _shown(result, spec, compiled, state.snapshot, period_said, reading, scoped)
         # What it is about to compute, told before the step that runs it (spec_running).
         # Relationship notes normally join the answer after the query succeeds
@@ -2419,6 +2443,24 @@ def _spec_path(
             state = checked_rows.state
             lacking_told = lacking_told or state.failed == (spec, lacking)
             continue
+        if not (unavailable or authored.replayed or state.via_repair or client is None):
+            # A table of figures by registered things, where a document says which of them such a
+            # table lists: every one, if it does, though no row counts it (query/whole_list.py).
+            every = _every_listed(
+                result,
+                state.snapshot,
+                spec,
+                compiled,
+                rows,
+                partial(more, added="listing"),
+                run_sql,
+                partial(whole_list.read_listing, client, model_id, question, answered),
+            )
+            if every is not None:
+                spec, compiled, rows, said = every.spec, every.ready, every.rows, every.said
+                result.spec, result.said = spec, said_before
+                shown = _shown(result, spec, compiled, state.snapshot, period_said, reading, scoped)
+                result.notes.append(every.ruled)
         if attempt and state.failed:
             result.notes.append(note(f"answer.retried_{state.why}"))
             _log_retried(question, state.why, str(state.failed[1]))
@@ -3253,6 +3295,62 @@ def _found(
         }
     )
     return found, rows
+
+
+def _every_listed(
+    result: Answer,
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    compiled: _Ready,
+    rows: QueryResult,
+    more: Callable[[QuerySpec], _Compile | None],
+    run_sql: Callable[..., QueryResult],
+    read: Callable[..., tuple[whole_list.Listing | None, dict[str, int]]],
+) -> whole_list.Whole[_Ready] | None:
+    """A spec's answer with every registered thing its figures are by, where a document has such
+    a table list them (whole_list.every_listed), None where the answer stands. The second query
+    is run within the question's budget and what it may read; one that fails is no failure of
+    the answer. The time and the tokens it takes are the answer's."""
+    from core.query.data_availability import DataUnavailable
+    from core.query.spec_attempt import execute_query, own_rows
+
+    def reading(rules: list[Mapping[str, Any]]) -> whole_list.Listing | None:
+        by = [d.label for d in spec.dimensions]
+        with _timed(result, "review"):
+            found, spent = read(by, _layout(spec, compiled, snapshot)[0], rules)
+        result.tokens = _added(result.tokens, spent)
+        return found
+
+    def ready(asked: QuerySpec) -> _Ready | None:
+        made = more(asked)
+        return made.ready if made is not None else None
+
+    def run(asked: _Ready) -> tuple[QueryResult, list[Note]] | None:
+        source = on_source(snapshot, snapshot.table(asked.base_table).source_id)
+        if estimate(source, asked.sql).refusing_bytes > QUESTION_SCAN_BUDGET_BYTES:
+            return None
+        try:
+            with _timed(result, "query"):
+                found = execute_query(
+                    snapshot, asked.base_table, asked.sql, asked.checked_sql, run_sql
+                )
+        except (DataUnavailable, ScanStopped, QueryFailed, SourceUnreachable) as error:
+            log.info("listing.not_run error=%s", type(error).__name__)
+            return None
+        return own_rows(found, asked.rows, asked.carried)
+
+    return whole_list.every_listed(snapshot, spec, rows, read=reading, compiled=ready, run=run)
+
+
+@contextmanager
+def _timed(result: Answer, step: str) -> Iterator[None]:
+    """The time what is done within takes, among the answer's own of `step`."""
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        spent = int((time.monotonic() - started) * 1000)
+        result.elapsed_ms[step] = result.elapsed_ms.get(step, 0) + spent
 
 
 def _spec_counter(

@@ -863,9 +863,10 @@ def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[st
             ]
     else:
         from core.query.plan.held import collapsed
+        from core.query.whole_list import as_written
 
         # A held definition the code placed is sent back as the reference it was written as.
-        given = json.loads(collapsed(spec).model_dump_json())
+        given = json.loads(as_written(collapsed(spec)).model_dump_json())
         retry = (
             f"이 spec으로는 답하지 못했습니다: {error}\n"
             "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
