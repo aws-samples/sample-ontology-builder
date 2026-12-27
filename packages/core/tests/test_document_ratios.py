@@ -1,10 +1,19 @@
 """A figure over another that two readings of a document tell a hundred apart
 (core.query.document_ratios): of a share of its whole the hundred is how it is shown, and of any
-other it is a part of the number. A made-up bakery and its ovens, in the three languages; what is
-held is computed on rows and compared with numbers counted by hand."""
+other it is a part of the number. And a figure over itself, which is none. A made-up bakery and
+its ovens, in the three languages; what is held is computed on rows and compared with numbers
+counted by hand."""
 
 import pytest
-from test_calculation_reading import definition, left_out, writes_sql
+from test_calculation_reading import (
+    TO_LEFT,
+    TO_MET,
+    definition,
+    left_out,
+    met_so_far,
+    writes_sql,
+)
+from test_calculation_things import concept
 from test_query_semantics import column, join, run, snapshot, table
 
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
@@ -14,11 +23,23 @@ from core.query.document_ratios import (
     in_hundreds,
     last_a_hundredfold,
     made_of,
+    number_over_itself,
     over_another,
+    over_itself,
     share_of_its_whole,
 )
 from core.query.held import HeldDefinition
-from core.query.spec import EXPRESSION_NODES, ColumnRef, Expression
+from core.query.spec import (
+    EXPRESSION_NODES,
+    Case,
+    CaseBranch,
+    ColumnRef,
+    Condition,
+    ConditionTree,
+    Derived,
+    Expression,
+    Measure,
+)
 
 HOURS, BAKES = "bakery.hours", "bakery.bakes"
 OVENS = "bakery.ovens"
@@ -314,3 +335,152 @@ def test_a_formula_as_long_as_one_may_be_is_told_in_no_hundreds():
         assert hundredfold(long) is not None
         long = Expression(op="+", left=long, right=Expression(number=1))
     assert hundredfold(long) is None
+
+
+FLOOR_SHARE = {
+    "en": definition(
+        "Floor share", "Floor share is the hours of a floor over all hours.", "It is times 100."
+    ),
+    "ko": definition("층별 몫", "층별 몫은 한 층의 시간을 모든 시간으로 나눈다.", "100을 곱한다."),
+    "ja": definition("階の割合", "階の割合は、ある階の時間を全ての時間で割る。", "100を掛ける。"),
+}
+ALL_HOURS = "COUNT(hours.*)"
+
+
+def told_over_itself(d: DocumentDefinition, wrote: dict, view=BAKERY) -> bool:
+    """Whether a reading is told that a number of it is one over itself, and nothing else."""
+    said = {"says_how": d.quotes[0], "left_out": [left_out(q) for q in d.quotes[1:]]}
+    found = dc.held_to_words(view, d, [], wrote | said)
+    told = [f.code for f in found] if isinstance(found, list) else []
+    assert told in ([], ["over_itself"]), found
+    return bool(told)
+
+
+@pytest.mark.parametrize("lang", ["en", "ko", "ja"])
+def test_a_number_over_itself_is_told_back_and_not_held(lang):
+    """2026-12-27: the members of a group over all members was written twice as the members over
+    the members, each side by a name of its own: held, and a hundred for every group."""
+    d, itself = FLOOR_SHARE[lang], by_hundred("COUNT(DISTINCT hours.hour_id)", ALL_HOURS)
+    # Each of two readings is told so once, and writes the same again.
+    found, asked = read(d, *[itself] * 4)
+    assert (asked, found.held, found.why) == (4, None, "over_itself")
+    assert found.detail[0].startswith("rate is a number over itself")
+    # Told so, a reading says what the words leave to a question.
+    floor = {"name": "floor", "why": "other", "asks": "Which floor?"}
+    found, asked = read(d, itself, itself | {"missing": [floor]})
+    assert (asked, found.held, found.why) == (2, None, "open")
+    assert [x.name for x in found.lacks] == ["floor"]
+
+
+@pytest.mark.parametrize(
+    "wrote",
+    [
+        over(ALL_HOURS, ALL_HOURS),
+        over(HOT, "COUNT(*) FILTER (WHERE hours.state IN ('HOT') AND hours.state <> 'CLEAN')"),
+        over("SUM(hours.gas)", "SUM(CASE WHEN hours.gas >= 0 THEN hours.gas ELSE hours.gas END)"),
+        # What is multiplied and divided by the same, or stands within a longer formula.
+        over(HOT, READY, '("part" * "whole") / ("whole" * "part")'),
+        over(HOT, READY, '"part" * ("whole" / "whole")'),
+        over(HOT, READY, '"part" / ("part" / "whole") / "whole"'),
+        of_a_row("hours.gas / hours.gas"),
+        of_a_row("hours.gas + 100 * hours.gas / (hours.gas * 2)"),
+    ],
+)
+def test_one_number_stands_over_itself_however_it_is_written(wrote):
+    d = definition("Rate", "Rate is HOT over HOT, not CLEAN: gas over gas.", "By 2, 0 or 100.")
+    assert told_over_itself(d, wrote)
+
+
+@pytest.mark.parametrize(
+    "wrote",
+    [
+        over(HOT, READY),
+        over(READY, HOT),
+        # Of the rows of two tables, how many there are to one another.
+        over(ALL_HOURS, "COUNT(ovens.*)"),
+        over("COUNT(ovens.*)", "COUNT(bakes.*)"),
+        # Of the hours, those with a number of the gas they took.
+        over("COUNT(hours.gas)", ALL_HOURS),
+        over(ALL_HOURS, "COUNT(DISTINCT hours.oven_id)"),
+        over("SUM(hours.gas)", "SUM(CASE WHEN hours.gas > 0 THEN hours.gas ELSE 0 END)"),
+        over(HOT, READY, '"part" / ("part" + "whole")'),
+        over(HOT, READY, '2 * "part" / 100'),
+        of_a_row("hours.gas / 100"),
+        of_a_row("bakes.gas / bakes.flour"),
+    ],
+)
+def test_a_figure_of_other_rows_or_of_another_number_is_none_over_itself(wrote):
+    d = definition(
+        "Rate",
+        "Rate is HOT over not CLEAN: gas over gas or flour, of the hours, ovens or bakes.",
+        "By 2, 0 or 100.",
+    )
+    assert not told_over_itself(d, wrote)
+
+
+def test_the_same_column_read_by_two_relations_is_two_numbers():
+    """The moves that left a machine of a line over those that met one of it: the same moves, as
+    long as each met the machine it left."""
+    so_far, *_ = met_so_far()
+    d = definition("Give and take", "What left a machine of L1 over what met a machine of L1.")
+    ways = [("left", TO_LEFT), ("met", TO_MET)]
+    each = [{"name": n, "table": "machines", "via": [v], "said": f"{n} a machine"} for n, v in ways]
+    left, met = (f"COUNT(moves.*) FILTER (WHERE {n}.line = 'L1')" for n, _ in ways)
+    work = "moves.metres * {}.rated / ({}.rated * moves.metres)"
+    of_two = (over(left, met), of_a_row(work.format("left", "met")))
+    of_one = (over(left, left), of_a_row(work.format("met", "met")))
+    for wrote in of_two:
+        assert not told_over_itself(d, wrote | {"through": each}, so_far)
+    for wrote in of_one:
+        assert told_over_itself(d, wrote | {"through": each}, so_far)
+
+
+@pytest.mark.parametrize(
+    ("made", "words"),
+    [
+        ("{part} / {whole} > 0.5", "A hot oven has HOT hours over its hours of more than 0.5."),
+        ("AVG({part} / {whole})", "Its HOT hours over its hours are averaged over the ovens."),
+        ("SUM({part}) / SUM({whole})", "The HOT hours of each oven over the hours of each."),
+    ],
+)
+def test_a_number_of_each_thing_over_itself_is_told(made, words):
+    """An oven told by the share of its hours, the average of that share, and what each has."""
+    d = definition("Hot oven", words)
+    named = [concept("Oven", "오븐", "窯", f"{OVENS}.oven_id", f"{HOURS}.oven_id")]
+    ovens = BAKERY.model_copy(update={"concepts": named})
+
+    def of_each(part: str) -> dict:
+        if "/ SUM" in made:
+            return over(*(f"SUM(EACH(hours.oven_id, {x}))" for x in (part, ALL_HOURS)))
+        each = f"EACH(hours.oven_id, {part} / {ALL_HOURS})"
+        if "AVG" in made:
+            return {"kind": "measures", "measures": [{"label": "rate", "sql": f"AVG({each})"}]}
+        return {"kind": "condition", "condition": f"{each} > 0.5"}
+
+    assert not told_over_itself(d, of_each(HOT.replace("*", "hours.*", 1)), ovens)
+    assert told_over_itself(d, of_each(ALL_HOURS), ovens)
+
+
+def test_two_that_come_to_nothing_on_the_rows_made_up_are_not_one_number():
+    """Few rows are made up, and none may be of a day past, delivered and paid for: that both of
+    two come to 0 on them tells nothing of the two."""
+
+    def none(low: str, high: str) -> list[Condition]:
+        one = Condition(table=HOURS, column="gas", op=">", value=low)
+        return [one, Condition(table=HOURS, column="gas", op="<", value=high)]
+
+    kept = [none("5", "2"), none("7", "1")]
+    measures = [
+        Measure(aggregation="count", table=HOURS, label=f"{n}", filters=x)
+        for n, x in enumerate(kept)
+    ]
+    rate = Measure(label="rate", derive=Derived(op="ratio", of=0, other=1))
+    assert over_itself([*measures, rate]) == ""
+
+    def of_a_row_of(kept: list[Condition]) -> Expression:
+        gas = Expression(column=ColumnRef(table=HOURS, column="gas"))
+        branch = CaseBranch(when=ConditionTree(all_of=[*kept]), then=gas)
+        return Expression(case=Case(branches=[branch], otherwise=Expression(number=0)))
+
+    above, below = map(of_a_row_of, kept)
+    assert not number_over_itself(Expression(op="/", left=above, right=below))

@@ -145,8 +145,10 @@ from core.query.document_ratios import (
     in_hundreds,
     last_a_hundredfold,
     made_of,
+    number_over_itself,
     of_tables,
     over_another,
+    over_itself,
     share_of_its_whole,
 )
 from core.query.document_statements import folded, written
@@ -1190,7 +1192,7 @@ def _from_a_day(read: ReadCalculation | None) -> date | None:
     return day_of(str(rows.value)) if rows is not None else None
 
 
-def _of_days(view: KnowledgeSnapshot, *read: HeldDefinition) -> set[tuple[str, str]]:
+def _of_days(view: KnowledgeSnapshot, *read: BaseModel) -> set[tuple[str, str]]:
     """The columns read that hold days, with no time of day."""
     columns = {
         (m.table, m.column)
@@ -1674,6 +1676,7 @@ def held_to_words(
         *_ever_unsaid(reading, whole),
         # (Of rows gathered by no thing, what they come to is not told.)
         *([] if astray else _days_added(view, reading, whole)),
+        *_over_itself(view, reading),
         *([_ROUNDED] if any(map(digits_lost, reading.of_many())) else []),
         *([_DIVISOR_UNSAID] if _divisor_unsaid(reading, whole) else []),
     ]
@@ -3165,6 +3168,28 @@ _DIVISOR_UNSAID = Fault(
     "where the words do not tell, ask in `missing` whether the values are all there are or some "
     "taken from more",
 )
+
+
+def _over_itself(view: KnowledgeSnapshot, reading: Reading) -> list[Fault]:
+    """A number over the same number: 1 whatever the rows are, and nothing any words compute."""
+    parts = reading.parts()
+    days = _of_days(view, *parts)
+    totals = [[_rows_counted(view, m) for m in each] for each in reading.of_many()]
+    named = [name for each in totals if (name := over_itself(each, days))]
+    if not named:
+        each_row = (m for p in parts for _, m in _walk(p) if isinstance(m, Expression))
+        named = ["the figure"] if any(number_over_itself(m, days) for m in each_row) else []
+    if not named:
+        return []
+    return [
+        Fault(
+            "over_itself",
+            f"{named[0]} is a number over itself, the same whatever the rows are: what stands "
+            "above the line and what stands below it are one number of the same rows. Write what "
+            "the words tell the two apart by; where that is a question's to say (one group, out "
+            "of all of them), nothing is computed until it is, and `missing` says so",
+        )
+    ]
 
 
 def _divisor_unsaid(reading: Reading, whole: str) -> bool:

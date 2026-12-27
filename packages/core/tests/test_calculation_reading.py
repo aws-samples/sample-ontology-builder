@@ -436,8 +436,8 @@ def test_a_table_the_formula_names_is_read():
     rate = {"derive": {"op": "ratio", "of": 0, "other": 1}, "label": "Checks per machine"}
     assert len(held(each, {"kind": "measures", "measures": [*counts, rate]}).measures) == 3
     # The machines that had a check are not the machines.
-    checked = counts[0] | {"aggregation": "count_distinct", "column": "machine_id"}
-    wrote = {"kind": "measures", "measures": [counts[0], checked, rate]}
+    checked = {"aggregation": "count_distinct", "column": "machine_id", "label": "checked"}
+    wrote = {"kind": "measures", "measures": [counts[0], counts[0] | checked, rate]}
     assert faults(each, wrote) == ["name_unread"]
 
 
