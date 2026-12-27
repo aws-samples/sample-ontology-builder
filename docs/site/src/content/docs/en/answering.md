@@ -176,6 +176,13 @@ The tables for a question are selected as follows. First come the tables named b
 
 The model also reads the last four questions of the conversation that were answered, clarified or replied to in words, each as the question and a summary of its answer. Earlier questions pass the same scope check as a stored answer that is shown again: an answer that read data the asker's scope no longer covers is not passed to the model. Where the knowledge search is on, up to three answers an editor confirmed for similar questions are shown as worked examples: the confirmed answer's `QuerySpec` to the QuerySpec path, its question and SQL to a path that writes SQL.
 
+A follow-up that changes the answer before it is written as an edit of that answer's QuerySpec, and the model records what it removed or replaced. Knoria then compares the two by structure. A part that is gone without being recorded (a condition, a period, a column, a figure, the order, the top n or a definition) is sent back once, and the answer says so (`sent_back.unkept`). These are not a loss:
+
+- The question before is asked over again inside the new one ("and on average over all of them?")
+- The change is recorded under another kind, but names the part, or the value a condition holds the rows to
+- The same calculation is written another way: a metric as the figure it computes, or a ratio whose figures moved to other places
+- The rows shown are now summarized, and the record says so
+
 ### The Data's Own "Today"
 
 A question may name a period relative to today, such as "last week", but the data may not run up to today. So Knoria measures the newest day the data holds, and uses it beside today's date when it reads a period.

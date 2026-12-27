@@ -180,9 +180,9 @@ def _names(item: ColumnKnowledge | TableKnowledge) -> list[str]:
 
 def _called(names: Sequence[str], statement: Statement) -> bool:
     """Whether the statement, or what it is given as being of, says one of the names."""
-    from core.query.told_parts import _spoken
+    from core.query.told_parts import spoken
 
-    return any(said(n, [statement.whole]) or _spoken(n, [statement.whole]) for n in names)
+    return any(said(n, [statement.whole]) or spoken(n, [statement.whole]) for n in names)
 
 
 def _heads(names: Sequence[str]) -> list[str]:
@@ -237,7 +237,7 @@ def gives_number(
 ) -> bool:
     """Whether the statement writes `number` of what the question's `words` mean, or of one of
     the `columns` its condition reads (module docstring)."""
-    from core.query.told_parts import _asks_for, _spoken, numbers
+    from core.query.told_parts import _asks_for, numbers, spoken
 
     if number not in numbers(given.says):
         return False
@@ -245,5 +245,5 @@ def gives_number(
     if any(_asks_for(name, words) for name in of):
         return True
     return given.decides and (
-        _spoken(words, [given.whole]) or any(_called(_names(column), given) for column in columns)
+        spoken(words, [given.whole]) or any(_called(_names(column), given) for column in columns)
     )

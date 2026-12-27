@@ -19,7 +19,7 @@ never shown). What can be checked of it is checked by code, never by reading its
   of that name (BIRD-Interact s2g: a told label written shorter, its last words alone),
   a sentence's stop closing it inside its quote marks ("cost efficiency.") aside; words the
   person's own questions write outside quote marks, quoted back to say what they mean, name
-  them and are no value (_spoken; as the QuerySpec's: spec_quotes_unheld);
+  them and are no value (spoken; as the QuerySpec's: spec_quotes_unheld);
 - every column a document's definition names (its formula's or its structure's columns)
   is read by the SQL;
 - every part the writer says it applied (ToldPart, quoted from the definition) holds its
@@ -639,7 +639,7 @@ def defining_numbers(snapshot: KnowledgeSnapshot, words: str) -> set[float]:
     by them ("active" and "active customer")."""
 
     def named(names: Sequence[str]) -> bool:
-        return any(_asks_for(name, words) or _spoken(words, [name]) for name in names)
+        return any(_asks_for(name, words) or spoken(words, [name]) for name in names)
 
     said = [t.words for t in in_hand(snapshot) if named([t.term])]
     said += [t.meaning for t in snapshot.terms if named(_names(t))]
@@ -1013,7 +1013,7 @@ def _one_word(a: str, b: str) -> bool:
     return not rest or rest in _PLURALS or (len(short) > 1 and bool(_ATTACHING.match(short[-1])))
 
 
-def _spoken(words: str, texts: Collection[str]) -> bool:
+def spoken(words: str, texts: Collection[str]) -> bool:
     """Whether one of `texts` says `words` in its own: each of them in order (_one_word),
     at most _LEFT_OUT others among them."""
     wanted = _WORD.findall(words.casefold())
@@ -1053,10 +1053,10 @@ def _names_only(
     words of a definition's word in hand (`terms`)."""
     bare = value.rstrip(_TRAILING)
     several = len(_WORD.findall(bare)) > 1
-    if several and _spoken(bare, terms):
+    if several and spoken(bare, terms):
         return True
     said = [_QUOTED.sub(" ", a) for a in asked]
-    return _spoken(bare, said) and (several or not _stored(snapshot, bare))
+    return spoken(bare, said) and (several or not _stored(snapshot, bare))
 
 
 def _counted_part(read: _Read, told: Told, part: ToldPart) -> frozenset[float]:
@@ -1074,7 +1074,7 @@ def _asks_for(term: str, question: str) -> bool:
     """Whether the question says a definition's word, in any form it goes by."""
     from core.query.definition_choice import word_forms
 
-    return any(_spoken(form, [question]) for form in word_forms(term))
+    return any(spoken(form, [question]) for form in word_forms(term))
 
 
 # A value a writer lists that is one number and nothing else ("-5", "5%", "0.05").

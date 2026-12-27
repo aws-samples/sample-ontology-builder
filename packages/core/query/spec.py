@@ -988,6 +988,21 @@ def states_among[T](value: T, those: Callable[[OneRow], list[Condition]]) -> T:
     return _written_as(value, among)
 
 
+def of_measures_at[T](value: T, to: Callable[[int], int]) -> T:
+    """A part of a spec with each measure it names by its place, one it is made of or one a
+    label of its groups compares, at another."""
+
+    def moved(x: BaseModel) -> BaseModel | None:
+        if isinstance(x, Derived):
+            return x.moved(to)
+        if not isinstance(x, MeasureCompare):
+            return None
+        other = None if x.other is None else to(x.other)
+        return x.model_copy(update={"measure": to(x.measure), "other": other})
+
+    return _written_as(value, moved)
+
+
 def one_rows(value: object) -> Iterator[OneRow]:
     """Each condition of the one row kept of each thing a spec, or a part of one, writes, wherever
     it does."""

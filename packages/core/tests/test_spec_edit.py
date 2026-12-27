@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 
 from test_held_answer import BY_CUSTOMER, NoModel, by_customer
 from test_plan_held import RISK, ROWS, SCORE_WORDS, SOURCE, SWAPPED, avg_of, score, spec
-from test_query_semantics import TODAY, on_duck, snapshot
+from test_query_semantics import TODAY, column, on_duck, snapshot, table
 
-from core.knowledge.model import TermKnowledge
+from core.knowledge.model import Filter, MetricKnowledge, TermKnowledge, ValueLabel
 from core.query.answer import answer
 from core.query.engines import Authored, SpecRequest
 from core.query.held import HeldDefinition
@@ -133,6 +133,293 @@ def test_a_list_measure_keeps_the_characters_it_joined_by_unless_listed():
         assert unkept(before, _listing(other), []) == ["measure list(customer_id)"]
     assert unkept(_listing(","), before, []) == ["measure list(customer_id)"]
     assert unkept(before, _listing(","), [change("measures")]) == []
+
+
+# What says a part was changed: its kind, or its name. The parts of a site's meters, no model.
+
+LABELLED = {
+    "High": ValueLabel(meaning="Heavy use"),
+    "Low": ValueLabel(meaning="Light use", display="Quiet"),
+}
+METERS = table(
+    "grid.meters",
+    [
+        column("meter_ref", "string", "identifier", label="Meter ID"),
+        column("site_ref", "string", "identifier", label="Site ID"),
+        column("spec.power.rated_w", "double", "measure", label="Rated power (W)"),
+        column("load_band", "string", "code", label="Load band", value_labels=LABELLED),
+        column("installed_on", "date", "time", label="Installed on"),
+        column("kwh", "double", "measure", label="Energy used"),
+        column("lost", "double", "measure", label="Energy lost"),
+    ],
+)
+
+
+def _metric(name: str, column: str, **fields) -> MetricKnowledge:
+    read = {"table": "grid.meters", "aggregation": "sum", "target_column": column}
+    named = {"id": f"grid.meters.{name}", "name": name, "label": name.title(), "synonyms": []}
+    return MetricKnowledge.model_validate({**named, **read, "time_column": None, **fields})
+
+
+HIGH = Filter(column="load_band", op="=", value="High")
+METRICS = (
+    _metric("usage", "kwh"),
+    _metric("heavy usage", "kwh", filters=[HIGH]),
+    _metric("loss rate", "lost", divide_by="grid.meters.usage"),
+)
+GRID = snapshot([METERS], metrics=METRICS)
+
+
+def by(name: str, label: str, **fields) -> dict:
+    return {"table": "grid.meters", "column": name, "label": label, **fields}
+
+
+def where(name: str, value, op: str = "=") -> dict:
+    return {"table": "grid.meters", "column": name, "op": op, "value": value}
+
+
+def total(name: str, label: str, **fields) -> dict:
+    return {"table": "grid.meters", "aggregation": "sum", "column": name, "label": label, **fields}
+
+
+METER, SITE = by("meter_ref", "Meter"), by("site_ref", "Site")
+RATED = by("spec.power.rated_w", "Rated power (W)")
+USED, LOST = total("kwh", "Energy used"), total("lost", "Energy lost")
+
+
+def shown(**fields) -> QuerySpec:
+    """Each meter's energy: what the edits below edit, unless `fields` says otherwise."""
+    return spec(**{"measures": [USED], "dimensions": [METER, SITE, RATED], **fields})
+
+
+def left(before: QuerySpec, after: QuerySpec, *changed: tuple[str, str]) -> list[str]:
+    said = [SpecChange(part=part, previous=previous) for part, previous in changed]
+    return unkept(before, after, said, snapshot=GRID)
+
+
+def test_a_change_is_filed_under_the_field_of_the_spec_too():
+    before = shown(filters=[where("load_band", "High")], sort={"measure": 0}, top={"n": 5})
+    after = spec(measures=[USED])
+    lost = left(before, after)
+    assert [part.split()[0] for part in lost] == ["condition", *["dimension"] * 3, "order", "top"]
+    said = [(part, "") for part in ("filters", "dimensions", "sort", "top")]
+    assert left(before, after, *said) == []
+
+
+def test_a_change_naming_a_part_is_one_of_it_whatever_kind_it_is_filed_under():
+    # A writer files the columns of the rows it leaves out under what it calls them.
+    before, after = shown(), shown(dimensions=[METER])
+    assert left(before, after) == ["dimension site_ref", "dimension spec.power.rated_w"]
+    for named in (
+        "Meter, Site ID",
+        "site_ref",
+        "Site",
+        "Rated power",
+        "rated_w",
+        "Rated power (W)",
+    ):
+        assert left(before, after, ("definition", named)) == []
+    # A name of none of them, or of one still there, lists nothing.
+    assert len(left(before, after, ("definition", "Meter ID"), ("definition", "Voltage"))) == 2
+    # What the rows were put in order by, or cut at, may still be shown.
+    for part in ("order", "limit", "sort", "top"):
+        assert len(left(before, after, (part, "by Site, then Rated power"))) == 2
+    # What the answer called it, what its column is called, what its column is.
+    before, after = shown(dimensions=[METER, by("site_ref", "Place")]), shown(dimensions=[METER])
+    for named in ("place", "Site ID", "site_ref"):
+        assert left(before, after, ("measures", named)) == []
+    before, after = shown(measures=[USED, total("lost", "Shrinkage")]), shown()
+    for named in ("Shrinkage", "Energy lost", "lost"):
+        assert left(before, after, ("subject", named)) == []
+    assert left(before, after, ("subject", "Leakage")) == ["measure sum(lost)"]
+
+
+def test_a_condition_is_named_by_its_column_or_by_what_it_holds_the_rows_to():
+    before = shown(filters=[where("load_band", "High"), where("kwh", "250", "<")])
+    for named in (("load band is High", "energy used under 250"), ("Heavy use", "less than 250")):
+        for one, told in ((0, "load_band = High"), (1, "kwh < 250")):
+            after = shown(filters=[before.filters[1 - one]])
+            assert left(before, after) == [f"condition {told}"]
+            assert left(before, after, ("definition", named[one])) == []
+            assert left(before, after, ("definition", named[1 - one])) == [f"condition {told}"]
+    assert left(before, shown(filters=[before.filters[1]]), ("definition", "the load band")) == []
+    before = shown(filters=[where("load_band", ["Low", "Medium"], "in")])
+    for named in ("Quiet meters", "light use alone", "Medium"):
+        assert left(before, shown(), ("grain", named)) == []
+    assert len(left(before, shown(), ("grain", "High"))) == 1
+
+
+def test_the_days_of_a_column_are_the_period_s():
+    held = [where("installed_on", ["2026-01-01", "2026-06-30"], "between")]
+    before, after = shown(filters=[*held, where("load_band", "High")]), shown()
+    assert left(before, after, ("period", "first half of 2026")) == ["condition load_band = High"]
+    assert len(left(before, after)) == 2
+
+
+def test_the_question_before_asked_over_again_is_kept_in_the_inner_one():
+    before = shown(filters=[where("load_band", "High")], top={"n": 5})
+    again = {
+        "measures": [USED],
+        "dimensions": [METER, SITE, RATED],
+        "filters": [where("load_band", "High")],
+        "top": {"n": 5},
+    }
+    of_them = [{"table": "over", "aggregation": "avg", "column": "m0", "label": "average"}]
+    assert left(before, spec(over=again, measures=of_them)) == []
+    # What the inner one does not hold is lost as before.
+    less = spec(over=again | {"dimensions": [METER], "filters": []}, measures=of_them)
+    lost = ["condition load_band = High", "dimension site_ref", "dimension spec.power.rated_w"]
+    assert left(before, less) == lost
+
+
+def test_rows_asked_of_as_a_whole_are_not_shown_one_by_one():
+    before = shown(filters=[where("load_band", "High")])
+    inner = {"measures": [USED], "dimensions": [METER], "filters": [where("load_band", "High")]}
+    of_them = [{"table": "over", "aggregation": "avg", "column": "m0", "label": "average"}]
+    after = spec(over=inner, measures=of_them)
+    lost = ["dimension site_ref", "dimension spec.power.rated_w"]
+    for part in ("measures", "subject", "grain"):
+        assert left(before, after, (part, "one row a meter")) == []
+    for part in ("order", "period", "definition"):
+        assert left(before, after, (part, "one row a meter")) == lost
+    # What they showed, too, by a change of what they were.
+    both = shown(measures=[USED, LOST], filters=before.filters)
+    assert left(both, after, ("grain", "one row a meter")) == []
+    assert left(both, after, ("order", "")) == [*lost, "measure sum(lost)"]
+    # A question of one level shows its rows: what it no longer shows is said.
+    assert left(before, shown(dimensions=[METER], filters=before.filters), ("measures", "")) == lost
+    # And the rows asked of are still the ones shown.
+    wider = spec(over=inner | {"filters": []}, measures=of_them)
+    assert left(before, wider, ("measures", "")) == ["condition load_band = High"]
+
+
+def _graded(limit: float, label: str = "Load") -> dict:
+    over = {"compared": {"expression": {"column": by_column("kwh")}, "op": ">", "value": limit}}
+    return by("", label, labels={"branches": [{"when": over, "label": "Heavy"}]})
+
+
+def by_column(name: str) -> dict:
+    return {"table": "grid.meters", "column": name}
+
+
+def test_a_changed_definition_is_the_labels_it_gives():
+    before, after = shown(dimensions=[METER, _graded(8)]), shown(dimensions=[METER, _graded(9)])
+    assert left(before, after) == ["dimension Load"]
+    assert left(before, after, ("definition", "Heavy: over 8")) == []
+    kept = shown(dimensions=[METER, by("load_band", "Load")])
+    assert left(before, kept, ("definition", "Heavy: over 8")) == []
+    # Under another name it is another thing.
+    for other in ([METER, _graded(9, "Grade")], [METER]):
+        moved = shown(dimensions=other)
+        assert left(before, moved, ("definition", "Heavy: over 8")) == ["dimension Load"]
+    assert left(before, after, ("order", "Heavy: over 8")) == ["dimension Load"]
+
+
+def test_a_metric_is_the_figure_it_computes():
+    named = {"metric": "grid.meters.usage", "label": "Usage"}
+    before, by_hand = shown(measures=[named], sort={"measure": 0}), shown(sort={"measure": 0})
+    assert left(before, by_hand) == [] == left(by_hand, before)
+    for one, other in ((named, USED), (USED, named)):
+        again = {"measures": [other], "dimensions": [METER, SITE, RATED]}
+        assert left(shown(measures=[one]), spec(over=again, measures=[LOST])) == []
+    # One of some rows, or of another over it, is more than its figure.
+    heavy = {"metric": "grid.meters.heavy usage", "label": "Heavy usage"}
+    share = named | {"divide_by": "grid.meters.heavy usage"}
+    for more in (heavy, share):
+        assert len(left(shown(measures=[more]), shown())) == 1
+    rate = {"metric": "grid.meters.loss rate", "label": "Loss rate"}
+    assert len(left(shown(measures=[rate]), shown(measures=[LOST]))) == 1
+    assert left(shown(measures=[named]), shown(measures=[total("lost", "Usage")])) != []
+    # Told by its name, whatever the answer called it.
+    named = heavy | {"label": "Peak"}
+    for said in ("the Heavy Usage metric", "Peak"):
+        assert left(shown(measures=[named]), shown(), ("definition", said)) == []
+    assert len(left(shown(measures=[named]), shown(), ("definition", "Loss rate"))) == 1
+
+
+def test_a_figure_a_definition_computes_is_told_by_its_word():
+    d = score()
+    rated = [avg_of({"definition": d.id}, "Rating"), COUNT]
+    before = placed(spec(measures=rated, dimensions=BY_CUSTOMER), {d.id: d}).spec
+    after = spec(measures=[COUNT], dimensions=BY_CUSTOMER)
+    said = [SpecChange(part="definition"), SpecChange(part="subject", previous="risk score")]
+    assert unkept(before, after, said, {d.id: d}) == []
+    assert unkept(before, after, said[:1], {d.id: d}) == [f"measure avg({d.id})"]
+
+
+def test_the_digits_a_figure_is_shown_with_are_not_what_it_computes():
+    before, after = shown(), shown(measures=[USED | {"decimals": 2}])
+    assert left(before, after) == [] == left(after, before)
+
+
+def derived(of: int, other: int | None = None, op: str = "ratio", **fields) -> dict:
+    made = {"op": op, "of": of, "other": other, **fields}
+    return {"label": "made", "derive": {k: v for k, v in made.items() if v is not None}}
+
+
+def test_a_figure_made_of_others_is_what_those_are_wherever_they_stand():
+    rate = shown(measures=[LOST, USED, derived(0, 1)])
+    assert left(rate, shown(measures=[USED, LOST, derived(1, 0)])) == []
+    assert left(rate, shown(measures=[total("kwh", "x"), COUNT, LOST, derived(2, 0)])) == []
+    # The same places, of other figures; the same figures, the other way round.
+    counted = shown(measures=[LOST, COUNT, USED, derived(0, 1)])
+    turned = shown(measures=[LOST, USED, derived(1, 0)])
+    for other in (counted, turned):
+        assert left(rate, other) == ["measure 'made'"]
+    # One made of one made of others, too.
+    twice = shown(measures=[LOST, USED, derived(0, 1), derived(2, op="rank", lowest=True)])
+    moved = [USED, LOST, derived(1, 0), derived(2, op="rank", lowest=True)]
+    assert left(twice, shown(measures=moved)) == []
+    moved[2] = derived(0, 1)
+    assert left(twice, shown(measures=moved)) == ["measure 'made'", "measure 'made'"]
+
+
+def test_a_figure_s_groups_are_what_they_are_wherever_they_stand():
+    place = derived(0, op="rank", lowest=False, within=1)
+    before = shown(measures=[USED, place])
+    assert left(before, shown(measures=[USED, place], dimensions=[RATED, SITE, METER])) == []
+    others = [SITE, METER, RATED]
+    assert left(before, shown(measures=[USED, place], dimensions=others)) == ["measure 'made'"]
+    whole = [USED, total("kwh", "of the site", overall={"within": [1]})]
+    before = shown(measures=whole)
+    moved = [USED, total("kwh", "of the site", overall={"within": [0]})]
+    assert left(before, shown(measures=moved, dimensions=others)) == []
+    assert left(before, shown(measures=moved)) == ["measure sum(kwh)"]
+
+
+def _status(place: int, other: int | None = None) -> dict:
+    against = {"value": 10} if other is None else {"other": other}
+    held = {"figure": {"measure": place, "op": ">", **against}}
+    return {"label": "Status", "labels": {"branches": [{"when": held, "label": "Bad"}]}}
+
+
+def test_a_label_of_the_groups_figures_is_of_what_those_are():
+    before = shown(measures=[USED, LOST, _status(1)])
+    assert left(before, shown(measures=[LOST, USED, _status(0)])) == []
+    assert left(before, shown(measures=[LOST, USED, _status(1)])) == ["measure 'Status'"]
+    before = shown(measures=[USED, LOST, _status(1, 0)])
+    assert left(before, shown(measures=[LOST, USED, _status(0, 1)])) == []
+    assert left(before, shown(measures=[LOST, USED, _status(1, 0)])) == ["measure 'Status'"]
+
+
+def test_figures_made_of_each_other_are_compared_and_no_more():
+    # Refused when it is compiled (derive.cycle), after the edit is.
+    before = shown(measures=[derived(1, op="rank"), derived(0, op="rank")])
+    assert left(before, before) == []
+    assert left(before, shown()) == ["measure 'made'", "measure 'made'"]
+    many = [derived(i + 1, i + 2) for i in range(40)]
+    assert left(shown(measures=many), shown(measures=many)) == []
+
+
+def test_an_order_by_what_is_no_longer_shown_is_not_said_beside_it():
+    before = shown(measures=[USED, LOST], sort={"measure": 1})
+    assert left(before, shown(), ("measures", "Energy lost")) == []
+    assert left(before, shown()) == ["measure sum(lost)"]
+    # Still shown, it is.
+    assert left(before, shown(measures=[LOST, USED])) == ["order"]
+    before = shown(dimension_order={"dimension": 1})
+    assert left(before, shown(dimensions=[METER, RATED]), ("grain", "")) == []
+    assert left(before, shown()) == ["order"]
 
 
 def test_a_record_is_read_leniently():

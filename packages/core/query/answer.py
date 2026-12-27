@@ -1231,7 +1231,7 @@ def _edit_unkept(
         return []
     if not edit.edits_previous:
         return []
-    return spec_edit.unkept(previous.spec, spec, edit.changed, held_in(snapshot), said)
+    return spec_edit.unkept(previous.spec, spec, edit.changed, held_in(snapshot), said, snapshot)
 
 
 def _redefined_notes(
