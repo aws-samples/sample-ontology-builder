@@ -552,6 +552,13 @@ def test_the_row_that_counts_is_read_by_the_relation_its_rows_are_read_by():
     parted = found.model_copy(update={"measures": [by_other]})
     one, two_ = (x.model_dump(mode="json") for x in (found, parted))
     assert dc._one_figure(view, one, two_) and not dc._one_figure(apart, one, two_)
+    # Where any of them counts, what it has to be is asked of the note itself, by no relation.
+    row_of = {"quote": LAST_ONE["en"], "each": ["notes.ringing_no"]}
+    found = held(word, made(minutes, through=[after], one_row=row_of), view=view)
+    [pick] = [x.one_row for x in found.measures[0].filters]
+    assert pick is not None and pick.via == [second]
+    assert [(c.column, c.via) for c in pick.among] == [("strokes", [])]
+    assert counted(found, view, ROWS | {PULLS: pulls}) == 5 + 7 + 9  # after the notes 1, 5 and 8
     # Read by both, which of its notes has to count is not told.
     own = {"name": "its_own", "table": "notes", "via": [first], "said": "of the pulls"}
     both = minutes[:-1] + " AND its_own.strokes >= 10)"
@@ -587,6 +594,149 @@ def test_a_row_told_apart_and_read_by_nothing_is_told_so():
     word = defined("Bells hung", f"The bells of all the towers. {LAST_ONE['en']}")
     told = faults(word, made("SUM(towers.bells)", one_row=last(LAST_ONE["en"])))
     assert list(told) == ["one_row_unread"]
+
+
+# ---- where nothing says which of them counts --------------------------------------------------
+
+OF_A_DAY = "A tower noted twice on one day is counted once."
+MISSED_DAY = {
+    "en": defined("Missed day", f"A day a tower was noted as missed. {OF_A_DAY}"),
+    "ko": defined(
+        "빠진 날",
+        "종탑을 빠뜨렸다고(missed) 적은 날. 한 종탑을 같은 날 두 번 적어도 한 번으로 센다.",
+    ),
+    "ja": defined(
+        "忘れた日", "塔を鳴らし忘れた(missed)と書いた日。同じ塔を同じ日に二度書いても一度と数える。"
+    ),
+}
+MISSED_NOTES = "COUNT(*) FILTER (WHERE notes.state = 'M')"
+IS_VOID = {"codes": [OF_VOID | {"words": "struck out"}]}
+
+
+def any_day(word: DocumentDefinition, **more) -> dict:
+    """What a reading tells of one note of each tower and day, whichever it is."""
+    each = ["notes.tower_id", "notes.day"]
+    return {"one_row": {"quote": word.meaning, "each": each, **more}}
+
+
+def is_state(value: str) -> Condition:
+    return Condition(table=NOTES, column="state", op="=", value=value)
+
+
+@EACH_LANGUAGE
+def test_where_any_of_the_rows_is_the_one_what_it_has_to_be_is_asked_of_each_of_them(language):
+    """Of t1 on the 4th and of t2 on the 5th one note says missed, and the first does not: asked
+    of the first alone, no tower was missed on any day."""
+    word, codes = MISSED_DAY[language], {"codes": [OF_MISSED]}
+    days = held(word, kept(IS_MISSED, **codes, **any_day(word)))
+    assert days.condition == one("tower_id", "day", among=[is_state("M")])
+    assert counted(days) == 2
+    # Written as the number of them, or told as what the one has to be, it is the same.
+    number = held(word, made(MISSED_NOTES, **codes, **any_day(word)))
+    assert number.measures[0].filters == [days.condition] and counted(number) == 2
+    told = any_day(word, among=IS_MISSED, among_said=word.meaning)
+    for sql in (None, IS_MISSED):
+        assert held(word, kept(sql, **codes, **told)) == days
+
+
+def test_each_number_of_such_rows_asks_its_own_of_them():
+    word = defined("Share missed", f"The days a tower was missed, of all its days. {OF_A_DAY}")
+    of_all = (MISSED_NOTES, "COUNT(notes.*)", '"n0" / "n1"')
+    found = held(word, made(*of_all, codes=[OF_MISSED], **any_day(word)))
+    of_missed, every = one("tower_id", "day", among=[is_state("M")]), one("tower_id", "day")
+    assert [m.filters for m in found.measures] == [[of_missed], [every], []]
+    assert counted(found) == pytest.approx(2 / 3)
+    # As those of each thing do, and those of what belongs to one of the rows.
+    word = defined("Days missed", f"The most days on which one tower was missed. {OF_A_DAY}")
+    each = "MAX(EACH(notes.tower_id, COUNT(notes.*) FILTER (WHERE notes.state = 'M')))"
+    found = held(word, made(each, codes=[OF_MISSED], **any_day(word)))
+    assert found.over is not None and found.over.measures[0].filters == [of_missed]
+    assert counted(found) == 1
+    # Of a day two ringers rang the tower, the one note counts for one of them alone.
+    word = defined("Days rung", f"The most days on which one ringer rang a tower. {OF_A_DAY}")
+    each = made("MAX(EACH(notes.ringer_id, COUNT(notes.*)))", **any_day(word))
+    assert lacks(word, each) == [("one row of each: notes", "operation")]
+    by_name = made("MAX(EACH(ringers.ringer_id, COUNT(notes.*)))", **any_day(word))
+    assert lacks(word, by_name) == [("one row of each: notes", "operation")]
+    by_tower = made("MAX(EACH(towers.tower_id, COUNT(notes.*)))", **any_day(word))
+    assert counted(held(word, by_tower)) == 1
+    word = defined("Minutes struck", f"The minutes of the pulls of struck out notes. {OF_A_DAY}")
+    minutes = "SUM(pulls.minutes) FILTER (WHERE notes.state = 'V' AND pulls.minutes IS NOT NULL)"
+    found = held(word, made(minutes, **IS_VOID, **any_day(word)))
+    [some, pick] = found.measures[0].filters
+    assert (some.table, pick) == (PULLS, one("tower_id", "day", among=[is_state("V")]))
+    assert counted(found) == 8
+
+
+def test_a_number_of_the_rows_a_condition_holds_on_is_of_one_of_those():
+    word = defined("Struck", f"4 for a tower struck out on a day. {OF_A_DAY}")
+    pick = one("tower_id", "day", among=[is_state("V")])
+    for more, left in (("", None), (" AND towers.bells IS NOT NULL", TOWERS)):
+        sql = f"CASE WHEN notes.state = 'V'{more} THEN 4 END"
+        found = held(word, {"kind": "figure", "figure": sql} | IS_VOID | any_day(word))
+        assert found.figure is not None and found.figure.case is not None
+        [branch] = found.figure.case.branches
+        assert branch.when == pick
+        inner = branch.then.case.branches[0].when if branch.then.case else None
+        assert (inner and inner.table) == left
+
+
+def test_what_they_all_reach_is_asked_of_the_one_and_what_they_may_not_is_open():
+    word = defined("Large day", f"A day of a tower of 5 bells or more. {OF_A_DAY}")
+    found = held(word, kept("towers.bells >= 5 AND notes.strokes IS NOT NULL") | any_day(word))
+    assert found.condition is not None
+    [bells, pick] = found.condition.all_of
+    assert bells.table == TOWERS and [c.column for c in pick.one_row.among] == ["strokes"]
+    assert counted(found) == 2
+    word = defined("Old day", f"A day of a ringer of 35 years or more, or of 0 strokes. {OF_A_DAY}")
+    for sql in (
+        "ringers.age >= 35 AND notes.strokes = 0",
+        "ringers.age >= 35 OR notes.strokes = 0",
+        "towers.bells >= 35 OR notes.strokes = 0",
+    ):
+        assert lacks(word, kept(sql) | any_day(word)) == [("one row of each: notes", "operation")]
+    # More than a question keeps for one row.
+    many = " AND ".join(f"notes.strokes <> {i}" for i in range(17))
+    assert lacks(word, kept(many) | any_day(word)) == [("one row of each: notes", "operation")]
+
+
+STATES = [
+    {"name": "struck out", "condition": "notes.state = 'V'"},
+    {"name": "4 or more", "condition": "notes.strokes >= 4"},
+]
+
+
+@pytest.mark.parametrize(
+    ("wrote", "by"),
+    [
+        ({"kind": "figure", "figure": "CASE WHEN notes.state = 'V' THEN 0 ELSE 4 END"}, "state"),
+        (
+            {
+                "kind": "figure",
+                "figure": "CASE WHEN notes.state = 'V' THEN 0 WHEN notes.strokes > 4 THEN 4 END",
+            },
+            "state, notes.strokes",
+        ),
+        (made("SUM(CASE WHEN notes.strokes > 4 THEN 4 ELSE 0 END)"), "strokes"),
+        ({"kind": "classes", "classes": STATES}, "state, notes.strokes"),
+        # The day they are alike in, and the bells of the tower they are.
+        ({"kind": "figure", "figure": "CASE WHEN notes.day IS NULL THEN 0 ELSE 4 END"}, ""),
+        ({"kind": "figure", "figure": "CASE WHEN towers.bells > 4 THEN 4 ELSE 0 END"}, ""),
+    ],
+)
+def test_a_case_by_what_such_rows_may_differ_in_is_told_back(wrote, by):
+    said = f"4 for a tower and a day, 0 for one struck out; 4 or more, over 4. {OF_A_DAY}"
+    word = defined("Points", said)
+
+    def told(more: dict) -> str:
+        found = read_as(word, wrote | IS_VOID | more)
+        found = found if isinstance(found, list) else []
+        return "".join(f.said for f in found if f.code == "one_row_undecided")
+
+    said = told(any_day(word))
+    assert f"goes by notes.{by}, in which" in said if by else not said
+    # Where the words say which of them counts, it is that one's.
+    assert not told(any_day(word, order=["notes.noted_at DESC"]))
 
 
 # ---- held to the words --------------------------------------------------------------------------
@@ -1084,7 +1234,6 @@ SHARE_MISSED = {
     "ko": defined("빠뜨린 비율", "빠뜨린 타종의 수를 모든 타종의 수로 나눈 것이다."),
     "ja": defined("鳴らし忘れ率", "鳴らし忘れの数をすべての打鐘の数で割ったものである。"),
 }
-MISSED_NOTES = "COUNT(*) FILTER (WHERE notes.state = 'M')"
 A_SHARE = made(MISSED_NOTES, "COUNT(notes.*)", '"n0" / "n1"', codes=[OF_MISSED])
 
 
@@ -1150,6 +1299,27 @@ def test_a_word_made_of_no_more_than_the_rows_that_count_reads_their_table(said,
     rings = PER_DAY["en"]
     its = kept(None, one_row={"quote": rings.meaning, "each": ["notes.tower_id", "notes.day"]})
     assert made_of(rings, its, defined("Heavy", said), wrote)[1] is stands
+
+
+def test_a_word_made_of_one_that_any_row_counts_for_asks_more_of_that_row():
+    rings = PER_DAY["en"]
+    of_each = {"quote": rings.meaning, "each": ["notes.tower_id", "notes.day"]}
+    no_void = {"among": "notes.state <> 'V'", "among_said": VOID["en"]}
+    word = defined("Loud ring", f"One of the rings with 100 strokes or more. {VOID['en']}")
+    word = word.model_copy(update={"quotes": [rings.meaning, *word.quotes]})
+    every, some = kept(None, one_row=of_each), kept(None, one_row=of_each | no_void)
+    told = {"codes": [OF_VOID]}
+    rings = rings.model_copy(update={"quotes": [*rings.quotes, VOID["en"]]})
+    for its, wrote, stands in (
+        (every, LOUD | {"one_row": of_each}, True),
+        (every, LOUD | {"one_row": of_each | no_void} | told, True),
+        (some | told, LOUD | {"one_row": of_each | no_void} | told, True),
+        # A note the other word leaves out may be the one it counts.
+        (some | told, LOUD | {"one_row": of_each}, False),
+        (every, LOUD | {"one_row": of_each | {"each": ["notes.tower_id"]}}, False),
+        (every, LOUD | {"one_row": of_each | {"order": ["notes.noted_at DESC"]}}, False),
+    ):
+        assert made_of(rings, its, word, wrote)[1] is stands
 
 
 def test_what_tells_which_row_counts_is_nothing_a_word_is_made_of():

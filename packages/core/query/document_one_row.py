@@ -20,7 +20,13 @@ writes it into the calculation:
   condition like any other, and gives another number: an older row that is so counts for none;
 - it is written into every figure of the rows of that table, and of rows that each belong to one
   of its, as a condition a question computes (`placed`). A figure of rows that belong to them,
-  beside one of theirs, that says nothing of them, may be of all its rows: that is not computed.
+  beside one of theirs, that says nothing of them, may be of all its rows: that is not computed;
+- where no order is said, "a belt looked at twice on one day was looked at once", any of the rows
+  is the one. What is asked of it is then asked of each of them, before it is picked: a day of
+  which one look found the belt torn is a day it was torn. Asked of the row of the least key alone
+  that day is lost wherever the first look found nothing. A case, or a class, by what those rows
+  may differ in is told back (`undecided`), and a number of another thing they are of each its own
+  is not computed.
 
 Two readings pick one row where they say the same things are told apart, the same order, and
 rows that are the same can be it (`told_by_columns`): that a row is picked is no more to a row
@@ -32,7 +38,7 @@ itself, and the clause may be said of the other alone.
 
 import re
 from collections.abc import Iterator, Sequence, Set
-from typing import Any
+from typing import Any, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -52,10 +58,14 @@ from core.query.held import HeldDefinition, only_where
 from core.query.plan.held import _rewritten, _walk
 from core.query.same_figures import conditions_alike
 from core.query.spec import (
+    Case,
+    CaseBranch,
     ColumnRef,
     Condition,
     ConditionTree,
+    Dimension,
     Expression,
+    LabelBranch,
     Measure,
     OneRow,
     RowOrder,
@@ -117,8 +127,7 @@ def read(reader: Reader, said: OneRowSaid) -> OneRow:
         )
     among: list[Rows] = []
     if (said.among or "").strip():
-        rows = reader.rows(said.among or "")
-        among = [*rows.all_of] if isinstance(rows, ConditionTree) and rows.all_of else [rows]
+        among = _each_of(reader.rows(said.among or ""))
         elsewhere = any(of != table for c in among for of, _ in condition_columns(c))
         if elsewhere or len(among) > _MOST_CONDITIONS:
             raise NotComputed(said.among or "")
@@ -257,6 +266,33 @@ def _by_another_day(view: KnowledgeSnapshot, row: OneRow, quote: str) -> list[tu
     ]
 
 
+def undecided(
+    view: KnowledgeSnapshot, row: OneRow, parts: Sequence[BaseModel]
+) -> list[tuple[str, str]]:
+    """That nothing says which of a thing's rows counts, and a case or a class of the calculation
+    goes by what they may differ in: another of them would give another number."""
+    if row.by is not None:
+        return []
+    walked = [_of_its_rows(p).then if isinstance(p, Expression) else p for p in parts]
+    whens = [m.when for p in walked for _, m in _walk(p) if isinstance(m, CaseBranch | LabelBranch)]
+    read_ = [c for when in whens if when is not None for c in condition_columns(when)]
+    by = dict.fromkeys(c for table, c in read_ if table == row.table and c not in row.each)
+    if not by:
+        return []
+    name = view.table(row.table).name
+    return [
+        (
+            "one_row_undecided",
+            f"`order` of `one_row` is empty, so that any row of {name} alike in "
+            f"{', '.join(row.each)} may be the one, and a case or a class of the calculation goes "
+            f"by {', '.join(f'{name}.{c}' for c in by)}, in which they may differ. What a row has "
+            "to be to count at all is told in `among`, with its clause in `among_said`; which of "
+            "them counts, where the words say it, in `order`; and where they do not, it goes to "
+            "`missing`",
+        )
+    ]
+
+
 # ---- written into the calculation ----------------------------------------------------
 
 
@@ -269,7 +305,11 @@ def placed(view: KnowledgeSnapshot, held: HeldDefinition, row: OneRow) -> HeldDe
     if held.kind != "measures":
         parts = [x for x in (held.figure, held.condition, held.labels) if x is not None]
         kept = _kept(view, row, held.table, parts)
-        return None if kept is None else only_where(held, lambda _: kept)
+        if kept is None:
+            return None
+        held, first = _asked_first(view, row, held)
+        rows = _among(view, kept, first)
+        return only_where(held, lambda _: rows)
     measures = held.measures if held.over is None else held.over.measures
     each = [m for m in measures if m.derive is None and m.table is not None]
     found = [_kept(view, row, m.table or "", [m]) for m in each]
@@ -278,12 +318,117 @@ def placed(view: KnowledgeSnapshot, held: HeldDefinition, row: OneRow) -> HeldDe
         raise NotComputed(f"one row of each: {view.table(row.table).name}")
     if not any(found):
         return None
-    by_figure = [*zip(each, found, strict=True)]
+    if held.over is not None and any(_apart(view, row, d) for d in held.over.dimensions):
+        raise NotComputed(f"one row of each: {view.table(row.table).name}")
+    counted: list[tuple[Measure, ConditionTree | None]] = []
+    for m in measures:
+        kept = next((rows for x, rows in zip(each, found, strict=True) if x is m), None)
+        if kept is not None:
+            first, others = _parted(view, row, m.table or "", m.filters)
+            m, kept = m.model_copy(update={"filters": others}), _among(view, kept, first)
+        counted.append((m, kept))
+    now: dict[str, Any] = {"measures": [m for m, _ in counted]}
+    if held.over is not None:
+        now = {"over": held.over.model_copy(update=now)}
 
     def of(m: Measure | None) -> ConditionTree | None:
-        return next((rows for x, rows in by_figure if x is m), None)
+        return next((rows for x, rows in counted if x is m), None)
 
-    return only_where(held, of)
+    return only_where(held.model_copy(update=now), of)
+
+
+def _asked_first(
+    view: KnowledgeSnapshot, row: OneRow, held: HeldDefinition
+) -> tuple[HeldDefinition, list[Rows]]:
+    """What a condition, or a number of the rows one holds on, asks of a row before it can be
+    the one (`_parted`), and the calculation without it."""
+    if held.condition is not None:
+        first, others = _parted(view, row, held.table, _each_of(held.condition))
+        rest = _all(others) if others else None
+        return held.model_copy(update={"condition": rest}), first
+    if held.figure is None or (of := _of_its_rows(held.figure)).when is None:
+        return held, []
+    first, others = _parted(view, row, held.table, _each_of(of.when))
+    figure = of.then
+    if others:
+        figure = Expression(case=Case(branches=[CaseBranch(when=_all(others), then=of.then)]))
+    return held.model_copy(update={"figure": figure}), first
+
+
+class _OfRows(NamedTuple):
+    """A number of the rows a condition holds on, no other row having one."""
+
+    when: Rows | None
+    then: Expression
+
+
+def _of_its_rows(e: Expression) -> _OfRows:
+    if e.case is None or len(e.case.branches) != 1 or e.case.otherwise is not None:
+        return _OfRows(None, e)
+    [only] = e.case.branches
+    return _OfRows(only.when, only.then)
+
+
+def _parted(
+    view: KnowledgeSnapshot, row: OneRow, root: str, asked: Sequence[Rows]
+) -> tuple[list[Rows], list[Rows]]:
+    """Of the conditions of a calculation, those asked of a thing's rows before one is picked,
+    and those asked of the one: all of these where the words say which it is. Where any of them
+    may be, what is asked of their own columns is asked first, and what they all reach alike is
+    the same of each. Raises where another of them may meet one that `among` cannot hold."""
+    if row.by is not None:
+        return [], [*asked]
+    first: list[Rows] = []
+    others: list[Rows] = []
+    for c in asked:
+        tables = {table for table, _ in condition_columns(c)}
+        if tables == {row.table}:
+            first.append(_by_no_relation(c))
+        elif row.table in tables or any(_may_differ(view, row, t) for t in tables - {root}):
+            raise NotComputed(f"one row of each: {view.table(row.table).name}")
+        else:
+            others.append(c)
+    return first, others
+
+
+def _apart(view: KnowledgeSnapshot, row: OneRow, by: Dimension) -> bool:
+    """Whether the rows of one thing may be of different things of those numbers are made of,
+    where any of the rows is the one: of the ringers of a day, it would count for one alone."""
+    if row.by is not None or by.table is None:
+        return False
+    if by.table == row.table:
+        return by.column not in row.each
+    return _may_differ(view, row, by.table)
+
+
+def _may_differ(view: KnowledgeSnapshot, row: OneRow, table: str) -> bool:
+    """Whether the rows of one thing may reach different rows of `table`: by a column they are
+    not said to be alike in."""
+    from core.query.plan.resolve_tables import candidate_paths
+
+    joins = {j.id: j for j in view.joins}
+    ways = candidate_paths(view, row.table, table)
+    return any(not {child for child, _ in joins[way[0]].pairs} <= {*row.each} for way in ways)
+
+
+def _by_no_relation(c: Rows) -> Rows:
+    """A condition on a table's own columns as it is asked of its own row."""
+
+    def bare(x: Any) -> Any:
+        if isinstance(x, dict):
+            return {k: bare(v) for k, v in x.items() if k != "via"}
+        return [bare(v) for v in x] if isinstance(x, list) else x
+
+    return type(c).model_validate(bare(c.model_dump()))
+
+
+def _among(view: KnowledgeSnapshot, kept: ConditionTree, first: Sequence[Rows]) -> ConditionTree:
+    row = kept.one_row
+    assert row is not None
+    among = [*row.among, *(c for c in first if c not in row.among)]
+    if len(among) > _MOST_CONDITIONS:
+        raise NotComputed(f"one row of each: {view.table(row.table).name}")
+    return ConditionTree(one_row=row.model_copy(update={"among": among}))
 
 
 def _kept(
@@ -353,6 +498,11 @@ def _holds_the_order(row: OneRow, c: Rows) -> bool:
     return isinstance(c, Condition) and (c.op, c.column) == ("is not null", row.by)
 
 
+def _each_of(rows: Rows) -> list[Rows]:
+    """The conditions that all have to hold."""
+    return [*rows.all_of] if isinstance(rows, ConditionTree) and rows.all_of else [rows]
+
+
 def _all(rows: Sequence[Rows]) -> Rows:
     return rows[0] if len(rows) == 1 else ConditionTree(all_of=[*rows])
 
@@ -368,12 +518,22 @@ def misses(held: HeldDefinition, other: HeldDefinition, days: Set[tuple[str, str
     reads the table is made."""
     own = [m for _, m in _walk(held) if isinstance(m, OneRow)]
     for _, row in _walk(other):
-        if not isinstance(row, OneRow) or any(_one_pick(row, x, days) for x in own):
+        if not isinstance(row, OneRow) or any(_of_that_row(x, row, days) for x in own):
             continue
         theirs, its = ({*_columns(x, row.table)} for x in (other, held))
         if theirs & its or (not theirs and _reads(held, row.table)):
             return True
     return False
+
+
+def _of_that_row(own: OneRow, other: OneRow, days: Set[tuple[str, str]]) -> bool:
+    """Whether a calculation is of the row another word is counted by: where any of a thing's rows
+    is that one, of a row that can be it for the other word, whatever more it asks of it."""
+    if own.by is not None or other.by is not None:
+        return _one_pick(own, other, days)
+    return (own.table, {*own.each}) == (other.table, {*other.each}) and all(
+        any(conditions_alike(c, x, days) for x in own.among) for c in other.among
+    )
 
 
 def _columns(value: Any, table: str) -> Iterator[str]:

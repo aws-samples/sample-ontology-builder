@@ -1657,6 +1657,7 @@ def _one_row_astray(
         return [Fault("misquoted", told)]
     read_ = {column for p in reading.parts() for column in _read_columns(p)}
     found = document_one_row.astray(view, row, [said.quote, *holding], words, read_)
+    found = found or document_one_row.undecided(view, row, reading.parts())
     return [Fault(*told) for told in found]
 
 
