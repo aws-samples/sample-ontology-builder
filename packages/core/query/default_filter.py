@@ -651,17 +651,43 @@ def counted_without(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozenset[s
     )
 
 
-def without_placed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+def left_behind(
+    snapshot: KnowledgeSnapshot, edited: QuerySpec, spec: QuerySpec, question: str
+) -> list[tuple[TermKnowledge, TermRef]]:
+    """The default filters the answer a question edits was counted with that `spec`, its edit, is
+    not, though the question lifts none of them: the rows it counts name one of the default's
+    table, and it reads that table no more (the orders of our members by country, then "web only,
+    in one total"). A default is placed on what a spec reads, so not there."""
+    counted = placed_refs(snapshot, edited)
+    if not counted:
+        return []
+    kept = {term.term for term, _ in kept_defaults(snapshot, question, spec)}
+    kept -= set(with_default_filters(snapshot, spec, question).defaulted)
+    rows = _level_tables(snapshot, spec.over or spec)
+    named = {named for table in rows for named in _named_rows(snapshot, table, "")}
+    return [(term, ref) for term, ref in counted if term.term in kept and ref.table in named]
+
+
+def without_placed(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, but: Collection[str] = ()
+) -> QuerySpec:
     """An answer's spec without the conditions of the default filters it was counted with: as its
     writer wrote it, and as the writer of the question after it is shown it. The code places them
     on every question that keeps them. Shown as one of the spec's own, one was copied into "and
     for all regions?", which counted one region and said that it had not. A default whose column
-    a figure holds by a condition of its own ("the share of Seoul") is left as it is."""
-    for term in {t.term: t for t, _ in placed_refs(snapshot, spec)}.values():
+    a figure holds by a condition of its own ("the share of Seoul") is left as it is, and so is
+    one on a table that nothing else of the spec reads: the code places none there, its writer
+    did. `but`: terms left as they are."""
+    filters = placed_refs(snapshot, spec)
+    for term in {t.term: t for t, _ in filters if t.term not in but}.values():
         own = {(r.table, r.column) for r in term.refers}
         figures = [*spec.measures, *(spec.over.measures if spec.over else ())]
-        if not any((c.table, c.column) in own for m in figures for c in required(m.filters)):
-            spec = without_default(spec, term)
+        if any((c.table, c.column) in own for m in figures for c in required(m.filters)):
+            continue
+        bare = without_default(spec, term)
+        read = _read(snapshot, bare, scope_refs=True)
+        if all(ref.table in read for t, ref in filters if t.term == term.term):
+            spec = bare
     return spec
 
 
@@ -754,16 +780,28 @@ def default_filter_notes(
     term's column and values, on the tables it read (scope.default_filter); `code`
     scope.default_filter_unapplied: of a spec the plan could not count with them, what
     was not applied."""
-    if not spec.defaulted:
-        return []
+    return _noted(snapshot, placed_refs(snapshot, spec), code) if spec.defaulted else []
+
+
+def _noted(
+    snapshot: KnowledgeSnapshot, filters: list[tuple[TermKnowledge, TermRef]], code: str
+) -> list[Note]:
     said: list[Note] = []
-    for term, ref in placed_refs(snapshot, spec):
+    for term, ref in filters:
         found = note(
             code, term=term.term, column=_column_named(snapshot, ref), values=", ".join(ref.values)
         )
         if found not in said:
             said.append(found)
     return said
+
+
+def left_behind_notes(
+    snapshot: KnowledgeSnapshot, edited: QuerySpec, spec: QuerySpec, question: str
+) -> list[Note]:
+    """What an answer of `spec` says of each default filter the answer it edits was counted with
+    and it is not (left_behind): that it was not applied."""
+    return _noted(snapshot, left_behind(snapshot, edited, spec, question), DEFAULT_UNAPPLIED)
 
 
 def _scope_said(snapshot: KnowledgeSnapshot, term: TermKnowledge, ref: TermRef) -> dict[str, Any]:
@@ -881,19 +919,9 @@ def lifted_notes(
     of each default filter on a table it reads that it was not counted with: the question
     named another value or all of them, or broke the figures down by the column
     (scope.default_filter_lifted). A lift is never silent."""
-    said: list[Note] = []
-    for term, ref, holds in _decided(snapshot, spec, question or "", widened):
-        if holds:
-            continue
-        found = note(
-            "scope.default_filter_lifted",
-            term=term.term,
-            column=_column_named(snapshot, ref),
-            values=", ".join(ref.values),
-        )
-        if found not in said:
-            said.append(found)
-    return said
+    decided = _decided(snapshot, spec, question or "", widened)
+    lifted = [(term, ref) for term, ref, holds in decided if not holds]
+    return _noted(snapshot, lifted, "scope.default_filter_lifted")
 
 
 def _aggregates(select: exp.Expression | None) -> bool:

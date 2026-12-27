@@ -59,6 +59,7 @@ from core.query.data_dates import held_to_days, measured_days
 from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
     default_filter_notes,
+    left_behind,
     placed_refs,
     required_conditions,
     spec_scope,
@@ -1217,10 +1218,12 @@ def _edit_unkept(
     snapshot: KnowledgeSnapshot,
     authored: Authored,
     spec: QuerySpec,
+    question: str,
     said: Sequence[Condition | ConditionTree] = (),
 ) -> list[str]:
     """What of the spec shown before the question `spec`, written as its edit, no longer
-    holds and its record does not list as changed (spec_edit.unkept); none for a question
+    holds and its record does not list as changed (spec_edit.unkept), a default filter the code
+    places on it no more among it (default_filter.left_behind); none for a question
     with no spec before it, one not said to edit it, or a spec given again, nor for a
     question back or a refusal: it edits nothing, it asks or says why it cannot. Read as an
     edit dropping every part, a question back was sent back to keep them and never asked
@@ -1229,9 +1232,11 @@ def _edit_unkept(
     it says of the whole question, read as a definition's own (HeldReading.conditions)."""
     from core.query.held import held_in
 
-    edit, before = authored.edit, _as_shown(snapshot, authored)
-    if edit is None or before is None or authored.replayed or not spec.answerable:
+    edit, edited = authored.edit, _spec_edited(authored)
+    if edit is None or edited is None or authored.replayed or not spec.answerable:
         return []
+    behind = {term.term for term, _ in left_behind(snapshot, edited, spec, question)}
+    before = without_placed(snapshot, edited, behind)
     return spec_edit.unkept(before, spec, edit.changed, held_in(snapshot), said, snapshot)
 
 
@@ -1781,7 +1786,9 @@ def _spec_path(
             # A follow-up's edit of the spec shown before it that no longer holds a part of
             # it and does not list it as changed (spec_edit).
             edit_lost = (
-                _edit_unkept(state.snapshot, authored, spec, held.conditions) if checked else []
+                _edit_unkept(state.snapshot, authored, spec, question, held.conditions)
+                if checked
+                else []
             )
             if (
                 edit_lost

@@ -20,6 +20,7 @@ from core.query import open_classes, period_coverage, value_gaps
 from core.query.age_reference import age_reference
 from core.query.default_filter import (
     counted_without,
+    left_behind_notes,
     lifted_notes,
     uncovered_reads,
     with_default_filters,
@@ -625,6 +626,7 @@ def read_scope(
     notes = (
         *service_notes,
         *lifted_notes(snapshot, original, question, widened),
+        *(left_behind_notes(snapshot, edits, spec, question) if edits is not None else ()),
         *every,
     )
     return ScopeReading(original, spec, notes)

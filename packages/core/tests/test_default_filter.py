@@ -26,6 +26,7 @@ from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
     counted_without,
     default_filter_notes,
+    left_behind,
     lifted_notes,
     unapplied_notes,
     with_default_filters,
@@ -1872,6 +1873,8 @@ class _Anew(Edits):
 class _Talk:
     """A conversation over the sales of two regions, the asker's own being Seoul."""
 
+    rows = SALE_ROWS
+
     def __init__(self, said: dict[str, str]):
         columns = [
             column("sale_id", "string", "identifier"),
@@ -1900,14 +1903,18 @@ class _Talk:
         *changed: tuple[str, str],
         wide: bool = False,
         anew: bool = False,
+        again: dict | None = None,
         **spec,
     ):
+        """The rows, what is said of the default and how many times it was written; `again`: what
+        its writer writes in place of the same, sent back."""
         given = {"answerable": True, "measures": [SUM], **spec}
         if wide:
             every = {"quote": self.every, "reading": "every", "of": self.column, "kind": "value"}
             given["scopes"] = [every]
         listed = [SpecChange(part=part, previous=previous) for part, previous in changed]
-        engine = (_Anew if anew else Edits)([(given, listed)])
+        writes = [(given, listed), *([(given | again, listed)] if again else [])]
+        engine = (_Anew if anew else Edits)(writes)
         with following(self.previous):
             self.shown = payload("spec", snapshot=self.known)
             found = answer(
@@ -1916,7 +1923,7 @@ class _Talk:
                 client=NoModel(),
                 model_id="m",
                 engine=engine,
-                run_sql=on_duck(self.known, SALE_ROWS),
+                run_sql=on_duck(self.known, self.rows),
                 today=T,
                 check=False,
             )
@@ -2007,3 +2014,142 @@ def test_a_question_of_its_own_is_the_asker_s_again():
     of_seoul = asked.model_copy(update={"filters": [Condition.model_validate(SEOUL)]})
     assert with_default_filters(talk.known, of_seoul, said["by"], widened).defaulted
     assert with_default_filters(talk.known, asked, "And seoul?", widened).defaulted
+
+
+# A default on a table the answer read only to break its figures down: a follow-up that asks for
+# their total reads it no more, and the code places a default only on what a spec reads.
+ORDERS, MEMBERS, GOODS_SOLD = "shop.orders", "shop.members", "shop.goods"
+OF_MEMBERS = {
+    "ko": {
+        "word": "우리 회원", "column": "등급", "every": "모든 등급",
+        "by": "국가별 주문 수는?", "web": "나누지 말고 web만",
+        "wide": "나누지 말고 모든 등급의 web만",
+        "channels": "채널별로는?", "goods": "상품은 몇 개야?",
+    },
+    "en": {
+        "word": "our members", "column": "grade", "every": "all grades",
+        "by": "How many orders by country?", "web": "Only web, in one total",
+        "wide": "Only web, of all grades, in one total",
+        "channels": "By channel?", "goods": "And how many goods are there?",
+    },
+    "ja": {
+        "word": "自社の会員", "column": "等級", "every": "すべての等級",
+        "by": "国別の注文数は?", "web": "分けずにwebだけ", "wide": "分けずにすべての等級のwebだけ",
+        "channels": "チャネル別では?", "goods": "商品は何個?",
+    },
+}  # fmt: skip
+OF_ORDERS = {"table": ORDERS, "aggregation": "count", "label": "orders"}
+COUNTRY = {"table": MEMBERS, "column": "country", "label": "country"}
+BY_WEB = {"table": ORDERS, "column": "channel", "op": "=", "value": "web"}
+OWN_GRADES = {"table": MEMBERS, "column": "grade", "op": "in", "value": ["gold", "silver"]}
+UNAPPLIED = [DEFAULT_UNAPPLIED]
+MEMBER_ROWS = {
+    MEMBERS: [("k1", "KR", "gold"), ("k2", "US", "silver"), ("k3", "KR", "bronze")],
+    ORDERS: [
+        ("o1", "k1", "web"),
+        ("o2", "k1", "app"),
+        ("o3", "k2", "web"),
+        ("o4", "k3", "web"),
+        ("o5", "k3", "web"),
+        ("o6", "k2", "app"),
+    ],
+    GOODS_SOLD: [("g1",), ("g2",), ("g3",)],
+}
+
+
+class _Members(_Talk):
+    """A conversation over the orders of members, the asker's own being the gold and the silver."""
+
+    rows = MEMBER_ROWS
+
+    def __init__(self, said: dict[str, str]):
+        grades = ["gold", "silver", "bronze"]
+        of_member = [
+            column("member_id", "string", "identifier"),
+            column("country", "string", "dimension"),
+            column("grade", "string", "code", label=said["column"], values=grades),
+        ]
+        of_order = [
+            column("order_id", "string", "identifier"),
+            column("member_id", "string", "identifier"),
+            column("channel", "string", "code", values=["web", "app"]),
+        ]
+        goods = [column("goods_id", "string", "identifier")]
+        tables = [
+            table(ORDERS, of_order, key_columns=["order_id"], key_verified=True),
+            table(MEMBERS, of_member, key_columns=["member_id"], key_verified=True),
+            table(GOODS_SOLD, goods, key_columns=["goods_id"], key_verified=True),
+        ]
+        ours = TermKnowledge(
+            term=said["word"],
+            meaning="gold, silver",
+            refers=[TermRef(table=MEMBERS, column="grade", values=["gold", "silver"])],
+            default_filter=True,
+            source="user",
+            added_by="u",
+            added_at=datetime(2026, 7, 1, tzinfo=UTC),
+        )
+        joined = join(ORDERS, MEMBERS, ("member_id", "member_id"))
+        self.known = snapshot(tables, [joined]).model_copy(update={"terms": [ours]})
+        self.column, self.every = said["column"], said["every"]
+        self.previous: PreviousAnswer | None = None
+        self.shown: dict = {}
+
+    def begun(self, said: dict[str, str]) -> _Members:
+        """The orders of the asker's own, by country."""
+        first = self.ask(said["by"], measures=[OF_ORDERS], dimensions=[COUNTRY])
+        assert first == ([["KR", "2"], ["US", "2"]], KEPT, 1)
+        return self
+
+
+@pytest.mark.parametrize("language", list(OF_MEMBERS))
+def test_the_default_of_a_table_read_no_more_is_kept_or_said(language):
+    said = OF_MEMBERS[language]
+    web = {"measures": [OF_ORDERS], "filters": [BY_WEB]}
+    grain = ("grain", "country")
+    ours = {"filters": [BY_WEB, OWN_GRADES]}
+    # Told of what it leaves out, its writer holds the orders to those of the asker's own...
+    talk = _Members(said).begun(said)
+    assert "filters" not in str(talk.shown)
+    assert talk.ask(said["web"], grain, again=ours, **web) == ([["2"]], KEPT, 2)
+    # ...by a condition of its own, which the next one is shown, and keeps.
+    channel = {"dimensions": [{"table": ORDERS, "column": "channel", "label": "channel"}]}
+    by_channel = talk.ask(said["channels"], **(web | channel | ours))
+    assert by_channel == ([["web", "2"]], KEPT, 1)
+    assert OWN_GRADES in talk.shown["previous_answer"]["spec"]["filters"]
+    # Left out all the same, or said to be left out, the answer says that it was not applied.
+    talk = _Members(said).begun(said)
+    assert talk.ask(said["web"], grain, **web) == ([["4"]], UNAPPLIED, 2)
+    talk = _Members(said).begun(said)
+    assert talk.ask(said["web"], grain, ("subject", "grade"), **web) == ([["4"]], UNAPPLIED, 1)
+
+
+@pytest.mark.parametrize("language", list(OF_MEMBERS))
+def test_the_default_of_a_table_read_no_more_is_not_asked_of_every_question(language):
+    said = OF_MEMBERS[language]
+    web = {"measures": [OF_ORDERS], "filters": [BY_WEB]}
+    # Asked for every grade: lifted, and nothing is lost.
+    talk = _Members(said).begun(said)
+    assert talk.ask(said["wide"], ("grain", "country"), wide=True, **web) == ([["4"]], [], 1)
+    # Rows that name no member are nobody's.
+    talk = _Members(said).begun(said)
+    goods = {"table": GOODS_SOLD, "aggregation": "count", "label": "goods"}
+    left = (("measures", "orders"), ("grain", "country"))
+    assert talk.ask(said["goods"], *left, measures=[goods]) == ([["3"]], [], 1)
+    # A question of its own is the asker's as it reads.
+    talk = _Members(said).begun(said)
+    assert talk.ask(said["web"], anew=True, **web) == ([["4"]], [], 1)
+
+
+def test_the_rows_of_an_inner_query_and_of_a_list_are_the_asker_s_too():
+    said = OF_MEMBERS["en"]
+    talk = _Members(said).begun(said)
+    assert talk.previous is not None and talk.previous.spec is not None
+    channel = {"table": ORDERS, "column": "channel", "label": "channel"}
+    each = {"measures": [OF_ORDERS], "dimensions": [channel]}
+    average = {"aggregation": "avg", "table": "over", "column": "m0", "label": "average"}
+    listed = {"records_from": {"table": ORDERS}, "dimensions": [channel]}
+    for given in ({"over": each, "measures": [average]}, listed):
+        spec = QuerySpec.model_validate({"answerable": True, **given})
+        behind = left_behind(talk.known, talk.previous.spec, spec, said["web"])
+        assert [(term.term, ref.table) for term, ref in behind] == [(said["word"], MEMBERS)]
