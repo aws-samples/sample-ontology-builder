@@ -608,6 +608,21 @@ def test_a_parents_number_is_averaged_by_what_a_figure_and_a_group_keep():
     a_day = {"dimensions": [Dimension(table=LENT, column="on_day", label="day")]}
     # By the figure's own condition, and by the case that makes its number.
     assert not refused(mean(last)) and refused(mean(long)) and refused(mean(), long)
+
+    # So are they where each loan's is made inside, and averaged outside.
+    def in_two(own=(), whole=()) -> bool:
+        each = mean(*own).model_copy(update={"aggregation": "max"})
+        loan = [Dimension(table=LENT, column="id", label="loan")]
+        inner = InnerQuery(measures=[each], dimensions=loan, filters=list(whole))
+        of_each = Measure(table="over", aggregation="avg", column="m0", label="mean")
+        bound = compile_plan(
+            YARD, QuerySpec(answerable=True, measures=[of_each], over=inner), today_is=T
+        ).bound
+        assert bound is not None
+        return parent_over_child(bound) is not None
+
+    assert in_two() and in_two([long]) and in_two(whole=[long])
+    assert not in_two([last]) and not in_two(whole=[last])
     case = {"when": last.model_dump(exclude_none=True), "then": weight}
     assert not refused(mean(number={"case": {"branches": [case]}}))
     # A day is of one loan, whose tool may be another day's too.

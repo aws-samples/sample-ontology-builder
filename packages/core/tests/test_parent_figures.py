@@ -24,7 +24,7 @@ from core.query.spec import QuerySpec, Repeats
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import FakeModel
-from test_query_semantics import TODAY, column, join, snapshot, table
+from test_query_semantics import TODAY, _ran, column, join, loaded, snapshot, table
 
 OBSERVATORIES = table(
     "dw.observatories",
@@ -275,6 +275,216 @@ AVERAGED_OWN = {
 
 def test_the_parent_s_own_rows_averaged_beside_a_count_of_the_child_s_are_kept():
     assert _refused(QuerySpec.model_validate(AVERAGED_OWN)) is None
+
+
+def _in_two(inner, outer=(), *, by=("signal_id",), of="m0", figure="avg", **more) -> QuerySpec:
+    """The figure `inner` of each group of `by`, and `figure` of those: `more` is the inner
+    question's, but for `keep` and `asked`, the outer one's conditions and figure's own."""
+    keep, asked = more.pop("keep", []), more.pop("asked", {})
+    shown = [
+        d if isinstance(d, dict) else _by(SIGNALS.id if d != "region" else OBSERVATORIES.id, d)
+        for d in by
+    ]
+    return QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "over": {"measures": inner, "dimensions": shown, **more},
+            "measures": [
+                {"table": "over", "aggregation": figure, "label": "interference"}
+                | ({"column": of} if isinstance(of, str) else {"expression": of})
+                | asked
+            ],
+            "dimensions": [
+                d if isinstance(d, dict) else {"table": "over", "column": d, "label": d}
+                for d in outer
+            ],
+            "filters": keep,
+        }
+    )
+
+
+def _each(expression=INTERFERENCE, aggregation="max", **more) -> dict:
+    said = {"table": SIGNALS.id, "aggregation": aggregation, "label": "of each"}
+    return said | {"expression": expression} | more
+
+
+ONCE_A_SIGNAL = {
+    "measure": "interference",
+    "parent": "observatories",
+    "parent_id": "dw.observatories",
+    "table": "signals",
+    "table_id": "dw.signals",
+}
+
+
+def test_the_parent_s_value_of_each_child_row_averaged_outside_is_the_same_average():
+    """Refused as an average over the rows, a writer took the largest of each row's one value and
+    averaged those (2026-12-27): the same figure, a trader weighed by its rows once more."""
+    assert _refused(_in_two([_each()])) == (CODE, ONCE_A_SIGNAL)
+    # Whatever the inner figure makes of a group of one row, and whatever is asked outside of
+    # every value.
+    for one in ("sum", "avg", "min", "median"):
+        assert _refused(_in_two([_each(aggregation=one)])) is not None, one
+    for every in ("median", "stddev_pop", "var_samp"):
+        assert _refused(_in_two([_each()], figure=every)) is not None, every
+    # Broken down outside by what the rows are, by labels of them, or by their parents alone.
+    for by in ("band", "station", "region", _labelled(_is(SIGNALS.id, "band", "x"))):
+        assert _refused(_in_two([_each()], ["d1"], by=("signal_id", by))) is not None, by
+    # The value may be the breakdown's beside the key, or a figure of two of the parent's.
+    glare = _by(OBSERVATORIES.id, "glare", VIA)
+    assert _refused(_in_two([_each()], by=("signal_id", glare), of="d1")) is not None
+    two = [_each(_of(OBSERVATORIES.id, name, VIA)) for name in ("glare", "haze")]
+    ratio = {"op": "/", "left": _of("over", "m0"), "right": _of("over", "m1")}
+    assert _refused(_in_two(two, of=ratio)) is not None
+    made = {"label": "ratio", "derive": {"op": "ratio", "of": 0, "other": 1}}
+    assert _refused(_in_two([*two, made], of="m2")) is not None
+
+
+def _labelled(*when, table_id=SIGNALS.id, label="kind") -> dict:
+    """A breakdown by whether a row meets every one of `when`."""
+    [first, *more] = when
+    met = {"all_of": list(when)} if more else first
+    branches = [{"when": met, "label": "x"}]
+    labels = {"branches": branches, "otherwise": "other"}
+    return {"table": table_id, "column": "", "label": label, "labels": labels}
+
+
+def _is(table_id: str, name: str, value: str, via=()) -> dict:
+    return {"table": table_id, "column": name, "op": "=", "value": value, "via": list(via)}
+
+
+def test_a_row_of_the_child_is_told_by_its_key_as_it_is():
+    # Whether it is signal a is no signal, outside or inside.
+    is_a = _labelled(_is("over", "d0", "a"), table_id="over")
+    assert _refused(_in_two([_each()], [is_a])) is not None
+    assert _refused(_in_two([_each()], by=(_labelled(_is(SIGNALS.id, "signal_id", "a")),))) is None
+    # Nor is the parent's own column of that name (the signal an observatory opened with).
+    opened = OBSERVATORIES.model_copy(
+        update={"columns": [*OBSERVATORIES.columns, column("signal_id", "string", "attribute")]}
+    )
+    by = (_by(OBSERVATORIES.id, "signal_id", VIA),)
+    assert _refused(_in_two([_each()], by=by), snapshot([SIGNALS, opened], [TO_STATION])) is None
+
+
+def test_what_says_something_of_the_child_row_beside_the_parent_s_value_is_its_own():
+    # A label its band has a say in, read by the case that makes the outer number.
+    north = _is(OBSERVATORIES.id, "region", "n", VIA)
+    kind = _labelled(north, _is(SIGNALS.id, "band", "x"))
+    case = {"when": _is("over", "d1", "x"), "then": _of("over", "m0")}
+    only_x = {"case": {"branches": [case]}}
+    assert _refused(_in_two([_each()], by=("signal_id", kind), of=only_x)) is None
+    region = _by(OBSERVATORIES.id, "region", VIA)
+    only_n = {"case": {"branches": [case | {"when": _is("over", "d1", "n")}]}}
+    assert _refused(_in_two([_each()], by=("signal_id", region), of=only_n)) is not None
+    # How many of its rows a condition keeps, beside the value; the value itself so kept is the
+    # observatory's.
+    of_x = {"filters": [_is(SIGNALS.id, "band", "x")]}
+    counted = {"table": SIGNALS.id, "aggregation": "count", "label": "of band x"} | of_x
+    times = {"op": "*", "left": _of("over", "m0"), "right": _of("over", "m1")}
+    assert _refused(_in_two([_each(), counted], of=times)) is None
+    assert _refused(_in_two([_each(**of_x)])) is not None
+    # So is how often it was read, of another table.
+    readings = table(
+        "dw.readings",
+        [column("reading_id", "string", "identifier"), column("signal_id", "string", "identifier")],
+        label="readings",
+        key_columns=["reading_id"],
+        key_verified=True,
+    )
+    to_signal = join("dw.readings", "dw.signals", ["signal_id", "signal_id"])
+    known = snapshot([SIGNALS, OBSERVATORIES, readings], [TO_STATION, to_signal])
+    often = {"table": "dw.readings", "aggregation": "count", "label": "readings"}
+    assert _refused(_in_two([_each(), often], of=times), known) is None
+    assert _refused(_in_two([_each(), often]), known) is not None
+    # And whether it was: of the signals read alone, as over the rows themselves.
+    was_read = {"rows_in": [{"table": "dw.readings", "within": "ever"}]}
+    assert _refused(_in_two([_each(**was_read)]), known) is None
+
+
+def test_a_child_row_s_own_value_and_one_of_each_parent_are_averaged_in_two_steps():
+    own = _of(SIGNALS.id, "power")
+    # Each group one observatory, or one of each band of it: no row of a signal.
+    assert _refused(_in_two([_each()], by=("station",))) is None
+    assert _refused(_in_two([_each()], ["d1"], by=("station", "band"))) is None
+    # One signal a group outside as well, or one observatory beside the signals' own breakdown.
+    assert _refused(_in_two([_each()], ["d0"])) is None
+    assert _refused(_in_two([_each()], ["d1", "d2"], by=("signal_id", "station", "band"))) is None
+    # The signal's own number, alone or beside its observatory's.
+    assert _refused(_in_two([_each(own)])) is None
+    product = {"op": "*", "left": _of(OBSERVATORIES.id, "glare", VIA), "right": own}
+    assert _refused(_in_two([_each(product)])) is None
+    times = {"op": "*", "left": _of("over", "m0"), "right": _of("over", "m1")}
+    assert _refused(_in_two([_each(), _each(own)], of=times)) is None
+    # A total outside, and the largest, as over the rows themselves.
+    for figure in ("sum", "min", "max"):
+        assert _refused(_in_two([_each()], figure=figure)) is None, figure
+
+
+def test_the_rows_an_inner_question_keeps_by_their_place_may_leave_one_of_each_parent():
+    power = _each(_of(SIGNALS.id, "power"))
+    place = {"label": "place", "derive": {"op": "rank", "of": 1, "within": 1, "lowest": False}}
+    inner, by = [_each(), power, place], ("signal_id", "station")
+    first = {"table": "over", "column": "m2", "op": "=", "value": "1"}
+    assert _refused(_in_two(inner, by=by, keep=[first])) is None
+    assert _refused(_in_two(inner, by=by, asked={"filters": [first]})) is None
+    assert _refused(_in_two(inner, by=by, compare=[{"measure": 2, "op": "=", "value": 1}])) is None
+    assert _refused(_in_two(inner, by=by, top={"n": 5})) is None
+    # Kept by none of them, the place asks nothing of the average.
+    assert _refused(_in_two(inner, by=by)) is not None
+    dear = {"table": "over", "column": "m1", "op": ">", "value": "3"}
+    assert _refused(_in_two(inner, by=by, keep=[dear])) is not None
+
+
+def test_the_parents_with_such_a_child_row_and_the_others_are_the_parent_s_own_rows():
+    """How the refusal says to write it: each observatory once, its own value beside how many of
+    its signals are such, and the groups by that number."""
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "over": {
+                "measures": [
+                    AVERAGED_OWN["measures"][0] | {"aggregation": "max"},
+                    {
+                        "table": SIGNALS.id,
+                        "aggregation": "count",
+                        "label": "strong",
+                        "filters": [
+                            {"table": SIGNALS.id, "column": "power", "op": ">", "value": "5"}
+                        ],
+                    },
+                ],
+                "dimensions": [_by(OBSERVATORIES.id, "station")],
+            },
+            "measures": [
+                {"table": "over", "column": "m0", "aggregation": "avg", "label": "interference"}
+            ],
+            "dimensions": [
+                {
+                    "table": "over",
+                    "column": "",
+                    "label": "strong",
+                    "labels": {
+                        "branches": [
+                            {
+                                "when": {"table": "over", "column": "m1", "op": ">", "value": "0"},
+                                "label": "yes",
+                            }
+                        ],
+                        "otherwise": "no",
+                    },
+                }
+            ],
+        }
+    )
+    assert _refused(spec) is None
+    rows = {
+        OBSERVATORIES.id: [("s1", "n", 1, 10), ("s2", "n", 2, 10), ("s3", "s", 6, 10)],
+        SIGNALS.id: [("a", "s1", "x", 9), ("b", "s1", "x", 8), ("c", "s1", "y", 1),
+                     ("d", "s2", "x", 2), ("e", "s2", "y", 3)],
+    }  # fmt: skip
+    # s1 alone has a strong signal; s2 has none of them, and s3 no signal at all.
+    answered = _ran(loaded(KNOWN, rows), compile_plan(KNOWN, spec, today_is=TODAY).sql)
+    assert sorted(answered) == [("no", 40.0), ("yes", 10.0)]
 
 
 class _Readings(FakeModel):

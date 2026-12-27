@@ -17,19 +17,29 @@ the table it counts meet it on the breakdown (drill-across). BIRD-Interact s2 (2
 422 QuerySpec answers of 10 runs replayed on their knowledge, the 14 read so were all wrong,
 none of the 200 right ones.
 
+Nor is it another reading in two steps: an inner question broken down by the child's key makes
+of each row the value of the parent it reaches, and an average of those outside is the same one.
+Refused as an average over the rows, a writer wrote it so with the largest of each row's one
+value (2026-12-27): it is refused too, as the outer question reads the rows themselves. Which
+rows the inner question keeps by a place among them (the latest of each parent) may leave one a
+parent, and is not read here. A question whose groups are said by the child's rows (the parents
+with such a row, and the others) is the parent's own rows broken down by how many there are.
+
 A sum is not refused: a parent's value summed over its child's rows is also what a unit price
 summed over its sales makes. Nor is a least or a greatest: a value read twice is the same. A
 published metric is as published. A document's average whose
 repeated subject the document or its owner said the weight of (spec Repeats) is as decided.
 """
 
-from collections.abc import Iterator
+import re
+from collections.abc import Iterable, Iterator, Sequence
 
 from core.query.plan.bound import (
     BoundArithmetic,
     BoundCase,
     BoundColumn,
     BoundCompared,
+    BoundCondition,
     BoundDimension,
     BoundElapsed,
     BoundJoin,
@@ -52,6 +62,10 @@ CODE = "figure.parent_over_child_rows"
 
 # The figures a value read twice weighs in twice.
 OF_EVERY_ROW: frozenset[str] = frozenset({"avg", "median"}) | SPREADS
+
+# An inner question's column as the one over it reads it (plan.resolve._over): a breakdown, a
+# figure.
+_INNER = re.compile(r"d(\d+)|m(\d+)")
 
 # A table as a figure's rows reach it: its id and the joins from the counted table.
 Position = tuple[str, tuple[BoundJoin, ...]]
@@ -102,31 +116,106 @@ def _plain(d: BoundDimension) -> bool:
     return d.labels is None and not d.bins and d.rows_in is None and d.grain is None
 
 
+def _plainly(measure: BoundMeasure) -> bool:
+    """A figure of what its rows hold, with nothing asked of which rows count or how often: no
+    published metric, weight decided, window, presence elsewhere or divisor of its own."""
+    shaped = (measure.window, measure.gap, measure.between, measure.by, measure.overall)
+    said = (measure.metric, measure.weighed, measure.rows_in, *shaped)
+    return not any(said) and measure.divided_by is None
+
+
+def _figure_reads(measure: BoundMeasure) -> list[BoundColumn]:
+    return [*([measure.target] if measure.target else []), *_columns(measure.expression)]
+
+
+def _own_conditions(measure: BoundMeasure) -> tuple[BoundCondition, ...]:
+    return (*measure.metric_filters, *measure.filters)
+
+
 def _parent_read(spec: BoundSpec, measure: BoundMeasure) -> BoundTable | None:
     """The parent whose columns alone such a figure reads over the counted table's rows, when
     no group is one row of the counted table, nor one parent row beside a breakdown of its
     own."""
-    if measure.agg not in OF_EVERY_ROW or measure.metric or measure.weighed:
+    if measure.agg not in OF_EVERY_ROW or not _plainly(measure):
         return None
-    shaped = (measure.window, measure.gap, measure.between, measure.by, measure.overall)
-    if any(shaped) or measure.rows_in or measure.divided_by is not None:
-        return None
-    read = [*([measure.target] if measure.target else []), *_columns(measure.expression)]
+    kept = (*(c for _, c in spec.filters), *_own_conditions(measure))
+    return _one_parent(measure.table, _figure_reads(measure), spec.dimensions, kept)
+
+
+def _one_parent(
+    counted: BoundTable,
+    read: Sequence[BoundColumn],
+    dimensions: Sequence[BoundDimension],
+    kept: Iterable[BoundCondition],
+) -> BoundTable | None:
+    """_parent_read, of the columns read of each counted row `kept` keeps."""
     if not read:
         return None
     first, *others = map(_positions, read)
     # One parent's, by a relationship every one of them may be read by.
     chains = [chain for table, chain in first if all((table, chain) in at for at in others)]
-    asked = required((*(c for _, c in spec.filters), *measure.metric_filters, *measure.filters))
     things = [
-        frozenset(c.name for c in x.each) for x in asked if isinstance(x, BoundOneRow) and not x.via
+        frozenset(c.name for c in x.each)
+        for x in required(kept)
+        if isinstance(x, BoundOneRow) and not x.via
     ]
-    parents = [_over_children(spec, measure.table, chain, things) for chain in chains]
+    parents = [_over_children(dimensions, counted, chain, things) for chain in chains]
     return parents[0] if parents and all(parents) else None
 
 
+def _parent_read_within(
+    bound: BoundSpec, measure: BoundMeasure
+) -> tuple[BoundTable, BoundTable] | None:
+    """The parent such a figure over an inner question reads, and the table whose rows it
+    weighs it by: each inner group is one row of that table, and what a figure makes of one row
+    by the parent's columns alone is the parent's."""
+    inner = bound.inner
+    if inner is None or measure.agg not in OF_EVERY_ROW or not _plainly(measure):
+        return None
+    # A row kept by its place among the rows (the latest of each parent) may be one a parent.
+    placed = {f"m{d.index}" for d in inner.derived}
+    outer = (*(c for _, c in bound.filters), *_own_conditions(measure))
+    chosen = any(column.name in placed for c in outer for column in _columns(c))
+    if chosen or inner.top or inner.offset or inner.compare:
+        return None
+    asked = [_INNER.fullmatch(column.name) for column in _figure_reads(measure)]
+    if not all(asked):
+        return None
+    held = {m.index: (part, m) for part in inner.parts or (inner,) for m in part.measures}
+    places = [int(at[2]) for at in asked if at and at[2]]
+    figures = [held[at] for place in places for at in inner.comes_to(place)]
+    of = [(part, m.table) for part, m in figures] or [(inner, table) for table in inner.tables]
+    if len({table.id for _, table in of}) != 1 or not all(_plainly(m) for _, m in figures):
+        return None
+    part, child = of[0]
+    groups = {d.index: d for d in part.dimensions}
+    own = {d.column.name for d in groups.values() if _plain(d) and _is_own(child, d.column)}
+    shown = [groups[int(at[1])] for at in asked if at and at[1]]
+    if not any(key <= own for key in _keys(child)) or not all(map(_plain, shown)):
+        return None
+    read = [d.column for d in shown] + [c for _, m in figures for c in _figure_reads(m)]
+    said = [c for _, m in figures for c in _own_conditions(m)]
+    if len(figures) > 1:
+        # What one of them keeps of the row says something of it beside the other's value.
+        read += [column for c in said for column in _columns(c)]
+
+    def of_rows(d: BoundDimension) -> BoundDimension:
+        """An outer breakdown by an inner one as it is: that one, of the counted rows."""
+        at = _INNER.fullmatch(d.column.name)
+        return groups[int(at[1])] if at and at[1] and _plain(d) else d
+
+    kept = [*(c for _, c in part.filters), *said]
+    parent = _one_parent(child, read, [of_rows(d) for d in bound.dimensions], kept)
+    return (parent, child) if parent is not None else None
+
+
+def _is_own(table: BoundTable, column: BoundColumn) -> bool:
+    """Whether a column is one of the counted table's own row."""
+    return (table.id, ()) in _positions(column)
+
+
 def _over_children(
-    spec: BoundSpec,
+    dimensions: Sequence[BoundDimension],
     counted: BoundTable,
     chain: tuple[BoundJoin, ...],
     things: list[frozenset[str]],
@@ -140,7 +229,7 @@ def _over_children(
     # joining[k]: the columns of tables[k] that join it to tables[k + 1].
     joining = [frozenset(child for child, _ in j.pairs) for j in chain]
     grouped: dict[Position, set[str]] = {}
-    for d in spec.dimensions:
+    for d in dimensions:
         if _plain(d):
             for at in _positions(d.column):
                 grouped.setdefault(at, set()).add(d.column.name)
@@ -165,7 +254,7 @@ def _over_children(
             along[0] in at and _plain(d) and d.column.name in joining[0]
         )
 
-    if one_parent and not all(parents(d) for d in spec.dimensions):
+    if one_parent and not all(parents(d) for d in dimensions):
         return None  # one parent row beside the counted table's own breakdown
     return tables[-1]
 
@@ -187,9 +276,10 @@ def parent_over_child(bound: BoundSpec) -> tuple[str, dict[str, str]] | None:
     columns over its child's rows (module docstring); None when none."""
     for spec in _specs(bound):
         for measure in spec.measures:
-            parent = _parent_read(spec, measure)
+            parent, child = _parent_read(spec, measure), measure.table
+            if parent is None and (within := _parent_read_within(spec, measure)) is not None:
+                parent, child = within
             if parent is not None:
-                child = measure.table
                 return CODE, {
                     "measure": measure.label,
                     "parent": parent.label or parent.name,

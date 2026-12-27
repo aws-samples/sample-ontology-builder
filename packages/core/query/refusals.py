@@ -623,9 +623,12 @@ SPEC = {
     "figure.parent_over_child_rows": (
         "{measure}: {parent}({parent_id})의 컬럼만 읽는 수치를 {table}({table_id})의 행마다 "
         "계산해, {parent}의 한 행이 이어진 {table} 행 수만큼 거듭 세이고 {table} 행이 없는 "
-        "{parent} 행은 빠집니다. {parent}의 행마다 한 번씩 세려면 이 수치의 table을 "
-        "{parent_id}로 쓰세요. 다른 수치는 저마다 세는 table에 두면 breakdown에서 "
-        "만납니다."
+        "{parent} 행은 빠집니다. over를 {table}의 키로 묶어 같은 값을 다시 읽어도 같은 "
+        "계산입니다. {parent}의 행마다 한 번씩 세려면 이 수치의 table을 {parent_id}로 쓰세요. "
+        "다른 수치는 저마다 세는 table에 두면 breakdown에서 만납니다. 어떤 {table} 행이 있는 "
+        "{parent}와 그 밖의 {parent}로 나누는 질문이면, over를 {parent}의 키로 묶어 이 수치와 "
+        "그 조건에 맞는 {table} 행의 수를 저마다의 table로 함께 구하고, 바깥에서 그 수가 "
+        "0보다 큰지로 labels를 나누세요."
     ),
     # A definition the person gave in this conversation, held (core.query.held): placed by
     # the code (plan/held.py), never left to the model's writing.
