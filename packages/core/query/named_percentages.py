@@ -17,6 +17,8 @@ which:
   row's is one by itself (1 where a condition holds, else 0; a flag kept as 1 and 0; one column
   over another);
 - an amount kept in percent over one that is not: the percentage already;
+- a figure made a hundredfold as it is written (times 100 or over 0.01, or over a hundredth of
+  what it is of): the percentage already, whatever else is not known of it;
 - anything the spec does not say as one of these: not known, and left as it stands, in places
   enough for the fraction it may be (fraction's None, plan/decimals).
 
@@ -32,9 +34,10 @@ rounded to the one place asked of a percentage, 0.5 for 47.3 (2026-12-27).
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial, reduce
+from typing import Any
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.query.spec import (
@@ -97,12 +100,12 @@ def fraction(
     fraction of one (module docstring), over `inner` when they take an inner query's figures;
     None for one over another where what they are of is not known."""
     derive = measure.derive
+    if derive is not None and derive.op in OF_ONE:
+        return True
+    if _hundredfold(measure, measures, inner) > 0:
+        return False
     if derive is not None:
-        if derive.op in OF_ONE:
-            return True
         if derive.formula is not None:
-            if _HUNDRED.search(derive.formula.model_dump_json()):
-                return False  # made a hundredfold as it is written
             return _formula(snapshot, derive.formula, measures, inner)
         of, other = derive.of, derive.other
         if derive.op != "ratio" or other is None:
@@ -123,6 +126,56 @@ def fraction(
         above = _side(snapshot, measure, measures, inner, divided=True)
         below = _of_metric(snapshot, over)
     return _one_over(snapshot, above, below, inner)
+
+
+def _hundredfold(
+    measure: Measure,
+    measures: Sequence[Measure],
+    inner: InnerQuery | None = None,
+    through: frozenset[int] = frozenset(),
+) -> int:
+    """How many times over a figure is made a hundredfold as it is written: 1 where it is times
+    100, or over a hundredth of what it is of; -1 where it is a hundredth of what it would be.
+    `through`: the figures it is read through, none of them made of itself."""
+
+    def at(place: int | None) -> int:
+        if place is None or place in through or not 0 <= place < len(measures):
+            return 0
+        return _hundredfold(measures[place], measures, inner, through | {place})
+
+    def of_a_row(e: Expression) -> int:
+        if e.column is not None:
+            one = _taken(e.column, inner)
+            return 0 if one is None or inner is None else _hundredfold(one, inner.measures)
+        parts = [*_under(e), *(Expression(number=n) for n in _read_as(e))]
+        return _of_parts(_hundreds(x, of_a_row) for x in parts)
+
+    derive = measure.derive
+    if derive is None:
+        column = ColumnRef(table=measure.table or "", column=measure.column or "")
+        return _hundreds(measure.expression or Expression(column=column), of_a_row)
+    if derive.formula is not None:
+        return _hundreds(derive.formula, lambda x: at(x.measure))
+    if derive.op == "ratio":
+        return at(derive.of) - at(derive.other)
+    return _of_parts(map(at, derive.reads())) if derive.op in _ONE_AMOUNT else 0
+
+
+def _hundreds(e: Expression | FigureFormula, told: Callable[[Any], int]) -> int:
+    """The same of a number as it is written, where `told` is of what it is written of."""
+    if e.number is not None:
+        return 1 if e.number == 100 else -1 if e.number == 0.01 else 0
+    if e.left is None or e.right is None:
+        return told(e)
+    left, right = _hundreds(e.left, told), _hundreds(e.right, told)
+    if e.op in ("+", "-"):
+        return _of_parts((left, right))
+    return left + right if e.op == "*" else left - right
+
+
+def _of_parts(parts: Iterable[int]) -> int:
+    """Of numbers put together, or of one chosen among them: as any of them is."""
+    return max(parts, key=abs, default=0)
 
 
 def _one_over(
@@ -185,11 +238,7 @@ def share_of_rows(measure: Measure, inner: InnerQuery | None = None) -> bool:
         number = one.expression if one is not None and one.aggregation in _ONE_OF_ITS else None
     if number is None or (number.case is None and number.mapped is None):
         return False
-    told = [n.number for n in number.mapped.numbers] if number.mapped is not None else []
-    if number.mapped is not None and number.mapped.otherwise is not None:
-        told.append(number.mapped.otherwise)
-    told += [x.number for x in _under(number)]
-    return {*told} == {0, 1}
+    return {*_read_as(number), *(x.number for x in _under(number))} == {0, 1}
 
 
 def _parts_of_one(
@@ -206,12 +255,18 @@ def _parts_of_one(
     if rows and not above.counted and theirs <= mine:
         # Over the rows themselves, or weighted by what is added up below: the mean of the
         # rest of each row's number.
-        rest = mine - theirs
-        return all(_alone(snapshot, f, inner) for f in above.factors if _written(f) in rest)
+        rest = [f for f in above.factors if _written(f) in mine - theirs]
+        if any(f.number == 0.01 for f in rest) and not all(
+            f.number is not None or _in_percent(snapshot, f, inner) is False for f in rest
+        ):
+            return None  # a hundredth of a number in percent, or perhaps
+        return all(_alone(snapshot, f, inner) for f in rest)
     if below.counted and above.one_of_each:
         return False  # the mean of what each group says of itself, over another's count
     if above.percent is None and (below.counted or len(above.factors) > len(below.factors)):
         return None  # what its rows' number is of is not known, a percent perhaps
+    if above.percent and any(f.number == 0.01 for f in above.factors):
+        return None  # a percent brought to a fraction, of what it is over
     return bool(above.percent) == bool(below.percent)
 
 
@@ -427,6 +482,14 @@ def _under(e: Expression) -> list[Expression]:
     return [x for x in under if x is not None]
 
 
+def _read_as(e: Expression) -> list[float]:
+    """The numbers the values of a column are read as."""
+    if e.mapped is None:
+        return []
+    told = [n.number for n in e.mapped.numbers]
+    return told if e.mapped.otherwise is None else [*told, e.mapped.otherwise]
+
+
 def _alone(snapshot: KnowledgeSnapshot, e: Expression, inner: InnerQuery | None = None) -> bool:
     """Whether a row's number is a fraction of one by itself: 0 to 1 as written, by a
     condition or by a value's reading, a column of no other value than 1 and 0, one column's
@@ -440,9 +503,7 @@ def _alone(snapshot: KnowledgeSnapshot, e: Expression, inner: InnerQuery | None 
             return bool(fraction(snapshot, one, inner.measures))
         return _flag(snapshot, e.column)
     if e.mapped is not None:
-        told = [n.number for n in e.mapped.numbers]
-        told += [] if e.mapped.otherwise is None else [e.mapped.otherwise]
-        return all(0 <= n <= 1 for n in told)
+        return all(0 <= n <= 1 for n in _read_as(e))
     if e.op == "/" and e.left is not None and e.right is not None:
         read = all(any(n.column is not None for n in _nodes(x)) for x in (e.left, e.right))
         above, below = (_in_percent(snapshot, x, inner) for x in (e.left, e.right))

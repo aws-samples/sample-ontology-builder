@@ -98,10 +98,10 @@ def op(sign: str, left: Expression, right: Expression) -> Expression:
     return Expression(op=sign, left=left, right=right)
 
 
-def one_when(state: str, otherwise: float = 0) -> Expression:
+def one_when(state: str, otherwise: float = 0, one: float = 1) -> Expression:
     held = Condition(table="yard.shift", column="state", op="=", value=state)
     return Expression(
-        case=Case(branches=[CaseBranch(when=held, then=num(1))], otherwise=num(otherwise))
+        case=Case(branches=[CaseBranch(when=held, then=num(one))], otherwise=num(otherwise))
     )
 
 
@@ -164,6 +164,8 @@ NOT_VOID = Condition(table="yard.shift", column="state", op="!=", value="void")
         # An amount of a known unit over the rows of another table, and one amount over one.
         (total("hours"), rows("yard.dock")),
         (total("crates"), total("room_hours", "yard.dock")),
+        # A hundredth of an amount in no percent (cents as dollars) is an amount still.
+        (total(op("*", of("hours"), num(0.01))), total("room_hours", "yard.dock")),
     ],
 )
 def test_a_fraction_named_a_percentage_is_shown_as_one(above, below):
@@ -193,8 +195,13 @@ def test_a_fraction_named_a_percentage_is_shown_as_one(above, below):
         (total(op("/", of("score"), num(10))), rows()),
         # A percentage of each row over a column that is none, taken over the rows.
         (total(op("/", of("uptime_pct"), of("hours"))), rows()),
-        # Made a hundredfold on its rows already.
+        # Made a hundredfold on its rows already, above the line or below it (61% as 6,104%).
         (total(op("*", of("hours"), num(100))), total("open_hours")),
+        (total(op("/", of("hours"), num(0.01))), total("open_hours")),
+        (total("hours"), total(op("/", of("open_hours"), num(100)))),
+        (total("hours"), total(op("*", of("open_hours"), num(0.01)))),
+        # A percent of each row brought to a fraction: what it is over does not say so.
+        (total(op("*", op("*", of("uptime_pct"), of("hours")), num(0.01))), total("hours")),
         # A mean over a count is no part of anything.
         (total("hours", aggregation="avg"), rows("yard.dock")),
     ],
@@ -538,6 +545,9 @@ def made_of(written, *measures: Measure, label: str = "Named (%)", **asked) -> Q
         (((0.3, "*", ("m1", "/", "m0")), "+", (0.7, "*", ("m0", "/", "m0"))), "percent"),
         # Times 100 as it is written, in percent as it is read, and no part of one.
         (((("m0", "-", "m1"), "/", "m0"), "*", 100), "number"),
+        (("m1", "/", ("m0", "*", 0.01)), "number"),
+        ((("m1", "/", "m0"), "/", 0.01), "number"),
+        ((100, "-", ("m1", "/", "m0")), "number"),
         ((("m2", "-", "m2"), "/", "m0"), "number"),
         ((("m1", "/", "m0"), "+", 3), "number"),
         ((("m0", "-", "m1"), "/", "m3"), "number"),
@@ -596,6 +606,118 @@ def test_a_named_percentage_of_which_nothing_says_the_unit_keeps_the_places_of_a
         ((("m0", "/", "m1"), "*", 100), set()),
     ):
         assert percentages_unsaid(KNOWN, made_of(written, score, docks_, hours)) == unsaid
+
+
+def hundredfold_forms() -> dict[str, QuerySpec]:
+    """Two shifts' scores over two docks, 0.9412 / 2, and over their rooms' 10 hours, each made
+    in percent some way as it is written. Of the score's unit nothing says."""
+    ratio = Measure(label="Named (%)", decimals=1, derive=Derived(op="ratio", of=0, other=1))
+    score, docks, room = total("score"), rows("yard.dock"), total("room_hours", "yard.dock")
+
+    def made(above: Measure, below: Measure, *more: Measure, **said) -> QuerySpec:
+        return QuerySpec(answerable=True, measures=[above, below, *more, ratio], **said)
+
+    times = total(op("*", of("score"), num(100)))
+    mapped = Mapped(
+        table="yard.shift",
+        column="state",
+        numbers=[MappedNumber(value="done", number=100), MappedNumber(value="late", number=0)],
+    )
+    by_dock = InnerQuery(
+        dimensions=[Dimension(table="yard.shift", column="dock_id", label="dock")],
+        measures=[times.model_copy(update={"label": "score, in percent"}), rows()],
+    )
+    of_inner = [Measure(table="over", column=m, aggregation="sum", label=m) for m in ("m0", "m1")]
+    both = Measure(label="both", derive=Derived(op="sum", of=2, other=3))
+    crates = total(op("*", of("crates"), num(100))).model_copy(update={"label": "crates"})
+    return {
+        "times 100": made(times, docks),
+        "over 0.01": made(total(op("/", of("score"), num(0.01))), docks),
+        "over a hundredth": made(score, total(op("*", of("room_hours", "yard.dock"), num(0.01)))),
+        "a hundred of a value": made(total(Expression(mapped=mapped)), docks),
+        "a hundred where it is so": made(total(one_when("done", one=100)), docks),
+        "cut on each row": made(total(cut(op("*", of("score"), num(100)))), docks),
+        "of an inner figure": made(*of_inner, over=by_dock),
+        "a formula": made_of((("m0", "/", "m1"), "*", 100), score, docks, decimals=1),
+        "a formula of one": made_of(("m0", "/", "m1"), times, docks, decimals=1),
+        "a formula of two": made_of(
+            ((("m0", "/", "m1"), "*", 100), "+", (("m0", "/", "m2"), "*", 100)),
+            *(score, docks, room),
+            decimals=1,
+        ),
+        "of two put together": made(both, docks, times, crates),
+        "over what is no hundredth": made(times, room),
+    }
+
+
+@pytest.mark.parametrize(
+    ("written", "value"),
+    [
+        ("times 100", 47.1),
+        ("over 0.01", 47.1),
+        ("over a hundredth", 9.4),
+        ("a hundred of a value", 50.0),
+        ("a hundred where it is so", 50.0),
+        ("cut on each row", 47.1),
+        ("of an inner figure", 47.1),
+        ("a formula", 47.1),
+        ("a formula of one", 47.1),
+        ("a formula of two", 56.5),
+        ("of two put together", 147.1),
+        ("over what is no hundredth", 9.4),
+    ],
+)
+def test_a_figure_made_in_percent_as_it_is_written_is_in_the_places_asked(written, value):
+    """47.06 asked in one place is 47.1: in percent already, whatever else is not known of it, it
+    is no fraction to keep two more places of (47.06, as it was shown)."""
+    from datetime import date
+
+    from test_query_semantics import _plain, _ran, loaded
+
+    from core.query.plan import compile_plan
+    from core.query.readings import percentages_unsaid
+
+    spec = hundredfold_forms()[written]
+    held = [("s1", "d1", "done", 1.0, 0.5, 1.0, 1.0, 2.0, 1, 1)]
+    held.append(("s2", "d1", "late", 1.0, 0.4412, 1.0, 1.0, 2.0, 1, 1))
+    world = loaded(KNOWN, {"yard.shift": held, "yard.dock": [("d1", 5.0, 1.0), ("d2", 5.0, 1.0)]})
+    compiled = compile_plan(KNOWN, spec, today_is=date(2026, 9, 27), question="named")
+    assert percentages_unsaid(KNOWN, spec) == frozenset()
+    labels = [m.label for m in spec.measures]
+    assert spec_readings(KNOWN, spec, labels)[-1] == "number"
+    [values] = _ran(world, compiled.sql)
+    assert _plain(values[-1]) == value
+
+
+def test_a_hundredth_of_what_is_not_known_keeps_the_places_of_a_fraction():
+    from core.query.readings import percentages_unsaid
+
+    ratio = Measure(label="Named (%)", derive=Derived(op="ratio", of=0, other=1))
+    weighted = {c: op("*", of("hours"), of(c)) for c in ("score", "uptime_pct", "open_hours")}
+    for number, below, unsaid in (
+        (of("score"), rows("yard.dock"), {2}),
+        # Weighted by what is added up below: the mean of a percent made a fraction, perhaps.
+        (weighted["score"], total("hours"), {2}),
+        (weighted["uptime_pct"], total("hours"), {2}),
+        (weighted["uptime_pct"], total("room_hours", "yard.dock"), {2}),
+        # Of a number in no percent it is a mean in its own unit, in the places asked.
+        (weighted["open_hours"], total("hours"), set()),
+    ):
+        spec = QuerySpec(
+            answerable=True, measures=[total(op("*", number, num(0.01))), below, ratio]
+        )
+        assert percentages_unsaid(KNOWN, spec) == unsaid
+    # A hundred above and below the line is of neither.
+    both = [total(op("*", of(c), num(100))) for c in ("score", "crates")]
+    spec = QuerySpec(answerable=True, measures=[*both, ratio])
+    assert percentages_unsaid(KNOWN, spec) == {2}
+
+
+def test_a_share_of_what_is_in_percent_is_a_share_still():
+    times = total(op("*", of("hours"), num(100)))
+    share = Measure(label="share", derive=Derived(op="share", of=0))
+    spec = made_of((1, "-", "m1"), times, share)
+    assert spec_readings(KNOWN, spec, [m.label for m in spec.measures])[-1] == "percent"
 
 
 def test_only_the_sign_at_the_end_names_a_percentage():
