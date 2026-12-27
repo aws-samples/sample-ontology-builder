@@ -93,6 +93,7 @@ from core.query.plan.top_share import bound_share, check_asked, ranked_spec
 from core.query.spec import (
     FRACTION_PLACES,
     RANK_OPS,
+    ColumnRef,
     Condition,
     ConditionTree,
     Derived,
@@ -100,6 +101,7 @@ from core.query.spec import (
     Expression,
     InnerQuery,
     Labels,
+    Mapped,
     Measure,
     Period,
     QuerySpec,
@@ -857,13 +859,16 @@ def _said_of(
     snapshot: KnowledgeSnapshot,
     part: str,
     counted: Collection[str],
+    table: str,
     via: Sequence[str],
     told: bool,
 ) -> Sequence[str]:
-    """A path a column is named by, as far as it is said of the part's rows. One from another
-    counted table is that table's figures': of these rows it says nothing, and they are read by
-    the one relationship they have, or refused where they have several (definition table
-    across.via). One from no counted table stays: read after their way to it, or refused
+    """The path a column of `table` is named by, as far as it is said of the part's rows. One
+    from another counted table whose rows would be read by it unnamed says nothing of these: they
+    are read by the one relationship they have there, or refused where they have several
+    (definition table across.via). One that had to be named, of several or longer than the
+    nearest, says whose the column is, and these rows' is that of the row they belong to there
+    (_onward). One from no counted table stays: read after their way to it, or refused
     (path.from_elsewhere). So does a definition's (`told`), of its own table's things whichever
     rows are counted, where these lead to them. Of one a person chose from another counted
     table's rows, what is left from the first table these lead to is theirs."""
@@ -871,10 +876,86 @@ def _said_of(
     start = named[0].child_table if named and named[0].id == via[0] else None
     if start is None or start == part or start not in counted:
         return via
-    if not told:
+    if told:
+        led = (k for k, j in enumerate(named) if relationships(snapshot, part, j.child_table))
+        return via[next(led, len(via)) :]
+    ways = relationships(snapshot, start, table)
+    if len(ways) == 1 and tuple(named) in ways[0]:
         return ()
-    led = (k for k, j in enumerate(named) if relationships(snapshot, part, j.child_table))
-    return via[next(led, len(via)) :]
+    return _onward(snapshot, part, table, via)
+
+
+def _onward(
+    snapshot: KnowledgeSnapshot, part: str, table: str, via: Sequence[str]
+) -> Sequence[str]:
+    """What is left of a path to a column of `table` from where the rows of `part` come on it: at
+    their own table; else, unless the column is of theirs, at the first table that each of them
+    belongs to a row of by one relationship, and not by way of the row of `table` they have
+    themselves. Nothing where there is none."""
+    starts = {j.id: j.child_table for j in snapshot.joins}
+    on = [starts.get(i, "") for i in via]
+    if part in on:
+        return via[on.index(part) :]
+    if part == table:
+        return ()
+    for k, start in enumerate(on):
+        ways = relationships(snapshot, part, start)
+        if len(ways) == 1 and any(
+            all(j.parent_table != table for j in chain[:-1]) for chain in ways[0]
+        ):
+            return via[k:]
+    return ()
+
+
+def read_beside(
+    snapshot: KnowledgeSnapshot,
+    level: QuerySpec | InnerQuery,
+    ref: Dimension | Condition | ColumnRef | Mapped,
+    told: bool,
+) -> list[tuple[str, ...]]:
+    """The relationships that `ref`, a column a breakdown or a condition of `level` names a path
+    for, is read by besides it: those of the rows of the other counted tables which that path says
+    nothing of (_said_of) and which come to the column otherwise than by what is left of it. Not
+    one a note tells of already (join.same_rows), nor of rows that are not asked for the column
+    (_share_held_apart)."""
+    counted: list[str | None] = []
+    for m in level.measures:
+        metric = _metric(snapshot, m.metric) if m.metric else None
+        counted.append(metric.table if metric else m.table)
+        if (below := _denominator(snapshot, m, metric)) is not None:
+            counted.append(_metric(snapshot, below).table)
+    tables = [t for t in dict.fromkeys(counted) if t]
+    found = []
+    for part in tables:
+        if _said_of(snapshot, part, tables, ref.table, ref.via, told):
+            continue
+        if (
+            isinstance(level, QuerySpec)
+            and isinstance(ref, Condition)
+            and _share_held_apart(snapshot, level, part, ref)
+        ):
+            continue
+        read = _read_as(snapshot, part, ref.table, ref.column)
+        if read is None or read.table != ref.table:
+            continue  # by a code of their own, or by an axis they share, of which a note tells
+        path = join_path(snapshot, part, ref.table, via=read.via)
+        way = tuple(j.id for j in path)
+        if way != _as_named(snapshot, part, ref.table, ref.via) and all(
+            j.evidence.one_of is None for j in path
+        ):
+            found.append(way)
+    return found
+
+
+def _as_named(
+    snapshot: KnowledgeSnapshot, part: str, table: str, via: Sequence[str]
+) -> tuple[str, ...]:
+    """The whole path by which the rows of `part` would be read as `via` says, from their own
+    table on; () where it says nothing of them, as of a column of their own table."""
+    left = _onward(snapshot, part, table, via)
+    start = next((j.child_table for j in snapshot.joins if left and j.id == left[0]), None)
+    before = candidate_paths(snapshot, part, start) if start is not None else ()
+    return (*before[0], *left) if before else ()
 
 
 def _by_path(table: str, column: str, path: Sequence[BoundJoin]) -> _Found:
@@ -1124,7 +1205,7 @@ def _part_spec(
     followed: dict[SpecPath, OneOf] = {}
 
     def found_in(of: str, column: str, via: Sequence[str], told: bool = False) -> _Found | None:
-        said = _said_of(snapshot, table, among, via, told)
+        said = _said_of(snapshot, table, among, of, via, told)
         return _read_as(snapshot, table, of, column, said)
 
     def reached(found: _Found | None, what: str) -> _Found:

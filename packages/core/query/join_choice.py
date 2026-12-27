@@ -25,6 +25,7 @@ from core.query.asked_words import asked
 from core.query.default_filter import placed_refs
 from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal
+from core.query.plan.resolve import read_beside
 from core.query.plan.resolve_tables import candidate_paths, join_path, nearest
 from core.query.plan.same_rows import as_read
 from core.query.plan_only import Reads, as_they_went
@@ -213,16 +214,19 @@ def route_description(
 
 
 def selected_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Note]:
-    """Say every explicitly used relationship, whether authored or selected by a person."""
+    """Say every explicitly used relationship, whether authored or selected by a person, with
+    those the rows of other counted tables are read to the same column by where that is another."""
     used: dict[tuple[str, ...], list[str]] = {}
-    for _path, ref in references(spec):
+    beside = _read_beside(snapshot, spec)
+    for path, ref in references(spec):
         via = tuple(getattr(ref, "via", ()))
         if not via:
             continue
         label = _named(snapshot, ref)
-        labels = used.setdefault(via, [])
-        if label not in labels:
-            labels.append(label)
+        for way in (via, *beside.get(path, ())):
+            labels = used.setdefault(way, [])
+            if label not in labels:
+                labels.append(label)
     return [
         note(
             "join.selected",
@@ -231,6 +235,20 @@ def selected_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Note]:
         )
         for via, labels in used.items()
     ]
+
+
+def _read_beside(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, list[tuple[str, ...]]]:
+    """Of each column that the breakdowns and the conditions of a level name a path for, by where
+    it is said (as `references` has it), the other relationships it is read by there."""
+    found = {}
+    for level in levels(spec):
+        within, tag = "" if level is spec else "over.", _tag(level)
+        said = [*_read(level.dimensions, "dimensions", tag), *_read(level.filters, "filters", tag)]
+        for read in said:
+            if read.ref.via:
+                ways = read_beside(snapshot, level, read.ref, told=bool(read.placed))
+                found[within + read.path] = ways
+    return found
 
 
 def _named(snapshot: KnowledgeSnapshot, ref: Reads) -> str:
@@ -268,7 +286,8 @@ def _asked_with(
     starts = {join.id: join.child_table for join in snapshot.joins}
     led_to = starts[on[0]] if on else of.table
     # Where that table's rows are counted too, the days of it are its own, and so is a way on from
-    # it (definition table across.via) but a definition's, which is of its things in every figure.
+    # it, which says nothing of rows that several relationships lead there from (definition table
+    # across.via), but a definition's: that is of its things in every figure.
     counted = led_to in read
     beside: list[tuple[Read, list[str]]] = []
     for r in read[start]:

@@ -6712,7 +6712,8 @@ def step_example(c: Chooser, kind: str | None = None) -> Example:
 # reach the player the conditions and the breakdowns are of, each figure's own conditions of its
 # own table's; the same asked of each player first ("inner"); a period of the row each row
 # belongs to, of a table of several dates (period.parent, D54); a way named to one table's player
-# ("via"); and what is refused, by both.
+# ("via"), which those of a table whose rows belong to it follow ("via_beside"); and what is
+# refused, by both.
 ACROSS_KINDS = (
     "tree",
     "own",
@@ -6724,6 +6725,7 @@ ACROSS_KINDS = (
     "inner",
     "via",
     "via_inner",
+    "via_beside",
     "dates",
     "refused",
 )
@@ -6912,6 +6914,110 @@ def _dates_of_several(c: Chooser) -> Example:
     return Example(w, QuerySpec(answerable=True, **asked), feats)
 
 
+def beside_world(c: Chooser) -> World:
+    """`lines_world`, each head naming two players, whose it is and whom it is for, and each player
+    the one who brought them. A line is of a head; in some worlds of the one before it too, or of
+    the player who packed it."""
+    w = lines_world(c, dated=True)
+    players = [*(r[0] for r in w.rows[PLAYERS]), "p9", None]
+    heads = [*HEAD_IDS, None]
+    more = [
+        (HEADS, "for_player", PLAYERS, players),
+        (PLAYERS, "brought_by", PLAYERS, players),
+        *([(LINES, "packed_by", PLAYERS, players)] if c.chance(0.5) else []),
+        *([(LINES, "head_before", HEADS, heads)] if c.chance(0.25) else []),
+    ]
+    tables = {t.id: t for t in w.snapshot.tables}
+    joins = [*w.snapshot.joins]
+    for child, name, parent, held in more:
+        w.rows[child] = [(*r, c.pick(held)) for r in w.rows[child]]
+        columns = [*tables[child].columns, _col(name, "string", "identifier")]
+        tables[child] = tables[child].model_copy(update={"columns": columns})
+        key = "player_id" if parent == PLAYERS else "head_id"
+        join = _join(child, parent, [(name, key)], False)
+        joins.append(join.model_copy(update={"id": f"{child}.{name}"}))
+        w.features.add(f"beside.{name}")
+    w.snapshot = w.snapshot.model_copy(update={"tables": [*tables.values()], "joins": joins})
+    return w
+
+
+def _ways_beside(c: Chooser) -> Example:
+    """Figures of the heads and of their lines, the players' beside them or not, by what a way
+    named from any of the three says of a player, one for all that is asked of them or one each."""
+    w = beside_world(c)
+    of = {(HEADS, PLAYERS): [], (LINES, HEADS): [], (LINES, PLAYERS): [], (PLAYERS, PLAYERS): []}
+    for join in w.snapshot.joins:
+        of[join.child_table, join.parent_table].append(join.id)
+    ways = [[i] for i in (*of[HEADS, PLAYERS], *of[LINES, PLAYERS])]
+    ways += [[i, j] for i in of[LINES, HEADS] for j in of[HEADS, PLAYERS]]
+    ways += [[*way, i] for i in of[PLAYERS, PLAYERS] for way in [*ways, []]]
+    one = c.pick(ways) if c.chance(0.7) else None
+
+    def via() -> list[str]:
+        return one if one is not None else c.pick([*ways, []])
+
+    def leaf() -> Condition:
+        column, op, value = c.pick(
+            [
+                ("country", c.pick(["=", "!="]), "KR"),
+                ("country", c.pick(["is null", "is not null"]), ""),
+                ("player_id", c.pick(["in", "not in"]), ["p1", "p2"]),
+                ("signup_on", c.pick([">=", "<"]), "2026-07-02"),
+            ]
+        )
+        return Condition(table=PLAYERS, column=column, op=op, value=value, via=via())
+
+    def tree() -> ConditionTree:
+        leaves = [leaf(), leaf()]
+        return ConditionTree.model_validate({c.pick(["any_of", "none_of", "all_of"]): leaves})
+
+    measures = [
+        c.pick(
+            [
+                Measure(table=HEADS, aggregation="count", label="주문"),
+                Measure(table=HEADS, aggregation="count_distinct", column="state", label="상태 수"),
+            ]
+        ),
+        c.pick(
+            [
+                Measure(table=LINES, aggregation="count", label="줄"),
+                Measure(table=LINES, aggregation=c.pick(["sum", "max"]), column="qty", label="양"),
+            ]
+        ),
+    ]
+    if c.chance(0.3):
+        measures.append(Measure(table=PLAYERS, aggregation="count", label="회원 수"))
+    if c.chance(0.5):
+        measures.reverse()
+    dims = c.subset(
+        [
+            Dimension(table=PLAYERS, column="country", label="국가", via=via()),
+            Dimension(table=PLAYERS, column="player_id", label="회원", via=via()),
+            Dimension(
+                table=PLAYERS, label="구분", labels=_labels(c, lambda: c.pick([leaf, tree])())
+            ),
+        ],
+        0,
+        2,
+    )
+    filters = [c.pick([leaf, tree])()] if not dims or c.chance(0.3) else []
+    asked: dict[str, Any] = {"measures": measures, "filters": filters}
+    if c.chance(0.25):
+        start, end = c.pick(PERIODS)
+        asked["period"] = Period(start=start, end=end)
+    feats = w.features | {"across.via_beside", f"across.via_beside.{'one' if one else 'each'}"}
+    if c.chance(0.25):
+        each = Dimension(table=PLAYERS, column="player_id", label="대상", via=via())
+        others = [d for d in dims if d.column != "player_id"]
+        texts = [
+            (f"d{i}", _GRADES if d.labels else ["KR", "JP"]) for i, d in enumerate(others, start=1)
+        ]
+        numbers = [f"m{i}" for i in range(len(measures))]
+        step = InnerQuery(dimensions=[each, *others], **asked)
+        return Example(w, _asked_again(c, FirstMade(step, numbers, texts)), feats)
+    return Example(w, QuerySpec(answerable=True, dimensions=dims, **asked), feats)
+
+
 def _across_refused(c: Chooser, why: str) -> Example:
     """What figures of several tables may not be asked: a column one of them has no way to, a
     way none of them starts, one of several not named, and what no question may be."""
@@ -6955,6 +7061,8 @@ def across_example(c: Chooser, kind: str | None = None) -> Example:
     kind = kind or c.pick(ACROSS_KINDS)
     if kind == "dates":
         return _dates_of_several(c)
+    if kind == "via_beside":
+        return _ways_beside(c)
     if kind == "refused":
         return _across_refused(c, c.pick(_ACROSS_REFUSED))
     if kind in ("via", "via_inner"):

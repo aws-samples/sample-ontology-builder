@@ -439,6 +439,68 @@ def test_wherever_the_question_reads_the_table_one_choice_is_of_it(said, way):
     assert found.status == "answered" and found.rows
 
 
+SCANS = "post.scans"
+SCANNED = {"table": SCANS, "aggregation": "count", "label": "Scans"}
+POSTED[SCANS] = [
+    (f"s{n}", parcel, keeper)
+    for n, (parcel, keeper) in enumerate(zip("112344456", "abcdabcda", strict=True))
+]
+
+
+def scanned(*own):
+    """`post()`, each parcel scanned on its way: with `own`, by a client the scan names itself."""
+    known = post()
+    names = [column(c, "string", "identifier") for c in ("id", "parcel", "keeper")]
+    scans = table(SCANS, names, key_columns=["id"], key_verified=True, label="Scans")
+    ways = [join(SCANS, PARCELS, ("parcel", "id")).model_copy(update={"id": "scanned"})]
+    ways += [join(SCANS, CLIENTS, ("keeper", "id")).model_copy(update={"id": w}) for w in own]
+    return known.model_copy(
+        update={"tables": [*known.tables, scans], "joins": [*known.joins, *ways]}
+    )
+
+
+@pytest.mark.parametrize("own", [(), ("kept",)], ids=["of a parcel alone", "of a client too"])
+@pytest.mark.parametrize(
+    ("way", "rows"),
+    [
+        ("sender", [["US", "3", "5"], ["KR", "2", "3"], ["JP", "1", "1"]]),
+        ("receiver", [["US", "3", "4"], ["JP", "2", "4"], ["KR", "1", "1"]]),
+    ],
+)
+def test_the_client_chosen_for_a_parcel_is_that_of_its_scans(way, rows, own):
+    """Parcels and their scans by country: whose country is asked once, of the parcels, and a scan
+    is by that client of its parcel. The one it names itself is not what was chosen."""
+    known = scanned(*own)
+    asked = answered(by_country(None, measures=[COUNTED, SCANNED]), known=known)
+    assert (asked.status, asked.clarification.term) == ("needs_clarification", "Country")
+    found = answered(choose(known, asked, way), known=known)
+    assert (found.status, found.rows) == ("answered", rows)
+    [said] = [n for n in found.notes if n.code == "join.selected"]
+    assert said.params == {
+        "reference": "Country",
+        "relationship": f"Parcels · {way.title()} → Clients",
+    }
+    # Asked of the scans first, where they name no client themselves, it is of the parcels too.
+    if not own:
+        asked = answered(by_country(None, measures=[SCANNED, COUNTED]), known=known)
+        [option] = [o for o in asked.clarification.options if o.join_path.via == ["scanned", way]]
+        found = answered(apply(known, asked.spec, option.join_path), known=known)
+        turned = sorted([country, scans, parcels] for country, parcels, scans in rows)
+        assert (found.status, sorted(found.rows)) == ("answered", turned)
+
+
+def test_an_answer_says_every_relationship_its_figures_are_read_by():
+    known = scanned("kept")
+    ways = [j for j in known.joins if j.id != "receiver"]
+    known = known.model_copy(update={"joins": ways})
+    found = answered(by_country("sender", measures=[COUNTED, SCANNED]), known=known)
+    assert found.rows == [["US", "3", "4"], ["KR", "2", "3"], ["JP", "1", "2"]]
+    assert [n.params["relationship"] for n in found.notes if n.code == "join.selected"] == [
+        "Parcels · Sender → Clients",
+        "Scans · keeper → Clients",
+    ]
+
+
 def told_apart(one, other):
     return {
         "columns": {

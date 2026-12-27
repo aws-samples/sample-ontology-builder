@@ -1,0 +1,331 @@
+"""A column asked of the rows of several counted tables, its way named from one of them
+(plan/resolve._said_of, _onward; definition table across.via), and what the answer says of how it
+was read (join_choice.selected_notes). A parcel names who sent it and who it is for: by the grade of
+who sent it, a scan of the parcel is of who sent the parcel, whoever scanned it. By hand, and by the
+interpreter. Synthetic data."""
+
+from datetime import UTC, datetime
+
+import pytest
+from oracle.engine import differ
+from test_held_ways import (
+    CALL_COUNT,
+    CALLED,
+    CALLS,
+    FOR,
+    HEARD,
+    HEARD_AT,
+    NAMED,
+    OF_OFFICE,
+    OFFICES,
+    PARCELS,
+    PEOPLE,
+    PEOPLE_COUNT,
+    ROWS,
+    SENT,
+    SENT_COUNT,
+    TAKEN_AT,
+    T,
+    answered,
+    asked,
+    regular,
+    way,
+    written,
+)
+from test_query_semantics import _ran, column, loaded, snapshot, table
+
+from core.knowledge.model import MetricKnowledge, SameRows, TermKnowledge, TermRef
+from core.query.join_choice import selected_notes
+from core.query.plan import PlanRefusal, answer_rows, compile_plan
+from core.query.plan.same_rows import reads
+
+SCANS = table(
+    "mail.scans",
+    [column(c, "string", "identifier") for c in ("scan_id", "parcel_id", "before", "person_id")],
+    key_columns=["scan_id"],
+    key_verified=True,
+)
+OF_PARCEL = way("of-parcel", SCANS, PARCELS, "parcel_id", "parcel_id")
+AFTER = way("after", SCANS, PARCELS, "before", "parcel_id")
+BY_PERSON = way("by-person", SCANS, PEOPLE, "person_id", "person_id")
+SCANNED = {"table": SCANS.id, "aggregation": "count", "label": "scans"}
+# s1 and s2 of the parcel p1 sent p2, s4 of the one p3 sent p1, s5 of one no one sent, s6 of none.
+SEEN = [
+    ("s1", "k1", "k6", "p3"),
+    ("s2", "k1", "k6", "p3"),
+    ("s3", "k3", "k6", "p1"),
+    ("s4", "k4", "k6", "p2"),
+    ("s5", "k5", "k6", "p3"),
+    ("s6", None, "k6", "p1"),
+]
+DATA = {**ROWS, SCANS.id: SEEN, CALLS.id: HEARD}
+
+
+def post(*joins, **more):
+    return snapshot([PARCELS, PEOPLE, OFFICES, SCANS, CALLS], [*joins], **more)
+
+
+def by(name: str, *via: str, of=PEOPLE) -> dict:
+    return {"table": of.id, "column": name, "label": name, "via": [*via]}
+
+
+def told(known, spec) -> list[tuple[str, str]]:
+    """What the answer says each column was read by."""
+    return [
+        (n.params["reference"], n.params["relationship"])
+        for n in selected_notes(known, spec)
+        if n.code == "join.selected"
+    ]
+
+
+def refused(known, spec) -> tuple[str, str]:
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(known, spec, today_is=T)
+    assert differ(known, spec, DATA).kind == "refused_both"
+    return error.value.code, error.value.params["start"]
+
+
+OF_BOTH = {
+    # Who sent k1, k2, k3 and k6 is of the gold grade, and who k1 to k4 and k6 are for.
+    "sent": [("gold", 4, 3), ("plain", 1, 1), (None, 1, 2)],
+    "for": [("gold", 5, 4), (None, 1, 2)],
+}
+
+
+@pytest.mark.parametrize("own", [[], [BY_PERSON]], ids=["no one", "who scanned it"])
+@pytest.mark.parametrize("name", ["sent", "for"])
+def test_the_person_named_of_a_parcel_is_that_of_its_scans(name, own):
+    known = post(SENT, FOR, OF_PARCEL, *own)
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[by("grade", name)])
+    assert answered(known, spec, DATA) == OF_BOTH[name]
+    whose = "sender" if name == "sent" else "receiver"
+    assert told(known, spec) == [("grade", f"parcels · {whose} → people")]
+    # In whichever order they are counted, and named from the scans as well.
+    turned = asked(SCANNED, SENT_COUNT, dimensions=[by("grade", "of-parcel", name)])
+    assert answered(known, turned, DATA) == [(g, scans, sent) for g, sent, scans in OF_BOTH[name]]
+    assert told(known, turned) == [
+        ("grade", f"scans · parcel_id → parcels · {whose} → people"),
+    ]
+
+
+@pytest.mark.parametrize("own", [[], [BY_PERSON]], ids=["no one", "who scanned it"])
+def test_so_is_what_a_condition_or_a_label_reads_of_that_person(own):
+    known = post(SENT, FOR, OF_PARCEL, *own)
+    gold = {"table": PEOPLE.id, "column": "grade", "op": "=", "value": "gold", "via": ["sent"]}
+    assert answered(known, asked(SENT_COUNT, SCANNED, filters=[gold]), DATA) == [(4, 3)]
+    either = {"any_of": [gold, {**gold, "value": "plain", "via": ["for"]}]}
+    assert answered(known, asked(SENT_COUNT, SCANNED, filters=[either]), DATA) == [(4, 3)]
+    labels = {"branches": [{"when": gold, "label": "gold"}], "otherwise": "other"}
+    kinds = [{"table": PARCELS.id, "label": "kind", "labels": labels}]
+    spec = asked(SENT_COUNT, SCANNED, dimensions=kinds)
+    assert answered(known, spec, DATA) == [("gold", 4, 3), ("other", 2, 3)]
+    assert told(known, spec) == [("people · grade", "parcels · sender → people")]
+    # Of each person first, and then how many there are.
+    inner = {"measures": [SENT_COUNT, SCANNED], "dimensions": [by("person_id", "sent")]}
+    most = [{"table": "over", "column": m, "aggregation": "max", "label": m} for m in ("m0", "m1")]
+    spec = asked(*most, over=inner)
+    assert answered(known, spec, DATA) == [(2, 2)]
+    assert told(known, spec) == [("person_id", "parcels · sender → people")]
+
+
+def test_the_one_way_a_parcel_has_says_nothing_of_who_scanned_it():
+    """A parcel that names one person is by them with nothing named: naming the way says no more,
+    and the scans are by the person each names. The answer says how both were read."""
+    known = post(SENT, OF_PARCEL, BY_PERSON)
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[by("grade", "sent")])
+    assert answered(known, spec, DATA) == [("gold", 4, 3), ("plain", 1, 3), (None, 1, 0)]
+    assert told(known, spec) == [
+        ("grade", "parcels · sender → people"),
+        ("grade", "scans · person_id → people"),
+    ]
+    # Of scans that name no one of their own it is the parcel's all the same, and said once.
+    known = post(SENT, OF_PARCEL)
+    assert answered(known, spec, DATA) == OF_BOTH["sent"]
+    assert told(known, spec) == [("grade", "parcels · sender → people")]
+    # So it is of an inner question's rows, and of a condition beside.
+    known = post(SENT, OF_PARCEL, BY_PERSON)
+    inner = {"measures": [SENT_COUNT, SCANNED], "dimensions": [by("grade", "sent")]}
+    most = {"table": "over", "column": "m1", "aggregation": "max", "label": "most"}
+    gold = {"table": PEOPLE.id, "column": "grade", "op": "=", "value": "gold", "via": ["sent"]}
+    spec = asked(most, over={**inner, "filters": [gold]})
+    assert answered(known, spec, DATA) == [(3,)]
+    assert told(known, spec) == [
+        ("grade, people · grade", "parcels · sender → people"),
+        ("grade, people · grade", "scans · person_id → people"),
+    ]
+
+
+def test_a_way_longer_than_the_nearest_is_that_of_the_scans_too():
+    """The office of who sent a parcel, not the one that took it in: a scan of the parcel, which
+    comes to that one first, is by the sender's too."""
+    known = post(SENT, OF_OFFICE, TAKEN_AT, OF_PARCEL)
+    senders = asked(SENT_COUNT, SCANNED, dimensions=[by("side", "sent", "of-office", of=OFFICES)])
+    assert answered(known, senders, DATA) == [("east", 2, 1), ("west", 3, 3), (None, 1, 2)]
+    assert len(told(known, senders)) == 1
+    taken = asked(SENT_COUNT, SCANNED, dimensions=[by("side", "taken-at", of=OFFICES)])
+    assert answered(known, taken, DATA) == [("east", 1, 2), ("west", 5, 3), (None, 0, 1)]
+    assert len(told(known, taken)) == 1
+
+
+def test_what_is_of_a_parcel_and_of_no_scan_is_by_the_parcel_the_scans_are_of():
+    """Calls about a parcel, beside the scans of parcels by who sent the parcel: the way is named
+    from the scans, no call is of one, and what is left of it from the parcel is the calls'."""
+    about = way("about", CALLS, PARCELS, "call_id", "parcel_id")
+    data = {**DATA, CALLS.id: [("k1", "p3", None), ("k4", "p1", None), ("k4", "p1", None)]}
+    spec = asked(SCANNED, CALL_COUNT, dimensions=[by("grade", "of-parcel", "sent")])
+    for own in ([], [CALLED]):
+        known = post(SENT, FOR, OF_PARCEL, about, *own)
+        assert answered(known, spec, data) == [("gold", 3, 1), ("plain", 1, 2), (None, 2, 0)]
+        assert [way for _, way in told(known, spec)] == [
+            "scans · parcel_id → parcels · sender → people"
+        ]
+
+
+def test_scans_of_two_parcels_are_by_whoever_they_name_themselves():
+    """A scan that names a parcel and the one before it is of neither's sender: which of them is
+    meant no one said. It is by who scanned it, and said to be, or asked where it names no one."""
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[by("grade", "sent")])
+    known = post(SENT, FOR, OF_PARCEL, AFTER, BY_PERSON)
+    assert answered(known, spec, DATA) == [("gold", 4, 3), ("plain", 1, 3), (None, 1, 0)]
+    assert told(known, spec) == [
+        ("grade", "parcels · sender → people"),
+        ("grade", "scans · person_id → people"),
+    ]
+    assert refused(post(SENT, FOR, OF_PARCEL, AFTER), spec) == ("path.ambiguous", SCANS.id)
+    # Named from the scans, it is said of both: the parcels are on that way.
+    named = asked(SENT_COUNT, SCANNED, dimensions=[by("grade", "after", "sent")])
+    assert answered(post(SENT, FOR, OF_PARCEL, AFTER), named, DATA) == [
+        ("gold", 4, 6),
+        ("plain", 1, 0),
+        (None, 1, 0),
+    ]
+
+
+def test_calls_come_to_a_parcel_by_way_of_their_caller_and_are_by_the_caller():
+    """A person's last parcel leads their calls to a parcel: not to be by who sent that one."""
+    last = way("last", PEOPLE, PARCELS, "office_id", "parcel_id")
+    known = post(SENT, FOR, CALLED, last)
+    spec = asked(SENT_COUNT, CALL_COUNT, dimensions=[by("grade", "for")])
+    assert answered(known, spec, DATA) == [("gold", 5, 3), ("plain", 0, 1), (None, 1, 0)]
+    assert told(known, spec) == [
+        ("grade", "parcels · receiver → people"),
+        ("grade", "calls · caller → people"),
+    ]
+    # The people themselves are by their own grade: no relationship is said of it.
+    spec = asked(SENT_COUNT, PEOPLE_COUNT, dimensions=[by("grade", "for")])
+    assert answered(known, spec, DATA) == [("gold", 5, 2), ("plain", 0, 1), (None, 1, 0)]
+    assert told(known, spec) == [("grade", "parcels · receiver → people")]
+
+
+def test_the_leader_of_who_sent_a_parcel_is_that_of_the_people_beside_them():
+    """Each person has a leader, a person too. By the grade of the sender's leader, the people
+    counted beside the parcels are by their own leader's, and so are the parcels where the people
+    name the way."""
+    led = way("led-by", PEOPLE, PEOPLE, "office_id", "person_id")
+    people = [("p1", "gold", "p3"), ("p2", "gold", "p1"), ("p3", "plain", None)]
+    data = {**DATA, PEOPLE.id: people}
+    known = post(SENT, OF_PARCEL, led)
+    leaders = [("gold", 2, 1, 1), ("plain", 2, 1, 2), (None, 2, 1, 3)]
+    for via in (["sent", "led-by"], ["led-by"], ["of-parcel", "sent", "led-by"]):
+        spec = asked(SENT_COUNT, PEOPLE_COUNT, SCANNED, dimensions=[by("grade", *via)])
+        assert answered(known, spec, data) == leaders
+        assert len(told(known, spec)) == 1
+
+
+def test_the_rows_a_ratio_is_over_are_counted_too():
+    """Scans for each parcel: whose parcel it is was named of the rows it is over."""
+    parcels = MetricKnowledge(
+        id="mail.parcels.count", name="parcels", label="parcels", table=PARCELS.id,
+        aggregation="count", target_column=None, time_column=None,
+    )  # fmt: skip
+    scans = parcels.model_copy(
+        update={"id": "mail.scans.each", "table": SCANS.id, "divide_by": parcels.id}
+    )
+    each = asked({"metric": scans.id, "label": "each"}, dimensions=[by("grade", "sent")])
+    known = post(SENT, FOR, OF_PARCEL, BY_PERSON, metrics=[parcels, scans])
+    assert answered(known, each, DATA) == [("gold", 0.75), ("plain", 1.0), (None, 2.0)]
+    assert told(known, each) == [("grade", "parcels · sender → people")]
+    known = post(SENT, OF_PARCEL, BY_PERSON, metrics=[parcels, scans])
+    assert answered(known, each, DATA) == [("gold", 0.75), ("plain", 3.0), (None, 0.0)]
+    assert [way for _, way in told(known, each)] == [
+        "parcels · sender → people",
+        "scans · person_id → people",
+    ]
+
+
+def test_what_a_definition_reads_of_its_own_things_is_said_as_it_is_read():
+    """A regular's office is theirs of a parcel they sent too: the office that took it in is no
+    way it was read by. Of calls that name no one, it is the office that heard them."""
+    held = regular(post(SENT, OF_OFFICE), NAMED, words="a person whose office has 20 desks or more")
+    spec = asked(PEOPLE_COUNT, SENT_COUNT, filters=[{"definition": held.id}])
+    known = post(SENT, OF_OFFICE, TAKEN_AT)
+    spec = written(known, spec, held)
+    assert answered(known, spec, DATA) == [(2, 3)]
+    assert told(known, spec) == [("offices · desks", "people · office_id → offices")]
+    known = post(OF_OFFICE, HEARD_AT)
+    spec = spec.model_copy(update={"measures": asked(PEOPLE_COUNT, CALL_COUNT).measures})
+    assert answered(known, spec, DATA) == [(2, 3)]
+    assert told(known, spec) == [
+        ("offices · desks", "people · office_id → offices"),
+        ("offices · desks", "calls · office → offices"),
+    ]
+
+
+def test_a_scope_that_rows_hold_on_a_column_of_their_own_is_read_by_no_relationship():
+    """What is the asker's own is the parcels gold people sent and the calls the big office heard:
+    a call is asked nothing of its caller, and nothing is said of one."""
+    ours = TermKnowledge(
+        term="ours", meaning="What our team handles.", default_filter=True, source="user",
+        added_by="u", added_at=datetime(2026, 7, 1, tzinfo=UTC),
+        refers=[
+            TermRef(table=PEOPLE.id, column="grade", values=["gold"]),
+            TermRef(table=CALLS.id, column="office", values=["big"]),
+        ],
+    )  # fmt: skip
+    known = post(SENT, CALLED, terms=[ours])
+    gold = {"table": PEOPLE.id, "column": "grade", "op": "=", "value": "gold", "via": ["sent"]}
+    big = {"table": CALLS.id, "column": "office", "op": "=", "value": "big"}
+    spec = asked(SENT_COUNT, CALL_COUNT, filters=[gold, big], defaulted=["ours"])
+    planned = compile_plan(known, spec, today_is=T)
+    rows, _ = answer_rows(planned, _ran(loaded(known, DATA), planned.sql))
+    assert [tuple(r) for r in rows] == [(4, 3)]
+    assert told(known, spec) == [("people · grade", "parcels · sender → people")]
+    # Asked by the question itself it is of the calls as well, by who called.
+    spec = asked(SENT_COUNT, CALL_COUNT, filters=[gold])
+    assert answered(known, spec, DATA) == [(4, 3)]
+    assert [way for _, way in told(known, spec)] == [
+        "parcels · sender → people",
+        "calls · caller → people",
+    ]
+
+
+def test_what_several_relationships_that_are_one_are_read_by_is_said_once():
+    """Both of a scan's parcels were measured to be one (join.same_rows): the note that says so
+    says which was followed, and no other is said beside the parcels'."""
+    joins = [SENT, FOR, OF_PARCEL, AFTER]
+    one = SameRows(
+        table=SCANS.id,
+        other_table=PARCELS.id,
+        paths=[["of-parcel"], ["after"]],
+        read=[reads((OF_PARCEL,)), reads((AFTER,))],
+        rows=6,
+        met=6,
+    )
+    data = {**DATA, SCANS.id: [(s, p, p, who) for s, p, _, who in SEEN]}
+    known = post(*joins, same_rows=[one])
+    spec = asked(SENT_COUNT, SCANNED, dimensions=[by("grade", "sent")])
+    assert answered(known, spec, data) == OF_BOTH["sent"]
+    assert told(known, spec) == [("grade", "parcels · sender → people")]
+    # Where the parcels' one way is named, the scans' own one is two of them.
+    two = [BY_PERSON, way("seen-by", SCANS, PEOPLE, "before", "person_id")]
+    alike = one.model_copy(
+        update={
+            "other_table": PEOPLE.id,
+            "paths": [["by-person"], ["seen-by"]],
+            "read": [reads((j,)) for j in two],
+        }
+    )
+    data = {**DATA, SCANS.id: [(s, p, who, who) for s, p, _, who in SEEN]}
+    known = post(SENT, OF_PARCEL, *two, same_rows=[alike])
+    assert answered(known, spec, data) == [("gold", 4, 3), ("plain", 1, 3), (None, 1, 0)]
+    assert told(known, spec) == [("grade", "parcels · sender → people")]

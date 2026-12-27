@@ -529,17 +529,25 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 
 # D57 (definition table across.via) Of figures of several tables the question's breakdowns and
 # conditions are each read from each table's own rows (D12). A way named to one of them (via) is
-# said of the rows of the table it starts from: of another counted table's it says nothing, and
-# they reach the column by the one relationship they have to it (D50), refused where they have
-# several or none. A way from a table no figure counts comes after the one relationship the rows
+# said of the rows of the table it starts from. Where that is another counted table, whose rows
+# would be read so with no way named (it is the one relationship they have there, D50), it says
+# nothing of these: they reach the column by the one relationship they have to it, refused where
+# they have several or none. Where it had to be named, because they have several there or a nearer
+# one, it says whose the column is, and of a row that belongs to one of theirs it is that one's: by
+# the country of the client who sent a parcel, a scan is of the client who sent its parcel, whoever
+# scanned it. What is left of the way is read from these rows' own table where it is on the way,
+# else from the first table on it they lead to by one relationship. It says nothing of them where
+# there is none, where they lead to it only by way of the row of the column's table they have
+# themselves (a client's visits, whose last parcel is another matter), or where the column is of
+# their own table. A way from a table no figure counts comes after the one relationship the rows
 # have to that table (definition table path.from_elsewhere): the branch of a customer is, of an
-# order, its customer's branch. It is refused as ambiguous where they have several, and as no row's
-# where they have none. So does each way of a definition placed (held), which is of its own table's
-# things whichever rows are counted; of one a person chose from another counted table's rows,
-# these read what is left of it from the first table they lead to. A figure's own
-# conditions and the numbers it is made of are read from its own table's rows, by the ways they
-# name; the ways of the period's date (D54), of a window and of rows elsewhere are asked of every
-# table counted, refused where one of them has no such way.
+# order, its customer's branch. It is refused as ambiguous where they have several, and as no
+# row's where they have none. So does each way of a definition placed (held), which is of its own
+# table's things whichever rows are counted; of one a person chose from another counted table's
+# rows, these read what is left of it from the first table they lead to. A figure's own conditions
+# and the numbers it is made of are read from its own table's rows, by the ways they name; the ways
+# of the period's date (D54), of a window and of rows elsewhere are asked of every table counted,
+# refused where one of them has no such way.
 # A column that names a thing for the rows of its table (the one column of their N:1 relationship
 # to it) is, of the rows of another that do not reach that table, the code they name the same thing
 # by: the column of the row the thing is reached from, their own where that is one step. It is read
@@ -2709,23 +2717,47 @@ def counted_tables(data: Data, spec: QuerySpec | contract.InnerQuery) -> set[str
     return found
 
 
+def _of_one(data: Data, table_id: str, goal: str) -> list[tuple[tuple[str, ...], set[str]]]:
+    """The chains of the one relationship the rows of a table have to another (D50), an empty one
+    to their own, each with the tables it passes; none where they have several there, or none."""
+    if table_id == goal:
+        return [((), set())]
+    ways = data.shortest(table_id, goal)
+    if not ways or not data.one_relationship(ways):
+        return []
+    return [(tuple(j.id for j in way), {j.child_table for j in way[1:]}) for way in ways]
+
+
 def said_via(
     data: Data, among: Collection[str], table_id: str, via: Iterable[str], told: bool = False
 ) -> tuple[str, ...]:
     """D57: the way named to a column, as far as it is said of the rows of `table_id`: one that
-    starts from another of the tables counted (`among`) says nothing of them, unless it is a
-    definition's (`told`): then it comes after their way there, or what is left of it from the
-    first table they lead to is theirs."""
+    starts from another of the tables counted (`among`) says nothing of them where it is how that
+    table's rows would be read with none named. Any other is theirs from their own table on it, or
+    from the first they lead to by one relationship that does not pass the column's table. A
+    definition's (`told`) comes after their way there, or what is left of it from the first table
+    they lead to is theirs."""
     named = tuple(via)
     joins = {j.id: j for j in data.snapshot.joins}
     start = joins[named[0]].child_table if named and named[0] in joins else table_id
     if start == table_id or start not in among:
         return named
-    if not told:
+    on = [joins[i].child_table if i in joins else None for i in named]
+    goal = joins[named[-1]].parent_table if named[-1] in joins else None
+    if told:
+        led = [
+            k for k, at in enumerate(on) if at and (at == table_id or data.shortest(table_id, at))
+        ]
+        return named[led[0] :] if led else ()
+    if goal is None or named in [ids for ids, _ in _of_one(data, start, goal)]:
         return ()
-    for k, i in enumerate(named):
-        at = joins[i].child_table if i in joins else None
-        if at is not None and (at == table_id or data.shortest(table_id, at)):
+    for k, at in enumerate(on):
+        if at == table_id:
+            return named[k:]
+    if goal == table_id:
+        return ()
+    for k, at in enumerate(on):
+        if at and any(goal not in passed for _, passed in _of_one(data, table_id, at)):
             return named[k:]
     return ()
 
