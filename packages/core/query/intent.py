@@ -1120,7 +1120,8 @@ def written(
             spec = spec.model_copy(update={"dimension_order": order, "sort": None})
         from core.query.shown_places import places_shown
 
-        return places_shown(spec), tokens, edit
+        edited = previous.spec if previous and edit and edit.edits_previous else None
+        return places_shown(spec, edited), tokens, edit
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
         diagnostic = _validation_diagnostic(error)
