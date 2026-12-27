@@ -155,6 +155,7 @@ LAST_ONE = {
     "ja": "書き間違えた打鐘は書き直し、同じ打鐘は最後に書いたものだけを数える。",
 }
 EACH_LANGUAGE = pytest.mark.parametrize("language", LAST_ONE)
+NOT_ONE = [("one row of each: notes", "operation")]  # which of them counts is not told
 
 
 def defined(word: str, *said: str) -> DocumentDefinition:
@@ -552,18 +553,15 @@ def test_the_row_that_counts_is_read_by_the_relation_its_rows_are_read_by():
     parted = found.model_copy(update={"measures": [by_other]})
     one, two_ = (x.model_dump(mode="json") for x in (found, parted))
     assert dc._one_figure(view, one, two_) and not dc._one_figure(apart, one, two_)
-    # Where any of them counts, what it has to be is asked of the note itself, by no relation.
+    # Where any of them counts, each of them has pulls of its own.
     row_of = {"quote": LAST_ONE["en"], "each": ["notes.ringing_no"]}
-    found = held(word, made(minutes, through=[after], one_row=row_of), view=view)
-    [pick] = [x.one_row for x in found.measures[0].filters]
-    assert pick is not None and pick.via == [second]
-    assert [(c.column, c.via) for c in pick.among] == [("strokes", [])]
-    assert counted(found, view, ROWS | {PULLS: pulls}) == 5 + 7 + 9  # after the notes 1, 5 and 8
+    wrote = made(minutes, through=[after], one_row=row_of)
+    assert lacks(word, wrote, view=view) == NOT_ONE
     # Read by both, which of its notes has to count is not told.
     own = {"name": "its_own", "table": "notes", "via": [first], "said": "of the pulls"}
     both = minutes[:-1] + " AND its_own.strokes >= 10)"
     wrote = made(both, through=[after, own], one_row=last(LAST_ONE["en"]))
-    assert lacks(word, wrote, view=view) == [("one row of each: notes", "operation")]
+    assert lacks(word, wrote, view=view) == NOT_ONE
 
 
 def test_the_rows_a_word_means_belong_to_rows_that_count():
@@ -583,7 +581,7 @@ def test_rows_that_belong_to_a_row_that_does_not_count_do_not_count():
     # Beside a number of the notes, one of the pulls that says nothing of them may be of all.
     ratio = ("SUM(pulls.minutes)", "SUM(notes.strokes)", '"n0" / "n1"')
     said = {"one_row": last(LAST_ONE["en"])}
-    assert lacks(word, made(*ratio) | said) == [("one row of each: notes", "operation")]
+    assert lacks(word, made(*ratio) | said) == NOT_ONE
     by_state = ratio[0] + " FILTER (WHERE notes.strokes IS NOT NULL)"
     both = held(word, made(by_state, *ratio[1:]) | said)
     assert [LAST in m.filters for m in both.measures[:2]] == [True, True]
@@ -646,7 +644,7 @@ def test_each_number_of_such_rows_asks_its_own_of_them():
     of_missed, every = one("tower_id", "day", among=[is_state("M")]), one("tower_id", "day")
     assert [m.filters for m in found.measures] == [[of_missed], [every], []]
     assert counted(found) == pytest.approx(2 / 3)
-    # As those of each thing do, and those of what belongs to one of the rows.
+    # As those of each thing do.
     word = defined("Days missed", f"The most days on which one tower was missed. {OF_A_DAY}")
     each = "MAX(EACH(notes.tower_id, COUNT(notes.*) FILTER (WHERE notes.state = 'M')))"
     found = held(word, made(each, codes=[OF_MISSED], **any_day(word)))
@@ -655,17 +653,48 @@ def test_each_number_of_such_rows_asks_its_own_of_them():
     # Of a day two ringers rang the tower, the one note counts for one of them alone.
     word = defined("Days rung", f"The most days on which one ringer rang a tower. {OF_A_DAY}")
     each = made("MAX(EACH(notes.ringer_id, COUNT(notes.*)))", **any_day(word))
-    assert lacks(word, each) == [("one row of each: notes", "operation")]
+    assert lacks(word, each) == NOT_ONE
     by_name = made("MAX(EACH(ringers.ringer_id, COUNT(notes.*)))", **any_day(word))
-    assert lacks(word, by_name) == [("one row of each: notes", "operation")]
+    assert lacks(word, by_name) == NOT_ONE
     by_tower = made("MAX(EACH(towers.tower_id, COUNT(notes.*)))", **any_day(word))
     assert counted(held(word, by_tower)) == 1
     word = defined("Minutes struck", f"The minutes of the pulls of struck out notes. {OF_A_DAY}")
     minutes = "SUM(pulls.minutes) FILTER (WHERE notes.state = 'V' AND pulls.minutes IS NOT NULL)"
-    found = held(word, made(minutes, **IS_VOID, **any_day(word)))
-    [some, pick] = found.measures[0].filters
-    assert (some.table, pick) == (PULLS, one("tower_id", "day", among=[is_state("V")]))
-    assert counted(found) == 8
+    assert lacks(word, made(minutes, **IS_VOID, **any_day(word))) == NOT_ONE
+
+
+def test_what_belongs_to_each_of_the_rows_is_of_none_where_any_is_the_one():
+    """The pulls of the one note of a day are other pulls than those of the other note of it."""
+    word = defined("Long pull", f"A pull of 5 minutes or more. {OF_A_DAY}")
+    assert lacks(word, kept("pulls.minutes >= 5") | any_day(word)) == NOT_ONE
+    figure = {"kind": "figure", "figure": "pulls.minutes * 2"}
+    assert lacks(word, figure | any_day(word)) == NOT_ONE
+    for sql in ("SUM(pulls.minutes)", "COUNT(pulls.*)"):
+        assert lacks(word, made(sql, **any_day(word))) == NOT_ONE
+
+
+def test_what_is_asked_of_another_row_of_the_table_is_not_asked_of_the_one():
+    """The state of the note before a note is not the note's own, for all it is of one column."""
+    notes = BELLS.table(NOTES)
+    notes = notes.model_copy(
+        update={"columns": [*notes.columns, column("after_id", "bigint", "identifier")]}
+    )
+    before = join(NOTES, NOTES, ("after_id", "note_id")).model_copy(
+        update={"parent_unique": True, "coverage": 1.0}
+    )
+    view = BELLS.model_copy(
+        update={
+            "tables": [notes if t.id == NOTES else t for t in BELLS.tables],
+            "joins": [*BELLS.joins, before],
+        }
+    )
+    word = defined("Noted after", f"A note made after a note that was missed. {OF_A_DAY}")
+    way = {"name": "before_it", "table": "notes", "via": [before.id], "said": "after a note"}
+    wrote = kept("before_it.state = 'M'", codes=[OF_MISSED], through=[way])
+    noted = [(*row, i) for i, row in enumerate(ROWS[NOTES])]  # each after the one written before
+    [found] = [held(word, wrote, view=view)]
+    assert counted(found, view, ROWS | {NOTES: noted}) == 3
+    assert lacks(word, wrote | any_day(word), view=view) == NOT_ONE
 
 
 def test_a_number_of_the_rows_a_condition_holds_on_is_of_one_of_those():
@@ -694,10 +723,10 @@ def test_what_they_all_reach_is_asked_of_the_one_and_what_they_may_not_is_open()
         "ringers.age >= 35 OR notes.strokes = 0",
         "towers.bells >= 35 OR notes.strokes = 0",
     ):
-        assert lacks(word, kept(sql) | any_day(word)) == [("one row of each: notes", "operation")]
+        assert lacks(word, kept(sql) | any_day(word)) == NOT_ONE
     # More than a question keeps for one row.
     many = " AND ".join(f"notes.strokes <> {i}" for i in range(17))
-    assert lacks(word, kept(many) | any_day(word)) == [("one row of each: notes", "operation")]
+    assert lacks(word, kept(many) | any_day(word)) == NOT_ONE
 
 
 STATES = [

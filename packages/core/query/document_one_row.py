@@ -25,8 +25,8 @@ writes it into the calculation:
   is the one. What is asked of it is then asked of each of them, before it is picked: a day of
   which one look found the belt torn is a day it was torn. Asked of the row of the least key alone
   that day is lost wherever the first look found nothing. A case, or a class, by what those rows
-  may differ in is told back (`undecided`), and a number of another thing they are of each its own
-  is not computed.
+  may differ in is told back (`undecided`). A number of another thing they are of each its own,
+  or of what belongs to each of them, is not computed: another look has its own.
 
 Two readings pick one row where they say the same things are told apart, the same order, and
 rows that are the same can be it (`told_by_columns`): that a row is picked is no more to a row
@@ -382,8 +382,8 @@ def _parted(
     others: list[Rows] = []
     for c in asked:
         tables = {table for table, _ in condition_columns(c)}
-        if tables == {row.table}:
-            first.append(_by_no_relation(c))
+        if tables == {row.table} and not any(getattr(m, "via", None) for _, m in _walk(c)):
+            first.append(c)
         elif row.table in tables or any(_may_differ(view, row, t) for t in tables - {root}):
             raise NotComputed(f"one row of each: {view.table(row.table).name}")
         else:
@@ -411,17 +411,6 @@ def _may_differ(view: KnowledgeSnapshot, row: OneRow, table: str) -> bool:
     return any(not {child for child, _ in joins[way[0]].pairs} <= {*row.each} for way in ways)
 
 
-def _by_no_relation(c: Rows) -> Rows:
-    """A condition on a table's own columns as it is asked of its own row."""
-
-    def bare(x: Any) -> Any:
-        if isinstance(x, dict):
-            return {k: bare(v) for k, v in x.items() if k != "via"}
-        return [bare(v) for v in x] if isinstance(x, list) else x
-
-    return type(c).model_validate(bare(c.model_dump()))
-
-
 def _among(view: KnowledgeSnapshot, kept: ConditionTree, first: Sequence[Rows]) -> ConditionTree:
     row = kept.one_row
     assert row is not None
@@ -442,6 +431,8 @@ def _kept(
         return ConditionTree(one_row=row)
     if not candidate_paths(view, root, row.table):
         return None
+    if row.by is None:
+        raise NotComputed(f"one row of each: {view.table(row.table).name}")
     read_ = [m for p in parts for _, m in _walk(p) if getattr(m, "table", None) == row.table]
     ways = {tuple(via) for m in read_ if (via := getattr(m, "via", None))}
     if len(ways) > 1:
