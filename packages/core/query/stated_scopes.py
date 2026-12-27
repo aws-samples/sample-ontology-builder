@@ -24,6 +24,9 @@ from contextvars import ContextVar
 from core.knowledge.labels import name_words
 from core.query.spec import QuerySpec, StatedScope
 
+# A run of kana and ideographs: a script a name's words are not read in (name_words).
+_UNREAD_RUN = re.compile(r"[\u3005-\u3007\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]+")
+
 # The scopes of the question being answered (the latest spec the intent wrote for it), in
 # a holder shared with the threads its paths run in (copy_context).
 _read: ContextVar[list[list[StatedScope]] | None] = ContextVar("stated_scopes", default=None)
@@ -128,8 +131,20 @@ def service_named(name: str, scopes: Sequence[StatedScope]) -> bool:
     return any(s.reading == "named" and s.kind == "service" and _names(s.of, name) for s in scopes)
 
 
+def kind_words(name: str) -> list[str]:
+    """The words a name says its kind of thing by, in every script: "地域" of "地域", as "region"
+    is of "region", and "顧客" and "id" of "顧客ID"."""
+    return [*name_words(name), *_UNREAD_RUN.findall(name)]
+
+
 def kind_said(kinds: Sequence[str], of: str) -> bool:
     """Whether the words `of` say one of `kinds` (a word of it starting with the kind's word:
-    "customers", "고객사들" say "customer", "고객사")."""
-    words = name_words(of)
-    return any(w.startswith(k) for k in kinds if k for w in words)
+    "customers", "고객사들" say "customer", "고객사"). In kana and ideographs what says how many of
+    it stands in one word with it: "すべての地域" and "全地域" end with "地域". A kind of a single
+    letter ("国", "팀") is said by itself alone: "全国" is no "国"."""
+    runs = _UNREAD_RUN.findall(of)
+    return any(
+        w == k or (len(k) > 1 and (w.startswith(k) or (w in runs and w.endswith(k))))
+        for k in kinds
+        for w in kind_words(of)
+    )

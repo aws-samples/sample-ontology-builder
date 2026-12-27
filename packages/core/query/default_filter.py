@@ -46,7 +46,7 @@ from pydantic import BaseModel, TypeAdapter
 from sqlglot import exp
 
 from core.knowledge.identifiers import physical_ids
-from core.knowledge.labels import name_words, note_names
+from core.knowledge.labels import note_names
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
 from core.query.alike_tables import _mentioned, _read, named_values
 from core.query.notes import Note, note
@@ -62,7 +62,7 @@ from core.query.spec import (
     condition_leaves,
     required,
 )
-from core.query.stated_scopes import every_of, kind_said, left_out, stated
+from core.query.stated_scopes import every_of, kind_said, kind_words, left_out, stated
 
 # A test of the column's nulls holds no value and names none other (F11): the default
 # neither lifted nor held by it, as SQL reading it so is read (_sql_held).
@@ -265,26 +265,28 @@ def _word_counts(snapshot: KnowledgeSnapshot) -> Counter[str]:
     thing of its own."""
     counts: Counter[str] = Counter()
     for table in snapshot.tables:
-        counts.update(set(name_words(table.label)))
+        counts.update(set(kind_words(table.label)))
         for c in table.columns:
-            counts.update({w for s in [c.name, c.label, *c.synonyms] for w in name_words(s)})
+            counts.update({w for s in [c.name, c.label, *c.synonyms] for w in kind_words(s)})
     return counts
 
 
 def _kinds(snapshot: KnowledgeSnapshot, ref: TermRef) -> list[str]:
     """The words the column's kind of thing is said by: of its label's, synonyms', name's,
     and the labels of the tables it joins to as their key, each one's rarest words in the
-    catalog ("customer" of "customer_id": every key's name says "id")."""
+    catalog ("customer" of "customer_id": every key's name says "id"). Last, those of a single
+    letter in a script where one is a word ("国", "팀")."""
     column = next(c for c in snapshot.table(ref.table or "").columns if c.name == ref.column)
     said = [column.label, *column.synonyms, column.name]
     said += [snapshot.table(p).label for p in _parents(snapshot, ref)]
     counts = _word_counts(snapshot)
     kinds: list[str] = []
     for s in said:
-        words = [w for w in name_words(s) if len(w) > 1]
+        words = [w for w in kind_words(s) if len(w) > 1]
         if words:
             rarest = min(counts[w] for w in words)
             kinds += [w for w in words if counts[w] == rarest]
+    kinds += [w for s in said for w in kind_words(s) if len(w) == 1 and not w.isascii()]
     return list(dict.fromkeys(kinds))
 
 

@@ -1080,6 +1080,52 @@ def test_per_or_by_the_kind_asks_every_customer():
         assert applied.defaulted == [], question
 
 
+@pytest.mark.parametrize(
+    ("label", "of", "quote", "every_one"),
+    [
+        ("거래처", "거래처", "모든 거래처", True),
+        ("client", "clients", "all clients", True),
+        ("取引先", "取引先", "すべての取引先", True),
+        ("取引先", "取引先", "取引先ごと", True),
+        # Quoted with what says how many, which Japanese writes in one word with it.
+        ("取引先", "すべての取引先", "すべての取引先", True),
+        ("取引先", "全取引先", "全取引先", True),
+        # The kind of a name that says what the column holds of it as well.
+        ("거래처 ID", "거래처", "거래처별", True),
+        ("client ID", "client", "per client", True),
+        ("取引先ID", "取引先", "取引先別", True),
+        # One of a single letter is said by itself: the whole country is not each of them.
+        ("팀", "팀", "모든 팀", True),
+        ("国", "国", "すべての国", True),
+        ("国", "全国", "全国", False),
+        # Every one of another kind is none of the default's.
+        ("거래처", "상태", "모든 상태", False),
+        ("client", "states", "all states", False),
+        ("取引先", "状態", "すべての状態", False),
+    ],
+)
+def test_every_one_of_the_column_s_kind_is_said_in_each_language(label, of, quote, every_one):
+    """Every client's devices, asked in Japanese, were counted as the asker's own."""
+    known = knowing()
+    tables = [
+        t.model_copy(
+            update={
+                "columns": [
+                    c.model_copy(update={"label": label}) if c.name == "customer_id" else c
+                    for c in t.columns
+                ]
+            }
+        )
+        for t in known.tables
+    ]
+    known = known.model_copy(update={"tables": tables})
+    applied = with_default_filters(known, devices(scopes=[every(of, quote)]), f"{quote} svc-x?")
+    assert (applied.defaulted == [], counted(known, applied)) == (
+        every_one,
+        [(4,)] if every_one else [(2,)],
+    )
+
+
 def test_another_customer_named_on_one_share_lifts_the_term_on_every_table():
     known = knowing()
     other = Condition(table=DEVICES, column="customer_id", op="=", value="c-002")
@@ -1907,9 +1953,7 @@ def test_a_question_that_edits_an_answer_of_each_of_them_is_of_all_of_them(langu
     _then(talk, said)
 
 
-# (Words that say all of them together with their kind, as Japanese writes them, are read as no
-# scope yet, whatever was asked before: stated_scopes.)
-@pytest.mark.parametrize("language", ["ko", "en"])
+@pytest.mark.parametrize("language", list(SAID_SO))
 def test_a_question_that_edits_an_answer_of_all_of_them_is_of_all_of_them(language):
     said = SAID_SO[language]
     talk = _Talk(said)
