@@ -137,6 +137,17 @@ def relationship(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
     return json.dumps([paths, memberships, sorted(counted)], ensure_ascii=False)
 
 
+def all_kept(again: str, kept: str) -> bool:
+    """Whether a reading read again selects what the one before it did (`relationship` of each):
+    the same paths and memberships, no other, and each of its figures still counted. One it
+    counts besides is over the paths it keeps, in the place of none of them (2026-12-27: a
+    follow-up mended as it was told, with a count the answer before showed brought back, was
+    refused for the count)."""
+    paths, memberships, counted = json.loads(again)
+    before, as_before, figures = json.loads(kept)
+    return paths == before and memberships == as_before and all(f in counted for f in figures)
+
+
 def left_out_alone(again: str, kept: str, least: str) -> bool:
     """Whether a reading told it may leave out what it said of a definition's rows, or write
     another number in that definition's place (query/restated_rows.py), selects else what the

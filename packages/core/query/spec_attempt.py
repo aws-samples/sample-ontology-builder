@@ -51,7 +51,7 @@ from core.query.plan.held import (
     tagged,
     unplaced,
 )
-from core.query.plan_only import left_out_alone, relationship
+from core.query.plan_only import all_kept, left_out_alone, relationship
 from core.query.relative_days import as_written, resolved
 from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
 from core.query.service_choice import person_words
@@ -137,9 +137,10 @@ class AttemptState:
         may_leave: QuerySpec | None = None,
     ) -> AttemptState:
         """This reading read once more to mend one part of it (`why`, told `diagnostic`):
-        a number told, a condition, a value, the days, an output's label, never its
-        relationships. Of one whose roles are locked, those it selects are kept, but for what
-        it is told it may leave out (`rows_told`, or what `may_leave` is without)."""
+        a number told, a condition, a value, the days, an output's label, what its answer is
+        doubted for, never its relationships. Of one whose roles are locked, those it selects
+        are kept, but for what it is told it may leave out (`rows_told`, or what `may_leave` is
+        without)."""
         kept = self.kept
         if kept is None and self.roles_locked and self.written is not None:
             kept = relationship(self.written, self.snapshot)
@@ -171,8 +172,8 @@ class AttemptState:
         relationships that one did (`kept`), or, told what it may leave out, those left."""
         assert self.kept is not None
         now = relationship(again, self.snapshot)
-        if now == self.kept or self.may_leave is None:
-            return now == self.kept
+        if self.may_leave is None:
+            return all_kept(now, self.kept)
         return left_out_alone(now, self.kept, relationship(self.may_leave, self.snapshot))
 
     def correction(self) -> SpecFailure | None:

@@ -86,7 +86,8 @@ def run(mode, known, spec, run_sql, *, check=False):
         check=check,
         later=[Path("ontop", forbidden), Path("direct", forbidden)],
     )
-    assert model.calls == (0 if mode == "replay" else 1)
+    # Doubted, one the model wrote is written again, once; a person's pick never is.
+    assert model.calls == (0 if mode == "replay" else 2 if check else 1)
     assert found.spec.dimensions[0].via == ["origin"]
     return found
 
@@ -157,6 +158,7 @@ def test_failed_selected_relationships_neither_rewrite_nor_fall_back(mode, stage
     known, spec, rows = selected()
     run_sql = on_duck(known, rows)
     private = "PRIVATE_SOURCE_VALUE_937"
+    reviews: list[str] = []
     if stage == "query":
 
         def run_sql(*_args):
@@ -172,19 +174,13 @@ def test_failed_selected_relationships_neither_rewrite_nor_fall_back(mode, stage
 
         monkeypatch.setattr(answer_module.plan_compiler, "compile_plan", unsupported)
     else:
-        monkeypatch.setattr(
-            answer_module,
-            "review",
-            lambda *_args, **_kwargs: (
-                Review(
-                    answers=False,
-                    kind="breakdown",
-                    problem="The requested origin grouping is not confirmed.",
-                    stated="출발 주",
-                ),
-                {},
-            ),
-        )
+
+        def review(*_args, **_kwargs):
+            reviews.append(stage)
+            problem = "The requested origin grouping is not confirmed."
+            return Review(answers=False, kind="breakdown", problem=problem, stated="출발 주"), {}
+
+        monkeypatch.setattr(answer_module, "review", review)
     found = run(mode, known, spec, run_sql, check=stage == "review")
     assert found.status == "not_answerable"
     assert not found.rows
@@ -192,6 +188,9 @@ def test_failed_selected_relationships_neither_rewrite_nor_fall_back(mode, stage
     if stage == "review":
         assert found.refusal.code == "review.relationship_unconfirmed"
         assert not found.columns and found.read is None and found.total_rows is None
+        # The model's mended reading takes the other role: not run. A person's pick is not read
+        # again: it would be the same query, run and reviewed twice.
+        assert len(reviews) == 1
     if stage == "cap":
         assert found.fallthrough[0].kind == "cost.cap"
 

@@ -114,6 +114,8 @@ from core.query.path import (
     stated_periods,
     types_for,
 )
+from core.query.paths_apart import paths_apart
+from core.query.paths_apart import repair as paths_apart_repair
 from core.query.per_subject import not_a_choice
 from core.query.period_calendar import calendar_asked, calendar_guessed
 from core.query.plan import binding
@@ -1356,6 +1358,9 @@ def _spec_path(
     sides_asked: Authored | None = None
     dated_by: QuerySpec | None = None  # the one whose periods the readings after it are of
     which_spent = 0
+    # Whether one was for a column left on the nearest relationship where the same table is read
+    # by a named one (paths_apart): once, whichever reading it was.
+    apart_sent = False
     # Whether a reading was sent back for a formula the question says that it does not
     # compute (the formula gate, _what_it_asks): once, in the readings' own turns.
     formula_sent = False
@@ -1377,9 +1382,9 @@ def _spec_path(
     sent_words: list[str] = []
     for attempt in itertools.count():
         # The readings spent on corrections, the one a value or a restricting word nothing
-        # given says took aside (untold_values, restricting_words), and those asked which of
-        # two numbers was meant: they take no other check's turn, each still sends its reading
-        # back once.
+        # given says took aside (untold_values, restricting_words) or a column no path is said
+        # of (paths_apart), and those asked which of two numbers was meant: they take no other
+        # check's turn, each still sends its reading back once.
         tries = attempt - unsaid_spent - partial_spent - missing_spent - which_spent
         tries -= lacking_spent + unread_spent
         if not state.can_read(attempt):
@@ -1679,7 +1684,9 @@ def _spec_path(
             if looked and not sides_told
             else []
         )
-        sent = quotes_lost or undated or rates or held.correction
+        # And a column read by no named relationship, of a table the same rows are read to by one.
+        apart = paths_apart(state.snapshot, spec) if looked and not apart_sent else []
+        sent = quotes_lost or undated or rates or held.correction or apart
         if (checked or sent) and state.via_repair is None:
             # A condition the question states by a number that the spec holds nowhere, or
             # a number of the person's answer to what it asked back (told_parts): read once
@@ -1735,10 +1742,11 @@ def _spec_path(
                 or unread
                 or held_repair
                 or misbound
+                or apart
             ):
                 log.info(
                     "spec.condition_dropped %s periods=%s told=%d mapping=%d unasked=%d "
-                    "untold=%d restricting=%d held=%d misbound=%d unkept=%d",
+                    "untold=%d restricting=%d held=%d misbound=%d unkept=%d apart=%d",
                     json.dumps(lost, ensure_ascii=False),
                     json.dumps(
                         [*(undated.periods if undated else ()), *(r.label for r in rates)],
@@ -1752,6 +1760,7 @@ def _spec_path(
                     int(held_repair is not None),
                     len(misbound),
                     len(edit_lost),
+                    len(apart),
                 )
                 rules = state.snapshot._document_rules
                 repairs = [
@@ -1761,6 +1770,7 @@ def _spec_path(
                     *([told_parts.spec_repair(told_lost, spec)] if told_lost else []),
                     *([held_repair] if held_repair else []),
                     *([binding.repair(misbound)] if misbound else []),
+                    *([paths_apart_repair(state.snapshot, apart)] if apart else []),
                     *([spec_edit.unkept_message(edit_lost)] if edit_lost else []),
                     *([told_parts.spec_mapping_repair(unsourced)] if unsourced else []),
                     *([unasked_repair(unasked, SPEC_ASK_UNASKED)] if unasked else []),
@@ -1796,6 +1806,7 @@ def _spec_path(
                             *((u.note().code, told_lost) for u in told_lost[:1]),
                             ("held.unapplied", held_repair),
                             ("told.misbound", misbound),
+                            ("path.unsaid", apart),
                             ("sent_back.unkept", edit_lost),
                             ("sent_back.mapping_unsourced", unsourced),
                             ("answer.figure_left_out", unasked),
@@ -1811,6 +1822,7 @@ def _spec_path(
                 )
                 quotes_sent = quotes_sent or bool(quotes_lost)
                 periods_sent = periods_sent or bool(undated)
+                apart_sent = apart_sent or bool(apart)
                 sides_told += rates
                 sides_asked = authored if rates and len(repairs) == 1 else None
                 if rates or held.rows_told is not None:
@@ -2492,8 +2504,11 @@ def _spec_path(
             found,
             doubt,
             attempt=tries,
+            reading=attempt,
+            replayed=authored.replayed,
             relationship_refusal=lambda: _refusal("review.relationship_unconfirmed", {}),
-            diagnostic=_DOUBTED.format(problem=verdict.problem),
+            diagnostic=_DOUBTED.format(problem=verdict.problem)
+            + (_ROLES_KEPT if state.roles_locked else ""),
         )
         if isinstance(reviewed, FinishedReading):
             return reviewed.outcome
@@ -3951,6 +3966,11 @@ def _log_retried(question: str, why: str, reason: str) -> None:
 _DOUBTED = (
     "실행은 됐지만, 결과를 질문과 대조해 보니 질문과 다른 것을 계산했습니다: {problem} "
     "질문이 묻는 계산으로 다시 답하세요."
+)
+# Beside it where a relationship is chosen: what may be written again of it, and what not.
+_ROLES_KEPT = (
+    " 고른 관계(via)와 세는 대상은 그대로 두고 지적된 부분만 고치세요. via를 적지 않아 다른 "
+    "관계로 읽힌 컬럼이 문제라면 그 컬럼의 via만 적으면 됩니다."
 )
 
 # Why the QuerySpec did not answer that no later path answers better: the engine read the

@@ -95,10 +95,16 @@ def after_review(
     doubt: Fallthrough,
     *,
     attempt: int,
+    reading: int,
+    replayed: bool,
     relationship_refusal: Callable[[], Refusal],
     diagnostic: str,
 ) -> RetryReading | FinishedReading:
-    """A doubtful selected relationship cannot fall through to another SQL engine."""
+    """A doubted answer is read once more, told why; a doubt of the second is the later paths'.
+    A selected relationship cannot fall through to another SQL engine: its reading is mended
+    once, whichever it was, the relationship kept, and refused for the doubt if it cannot be, or
+    a person picked it (`replayed`). `attempt`: the turns other mistakes took before this
+    reading; `reading`: its number among them all."""
     if state.roles_locked:
         refusal = relationship_refusal()
         refused = found.model_copy(
@@ -114,7 +120,15 @@ def after_review(
                 "read": None,
             }
         )
-        return FinishedReading((refused, doubt))
+        if replayed or state.via_repair is not None or state.doubted is not None:
+            return FinishedReading((refused, doubt))
+        return RetryReading(
+            replace(
+                state.mend(reading, spec, diagnostic, "doubted"),
+                doubted=(refused, doubt),
+                readings=max(state.readings, reading + 2),
+            )
+        )
     if attempt:
         return FinishedReading((found, doubt))
     return RetryReading(

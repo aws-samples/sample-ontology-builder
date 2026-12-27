@@ -82,7 +82,7 @@ def references(value: BaseModel, path: str = "") -> Iterator[tuple[str, Referenc
                     yield from references(item, f"{at}.{index}")
 
 
-def _route_description(
+def route_description(
     snapshot: KnowledgeSnapshot, via: Sequence[str], *, parents: bool = False
 ) -> tuple[str, list[TermRef]]:
     """One human-readable relationship label, shared by choices and answer notes.
@@ -134,7 +134,7 @@ def selected_notes(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Note]:
         note(
             "join.selected",
             reference=", ".join(labels),
-            relationship=_route_description(snapshot, via)[0],
+            relationship=route_description(snapshot, via)[0],
         )
         for via, labels in used.items()
     ]
@@ -190,11 +190,11 @@ def offer(
     if len(safe) < 2:
         return None
     options = []
-    plain = [_route_description(snapshot, via)[0] for via in safe]
+    plain = [route_description(snapshot, via)[0] for via in safe]
     # Routes that read alike say the parent columns they meet, so no two look the same.
     parents = len(set(plain)) < len(plain)
     for via in safe:
-        label, refs = _route_description(snapshot, via, parents=parents)
+        label, refs = route_description(snapshot, via, parents=parents)
         options.append(
             Option(
                 label=label,

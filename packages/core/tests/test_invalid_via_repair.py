@@ -3,6 +3,7 @@ it still cannot write, with no route to ask, goes on to the later paths (2026-12
 no longer the end of the answer); none answering, its refusal is the answer."""
 
 import importlib
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -11,14 +12,15 @@ from test_query_semantics import join, on_duck
 
 from core.analysis.athena import QueryFailed
 from core.knowledge.model import TermRef
-from core.query.answer import ROUTE_UNWRITTEN, answer
+from core.query.answer import ROUTE_UNWRITTEN, Answer, Refusal, answer
 from core.query.context import ContextTooLarge, ModelBusy
 from core.query.engines import ReplayEngine
 from core.query.intent import MAX_DIAGNOSTIC, IntentError
-from core.query.path import Path, PathAnswer
+from core.query.path import Fallthrough, Path, PathAnswer
 from core.query.review import Review
 from core.query.spec import Clarification, Condition, Dimension, JoinPathChoice, Option, QuerySpec
-from core.query.spec_attempt import AttemptState
+from core.query.spec_attempt import AttemptState, FinishedReading
+from core.query.spec_result import after_review
 from core.query.via_repair import ViaRepair, prepare
 
 answer_module = importlib.import_module("core.query.answer")
@@ -343,6 +345,16 @@ def test_a_reading_of_a_repaired_reference_is_the_last_whatever_turns_are_left()
     repair = ViaRepair(invalid, "dimensions.0", "d.flights", "d.airports", {}, "")
     state = AttemptState(known, written=invalid, via_repair=repair, mended=2, readings=9)
     assert state.can_read(3) and not state.can_read(4)
+    # Nor is one of another relationship chosen beside it mended when its answer is doubted.
+    said = Answer(question="q", status="answered", knowledge_version=1, spec=invalid)
+    doubt = Fallthrough(engine="queryspec", kind="doubted", reason="Not confirmed.")
+    refusal = Refusal(code="review.relationship_unconfirmed")
+    ended = after_review(
+        replace(state, roles_locked=True), invalid, said, doubt, attempt=0, reading=3,
+        replayed=False, relationship_refusal=lambda: refusal, diagnostic="",
+    )  # fmt: skip
+    assert isinstance(ended, FinishedReading)
+    assert ended.outcome[0].refusal == refusal and ended.outcome[1] == doubt
 
 
 @pytest.mark.parametrize("forged_choice", [False, True])

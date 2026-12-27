@@ -1,10 +1,11 @@
 """A reading whose roles are locked (a relationship chosen among two between the same
 tables: answer._spec_path) is read again to mend another part of it, its relationships
 kept (spec_attempt.AttemptState.mend, plan_only.relationship): a number told that the spec
-has no place for, a label, an output. A reading again that changes the relationship it
-chose (a path's role, its start or end, a membership, what its figures count) is refused
-with why it was read again, never run nor passed on. A follow-up is never sent back for
-the numbers of a definition told in a turn before it (told_parts.spec_unheld).
+has no place for, a label, an output, what its answer is doubted for. A reading again that
+changes the relationship it chose (a path's role, its start or end, a membership, what its
+figures count) is refused with why it was read again, never run nor passed on. A follow-up
+is never sent back for the numbers of a definition told in a turn before it
+(told_parts.spec_unheld).
 
 The questions and the person's replies are BIRD-Interact s2u polar_2's own (four turns
 refused with no reason: a told "Round the result to 2 decimals" sent back under a chosen
@@ -19,12 +20,14 @@ import pytest
 from test_join_choices import world
 from test_query_semantics import column, join, on_duck, snapshot, table
 
+from core.analysis.athena import QueryFailed
 from core.knowledge.model import TermKnowledge
 from core.query.answer import RELATIONSHIP_UNKEPT, Answer, _held, answer
 from core.query.path import Path
-from core.query.plan_only import left_out_alone, relationship, with_paths_of
+from core.query.plan_only import all_kept, left_out_alone, relationship, with_paths_of
 from core.query.refusals import SAID
 from core.query.restated_rows import RowsTold
+from core.query.review import Review
 from core.query.spec import Condition, Dimension, Measure, QuerySpec
 from core.query.spec_attempt import SENT_BACK, AttemptState
 
@@ -255,19 +258,19 @@ def counts(via: str = "home", counted: tuple[str, str] = (EQUIPMENT.id, "equip_i
 
 
 class Model:
-    """The spec writer: each reading in turn, the request it was sent kept."""
+    """The spec writer: each reading in turn (a dict: one of no spec's shape), the request it
+    was sent kept."""
 
-    def __init__(self, *readings: QuerySpec):
+    def __init__(self, *readings: QuerySpec | dict):
         self.readings = list(readings)
         self.calls: list[dict] = []
 
     def converse(self, **request):
         self.calls.append(request)
         reading = self.readings[min(len(self.calls), len(self.readings)) - 1]
+        written = reading if isinstance(reading, dict) else reading.model_dump(mode="json")
         return {
-            "output": {
-                "message": {"content": [{"toolUse": {"input": reading.model_dump(mode="json")}}]}
-            },
+            "output": {"message": {"content": [{"toolUse": {"input": written}}]}},
             "usage": {"inputTokens": 10, "outputTokens": 5},
         }
 
@@ -289,8 +292,16 @@ def forbidden(*_args, **_kwargs):
     pytest.fail("A chosen relationship is never read by a later path")
 
 
-def ask(question: str, model: Model, *, ran: list[str] | None = None, **options) -> Answer:
-    run = on_duck(KNOWN, ROWS)
+def ask(
+    question: str,
+    model: Model,
+    *,
+    run=None,
+    ran: list[str] | None = None,
+    check: bool = False,
+    **options,
+) -> Answer:
+    run = run or on_duck(KNOWN, ROWS)
 
     def run_sql(table_: str, sql: str, *checked: str):
         if ran is not None:
@@ -304,7 +315,7 @@ def ask(question: str, model: Model, *, ran: list[str] | None = None, **options)
         model_id="scripted",
         today=TODAY,
         run_sql=run_sql,
-        check=False,
+        check=check,
         answered=REPLIES,
         later=[Path("ontop", forbidden), Path("direct", forbidden)],
         **options,
@@ -525,6 +536,116 @@ def test_a_follow_up_read_again_into_another_population_is_refused(question):
     assert found.status == "not_answerable" and found.refusal.code == RELATIONSHIP_UNKEPT
     [fell] = found.fallthrough
     assert (fell.kind, fell.held_by) == ("plan_refused", "join.via") and fell.reason
+
+
+ROWS_TOO = Measure(table=EQUIPMENT.id, aggregation="count", label="Rows")
+
+
+@pytest.mark.parametrize("question", [FOLLOW_UP, FOLLOW_UP_PARAPHRASE])
+def test_a_reading_again_may_show_a_figure_more_over_what_it_chose_and_none_less(question):
+    more = counts().model_copy(update={"measures": [*counts().measures, ROWS_TOO]})
+    model = Model(counts(), more)
+    found = ask(question, model)
+    assert found.status == "answered" and len(model.calls) == 2
+    assert sorted(found.rows) == [["Low", "1", "1"], ["Off", "2", "2"], ["On", "1", "1"]]
+    # The one it counted left out, or another in its place: another question.
+    for again in (counts(), more.model_copy(update={"measures": [ROWS_TOO]})):
+        found = ask(question, Model(more, again))
+        assert found.status == "not_answerable" and found.refusal.code == RELATIONSHIP_UNKEPT
+
+
+def test_what_a_reading_again_keeps_is_every_path_and_membership_and_each_figure():
+    a, b, members = ["d.airports", "a"], ["d.airports", "b"], '{"concept": "x"}'
+    flights, planes, legs = ["", "d.flights", ""], ["", "d.flights", "plane"], ["", "d.legs", ""]
+
+    def of(paths, counted, memberships=()):
+        return json.dumps([sorted(paths), sorted(memberships), sorted(counted)])
+
+    kept = of([a], [flights, planes], [members])
+    assert all_kept(kept, kept) and all_kept(of([a], [flights, planes, legs], [members]), kept)
+    for again in (
+        of([a], [flights], [members]),
+        of([a], [flights, legs], [members]),
+        of([a, b], [flights, planes], [members]),
+        of([b], [flights, planes], [members]),
+        of([], [flights, planes], [members]),
+        of([a], [flights, planes]),
+        of([a], [flights, planes], [members, '{"concept": "y"}']),
+    ):
+        assert not all_kept(again, kept)
+
+
+DOUBT = "Units with no load recorded are left out."
+# The follow-up's reading with every unit counted.
+OF_ALL = counts().model_copy(update={"filters": []})
+UNKNOWN = Condition(table=EQUIPMENT.id, column="tolls", op="=", value="1")
+
+
+def doubted(monkeypatch, *again: QuerySpec | dict, then: bool = True, before=(), **options):
+    """The follow-up answered by a reading the review doubts, then by `again`, of which it
+    says `then`: the writer, and what comes of it. `before`: what it wrote before them."""
+    found = iter([False, then])
+
+    def review(*_args, **_kwargs):
+        if next(found):
+            return Review(answers=True), {}
+        return Review(answers=False, kind="condition_extra", problem=DOUBT), {}
+
+    monkeypatch.setattr(answer_module, "review", review)
+    model = Model(*before, counts(), *again)
+    return model, ask(FOLLOW_UP, model, check=True, told_earlier=[READY, MARGIN], **options)
+
+
+def test_an_answer_doubted_is_mended_once_its_chosen_relationship_kept(monkeypatch):
+    model, found = doubted(monkeypatch, OF_ALL)
+    assert (found.status, found.engine, len(model.calls)) == ("answered", "queryspec", 2)
+    assert dict(found.rows) == {"Low": "1", "Off": "2", "On": "2"}
+    assert "answer.retried_doubted" in [n.code for n in found.notes]
+    # Told what is doubted, and what is not to be written again.
+    told = sent(model.calls[1])
+    assert DOUBT in told and "고른 관계(via)" in told
+    # One not in shape says nothing: before the answer or after it, it is mended all the same.
+    unread = {"answerable": True, "measures": 3}
+    for readings, before in (((unread, OF_ALL), ()), ((OF_ALL,), (unread,))):
+        model, found = doubted(monkeypatch, *readings, before=before)
+        assert (found.status, len(model.calls)) == ("answered", 3)
+        assert dict(found.rows) == {"Low": "1", "Off": "2", "On": "2"}
+
+
+@pytest.mark.parametrize(
+    "again",
+    [
+        pytest.param(counts(), id="doubted again"),
+        pytest.param(counts(via="backup"), id="the other role"),
+        pytest.param(counts(counted=(CABINS.id, "cabin_id")), id="another table counted"),
+        pytest.param(counts().model_copy(update={"filters": [UNKNOWN]}), id="not compiled"),
+        pytest.param(QuerySpec(answerable=False, reason="No load is recorded."), id="a refusal"),
+        pytest.param({"answerable": True, "measures": 3}, id="never in shape"),
+    ],
+)
+def test_one_that_cannot_be_mended_so_is_refused_for_the_doubt(again, monkeypatch):
+    model, found = doubted(monkeypatch, again, then=False)
+    assert len(model.calls) == (3 if isinstance(again, dict) else 2)
+    assert (found.status, found.rows, found.columns) == ("not_answerable", [], [])
+    assert found.refusal.code == "review.relationship_unconfirmed"
+    [fell] = found.fallthrough
+    assert (fell.kind, fell.held_by) == ("plan_refused", "join.via") and DOUBT in fell.reason
+
+
+def test_a_doubted_one_whose_mended_reading_does_not_run_is_refused_for_the_doubt(monkeypatch):
+    run, private = on_duck(KNOWN, ROWS), "PRIVATE_SOURCE_VALUE_937"
+    ran: list[str] = []
+
+    def once(table_: str, sql: str, *checked: str):
+        ran.append(sql)
+        if len(ran) > 1:
+            raise QueryFailed(private)
+        return run(table_, sql, *checked)
+
+    model, found = doubted(monkeypatch, OF_ALL, run=once)
+    assert len(model.calls) == len(ran) == 2
+    assert found.refusal.code == "review.relationship_unconfirmed" and not found.rows
+    assert private not in found.model_dump_json()
 
 
 def test_a_reading_sent_back_and_not_read_again_ends_with_its_cause_never_none():
