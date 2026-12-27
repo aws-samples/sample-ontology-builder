@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from application.artifacts import InMemoryArtifactStore
+from application.knowledge import kept_definitions
 from application.knowledge.document_definitions import (
     CONTEXT,
     PENDING,
@@ -36,6 +37,7 @@ from core.knowledge.model import (
     TableKnowledge,
     ValueLabel,
 )
+from core.query.document_calculation import CHECKS
 from core.query.document_held import document_id
 
 NOW = datetime(2026, 12, 26, tzinfo=UTC)
@@ -166,12 +168,25 @@ class Library:
         with_calculations(self.registry.records, self.document, self.snapshot, read)
         return self.asked()
 
+    def read_since(self, read: ReadCalculation) -> list[DocumentDefinition]:
+        """`read`, read since of each of its definitions."""
+        with_calculations(
+            self.registry.records,
+            self.document,
+            self.snapshot,
+            lambda _known, found, _records: [
+                d.model_copy(update={"calculation": read}) for d in found
+            ],
+        )
+        return self.asked()
+
     def reads(self, word: str, *conditions):
         """Who reads a word so, with the rules."""
         each = [{"table": LOANS, "column": c, "op": op, "value": v} for c, op, v in conditions]
         of = {"id": document_id("handbook", word), "term": word, "words": "-", "table": LOANS}
         held = {**of, "kind": "condition", "whole": True, "condition": {"all_of": each}}
-        read = ReadCalculation(held=held) if each else ReadCalculation(why="readings_apart")
+        read = ReadCalculation(held=held, checks=CHECKS)
+        read = read if each else ReadCalculation(why="readings_apart")
         return lambda _known, found, _records: [
             d.model_copy(update={"calculation": read}) for d in found
         ]
@@ -351,6 +366,42 @@ def test_a_sentence_read_as_before_is_no_news_while_its_rules_are_still_to_be_re
     assert (after.structure, after.usable, after.read_as_words) == (None, False, True)
     [after] = library.analysed((word, otherwise, OVERDUE))
     assert (after.meaning, limits([after])) == (otherwise, [(word, ["days > 21"])])
+
+
+@pytest.mark.parametrize("lang", WORDS)
+@pytest.mark.parametrize("read_with", ["these checks", "others", "before that was kept"])
+def test_what_other_checks_held_a_calculation_by_is_not_kept(monkeypatch, lang, read_with):
+    """2026-12-27: a check was made stricter for a figure it had let through, and the document
+    analysed again found nothing of the word: what the check had let through was kept."""
+    word, words, _ = WORDS[lang]
+    library = Library()
+    library.analysed((word, words, OVERDUE))
+    [before] = library.ruled(word, ("days", ">", "21"), ("state", "!=", "lost"))
+    assert before.calculation.held
+    if read_with == "others":
+        monkeypatch.setattr(kept_definitions, "CHECKS", CHECKS + 1)
+    if read_with == "before that was kept":
+        [stored] = library.stored()
+        library.read_since(stored.calculation.model_copy(update={"checks": None}))
+    after = library.analysed((word, words, UNREAD))
+    held = [bool(d.calculation and d.calculation.held) for d in after]
+    assert held == [read_with == "these checks"]
+
+
+@pytest.mark.parametrize("lang", WORDS)
+def test_one_whose_reading_beside_it_was_not_held_is_kept_by_its_sentence(lang):
+    """No rule bears on it: its sentence is all of it, and what checks held it is no question."""
+    word, words, _ = WORDS[lang]
+    library = Library()
+    library.analysed((word, words, OVERDUE))
+    [before] = library.read_since(ReadCalculation(why="readings_apart", unruled=True))
+    [after] = library.analysed((word, words, UNREAD))
+    assert limits([before]) == limits([after]) == [(word, ["days > 21"])]
+    assert after.candidate_id == before.candidate_id
+    # Where one does, nothing says that its sentence is all of it.
+    library.read_since(ReadCalculation(why="readings_apart"))
+    [after] = library.analysed((word, words, UNREAD))
+    assert limits([after]) == [(word, [])]
 
 
 def test_one_a_person_adopted_stands_as_it_was_read():

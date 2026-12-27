@@ -191,6 +191,13 @@ class ReadCalculation(BaseModel):
     # readings it was held by (document_calculation.held_to_words). A reading's alone: which
     # documents those are is `taken_from`. None: read before that was kept.
     carried: list[int] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Of one not held: it is one sentence, and no rule of any document it was read with bears on
+    # it. What was not held is then no more than that sentence says, and where that was read whole
+    # (`structure`) it is the whole definition (definition_meaning.short_of_rules).
+    unruled: bool = Field(default=False, exclude_if=lambda v: not v)
+    # Of one held: the checks it was held to its words by (document_calculation.CHECKS). One held
+    # by others is not kept over what is read of the same words now. None: before that was kept.
+    checks: int | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @property
     def comes_from(self) -> list[str]:

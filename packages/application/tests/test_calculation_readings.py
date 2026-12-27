@@ -2,6 +2,7 @@
 calculation_readings.py): some at once, each kept as it is read, none of them the publish's
 to fail or to outlast."""
 
+import json
 import sys
 import threading
 from datetime import UTC, datetime
@@ -540,6 +541,63 @@ def test_a_calculation_is_taken_from_the_documents_whose_rules_it_carries_out(
     # Read again from what was kept of the reading: of the same documents.
     [again] = reader(KNOWN, [d], records)
     assert again.calculation == kept and asked == [given]
+
+
+@pytest.mark.parametrize("read", [{"why": "readings_apart"}, {"why": "open"}, {"why": "form"}])
+@pytest.mark.parametrize(
+    ("own", "elsewhere", "unruled"),
+    [
+        # Its document was asked and rules nothing of it, nor does another that says its word.
+        ("", None, True),
+        ("", "", True),
+        # A rule bears on it: what was not held may be that.
+        (OWN, None, False),
+        ("", NEAR, False),
+    ],
+)
+def test_what_no_rule_bears_on_and_was_not_held_says_so(
+    reader, monkeypatch, own, elsewhere, unruled, read
+):
+    """2026-12-27: a definition its sentence was read to whole was given in its words alone, for a
+    slip of the reading that was made of it beside. Nothing else says more of it."""
+    ruled(reader, "guide", {own or "A bench is cleaned daily.": "Reach" if own else "Bench"})
+    others = []
+    if elsewhere is not None:
+        reader.documents.put_new(published("memo"))
+        ruled(reader, "memo", {elsewhere or "A bench is new.": "Bench"}, "A bench is a reach.")
+        bench = definition("Bench", "memo", "A bench is a reach.")
+        others = [bench.model_copy(update={"candidate_id": "c-memo"})]
+        if not elsewhere:
+            key = bearings_key("p", "memo", 1)
+            said_of = json.loads(reader.files.get_json(key))
+            said_of["bearings"] = [b | {"on": []} for b in said_of["bearings"]]
+            reader.files.put_json(key, json.dumps(said_of))
+    d = definition("Reach").model_copy(update={"candidate_id": "c"})
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: ReadCalculation(**read))
+    for _ in range(2):  # and from what was kept of the reading
+        [found] = reader(KNOWN, [d], registered([d, *others]))
+        kept = found.calculation
+        assert (kept.held, kept.why, kept.unruled) == (None, read["why"], unruled)
+
+
+def test_one_said_in_two_sentences_or_whose_rules_nobody_was_asked_of_is_no_whole_sentence(
+    reader, monkeypatch
+):
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: ReadCalculation(why="form"))
+    one, two = (
+        definition("Reach", meaning=says).model_copy(update={"candidate_id": f"c{n}"})
+        for n, says in enumerate(("How far a crew moves.", "It is told in tens."))
+    )
+
+    def read(*stated: DocumentDefinition) -> list[bool]:
+        found = reader(KNOWN, list(stated), registered(list(stated)))
+        return [d.calculation.unruled for d in found]
+
+    # Its document's rules are not asked for yet.
+    assert read(one) == [False]
+    ruled(reader, "guide", {"A bench is cleaned daily.": "Bench"})
+    assert read(one) == [True]
+    assert read(one, two) == [False, False]
 
 
 def summed(d: DocumentDefinition, column: str = "distance", **more: Any) -> ReadCalculation:
@@ -1820,7 +1878,7 @@ def held_over(d: DocumentDefinition, limit: str, **more: Any) -> ReadCalculation
     over = {"table": "dw.moves", "column": "distance", "op": ">", "value": limit}
     of = {"id": module.dc.document_id(d.document_id, d.word), "term": d.word, "words": "-"}
     whole = {**of, "kind": "condition", "table": "dw.moves", "condition": over, "whole": True}
-    return ReadCalculation(held=whole, **more)
+    return ReadCalculation(**{"held": whole, "checks": module.dc.CHECKS, **more})
 
 
 def asking(why: str, asks: str = "Of which kind of move?") -> ReadCalculation:
@@ -1872,6 +1930,35 @@ def test_what_was_held_stands_over_a_later_reading_that_holds_nothing(
     reader.files = InMemoryDocumentFiles()
     [found] = reader(KNOWN, [given], registered([given]))
     assert found.calculation.held is None
+
+
+@pytest.mark.parametrize("lang", FAR_MOVES)
+@pytest.mark.parametrize("checks", [None, module.dc.CHECKS - 1, module.dc.CHECKS + 1])
+def test_what_other_checks_held_stands_over_no_later_reading(reader, monkeypatch, lang, checks):
+    """A check is changed for what it let through: what the ones before held is not brought back
+    by a later reading that holds nothing, nor told from one that holds something else."""
+    word, says, _ = FAR_MOVES[lang]
+    d = said(word, says, partial=left("condition"), candidate_id="c1")
+    given = d.model_copy(update={"calculation": held_over(d, "9", checks=checks)})
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: asking("no_column"))
+    [found] = reader(KNOWN, [given], registered([given]))
+    assert (found.calculation.held, found.calculation.why) == (None, "open")
+    reader.files, now = InMemoryDocumentFiles(), held_over(d, "5")
+    monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: now)
+    [found] = reader(KNOWN, [given], registered([given]))
+    assert found.calculation.held == now.held and found.calculation.read_anew is None
+
+
+def test_what_other_checks_read_is_read_again(reader, monkeypatch):
+    """A reading kept is of the checks it was held by, as it is of the words it was given."""
+    asked = rules_given(monkeypatch)
+    records = InMemoryExpansionRepository()
+    d, checks = definition("Reach"), module.dc.CHECKS
+    for now, is_asked in ((checks, True), (checks, False), (checks + 1, True), (checks, False)):
+        monkeypatch.setattr(module.dc, "CHECKS", now)
+        asked.clear()
+        reader(KNOWN, [d], records)
+        assert bool(asked) is is_asked, now
 
 
 @pytest.mark.parametrize(

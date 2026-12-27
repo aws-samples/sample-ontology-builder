@@ -585,7 +585,8 @@ def test_a_calculation_keeps_the_rules_it_carries_out_and_none_it_was_only_read_
         for use in ("asked", "unchanged", "computed")
     }
     for use, kept in (("asked", [1]), ("unchanged", [1]), ("computed", [1, 2])):
-        assert read_as(TAKINGS, wrote[use], OFF, SAFE).carried == kept
+        found = read_as(TAKINGS, wrote[use], OFF, SAFE)
+        assert (found.carried, found.checks) == (kept, dc.CHECKS)
     plain = measures(over("sum", "Takings", column="price"))
     assert read_as(TAKINGS, plain).carried == []
 

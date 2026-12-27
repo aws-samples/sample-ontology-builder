@@ -70,6 +70,7 @@ def by_code(d: DocumentDefinition, code: str, **more: Any) -> ReadCalculation:
     of = {"id": module.dc.document_id(d.document_id, d.word), "term": d.word, "words": "-"}
     of |= {"kind": "condition", "table": "dw.lines", "whole": True}
     return ReadCalculation(
+        checks=module.dc.CHECKS,
         held={**of, "condition": {**KIND, "op": "=", "value": code}},
         written_with={},
         **more,

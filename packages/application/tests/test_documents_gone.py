@@ -32,6 +32,7 @@ from application.knowledge.document_definitions import (
     PENDING,
     _keep_pending,
     counted_with,
+    listed,
     pending,
     read_with_one_gone,
     usable_documents,
@@ -98,9 +99,16 @@ class World:
     read as the product reads it once it is analysed, a model computing the rules it is given."""
 
     def __init__(
-        self, monkeypatch, lang: str, collections: Any = None, *, rules_itself: bool = False
+        self,
+        monkeypatch,
+        lang: str,
+        collections: Any = None,
+        *,
+        rules_itself: bool = False,
+        is_held: bool = True,  # else no reading of the figure is, and the guide rules nothing of it
     ) -> None:
         self.word, self.says, self.off, self.covered = SAID[lang]
+        self.is_held = is_held
         if collections is None:
             self.documents = InMemoryDocumentRepository()
             files, heads = InMemoryDocumentFiles(), InMemoryCollectionRepository()
@@ -128,6 +136,8 @@ class World:
 
     def _read(self, _client, _model, _snapshot, d, _others, _shown, rules, **_: Any) -> Any:
         self.asked.append(d.word)
+        if not self.is_held:
+            return ReadCalculation(why="readings_apart")
         leaves = {self.off: OFF, self.covered: COVERED}
         carried = [n for n, rule in enumerate(rules, 1) if rule.says in leaves]
         rows = list(leaves[says] for says in dict.fromkeys(rules[n - 1].says for n in carried))
@@ -149,6 +159,7 @@ class World:
             ruled(
                 self.reader, document, rules or {"A bench is cleaned daily.": "Bench"}, "A bench."
             )
+        if document != "guide" or not self.is_held:
             self._of_nothing_it_defines(document)
         analysis = load_analysis(self.reader.files, "p", document, 1)
         self.pipeline._after_publish(self.documents.get("p", document), analysis)
@@ -499,6 +510,37 @@ def test_a_paper_that_rules_nothing_of_a_figure_keeps_nobody_from_what_its_guide
     # Each was read with it.
     [d] = [d for d in pending(world.records, "p") if d.word == world.word]
     assert d.calculation.rules_of == {"guide": 1, "evening": 1, "memo": 1}
+
+
+@pytest.mark.parametrize("lang", SAID)
+def test_a_figure_no_rule_bears_on_is_its_sentence_where_its_reading_was_not_held(
+    monkeypatch, lang
+):
+    """2026-12-27: read to a sum by its sentence, and to two things by the readings made beside,
+    a figure was given in its words alone, though no document says more of it: the writer that
+    named no word for the sum it wrote was refused, 740 being right. Once a memo rules of it, its
+    sentence is less than what is said of it."""
+    world = World(monkeypatch, lang, is_held=False)
+    fees = {"mapped": True, "table": "dw.repairs", "column": "fee", "aggregation": "sum"}
+
+    def given(*reads: str) -> str:
+        """How the figure is given to who may read these, or to who may read everything."""
+        for d in listed(world.records, "p"):
+            whole = {"structure": fees, "usable": True, "read_as_words": False}
+            if d.word == world.word:
+                _keep_pending(world.records, "p", d.model_copy(update=whole))
+        found = pending(world.records, "p", usable=world.usable)
+        found = [d for d in found if d.word == world.word]
+        view, [d] = held_in_view(KNOWN, found, whole=not reads, reads=lambda at: at in reads)
+        assert as_read(view, d, [d]) is None
+        return "its sentence" if d.structure == fees and d.usable else "its words"
+
+    assert given() == given("guide") == "its sentence"
+    world.publish("memo", {world.off: "Bench"})
+    assert given() == given("guide", "memo") == "its words"
+    world.documents.withdraw(world.documents.get("p", "memo"))
+    world.publish("guide", {}, stored=False)
+    assert given() == given("guide") == "its sentence"
 
 
 def held_with(

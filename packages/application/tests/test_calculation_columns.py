@@ -77,7 +77,7 @@ def of_column(d: DocumentDefinition, name: str = "nz_lv", value: str = "9") -> R
     of = {"id": module.dc.document_id(d.document_id, d.word), "term": d.word, "words": "-"}
     rows = HEARD | {"column": name, "value": value}
     whole = {"kind": "condition", "table": "dw.checks", "whole": True, "condition": rows}
-    return ReadCalculation(held={**of, **whole}, written_with={})
+    return ReadCalculation(held={**of, **whole}, written_with={}, checks=module.dc.CHECKS)
 
 
 def reads(monkeypatch, *each: ReadCalculation | tuple[str, str]) -> list[str]:

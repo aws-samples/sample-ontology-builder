@@ -1430,6 +1430,12 @@ def _sent_back(wrote: dict[str, Any], faults: Sequence[Fault], n: int) -> list[d
 # ======================================================================================
 
 
+# Which checks these are, kept with what they hold (ReadCalculation.checks). One more with every
+# change to them: what was held by the ones before is then read again, and stands over no reading
+# made since (core.query.read_again, application.knowledge.kept_definitions).
+CHECKS = 1
+
+
 def held_to_words(
     view: KnowledgeSnapshot,
     d: DocumentDefinition,
@@ -1580,6 +1586,7 @@ def held_to_words(
         in_letters=_in_letters(reading, whole, _needed(reading, meant)),
         written_with=written_with,
         carried=_of_rules(held, theirs, rules, use),
+        checks=CHECKS,
     )
     if record.pair is not None:
         from core.query.document_pairs import bind_pair

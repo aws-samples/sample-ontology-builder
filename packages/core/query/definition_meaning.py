@@ -115,7 +115,8 @@ def short_of_rules(snapshot: KnowledgeSnapshot, found: Sequence[DocumentDefiniti
     """The definitions, by their place in `found`, whose structure is less than what their
     documents say: read with the rules that bear on them they compute another thing, or
     nothing that could be held. A question is given such a one by its words and by what was
-    read of all of it, never by its sentence alone (still_held)."""
+    read of all of it, never by its sentence alone (still_held). One that no rule bears on and
+    that could not be held is not: its sentence is all there is (ReadCalculation.unruled)."""
     read = [i for i, d in enumerate(found) if d.calculation is not None and d.structure]
     if not read:
         return set()
@@ -127,7 +128,7 @@ def _says_as_much(view: KnowledgeSnapshot, d: DocumentDefinition) -> bool:
     """Whether a structure is the calculation read of the same definition; not where either reads
     a column that is not in `view`."""
     if d.calculation is None or d.calculation.held is None:
-        return False
+        return d.calculation is not None and d.calculation.unruled
     try:
         held = _of_held(HeldDefinition.model_validate(d.calculation.held))
     except ValidationError:

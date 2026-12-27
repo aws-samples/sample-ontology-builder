@@ -10,10 +10,12 @@ those it names, and the files whose rules it was read with.
 
 Not where the later one was read with the rules of a document the first had not seen, or with
 those of what says its codes, asks of what the first took for granted (document_calculation.
-asks_of), or finds what the document says against itself. One that holds something is what the
-word is computed by; but where nothing it was read with has changed and it computes another
-thing, neither is surer than the other: the first stands, and the other is kept for whoever
-reviews it (ReadCalculation.read_anew).
+asks_of), or finds what the document says against itself. Nor where the first was held to its
+words by other checks than those of now (document_calculation.CHECKS): they were changed for what
+they let through, and what was held by them is not known to be held. One that holds something is
+what the word is computed by; but where nothing it was read with has changed and it computes
+another thing, neither is surer than the other: the first stands, and the other is kept for
+whoever reviews it (ReadCalculation.read_anew).
 """
 
 from collections.abc import Sequence
@@ -21,7 +23,7 @@ from collections.abc import Sequence
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.document_calculation import alike, as_read, asks_of
+from core.query.document_calculation import CHECKS, alike, as_read, asks_of
 from core.query.held import HeldDefinition
 
 
@@ -34,7 +36,7 @@ def standing(
     """What `d` is computed by, `after` what was read of it now and its own calculation what
     was before. `others`: the definitions it is held among."""
     before = next((p.calculation for p in d.parts if p.calculation and p.calculation.held), None)
-    if before is None:
+    if before is None or before.checks != CHECKS:
         return after
     if not _of_the_same_files(before, after):
         return after

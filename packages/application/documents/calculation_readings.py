@@ -650,6 +650,12 @@ class CalculationReader:
                 return None
             return result
 
+        def unruled(one: _Asked) -> bool:
+            """Whether it is one sentence that no document says more of: its own was asked, and
+            each that may, and none has a rule that bears on it."""
+            its = with_rules[id(one.d)]
+            return not its.rules and "rules_of" in its.looked_for and len(one.d.parts) == 1
+
         def settled(one: _Asked, result: ReadCalculation | None) -> bool | None:
             """Keeps what was read of a definition, once it was read with the rules of all that
             says what its codes are, and with all that is ruled by a limit it took from one of
@@ -685,6 +691,8 @@ class CalculationReader:
                 if of:
                     now["written_with"] = {**result.written_with, OF_ANOTHER: ""}
                 result = result.model_copy(update=now)
+            elif unruled(one):
+                result = result.model_copy(update={"unruled": True})
             keep(one.d, stands_still(one, result))
             return True
 
@@ -727,9 +735,8 @@ class CalculationReader:
                     return
                 if shown is None:
                     shown = dc.catalog_text(known)
-                    basis = fingerprint(
-                        [1, self.model, shown, text("knowledge/calculation/system"), dc.tool_spec()]
-                    )
+                    system, tool = text("knowledge/calculation/system"), dc.tool_spec()
+                    basis = fingerprint([dc.CHECKS, self.model, shown, system, tool])
                 # A reading can only pin one meaning per word. Two documents' own will
                 # never bind at query time, so do not pay for either interpretation.
                 named, apart = dc.each_as_one(named_by(d, related), read_as_one)

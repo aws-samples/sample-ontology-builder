@@ -240,6 +240,10 @@ def rows_of(*conditions):
         (LONG, {"why": "readings_apart"}, True),
         (LONG, {"why": "read_together"}, True),
         (LONG, {"held": {"kind": "of another release"}}, True),
+        # No rule bears on it: what was not held is no more than its sentence says.
+        (LONG, {"why": "readings_apart", "unruled": True}, False),
+        (LONG, OPEN | {"unruled": True}, False),
+        (LONG, {"held": {"kind": "of another release"}, "unruled": True}, True),
         # Not read with any: its sentence is all that is known of it.
         (LONG, None, False),
         # What codes are called, and which column a word is, stand whatever is counted.

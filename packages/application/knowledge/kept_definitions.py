@@ -10,8 +10,9 @@ the catalog, held to its words by every check, stands while what it was read fro
 - the columns it is computed by as they were: their type, what the source says of them, and the
   values it keeps rows by still among those they list (`ReadFrom`). What a model wrote of a
   column (its label, its description) changes with every analysis and tells nothing;
-- the checks of now, which may be stricter than those it was read by (`_whole`; a calculation,
-  core.query.document_calculation.as_read).
+- the checks of now, which may be stricter than those it was read by: a structure is held to them
+  again, and a calculation is one they held (`_whole`; document_calculation.CHECKS), and still
+  stands on what is known now (document_calculation.as_read).
 
 Then, by the new analysis's own reading of the word (one whose rules are not read yet is read
 by its sentence, and says what that said before): where it holds nothing, the earlier one
@@ -37,7 +38,7 @@ from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint, word
 from core.query.definition_meaning import by_structure, compared, forms_of
-from core.query.document_calculation import unsaid_values
+from core.query.document_calculation import CHECKS, unsaid_values
 
 type Column = tuple[str, str]
 
@@ -166,7 +167,10 @@ def _as_it_was(d: DocumentDefinition, file: str, columns: dict[Column, ColumnKno
 
 
 def _whole(view: KnowledgeSnapshot, d: DocumentDefinition) -> bool:
-    """Whether the checks of now read its structure whole, as those it was read by did."""
+    """Whether the checks of now read its structure whole, as those it was read by did, and are
+    those its calculation was held to its words by."""
+    if d.calculation is not None and d.calculation.held and d.calculation.checks != CHECKS:
+        return False
     if not d.structure or not d.structure.get("mapped"):
         return True
     read = RecordedDefinition.model_validate(d.structure)
