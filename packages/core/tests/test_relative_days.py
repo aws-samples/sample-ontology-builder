@@ -21,6 +21,7 @@ from core.query.previous_answer import PreviousAnswer, following
 from core.query.relative_days import (
     as_carried,
     carried,
+    carried_said,
     clock_of,
     data_clock,
     days_not_stated,
@@ -576,6 +577,8 @@ def test_an_edit_that_lists_no_change_of_period_keeps_the_days_its_words_name(qu
         # Words that write a number say days of their own.
         (JUNE, "7월", EDITS),
         (JUNE, "七月", EDITS),
+        (JUNE, "July", EDITS),
+        (JUNE, "in jul", EDITS),
         # A question of its own, or one whose writer does not say, keeps nothing.
         (JUNE, "그 달", {"edits_previous": False, "changed": []}),
         (JUNE, "그 달", None),
@@ -671,6 +674,29 @@ def test_days_a_follow_up_says_itself_keep_its_words():
         assert not carried(by_country())
 
 
+def _days_told(found) -> list[tuple[str, str]]:
+    return [(n.params["start"], n.params["end"]) for n in found.notes if n.code == "period.range"]
+
+
+@pytest.mark.parametrize("asked", ["국가별로 나눠 줘", "7월은?", "What about July?", "7月は?"])
+def test_the_days_of_the_answer_before_are_told_where_no_words_say_them(asked):
+    """Asked "and July?" of June's, a spec written of June again gave June's figure, and nothing
+    beside it said of which days it was (2026-12-27)."""
+    ran, _, found = _follow_up(asked, OF_JUNE, JUNE, "2026년 6월")
+    assert len(ran) == 1 and _days_told(found) == [("2026-06-01", "2026-06-30")]
+    # Those of an answer another path wrote, which its question says.
+    elsewhere = replace(OF_JUNE, engine="direct", spec=None)
+    ran, _, found = _follow_up(asked, elsewhere, JUNE, "2026년 6월")
+    assert len(ran) == 1 and _days_told(found) == [("2026-06-01", "2026-06-30")]
+
+
+def test_days_a_question_says_itself_are_its_answer_s_read_alone():
+    said = "2026년 6월"
+    for before in (None, OF_JUNE):
+        ran, _, found = _follow_up(f"{said} 매출을 국가별로 나눠 줘", before, JUNE, said)
+        assert len(ran) == 1 and _days_told(found) == []
+
+
 def _averaged(within: Period | None, **more) -> QuerySpec:
     """The average of the countries' sales: the days are of the rows counted within."""
     return QuerySpec(
@@ -724,6 +750,7 @@ def test_the_days_of_the_rows_counted_within_are_the_answer_s_before_too(before,
     assert len(calls) == len(ran) == 1 and not found.fallthrough
     assert "2026-06-01" in ran[0] and "2026-06-30" in ran[0]
     assert found.spec.over.period == _of(JUNE, None)
+    assert _days_told(found) == [("2026-06-01", "2026-06-30")]
     # A question of its own holds them to its own words, as it does its own days.
     ran, calls, found = _asked_over("그 달 국가 평균 매출은?", None, _averaged(_of(JUNE, quote)))
     assert ran == [] and len(calls) == 2
@@ -810,6 +837,10 @@ def test_only_the_words_of_days_carried_are_left_out():
     with following(OF_JUNE):
         both = as_carried("국가 평균 매출", _averaged(said, period=said))
         assert (both.period, both.over.period) == (kept, kept)
+        # The question's and those within, the same days: told once, and each that is another.
+        assert len(carried_said("국가 평균 매출", _averaged(said, period=said))) == 1
+        assert carried_said("2026년 6월 국가 평균 매출", _averaged(said, period=said)) == []
+        assert carried_said("국가 평균 매출", _averaged(_of(MAY, "2026년 5월"))) == []
         assert as_carried("국가 평균 매출", _averaged(None, period=said)).period == kept
         # Those the question says for itself, those of no words, and none: as they were.
         for asked, spec in (

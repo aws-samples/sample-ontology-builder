@@ -109,7 +109,10 @@ def test_the_order_and_the_top_kept_by_the_measure_they_rank_by():
     assert unkept(before, held_spec(d, top={"n": 2, "lowest": True}), []) == ["order"]
     assert unkept(before, held_spec(d, top={"n": 3}), []) == ["top 2"]
     assert unkept(before, held_spec(d, top={"n": 3}), [change("limit")]) == []
-    assert unkept(before, held_spec(d), []) == ["order", "top 2"]
+    # All of them stand in the order the first 2 were found by, the highest first.
+    assert unkept(before, held_spec(d), []) == ["top 2"]
+    lowest = held_spec(d, top={"n": 2, "lowest": True})
+    assert unkept(lowest, held_spec(d), []) == ["order", "top 2"]
 
 
 def _listing(separator: str) -> QuerySpec:
@@ -198,7 +201,8 @@ def left(before: QuerySpec, after: QuerySpec, *changed: tuple[str, str]) -> list
 
 
 def test_a_change_is_filed_under_the_field_of_the_spec_too():
-    before = shown(filters=[where("load_band", "High")], sort={"measure": 0}, top={"n": 5})
+    lowest = {"measure": 0, "lowest": True}
+    before = shown(filters=[where("load_band", "High")], sort=lowest, top={"n": 5})
     after = spec(measures=[USED])
     lost = left(before, after)
     assert [part.split()[0] for part in lost] == ["condition", *["dimension"] * 3, "order", "top"]
@@ -270,6 +274,31 @@ def test_the_question_before_asked_over_again_is_kept_in_the_inner_one():
     less = spec(over=again | {"dimensions": [METER], "filters": []}, measures=of_them)
     lost = ["condition load_band = High", "dimension site_ref", "dimension spec.power.rated_w"]
     assert left(before, less) == lost
+
+
+def test_a_period_is_kept_by_the_rows_counted_within():
+    """ "And on average over all of them?" of an answer of August holds its days in the inner
+    question: right, and read again for the period it no longer had of its own (2026-12-27)."""
+    of_them = [{"table": "over", "aggregation": "avg", "column": "m0", "label": "average"}]
+    again = {"measures": [USED], "dimensions": [METER, SITE, RATED]}
+    plain, within = shown(period=AUG), spec(over=again | {"period": AUG}, measures=of_them)
+    assert left(plain, within) == [] and left(within, within) == []
+    for before in (plain, within):
+        for after in (shown(), spec(over=again, measures=of_them)):
+            told = [part for part in left(before, after) if part.startswith("period")]
+            assert len(told) == 1 and "2026-08-01" in told[0]
+        # Other days than those are not the ones it had.
+        july = spec(over=again | {"period": JUL}, measures=of_them)
+        assert [p.split()[0] for p in left(before, july)] == ["period"]
+        assert left(before, july, ("period", "")) == []
+    # One said relative to now is held as it is written.
+    recent = shown(period_relative={"relative": "last_month"})
+    assert left(recent, recent) == []
+    assert [p.split()[0] for p in left(recent, plain)] == ["period"]
+    # Of two it had, the one it left out is said.
+    two = spec(over=again | {"period": AUG}, measures=of_them, period=JUL)
+    [lost] = left(two, within)
+    assert lost.startswith("period") and "2026-07-01" in lost
 
 
 def test_rows_asked_of_as_a_whole_are_not_shown_one_by_one():
@@ -415,8 +444,9 @@ def test_an_order_by_what_is_no_longer_shown_is_not_said_beside_it():
     before = shown(measures=[USED, LOST], sort={"measure": 1})
     assert left(before, shown(), ("measures", "Energy lost")) == []
     assert left(before, shown()) == ["measure sum(lost)"]
-    # Still shown, it is.
-    assert left(before, shown(measures=[LOST, USED])) == ["order"]
+    # Still shown, it is, unless the rows stand in it.
+    assert left(before, shown(measures=[USED, LOST])) == ["order"]
+    assert left(before, shown(measures=[LOST, USED])) == []
     before = shown(dimension_order={"dimension": 1})
     assert left(before, shown(dimensions=[METER, RATED]), ("grain", "")) == []
     assert left(before, shown()) == ["order"]
@@ -433,7 +463,58 @@ def test_an_order_given_to_rows_that_had_none_is_added():
     for order in ({"sort": {"measure": 0, "lowest": True}}, {"dimension_order": {"dimension": 0}}):
         assert left(before, shown(**order)) == ["order"]
         assert left(before, shown(**order), ("order", "")) == []
-    assert left(before, shown()) == ["order"]
+
+
+def test_rows_of_no_order_asked_are_read_by_the_one_they_stand_in():
+    """The plan puts them the highest first, by their periods or by their ranges: an edit that
+    left out words for the order they are in anyway was read again for it (2026-12-27)."""
+    month = by("installed_on", "When", time_grain="month")
+    bands = by("kwh", "Use", bins=[10, 100])
+    first, top = {"sort": {"measure": 0}}, {"top": {"n": 5}}
+    both = [USED, LOST]
+    for asked in (first, top):
+        before = shown(**asked)
+        assert left(before, shown(), ("limit", "")) == []
+        # The best of each site, by the figure they were ranked by and by another.
+        for measure, moved in ((0, []), (1, ["order"])):
+            of_each = {"dimension": 1, "n": 2, "measure": measure}
+            after = shown(measures=both, top_per_group=of_each)
+            assert left(before, after, ("limit", "")) == moved
+            # The best of each range too: by the figure, whatever the ranges' order.
+            after = shown(measures=both, dimensions=[METER, bands], top_per_group=of_each)
+            assert left(before, after, ("grain", ""), ("limit", "")) == moved
+        # Newly by month or by ranges, in the order of those; by another figure, not.
+        for days in (month, bands):
+            for broken in ([days], [METER, days]):
+                assert left(before, shown(dimensions=broken), ("grain", ""), ("limit", "")) == []
+        assert left(before, shown(measures=[LOST, USED]), ("limit", "")) == ["order"]
+    # The lowest first are not in that order, nor are the rows of one month in the months'.
+    for lowest in ({"sort": {"measure": 0, "lowest": True}}, {"top": {"n": 5, "lowest": True}}):
+        assert left(shown(**lowest), shown(), ("limit", "")) == ["order"]
+    by_month = shown(dimensions=[month], **first)
+    assert left(by_month, shown(dimensions=[month])) == ["order"]
+    # The first months by a figure were shown by the month: so are all of them.
+    assert left(shown(dimensions=[month], **top), shown(dimensions=[month]), ("limit", "")) == []
+    # The ranges asked in their own order are in it; those asked by a figure were not.
+    asked_so = shown(dimensions=[bands], dimension_order={"dimension": 0})
+    assert left(asked_so, shown(dimensions=[bands])) == []
+    assert left(shown(dimensions=[bands], **first), shown(dimensions=[bands])) == ["order"]
+    assert left(shown(dimensions=[bands], **top), shown(dimensions=[bands]), ("limit", "")) == [
+        "order"
+    ]
+
+
+def test_rows_of_no_order_asked_are_first_by_what_is_made_of_the_others():
+    ratio = derived(0, 1)
+    before = shown(measures=[USED, LOST, ratio], top={"n": 5, "measure": 2})
+    assert left(before, shown(measures=[USED, LOST, ratio]), ("limit", "")) == []
+    # A figure one of those is made of in its turn is not the last of them.
+    last = shown(measures=[USED, LOST, ratio, derived(2, 0, op="difference")])
+    assert left(before, last, ("limit", "")) == ["order"]
+    # A share, or a figure along time, is of one figure: the first ranks.
+    for alone in (derived(1, op="share"), derived(1, op="rank", lowest=False)):
+        before = shown(measures=[USED, LOST, alone], top={"n": 5, "measure": 2})
+        assert left(before, shown(measures=[USED, LOST, alone]), ("limit", "")) == ["order"]
 
 
 def test_the_order_of_the_periods_is_kept_while_there_are_periods():

@@ -13,15 +13,16 @@ said on the answer (`sent_back.unkept`); only adding is not listed.
 What is compared, each by structure, never by words:
 
 - `definition`: every held definition the previous spec refers to is still referred to;
-- `period`: a period the previous spec holds (its days, column and calendar; the words
-  quoting it aside) is the same;
+- `period`: a period the previous spec counts by (its days, column and calendar; the words
+  quoting it aside), its own or that of the rows it counts within, is still one;
 - `subject`: every condition on a column every row of it holds (`required`) is still one;
 - `grain`: every dimension it groups by (its column, time_grain, bins, labels) still is;
 - `measures`: every measure (its metric or the figure that is, its aggregation, column, figure:
   canonical, a held definition by its id; one made of others by what those are, wherever they
   stand) is still one, the digits it is shown with aside;
 - `order`: its sort and its top's direction rank by the same measure the same way, where the
-  edit still has what they rank by (an order given to rows that had none is added);
+  edit still has what they rank by (an order given to rows that had none is added); an edit that
+  asks for no order is read by the one its rows stand in (`_moved`);
 - `limit`: its top keeps the same number of rows.
 
 An edit whose inner question is the one before, asked over again ("and on average over all of
@@ -215,17 +216,12 @@ def _grain(d: Dimension) -> Hashable:
     return _key(d, leave={"label", "fill"})
 
 
-def _period(spec: QuerySpec) -> Hashable:
-    leave = {"quote", "year_said"}
-    return (
-        None if spec.period is None else _key(spec.period, leave=leave),
-        None if spec.period_relative is None else _key(spec.period_relative, leave=leave),
-    )
-
-
-def _said_period(spec: QuerySpec) -> str:
-    said = spec.period or spec.period_relative
-    return "" if said is None else _key(said, leave={"quote", "year_said"})
+def _periods(spec: QuerySpec) -> list[str]:
+    """The periods a spec counts its rows by, each as it is told of: its own, in days or relative
+    to now, and that of the rows it counts within."""
+    within = spec.over.period if spec.over is not None else None
+    held = (p for p in (spec.period, spec.period_relative, within) if p is not None)
+    return [_key(p, leave={"quote", "year_said"}) for p in held]
 
 
 def _order(spec: QuerySpec) -> Hashable:
@@ -283,9 +279,62 @@ def _ranked_by(spec: QuerySpec) -> set[Hashable]:
 def _shown(spec: QuerySpec) -> set[Hashable]:
     """The measures and the dimensions of a spec's own rows, as _ranked_by has them."""
     grouped = {_dimension(spec, index) for index in range(len(spec.dimensions))}
-    if any(d.time_grain is not None for d in spec.dimensions):
+    if _in_time(spec):
         grouped.add(_CALENDAR)
     return grouped | {_measure(spec, m) for m in spec.measures}
+
+
+def _in_time(spec: QuerySpec) -> bool:
+    return any(d.time_grain is not None for d in spec.dimensions)
+
+
+def _moved(before: QuerySpec, after: QuerySpec) -> bool:
+    """Whether the rows of an edit are in another order than the one asked before it. Ranked by
+    what the edit no longer has, they are in none of its own to keep, and rows that were in none
+    are given one, not another. An edit that asks for none is read by the one its rows stand in:
+    "all of them, not the top 5" has them the highest first still, and rows newly broken down by
+    month, or by ranges, are in the order of those (2026-12-27: each was sent back, written
+    right)."""
+    asked, now = _order(before), _order(after)
+    if asked is None or now == asked or not _ranked_by(before) <= _shown(after):
+        return False
+    if now is not None:
+        return True
+    own = _own_order(after)
+    if own is None:
+        return _highest_first(after) != asked
+    if own == asked or _own_order(before) is None:
+        return False
+    # The first n by a figure are shown in the order of their periods too.
+    turned = before.sort or before.dimension_order or before.newest_period_first
+    return own != _CALENDAR or bool(turned)
+
+
+def _own_order(spec: QuerySpec) -> Hashable:
+    """The order rows no order is asked of are in by what they are broken down by: that of their
+    periods, of their ranges or of their labels (plan.single.ordered). None: by a figure."""
+    if _in_time(spec):
+        return _CALENDAR
+    if spec.top_per_group is not None:
+        return None
+    ranges = next((i for i, d in enumerate(spec.dimensions) if d.bins or d.labels), None)
+    if ranges is not None or not spec.measures:
+        return (_dimension(spec, ranges or 0), False)
+    return None
+
+
+def _highest_first(spec: QuerySpec) -> Hashable:
+    """The order of rows in none of their own, by a figure (plan.single.ordered): the one each
+    group's first are found by, else the one made of the others, else the first."""
+    if spec.top_per_group is not None:
+        return (_ranked(spec, spec.top_per_group.measure), False)
+    made = {
+        i: m.derive.reads()
+        for i, m in enumerate(spec.measures)
+        if m.derive is not None and (m.derive.other is not None or m.derive.formula is not None)
+    }
+    inputs = {place for places in made.values() for place in places}
+    return (_ranked(spec, next((i for i in made if i not in inputs), 0)), False)
 
 
 # What a name says of itself beside it: "Rated power (W)".
@@ -388,8 +437,8 @@ def unkept(
     now = set(referenced(after))
     gone = [i for i in referenced(before) if i not in now]
     left_out("definition", [(f"definition '{terms.get(i, i)}'", (i, terms.get(i))) for i in gone])
-    if _period(before) not in ((None, None), _period(after)):
-        left_out("period", [(f"period {_said_period(before)}", ())])
+    days = _periods(after)
+    left_out("period", [(f"period {p}", ()) for p in _periods(before) if p not in days])
     kept = _conditions([*after.filters, *(inner.filters if inner else ()), *said])
     conditions = [c for key, c in _conditions(before.filters).items() if key not in kept]
     if "period" in kinds:
@@ -425,9 +474,7 @@ def unkept(
                 if _measure(before, read) not in figures
             ],
         )
-    # Ranked by what the edit no longer has, it is in no order of its own to keep; and rows that
-    # were in none are given one, not another.
-    if _order(before) not in (None, _order(after)) and _ranked_by(before) <= _shown(after):
+    if _moved(before, after):
         left_out("order", [("order", ())])
     tops = {top.n for top in (after.top, inner.top if inner else None) if top is not None}
     if before.top is not None and before.top.n not in tops:

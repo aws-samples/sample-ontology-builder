@@ -20,6 +20,7 @@ its days would be the model's. No word of the question is read here as saying a 
 says is the writer's structure, checked against its words.
 """
 
+import calendar
 import re
 from collections.abc import Sequence
 from datetime import date, timedelta
@@ -175,8 +176,16 @@ def _days_not_stated(question: str, spec: QuerySpec, edit: SpecEdit | None) -> b
     return not all(_said_with_year(p, question) or _before(p) for p in _asked_days(spec))
 
 
+# A month's name says its number: July is the 7 of 7월 and 7月.
+_MONTH_NAMED = re.compile(
+    rf"\b(?:{'|'.join([*calendar.month_name[1:], *calendar.month_abbr[1:]])})\b", re.IGNORECASE
+)
+
+
 def _numbered(words: str) -> bool:
     """Whether words write a number: the 四 of 四半期, a quarter, is the word's own."""
+    if _MONTH_NAMED.search(words):
+        return True
     return any(c.isnumeric() for c in words.replace("四半期", ""))
 
 
@@ -231,6 +240,15 @@ def _before(period: Period) -> bool:
     if before is None:
         return False
     return _of_the_answer_before(period) or _said_with_year(period, before.question)
+
+
+def carried_said(question: str, spec: QuerySpec) -> list[Note]:
+    """The days of the answer before that a question is counted in without saying them, said with
+    its answer: asked "and July?" of an answer of August, one written of August again was given
+    as July's (2026-12-27)."""
+    held = [p for p in _asked_days(spec) if _before(p) and not _said_with_year(p, question)]
+    days = dict.fromkeys((str(p.start), str(p.end)) for p in held)
+    return [note("period.range", start=start, end=end) for start, end in days]
 
 
 def as_carried(question: str, spec: QuerySpec) -> QuerySpec:

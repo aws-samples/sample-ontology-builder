@@ -140,6 +140,7 @@ from core.query.relative_days import (
     PeriodAsked,
     as_carried,
     carried,
+    carried_said,
     days_not_stated,
     month_last_weeks,
     resolved,
@@ -1960,6 +1961,7 @@ def _spec_path(
                 "relative_days",
             )
             continue
+        days_said = carried_said(question, spec)
         if not authored.replayed:
             spec = as_carried(question, spec)
         if not authored.replayed and (
@@ -2011,7 +2013,7 @@ def _spec_path(
                     "notes": list(meaning.notes),
                 }
             ), None
-        period_said = [*guess_said, *held_said, *meaning.notes]
+        period_said = [*guess_said, *held_said, *days_said, *meaning.notes]
         reading = meaning.reading
         # A sense refused is said after the family and service gates: a question back
         # they allow is asked, never lost to it.
