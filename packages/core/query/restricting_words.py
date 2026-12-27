@@ -22,7 +22,12 @@ from the query's conditions as untold_values reads them, never from the question
 - a word whose condition compares its column with a number nothing given writes is a
   cut-off guessed (a text value nothing says is untold_values' own finding). A day as far
   from the day asked as the word's own definition says ("active: logged in within the last
-  7 days") writes that definition's number, whatever its digits are (counted_days).
+  7 days") writes that definition's number, whatever its digits are (counted_days), and one
+  the word says by the calendar ("who joined in 2026": from 2026-01-01, before 2027-01-01)
+  writes the word's (period_coverage.says_day);
+- a word of a condition a follow-up takes out of the answer before it, as its writer lists it
+  (spec_edit), narrows nothing ("without the app channel"): the spec that no longer holds it is
+  the one asked for (taken_out).
 
 Either goes back to the writer once, with its own send-back, told to keep the rows by
 what is given or, with nothing given defining the word, to ask it back (`undefined`,
@@ -34,6 +39,7 @@ sent back.
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
@@ -172,6 +178,24 @@ def unkept(
     return found
 
 
+def taken_out(
+    records: Sequence[Restricting], gone: Sequence[str], before: Sequence[Restricting]
+) -> list[Restricting]:
+    """The recorded words without those of a condition a follow-up takes out of the answer
+    before it: `gone`, each part its writer lists as removed with nothing in its place, says the
+    word, or names a column the word was recorded by in the spec shown (`before`), from which the
+    record was carried."""
+    from core.query.told_parts import spoken
+
+    carried = {r.words for r in before}
+
+    def out(r: Restricting) -> bool:
+        columns = [b.rsplit(".", 1)[-1] for b in r.by] if r.words in carried else []
+        return any(spoken(name, gone) for name in (r.words, *columns))
+
+    return [r for r in records if not out(r)]
+
+
 def term_applied(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, kept: Sequence[Kept], name: str
 ) -> bool:
@@ -222,6 +246,7 @@ def _counted(snapshot: KnowledgeSnapshot, words: str, op: str, value: str) -> bo
     the word's definitions (told_parts.defining_numbers) or the word itself says, or the day
     asked itself, where the rows end."""
     from core.query.counted_days import counted_by, day_written, ends_now
+    from core.query.period_coverage import says_day
     from core.query.told_parts import defining_numbers, numbers
 
     day = day_written(value)
@@ -230,7 +255,14 @@ def _counted(snapshot: KnowledgeSnapshot, words: str, op: str, value: str) -> bo
     if ends_now(op, day):
         return True
     said = {*defining_numbers(snapshot, words), *numbers(words)}
-    return any(counted_by(n, (day,)) for n in said)
+    if any(counted_by(n, (day,)) for n in said):
+        return True
+    # A bound begins a time on its day, or ends one on the day before; one that keeps the day
+    # itself as its last, or leaves it out as its first, does so on the day after.
+    begins = {day} if op in (">=", "<") else {day + timedelta(days=1)}
+    if op not in (">=", "<", "<=", ">"):
+        begins.add(day)
+    return any(says_day(words, first) for first in begins)
 
 
 def sent_notes(missed: Sequence[Unkept]) -> list[Note]:

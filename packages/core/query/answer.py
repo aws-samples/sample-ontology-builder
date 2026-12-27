@@ -1726,6 +1726,7 @@ def _spec_path(
                     answered,
                     chosen,
                     restated=held.restated,
+                    edit=authored.edit,
                 )
                 if checked
                 else ([], [])
@@ -5623,6 +5624,7 @@ def _spec_unsaid(
     answered: list[dict[str, str]] | None,
     chosen: Sequence[str],
     restated: Sequence[str] = (),
+    edit: spec_edit.SpecEdit | None = None,
 ) -> tuple[list[str], list[Unkept]]:
     """Of an answerable spec as its writer wrote it: the conditions on a text value nothing
     it was given says (untold_values: the question as the writer read it, the person's
@@ -5630,12 +5632,13 @@ def _spec_unsaid(
     definitions), and the question's restricting words it does not keep by what was given
     (restricting_words: carried by a term or a metric only where the spec uses it, a term
     among `restated` where the definition it refers to does, and by a definition whose rows
-    it keeps by id)."""
+    it keeps by id), but for those of a condition a follow-up takes out (`edit`)."""
     from core.query import restricting_words, untold_values
     from core.query.held import held_in, names_of
     from core.query.intent import question_payload
     from core.query.plan.held import rows_kept
     from core.query.previous_answer import payload as previous_payload
+    from core.query.previous_answer import previous_answer
 
     if not spec.answerable:
         return [], []
@@ -5657,10 +5660,16 @@ def _spec_unsaid(
         *(m.metric for m in measures if m.metric),
         *restated,
     ]
+    previous = previous_answer()
+    shown = previous.spec if previous is not None else None
+    records = spec.restricting
+    if edit is not None and edit.edits_previous and shown is not None:
+        gone = [c.previous for c in edit.changed if c.previous and not c.now.strip()]
+        records = restricting_words.taken_out(records, gone, shown.restricting)
     return untold_values.untold_in(given, conditions), restricting_words.unkept(
         snapshot,
         given,
-        spec.restricting,
+        records,
         conditions,
         used,
         partial(restricting_words.term_applied, snapshot, spec, conditions),

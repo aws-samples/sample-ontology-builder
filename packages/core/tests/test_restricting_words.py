@@ -10,10 +10,14 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
+from test_held_answer import NoModel
 from test_query import SNAPSHOT, FakeModel, by_country, result_rows, told
-from test_query_semantics import column, snapshot, table
+from test_query_semantics import column, on_duck, snapshot, table
 from test_sparql_loop import Model
+from test_spec_edit import Edits
 
 from core.analysis.athena import QueryResult
 from core.knowledge.model import (
@@ -28,15 +32,18 @@ from core.query.answer import answer
 from core.query.counted_days import asked_on
 from core.query.direct import WrittenSql, answer_directly
 from core.query.path import Undefined
+from core.query.previous_answer import PreviousAnswer, following
 from core.query.restricting_words import (
     RESTRICTING_SAID,
     Restricting,
     sent_back,
+    taken_out,
     term_applied,
     unkept,
 )
 from core.query.sparql import to_sparql
 from core.query.spec import Condition, Measure, QuerySpec, RowsHaving, RowsIn
+from core.query.spec_edit import SpecChange
 from core.query.untold_values import (
     REST_KEPT,
     UNTOLD_SAID,
@@ -108,6 +115,125 @@ def test_a_cut_off_nothing_given_writes_is_guessed_and_one_a_definition_writes_i
     assert _unkept("List the high-pressure flows", ALL, by_term, known=defined) == []
     # The question's own number is given.
     assert _unkept("flows above 80 in pressure", above, _words("above 80", "pressure")) == []
+
+
+PEOPLE = table(
+    "dw.people",
+    [column("person_id", "string", "identifier"), column("joined_on", "date", "time")],
+    role="dimension",
+)
+
+
+def _joined(words: str, *bounds: tuple[str, str | list[str]]) -> list:
+    """What is told of people kept by these bounds of the day they joined, as `words` say."""
+    known = snapshot([PEOPLE])
+    held = [
+        Condition(table="dw.people", column="joined_on", op=op, value=value) for op, value in bounds
+    ]
+    conditions = spec_conditions(known, QuerySpec(answerable=True, filters=held))
+    assert conditions
+    record = _words(words, "people.joined_on")
+    return unkept(known, given(known, f"{words}: ?"), [record], conditions)
+
+
+YEAR = ("2026년에 가입한", "joined in 2026", "2026年に入会した")
+MONTH = ("2026년 3월에 가입한", "joined in March 2026", "2026年3月に入会した")
+QUARTER = ("2026년 2분기에 가입한", "joined in Q2 2026", "2026年第2四半期に入会した")
+SINCE = ("2025년 이후 가입한", "joined after 2025", "2025年より後に入会した")
+FROM_DAY = ("2026년 3월 5일부터 가입한", "joined since March 5, 2026", "2026年3月5日から入会した")
+
+
+@pytest.mark.parametrize("language", range(3), ids=("ko", "en", "ja"))
+@pytest.mark.parametrize(
+    ("said", "bounds"),
+    [
+        (YEAR, ((">=", "2026-01-01"), ("<", "2027-01-01"))),
+        (YEAR, ((">", "2025-12-31"), ("<=", "2026-12-31"))),
+        (YEAR, (("between", ["2026-01-01", "2026-12-31"]),)),
+        (SINCE, ((">=", "2026-01-01"),)),
+        (SINCE, ((">", "2025-12-31"),)),
+        (QUARTER, ((">=", "2026-04-01"), ("<", "2026-07-01"))),
+        (MONTH, ((">=", "2026-03-01"), ("<", "2026-04-01"))),
+        (MONTH, ((">=", "2026-03-01"), ("<=", "2026-03-31"))),
+        (FROM_DAY, ((">=", "2026-03-05"),)),
+        (FROM_DAY, ((">", "2026-03-04"),)),
+    ],
+)
+def test_a_day_the_words_say_by_the_calendar_is_no_guess(said, bounds, language):
+    assert _joined(said[language], *bounds) == []
+
+
+@pytest.mark.parametrize("language", range(3), ids=("ko", "en", "ja"))
+@pytest.mark.parametrize(
+    ("said", "bound"),
+    [
+        # A month of the year, a day of the month, another month, the month's own year.
+        (YEAR, (">=", "2026-03-01")),
+        (YEAR, ("<", "2026-07-01")),
+        (MONTH, (">=", "2026-03-15")),
+        (MONTH, (">=", "2026-05-01")),
+        (MONTH, (">=", "2026-01-01")),
+        (QUARTER, (">=", "2026-05-01")),
+        # The first day of the year is no end of its rows.
+        (YEAR, ("<=", "2026-01-01")),
+        (("최근 가입한", "joined recently", "最近入会した"), (">=", "2026-01-01")),
+    ],
+)
+def test_a_day_the_words_do_not_say_is_a_guess(said, bound, language):
+    [guessed] = _joined(said[language], bound)
+    assert guessed.why == "guessed"
+
+
+FLOW_ROWS = {"dw.flows": [("f1", "High", 90.0), ("f2", "High", 70.0), ("f3", "Low", 20.0)]}
+COUNTED = {"measures": [{"table": "dw.flows", "aggregation": "count", "label": "n"}]}
+HIGH = {"table": "dw.flows", "column": "level", "op": "=", "value": "High"}
+
+
+@pytest.mark.parametrize(
+    ("question", "word"),
+    [
+        ("고압 조건은 빼고", "고압"),
+        ("Without the condition of the High level", "High"),
+        ("High の条件を外して", "High"),
+    ],
+)
+def test_a_word_of_a_condition_taken_out_is_not_looked_for(question, word):
+    record = {"words": word, "by": ["flows.level"]}
+    before = QuerySpec.model_validate(
+        COUNTED | {"answerable": True, "filters": [HIGH], "restricting": [record]}
+    )
+    after = COUNTED | {"answerable": True, "restricting": [record]}
+
+    def followed(change: SpecChange):
+        engine = Edits([(after, [change])])
+        shown = PreviousAnswer(question="q", engine="queryspec", sql="SELECT 1", spec=before)
+        with following(shown):
+            found = answer(
+                question,
+                KNOWN,
+                client=NoModel(),
+                model_id="m",
+                engine=engine,
+                run_sql=on_duck(KNOWN, FLOW_ROWS),
+                today=date(2026, 9, 24),
+                check=False,
+            )
+        return found.status, found.rows, len(engine.asked)
+
+    gone = SpecChange(part="subject", previous="level = High")
+    assert followed(gone) == ("answered", [["3"]], 1)
+    # Another in its place is a word to keep the rows by, and is sent back.
+    assert followed(gone.model_copy(update={"now": "level = Low"}))[2] == 2
+
+
+def test_only_the_words_of_what_is_taken_out_are_left_out():
+    high, idle, low = _words("고압", "flows.level"), _words("쉬는"), _words("저압", "flows.level")
+    records = [high, idle, low]
+    # By the word itself, or by the column of a record carried from the answer before.
+    assert taken_out(records, ["level = 고압"], []) == [idle, low]
+    assert taken_out(records, ["level = High"], [high]) == [idle, low]
+    assert taken_out(records, ["level = High"], []) == records
+    assert taken_out(records, [], records) == records
 
 
 def test_a_record_of_words_the_question_never_says_is_not_read():
