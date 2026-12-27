@@ -254,11 +254,11 @@ def _asked_with(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, start: str, field: str, on: Sequence[str]
 ) -> list[tuple[Read, list[str]]]:
     """What else the relationship asked for `field` is of, with the way each names on from the
-    row it leads to. That row is one of the table of `field`, or of the one it names its way `on`
-    from: of it are the columns of that table read from the same rows by none, and those that go
-    on from it. A path of `field` that is none is replaced, and with it the same one of another
-    column of its table. None where `field` is read from rows of its own, or where one relationship
-    for them all cannot be meant (`_of_two`)."""
+    row it leads to. That row is one of the table of `field`, or of the one `field` names its way
+    `on` from: of it are the columns of that table read from the same rows that name no path, or
+    the one of `field` where that leads nowhere, and what is read on from it. None where `field` is
+    read from rows of its own, or where one relationship for them all cannot be meant
+    (`_of_two`)."""
     read = read_from(snapshot, spec)
     of = next((r.ref for r in read.get(start, []) if r.path == field), None)
     if of is None:
@@ -276,7 +276,7 @@ def _asked_with(
         if not via or (via == of.via and not on):
             if r.ref.table == led_to:
                 beside.append((r, []))
-        elif (on or not of.via) and starts.get(via[0]) == led_to and (r.placed or not counted):
+        elif starts.get(via[0]) == led_to and (r.placed or not counted):
             beside.append((r, via))
     tables = {of.table, *(r.ref.table for r, _ in beside)}
     ways = _ways(snapshot, start, of.table, on) if beside else ()

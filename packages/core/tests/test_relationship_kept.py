@@ -420,6 +420,9 @@ def test_a_reading_again_reads_a_column_by_the_one_path_the_reading_before_it_di
     assert again(filters=[{**bare, **off}]) == [["home"]]
     # A path written is its own; a column not read before is as it was written.
     assert again(_on("heater", "backup")) == [["backup"]]
+    # (The end of the one before too: the equipment's own cabin, no longer another's.)
+    lent = reading(dimensions=[{**heater, "via": ["lent to", "home"], "label": "a"}])
+    assert again(heater, before=lent) == [["home"]]
     assert again({**light, "via": []}, bare) == [[], ["home"]]
     assert again({"table": EQUIPMENT.id, "column": "equip_id"}) == [[]]
     # Read before by two paths, or once by none: which it is, is not known.

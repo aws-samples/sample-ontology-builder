@@ -499,6 +499,7 @@ def test_whose_grade_and_whose_office_is_asked_once():
             chosen = apply(known, spec, option.join_path)
             assert [d.via for d in chosen.dimensions] == [[name], [name, "of-office"]]
             assert answered(known, chosen) == rows
+            assert apply(known, chosen, option.join_path) == chosen
     # Two of a kind are two people's, each asked of by itself; the office of one is no other's.
     sides = asked(SENT_COUNT, dimensions=[side, {**side, "label": "other side"}, grade])
     alone = offer(known, sides, {**where, "field": "dimensions.0"})
@@ -506,9 +507,20 @@ def test_whose_grade_and_whose_office_is_asked_once():
     chosen = apply(known, sides, alone.options[0].join_path)
     assert [d.via for d in chosen.dimensions] == [["for", "of-office"], ["of-office"], []]
     east = {"table": OFFICES.id, "column": "side", "op": "=", "value": "east", "via": ["of-office"]}
-    held = asked(SENT_COUNT, dimensions=[side], filters=[east])
-    alone = offer(known, held, {**where, "field": "dimensions.0"})
-    assert alone is not None and alone.term == "side"
+    held = asked(SENT_COUNT, dimensions=[grade, side], filters=[east])
+    for goal, field, word in (
+        (PEOPLE.id, "dimensions.0", "grade"),
+        (OFFICES.id, "dimensions.1", "side"),
+    ):
+        alone = offer(known, held, {**where, "goal": goal, "field": field})
+        assert alone is not None and alone.term == word
+    # A path that leads nowhere is replaced, and what is read on from that person is theirs too.
+    astray = asked(SENT_COUNT, dimensions=[{**grade, "via": ["nowhere"]}, side])
+    mended = {"start": PARCELS.id, "goal": PEOPLE.id, "field": "dimensions.0"}
+    asking = offer(known, astray, mended, replace_invalid=True)
+    assert asking is not None and asking.term == "grade, side"
+    chosen = apply(known, astray, asking.options[0].join_path)
+    assert [d.via for d in chosen.dimensions] == [["for"], ["for", "of-office"]]
 
 
 def test_a_way_chosen_for_the_parcels_is_not_one_of_the_people_counted_beside_them():
@@ -527,6 +539,16 @@ def test_a_way_chosen_for_the_parcels_is_not_one_of_the_people_counted_beside_th
     chosen = apply(known, spec, asking.options[1].join_path)
     assert [d.via for d in chosen.dimensions] == [["of-office"], ["sent"]]
     assert [c.via for c in chosen.filters[0].all_of] == [["sent"], ["sent", "of-office"]]
+    # Nor is it by the office alone that the definition reads.
+    large = regular(known, NAMED, words="a person whose office has 20 desks or more")
+    spec = asked(*figures, dimensions=[side], filters=[{"definition": large.id}])
+    spec = written(known, spec, large)
+    where = {"start": PARCELS.id, "goal": OFFICES.id, "field": "filters.0.all_of.0"}
+    asking = offer(known, spec, where)
+    assert asking is not None and asking.term == "offices"
+    chosen = apply(known, spec, asking.options[1].join_path)
+    assert chosen.dimensions[0].via == ["of-office"]
+    assert chosen.filters[0].all_of[0].via == ["sent", "of-office"]
 
 
 @pytest.mark.parametrize(
@@ -551,8 +573,48 @@ def test_whose_definition_it_is_stays_chosen_in_the_question_after(conditions):
     # Of the people counted themselves it is their own office.
     people = written(known, asked(PEOPLE_COUNT, filters=its), held)
     assert placed_as_chosen(known, chosen, people) == people
-    # Where it was never chosen, nothing is.
-    assert placed_as_chosen(known, first, after) == after
+    # Where it was never chosen, nothing is; nor of an office reached another way since.
+    assert placed_as_chosen(known, first, after) is after
+    moved = after.model_copy(deep=True)
+    moved.filters[0].all_of[-1].via = ["second-office"]
+    assert placed_as_chosen(known, chosen, moved).filters[0].all_of[-1].via == ["second-office"]
+
+
+def test_a_definition_told_otherwise_since_keeps_the_way_chosen_for_the_one_in_it():
+    known = world(SENT, FOR, OF_OFFICE, TAKEN_AT)
+
+    def told(desks: str) -> tuple[HeldDefinition, HeldDefinition]:
+        gold = regular(known, GOLD, words="a person of the gold grade")
+        words = f"a person of the gold grade whose office has {desks} desks or more"
+        inner = {"definition": gold.id}
+        large = minted(
+            known,
+            term="mainstay",
+            source="conversation:c1",
+            words=words,
+            table=PEOPLE.id,
+            figure=None,
+            condition=ConditionTree.model_validate({"all_of": [inner, {**NAMED, "value": desks}]}),
+            others={gold.id: gold},
+        )
+        assert large is not None and large.whole
+        return gold, large
+
+    def said(desks: str):
+        gold, large = told(desks)
+        terms = [conversation(known, d).terms[0] for d in (gold, large)]
+        return known.model_copy(update={"terms": terms})
+
+    spec = asked(SENT_COUNT, filters=[{"definition": told("20")[1].id}])
+    first = replayed(said("20"), spec)
+    assert first.clarification is not None
+    assert first.clarification.term == "people · grade, offices · desks"
+    chosen = apply(known, first.spec, first.clarification.options[1].join_path)
+    assert replayed(said("20"), chosen).rows == [["2"]]
+    # Of the desks, told otherwise, it is asked again whose; the grade stays the one chosen.
+    again = replayed(said("10"), chosen)
+    assert again.status == "needs_clarification" and again.clarification is not None
+    assert again.clarification.term == "offices"
 
 
 @pytest.mark.parametrize(("way", "count", "heavy"), [("sent", "2", "1"), ("for", "3", "3")])
