@@ -1686,7 +1686,7 @@ def _sent_back(wrote: dict[str, Any], faults: Sequence[Fault], n: int) -> list[d
 # Which checks these are, kept with what they hold (ReadCalculation.checks). One more with every
 # change to them: what was held by the ones before is then read again, and stands over no reading
 # made since (core.query.read_again, application.knowledge.kept_definitions).
-CHECKS = 1
+CHECKS = 2
 
 
 def held_to_words(
