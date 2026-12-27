@@ -281,6 +281,30 @@ def test_a_total_so_far_alone_asks_nothing():
     assert "DATE_DIFF" not in compile_plan(KNOWN, spec, today_is=T).sql
 
 
+def test_a_total_so_far_of_no_known_value_is_none_after_weeks_no_row_is_of():
+    """Of a sum, of what is made of two figures, and in what is made of it: weeks outside the
+    calendar hold no 0 to add, and those of it do."""
+    net = Measure(label="net", derive=Derived(op="difference", of=0, other=1))
+    left = Measure(label="left", derive=Derived(op="difference", of=1, other=3))
+    figures = [total(), total("count"), net, along("running_total", 2), left]
+    figures.append(along("running_total"))
+    spec = asked(*figures, dimensions=by("week", fill=True))
+    data = rows({date(2026, 7, 7): None, date(2026, 7, 29): None, date(2026, 8, 5): 4.0})
+    one_week = orders(earliest_date="2026-07-06", newest_date="2026-07-12")
+    assert answered(spec, data, one_week) == {
+        "2026-07-06": (None, 1, None, None, None, None),
+        "2026-07-27": (None, 1, None, None, None, None),
+        "2026-08-03": (4, 1, 3, 3, -2, 4),
+    }
+    assert answered(spec, data) == {
+        "2026-07-06": (None, 1, None, None, None, None),
+        "2026-07-13": (0, 0, 0, 0, 0, 0),
+        "2026-07-20": (0, 0, 0, 0, 0, 0),
+        "2026-07-27": (None, 1, None, 0, 1, 0),
+        "2026-08-03": (4, 1, 3, 3, -2, 4),
+    }
+
+
 # ---- the calendar's own rules --------------------------------------------------------
 
 

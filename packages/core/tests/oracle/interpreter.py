@@ -560,8 +560,10 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # moving average). A bucket outside the calendar that rows are of is covered (D6) for the tables
 # the calendar begins with: their data begins before the day measured. A figure whose own
 # conditions keep none of its table's rows in a bucket counts 0 there, measured or not. A running
-# total is of the rows up to its own, on the calendar or not. The buckets the question's
-# conditions leave out are none anywhere (D9): what is read back passes over them.
+# total is of the rows up to its own, on the calendar or not: a bucket outside it that no row of
+# the group is of is none of them, and adds no 0 where nothing before it holds a value. The
+# buckets the question's conditions leave out are none anywhere (D9): what is read back passes
+# over them.
 
 # D60 (definition table cond.one_row) A condition may keep one row of each thing: of a table's
 # rows alike in every column that says the thing (`each`), the one latest by a column (`by`), or
@@ -6925,6 +6927,13 @@ def aggregated_answer(ctx: Context) -> Answer:
         keys = {k: req for k, req in keys.items() if k in observed}
         values = {k: v for k, v in values.items() if k in observed}
     required = [k for k, req in keys.items() if req]
+    # What a running total adds up: the rows, not a bucket outside the calendar the answer may
+    # show with none of the group's (D59).
+    added = [
+        k
+        for k in keys
+        if t_i is not None and k[t_i] is not None and (k in observed or not outside(k[t_i]))
+    ]
     for d in _made_in_order(derived):
         if d.derive.op in RANK_OPS:
             _place(d, values, keys)  # D43: of every group at once
@@ -6932,7 +6941,18 @@ def aggregated_answer(ctx: Context) -> Answer:
         for key in keys:
             readings = [
                 _derived_value(
-                    d, values, key, required, t_i, grain, series, series_covers, ctx, zero, begins
+                    d,
+                    values,
+                    key,
+                    required,
+                    t_i,
+                    grain,
+                    series,
+                    series_covers,
+                    ctx,
+                    zero,
+                    begins,
+                    added,
                 )
                 for zero in (True, False)
             ]
@@ -7353,10 +7373,10 @@ def _of_its_row(d: contract.Derived, figure: Callable[[int], float | None]) -> f
 
 
 def _derived_value(
-    d, values, key, required, t_i, grain, series, covers, ctx, zero: bool, begins=None
+    d, values, key, required, t_i, grain, series, covers, ctx, zero: bool, begins=None, added=()
 ):
     """A derived figure in one group, with an empty cell read as 0 (zero) or NULL; along time,
-    of the buckets from `begins` on."""
+    of the buckets from `begins` on, a running total of the groups `added`."""
     op, of = d.derive.op, d.derive.of
 
     def num(v):
@@ -7390,11 +7410,7 @@ def _derived_value(
     if op == "running_total":
         # D10: the answer's rows up to this one (a bucket read back is no answer row).
         rest = key[:t_i] + key[t_i + 1 :]
-        raw = [
-            values[k][f_index]
-            for k in values
-            if k[t_i] is not None and k[:t_i] + k[t_i + 1 :] == rest and k[t_i] <= b
-        ]
+        raw = [values[k][f_index] for k in added if k[:t_i] + k[t_i + 1 :] == rest and k[t_i] <= b]
         parts = [x for x in (num(r) for r in raw) if x is not None]
         return _loosened(sum(parts) if parts else None, raw)
 
