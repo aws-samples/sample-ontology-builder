@@ -224,7 +224,7 @@ def _dimension_names(snapshot: KnowledgeSnapshot | None, d: Dimension) -> list[s
 
 
 def _grain(d: Dimension) -> Hashable:
-    return _key(d, leave={"label", "fill"})
+    return _key(d, leave={"label", "fill", "blank"})
 
 
 def _periods(spec: QuerySpec) -> list[str]:

@@ -1011,13 +1011,15 @@ class BoundRoster:
     """The things a breakdown asks every one of (definition table roster.every): the rows of
     `table`, which registers them, read by its rules and the question's conditions on them
     (`filters`). `keys`: each dimension's index, its column and the name shown beside it, as
-    a row of `table` holds them."""
+    a row of `table` holds them. `blank`: the breakdowns that ask for the figures of a thing
+    no row is counted for to be left empty (Dimension.blank); none: a count or a sum is 0."""
 
     table: BoundTable
     keys: tuple[tuple[int, BoundColumn, BoundColumn | None], ...]
     filters: tuple[tuple[SpecPath, BoundCondition], ...]
     rules: tuple[BoundRule, ...]
     source: frozenset[SpecPath]
+    blank: frozenset[SpecPath] = frozenset()
 
 
 @dataclass(frozen=True)

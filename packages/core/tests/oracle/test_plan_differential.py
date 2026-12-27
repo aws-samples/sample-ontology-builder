@@ -91,6 +91,7 @@ from oracle.generator import (
     rank_example,
     ratio_draws,
     role_example,
+    rostered_blank_example,
     rostered_example,
     rostered_over_two_example,
     rostered_role_example,
@@ -372,6 +373,27 @@ def test_every_one_over_two_tables_figures_answers_as_the_interpreter_counts():
     assert kinds["match"] >= n * 2 // 5, dict(kinds)
     shown = ("player_id", "country", "player_id.country")
     assert all(features[f"roster.over.two.{f}"] for f in shown), dict(features)
+
+
+def test_every_one_left_empty_where_it_has_no_row_answers_as_the_interpreter_counts():
+    """Definition table roster.every, the figures of a thing of no row asked to be blank."""
+    kinds: Counter = Counter()
+    features: Counter = Counter()
+    wrong = []
+    n = max(300, N // 4)
+    for i in range(n):
+        ex = rostered_blank_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind == "match":
+            features.update(f for f in ex.features if f.startswith("roster."))
+        if out.kind in ("mismatch", "compiled_undefined", "crash"):
+            wrong.append((i, out.kind, out.detail[:300]))
+    print("every one, blank:", dict(kinds), dict(sorted(features.items())))
+    assert not wrong, wrong[:5]
+    assert kinds["match"] >= n * 2 // 5, dict(kinds)
+    ways = ("blank", "over", "over.two", "role.named", "tree")
+    assert all(features[f"roster.{f}"] for f in ways), dict(features)
 
 
 def test_a_population_picked_first_answers_as_the_interpreter_counts():

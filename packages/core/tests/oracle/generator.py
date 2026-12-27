@@ -2067,6 +2067,18 @@ def rostered_over_two_example(c: Chooser, w: World | None = None) -> Example:
     return Example(w, q, feats)
 
 
+def rostered_blank_example(c: Chooser) -> Example:
+    """Every one of the things a breakdown is by, the figures of those of no row left empty
+    (definition table roster.every): any example of the three before, each breakdown asked for
+    every one asking so too, or one of them."""
+    ex = c.pick([rostered_example, rostered_over_two_example, rostered_role_example])(c)
+    asked = [i for i, d in enumerate(ex.spec.dimensions) if d.fill]
+    blank = asked if c.chance(0.5) else [c.pick(asked)]
+    dims = [d.model_copy(update={"blank": i in blank}) for i, d in enumerate(ex.spec.dimensions)]
+    spec = ex.spec.model_copy(update={"dimensions": dims})
+    return Example(ex.world, spec, {*ex.features, "roster.blank"})
+
+
 # What a subject's rows of each table can come to (definition table rows_in.having): an
 # aggregation and its column (None: the rows counted).
 HAVING_FIGURES = {

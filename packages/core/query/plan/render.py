@@ -1204,7 +1204,8 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             named = registered.table.label or registered.table.name
             breakdowns = inner_dimensions if id(n) in under else dimensions
             by = ", ".join(dict.fromkeys(breakdowns[k.dimension].label for k in _keys_of(n)))
-            said.add(n, note("roster.every", table=named, breakdown=by))
+            code = "roster.every_blank" if n.blank else "roster.every"
+            said.add(n, note(code, table=named, breakdown=by))
         elif isinstance(n, Derive):
             # An inner query's (over) places its own rows, by its own figures.
             _derived_notes(said, n, spec.inner if id(n) in under and spec.inner else spec)

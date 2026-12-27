@@ -378,8 +378,10 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # rows they reach. Several breakdowns asked for every one are by the things all of them may
 # be read to be of. The period, a figure's own conditions and those of the counted rows say
 # nothing of which things there are. Every other breakdown is read on the same row. A thing
-# no counted row is of holds what a group of no row of a figure does (D6); a row of the
-# table of no value in any breakdown is no thing, and a group of no registered thing stays.
+# no counted row is of holds what a group of no row of a figure does (D6), or, asked to be
+# left empty, a value in none of its figures (one that some figure counts a row of holds what
+# D6 says in every other); a row of the table of no value in any breakdown is no thing, and a
+# group of no registered thing stays.
 # Over an inner query (D20) the outer breakdown is the inner one it takes, the inner
 # conditions the question's; an inner query asked every one has a row of each, which the outer
 # question reads again as any other. Not defined: beside a time bucket or a breakdown of anything
@@ -6781,6 +6783,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             # breakdown they are in no group (decided, §2.3: no NULL group, a note).
             for key in [k for k in keys if k[i] is None]:
                 del keys[key]
+    left_empty: set[tuple] = set()  # D45: the things of no row whose figures are asked blank
     if every:
         things = ctx.things
         if things is None:
@@ -6789,6 +6792,8 @@ def aggregated_answer(ctx: Context) -> Answer:
             counted_tables = {f.table for f in everything}
             tied = {Presence(ctx, t, r).subject for t in counted_tables for r in spec.rows_in}
             things = registered(data, dims, spec.filters, counted_tables, tied)
+        if any(d.blank for d in spec.dimensions):
+            left_empty = {thing for thing in things if thing not in keys}
         keys.update(dict.fromkeys(things, True))
     first = (  # with no period, the calendar's first bucket: of the figures' rows, else of
         # the question's (the buckets between the two are BEFORE, read either way)
@@ -6884,7 +6889,7 @@ def aggregated_answer(ctx: Context) -> Answer:
     values: dict[tuple, list[Any]] = {}
     for key in keys:
         values[key] = [None] * len(resolved)
-        for f in base:
+        for f in base if key not in left_empty else ():
             values[key][f.index] = overall_cell(f, key) if f.index in keeps else cell(f, key)
 
     def series(at: int, key: tuple, b: date) -> Any:

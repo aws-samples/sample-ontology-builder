@@ -937,13 +937,15 @@ class Roster(Part):
     """The figures' groups met with every one of the things they are by (definition table
     roster.every): `every`, the table that registers them grouped by the same keys, of no
     figure; a thing no row is counted for is a row, each of the `figures` 0 or of no value
-    by §2.3's rule. A group of no thing registered (no key, one the table does not hold)
-    stays as it is; a row of the things of no value in any key is none of them."""
+    by §2.3's rule, none of any value where the question asks for it so (`blank`). A group of
+    no thing registered (no key, one the table does not hold) stays as it is; a row of the
+    things of no value in any key is none of them."""
 
     input: Project | Meet
     every: Project
     on: tuple[str, ...]
     figures: tuple[MetFigure, ...]
+    blank: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.input, Meet) and not is_part(self.input):
@@ -957,6 +959,8 @@ class Roster(Part):
             _refuse(self, "the things hold the breakdown's keys and no figure")
         if any(f.coverage is not None or f.dated for f in self.figures):
             _refuse(self, "every one of the things is asked of no time bucket")
+        if self.blank and any(f.adds for f in self.figures):
+            _refuse(self, "a figure left empty where a thing has no row is never 0 there")
 
 
 def _first(p: Project | Combine) -> Project:

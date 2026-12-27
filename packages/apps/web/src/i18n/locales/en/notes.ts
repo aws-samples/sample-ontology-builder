@@ -194,6 +194,8 @@ export default {
       '{{reference}}: the documents {{documents}} give rules that read it through different relations, so neither was followed. Please check which document is right.',
     route_partial:
       '{{reference}}: the rule given in {{documents}} is for only some of the rows, or for rows that could not be determined, so it was not followed.',
+    whole_list:
+      "{{breakdown}}: those with no matching rows are listed too, as the rule of the document '{{document}}' says (source-based, not approved).",
   },
   join: {
     selected: '{{reference}}: calculated using the {{relationship}} relationship.',
@@ -326,6 +328,8 @@ export default {
   roster: {
     every:
       'Every {{breakdown}} in {{table}} was computed, including those with no matching rows. For those, counts and sums are 0, and values that cannot be computed, such as an average or a ratio, are left empty.',
+    every_blank:
+      'Every {{breakdown}} in {{table}} was computed, including those with no matching rows. The figures of those are left empty, not written as 0.',
   },
   empty: {
     snapshot:

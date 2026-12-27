@@ -134,10 +134,11 @@ from core.sqltree import DIALECT
 
 def unconsumed(plan: Part, spec: BoundSpec) -> list[str]:
     used = consumed(plan)
-    # Every one there is (fill) is what a calendar or a roster adds: the grouping its breakdown
-    # makes reads the breakdown, never that.
+    # Every one there is (fill), and what one of none shows (blank), is what a calendar or a
+    # roster adds: the grouping its breakdown makes reads the breakdown, never that.
+    added = (".fill", ".blank")
     return sorted(
-        p for p in spec.set_fields if not (p in used if p.endswith(".fill") else covers(used, p))
+        p for p in spec.set_fields if not (p in used if p.endswith(added) else covers(used, p))
     )
 
 
@@ -712,6 +713,8 @@ def _check_roster(roster: Roster, spec: BoundSpec) -> None:
     figures = {o.name for o in _first_part(roster.input).outputs} - set(roster.on)
     if isinstance(roster.input, Project) and {f.name for f in roster.figures} != figures:
         raise PlanBug("bug.roster", detail="figures")
+    if roster.blank is not bool(asked.blank):
+        raise PlanBug("bug.roster", detail="blank")
 
 
 def _first_part(rows: Project | Meet) -> Project:

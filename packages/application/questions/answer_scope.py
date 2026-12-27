@@ -730,6 +730,7 @@ COMPUTED_NOTES = frozenset(
         "across.met",
         "across.met_along",
         "roster.every",  # the table whose rows its SQL lists every one of
+        "roster.every_blank",
         "empty.snapshot",
         "empty.snapshot_days",
         "empty.snapshot_average",
@@ -839,6 +840,7 @@ SAID_NOTES = frozenset(
         "document.route",  # a document's name and the reference read by its rule
         "document.route_conflict",  # the documents' names whose rules disagree
         "document.route_partial",  # the documents' names whose rules are of other rows too
+        "document.whole_list",  # the name of the document whose rule has every one listed
         # The person's cut identifier, and the value of the rows it matched.
         "answer.prefix_read",
         "answer.prefix_read_one",

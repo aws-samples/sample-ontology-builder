@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from core.knowledge.model import MetricKnowledge, TermKnowledge, TermRef
 from core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
@@ -363,6 +364,78 @@ def test_the_ones_are_met_by_a_key_of_one_kind(counted, registered, met):
     assert answer(asked, rows, known) == [(1, 2), (2, 1), (3, 0), (4, 0), (7, 1), (None, 1)]
 
 
+EMPTY = NAMED.model_copy(update={"blank": True})
+
+
+def test_no_figure_of_one_without_a_row_has_a_value_where_that_is_asked():
+    """A document that has every one listed may have one with nothing left empty, "not written
+    as 0": a count and a sum of no rows are then of no value, as an average is."""
+    asked = spec([COUNT, FEES, HOURS], [EMPTY])
+    assert answer(asked) == [
+        ("Alder", 2, 40.0, 2.0),
+        ("Birch", 1, 5.0, None),
+        ("Cedar", None, None, None),
+        ("Dogwood", None, None, None),
+        (None, 2, 9.0, 3.0),
+    ]
+    [said] = [n for n in compiled(asked).notes if n.code.startswith("roster.")]
+    assert said.code == "roster.every_blank"
+    assert said.params == {"table": "shops", "breakdown": "shop"}
+    # One with a row that a figure's own condition leaves out has rows: none of them is 0.
+    chains = COUNT.model_copy(update={"filters": [where("x.repairs", "kind", "chain")]})
+    assert answer(spec([chains], [EMPTY])) == [
+        ("Alder", 1),
+        ("Birch", 0),
+        ("Cedar", None),
+        ("Dogwood", None),
+        (None, 0),
+    ]
+    # So has one that a row of the other table is counted for.
+    assert answer(spec([COUNT, SEEN], [EMPTY])) == [
+        ("Alder", 2, 1),
+        ("Birch", 1, 0),
+        ("Cedar", 0, 2),
+        ("Dogwood", None, None),
+        (None, 2, 0),
+    ]
+
+
+def test_what_is_made_of_a_figure_left_empty_is_empty_and_it_meets_no_condition():
+    share = Measure(label="share", derive=Derived(op="share", of=0))
+    rank = Measure(label="rank", derive=Derived(op="rank", of=0, lowest=False))
+    registered = where("x.shops", "shop_id", "", op="is not null")
+    asked = spec([COUNT, share, rank], [EMPTY], filters=[registered])
+    assert answer(asked) == [
+        ("Alder", 2, round(2 / 3, 6), 1),
+        ("Birch", 1, round(1 / 3, 6), 2),
+        ("Cedar", None, None, None),
+        ("Dogwood", None, None, None),
+    ]
+    few = [MeasureCompare(measure=0, op="<", value=2)]
+    assert answer(spec([COUNT], [EMPTY], filters=[registered], compare=few)) == [("Birch", 1)]
+    # None of them is the first or the last by it.
+    assert answer(spec([COUNT], [EMPTY], filters=[registered], top=Top(n=1, lowest=True))) == [
+        ("Birch", 1)
+    ]
+
+
+def test_a_figure_is_left_empty_by_the_code_alone():
+    """What a table writes for one with nothing is read of the document that has it listed: a
+    writer is shown no such field, and one it writes is refused."""
+    said = EMPTY.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+    assert said["blank"] is True and Dimension.model_validate(said) == EMPTY
+    with pytest.raises(ValidationError, match="blank is server-issued"):
+        Dimension.model_validate(said, context={"model": True})
+    assert "blank" not in Dimension.model_json_schema()["properties"]
+    assert "blank" not in NAMED.model_dump(mode="json")
+    # Said of a breakdown that lists only those counted, it is read by no part of the plan.
+    alone = EMPTY.model_copy(update={"fill": False})
+    with pytest.raises(PlanBug) as error:
+        compiled(spec([COUNT], [alone]))
+    assert error.value.code == "bug.unconsumed"
+    assert error.value.params == {"fields": "dimensions[0].blank"}
+
+
 def test_what_is_made_of_the_groups_is_made_of_every_one():
     share = Measure(label="share", derive=Derived(op="share", of=0))
     rank = Measure(label="rank", derive=Derived(op="rank", of=0, lowest=False))
@@ -598,6 +671,30 @@ def test_a_question_over_an_inner_query_shows_every_one_of_the_inner_breakdown()
     others = [where("over", "d0", "s2", op="!=")]
     twice = over({"dimensions": EACH_KIND, "filters": [north]}, [every], filters=others)
     assert [r[0] for r in answer(twice)] == ["s1"]
+
+
+def test_an_inner_query_leaves_one_without_a_row_empty_where_that_is_asked():
+    """Of the outer figures: summed over the inner ones, none of a shop of no repair is 0."""
+    every = Dimension(table="over", column="d0", label="shop", fill=True, blank=True)
+    asked = over({"dimensions": EACH_KIND}, [every])
+    assert [(r[0], *r[-2:]) for r in answer(asked)] == [
+        ("s1", 2, 40.0),
+        ("s2", 1, 5.0),
+        ("s3", None, None),
+        ("s4", None, None),
+        ("s7", 1, 7.0),
+        (None, 1, 2.0),
+    ]
+    assert "roster.every_blank" in {n.code for n in compiled(asked).notes}
+    # Of two tables' figures: a shop of a visit and no repair has rows.
+    region = Dimension(table="over", column="d1", label="region", fill=True, blank=True)
+    met = met_over([shop(table_="x.shops", fill=False), REGION], [region])
+    assert answer(met) == [
+        ("east", None, None, None),
+        ("north", 3, 1, 3.0),
+        ("south", 0, 2, 0.0),
+        (None, 2, 0, None),
+    ]
 
 
 def met_over(dimensions, asked, **fields) -> QuerySpec:
@@ -1299,6 +1396,11 @@ def test_a_plan_whose_registered_ones_are_not_the_ones_asked_is_a_bug_said_by_it
     assert broken(figures=roster.figures[:1]) == {"detail": "figures"}
     more = replace(roster.figures[0], name="m9")
     assert broken(figures=(*roster.figures, more)) == {"detail": "figures"}
+    # A count left empty that the question has as 0, or 0 where it is to be left empty.
+    empty = tuple(replace(f, adds=False) for f in roster.figures)
+    assert broken(blank=True, figures=empty) == {"detail": "blank"}
+    left_empty = replace(bound, roster=replace(bound.roster, blank=frozenset({"x"})))
+    assert broken(left_empty) == {"detail": "blank"}
 
 
 def _with(node, swap):

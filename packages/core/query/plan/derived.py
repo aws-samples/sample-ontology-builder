@@ -329,7 +329,8 @@ def _across(spec: BoundSpec, inner: bool) -> _Aggregated:
 def _rostered(spec: BoundSpec, base: _Aggregated) -> Roster:
     """Definition table roster.every: the figures' groups met with every row of the table
     that registers the things they are by, a figure of a thing no row is counted for as
-    §2.3 reads it where a part holds no row of a group (_met_figures)."""
+    §2.3 reads it where a part holds no row of a group (_met_figures), or of no value where
+    the breakdown asks for it so."""
     roster = spec.roster
     assert roster is not None
     unplanned = Unsupported("plan.unplanned", field=min(roster.source))
@@ -378,12 +379,15 @@ def _rostered(spec: BoundSpec, base: _Aggregated) -> Roster:
         figures += [MetFigure(name=r.name, adds=False) for r in base.rows.ratios]
     else:
         figures = _met_figures(own_figures(spec), base.rows, None, _tables_of([spec]))
+    if roster.blank:
+        figures = [replace(f, adds=False) for f in figures]
     return Roster(
         input=base.rows,
         every=every,
         on=tuple(k.name for k in keys),
         figures=tuple(figures),
-        source=roster.source,
+        blank=bool(roster.blank),
+        source=roster.source | roster.blank,
     )
 
 

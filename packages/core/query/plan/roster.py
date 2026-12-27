@@ -6,7 +6,8 @@ of the catalog: the one a breakdown's column is of, or the one a key of the coun
 names (`tickets.venue_id` names a row of `venues`). Its rows are read apart, by its own rules
 (I10) and the question's conditions on it, never its period or a condition on the counted
 rows (a branch with no loan in March is a branch), and met with the figures' groups
-(nodes.Roster): a figure that adds up is 0 for a thing no row counts, any other has no value.
+(nodes.Roster): a figure that adds up is 0 for a thing no row counts, any other has no value;
+none has, where the breakdown asks for it so (Dimension.blank).
 A question over an inner query is read through it: the inner breakdown its own takes as it
 is, and the inner conditions as its own.
 
@@ -164,6 +165,7 @@ def bound_roster(
         filters=tuple(own),
         rules=table_rules(snapshot, things),
         source=frozenset(f"{d.source}.fill" for d in asked),
+        blank=frozenset(f"{d.source}.blank" for d in asked if spec.dimensions[d.index].blank),
     )
 
 

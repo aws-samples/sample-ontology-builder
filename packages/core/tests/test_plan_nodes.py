@@ -397,6 +397,8 @@ def test_the_things_a_breakdown_is_by_are_its_keys_grouped_without_a_figure():
     _named(lambda: replace(roster, every=shown), "Roster", "grouped by the breakdown's keys")
     dated = replace(roster.figures[0], dated=("d0",))
     _named(lambda: replace(roster, figures=(dated,)), "Roster", "no time bucket")
+    counted = replace(roster.figures[0], adds=True)
+    _named(lambda: replace(roster, figures=(counted,), blank=True), "Roster", "never 0 there")
 
 
 def test_a_row_inside_periods_is_tied_by_as_many_columns_on_each_side():

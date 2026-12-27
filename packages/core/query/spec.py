@@ -1599,6 +1599,10 @@ class Dimension(BaseModel):
         "보일 때(등록된 지점 전부): 질문이나 그 묶음에 대한 document_rules가 모두 보이라고 할 "
         "때만. 함께 쓰는 다른 기준은 같은 항목의 컬럼뿐",
     )
+    # With `fill`: no figure of a thing that no row is counted for has a value, a count or a sum
+    # no more than an average (definition table roster.every). Never the model's: set by the code
+    # where the document that has every one listed has it so (query/whole_list.py).
+    blank: SkipJsonSchema[bool] = Field(default=False, exclude_if=lambda value: not value)
     labels: Labels | None = Field(
         default=None,
         description="행마다 조건으로 고르는 이름표로 나누거나 보일 때(구간·등급의 이름): "
@@ -1611,6 +1615,12 @@ class Dimension(BaseModel):
     definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
     # "<id>@<digest>" on a breakdown the code expanded from one. Never the model's.
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+
+    @model_validator(mode="after")
+    def _blank_by_the_code(self, info: ValidationInfo) -> Self:
+        if self.blank and (info.context or {}).get("model"):
+            raise PydanticCustomError("blank_server_only", "blank is server-issued")
+        return self
 
 
 RelativeKind = Literal[
