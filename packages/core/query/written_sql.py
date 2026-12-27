@@ -1295,10 +1295,13 @@ class _Figures:
         distinct = isinstance(inside, exp.Distinct)
         if distinct:
             if len(inside.expressions) != 1:
+                self._no_pairs(e, exp.Tuple(expressions=inside.expressions))
                 raise NotComputed(read._written(e))
             inside = _open(inside.expressions[0])
         # "CASE WHEN ... THEN x END": x of the rows it holds on.
         inside, when = self._of_some(inside)
+        if distinct:
+            self._no_pairs(e, inside)
         kept += [read._rows(w) for w in when]
         if _is_each(numbered := read._of_one(self._as_a_number(inside))):
             if distinct or kept or type(e) not in _AGGREGATES:
@@ -1342,6 +1345,20 @@ class _Figures:
                 return self._rows_counted(kept, None, e)
             raise NotComputed(read._written(e))
         return self._over(self._home(number), kept, aggregation=aggregation, expression=number)
+
+    def _no_pairs(self, e: exp.Expr, inside: exp.Expr) -> None:
+        """Tells how the different values of several columns of a table together are counted
+        ("by site and day"), where `e` counts them. Not of the numbers of each thing: those
+        rows are of one of each pair of that thing's own."""
+        if not isinstance(e, exp.Count) or self.key is not None:
+            return
+        of = [*_put_together(inside)]
+        columns = [self.reader._column(_uncast(x)) for x in of]
+        if any(c is None for c in columns) or any(map(self.reader._times.cut, of)):
+            return
+        named = {(c.table, c.column) for c in columns if c is not None}
+        if len(named) > 1 and len({table for table, _ in named}) == 1:
+            raise NotRead(f"{self.reader._written(e)}: {_PAIRS}")
 
     def _as_a_number(self, e: exp.Expr) -> exp.Expr:
         """`e` with no cast to a number around it."""
@@ -1553,6 +1570,11 @@ _NOW = (exp.CurrentTimestamp, exp.Localtimestamp)
 _ROW_PICKED = (
     "which of a thing's several rows counts is told in `one_row`, by what those rows are alike in "
     "and in what order they come, and the rest is written as if the table held that row alone"
+)
+_PAIRS = (
+    "the different values of several columns together are counted by the one row of each, told in "
+    "`one_row`: its `each` holds those columns, its `order` is empty where the words say no more, "
+    "and COUNT(table.*) counts the rows it leaves"
 )
 # How long a time is: its days by the calendar, its seconds by the clock.
 type _Length = tuple[Decimal, Decimal]
@@ -1919,6 +1941,24 @@ def _open(e: exp.Expr) -> exp.Expr:
     while isinstance(e, exp.Paren):
         e = e.this
     return e
+
+
+def _put_together(e: exp.Expr) -> Iterator[exp.Expr]:
+    """The values that a row of several is made of, or a text they are written into; a value
+    by itself."""
+    e = _open(e)
+    while isinstance(e, exp.Cast) and _to_day(e) is None:
+        e = _open(e.this)
+    if isinstance(e, exp.DPipe):
+        parts = [e.this, e.expression]
+    elif isinstance(e, exp.Tuple | exp.Struct | exp.Concat | exp.ConcatWs):
+        parts = e.expressions
+    else:
+        if not isinstance(e, exp.Literal):
+            yield e
+        return
+    for part in parts:
+        yield from _put_together(part)
 
 
 def _uncast(e: exp.Expr) -> exp.Expr:

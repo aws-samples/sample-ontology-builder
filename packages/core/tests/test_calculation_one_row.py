@@ -1024,6 +1024,41 @@ def test_a_row_picked_in_the_sql_is_told_to_one_row(sql):
     assert list(found) == ["sql"] and "is told in `one_row`" in found["sql"]
 
 
+BY_TEXT = "CONCAT(notes.tower_id, '|', CAST(notes.day AS VARCHAR))"
+
+
+@pytest.mark.parametrize(
+    ("sql", "told"),
+    [
+        ("COUNT(DISTINCT CAST(notes.tower_id AS VARCHAR) || '|' || CAST(notes.day AS VARCHAR))", 1),
+        (f"COUNT(DISTINCT {BY_TEXT}) FILTER (WHERE notes.state = 'M')", 1),
+        (f"COUNT(DISTINCT CASE WHEN notes.state = 'M' THEN ({BY_TEXT}) END)", 1),
+        ("COUNT(DISTINCT CONCAT_WS('|', notes.tower_id, notes.day, notes.ringer_id))", 1),
+        ("COUNT(DISTINCT (notes.tower_id, notes.day))", 1),
+        ("COUNT(DISTINCT ROW(notes.tower_id, notes.day))", 1),
+        ("COUNT(DISTINCT notes.tower_id, notes.day)", 1),
+        # One column, of two tables, a day of a time, what is no column, and all of them.
+        ("COUNT(DISTINCT notes.tower_id || '|')", 0),
+        ("COUNT(DISTINCT notes.tower_id || CAST(notes.tower_id AS VARCHAR))", 0),
+        ("COUNT(DISTINCT CONCAT(notes.day, CAST(towers.bells AS VARCHAR)))", 0),
+        ("COUNT(DISTINCT CONCAT(notes.tower_id, CAST(DATE(notes.noted_at) AS VARCHAR)))", 0),
+        ("COUNT(DISTINCT CONCAT(notes.tower_id, notes.day, COALESCE(notes.ringer_id, '-')))", 0),
+        (f"COUNT({BY_TEXT})", 0),
+        ("MAX(DISTINCT notes.tower_id, notes.day)", 0),
+        # Of each thing, the pairs are its own.
+        (f"MAX(EACH(notes.ringer_id, COUNT(DISTINCT {BY_TEXT})))", 0),
+    ],
+)
+def test_different_pairs_counted_in_the_sql_are_told_to_one_row(sql, told):
+    found = read_as(MISSED_DAY["en"], made(sql, codes=[OF_MISSED]))
+    if told:
+        assert isinstance(found, list) and [f.code for f in found] == ["sql"]
+        assert "told in `one_row`: its `each` holds those columns" in found[0].said
+    else:
+        said = "".join(f.said for f in found) if isinstance(found, list) else str(found)
+        assert "one_row" not in said
+
+
 def test_other_numbers_of_each_thing_and_ranks_of_all_are_none_of_a_row_picked():
     for sql in (
         "notes.strokes = EACH(notes.ringing_no, MAX(notes.noted_at))",

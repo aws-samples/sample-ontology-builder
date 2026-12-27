@@ -609,7 +609,7 @@ def read(kind: str, sql: str):
         ("figures", "SUM(DISTINCT checks.heat)"),
         ("figures", "VAR_POP(DISTINCT checks.heat)"),
         ("figures", "STDDEV_SAMP(1)"),
-        ("figures", "COUNT(DISTINCT CONCAT(checks.state, checks.machine_id))"),
+        ("figures", "COUNT(DISTINCT CONCAT(checks.state, '-', UPPER(checks.machine_id)))"),
         ("figures", "SUM(checks.heat) OVER (PARTITION BY checks.machine_id)"),
         ("figures", "APPROX_PERCENTILE(checks.heat, 0.33)"),
     ],
