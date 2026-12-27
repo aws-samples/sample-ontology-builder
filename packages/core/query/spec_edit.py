@@ -10,23 +10,30 @@ its measures, grain, conditions, order and top as they were. A part the edit no 
 holds and `changed` does not list is sent back once with the reading's other repairs, and
 said on the answer (`sent_back.unkept`); only adding is not listed.
 
-What is compared, each by structure, never by words:
+What is compared, each by structure, never by words, and by what it is, however its writer wrote
+it (spec_forms):
 
-- `definition`: every held definition the previous spec refers to is still referred to;
+- `definition`: every held definition the previous spec refers to is still referred to, or what it
+  says is written out; and every concept people defined that it counts within, or outside of,
+  still is one (defined_concepts: the code places what it says by the word alone);
 - `period`: a period the previous spec counts by (its days, column and calendar; the words
-  quoting it aside), its own or that of the rows it counts within, is still one;
+  quoting it aside), its own or that of the rows it counts within, is still one, or its days are
+  what conditions keep;
 - `subject`: every condition on a column every row of it holds (`required`) is still one, and so
   is all else that keeps its rows (`_kept`, `_compared`): conditions held to as one (one of
   several, none of several, numbers compared), rows a thing has elsewhere or has none of, days
-  from another date, and what a group's figure is held to;
-- `grain`: every dimension it groups by (its column, time_grain, bins, labels) still is;
+  from another date or while a row elsewhere lasts, and what a group's figure is held to. Of the
+  question, of the inner one whose rows it counts, and of one figure alone while that is asked;
+- `grain`: every dimension it groups by (its column, time_grain, bins, labels) still is, and what
+  makes a row of its inner question, where the edit has one;
 - `measures`: every measure (its metric or the figure that is, its aggregation, column, figure:
   canonical, a held definition by its id; one made of others by what those are, wherever they
   stand) is still one, the digits it is shown with aside;
 - `order`: its sort and its top's direction rank by the same measure the same way, where the
   edit still has what they rank by (an order given to rows that had none is added); an edit that
   asks for no order is read by the one its rows stand in (`_moved`);
-- `limit`: its top keeps the same number of rows, and that of each group.
+- `limit`: its top keeps the same number of rows, that of each group and that of the inner
+  question, and those before the first shown are still left out.
 
 An edit whose inner question is the one before, asked over again ("and on average over all of
 them?"), holds what that one does.
@@ -46,34 +53,62 @@ one by one.
 (2026-12-27: of 390 turns, 32 were sent back for parts left out, 20 s each. Of 67 such readings,
 run on the data, 27 were right before they were sent back and 27 after, one gained and one lost;
 59 of the 67 held what they were told of in an inner question, or had said they changed it, under
-another kind or by another name.)
+another kind or by another name. 2026-12-28: of the 437 edits written in three full runs, 62 were
+told of a part, 36 of those for the way it was written alone: 26 are now. What is compared since,
+one figure's own conditions and all that an inner question holds, was left out unsaid by none.)
 """
 
 import json
 import re
 from collections.abc import Collection, Hashable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from functools import cached_property
+from typing import Any, cast
 
 from pydantic import BaseModel, Field
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.knowledge.sql import is_time
+from core.query.defined_concepts import uses
 from core.query.held import HeldDefinition, split_tag
-from core.query.plan.held import canonical, collapsed, referenced, tagged
+from core.query.over_columns import INNER_NAME
+from core.query.plan.held import canonical, referenced, tagged
+from core.query.plan.periods import Days
 from core.query.spec import (
     Condition,
     ConditionTree,
     Dimension,
+    During,
     InnerQuery,
     Measure,
     NumbersCompared,
     OrderKey,
+    Period,
     QuerySpec,
+    RelativePeriod,
     RowsIn,
     Window,
-    of_measures_at,
-    required,
+)
+from core.query.spec_forms import (
+    INNER,
+    Filter,
+    Form,
+    Forms,
+    Place,
+    Question,
+    as_there,
+    compared,
+    days_of,
+    days_on,
+    definitions_in,
+    dimension_of,
+    each_of,
+    key_of,
+    measure_of,
+    place_of,
+    ranked_of,
+    read_on,
+    said_by,
 )
 from core.query.told_parts import spoken
 
@@ -138,68 +173,16 @@ def edit_of(given: Any) -> SpecEdit | None:
     return SpecEdit(edits_previous=given.get("edits_previous") is True, changed=found)
 
 
-def _key(value: BaseModel, *, leave: set[str]) -> str:
-    return json.dumps(
-        value.model_dump(mode="json", exclude_defaults=True, exclude=leave), sort_keys=True
-    )
-
-
-# Of a measure, what is not what it computes: its label and digits, its own conditions and what
-# it says it reads.
-_ASIDE = {"label", "decimals", "stated", "filters", "rows_in", "used_terms", "excluded_terms"}
-# How far a measure made of others that are made of others is followed.
-_STEPS = 8
-
-
-def _measure(spec: QuerySpec | InnerQuery, m: Measure, steps: int = 0) -> Hashable:
-    """What a measure of a spec computes: one made of others, of what those compute, wherever
-    among the spec's they stand (a measure added before them moves their places)."""
-    read: list[int] = []
-
-    def at(place: int) -> int:
-        if place not in read:
-            read.append(place)
-        return read.index(place)
-
-    def computed(place: int) -> Hashable:
-        if not 0 <= place < len(spec.measures) or steps == _STEPS:
-            return place
-        return _measure(spec, spec.measures[place], steps + 1)
-
-    figure = canonical(m.expression) if m.expression is not None else None
-    whole = [m.overall.within] if m.overall is not None else []
-    groups = tuple(_dimension(spec, i) for within in whole for i in within)
-    if m.derive is not None and m.derive.within is not None:
-        groups = (_dimension(spec, m.derive.within),)
-    placed = of_measures_at(m, at)
-    # (Its groups are told as what they are, above.)
-    leave = {name: True for name in (*_ASIDE, "expression")}
-    leave |= {name: {"within"} for name in ("overall", "derive")}
-    key = json.dumps(
-        placed.model_dump(mode="json", exclude_defaults=True, exclude=leave), sort_keys=True
-    )
-    return (key, figure, groups, tuple(computed(place) for place in read))
-
-
-def _as_measured[S: (QuerySpec, InnerQuery)](spec: S, metrics: Mapping[str, MetricKnowledge]) -> S:
-    """A spec with each metric that is one figure of a table's rows, and no more, as that
-    figure: a writer names the metric or writes what it computes."""
-
-    def measured(m: Measure) -> Measure:
-        metric = metrics.get(m.metric or "")
-        if metric is None or metric.filters or metric.divide_by:
-            return m
-        own = {"table": metric.table, "aggregation": metric.aggregation}
-        return m.model_copy(update={**own, "column": metric.target_column, "metric": None})
-
-    return spec.model_copy(update={"measures": [measured(m) for m in spec.measures]})
+# What a part is told of by, and what it is called.
 
 
 def _said_measure(m: Measure) -> str:
-    """A measure as its writer is told of it: a figure made of several columns by its label."""
+    """A measure as its writer is told of it: a figure made of several columns, or a held
+    definition's over many rows, by its label."""
     if m.expression is not None and m.expression.definition is not None:
         return f"{m.aggregation}({m.expression.definition})"
-    if m.metric is None and m.column is None and (m.expression or m.derive or m.labels):
+    made = m.expression or m.derive or m.labels or m.definition
+    if m.metric is None and m.column is None and made:
         return f"'{m.label}'"
     return m.metric or f"{m.aggregation}({m.column or '*'})"
 
@@ -223,16 +206,13 @@ def _dimension_names(snapshot: KnowledgeSnapshot | None, d: Dimension) -> list[s
     return [d.label, *_column_names(snapshot, d.table, d.column)]
 
 
-def _grain(d: Dimension) -> Hashable:
-    return _key(d, leave={"label", "fill", "blank"})
+def _periods(spec: QuerySpec | InnerQuery) -> list[Period | RelativePeriod]:
+    """The periods a question counts its rows by: in days, or relative to now."""
+    relative = spec.period_relative if isinstance(spec, QuerySpec) else None
+    return [p for p in (spec.period, relative) if p is not None]
 
 
-def _periods(spec: QuerySpec) -> list[str]:
-    """The periods a spec counts its rows by, each as it is told of: its own, in days or relative
-    to now, and that of the rows it counts within."""
-    within = spec.over.period if spec.over is not None else None
-    held = (p for p in (spec.period, spec.period_relative, within) if p is not None)
-    return [_key(p, leave={"quote", "year_said"}) for p in held]
+# The order its rows are in.
 
 
 def _order(spec: QuerySpec) -> Hashable:
@@ -240,136 +220,21 @@ def _order(spec: QuerySpec) -> Hashable:
     if spec.dimension_order is not None:
         order = spec.dimension_order
         if order.dimension < len(spec.dimensions):
-            return (_dimension(spec, order.dimension), order.descending)
+            return (dimension_of(spec, order.dimension), order.descending)
     if spec.newest_period_first:
         return ("calendar", "newest_first")
     if spec.sort is not None:
         keys = [(_ordered(spec, k), k.turned) for k in spec.sort.by]
         return keys[0] if len(keys) == 1 else tuple(keys)
     if spec.top is not None:
-        return (_ranked(spec, spec.top.measure), spec.top.lowest)
+        return (ranked_of(spec, spec.top.measure), spec.top.lowest)
     return None
-
-
-def _conditions(filters: Sequence[Condition | ConditionTree]) -> dict[Hashable, Condition]:
-    # A condition the code placed (a defined concept's) is the code's to place again.
-    return {canonical(c): c for c in required(filters) if c.defined is None}
-
-
-def _trees(filters: Sequence[Condition | ConditionTree]) -> dict[Hashable, ConditionTree]:
-    """The conditions the rows are held to as one, none of which each row has to hold by itself
-    (required): one of several, none of several, two numbers or columns of a row compared. A held
-    definition is one of its own, and what the code placed is the code's to place again."""
-    found: dict[Hashable, ConditionTree] = {}
-    for c in filters:
-        if isinstance(c, Condition) or c.definition is not None:
-            continue
-        if c.all_of:
-            found |= _trees(c.all_of)
-        elif not any(isinstance(p, Condition) and p.defined for p in _parts(c)):
-            found[canonical(c)] = c
-    return found
-
-
-@dataclass(frozen=True)
-class _Kept:
-    """What a spec keeps its rows by that is no condition each of them holds by itself: what it
-    is (`whole`), or its kind and the conditions it is made of (`own`, `parts`); what it reads
-    (`of`); as its writer is told of it, and what it is called."""
-
-    whole: Hashable
-    own: Hashable
-    parts: frozenset[Hashable]
-    of: Hashable
-    said: str
-    called: tuple[str | None, ...] = ()
-
-    def held_by(self, now: _Kept) -> bool:
-        """Whether another is it, or is made of all it was and of more: what an edit only adds to
-        is not listed ("customers of no order", then "web orders only")."""
-        return self.whole == now.whole or (self.own == now.own and self.parts <= now.parts)
-
-
-def _read(part: BaseModel) -> Hashable:
-    """The columns a part reads and the table whose rows it looks for: what it is about, whatever
-    it holds them to."""
-    places = {
-        (table, column)
-        for p in _parts(part)
-        if isinstance(table := getattr(p, "table", None), str)
-        and isinstance(column := getattr(p, "column", None), str)
-    }
-    return ("rows", part.table) if isinstance(part, RowsIn) else frozenset(places)
-
-
-def _kept(
-    spec: QuerySpec | InnerQuery,
-    snapshot: KnowledgeSnapshot | None,
-    terms: Mapping[str, str],
-    *,
-    dates: bool,
-) -> list[_Kept]:
-    """The conditions a spec holds rows to as one, the rows elsewhere and the days from another
-    date it keeps them by; without `dates`, whatever days those are of."""
-    # A number compared is called what the figure computed so is.
-    figures = [(canonical(m.expression), m.label) for m in spec.measures if m.expression]
-    found: list[_Kept] = []
-    for key, c in _trees(spec.filters).items():
-        computed = {canonical(p.expression) for p in _parts(c) if isinstance(p, NumbersCompared)}
-        # A definition within it, by its id and its word.
-        held = [p.definition for p in _parts(c) if isinstance(p, ConditionTree) and p.definition]
-        called = [*_names_within(snapshot, c), *(n for figure, n in figures if figure in computed)]
-        called += [name for i in held for name in (i, terms.get(i))]
-        kind: Hashable = "any_of" if c.any_of else "none_of" if c.none_of else key
-        made_of = frozenset(canonical(b) for b in (*c.any_of, *c.none_of))
-        said = f"condition {_said_condition(c, terms)}"
-        found.append(_Kept(key, kind, made_of, _read(c), said, tuple(called)))
-    leave: dict[str, Any] = {"filters": True, "period": {"quote", "year_said"} if dates else True}
-    for r in spec.rows_in:
-        if r.defined is None:
-            written = r.model_dump(mode="json", exclude_defaults=True, exclude=leave)
-            own = json.dumps(written, sort_keys=True)
-            held_to = frozenset(canonical(c) for c in r.filters)
-            called = _names_within(snapshot, r)
-            whole = (own, held_to)
-            found.append(_Kept(whole, own, held_to, _read(r), _said_rows(r), tuple(called)))
-    for w in spec.windows if dates else ():
-        days = _key(w, leave=set())
-        called = _names_within(snapshot, w)
-        found.append(_Kept(days, days, frozenset(), _read(w), _said_window(w), tuple(called)))
-    return found
-
-
-def _compared(
-    spec: QuerySpec | InnerQuery,
-) -> dict[tuple[Hashable, str, float | None, Hashable], tuple[Measure, str]]:
-    """What a spec holds its groups to: each figure compared, by what it computes, and as said."""
-    found: dict[tuple[Hashable, str, float | None, Hashable], tuple[Measure, str]] = {}
-    for c in spec.compare:
-        if not 0 <= c.measure < len(spec.measures):
-            continue
-        figure = spec.measures[c.measure]
-        other = _ranked(spec, c.other) if c.other is not None else None
-        by = _said_measure(figure) if c.other is None else f"{_said_measure(figure)} beside another"
-        said = f"condition {by} {c.op} {'' if c.value is None else c.value}".rstrip()
-        found[(_ranked(spec, c.measure), c.op, c.value, other)] = (figure, said)
-    return found
 
 
 def _ordered(spec: QuerySpec, key: OrderKey) -> Hashable:
     if key.measure is not None:
-        return _ranked(spec, key.measure)
-    return _dimension(spec, key.dimension or 0)
-
-
-def _dimension(spec: QuerySpec | InnerQuery, index: int) -> Hashable:
-    if index >= len(spec.dimensions):
-        return ("dimension", index)
-    return ("dimension", _key(spec.dimensions[index], leave={"label"}))
-
-
-def _ranked(spec: QuerySpec | InnerQuery, index: int) -> Hashable:
-    return _measure(spec, spec.measures[index]) if 0 <= index < len(spec.measures) else index
+        return ranked_of(spec, key.measure)
+    return dimension_of(spec, key.dimension or 0)
 
 
 # What rows in the order of their calendar periods are put in order by, whatever the periods are.
@@ -379,20 +244,20 @@ _CALENDAR = ("calendar",)
 def _ranked_by(spec: QuerySpec) -> set[Hashable]:
     """The measures and the dimensions its rows are put in order by (_order)."""
     if spec.dimension_order is not None and spec.dimension_order.dimension < len(spec.dimensions):
-        return {_dimension(spec, spec.dimension_order.dimension)}
+        return {dimension_of(spec, spec.dimension_order.dimension)}
     if spec.newest_period_first:
         return {_CALENDAR}
     if spec.sort is not None:
         return {_ordered(spec, key) for key in spec.sort.by}
-    return set() if spec.top is None else {_ranked(spec, spec.top.measure)}
+    return set() if spec.top is None else {ranked_of(spec, spec.top.measure)}
 
 
 def _shown(spec: QuerySpec) -> set[Hashable]:
     """The measures and the dimensions of a spec's own rows, as _ranked_by has them."""
-    grouped = {_dimension(spec, index) for index in range(len(spec.dimensions))}
+    grouped = {dimension_of(spec, index) for index in range(len(spec.dimensions))}
     if _in_time(spec):
         grouped.add(_CALENDAR)
-    return grouped | {_measure(spec, m) for m in spec.measures}
+    return grouped | {measure_of(spec, m) for m in spec.measures}
 
 
 def _in_time(spec: QuerySpec) -> bool:
@@ -430,7 +295,7 @@ def _own_order(spec: QuerySpec) -> Hashable:
         return None
     ranges = next((i for i, d in enumerate(spec.dimensions) if d.bins or d.labels), None)
     if ranges is not None or not spec.measures:
-        return (_dimension(spec, ranges or 0), False)
+        return (dimension_of(spec, ranges or 0), False)
     return None
 
 
@@ -438,14 +303,14 @@ def _highest_first(spec: QuerySpec) -> Hashable:
     """The order of rows in none of their own, by a figure (plan.single.ordered): the one each
     group's first are found by, else the one made of the others, else the first."""
     if spec.top_per_group is not None:
-        return (_ranked(spec, spec.top_per_group.measure), False)
+        return (ranked_of(spec, spec.top_per_group.measure), False)
     made = {
         i: m.derive.reads()
         for i, m in enumerate(spec.measures)
         if m.derive is not None and (m.derive.other is not None or m.derive.formula is not None)
     }
     inputs = {place for places in made.values() for place in places}
-    return (_ranked(spec, next((i for i in made if i not in inputs), 0)), False)
+    return (ranked_of(spec, next((i for i in made if i not in inputs), 0)), False)
 
 
 _WORDS = re.compile(r"\w+")
@@ -508,7 +373,7 @@ def _names_within(snapshot: KnowledgeSnapshot | None, part: BaseModel) -> list[s
             named += _condition_names(snapshot, p)
         elif isinstance(table, str) and isinstance(column, str):
             named += _column_names(snapshot, table, column)
-        elif isinstance(p, RowsIn):
+        elif isinstance(p, RowsIn | During):
             called = next(((t.name, t.label) for t in known if t.id == p.table), ())
             named += [p.table.rsplit(".", 1)[-1], *called]
     return named
@@ -533,7 +398,9 @@ def _said_rows(rows: RowsIn) -> str:
     return f"condition {'rows' if rows.present else 'no rows'} in {rows.table}{where}"
 
 
-def _said_window(w: Window) -> str:
+def _said_within(w: Window | During) -> str:
+    if isinstance(w, During):
+        return f"condition {w.column.column} from {w.start} to {w.end} of {w.table}"
     return f"condition {w.column.column} {w.start_days}..{w.end_days} days from {w.anchor.column}"
 
 
@@ -553,8 +420,8 @@ def parts_on(spec: QuerySpec, columns: Collection[tuple[str, str]]) -> set[Hasha
     computed = [m.model_copy(update={"filters": []}) for m in spec.measures]
     return {
         *(canonical(c) for c in kept if _reads(c, columns)),
-        *(_dimension(spec, i) for i in broken),
-        *(_measure(spec, m) for m in computed if _reads(m, columns)),
+        *(dimension_of(spec, i) for i in broken),
+        *(measure_of(spec, m) for m in computed if _reads(m, columns)),
     }
 
 
@@ -568,6 +435,467 @@ def _reads(part: BaseModel, columns: Collection[tuple[str, str]]) -> bool:
     )
 
 
+# What holds the rows a part of a spec is of.
+
+
+@dataclass(frozen=True)
+class _Rows:
+    """The rows of a question, or of one figure of it alone, by what holds them."""
+
+    filters: Sequence[Forms[Filter]] = ()
+    rows_in: Sequence[RowsIn] = ()
+    within: Sequence[Window | During] = ()
+    # The periods, each with a column it is read on.
+    periods: Sequence[tuple[Place, Period]] = ()
+    # The numbers computed on each row, and what the figure that shows one is called.
+    figures: Sequence[tuple[Hashable, str]] = ()
+
+
+def _days(rows: Sequence[_Rows]) -> dict[Place, Days]:
+    """The days each column of these rows is held to."""
+    conditions = [c for r in rows for _, _, c in r.filters if isinstance(c, Condition)]
+    return days_on([p for r in rows for p in r.periods], conditions)
+
+
+@dataclass(frozen=True)
+class _Kept:
+    """What a spec keeps its rows by that is no condition each of them holds by itself: what it
+    is in each form (`whole`), or its kind and the conditions it is made of (`own`, `parts`); what
+    it reads (`of`); as its writer is told of it, and what it is called."""
+
+    whole: frozenset[Hashable]
+    own: Hashable
+    parts: frozenset[Hashable]
+    of: Hashable
+    said: str
+    called: tuple[str | None, ...] = ()
+
+    def held_by(self, now: _Kept) -> bool:
+        """Whether another is it, or is made of all it was and of more: what an edit only adds to
+        is not listed ("customers of no order", then "web orders only")."""
+        return bool(self.whole & now.whole) or (self.own == now.own and self.parts <= now.parts)
+
+
+def _read(part: BaseModel) -> Hashable:
+    """The columns a part reads and the table whose rows it looks for: what it is about, whatever
+    it holds them to."""
+    places = {
+        (table, column)
+        for p in _parts(part)
+        if isinstance(table := getattr(p, "table", None), str)
+        and isinstance(column := getattr(p, "column", None), str)
+    }
+    return ("rows", part.table) if isinstance(part, RowsIn | During) else frozenset(places)
+
+
+def _kept(
+    rows: _Rows,
+    snapshot: KnowledgeSnapshot | None,
+    terms: Mapping[str, str],
+    *,
+    dates: bool,
+) -> list[_Kept]:
+    """The conditions rows are held to as one (one of several, none of several, two numbers or
+    columns of a row compared), the rows elsewhere and the days from another date they are kept
+    by; without `dates`, whatever days those are of. What the code placed for a concept is the
+    code's to place again."""
+    found: list[_Kept] = []
+    for forms in rows.filters:
+        told, c = forms.said, forms.meant
+        if isinstance(c, Condition) or any(
+            isinstance(p, Condition) and p.defined for p in _parts(c)
+        ):
+            continue
+        computed = {canonical(p.expression) for p in _parts(c) if isinstance(p, NumbersCompared)}
+        # A definition within it, by its id and its word.
+        held = [p.definition for p in _parts(told) if isinstance(p, Form) and p.definition]
+        called = _names_within(snapshot, told)
+        # A number compared is called what the figure computed so is.
+        called += [name for figure, name in rows.figures if figure in computed]
+        called += [name for i in held for name in (i, terms.get(i))]
+        whole = frozenset(canonical(form) for form in forms)
+        kind: Hashable = "any_of" if c.any_of else "none_of" if c.none_of else canonical(c)
+        made_of = frozenset(canonical(b) for b in (*c.any_of, *c.none_of))
+        said = f"condition {_said_condition(told, terms)}"
+        found.append(_Kept(whole, kind, made_of, _read(c), said, tuple(called)))
+    leave: dict[str, Any] = {"filters": True, "period": {"quote", "year_said"} if dates else True}
+    for r in rows.rows_in:
+        if r.defined is None:
+            written = r.model_dump(mode="json", exclude_defaults=True, exclude=leave)
+            own = json.dumps(written, sort_keys=True)
+            held_to = frozenset(canonical(c) for c in r.filters)
+            whole = frozenset([(own, held_to)])
+            called = _names_within(snapshot, r)
+            found.append(_Kept(whole, own, held_to, _read(r), _said_rows(r), tuple(called)))
+    for w in rows.within if dates else ():
+        days = key_of(w, leave=set())
+        whole, called = frozenset([days]), _names_within(snapshot, w)
+        found.append(_Kept(whole, days, frozenset(), _read(w), _said_within(w), tuple(called)))
+    return found
+
+
+@dataclass(frozen=True)
+class _Compared:
+    """What a question holds its groups to: a figure of theirs compared, by what it computes in
+    any form or by what it is called, with a number or with another (`other`)."""
+
+    figure: frozenset[Hashable]
+    op: str
+    value: Hashable
+    other: frozenset[Hashable] | None
+    # The figure as its writer is told of it, and whether its groups are the rows another
+    # question counts.
+    of: Measure
+    inner: bool
+
+    def held_by(self, now: _Compared) -> bool:
+        if (self.op, self.value) != (now.op, now.value) or not self.figure & now.figure:
+            return False
+        return self.other == now.other or bool(self.other and now.other and self.other & now.other)
+
+
+def _compared(questions: Sequence[Question]) -> list[_Compared]:
+    """What a spec holds its groups to (`compare`), and those of its inner question by a condition
+    on a figure of theirs, of the question asked of them."""
+    found: list[_Compared] = []
+    figures: list[frozenset[Hashable]] = []
+    for at, q in enumerate(questions):
+        called = [{("called", name) for name in _names([m.label])} for m in q.said.measures]
+        figures = [keys | names for keys, names in zip(q.figures, called, strict=True)]
+        for c in q.meant.compare:
+            if all(0 <= place < len(figures) for place in (c.measure, c.other or 0)):
+                other = None if c.other is None else figures[c.other]
+                of = q.said.measures[c.measure]
+                found.append(_Compared(figures[c.measure], c.op, c.value, other, of, at > 0))
+    asked = questions[0].as_is.filters if len(questions) > 1 else []
+    for one in each_of(Forms(asked, asked, asked)):
+        held = _of_figure(one.written)
+        if held is not None and held[0] < len(figures):
+            place, op, value = held
+            of = questions[-1].said.measures[place]
+            found.append(_Compared(figures[place], op, value, None, of, True))
+    return found
+
+
+def _of_figure(c: Filter) -> tuple[int, str, Hashable] | None:
+    """The place of the inner question's figure a condition is on, and what it holds that to."""
+    if isinstance(c, Condition):
+        table, column, op, value = c.table, c.column, c.op, _number(c.value)
+    elif c.compared is not None and (read := c.compared.expression.column) is not None:
+        table, column, op, value = read.table, read.column, c.compared.op, c.compared.value
+    else:
+        return None
+    named = INNER_NAME.match(column) if table == INNER else None
+    figure = named is not None and named[1] == "m" and value is not None
+    return (int(named[2]), op, value) if named is not None and figure else None
+
+
+def _number(value: str | list[str]) -> Hashable:
+    """A value a condition holds a figure to: as the number it writes."""
+    if isinstance(value, list):
+        return tuple(_number(v) for v in value)
+    try:
+        return float(value)
+    except ValueError:
+        return value
+
+
+# What an edit left out.
+
+
+@dataclass(frozen=True)
+class _Lost:
+    """A part of the spec before that its edit no longer holds: as its writer is told of it, what
+    it is called, and the kinds a change of it may be filed under, its own the first."""
+
+    said: str
+    called: Sequence[str | None]
+    kinds: Sequence[str]
+
+
+@dataclass(frozen=True)
+class _Listed:
+    """What an edit's record says it removed or replaced: the kind of each change, and what its
+    writer says that was."""
+
+    filed: Sequence[tuple[str, str]]
+
+    @cached_property
+    def kinds(self) -> frozenset[str]:
+        return frozenset(kind for kind, _ in self.filed)
+
+    @cached_property
+    def words(self) -> list[str]:
+        # (What the rows were put in order by, or cut at, may still be shown.)
+        return [said for kind, said in self.filed if said and kind not in ("order", "limit")]
+
+    @cached_property
+    def of_its_parts(self) -> bool:
+        """Whether a change is one of its rows, of what they are broken down by or of its figures:
+        what one of its days, its order or its number of rows says is none of these."""
+        return any(kind not in ("period", "order", "limit") for kind in self.kinds)
+
+    def left_out(self, parts: Iterable[_Lost], *, each: bool = False) -> list[str]:
+        """Those of one kind that are lost and not listed: all are, where the kind is, or where a
+        change names one of them. Of parts that are nothing to one another (`each`), one a change
+        names and says no more than is all that it lists; with other words beside the name it may
+        tell of more, in its writer's own."""
+        lost = list(parts)
+        called = [_names(p.called) for p in lost]
+        named = [any(spoken(name, self.words) for name in own) for own in called]
+        if not any(named):
+            return [p.said for p in lost if self.kinds.isdisjoint(p.kinds)]
+        if not each:
+            return []
+        of = [name for own, told in zip(called, named, strict=True) if told for name in own]
+        listing = [
+            said
+            for kind, said in self.filed
+            if kind == lost[0].kinds[0]
+            or (said in self.words and any(spoken(name, [said]) for name in of))
+        ]
+        if not all(_says_only(said, of) for said in listing):
+            return []
+        return [p.said for p, told in zip(lost, named, strict=True) if not told]
+
+
+@dataclass(frozen=True)
+class _Edit:
+    """A spec and its edit, each by its questions, the one asked first (spec_forms)."""
+
+    before: Sequence[Question]
+    after: Sequence[Question]
+    # The conditions the edit says of the whole question that the code read as a definition's own.
+    beside: Sequence[Filter]
+    listed: _Listed
+    snapshot: KnowledgeSnapshot | None
+    metrics: Mapping[str, MetricKnowledge]
+    terms: Mapping[str, str]
+
+    def _of(self, q: Question) -> _Rows:
+        """What holds the rows of a question."""
+        written, _, spec = q.forms
+        during = [spec.during] if isinstance(spec, QuerySpec) and spec.during else []
+        measures = zip(q.said.measures, spec.measures, strict=True)
+        return _Rows(
+            filters=list(each_of(Forms(*(form.filters for form in q.forms)))),
+            rows_in=spec.rows_in,
+            within=[*spec.windows, *during],
+            periods=[
+                (at, p)
+                for p in _periods(spec)
+                if isinstance(p, Period)
+                for at in read_on(p, written.measures, self.snapshot)
+            ],
+            figures=[(canonical(m.expression), told.label) for told, m in measures if m.expression],
+        )
+
+    @cached_property
+    def was(self) -> list[_Rows]:
+        return [self._of(q) for q in self.before]
+
+    @cached_property
+    def now(self) -> list[_Rows]:
+        """What the edit holds all its rows to, whichever of its questions says it: each condition
+        of a definition it refers to, too."""
+        alone = [*(q.meant.filters for q in self.after), list(self.beside)]
+        own = [_Rows(list(each_of(Forms(c, c, c)))) for c in alone]
+        return [*map(self._of, self.after), *own]
+
+    @cached_property
+    def figures(self) -> frozenset[Hashable]:
+        return frozenset().union(*(keys for q in self.after for keys in q.figures))
+
+    @cached_property
+    def grain(self) -> frozenset[Hashable]:
+        return frozenset().union(*(keys for q in self.after for keys in q.grain))
+
+    def definitions(self, forms: Mapping[str, Form]) -> Iterator[_Lost]:
+        """The held definitions it refers to no more, nor says itself what they do (`forms`)."""
+        now = set(referenced(self.after[0].forms.written))
+        nodes = _parts(self.after[0].meant)
+        written = {canonical(p) for p in nodes if isinstance(p, Filter | Form)}
+        for i in referenced(self.before[0].forms.written):
+            says = said_by(forms[i]) if i in forms else [None]
+            if i not in now and not written.issuperset(says):
+                term = self.terms.get(i)
+                yield _Lost(f"definition '{term or i}'", (i, term), ("definition",))
+
+    def concepts(self) -> Iterator[_Lost]:
+        """The concepts people defined that it counts within, or outside of, no more. The code
+        holds its rows to one by the word it lists alone (defined_concepts)."""
+        if self.snapshot is None:
+            return
+        was, now = (cast(QuerySpec, qs[0].forms.written) for qs in (self.before, self.after))
+        listed = {(u.term.term, u.out) for u in uses(self.snapshot, now)}
+        written = {
+            canonical(p) for q in self.after for p in _parts(q.meant) if isinstance(p, Condition)
+        }
+        for u in uses(self.snapshot, was):
+            term = u.term.term
+            placed = {
+                canonical(p) for p in _parts(was) if isinstance(p, Condition) and p.defined == term
+            }
+            if (term, u.out) not in listed and not (placed and placed <= written):
+                listed.add((term, u.out))
+                called = [term, *u.term.synonyms, *(form.label for form in u.term.i18n.values())]
+                yield _Lost(f"definition '{term}'", called, ("definition",))
+
+    def periods(self) -> Iterator[_Lost]:
+        """The periods its rows are counted by no more, nor held to the days of by conditions."""
+        aside = {"quote", "year_said"}
+        now = {key_of(p, leave=aside) for q in self.after for p in _periods(q.meant)}
+        were, are = _days(self.was), _days(self.now)
+        for q, rows in zip(self.before, self.was, strict=True):
+            for p in _periods(q.meant):
+                on = [at for at, read in rows.periods if read is p]
+                as_days = on and all(were[at] == are.get(at) for at in on)
+                if not as_days and (key := key_of(p, leave=aside)) not in now:
+                    yield _Lost(f"period {key}", (), ("period",))
+
+    def conditions(self) -> Iterator[_Lost]:
+        """What holds all its rows, its groups or the rows of one figure to less than before."""
+        for rows in self.was:
+            # (A condition on a figure of the inner question is what its groups are held to.)
+            own = [c for c in rows.filters if _of_figure(c.written) is None]
+            yield from self._rows_lost(replace(rows, filters=own), self.was, self.now)
+        yield from self._groups_lost()
+        yield from self._own_lost()
+
+    def _rows_lost(
+        self, rows: _Rows, was: Sequence[_Rows], now: Sequence[_Rows]
+    ) -> Iterator[_Lost]:
+        """What holds `rows`, of `was`, and none of `now` holds its own to."""
+        dated = "period" in self.listed.kinds
+        singles = [c for r in now for forms in r.filters for c in forms if isinstance(c, Condition)]
+        kept, held_by = {canonical(c) for c in singles}, {(c.table, c.column) for c in singles}
+        were, are = _days(was), _days(now)
+        for forms in rows.filters:
+            told, c = forms.said, forms.meant
+            if not isinstance(c, Condition) or c.defined is not None:
+                continue
+            if any(canonical(form) in kept for form in forms):
+                continue
+            if days_of(c) is not None and were[place_of(c)] == are.get(place_of(c)):
+                continue
+            # The day a table's rows are of, held by a condition: a change of the days asked. One of
+            # another table's (who joined in 2026) is no day of what is counted, and is kept unless
+            # the edit holds that column to other days.
+            of_these = c.table in self._counted or (c.table, c.column) in held_by
+            if dated and of_these and _dated(self.snapshot, c):
+                continue
+            called = _names_within(self.snapshot, told)
+            yield _Lost(f"condition {_said_condition(told)}", called, ("subject",))
+        again = [k for r in now for k in _kept(r, self.snapshot, self.terms, dates=not dated)]
+        # One that still is, of the same columns or rows by other values, is changed, which its
+        # writer says in words of its own ("load greater than 50"), and is not left out.
+        of = {k.of for k in again} if self.listed.of_its_parts else set()
+        for k in _kept(rows, self.snapshot, self.terms, dates=not dated):
+            if k.of not in of and not any(k.held_by(other) for other in again):
+                yield _Lost(k.said, k.called, ("subject",))
+
+    @cached_property
+    def _counted(self) -> set[str | None]:
+        """The tables whose rows the spec before counts."""
+        counted = [m for q in self.before for m in q.forms.written.measures]
+        named = [self.metrics.get(m.metric or "") for m in counted]
+        return {
+            m.table if metric is None else metric.table
+            for m, metric in zip(counted, named, strict=True)
+        }
+
+    def _groups_lost(self) -> Iterator[_Lost]:
+        """What it holds no group's figure to any more."""
+        now = _compared(self.after)
+        changed = [c.figure for c in now] if self.listed.of_its_parts else []
+        for c in _compared(self.before):
+            # (Of a figure no longer asked for, it is told of as the figure is.)
+            if not c.inner and not c.figure & self.figures:
+                continue
+            if not any(c.held_by(x) for x in now) and not any(c.figure & x for x in changed):
+                beside = " beside another" if c.other is not None else ""
+                held_to = f"{beside} {c.op} {'' if c.value is None else c.value}".rstrip()
+                said = f"condition {_said_measure(c.of)}{held_to}"
+                yield _Lost(said, self._names_of(c.of), ("subject",))
+
+    def _own_lost(self) -> Iterator[_Lost]:
+        """What holds the rows of one figure alone, where the edit has that figure still and holds
+        its rows, and all, to less."""
+        again = [x for q in self.after for x in zip(q.figures, self._own(q), strict=True)]
+        for q in self.before:
+            for told, keys, own in zip(q.said.measures, q.figures, self._own(q), strict=True):
+                left = [
+                    list(self._rows_lost(own, [*self.was, own], [*self.now, rows]))
+                    for figure, rows in again
+                    if figure & keys
+                ]
+                for part in min(left, key=len, default=()):
+                    called = [*part.called, *self._names_of(told)]
+                    yield _Lost(f"{part.said} of '{told.label}'", called, ("subject", "measures"))
+
+    def _own(self, q: Question) -> list[_Rows]:
+        """What holds the rows of each figure of a question alone."""
+        each = map(Forms[Measure]._make, zip(*(f.measures for f in q.forms), strict=True))
+        return [
+            _Rows(list(each_of(Forms(*(m.filters for m in forms)))), forms.meant.rows_in)
+            for forms in each
+        ]
+
+    def _names_of(self, m: Measure) -> list[str | None]:
+        return _measure_names(self.snapshot, m, self.metrics, self.terms)
+
+    @cached_property
+    def _asks_of_the_rows(self) -> bool:
+        """Asked something of the rows shown, all of them, it does not show them row by row."""
+        listed = not self.listed.kinds.isdisjoint(("subject", "grain", "measures"))
+        return len(self.after) > 1 and listed
+
+    def breakdowns(self) -> Iterator[_Lost]:
+        """What its rows, and those they are of, are broken down by no more."""
+        # A definition it says was changed: what is called so is by the new one.
+        changed = "definition" in self.listed.kinds
+        redefined = {d.label for q in self.after for d in q.meant.dimensions} if changed else set()
+        one_each = len(self.before) == len(self.after)
+        for at, q in enumerate(() if self._asks_of_the_rows else self.before[: len(self.after)]):
+            # (Of the question asked, by the one asked now; one asked over again is the inner one.)
+            again = self.grain if at or not one_each else frozenset().union(*self.after[at].grain)
+            for told, keys in zip(q.said.dimensions, q.grain, strict=True):
+                if not keys & again and told.label not in redefined:
+                    called = _dimension_names(self.snapshot, told)
+                    yield _Lost(f"dimension {told.column or told.label}", called, ("grain",))
+
+    def measures(self) -> Iterator[_Lost]:
+        """The figures it computes no more."""
+        asked = self.before[0]
+        for told, keys in zip(asked.said.measures, asked.figures, strict=True):
+            if not keys & self.figures and not self._asks_of_the_rows:
+                yield _Lost(f"measure {_said_measure(told)}", self._names_of(told), ("measures",))
+
+    def order(self) -> Iterator[_Lost]:
+        """The order its rows are in no more."""
+        each = zip(self.before[0].forms, self.after[0].forms, strict=True)
+        if all(_moved(cast(QuerySpec, was), cast(QuerySpec, now)) for was, now in each):
+            yield _Lost("order", (), ("order",))
+
+    def limits(self) -> Iterator[_Lost]:
+        """The number of rows it is cut at no more, or of rows of each group."""
+        before, after = cast(QuerySpec, self.before[0].said), cast(QuerySpec, self.after[0].said)
+        tops = {top.n for q in self.after if (top := q.meant.top) is not None}
+        for q in self.before:
+            if (top := q.meant.top) is not None and top.n not in tops:
+                yield _Lost(f"top {top.n}", (), ("limit",))
+        # (Others asked for next, "and the ten after those?", are not those left out.)
+        if before.offset and not after.offset:
+            yield _Lost(f"rows after the first {before.offset}", (), ("limit",))
+        each = before.top_per_group
+        if each is not None and each.dimension < len(before.dimensions):
+            # (Of groups no longer asked for, it is told of as they are; of one, it is its top.)
+            by = before.dimensions[each.dimension]
+            tops |= {after.top_per_group.n} if after.top_per_group is not None else set()
+            if each.n not in tops and self.before[0].grain[each.dimension] & self.grain:
+                yield _Lost(f"top {each.n} of each {by.column or by.label}", (), ("limit",))
+
+
 def unkept(
     previous: QuerySpec,
     spec: QuerySpec,
@@ -578,134 +906,32 @@ def unkept(
 ) -> list[str]:
     """What of `previous` the edit `spec` no longer holds and `changed` does not list
     (module doc), each said: the definition by its word (`held`), a condition, a period, a
-    dimension, a measure, the order, the top. Both are read with their held definitions
-    collapsed to the references the writer reads and writes. `said`: the conditions the edit
-    says of the whole question that the code read as a definition's own (restated_rows).
-    `snapshot`: what the columns and the metrics a change may name are called."""
-    filed = [(_FIELDS.get(c.part, c.part), c.previous) for c in changed]
-    kinds = {kind for kind, _ in filed}
-    # (What the rows were put in order by, or cut at, may still be shown.)
-    words = [said for kind, said in filed if said and kind not in ("order", "limit")]
-    terms = {i: d.term for i, d in (held or {}).items()}
+    dimension, a measure, the order, the top. `said`: the conditions the edit says of the whole
+    question that the code read as a definition's own (restated_rows). `snapshot`: what the
+    columns and the metrics a change may name are called."""
     metrics = {m.id: m for m in snapshot.metrics} if snapshot is not None else {}
-    was = collapsed(previous)
-    before, after = _as_measured(was, metrics), _as_measured(collapsed(spec), metrics)
-    inner = _as_measured(after.over, metrics) if after.over is not None else None
-    # Asked something of the rows shown, all of them, it does not show them row by row.
-    of_the_rows = inner is not None and bool(kinds & {"subject", "grain", "measures"})
-    lost: list[str] = []
-
-    def left_out(
-        kind: str, parts: Sequence[tuple[str, Sequence[str | None]]], *, each: bool = False
-    ) -> None:
-        """Those of one kind the edit no longer holds, each as it is said and what it is
-        called: listed all, where the kind is, or a change names one of them. Of parts that are
-        nothing to one another (`each`), one a change names and says no more than is all that it
-        lists; with other words beside the name it may tell of more, in its writer's own."""
-        called = [_names(names) for _, names in parts]
-        named = [any(spoken(name, words) for name in own) for own in called]
-        if each and any(named):
-            of = [name for own, told in zip(called, named, strict=True) if told for name in own]
-            listing = [
-                said
-                for k, said in filed
-                if k == kind or (said in words and any(spoken(name, [said]) for name in of))
-            ]
-            if all(_says_only(said, of) for said in listing):
-                lost.extend(part for (part, _), told in zip(parts, named, strict=True) if not told)
-        elif kind not in kinds and not any(named):
-            lost.extend(part for part, _ in parts)
-
-    now = set(referenced(after))
-    gone = [i for i in referenced(before) if i not in now]
-    left_out("definition", [(f"definition '{terms.get(i, i)}'", (i, terms.get(i))) for i in gone])
-    days = _periods(after)
-    left_out("period", [(f"period {p}", ()) for p in _periods(before) if p not in days])
-    kept = _conditions([*after.filters, *(inner.filters if inner else ()), *said])
-    conditions = [c for key, c in _conditions(before.filters).items() if key not in kept]
-    held_to: list[QuerySpec | InnerQuery] = [after] if inner is None else [after, inner]
-    dated = "period" in kinds
-    if dated:
-        # The day a table's rows are of, held by a condition: a change of the days asked. One of
-        # another table's (who joined in 2026) is no day of what is counted, and is kept unless
-        # the edit holds that column to other days.
-        counted = {m.table for m in before.measures}
-        counted |= {metrics[m.metric].table for m in before.measures if m.metric in metrics}
-        now_by = {(c.table, c.column) for c in required([*after.filters, *said])}
-        conditions = [
-            c
-            for c in conditions
-            if not (_dated(snapshot, c) and (c.table in counted or (c.table, c.column) in now_by))
-        ]
-    of_all = QuerySpec(answerable=True, filters=list(said))
-    now_kept = [
-        k for spec_ in (*held_to, of_all) for k in _kept(spec_, snapshot, terms, dates=not dated)
-    ]
-    held_of = {k.of for k in now_kept}
-    groups = {key for spec_ in held_to for key in _compared(spec_)}
-    # What a change of its days, its order or its number of rows says is none of these.
-    told_of = any(kind not in ("period", "order", "limit") for kind in kinds)
-    figures = {_measure(after, m) for m in after.measures}
-    figures |= {_measure(inner, m) for m in inner.measures} if inner is not None else set()
-    left_out(
-        "subject",
-        [
-            *(
-                (f"condition {_said_condition(c)}", _condition_names(snapshot, c))
-                for c in conditions
-            ),
-            # One that still is, of the same columns or rows by other values, is changed, which its
-            # writer says in words of its own ("load greater than 50"), and is not left out.
-            *(
-                (k.said, k.called)
-                for k in _kept(before, snapshot, terms, dates=not dated)
-                if not any(k.held_by(now) for now in now_kept) and not (told_of and k.of in held_of)
-            ),
-            *(
-                (told, _measure_names(snapshot, m, metrics, terms))
-                for key, (m, told) in _compared(before).items()
-                # (Of a figure no longer asked for, it is told of as the figure is.)
-                if key not in groups
-                and key[0] in figures
-                and not (told_of and key[0] in {of for of, *_ in groups})
-            ),
-        ],
-        each=True,
+    forms = definitions_in(spec, previous)
+    before, after = compared(previous, spec, forms, metrics)
+    listed = _Listed([(_FIELDS.get(c.part, c.part), c.previous) for c in changed])
+    edit = _Edit(
+        before=before,
+        after=after,
+        beside=said,
+        listed=listed,
+        snapshot=snapshot,
+        metrics=metrics,
+        terms={i: d.term for i, d in (held or {}).items()},
     )
-    dimensions = [*after.dimensions, *(inner.dimensions if inner else ())]
-    grain = {_grain(d) for d in dimensions}
-    # A definition it says was changed: what is called so is by the new one.
-    redefined = {d.label for d in dimensions} if "definition" in kinds else set()
-    if not of_the_rows:
-        left_out(
-            "grain",
-            [
-                (f"dimension {d.column or d.label}", _dimension_names(snapshot, d))
-                for d in before.dimensions
-                if _grain(d) not in grain and d.label not in redefined
-            ],
-        )
-        left_out(
-            "measures",
-            [
-                (f"measure {_said_measure(m)}", _measure_names(snapshot, m, metrics, terms))
-                for m, read in zip(was.measures, before.measures, strict=True)
-                if _measure(before, read) not in figures
-            ],
-        )
-    if _moved(before, after):
-        left_out("order", [("order", ())])
-    tops = {top.n for top in (after.top, inner.top if inner else None) if top is not None}
-    if before.top is not None and before.top.n not in tops:
-        left_out("limit", [(f"top {before.top.n}", ())])
-    each_top = before.top_per_group
-    if each_top is not None and each_top.dimension < len(before.dimensions):
-        # (Of groups no longer asked for, it is told of as they are; of one group, it is its top.)
-        by = before.dimensions[each_top.dimension]
-        tops |= {after.top_per_group.n} if after.top_per_group is not None else set()
-        if each_top.n not in tops and _grain(by) in grain:
-            left_out("limit", [(f"top {each_top.n} of each {by.column or by.label}", ())])
-    return lost
+    return [
+        *listed.left_out(edit.definitions({i: as_there(f, spec) for i, f in forms.items()})),
+        *listed.left_out(edit.concepts()),
+        *listed.left_out(edit.periods()),
+        *listed.left_out(edit.conditions(), each=True),
+        *listed.left_out(edit.breakdowns()),
+        *listed.left_out(edit.measures()),
+        *listed.left_out(edit.order()),
+        *listed.left_out(edit.limits()),
+    ]
 
 
 def redefined(
