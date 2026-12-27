@@ -25,7 +25,7 @@ figure that is no sum or count of rows is refused, and a snapshot's counts are n
 across its days.
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from functools import reduce
@@ -303,12 +303,11 @@ def _across(spec: BoundSpec, inner: bool) -> _Aggregated:
     built = [(p, *part(p, inner=kept)) for p in spec.parts]
     first = built[0][2]
     names = [k.name for k in first]
-    for _, shown, keys in built:
-        if [k.name for k in keys] != names:
-            raise Unsupported("plan.unplanned", field="dimensions")
-        typed = {o.name: o.sql_type for o in shown.outputs}
-        if any(typed[n] != o.sql_type for n, o in zip(names, built[0][1].outputs, strict=False)):
-            raise Unsupported("plan.unplanned", field="dimensions")
+    if any([k.name for k in keys] != names for _, _, keys in built):
+        raise Unsupported("plan.unplanned", field="dimensions")
+    wide = _met_as_whole([shown for _, shown, _ in built], names)
+    if wide:
+        built = [(p, _as_wide(shown, wide), keys) for p, shown, keys in built]
     axis = axis_of(built[0][0], first)
     types: dict[str, str] = {}
     for _, shown, _ in built:
@@ -324,6 +323,24 @@ def _across(spec: BoundSpec, inner: bool) -> _Aggregated:
         types=types,
         parts=tuple((p, keys) for p, _, keys in built),
     )
+
+
+def _met_as_whole(parts: Sequence[Project], names: Sequence[str]) -> frozenset[str]:
+    """The keys the parts write as whole numbers of more than one width: met as the widest. Two
+    of any other two types are not known to be one."""
+    wide = set()
+    for name in names:
+        types = {o.sql_type for shown in parts for o in shown.outputs if o.name == name}
+        if len(types) > 1:
+            if not types <= _INTEGERS:
+                raise Unsupported("plan.unplanned", field="dimensions")
+            wide.add(name)
+    return frozenset(wide)
+
+
+def _as_wide(shown: Project, wide: frozenset[str]) -> Project:
+    outputs = (replace(o, sql_type="BIGINT") if o.name in wide else o for o in shown.outputs)
+    return replace(shown, outputs=tuple(outputs))
 
 
 def _rostered(spec: BoundSpec, base: _Aggregated) -> Roster:

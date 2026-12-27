@@ -24,6 +24,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     TableKnowledge,
 )
+from core.query.contradiction import SPEC_CODE, in_spec
 from core.query.default_filter import defaulted_by
 from core.query.held import tag_of
 from core.query.over_columns import as_inner_columns, direct_dimensions
@@ -865,6 +866,28 @@ def _by_path(table: str, column: str, path: Sequence[BoundJoin]) -> _Found:
     return _Found(table, column, tuple(j.id for j in path), one_of=followed)
 
 
+def _code_held(
+    snapshot: KnowledgeSnapshot, path: Sequence[BoundJoin], key: str, asked: tuple[str, str]
+) -> _Found | None:
+    """The key of a thing as the row that names it holds it: a code the thing's table has no
+    row of is that code still, as it is of the rows of the table that was `asked` by it. None
+    where the row is of that table itself, names the thing in several ways that are one, or
+    holds the code in a type the one asked for is not met with (derived._across)."""
+    if not path or path[-1].evidence.one_of is not None:
+        return None
+    own = next((child for child, parent in path[-1].pairs if parent == key), None)
+    if own is None or _kind(snapshot, path[-1].child, own) != _kind(snapshot, *asked):
+        return None
+    return _Found(path[-1].child, own)
+
+
+def _kind(snapshot: KnowledgeSnapshot, table: str, column: str) -> str | None:
+    """What a column's values are met as: the whole numbers of every width as one."""
+    columns = _table(snapshot, table).columns
+    found = next((sql_type(c.type) for c in columns if c.name == column), None)
+    return "BIGINT" if found in _WHOLE else found
+
+
 def _read_as(
     snapshot: KnowledgeSnapshot,
     part: str,
@@ -872,9 +895,9 @@ def _read_as(
     column: str,
     via: Sequence[str] = (),
 ) -> _Found | None:
-    """Where a part's table finds `table`.`column`: itself through its N:1 joins; a key
-    of a parent the part reaches (a row's game is the game); or the other column of a
-    shared axis the analysis measured, said so. None: nowhere."""
+    """Where a part's table finds `table`.`column`: itself through its N:1 joins; the code
+    its own rows name the same thing by (a row's game is the game: _code_held); or the other
+    column of a shared axis the analysis measured, said so. None: nowhere."""
     if via:
         join_path(snapshot, part, table, via=via)
         return _Found(table, column, tuple(via))
@@ -889,7 +912,8 @@ def _read_as(
         return _by_path(table, column, preserved)
     if reached:
         return _Found(table, column)
-    mapped = []
+    mapped: list[_Found] = []
+    held: list[_Found] = []
     for join in snapshot.joins:
         pairs = dict(join.pairs)
         if (
@@ -911,8 +935,10 @@ def _read_as(
             reading = _by_path(join.parent_table, pairs[column], path)
             if reading not in mapped:
                 mapped.append(reading)
-    if len(mapped) == 1:
-        return mapped[0]
+                own = _code_held(snapshot, path, pairs[column], (table, column))
+                held.append(own or reading)
+    if len(set(held)) == 1:
+        return held[0]
     if len(mapped) > 1:
         joins = {join.id: join for join in snapshot.joins}
         raise ResolveError(
@@ -1199,6 +1225,9 @@ def _met(
         moved = _moved(snapshot, spec, tables, today, shift) if shift else None
         try:
             asked, paths, followed = _part_spec(snapshot, spec, key, figures, axes, among, moved)
+            if (twice := in_spec(snapshot, asked)) is not None:
+                # Two tables' codes of one thing asked to be two: of this part's rows, one column.
+                raise Unsupported(SPEC_CODE, column=twice)
             found = _one(
                 # The part's paths avoid the joins of the scope it holds, not another's.
                 with_scope_orphans(snapshot, asked.defaulted, held_on(snapshot, asked)),

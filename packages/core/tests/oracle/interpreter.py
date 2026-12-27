@@ -534,6 +534,15 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # conditions and the numbers it is made of are read from its own table's rows, by the ways they
 # name; the ways of the period's date (D54), of a window and of rows elsewhere are asked of every
 # table counted, refused where one of them has no such way.
+# A column that names a thing for the rows of its table (the one column of their N:1 relationship
+# to it) is, of the rows of another that do not reach that table, the code they name the same thing
+# by: the column of the row the thing is reached from, their own where that is one step. It is read
+# as it is written: a code the thing's table has no row of is that code still, for the rows of every
+# table counted, and never no code (the thing's own key, asked by its name, is its row's: none where
+# there is no row). Where they name the thing in several ways that are one relationship (D50) it is
+# the thing's own key, read through them; in several that are not it is refused. The codes of one
+# thing in two tables, asked to be two values, are one column of each table's rows asked to be both:
+# refused, as two of one table are.
 
 # D58 (definition table derive.chain) A figure made of others reads any figure of its row but a
 # label (D39), and so one made of others in its turn: each is made before what reads it and read as
@@ -958,8 +967,43 @@ class Data:
             raise Undefined("path.ambiguous", f"{start} -> {goal}")
         return found[-1] if found else None
 
-    def shortest(self, start: str, goal: str) -> list[list[JoinKnowledge]]:
-        """The chains of as few N:1 joins as lead from start to goal."""
+    def same_thing(self, table_id: str, target: str, column: str) -> Ref | None:
+        """D57: where the rows of `table_id`, which do not reach `target`, hold the thing its rows
+        name by `column`: the table, the column and the joins to it. None where that names no
+        thing they come to."""
+        try:
+            if self.path(table_id, target) is not None:
+                return None
+        except Undefined:
+            return None
+        found: set[Ref] = set()
+        for named in self.parents(target):
+            if [c for c, _ in named.pairs] != [column]:
+                continue
+            [(_, key)] = named.pairs
+            if named.parent_table == table_id:
+                found.add((table_id, key, ()))
+                continue
+            ways = self.shortest(table_id, named.parent_table, named.parent_conditions)
+            if not ways:
+                continue
+            if not self.one_relationship(ways):
+                raise Undefined("path.ambiguous", f"{table_id} -> {named.parent_table}")
+            *before, last = ways[-1]
+            code = next((c for c, k in last.pairs if k == key), None)
+            if len(ways) > 1 or code is None:
+                found.add((named.parent_table, key, tuple(j.id for j in ways[-1])))
+            else:
+                found.add((last.child_table, code, tuple(j.id for j in before)))
+        if len(found) > 1:
+            raise Undefined("path.ambiguous", f"{table_id} -> {target}.{column}")
+        return next(iter(found), None)
+
+    def shortest(
+        self, start: str, goal: str, group: list[tuple[str, str]] | None = None
+    ) -> list[list[JoinKnowledge]]:
+        """The chains of as few N:1 joins as lead from start to goal (`group`: to the rows of
+        it that are of one group of codes)."""
         frontier: list[list[JoinKnowledge]] = [[]]
         seen = {start}
         while frontier:
@@ -968,9 +1012,9 @@ class Data:
             for chain in frontier:
                 here = chain[-1].parent_table if chain else start
                 for j in self.parents(here):
-                    if j.parent_table == goal:
+                    if j.parent_table == goal and group in (None, j.parent_conditions):
                         found.append([*chain, j])
-                    elif j.parent_table not in seen:
+                    elif j.parent_table != goal and j.parent_table not in seen:
                         nxt.append([*chain, j])
             if found:
                 return found
@@ -2333,9 +2377,17 @@ def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
             return [heard(y) for y in x]
         if not isinstance(x, BaseModel):
             return x
-        said = {n: heard(getattr(x, n)) for n in type(x).model_fields}
-        if said.get("via"):
-            said["via"] = list(said_via(data, data.among, table_id, said["via"]))
+        if isinstance(x, contract.OneRow):
+            said = {}  # one of the rows of its own table, among those that table's columns say
+        else:
+            said = {n: heard(getattr(x, n)) for n in type(x).model_fields}
+        if x_via := list(getattr(x, "via", [])):
+            said["via"] = list(said_via(data, data.among, table_id, x_via))
+        named = getattr(x, "table", None) and getattr(x, "column", None)
+        if named and "via" in said and not said["via"]:
+            found = data.same_thing(table_id, x.table, x.column)
+            if found is not None:
+                said |= {"table": found[0], "column": found[1], "via": list(found[2])}
         return x.model_copy(update=said)
 
     if not data.among - {table_id}:
@@ -2343,6 +2395,19 @@ def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
     # Whose rows elsewhere a breakdown is by is asked of every table.
     dims = [d if d.rows_in is not None else heard(d) for d in spec.dimensions]
     return spec.model_copy(update={"dimensions": dims, "filters": heard(spec.filters)})
+
+
+def _asked_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
+    """D57: the question as it is said of a table's rows, with the figures that count them."""
+    metrics = {x.id: x.table for x in data.snapshot.metrics}
+    own = [
+        m
+        for m in spec.measures
+        if m.derive is None
+        and m.labels is None
+        and metrics.get(m.metric or "", m.table) == table_id
+    ]
+    return said_of(data, spec, table_id).model_copy(update={"measures": own})
 
 
 def belongs_on(
@@ -5080,6 +5145,8 @@ def _interpret(
     _refuse_contradictions(snapshot, spec)
     data = Data(snapshot, rows, readings)
     data.among = frozenset(counted_tables(data, spec))
+    for table_id in sorted(data.among) if len(data.among) > 1 else ():
+        _refuse_contradictions(snapshot, _asked_of(data, spec, table_id))  # D57
     _refuse_windows_of_one_date(data, spec)
     _refuse_other_days(data, spec)
     if spec.over is not None:
