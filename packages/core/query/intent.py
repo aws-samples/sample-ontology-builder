@@ -45,7 +45,7 @@ from core.query.observation_order import writer_system
 from core.query.prompt_knowledge import description_shown, source_says
 from core.query.rules_unheld import as_listed
 from core.query.rules_unheld import asked_of as asks_rules_unheld
-from core.query.second_look import LookAgain
+from core.query.second_look import Given, LookAgain
 from core.query.spec import AlsoAsked, QuerySpec
 from core.query.spec_edit import SpecEdit, edit_of
 from core.query.text_lists import read_as_lists
@@ -923,7 +923,7 @@ def to_spec(
     membership: bool = False,
 ) -> tuple[QuerySpec, dict[str, int]]:
     """The spec and its tokens of `written` (its follow-up's record of an edit aside)."""
-    spec, tokens, _ = written(
+    spec, tokens, _, _ = written(
         question,
         snapshot,
         client,
@@ -952,34 +952,35 @@ def written(
     chosen: tuple[str, ...] = (),
     *,
     membership: bool = False,
-) -> tuple[QuerySpec, dict[str, int], SpecEdit | None]:
+) -> tuple[QuerySpec, dict[str, int], SpecEdit | None, Given]:
     """`failed`: a previous spec for this question and why it could not run.
     `answered`: the user's answers to what was asked back about it. `fitted`: the
     catalog, fitted already (fitted_catalog), else fitted here. With the spec and its
     tokens, a follow-up's record of how it edits the spec shown before it (spec_edit), none
-    when there was no spec before."""
+    when there was no spec before; and what it was given to read the question by (Given)."""
     # The catalog is the same for every question on this version: cache it.
     from core.query.membership_authoring import rules
     from core.query.period_order import newest_grain
 
     period_grain = newest_grain(question)
     square_root = square_root_for(snapshot, question, answered)
+    knowledge = compact_catalog_blocks(
+        (
+            fitted
+            or fitted_catalog(
+                snapshot,
+                question=question,
+                membership=membership,
+                square_root=square_root,
+                period_order=bool(period_grain),
+            )
+        ).blocks()
+    )
     system = [
         {"text": writer_system(system_for(snapshot), question, snapshot)},
         BLOCK,
         *([{"text": rules()}] if membership else []),
-        *compact_catalog_blocks(
-            (
-                fitted
-                or fitted_catalog(
-                    snapshot,
-                    question=question,
-                    membership=membership,
-                    square_root=square_root,
-                    period_order=bool(period_grain),
-                )
-            ).blocks()
-        ),
+        *knowledge,
     ]
     from core.query.previous_answer import edits_elsewhere, previous_answer, with_edit_fields
     from core.query.previous_answer import payload as previous_payload
@@ -1002,6 +1003,10 @@ def written(
         messages.append({"role": "assistant", "content": [{"text": turn["summary"]}]})
     messages.append(
         {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
+    )
+    given = Given(
+        knowledge=tuple(b["text"] for b in knowledge if "text" in b),
+        said=tuple(b["text"] for m in messages for b in m["content"]),
     )
     if failed:
         messages.extend(_sent_back(*failed))
@@ -1135,7 +1140,7 @@ def written(
         from core.query.shown_places import places_shown
 
         edited = previous.spec if previous and edit and edit.edits_previous else None
-        return places_shown(spec, edited), tokens, edit
+        return places_shown(spec, edited), tokens, edit, given
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
         diagnostic = _validation_diagnostic(error)

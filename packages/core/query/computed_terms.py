@@ -139,8 +139,10 @@ def as_asked(
     figure offered options (columns, none of them the calculation) is asked in the code's
     words instead, with none; asked so already in this question (`answered`), it is refused,
     its reason saying the formula is unsaid, never asked a third time. `whole`: its writer
-    wrote it told to ask all that is open (second_look), so its text stands as it is, a
-    computed figure's options alone left out. Any other spec is returned as it is."""
+    wrote it told to ask all that is open (second_look), so its text stands as it is, but
+    for the choices it offers that are not shown beside it, which are said after it: those of
+    a question asking several words, never a computed figure's. Any other spec is returned as
+    it is."""
     first = spec.clarify
     if spec.answerable or first is None:
         return spec
@@ -153,12 +155,16 @@ def as_asked(
     if whole and asking.question.strip():
         if asks_formula(asking) and asking.options:
             asking = asking.model_copy(update={"options": []})
+        elif not asks_formula(asking) and (choices := _left_unsaid(first, asking)):
+            said_too = f"{asking.question.strip()} {asked('choices', options=choices)}"
+            asking = asking.model_copy(update={"question": said_too})
         return spec if asking is first else spec.model_copy(update={"clarify": asking})
     if asks_formula(asking) and (first.options or not first.question.strip()):
-        asked_in = _asking(words)
+        asked_in = asking_words(words)
     else:
         said = _flat(asking.question)
-        asked_in = [asking.question, *_asking([w for w in words[1:] if _flat(w.term) not in said])]
+        unsaid = [w for w in words[1:] if _flat(w.term) not in said]
+        asked_in = [asking.question, *asking_words(unsaid)]
     question = " ".join(asked_in)
     if question != asking.question:
         options = [] if asks_formula(asking) else asking.options
@@ -166,11 +172,19 @@ def as_asked(
     return spec if asking is first else spec.model_copy(update={"clarify": asking})
 
 
+def _left_unsaid(first: Clarification, asking: Clarification) -> str:
+    """The choices a question back was written with that it no longer offers, where its text
+    leaves any of them out."""
+    labels = [] if asking.options else [o.label.strip() for o in first.options if o.label.strip()]
+    said = _flat(asking.question)
+    return "; ".join(labels) if any(_flat(label) not in said for label in labels) else ""
+
+
 def _flat(words: str) -> str:
     return " ".join(words.casefold().split())
 
 
-def _asking(words: Sequence[AlsoAsked]) -> list[str]:
+def asking_words(words: Sequence[AlsoAsked]) -> list[str]:
     """The code's sentences asking these words: how the computed figures of them are
     computed, and what the others mean."""
     figures = [w.term.strip() for w in words if w.reads_as == "computed"]

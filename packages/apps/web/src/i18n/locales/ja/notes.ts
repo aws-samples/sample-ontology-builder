@@ -451,6 +451,7 @@ export default {
   },
   word: {
     read_as: "'{{word}}' は知識に定義がないため、次のように読みました: {{meaning}}",
+    read_by: "'{{word}}' は資料や会話にある言葉を根拠に、次のように読みました: {{meaning}}",
   },
   told: {
     number_unheld: "'{{term}}' の定義が述べる {{number}} が SQL にありません: {{words}}",

@@ -840,7 +840,7 @@ def test_the_writer_records_its_edit_beside_the_spec_it_writes():
     model = Model(edited)
     previous = PreviousAnswer(question="q", engine="queryspec", sql="SELECT 1", spec=before)
     with following(previous):
-        found, _, edit = written("and in August 2026?", _held_snapshot(d), model, "m", TODAY)
+        found, _, edit, _ = written("and in August 2026?", _held_snapshot(d), model, "m", TODAY)
     assert found.period is not None and found.measures[0].expression.definition == d.id
     assert edit == SpecEdit(edits_previous=True, changed=[SpecChange(part="period", now="2026-08")])
     tool = model.calls[0]["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]

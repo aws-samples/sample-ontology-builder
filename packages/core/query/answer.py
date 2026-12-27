@@ -46,7 +46,7 @@ from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import asked as asked_sentence
-from core.query.assumed_words import READ_AS, assumed_asked, person_said, read_as
+from core.query.assumed_words import READ_AS, READ_BY, assumed_asked, person_said, read_as
 from core.query.catalog_lacks import Found, lacks_all
 from core.query.catalog_lacks import found as found_held
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
@@ -1413,6 +1413,9 @@ def _spec_path(
     # (`look_spent`). It takes no other check's turn, and is checked as the one before it was.
     looked_at: Authored | None = None
     look_spent = 0
+    # The words it read in its own way that it has shown to be settled by what it was given:
+    # asked of no one after that, and said with the answer.
+    settled: frozenset[str] = frozenset()
     from core.query import measurement_source
 
     source_review = measurement_source.SourceReview()
@@ -1555,9 +1558,9 @@ def _spec_path(
         written = (
             authored.spec
             if authored.replayed
-            else assumed_asked(state.snapshot, authored.spec, answered, person)
+            else assumed_asked(state.snapshot, authored.spec, answered, person, settled)
         )
-        guess_said = read_as(state.snapshot, authored.spec, answered, person)
+        guess_said = read_as(state.snapshot, authored.spec, answered, person, settled)
         # The code's own question is asked as it wrote it, the writer's as the person is asked.
         spec = as_asked(written, answered, second) if written is authored.spec else written
         if (word := asked_again(state.snapshot, written, spec, answered)) is not None:
@@ -2252,15 +2255,21 @@ def _spec_path(
             ended is not None
             and look_again
             and not look_spent
-            and written is authored.spec
+            and not authored.replayed
             and _asks_itself(spec, ended[0])
         ):
-            # Its writer's own question back: shown to it before the person sees it, and read
-            # as it writes it again, asked or answered; as it was where neither is better.
+            # A question back, its writer's own or the code's of the words it guessed
+            # (`written`): shown to it before the person sees it, and read as it writes it
+            # again, asked or answered; as it was where neither is better.
             started = time.monotonic()
-            shown = replace(state, failed=(authored.spec, second_look.look_again()))
-            looked_at, spent = second_look.looked(ended[0], partial(read, shown))
-            result.tokens = _added(result.tokens, spent)
+            guessed = written is not authored.spec
+            asking = ended[0].clarification or spec.clarify
+            told = second_look.guessed_back(asking) if guessed and asking else None
+            shown = replace(state, failed=(authored.spec, told or second_look.look_again()))
+            look = second_look.looked(ended[0], partial(read, shown), guessed=guessed)
+            looked_at, settled = look.authored, look.settled
+            for spent in look.tokens:
+                result.tokens = _added(result.tokens, spent)
             result.elapsed_ms["intent"] += int((time.monotonic() - started) * 1000)
             if looked_at is None:
                 return ended[0].model_copy(
@@ -3935,8 +3944,8 @@ def _reviewed(
         question,
         read_of(spec, snapshot, found.read, spec_scope(snapshot, spec)),
         display_sql if display_sql is not None else result.sql,
-        # (A guess its writer said is its own is the reader's to judge, as read_of leaves it.)
-        texts([n for n in result.notes if n.code != READ_AS]),
+        # (A reading its writer said is its own is the reader's to judge, as read_of leaves it.)
+        texts([n for n in result.notes if n.code not in (READ_AS, READ_BY)]),
         found.columns,
         found.rows,
         client=client,

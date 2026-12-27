@@ -427,6 +427,31 @@ def test_one_word_keeps_its_other_options_after_the_definition_and_several_offer
     assert asked_together.question.endswith("식에 함께 적어 주세요.")
 
 
+def test_a_question_that_tells_of_the_definition_already_is_not_told_it_again():
+    # Its writer looked at it again (second_look) and named the definition itself.
+    told = f"Is a weak panel a {LAGGING.word}, one below 80% of its rated power?"
+    columns = [Option(label="output_w"), Option(label="rated_w")]
+    one = Clarification(term="weak panels", question=told, options=columns, documents=["another"])
+    offer = definition_option(SHOT, LAGGING)
+    said = to_confirm(SHOT, one, LAGGING)
+    assert said.question == told
+    # Picked, it is the document's definition all the same: offered first, and once.
+    assert said.options == [offer, *columns]
+    assert to_confirm(SHOT, said, LAGGING).options == [offer, *columns]
+    # What the question shows of either document is that document's.
+    assert said.documents == ["another", "hb"]
+    assert to_confirm(SHOT, said, LAGGING).documents == ["another", "hb"]
+    untold = one.model_copy(update={"question": "Which?"})
+    assert to_confirm(SHOT, untold, LAGGING).documents == ["another", "hb"]
+    several = one.model_copy(
+        update={"options": [], "also": [AlsoAsked(term="site score", reads_as="computed")]}
+    )
+    together = to_confirm(SHOT, several, LAGGING)
+    assert together == several.model_copy(update={"documents": ["another", "hb"]})
+    untold = several.model_copy(update={"question": "Which?"})
+    assert to_confirm(SHOT, untold, LAGGING).documents == ["another", "hb"]
+
+
 @pytest.mark.parametrize(
     ("language", "said"),
     [

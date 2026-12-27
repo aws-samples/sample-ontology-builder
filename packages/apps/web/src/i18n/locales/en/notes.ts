@@ -465,6 +465,8 @@ export default {
   },
   word: {
     read_as: "'{{word}}' is not defined in the knowledge, so it was read as: {{meaning}}",
+    read_by:
+      "'{{word}}' was read by what the documents, the data or this conversation say: {{meaning}}",
   },
   told: {
     number_unheld:

@@ -706,6 +706,11 @@ KO = {
     "word.read_as": (
         "'{word}'은(는) 지식에 정의된 말이 아니어서 다음과 같이 읽었습니다: {meaning}"
     ),
+    # One whose writer copied what says so from what it was given: a document's sentence, the
+    # catalog's own word, what the person said before (second_look).
+    "word.read_by": (
+        "'{word}'은(는) 자료나 대화에 있는 말을 근거로 다음과 같이 읽었습니다: {meaning}"
+    ),
     # A proposal of Knoria's the person picked or agreed to, computed with: this analysis's
     # assumption, of its conversation only, never kept in the knowledge (told_parts.assumed).
     "told.assumed": (

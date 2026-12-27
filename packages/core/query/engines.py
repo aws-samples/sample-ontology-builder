@@ -11,7 +11,7 @@ Engines are registered by name; a deployment chooses one (KNORIA_SPEC_ENGINE).
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Protocol
 
@@ -20,6 +20,7 @@ from core.query.intent import SpecFailure, fitted_catalog, square_root_for, writ
 from core.query.knowledge_use import given as knowledge_given
 from core.query.period_order import newest_grain
 from core.query.requested_service import candidate_catalog
+from core.query.second_look import Given
 from core.query.spec import QuerySpec
 from core.query.spec_edit import SpecEdit
 
@@ -54,6 +55,8 @@ class Authored:
     # A follow-up's record of how it edits the spec shown before it (spec_edit.SpecEdit):
     # none when there was none, or the engine writes no record.
     edit: SpecEdit | None = None
+    # What the question was read by, the writer's rules aside (second_look.Given).
+    given: Given = field(default_factory=Given)
 
 
 class SpecEngine(Protocol):
@@ -85,7 +88,7 @@ class ModelSpecEngine:
             period_order=bool(newest_grain(request.question)),
         )
         knowledge_given("queryspec", fitted)
-        spec, tokens, edit = written(
+        spec, tokens, edit, given = written(
             request.question,
             candidates,
             self.client,
@@ -98,7 +101,7 @@ class ModelSpecEngine:
             chosen=request.chosen,
             **({"membership": True} if self.membership else {}),
         )
-        return Authored(spec, tokens, fitted.dropped, fitted.linked, edit=edit)
+        return Authored(spec, tokens, fitted.dropped, fitted.linked, edit=edit, given=given)
 
 
 @dataclass(frozen=True)

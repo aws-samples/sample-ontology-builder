@@ -96,6 +96,8 @@ _SAID: dict[str, dict[str, str]] = {
     "result_rows": {"ko": "{count}행", "en": "{count} rows", "ja": "{count}行"},
     "no_rows": {"ko": "결과 없음", "en": "no rows", "ja": "結果なし"},
     "more_values": {"ko": " 외 {count}개", "en": " and {count} more", "ja": "、ほか{count}件"},
+    # The choices of a question that asks more than one thing: said in its text.
+    "choices": {"ko": "보기: {options}", "en": "Options: {options}", "ja": "選択肢: {options}"},
     "default_scope_option": {
         "ko": "{word}({values}) 기준",
         "en": "{word} ({values}) only",

@@ -79,8 +79,10 @@ from core.query.spec import AlsoAsked, AssumedTerm, Clarification, Option, Query
 from core.query.spec_edit import parts_on
 from core.query.worked_out import worked_out
 
-# What an answer says of a word it read by its writer's guess and did not ask.
+# What an answer says of a word it read by its writer's guess and did not ask, and of one
+# whose reading its writer copied from what it was given (second_look).
 READ_AS = "word.read_as"
+READ_BY = "word.read_by"
 # What the writer adds in brackets beside a word: the column or the code it read it as.
 _OPENS, _CLOSES = r"(\[\uff08\uff3b\u3010", r")\]\uff09\uff3d\u3011"
 _ASIDE = re.compile(rf"\s*[{_OPENS}][^{_OPENS}{_CLOSES}]*[{_CLOSES}]\s*")
@@ -414,10 +416,14 @@ def _plain(
     word: AssumedTerm,
     answered: Sequence[Mapping[str, str]] | None,
     person: Sequence[str] | None,
+    settled: Iterable[str],
 ) -> bool:
     """A word that calls something the data holds by another name and could name nothing else
-    of it, one read as what something already defined says, or one the person never wrote: read
-    as it was read, and said with the answer."""
+    of it, one read as what something already defined says, one its writer has shown to be
+    `settled` by what it was given (second_look), or one the person never wrote: read as it was
+    read, and said with the answer."""
+    if _is_settled(word, settled):
+        return True
     by_rule = word.needs_rule is not False or _rule_guessed(
         snapshot, spec, word, _asked_in(person, answered)
     )
@@ -433,6 +439,11 @@ def _plain(
     return (person is not None and not _said_by(person, snapshot, _bare(word))) or not others(
         snapshot, word
     )
+
+
+def _is_settled(word: AssumedTerm, settled: Iterable[str]) -> bool:
+    """Whether a word is one its writer has shown to be settled, written so or otherwise."""
+    return any(_alike(word, one) for one in settled)
 
 
 def _reads_as(
@@ -451,11 +462,13 @@ def unasked(
     spec: QuerySpec,
     answered: Sequence[Mapping[str, str]] | None,
     person: Sequence[str] | None = None,
+    settled: Iterable[str] = (),
 ) -> list[AssumedTerm]:
     """The words an answerable spec reads by its writer's guess that are the person's to say
-    the meaning of (_guesses), each once, in the writer's order."""
+    the meaning of (_guesses), each once, in the writer's order: none of those `settled` by
+    what the writer was given (second_look)."""
     guesses = _guesses(snapshot, spec, answered, person)
-    return [word for word in guesses if not _plain(snapshot, spec, word, answered, person)]
+    return [w for w in guesses if not _plain(snapshot, spec, w, answered, person, settled)]
 
 
 def read_as(
@@ -463,14 +476,20 @@ def read_as(
     spec: QuerySpec,
     answered: Sequence[Mapping[str, str]] | None,
     person: Sequence[str] | None = None,
+    settled: Iterable[str] = (),
 ) -> list[Note]:
     """What an answer says of each word it read by its writer's guess and asked no one (_plain):
-    no reading of the writer's own rests under a figure unsaid."""
+    no reading of the writer's own rests under a figure unsaid. One `settled` is said to be
+    read by what it was given, which its meaning copies."""
     guesses = _guesses(snapshot, spec, answered, person)
     return [
-        note(READ_AS, word=word.term.strip(), meaning=word.meaning.strip())
+        note(
+            READ_BY if _is_settled(word, settled) else READ_AS,
+            word=word.term.strip(),
+            meaning=word.meaning.strip(),
+        )
         for word in guesses
-        if _plain(snapshot, spec, word, answered, person)
+        if _plain(snapshot, spec, word, answered, person, settled)
     ]
 
 
@@ -553,12 +572,13 @@ def assumed_asked(
     spec: QuerySpec,
     answered: Sequence[Mapping[str, str]] | None,
     person: Sequence[str] | None = None,
+    settled: Iterable[str] = (),
 ) -> QuerySpec:
     """`spec`, or, where it rests on words its writer guessed (unasked), those words asked
     back in its place: one question naming each (the first ASKED_TOGETHER of them), the first
     its term, the others asked with it. One alone its writer took for a name and read by a
     rule is asked with that reading offered (_as_guessed)."""
-    words = unasked(snapshot, spec, answered, person)[:ASKED_TOGETHER]
+    words = unasked(snapshot, spec, answered, person, settled)[:ASKED_TOGETHER]
     if not words:
         return spec
     first, *rest = words

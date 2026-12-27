@@ -459,6 +459,7 @@ export default {
   },
   word: {
     read_as: "'{{word}}'은(는) 지식에 정의된 말이 아니어서 다음과 같이 읽었습니다: {{meaning}}",
+    read_by: "'{{word}}'은(는) 자료나 대화에 있는 말을 근거로 다음과 같이 읽었습니다: {{meaning}}",
   },
   told: {
     number_unheld: "'{{term}}'의 정의가 말한 {{number}}이(가) SQL에 없습니다: {{words}}",

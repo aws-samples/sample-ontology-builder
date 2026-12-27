@@ -1,14 +1,16 @@
 """A question back is read once more by its writer before the person is asked it (second_look):
 with what is settled left out and what else is open put in, or answered in its place; as it was
 where the second reading is neither, or answers by its own reading of a word it had asked about.
-Scripted models over synthetic tables; what a person is asked is read off the answer."""
+So is one the code asks of the words the writer guessed: answered in its place only by what the
+writer was given, copied. Scripted models over synthetic tables; what a person is asked is read
+off the answer."""
 
 import json
 import logging
 from datetime import date
 
 import pytest
-from test_plan_roster import KNOWN, REGION, ROWS, SEEN
+from test_plan_roster import KNOWN, REGION, ROWS, SEEN, SHOPS
 from test_plan_roster import spec as counted
 from test_query_semantics import loaded
 from test_requested_service import known
@@ -16,10 +18,12 @@ from trino_duckdb import to_duckdb
 
 from core.analysis.athena import QueryResult
 from core.query.answer import answer
+from core.query.assumed_words import READ_AS, READ_BY
 from core.query.computed_terms import as_asked
 from core.query.context import ModelBusy
-from core.query.second_look import look_again, looked, stands
-from core.query.spec import QuerySpec
+from core.query.engines import ReplayEngine
+from core.query.second_look import guessed_back, look_again, looked, stands
+from core.query.spec import Clarification, QuerySpec
 from core.stopping import Cancelled
 
 QUESTION = "How many visits did the busy branches have, sorted?"
@@ -217,10 +221,340 @@ def test_a_service_asked_for_in_the_writer_s_place_is_not_looked_at():
     assert [o.label for o in found.clarification.options] == ["Alpha", "Bravo"]
 
 
-def test_the_code_s_own_question_is_not_looked_at():
-    # A word read by a rule nobody gave is asked back by the code, in its own words.
-    found, model, _ = _ask(_guessed("busy branches", needs_rule=True))
-    assert found.status == "needs_clarification" and len(model.calls) == 1
+SAYS = "A busy branch is one of the southern region."
+TOLD = KNOWN.model_copy(
+    update={
+        "tables": [
+            t.model_copy(
+                update={
+                    "columns": [
+                        c.model_copy(update={"description": SAYS}) if c.name == "region" else c
+                        for c in t.columns
+                    ]
+                }
+            )
+            if t.id == SHOPS.id
+            else t
+            for t in KNOWN.tables
+        ]
+    }
+)
+# An answer that rests on its writer's own reading of a word nothing defines: the code asks.
+GUESS = _guessed("busy branches", needs_rule=True)
+CODE_S = (
+    "The knowledge does not define 'busy branches'. What do you mean by it? Please say which "
+    "values, criteria or calculation it stands for."
+)
+
+
+def _by(meaning, word="busy branches", **more):
+    """The same answer, saying what it reads the word by."""
+    return _guessed(word, meaning=meaning, needs_rule=True) | more
+
+
+def _asked_of_the_code(*replies, **more):
+    return _ask(*replies, **{"snapshot": TOLD} | more)
+
+
+def test_the_code_s_question_is_asked_as_its_writer_asks_it_once_it_has_seen_it():
+    found, model, steps = _asked_of_the_code(GUESS, AGAIN)
+    assert found.status == "needs_clarification" and found.message == WHOLE
+    assert [w.term for w in found.clarification.also] == ["sorted"]
+    text, status, given = model.told()
+    # Its own answer, and what the person would have been asked of it.
+    assert CODE_S in text and "{question}" not in text and "{{" not in text
+    assert text == str(guessed_back(Clarification(term="busy branches", question=CODE_S)))
+    assert status == "success" and given["answerable"] is True and given["assumed_terms"]
+    assert steps == ["interpret"] and found.notes == [] and len(model.calls) == 2
+
+
+def test_the_choices_the_code_would_offer_are_told_with_its_question():
+    options = [{"label": "Region"}, {"label": "Kind"}]
+    asking = Clarification.model_validate({"term": "x", "question": "Which?", "options": options})
+    assert "Which?\nOptions: Region; Kind\n" in guessed_back(asking)
+
+
+@pytest.mark.parametrize(
+    "meaning",
+    [
+        f"«{SAYS}» So the branches of the south.",
+        "«a  busy BRANCH is one of the southern region» so they are those of the south.",
+        "«A busy branch is … the southern region.» So the south.",
+        "Those of the south: «one of the southern region», and «A busy branch».",
+        # What the person said of it, more than the word alone.
+        "«visits did the busy branches have» asks for those with a visit.",
+        # Letters written wide, as a model writing beside such a language does.
+        "«\uff21 busy branch is one of the southern region»: those.",
+    ],
+)
+def test_an_answer_that_copies_what_settles_the_word_is_given_and_says_so(meaning):
+    found, model, _ = _asked_of_the_code(GUESS, _by(meaning), _by(f"«{SAYS}»"))
+    assert found.status == "answered", found.message
+    assert len(model.calls) == 3 and found.rows and found.tokens["input"] == 30
+    # Asked the same twice: the second is not told of the first.
+    assert model.calls[1]["messages"] == model.calls[2]["messages"]
+    said = [n for n in found.notes if n.code in (READ_AS, READ_BY)]
+    assert [(n.code, n.params) for n in said] == [
+        (READ_BY, {"word": "busy branches", "meaning": meaning})
+    ]
+
+
+@pytest.mark.parametrize(
+    ("second", "why"),
+    [
+        (GUESS, "copies nothing"),
+        (_by("«» Those of the south."), "an empty copy"),
+        (_by("«…» Those of the south."), "a copy of nothing"),
+        (_by("«A busy branch has 3 visits or more.» So those."), "said nowhere"),
+        (_by("«one of the southern regions»"), "another word"),
+        (_by("«one of the south»"), "the start of a longer word"),
+        (_by("«ranch is one of the southern region»"), "the end of a longer word"),
+        (_by("«A busy branch … with 3 visits»"), "one of two parts said nowhere"),
+        (_by("«busy branches» are the branches with visits."), "the word itself, as asked"),
+        (_by("«Branches» of any kind."), "a part of the word, as asked"),
+        (_by(f"«{SAYS}» and «three visits make one busy»"), "one of two copies said nowhere"),
+        (_by("«A question asked back costs them a turn»"), "said by the call that asks it"),
+        (_by("«You translate a business question into a QuerySpec»"), "said by its rules"),
+        (_counted(), "the word left out unsaid"),
+        (_by(f"«{SAYS}»", word="sorted"), "another word settled"),
+        ({"answerable": False, "reason": "No column says it."}, "refusal"),
+        ({"answerable": False, "refused_for": "data", "lacks": ["busy"]}, "refusal for data"),
+        ("I would rather say it in words.", "no call"),
+        (ModelBusy("busy"), "busy"),
+    ],
+)
+def test_the_code_s_question_stands_where_nothing_given_settles_the_word(second, why):
+    found, model, _ = _asked_of_the_code(GUESS, second)
+    assert (found.status, found.message) == ("needs_clarification", CODE_S), why
+    assert len(model.calls) == 2 and found.fallthrough == []
+
+
+SETTLES = _by(f"«{SAYS}»")
+
+
+def _read_as(*columns, meaning=f"«{SAYS}»"):
+    refers = [{"table": SHOPS.id, "column": name} | more for name, more in columns]
+    return _by(meaning) | {
+        "assumed_terms": [
+            {"term": "busy branches", "meaning": meaning, "needs_rule": True, "refers": refers}
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    ("second", "asked", "why"),
+    [
+        (GUESS, CODE_S, "settles nothing the second time"),
+        (_by("«A busy branch has 3 visits or more.»"), CODE_S, "copies what is said nowhere"),
+        (AGAIN, WHOLE, "asks the second time"),
+        ({"answerable": False, "reason": "No column says it."}, CODE_S, "refuses"),
+        ("I would rather say it in words.", CODE_S, "no call"),
+        (RuntimeError("the line dropped"), CODE_S, "transport"),
+    ],
+)
+def test_an_answer_in_the_code_s_place_is_given_only_where_it_is_written_twice(second, asked, why):
+    found, model, _ = _asked_of_the_code(GUESS, SETTLES, second)
+    assert (found.status, found.message) == ("needs_clarification", asked), why
+    assert len(model.calls) == 3 and found.fallthrough == [] and found.notes == []
+    # Each call made is counted, one that failed told none.
+    failed = isinstance(second, (str, Exception))
+    assert found.tokens["input"] == (20 if failed else 30)
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "alike"),
+    [
+        ([("region", {})], [("region", {})], True),
+        ([("region", {})], [], True),
+        ([], [("shop_id", {})], True),
+        ([("region", {}), ("shop_id", {})], [("shop_id", {})], True),
+        ([("region", {})], [("shop_id", {})], False),
+        ([("region", {"values": ["south"]})], [("region", {"values": ["south"]})], True),
+        ([("region", {"values": ["south"]})], [("region", {"values": ["north"]})], False),
+        ([("region", {"values": ["south"]})], [("region", {})], False),
+    ],
+)
+def test_two_answers_that_read_a_word_as_two_things_settle_neither(one, other, alike):
+    first = _read_as(*one, meaning=f"«{SAYS}» First.")
+    found, model, _ = _asked_of_the_code(GUESS, first, _read_as(*other))
+    assert len(model.calls) == 3
+    if alike:  # The first of them is given.
+        assert found.status == "answered", found.message
+        [said] = [n.params["meaning"] for n in found.notes if n.code == READ_BY]
+        assert said.endswith("First.")
+    else:
+        assert found.message == CODE_S
+
+
+def test_each_word_asked_is_read_as_one_thing_by_both_answers():
+    def reads(**columns):
+        said = {
+            "busy branches": {"meaning": f"«{SAYS}»"},
+            "sorted": {"meaning": "«region», the first of the letters first."},
+            "visits": {"meaning": "Each row.", "needs_rule": False},
+        }
+        return _counted(
+            assumed_terms=[
+                {"term": word, "needs_rule": True} | more | {"refers": columns.get(word[:4], [])}
+                for word, more in said.items()
+            ]
+        )
+
+    both = _guesses("busy branches", "sorted")
+    region, shop = ([{"table": SHOPS.id, "column": c}] for c in ("region", "shop_id"))
+    # One of the two read as another column: neither is settled.
+    found, _, _ = _asked_of_the_code(
+        both, reads(busy=region, sort=region), reads(busy=region, sort=shop)
+    )
+    assert found.status == "needs_clarification"
+    # What a word nobody asked about is read as is no part of it.
+    found, _, _ = _asked_of_the_code(
+        both, reads(busy=region, visi=region), reads(busy=region, visi=shop)
+    )
+    assert found.status == "answered", found.message
+    found, _, _ = _asked_of_the_code(
+        both, reads(busy=region, visi=shop), reads(busy=shop, visi=shop)
+    )
+    assert found.status == "needs_clarification"
+
+
+def test_a_writer_s_own_question_is_answered_the_first_time_it_says_so():
+    found, model, _ = _ask(FIRST, _counted(), AGAIN)
+    assert found.status == "answered" and len(model.calls) == 2
+
+
+def test_a_word_the_knowledge_itself_writes_is_a_copy_of_it():
+    # "region" is the word asked and the column's own name: what the catalog calls so.
+    second = _by("«region» of a branch.", word="region")
+    found, _, _ = _asked_of_the_code(_guessed("region", needs_rule=True), second, second)
+    assert found.status == "answered", found.message
+
+
+def test_a_copy_of_what_is_said_over_two_lines_is_one_of_it():
+    says = "A busy branch is\none of the southern region."
+    lines = TOLD.model_copy(deep=True)
+    [column] = [c for t in lines.tables if t.id == SHOPS.id for c in t.columns if c.description]
+    column.description = says
+    found, _, _ = _asked_of_the_code(GUESS, SETTLES, SETTLES, snapshot=lines)
+    assert found.status == "answered", found.message
+
+
+def test_a_word_shown_settled_is_not_asked_by_a_reading_after_it():
+    # The second drops a number the question says, and is told so: the third reads the word
+    # without copying it again.
+    dropping = _by(f"«{SAYS}»", **STATED)
+    keeping = _guessed("the busy branches", needs_rule=True) | STATED | KEPT
+    found, model, _ = _asked_of_the_code(GUESS, dropping, dropping, keeping, question=TWICE)
+    assert found.status == "answered", found.message
+    assert len(model.calls) == 4 and found.rows == [["south", "2"]]
+    assert [n.params["word"] for n in found.notes if n.code == READ_BY] == ["the busy branches"]
+
+
+def test_the_review_is_not_told_how_the_writer_settled_a_word():
+    # Whether the figures answer the question is judged by what they are, not by its word.
+    right, second = {"answers": True}, _by(f"«{SAYS}» So mine.")
+    found, model, _ = _asked_of_the_code(GUESS, second, second, right, check=True)
+    assert found.status == "answered", found.message
+    assert [n.code for n in found.notes if n.code in (READ_AS, READ_BY)] == [READ_BY]
+    said = json.dumps(model.calls[-1]["messages"], ensure_ascii=False)
+    assert len(model.calls) == 4 and "So mine" not in said
+
+
+def _guesses(*words, **more):
+    return _counted(
+        assumed_terms=[{"term": w, "meaning": "Mine.", "needs_rule": True} for w in words]
+    )
+
+
+def test_a_second_question_keeps_each_word_the_code_asked():
+    both = _guesses("busy branches", "sorted")
+    # Neither named nor said: asked in the code's sentence too.
+    found, _, _ = _asked_of_the_code(both, _asks("Which branches are busy?"))
+    assert found.message == (
+        "Which branches are busy? Please also clarify what you mean by 'sorted'."
+    )
+    assert [w.term for w in found.clarification.also] == ["sorted"]
+    # Said in its text: named with it, and not asked twice.
+    text = "Which branches are busy, and SORTED by what?"
+    found, _, _ = _asked_of_the_code(both, _asks(text))
+    assert found.message == text and [w.term for w in found.clarification.also] == ["sorted"]
+    # What it writes beside a word in brackets is no part of what the text has to say.
+    aside = _guesses("busy branches", "sorted (visits)")
+    found, _, _ = _asked_of_the_code(aside, _asks(text))
+    assert found.message == text
+    # Named by it: nothing is added.
+    found, _, _ = _asked_of_the_code(both, AGAIN)
+    assert found.message == WHOLE and [w.term for w in found.clarification.also] == ["sorted"]
+    # What it adds of its own is asked beside the word it left out.
+    own = _asks("Which are busy? (1) The newest visits. Right?", {"term": "visits"})
+    found, _, _ = _asked_of_the_code(both, own)
+    assert [w.term for w in found.clarification.also] == ["visits", "sorted"]
+
+
+def test_a_word_settled_is_left_out_of_a_second_question():
+    both = _guesses("busy branches", "sorted")
+    asks = _asks("Sorted by what?", term="sorted", reads_as="stored")
+    settled = {"assumed_terms": [{"term": "busy branches", "meaning": f"«{SAYS}»"}]}
+    found, _, _ = _asked_of_the_code(both, asks | settled)
+    assert found.message == "Sorted by what?" and found.clarification.also == []
+    # With nothing copied for it, it is asked.
+    found, _, _ = _asked_of_the_code(both, asks)
+    assert "'busy branches'" in found.message
+
+
+def test_an_answer_that_settles_one_of_two_words_is_not_given():
+    both = _guesses("busy branches", "sorted")
+    half = _counted(
+        assumed_terms=[
+            {"term": "busy branches", "meaning": f"«{SAYS}»", "needs_rule": True},
+            {"term": "sorted", "meaning": "By the visits.", "needs_rule": True},
+        ]
+    )
+    found, model, _ = _asked_of_the_code(both, half)
+    assert found.status == "needs_clarification" and len(model.calls) == 2
+    assert "'busy branches', 'sorted'" in found.message
+
+
+def test_a_choice_put_in_the_code_s_place_asks_the_words_it_leaves_out():
+    options = [{"label": "The most first"}, {"label": "The fewest first"}]
+    asks = _asks("In which order?", term="sorted", kind="choice", options=options)
+    found, _, _ = _asked_of_the_code(GUESS, asks)
+    assert found.clarification.kind == "term" and found.clarification.options == []
+    assert found.message == (
+        "In which order? Please also clarify what you mean by 'busy branches'. "
+        "Options: The most first; The fewest first"
+    )
+    # One of the word the code asked is a choice still.
+    asks = _asks("Which?", kind="choice", options=options)
+    found, _, _ = _asked_of_the_code(GUESS, asks)
+    assert found.clarification.kind == "choice" and len(found.clarification.options) == 2
+    assert found.message == "Which?"
+
+
+def test_numbers_to_pick_from_are_asked_alone_or_not_at_all():
+    both = _guesses("busy branches", "sorted")
+    mapping = _asks("How much does each count?", reads_as="mapping")
+    found, _, _ = _asked_of_the_code(both, mapping)
+    assert "'busy branches', 'sorted'" in found.message
+    # Of the one word asked, they are asked in its place.
+    found, _, _ = _asked_of_the_code(GUESS, mapping)
+    assert found.message == "How much does each count?"
+
+
+def test_a_reading_given_again_is_not_looked_at():
+    class Once(ReplayEngine):
+        def author(self, request):
+            asked_for.append(request)
+            return super().author(request)
+
+    asked_for = []
+    found, model, _ = _ask(AGAIN, engine=Once(QuerySpec.model_validate(FIRST)))
+    assert found.message == ALONE and model.calls == [] and len(asked_for) == 1
+
+
+def test_the_code_s_question_is_asked_at_once_where_none_is_to_look_at_it():
+    found, model, _ = _asked_of_the_code(GUESS, look=False)
+    assert found.message == CODE_S and len(model.calls) == 1
 
 
 def test_the_second_question_stands_as_written_though_its_text_leaves_a_word_out():
@@ -238,10 +572,42 @@ def test_the_second_question_stands_as_written_though_its_text_leaves_a_word_out
     assert as_asked(QuerySpec.model_validate(raw), None, whole=True).clarify.question
 
 
+def test_a_computed_figure_s_columns_are_no_choices_of_its_question():
+    options = [{"label": "Visits"}, {"label": "Shops"}]
+    more = {"term": "sorted", "reads_as": "stored"}
+    raw = _asks("How is the score computed?", more, reads_as="computed", options=options)
+    asking = as_asked(QuerySpec.model_validate(raw), None, whole=True).clarify
+    assert asking.question == "How is the score computed?" and asking.options == []
+
+
+def test_the_choices_of_a_question_that_asks_more_are_said_in_its_text():
+    options = [{"label": "Region: south", "refers": []}, {"label": "Region: north", "refers": []}]
+    raw = _asks("Which are busy?", {"term": "sorted", "reads_as": "stored"}, options=options)
+    asked = as_asked(QuerySpec.model_validate(raw), None, whole=True).clarify
+    assert asked.options == []
+    assert asked.question == "Which are busy? 보기: Region: south; Region: north"
+    # One of them said and the other not: both are.
+    raw = _asks("Which, region: south?", {"term": "sorted"}, options=options)
+    half = as_asked(QuerySpec.model_validate(raw), None, whole=True).clarify
+    assert half.question == "Which, region: south? 보기: Region: south; Region: north"
+    # Said already, or offered beside it: not said again.
+    text = "Which are busy, REGION: south or region: north?"
+    raw = _asks(text, {"term": "sorted", "reads_as": "stored"}, options=options)
+    assert as_asked(QuerySpec.model_validate(raw), None, whole=True).clarify.question == text
+    raw = _asks("Which are busy?", options=options)
+    alone = as_asked(QuerySpec.model_validate(raw), None, whole=True).clarify
+    assert alone.question == "Which are busy?" and len(alone.options) == 2
+
+
 def test_what_stands_is_told_by_the_second_reading_alone():
     first, again = QuerySpec.model_validate(FIRST), QuerySpec.model_validate(AGAIN)
     assert not stands(first, again)
     assert stands(first, QuerySpec(answerable=False, reason="No."))
+    # What the data holds nothing of, each missing value named, is said and not asked about.
+    missing = {"answerable": False, "refused_for": "data", "reason": "No cost is kept."}
+    assert not stands(first, QuerySpec(**missing, lacks=["cost"]))
+    assert stands(first, QuerySpec(**missing))
+    assert stands(first, QuerySpec(answerable=False, refused_for="shape", lacks=["cost"]))
     also = QuerySpec.model_validate(AGAIN)
     by_name = QuerySpec.model_validate(_guessed("sorted"))
     assert stands(also, by_name) and not stands(first, by_name)
@@ -254,11 +620,23 @@ def test_the_outcome_is_logged_by_its_kind_and_never_by_its_words(caplog):
     _ask(FIRST, _counted())
     _ask(FIRST, {"answerable": False, "reason": "No."})
     _ask(FIRST, ModelBusy("busy"))
+    _asked_of_the_code(GUESS, AGAIN)
+    _asked_of_the_code(GUESS, SETTLES, SETTLES)
+    _asked_of_the_code(GUESS, SETTLES, GUESS)
+    _asked_of_the_code(GUESS, SETTLES, ModelBusy("busy"))
+    by = {"assumed_terms": [{"term": "busy branches", "meaning": f"«{SAYS}»"}]}
+    _asked_of_the_code(_guesses("busy branches", "sorted"), _asks("How?", term="sorted") | by)
     said = [r.getMessage() for r in caplog.records if r.name == "core.query.second_look"]
     assert said == [
-        "clarify.looked outcome=asked asked=1 again=2",
-        "clarify.looked outcome=answered asked=1 again=0",
-        "clarify.looked outcome=kept asked=1 again=0",
-        "clarify.look_failed error=ModelBusy",
+        "clarify.looked outcome=asked calls=1 asked=1 again=2",
+        "clarify.looked outcome=answered calls=1 asked=1 again=0",
+        "clarify.looked outcome=kept calls=1 asked=1 again=0",
+        "clarify.look_failed error=ModelBusy calls=1",
+        "clarify.looked outcome=asked calls=1 asked=1 again=2 guessed=1 settled=0",
+        "clarify.looked outcome=answered calls=2 asked=1 again=0 guessed=1 settled=1",
+        "clarify.looked outcome=kept calls=2 asked=1 again=0 guessed=1 settled=0",
+        "clarify.look_failed error=ModelBusy calls=2",
+        "clarify.looked outcome=kept calls=1 asked=1 again=0 guessed=1 settled=0",
+        "clarify.looked outcome=asked calls=1 asked=2 again=1 guessed=1 settled=1",
     ]
     assert looked.__module__ == "core.query.second_look"

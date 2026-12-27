@@ -57,7 +57,7 @@ from core.query.definition_choice import (
     said_by_name,
 )
 from core.query.held import HeldDefinition
-from core.query.spec import Clarification
+from core.query.spec import Clarification, Option
 from core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
@@ -224,6 +224,12 @@ def to_confirm(
     question as it was asked; of one word, `d` its first option and the others after it (one
     that is `d`, once); of several, no option. `rows`: those of the class of it the word
     names, offered in its place."""
+    documents = list(dict.fromkeys([*asking.documents, d.document_id]))
+    if said_by_name(snapshot, d, asking.question) is not None:
+        # The question tells of it already (one its writer looked at again, second_look):
+        # offered beside it, and not told a second time.
+        options = [] if asking.also else _offered(snapshot, asking, d, rows)
+        return asking.model_copy(update={"documents": documents, "options": options})
     language = READER.get()
     shown = _closed(_line(d.meaning, _SHOWN), language)
     if d.formula and _flat(d.formula) not in _flat(d.meaning):
@@ -241,17 +247,26 @@ def to_confirm(
         question = f"{sentence} {continuation} {asking.question}"
         if any(term.reads_as == "computed" for term in asking.also):
             question += " " + asked("formula_inputs", options="")
-        return asking.model_copy(update={"question": question, "documents": [d.document_id]})
+        return asking.model_copy(update={"question": question, "documents": documents})
     question = f"{sentence} {asked('meant_otherwise', options='', question=asking.question)}"
-    option = definition_option(snapshot, d, rows)
-    others = [o for o in asking.options if o.meaning != option.meaning]
     return asking.model_copy(
         update={
             "question": question,
-            "options": [option, *others],
-            "documents": [d.document_id],
+            "options": _offered(snapshot, asking, d, rows),
+            "documents": documents,
         }
     )
+
+
+def _offered(
+    snapshot: KnowledgeSnapshot,
+    asking: Clarification,
+    d: DocumentDefinition,
+    rows: HeldDefinition | None,
+) -> list[Option]:
+    """The definition as the first choice of a question back, the others after it."""
+    option = definition_option(snapshot, d, rows)
+    return [option, *(o for o in asking.options if o.meaning != option.meaning)]
 
 
 def meant_asked(
