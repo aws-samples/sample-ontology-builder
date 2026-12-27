@@ -8,11 +8,13 @@ each answer held to the oracle too. Synthetic data."""
 import sys
 from datetime import date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from core.query.notes import KO
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
+from core.query.plan.bound import BoundDimension
 from core.query.plan.resolve import resolve
 from core.query.plan.row_pick import picked_rows
 from core.query.spec import QuerySpec, Top
@@ -370,3 +372,15 @@ def test_rows_of_an_inner_query_over_one_or_across_tables_are_not_planned(asked)
 def test_each_tie_note_is_said_in_korean():
     for code in ("top.ties_key", "top.ties_key_low", "top.ties_columns", "top.ties_columns_low"):
         assert code in KO
+
+
+@pytest.mark.parametrize(
+    "made",
+    [{"grain": "month"}, {"labels": "labels"}, {"rows_in": "rows"}, {"bins": (1.0, 2.0)}],
+    ids=lambda made: next(iter(made)),
+)
+def test_a_breakdown_made_of_a_column_is_not_by_the_column(made):
+    """A bucket, a label, a presence and a range are each a group of their own (bound.plain)."""
+    by = {"grain": None, "labels": None, "rows_in": None, "bins": ()}
+    assert BoundDimension.plain.__get__(SimpleNamespace(**by)) is True
+    assert BoundDimension.plain.__get__(SimpleNamespace(**{**by, **made})) is False

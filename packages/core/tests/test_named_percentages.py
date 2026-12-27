@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, snapshot, table
 
 from core.knowledge.model import MetricKnowledge
-from core.query.named_percentages import named_percent
+from core.query.named_percentages import _alone, _hundredfold, named_percent
 from core.query.readings import spec_readings
 from core.query.spec import (
     Case,
@@ -687,6 +687,54 @@ def test_a_figure_made_in_percent_as_it_is_written_is_in_the_places_asked(writte
     assert spec_readings(KNOWN, spec, labels)[-1] == "number"
     [values] = _ran(world, compiled.sql)
     assert _plain(values[-1]) == value
+
+
+def told(*numbers: float, otherwise: float | None = None) -> Expression:
+    """A state read as those numbers."""
+    assert FLAGGED.mapped is not None
+    each = [MappedNumber(value=f"v{i}", number=n) for i, n in enumerate(numbers)]
+    more = {"numbers": each, "otherwise": otherwise}
+    return Expression(mapped=FLAGGED.mapped.model_copy(update=more))
+
+
+@pytest.mark.parametrize(
+    ("number", "times"),
+    [
+        (of("score"), 0),
+        (op("*", of("score"), num(100)), 1),
+        (op("*", op("*", of("score"), num(100)), num(100)), 2),
+        (op("/", of("score"), num(0.01)), 1),
+        (op("*", of("score"), num(0.01)), -1),
+        (op("*", op("*", of("score"), num(0.01)), num(0.01)), -2),
+        (op("*", of("score"), num(5)), 0),
+        (op("-", op("*", of("score"), num(100)), op("*", of("crates"), num(100))), 1),
+        (told(1, 100), 1),
+        (told(1, 0, otherwise=100), 1),
+        (told(1, 0, otherwise=2), 0),
+        # Of a number told elsewhere nothing is written.
+        (Expression(definition="told elsewhere"), 0),
+    ],
+)
+def test_how_many_times_over_a_number_is_made_a_hundredfold(number, times):
+    assert _hundredfold(total(number), []) == times
+
+
+def test_a_figure_of_one_that_is_not_asked_is_made_no_hundredfold():
+    over = Measure(label="over", derive=Derived(op="ratio", of=0, other=1))
+    figures = [total(op("*", of("score"), num(100)))]
+    assert _hundredfold(over, figures) == 1  # by what it is of; what it is over is none of them
+
+
+@pytest.mark.parametrize(
+    ("number", "alone"),
+    [
+        (told(0.5, 0, otherwise=1), True),
+        (told(0.5, 1.5), False),
+        (told(0.5, 0, otherwise=50), False),
+    ],
+)
+def test_values_read_as_numbers_are_fractions_where_every_one_of_them_is(number, alone):
+    assert _alone(KNOWN, number) is alone
 
 
 def test_a_hundredth_of_what_is_not_known_keeps_the_places_of_a_fraction():

@@ -604,6 +604,29 @@ def test_groups_made_of_an_identifier_are_not_said_to_be_by_who_the_rows_are():
         assert {tuple(r) for r in own} == shares
 
 
+def test_a_share_within_who_a_row_is_is_of_that_one_alone():
+    """u1 as an account reference and u1 as the other reference are two: each one's share is of
+    its own rows."""
+    from core.query.spec import Derived, Dimension, Measure, QuerySpec
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="dw.sales", aggregation="count", label="rows"),
+            Measure(label="of its own", derive=Derived(op="share", of=0, within=0)),
+        ],
+        dimensions=[
+            Dimension(table="dw.sales", column="account_ref", label="who"),
+            Dimension(table="dw.sales", column="segment", label="segment"),
+        ],
+    )
+    assert _planned(spec, _known_with_identity()) == {
+        ("u1", "account_ref", "A", 1, 0.5), ("u1", "account_ref", "B", 1, 0.5),
+        ("u2", "account_ref", "A", 1, 1), ("m1", "alt_ref", "C", 1, 1),
+        ("m2", "alt_ref", "C", 2, 1), ("u1", "alt_ref", "C", 1, 1),
+    }  # fmt: skip
+
+
 def test_the_first_of_each_group_is_ranked_within_who_the_group_is():
     """The other reference equal to an account reference is another group: ranked apart."""
     from core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
