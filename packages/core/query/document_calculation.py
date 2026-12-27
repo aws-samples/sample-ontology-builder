@@ -71,9 +71,10 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   80"), is gathered by the column of the thing the words give it to, and by no other that the
   same rows are of (core.query.document_things);
 - a second reading, made with no sight of the first, computes the same (core.query.
-  same_figures). Two readings can be wrong alike, so this is asked last, never alone. Where one
-  of the two does not hold to the words, or they part, a third is made: two of three that
-  compute one thing are held, and none where all part (`read`).
+  same_figures). Two readings can be wrong alike, so this is asked last, never alone. A share
+  of its whole that one of them tells in hundreds is one thing (`_one_share`). Where one of the
+  two does not hold to the words, or they part, a third is made: two of three that compute one
+  thing are held, and none where all part (`read`).
 
 Words or numbers misread are told to the model once, to write again. What the words leave
 open is not: the model says what is missing and the question its owner would have to answer
@@ -101,7 +102,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from itertools import pairwise
+from itertools import pairwise, permutations
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -135,6 +136,14 @@ from core.query.context import converse_within
 from core.query.document_days import State, added_up, days_of
 from core.query.document_held import document_id
 from core.query.document_one_row import OneRowSaid, told_by_columns
+from core.query.document_ratios import (
+    hundredfold,
+    in_hundreds,
+    last_a_hundredfold,
+    made_of,
+    over_another,
+    share_of_its_whole,
+)
 from core.query.document_statements import folded, written
 from core.query.document_things import Gathered, Words, gathered, one_thing, rows_alike
 from core.query.held import HeldDefinition, OpenClass, Since
@@ -161,6 +170,7 @@ from core.query.spec import (
     DatePoint,
     Dimension,
     Expression,
+    FigureFormula,
     LabelBranch,
     Labels,
     Mapped,
@@ -857,14 +867,14 @@ def read(
     read_rows: asked_relations.ReadRows | None = None,
 ) -> ReadCalculation:
     """`d`'s words read onto `snapshot` (module doc): held where two readings hold and
-    compute one thing (of three that part, two on each matter of it: _by_two_on_each), else
-    why not and what its owner is to say. `others`: the project's other definitions; those its
-    words name are given to the model beside it. `shown`: the catalog as the model reads it
-    (catalog_text). `rules`: those that bear on it (definition_rules), none for a document
-    whose rules were not read. `headings`: what each citation of a definition of several
-    statements stands under, as far as its document has headings. `read_rows`: reads the rows
-    by the relations a question is between, where the knowledge does not say whether they are
-    one (asked_relations)."""
+    compute one thing (of three that part, two on each matter of it: _by_two_on_each,
+    _in_hundreds_by_two), else why not and what its owner is to say. `others`: the project's
+    other definitions; those its words name are given to the model beside it. `shown`: the
+    catalog as the model reads it (catalog_text). `rules`: those that bear on it
+    (definition_rules), none for a document whose rules were not read. `headings`: what each
+    citation of a definition of several statements stands under, as far as its document has
+    headings. `read_rows`: reads the rows by the relations a question is between, where the
+    knowledge does not say whether they are one (asked_relations)."""
     view = with_field_columns(snapshot)
     named, apart = each_as_one(named_in(snapshot, d, others))
     if apart:
@@ -900,6 +910,8 @@ def read(
             for told, less, reading in ((one, two, found), (two, one, other)):
                 if alike(view, _as_open(told, less), less):
                     return _with_settled(reading, other, found)
+            if (share := _one_share(view, other, found)) is not None:
+                return _with_settled(share, other, found)
         held.append(found)
     if asking:
         return asking
@@ -909,7 +921,7 @@ def read(
         return ReadCalculation(why="open", lacks=asked, written_with=said)
     if len(held) > 1:
         apart = ReadCalculation(why="readings_apart", written_with=held[0].written_with)
-        return _by_two_on_each(view, held) or apart
+        return _by_two_on_each(view, held) or _in_hundreds_by_two(view, held) or apart
     return lost[0]
 
 
@@ -1012,6 +1024,63 @@ def _by_two_on_each(
             read = _with_settled(x, x, made[0])
             return read.model_copy(update={"carried": _carried_by(held)})
     return None
+
+
+def _one_share(
+    view: KnowledgeSnapshot, a: ReadCalculation, b: ReadCalculation
+) -> ReadCalculation | None:
+    """Of two readings of a share of its whole, the one that tells it as the part it is, where
+    the other tells the same in hundreds: 0.59 and 59 are one number, a percentage being how a
+    share is shown (core.query.readings)."""
+    for x, y in ((a, b), (b, a)):
+        share, other = (HeldDefinition.model_validate(z.held) for z in (x, y))
+        if not _is_a_hundredth(view, share, other):
+            continue
+        days = _of_days(view, share)
+        [told] = told_by_columns([share], days)
+        made = [_rows_counted(view, m) for m in told.measures]
+        if made and share_of_its_whole(made, days):
+            return x
+    return None
+
+
+def _in_hundreds_by_two(
+    view: KnowledgeSnapshot, held: Sequence[ReadCalculation]
+) -> ReadCalculation | None:
+    """Of readings no two of which are one, that one of two that is told in hundreds, where the
+    two are one figure over another but for that hundred, and the third is told in hundreds too:
+    two of the three read it in the words, and two are one number but for it. By one alone it is
+    not known to be the words' own, where the figure is no share of its whole."""
+    of = [(x, HeldDefinition.model_validate(x.held)) for x in held]
+    for (x, a), (y, b), (_, c) in permutations(of, 3):
+        told = [n for n in (_made(b), _made(c)) if n is not None and over_another(n)]
+        if [in_hundreds(n) for n in told] != [True, True] or not _one_number(x, y):
+            continue
+        if _is_a_hundredth(view, a, b):
+            return _with_settled(y, x, y)
+    return None
+
+
+def _made(d: HeldDefinition) -> Expression | FigureFormula | None:
+    """The number a definition is, as what it is made of; None of one that is none."""
+    if d.figure is not None:
+        return d.figure
+    return made_of(d.measures) if d.measures else None
+
+
+def _is_a_hundredth(view: KnowledgeSnapshot, less: HeldDefinition, more: HeldDefinition) -> bool:
+    """Whether a number is one with another that is told in hundreds, but for that."""
+    one, other = _made(less), _made(more)
+    if one is None or other is None or in_hundreds(one) or not in_hundreds(other):
+        return False
+    times: dict[str, Any] = {}
+    if less.figure is not None:
+        times["figure"] = hundredfold(less.figure)
+    else:
+        times["measures"] = last_a_hundredfold(less.measures)
+    if None in times.values():
+        return False
+    return alike(view, less.model_copy(update=times), more)
 
 
 def _whose(d: HeldDefinition) -> Literal["each", "all"] | None:
