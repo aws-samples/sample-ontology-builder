@@ -59,7 +59,7 @@ from core.query.plan.repeats import counted_once
 from core.query.plan.resolve import resolve
 from core.query.plan.rewrite import share_scans
 from core.query.plan.single import identity_of, plan_single
-from core.query.snapshot_taken import Taken, said_of
+from core.query.snapshot_taken import Taken, said_of, taken_columns
 from core.query.spec import QuerySpec
 from core.query.sticky import readings_said
 from core.query.stored_values import stored_said
@@ -331,6 +331,7 @@ def compile_plan(
     dims = {d.index: d for d in bound.dimensions}
     spine = next((n for n in walk(plan) if isinstance(n, TimeSpine)), None)
     sql = render(lowered.tree)
+    taken = _taken(snapshot, bound, shown, spine)
     return PlanCompiled(
         sql=sql,
         checked_sql=render(checked.tree) if checked else "",
@@ -356,13 +357,14 @@ def compile_plan(
             )
         ),
         # The groups only the lookback holds are carried when LOOKBACK_ONLY is, not when
-        # anything is (a compare's count of groups not compared is too).
+        # anything is (a compare's count of groups not compared is too); so are the periods a
+        # snapshot was taken in, which an inner question's calendar counts and leaves there.
         lookback_only=(
             str(spine.start)
             if spine and spine.read_back and set(LOOKBACK_ONLY) <= set(shown.carried)
             else ""
         ),
-        taken=_taken(snapshot, bound, shown, spine),
+        taken=taken if set(taken_columns(len(taken))) <= set(shown.carried) else (),
         points=_points(plan),
         double_digits=shown_in_double(sql, column_types(snapshot)),
         plan=plan,

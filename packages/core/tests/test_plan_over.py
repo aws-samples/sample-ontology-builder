@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from core.query.plan import PlanRefusal, compile_plan
+from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.nodes import InnerRows, walk
 from core.query.spec import (
     Condition,
@@ -589,3 +589,69 @@ def test_a_range_and_a_month_of_a_named_code_are_one_group_whatever_the_code_is_
     assert asked("day") == [(on[0], "Mon", 10), (on[1], "Tue", 20), (on[2], "Wed", 40)]
     of_month = [(date(2026, 3, 1), 30), (date(2026, 4, 1), 40)]
     assert asked("day", time_grain="month") == of_month
+
+
+STANDS = table(
+    "club.stands",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("stand_id", "string", "identifier"),
+        column("bikes", "bigint", "measure"),
+    ],
+    role="snapshot",
+    key_columns=["base_dt", "stand_id"],
+    key_verified=True,
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-05-31"},
+    earliest_partition={"base_dt": "2026-02-28"},
+)
+# Not taken in April.
+STAND_ROWS = {
+    STANDS.id: [
+        ("2026-02-28", "s1", 4), ("2026-03-30", "s1", 2), ("2026-03-31", "s1", 4),
+        ("2026-05-31", "s1", 8), ("2026-02-28", "s2", 1), ("2026-05-31", "s2", 3),
+    ]
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("figure", "kept"),
+    [("avg", [("s1", 5.0)]), ("sum", [("s1", 6.0)])],
+)
+def test_the_months_a_stock_was_taken_in_are_counted_inside_and_its_line_drawn_outside(
+    figure, kept
+):
+    """The months of a daily stock are the inner question's: how many of them it was taken in is
+    counted there, and looked for beside the outer rows no more than it is brought there, whatever
+    else those carry (the stands no line could be drawn for)."""
+    known = snapshot([STANDS])
+    month = {"table": STANDS.id, "column": "base_dt", "label": "month", "time_grain": "month"}
+    asked = QuerySpec.model_validate({
+        "answerable": True,
+        "over": {
+            "measures": [
+                {"table": STANDS.id, "column": "bikes", "aggregation": figure, "label": "bikes"}
+            ],
+            "dimensions": [
+                {"table": STANDS.id, "column": "stand_id", "label": "stand"}, month,
+            ],
+        },
+        "measures": [{"table": "over", "column": "m0", "aggregation": "avg", "label": "mean"}],
+        "dimensions": [{"table": "over", "column": "d0", "label": "stand"}],
+        "compare": [{"measure": 0, "op": ">", "value": 2}],
+    })  # fmt: skip
+    planned = compile_plan(known, asked, today_is=date(2026, 6, 2))
+    rows, said = answer_rows(planned, _ran(loaded(known, STAND_ROWS), planned.sql))
+    assert [tuple(_plain(v) for v in r) for r in rows] == kept
+    assert planned.taken == () and said == []
+    told = differ(known, asked, STAND_ROWS)
+    assert told.kind == "match", (told.kind, told.detail)
+    # The same months asked for themselves carry their count, beside what a line drawn on them
+    # carries too, and say the one it was not taken in.
+    own = asked.over.model_dump(exclude_unset=True)
+    for line in ({}, {"compare": asked.compare}):
+        planned = compile_plan(
+            known, QuerySpec(answerable=True, **own, **line), today_is=date(2026, 6, 2)
+        )
+        _, said = answer_rows(planned, _ran(loaded(known, STAND_ROWS), planned.sql))
+        assert len(planned.taken) == 1 and [n.code for n in said] == ["empty.snapshot_days"]

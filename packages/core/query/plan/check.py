@@ -792,12 +792,14 @@ def check_i16(plan: Part) -> None:
 
 def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
     """The invariants read on the plan alone, before it is lowered. `rewritten`: after
-    rewrite, which merges only parts it shows alike (I3 held of the plan it began from;
-    a merged part's period is both its readings')."""
+    rewrite, which merges only parts it shows alike (I3, and that a figure over every row is of
+    the groups' rows, held of the plan it began from; a merged part's period is both its
+    readings')."""
     check_i1(plan, spec)
     check_i2(plan, spec)
     if not rewritten:
         check_i3(plan)
+        check_beside(plan, spec)
     check_i5(plan)
     check_i6(plan)
     check_i10(plan, spec)
@@ -806,7 +808,6 @@ def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
     check_i9(plan)
     check_i13(plan)
     check_i16(plan)
-    check_beside(plan, spec)
     check_membership(plan, spec)
     check_spine_groups(plan)
     check_decimals(plan)

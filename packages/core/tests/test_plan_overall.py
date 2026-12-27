@@ -18,7 +18,7 @@ import sqlglot
 from sqlglot import exp
 
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
-from core.query.plan.check import check_beside
+from core.query.plan.check import check_beside, check_plan
 from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.lower import lower
 from core.query.plan.nodes import Aggregate, Beside, Filter, walk
@@ -26,6 +26,7 @@ from core.query.plan.resolve import resolve
 from core.query.spec import QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
+from oracle.engine import differ
 from test_query_semantics import _ran, column, loaded, snapshot, table
 
 T = date(2026, 7, 31)
@@ -248,6 +249,9 @@ def test_i3_prime_the_figures_beside_are_of_the_groups_rows_by_fewer_of_their_ke
     with pytest.raises(PlanBug) as error:
         check_beside(narrower, bound)
     assert (error.value.code, error.value.params["detail"]) == ("bug.beside", "rows")
+    with pytest.raises(PlanBug) as error:
+        check_plan(narrower, bound)  # asked of every plan, before its scans are shared
+    assert (error.value.code, error.value.params["detail"]) == ("bug.beside", "rows")
     # Every key the groups have: the same figure again, not one over more rows.
     main = next(n for n in walk(beside.input) if isinstance(n, Aggregate))
     whole = beside.other.__class__(
@@ -313,6 +317,44 @@ def test_a_group_s_conditioned_figure_beside_every_row_of_the_question_and_of_it
         key=repr,
     )
     assert sum(isinstance(n, Beside) for n in walk(planned.plan)) == 2
+
+
+MONTH = {"table": "lab.readings", "column": "taken_on", "label": "month", "time_grain": "month"}
+
+
+def made(op: str, **more) -> dict:
+    return {"label": op, "derive": {"op": op, "of": 0, **more}}
+
+
+@pytest.mark.parametrize(
+    ("figure", "worth"),
+    [
+        (made("previous"), 50.0),
+        (made("change_rate"), -0.24),
+        (made("moving_average", periods=2), 44.0),
+    ],
+    ids=lambda x: x["label"] if isinstance(x, dict) else "",
+)
+def test_a_month_beside_every_row_of_the_period_and_the_month_before_it(figure, worth):
+    asked = spec(mean(), mean("overall mean", overall={}), figure, dimensions=[MONTH], period=JULY)
+    planned, got = answered(asked)
+    # July's rows: 190 over five. The month before is June's one row of 50: read in one scan with
+    # July's for the figure made of both, and no row of the period every row is of.
+    [(month, own, whole, read)] = got
+    assert (str(month)[:10], own, whole, round(read, 10)) == ("2026-07-01", 38.0, 38.0, worth)
+    assert planned.sql.count('"lab"."readings"') == 2
+    assert differ(KNOWN, asked, ROWS).kind == "match"
+
+
+def test_a_month_s_site_beside_the_site_s_every_row_and_its_month_before():
+    beside = mean("site mean", overall={"within": [0]})
+    asked = spec(mean(), beside, made("previous"), dimensions=[SITE, MONTH], period=JULY)
+    _, got = answered(asked)
+    # South's one row of June is the month before its July; north's and no site's months had none.
+    assert [(site, own, whole, before) for site, _, own, whole, before in got] == [
+        ("north", 40.0, 40.0, None), ("south", 40.0, 40.0, 50.0), (None, 30.0, 30.0, None),
+    ]  # fmt: skip
+    assert differ(KNOWN, asked, ROWS).kind == "match"
 
 
 def test_a_plan_of_no_shown_rows_is_not_lowered():
