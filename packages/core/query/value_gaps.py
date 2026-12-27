@@ -25,8 +25,9 @@ scale names, one the person was asked about already, nor where its rows are few
 
 The reply is the conversation's term of the value (`word_of`: the column's name, then the value
 quoted). Said as one number, it is the scale's from then on, wherever a definition held in the
-conversation computes with it (`with_numbers`, held.held_in); said otherwise ("twice High"), the
-definition is shown in its words, for the writer to write with theirs.
+conversation computes with it (`with_numbers`, held.held_in); said otherwise ("twice High", "three
+times"), the definition is shown in its words, for the writer to write with theirs. Only the pick
+that leaves the values out says that they have none.
 """
 
 import logging
@@ -45,6 +46,7 @@ from sqlglot.optimizer.scope import Scope
 from core.analysis.profile import names_nothing
 from core.knowledge.document_definitions import documents_in
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge, TermKnowledge
+from core.languages import LANGUAGE_NAMES
 from core.query import value_mappings
 from core.query.asked_words import asked
 from core.query.entity_grain import _bind, _Bound, _traced
@@ -450,8 +452,9 @@ class _Told:
     term: TermKnowledge
 
     def number(self, value: str, scale: Mapping[str, float]) -> float | None:
-        """The number their words give `value`; None where they give none. Unread where they say
-        one some other way: beside another value of the scale, several, or as a percentage."""
+        """The number their words give `value`; None where they pick to leave it out, or give
+        another value alone one. Unread where they say it some other way: beside another value of
+        the scale, several, as a percentage, or as no figure the code reads ("three times")."""
         text = self.term.meaning.replace(self.name, " ")
         others = {v: n for v, n in scale.items() if _key(v) not in {_key(x) for x in self.values}}
         written = [v for v in self.values if value_mappings._writes(v, text)]
@@ -462,12 +465,24 @@ class _Told:
         for v in self.values:
             for start in reversed(value_mappings._spans(v, text)):
                 text = text[:start] + " " + text[start + len(v.strip()) :]
-        said = set(pairs.get(value, ())) or value_mappings._numbers(text)
-        if not said and not beside:
+        said = set(pairs.get(value, ())) or value_mappings._written_in(text)
+        if not said and not beside and self._left_out():
             return None
         if len(said) != 1 or beside - said:
             raise Unread
         return next(iter(said))
+
+    def _left_out(self) -> bool:
+        """Whether their words are the pick that leaves the values out (_asking), as it was
+        offered in any language."""
+        said = {"word": self.name, "values": _quoted(self.values), "options": ""}
+        picks = (
+            asked(kind, language=language, **said)
+            for kind in ("unnumbered_out", "unnumbered_out_meant")
+            for language in LANGUAGE_NAMES
+        )
+        words = _name(self.term.meaning)
+        return any(_name(pick) in words for pick in picks)
 
 
 class Unread(ValueError):

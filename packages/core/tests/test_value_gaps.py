@@ -637,8 +637,29 @@ def numbers(told: str, *values: str, name: str = "Room type") -> dict[str, float
         ("dorm은 4", 4.0),
         ("1, as a single", 1.0),
         ("single과 같이 1", 1.0),
+        # Right after a letter of a script written without spaces, or in full width.
+        ("dormは4", 4.0),
+        ("dormは4で計算して", 4.0),
+        ("dormを4として", 4.0),
+        ("数値は4です", 4.0),
+        ("dormは\uff14", 4.0),
+        ("dorm는4", 4.0),
         ("Leave them out", None),
-        ("모르겠어요", None),
+        ("계산에서 빼기", None),
+        ("計算から外す", None),
+        ("'Room type'이(가) 'dorm'인 행에는 수를 정하지 않고, 그 수를 쓰는 계산에서만 뺀다.", None),
+        (
+            "Rows whose 'Room type' is 'dorm' get no number, and are left out only of what the "
+            "number is used in.",
+            None,
+        ),
+        ("「Room type」が'dorm'の行には数値を決めず、その数値を使う計算からだけ外す。", None),
+        # A number in words, or none said at all.
+        ("세 배로 쳐줘", "unread"),
+        ("three times", "unread"),
+        ("三倍です", "unread"),
+        ("4x", "unread"),
+        ("모르겠어요", "unread"),
         # Said by another value, as several numbers, as a share: the writer's to read.
         ("same as a single", "unread"),
         ("twice a suite", "unread"),
@@ -662,7 +683,7 @@ def test_a_reply_of_several_values_gives_each_its_own():
 def test_a_number_in_the_name_of_the_column_or_of_the_value_is_no_number_given():
     assert numbers("Level 2 'dorm' is 4", "dorm", name="Level 2") == {"dorm": 4.0}
     assert numbers("room 7 counts as 4", "room 7") == {"room 7": 4.0}
-    assert numbers("Level 2 'dorm' is left out", "dorm", name="Level 2") == {"dorm": None}
+    assert numbers("Level 2 'dorm'", "dorm", name="Level 2") == "unread"  # no number of either
 
 
 # A definition the conversation holds is computed with the number from then on.
