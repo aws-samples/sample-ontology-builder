@@ -71,11 +71,17 @@ def test_selected_roles_match_independent_row_enumeration_and_sql(kind, seed):
 
 
 @pytest.mark.parametrize(
-    "via",
-    [["unknown"], [ORIGIN, DESTINATION], [ORIGIN, REGION], [REGION]],
+    ("via", "code"),
+    [
+        (["unknown"], "path.invalid"),
+        ([ORIGIN, DESTINATION], "path.invalid"),
+        ([ORIGIN, REGION], "path.invalid"),
+        # Named from the locations: which of a route's two is not said (path.from_elsewhere).
+        ([REGION], "path.ambiguous"),
+    ],
 )
 @pytest.mark.parametrize("empty", [False, True])
-def test_invalid_selected_paths_are_rejected_even_without_rows(via, empty):
+def test_invalid_selected_paths_are_rejected_even_without_rows(via, code, empty):
     ex = role_example(RandomChooser(7), "both")
     first, second = ex.spec.dimensions
     ex.spec = ex.spec.model_copy(
@@ -85,7 +91,7 @@ def test_invalid_selected_paths_are_rejected_even_without_rows(via, empty):
         ex.world.rows[ROUTES] = []
     out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
     assert out.kind == "refused_both", (via, empty, out.kind, out.detail)
-    assert out.undefined == "path.invalid"
+    assert out.undefined == code
 
 
 def test_omitting_a_role_does_not_choose_the_relationship_with_more_coverage():

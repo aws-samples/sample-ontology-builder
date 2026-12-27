@@ -530,7 +530,12 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # conditions are each read from each table's own rows (D12). A way named to one of them (via) is
 # said of the rows of the table it starts from: of another counted table's it says nothing, and
 # they reach the column by the one relationship they have to it (D50), refused where they have
-# several or none. A way from a table no figure counts is no row's: refused. A figure's own
+# several or none. A way from a table no figure counts comes after the one relationship the rows
+# have to that table (definition table path.from_elsewhere): the branch of a customer is, of an
+# order, its customer's branch. It is refused as ambiguous where they have several, and as no row's
+# where they have none. So does each way of a definition placed (held), which is of its own table's
+# things whichever rows are counted; of one a person chose from another counted table's rows,
+# these read what is left of it from the first table they lead to. A figure's own
 # conditions and the numbers it is made of are read from its own table's rows, by the ways they
 # name; the ways of the period's date (D54), of a window and of rows elsewhere are asked of every
 # table counted, refused where one of them has no such way.
@@ -941,12 +946,15 @@ class Data:
     def path(self, start: str, goal: str, via: Iterable[str] = ()) -> list[JoinKnowledge] | None:
         """The N:1 chain from start to goal: the shortest; two shortest ones are
         ambiguous (§2.1, I6) unless they are one relationship (D50). Explicit references
-        follow the named relationship chain."""
+        follow the named relationship chain, from another table's rows after the way there (D57)."""
         selected = list(via)
         if selected:
             by_id = {j.id: j for j in self.joins}
-            chain = []
-            here = start
+            here = by_id[selected[0]].child_table if selected[0] in by_id else start
+            chain = self.path(start, here)
+            if chain is None:
+                raise Undefined("path.invalid", f"{start} -> {goal}: {selected}")
+            chain = [*chain]
             for name in selected:
                 join = by_id.get(name)
                 if (
@@ -1857,15 +1865,30 @@ _COMPARED: dict[str, Callable[[Any, Any], bool]] = {
 }
 
 
-def _flat(items: Iterable[Written]) -> list[Written]:
+class _Told(contract.Condition):
+    """A condition of a definition placed: read from the definition's own table's rows (D57)."""
+
+    held: str | None = None
+
+
+def _flat(
+    conditions: Iterable[contract.Condition | contract.ConditionTree], held: str | None = None
+) -> list[contract.Condition | contract.ConditionTree]:
     """D36: a list of conditions keeps a row that holds each; an all_of in it is the same
-    list written once more, read as its conditions, each its own."""
-    found: list[Written] = []
-    for c in items:
+    list written once more, read as its conditions, each its own. `held`:
+    the definition they are of, which each stays one of (D57)."""
+    found: list[contract.Condition | contract.ConditionTree] = []
+    for c in conditions:
+        tag = getattr(c, "held", None) or held
         if isinstance(c, contract.ConditionTree) and c.all_of:
-            found += _flat(c.all_of)
-        else:
+            found += _flat(c.all_of, tag)
+        elif tag is None:
             found.append(c)
+        elif isinstance(c, contract.ConditionTree):
+            found.append(c.model_copy(update={"held": tag}))
+        else:
+            said = {name: getattr(c, name) for name in type(c).model_fields}
+            found.append(_Told.model_construct(**{**said, "held": tag}))
     return found
 
 
@@ -2359,30 +2382,41 @@ def counted_tables(data: Data, spec: QuerySpec | contract.InnerQuery) -> set[str
 
 
 def said_via(
-    data: Data, among: Collection[str], table_id: str, via: Iterable[str]
+    data: Data, among: Collection[str], table_id: str, via: Iterable[str], told: bool = False
 ) -> tuple[str, ...]:
     """D57: the way named to a column, as far as it is said of the rows of `table_id`: one that
-    starts from another of the tables counted (`among`) says nothing of them."""
+    starts from another of the tables counted (`among`) says nothing of them, unless it is a
+    definition's (`told`): then it comes after their way there, or what is left of it from the
+    first table they lead to is theirs."""
     named = tuple(via)
-    starts = {j.id: j.child_table for j in data.snapshot.joins}
-    start = starts.get(named[0], table_id) if named else table_id
-    return () if start != table_id and start in among else named
+    joins = {j.id: j for j in data.snapshot.joins}
+    start = joins[named[0]].child_table if named and named[0] in joins else table_id
+    if start == table_id or start not in among:
+        return named
+    if not told:
+        return ()
+    for k, i in enumerate(named):
+        at = joins[i].child_table if i in joins else None
+        if at is not None and (at == table_id or data.shortest(table_id, at)):
+            return named[k:]
+    return ()
 
 
 def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
     """D57: the question's breakdowns and conditions as they are said of the rows of a table."""
 
-    def heard(x: Any) -> Any:
+    def heard(x: Any, told: bool = False) -> Any:
         if isinstance(x, list):
-            return [heard(y) for y in x]
+            return [heard(y, told) for y in x]
         if not isinstance(x, BaseModel):
             return x
+        told = told or getattr(x, "held", None) is not None
         if isinstance(x, contract.OneRow):
             said = {}  # one of the rows of its own table, among those that table's columns say
         else:
-            said = {n: heard(getattr(x, n)) for n in type(x).model_fields}
+            said = {n: heard(getattr(x, n), told) for n in type(x).model_fields}
         if x_via := list(getattr(x, "via", [])):
-            said["via"] = list(said_via(data, data.among, table_id, x_via))
+            said["via"] = list(said_via(data, data.among, table_id, x_via, told))
         named = getattr(x, "table", None) and getattr(x, "column", None)
         if named and "via" in said and not said["via"]:
             found = data.same_thing(table_id, x.table, x.column)

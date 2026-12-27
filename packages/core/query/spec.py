@@ -1018,13 +1018,18 @@ def one_rows(value: object) -> Iterator[OneRow]:
 
 
 def with_columns[T](
-    value: T, read: Callable[[str, str, list[str]], tuple[str, str, Sequence[str]]]
+    value: T,
+    read: Callable[[str, str, list[str]], tuple[str, str, Sequence[str]]],
+    told: Callable[[str, str, list[str]], tuple[str, str, Sequence[str]]] | None = None,
 ) -> T:
     """A condition, a tree of them, a number computed on the row or labels, with each column of
     the row they read (its table, its name and the joins named to it) as `read` has it. The one
-    row kept of each thing is found as its table is: what it is picked by is that table's own."""
+    row kept of each thing is found as its table is: what it is picked by is that table's own.
+    `told`: how those of a definition placed in it are read, where that is otherwise."""
 
     def found(x: BaseModel) -> BaseModel | None:
+        if told is not None and getattr(x, "held", None) is not None:
+            return with_columns(x, told)
         if isinstance(x, OneRow):
             table, _, via = read(x.table, x.each[0], x.via)
             return x.model_copy(update={"table": table, "via": list(via)})

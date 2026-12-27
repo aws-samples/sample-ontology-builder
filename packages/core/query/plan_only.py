@@ -182,17 +182,24 @@ def with_paths_of(before: QuerySpec, again: QuerySpec, snapshot: KnowledgeSnapsh
 
 
 def as_they_went(
-    before: Iterable[tuple[Hashable, Reads]], again: Iterable[tuple[Hashable, Reads]]
+    before: Iterable[tuple[Hashable, Reads]],
+    again: Iterable[tuple[Hashable, Reads]],
+    *,
+    onward: bool = False,
 ) -> bool:
     """Each column of `again` that names no path read by the one its like went by in `before`,
-    where that was one throughout; whether any was."""
+    where that was one throughout; whether any was. `onward`: so is one that names only the end of
+    that path, from rows on the way (definition table path.from_elsewhere)."""
     went: dict[Hashable, set[tuple[str, ...]]] = {}
     for like, read in before:
         went.setdefault(like, set()).add(tuple(read.via))
     left_out = False
     for like, read in again:
         paths = went.get(like, set())
-        if not read.via and len(paths) == 1 and (path := next(iter(paths))):
+        if len(paths) != 1 or (read.via and not onward):
+            continue
+        path = next(iter(paths))
+        if len(path) > len(read.via) and path[len(path) - len(read.via) :] == tuple(read.via):
             read.via, left_out = list(path), True
     return left_out
 

@@ -584,8 +584,10 @@ def test_what_a_definition_reads_keeps_the_relationship_chosen():
     otherwise, _ = follows(found, after, known=good("silver"))
     assert again.status == "answered"
     assert again.rows == [row for row in by_hand.rows if row[0] != "JP"]
-    assert (anew.status, otherwise.status) == ("not_answerable", "not_answerable")
-    assert anew.refusal.code == otherwise.refusal.code == "path.ambiguous"
+    # Of either the person says whose it is: the writer can name no relationship for one.
+    for asked_again in (anew, otherwise):
+        assert asked_again.status == "needs_clarification"
+        assert asked_again.clarification.term == "Clients"
 
     # A relationship chosen for it is one to keep in that question too, doubted.
     alone = {"answerable": True, "measures": [COUNTED], "filters": [{"definition": "dgood"}]}

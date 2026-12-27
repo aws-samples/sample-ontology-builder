@@ -495,7 +495,20 @@ def _join_path(
     if via:
         found_by_id = {join.id: join for join in snapshot.joins}
         selected: list[JoinKnowledge] = []
+        before: tuple[BoundJoin, ...] = ()
         here = start
+        first = found_by_id.get(via[0])
+        if first is not None and first.child_table != start:
+            # Definition table path.from_elsewhere: named from another table's rows (a definition's,
+            # of its own things), it is read after the one relationship the rows have to those.
+            groups = relationships(snapshot, start, first.child_table)
+            if len(groups) > 1:
+                rest = tuple(found_by_id[i] for i in via if i in found_by_id)
+                ways = [(*standing_for(snapshot, group), *rest) for group in groups]
+                raise _several(snapshot, start, goal, ways)
+            if groups:
+                before = read_by(snapshot, groups[0], standing_for(snapshot, groups[0]))
+                here = first.child_table
         for ident in via:
             join = found_by_id.get(ident)
             if join is None or not _followed(join) or join.child_table != here:
@@ -519,24 +532,31 @@ def _join_path(
                 start_label=_label(snapshot, start),
                 goal_label=_label(snapshot, goal),
             )
-        return tuple(_bound_join(snapshot, join) for join in selected)
+        return (*before, *(_bound_join(snapshot, join) for join in selected))
     groups = relationships(snapshot, start, goal, parent_conditions)
     if not groups:
         raise ResolveError("path.none", start=start, goal=goal)
     found = [standing_for(snapshot, group) for group in groups]
     if len(found) > 1:
-        raise ResolveError(
-            "path.ambiguous",
-            start=start,
-            goal=goal,
-            start_label=_label(snapshot, start),
-            goal_label=_label(snapshot, goal),
-            chains=", ".join(sorted(_chain_text(start, list(c)) for c in found[:8])),
-            routes=", ".join(sorted(route_text(snapshot, start, c) for c in found[:8])),
-            hint="",
-            via_options=json.dumps([[join.id for join in path] for path in found[:8]]),
-        )
+        raise _several(snapshot, start, goal, found)
     return read_by(snapshot, groups[0], found[0])
+
+
+def _several(
+    snapshot: KnowledgeSnapshot, start: str, goal: str, found: Sequence[Chain]
+) -> ResolveError:
+    """Relationships of two meanings lead there: which is meant is the person's to say."""
+    return ResolveError(
+        "path.ambiguous",
+        start=start,
+        goal=goal,
+        start_label=_label(snapshot, start),
+        goal_label=_label(snapshot, goal),
+        chains=", ".join(sorted(_chain_text(start, list(c)) for c in found[:8])),
+        routes=", ".join(sorted(route_text(snapshot, start, c) for c in found[:8])),
+        hint="",
+        via_options=json.dumps([[join.id for join in path] for path in found[:8]]),
+    )
 
 
 def read_by(

@@ -15,6 +15,7 @@ import re
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
+from functools import partial
 from typing import Any
 
 from core.knowledge.labels import labelled, table_label
@@ -853,14 +854,27 @@ class _Found:
 
 
 def _said_of(
-    snapshot: KnowledgeSnapshot, part: str, counted: Collection[str], via: Sequence[str]
+    snapshot: KnowledgeSnapshot,
+    part: str,
+    counted: Collection[str],
+    via: Sequence[str],
+    told: bool = False,
 ) -> Sequence[str]:
     """A path a column is named by, as far as it is said of the part's rows. One from another
     counted table is that table's figures': of these rows it says nothing, and they are read by
     the one relationship they have, or refused where they have several (definition table
-    across.via). One from no counted table stays, and is refused."""
-    start = next((j.child_table for j in snapshot.joins if via and j.id == via[0]), None)
-    return () if start != part and start in counted else via
+    across.via). One from no counted table stays: read after their way to it, or refused
+    (path.from_elsewhere). So does a definition's (`told`), of its own table's things whichever
+    rows are counted, where these lead to them. Of one a person chose from another counted
+    table's rows, what is left from the first table these lead to is theirs."""
+    named = [j for i in via for j in snapshot.joins if j.id == i]
+    start = named[0].child_table if named and named[0].id == via[0] else None
+    if start is None or start == part or start not in counted:
+        return via
+    if not told:
+        return ()
+    led = (k for k, j in enumerate(named) if relationships(snapshot, part, j.child_table))
+    return via[next(led, len(via)) :]
 
 
 def _by_path(table: str, column: str, path: Sequence[BoundJoin]) -> _Found:
@@ -1109,8 +1123,9 @@ def _part_spec(
     dimensions = []
     followed: dict[SpecPath, OneOf] = {}
 
-    def found_in(of: str, column: str, via: Sequence[str]) -> _Found | None:
-        return _read_as(snapshot, table, of, column, _said_of(snapshot, table, among, via))
+    def found_in(of: str, column: str, via: Sequence[str], told: bool = False) -> _Found | None:
+        said = _said_of(snapshot, table, among, via, told)
+        return _read_as(snapshot, table, of, column, said)
 
     def reached(found: _Found | None, what: str) -> _Found:
         if found is None:
@@ -1124,12 +1139,15 @@ def _part_spec(
             axes.append(found.axis)
         return found
 
-    def of_part[C: (ConditionTree, Labels)](said: C, at: SpecPath) -> C:
-        """A tree, or labels, each column they read as this part's rows find it."""
+    def of_part[C: (ConditionTree, Labels)](said: C, at: SpecPath, told: bool = False) -> C:
+        """A tree, or labels, each column they read as this part's rows find it. `told`: a
+        definition's, as each part of a tree that one was placed at is."""
         picked_of = {x.table for x in one_rows(said)}
 
-        def read(of: str, column: str, via: list[str]) -> tuple[str, str, Sequence[str]]:
-            found = reached(found_in(of, column, via), f"{of}.{column}")
+        def read(
+            of: str, column: str, via: list[str], told: bool = told
+        ) -> tuple[str, str, Sequence[str]]:
+            found = reached(found_in(of, column, via, told), f"{of}.{column}")
             if found.one_of is not None:
                 # Which of several one is followed for is said of a column's own condition.
                 raise Unsupported("plan.unplanned", field=at)
@@ -1138,7 +1156,7 @@ def _part_spec(
                 raise Unsupported("plan.unplanned", field=at)
             return found.table, found.column, found.via
 
-        return with_columns(said, read)
+        return with_columns(said, read, partial(read, told=True))
 
     for i, d in enumerate(spec.dimensions):
         if d.rows_in is not None:
@@ -1146,7 +1164,7 @@ def _part_spec(
             continue
         if d.labels is not None:
             # A label of each part's own rows, by what its conditions find there.
-            labels = of_part(d.labels, f"dimensions[{i}].labels")
+            labels = of_part(d.labels, f"dimensions[{i}].labels", d.held is not None)
             dimensions.append(d.model_copy(update={"labels": labels}))
             continue
         timed = d.time_grain and d.column and d.table in counted and not d.via

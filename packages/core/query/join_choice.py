@@ -3,15 +3,16 @@
 A question of the orders of gold customers by country says one customer. Where the orders name
 two, the person is asked which once, of every column of that table the question reads from its
 rows and names no relationship for: asked of each column by itself, one who had chosen for the
-country was asked again for the grade (2026-12-27). The question names them all, and what is
-chosen is each one's. Only where one customer cannot be what is said of them (`_of_two`) is it
-asked of one column at a time. What the code places anew each time a spec is read is of the one
-chosen too (`placed_as_chosen`).
+country was asked again for the grade (2026-12-27). So is what is read on from that customer, as a
+definition told of customers reads their branch. The question names them all, and what is chosen is
+each one's. Only where one customer cannot be what is said of them (`_of_two`) is it asked of one
+column at a time. What the code places anew each time a spec is read is of the one chosen too
+(`placed_as_chosen`).
 """
 
 import hashlib
 import json
-from collections.abc import Hashable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -45,6 +46,7 @@ from core.query.spec import (
     Window,
     condition_leaves,
     required,
+    with_columns,
 )
 
 MAX_OPTIONS = 8
@@ -237,32 +239,66 @@ def _named(snapshot: KnowledgeSnapshot, ref: Reads) -> str:
     return getattr(ref, "label", "") or said
 
 
-def _asked_with(snapshot: KnowledgeSnapshot, spec: QuerySpec, start: str, field: str) -> list[Read]:
-    """What else the relationship asked for `field` is of: each column of its table that is read
-    from the same rows and names none, or the one `field` does. None where `field` is read from
-    rows of its own, or where one relationship for them all cannot be meant (`_of_two`)."""
+def _ways(
+    snapshot: KnowledgeSnapshot, start: str, table: str, on: Sequence[str]
+) -> Sequence[Sequence[str]]:
+    """The ways there are from the rows of `start` to a table, or, where a reference names its
+    way `on` to it from other rows (path.from_elsewhere), to those rows and on by it."""
+    if not on:
+        return candidate_paths(snapshot, start, table)
+    first = next(join.child_table for join in snapshot.joins if join.id == on[0])
+    return [(*way, *on) for way in candidate_paths(snapshot, start, first)]
+
+
+def _asked_with(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, start: str, field: str, on: Sequence[str]
+) -> list[tuple[Read, list[str]]]:
+    """What else the relationship asked for `field` is of, with the way each names on from the
+    row it leads to. That row is one of the table of `field`, or of the one it names its way `on`
+    from: of it are the columns of that table read from the same rows by none, and those that go
+    on from it. A path of `field` that is none is replaced, and with it the same one of another
+    column of its table. None where `field` is read from rows of its own, or where one relationship
+    for them all cannot be meant (`_of_two`)."""
     read = read_from(snapshot, spec)
     of = next((r.ref for r in read.get(start, []) if r.path == field), None)
     if of is None:
         return []
-    beside = [
-        r
-        for r in read[start]
-        if r.path != field
-        and r.ref.table == of.table
-        and r.ref.via in ([], of.via)
-        # The days of a table whose own rows are counted too are its own.
-        and not (r.path == "period.column" and of.table in read)
-    ]
-    fields = [field, *(r.path for r in beside)]
-    ways = candidate_paths(snapshot, start, of.table) if beside else []
-    if any(_of_two(snapshot, start, of.table, _by(spec, fields, way)) for way in ways):
+    starts = {join.id: join.child_table for join in snapshot.joins}
+    led_to = starts[on[0]] if on else of.table
+    # Where that table's rows are counted too, the days of it are its own, and so is a way on from
+    # it (definition table across.via) but a definition's, which is of its things in every figure.
+    counted = led_to in read
+    beside: list[tuple[Read, list[str]]] = []
+    for r in read[start]:
+        via = r.ref.via
+        if r.path == field or (counted and r.path == "period.column"):
+            continue
+        if not via or (via == of.via and not on):
+            if r.ref.table == led_to:
+                beside.append((r, []))
+        elif (on or not of.via) and starts.get(via[0]) == led_to and (r.placed or not counted):
+            beside.append((r, via))
+    tables = {of.table, *(r.ref.table for r, _ in beside)}
+    ways = _ways(snapshot, start, of.table, on) if beside else ()
+    if any(
+        _of_two(snapshot, start, tables, _by(spec, _each(field, way, on, beside))) for way in ways
+    ):
         return []
     return beside
 
 
-def _of_two(snapshot: KnowledgeSnapshot, start: str, table: str, spec: QuerySpec) -> bool:
-    """Whether `spec`, which reads `table` by one relationship, says of one row of it what can
+def _each(
+    field: str, way: Sequence[str], on: Sequence[str], beside: Sequence[tuple[Read, list[str]]]
+) -> dict[str, list[str]]:
+    """The path of each column one relationship is of, where `field` is read by `way`."""
+    there = way[: len(way) - len(on)]
+    return {field: [*way]} | {read.path: [*there, *onward] for read, onward in beside}
+
+
+def _of_two(
+    snapshot: KnowledgeSnapshot, start: str, tables: Collection[str], spec: QuerySpec
+) -> bool:
+    """Whether `spec`, which reads `tables` by one relationship, says of one row of them what can
     only be said of two: a breakdown or a figure twice, a column beside itself, a breakdown by
     what all its rows are held to one value of, or conditions that no one row meets."""
     from core.query.restated_rows import none_left  # it reads the plan, which reads the rules
@@ -274,7 +310,7 @@ def _of_two(snapshot: KnowledgeSnapshot, start: str, table: str, spec: QuerySpec
     beside: list[Sequence[BaseModel]] = [spec.dimensions, spec.measures, *compared]
     if any(len({p.model_dump_json(exclude={"label"}) for p in x}) < len(x) for x in beside):
         return True
-    by = {(d.table, d.column, *d.via) for d in spec.dimensions if d.table == table}
+    by = {(d.table, d.column, *d.via) for d in spec.dimensions if d.table in tables}
     for own in [m.filters for m in spec.measures] or [[]]:
         held = [*spec.filters, *own]
         if by & {(c.table, c.column, *c.via) for c in required(held) if _to_one(c)}:
@@ -289,15 +325,22 @@ def _to_one(c: Condition) -> bool:
     return c.op == "=" or (c.op == "in" and isinstance(c.value, list) and len(c.value) == 1)
 
 
-def _by(spec: QuerySpec, fields: Sequence[str], via: Sequence[str]) -> QuerySpec:
-    """`spec` with these of its references read by `via`."""
+def _by(spec: QuerySpec, paths: Mapping[str, Sequence[str]]) -> QuerySpec:
+    """`spec` with each of these of its references read by its path."""
     body = spec.model_dump()
-    for field in fields:
-        parent: Any = body
-        for part in field.split("."):
-            parent = parent[int(part)] if isinstance(parent, list) else parent[part]
-        parent["via"] = list(via)
+    for field, via in paths.items():
+        _at(body, field.split("."))["via"] = [*via]
     return QuerySpec.model_validate(body)
+
+
+def _at(value: Any, places: Sequence[str]) -> Any:
+    """The part of a spec, or of one as written, that `references` names so."""
+    for place in places:
+        if isinstance(value, list):
+            value = value[int(place)]
+        else:
+            value = value[place] if isinstance(value, dict) else getattr(value, place)
+    return value
 
 
 def offer(
@@ -310,6 +353,7 @@ def offer(
     start, target = params.get("start"), params.get("goal")
     if not isinstance(start, str) or not isinstance(target, str):
         return None
+    starts = {join.id: join.child_table for join in snapshot.joins}
     eligible = []
     for path, ref in references(spec):
         if getattr(ref, "table", None) != target:
@@ -325,8 +369,8 @@ def offer(
                     continue
             else:
                 continue
-        elif via:
-            continue
+        elif via and starts.get(via[0], start) == start:
+            continue  # named from the rows counted: none of it is left to choose
         eligible.append((path, ref))
     selected_field = params.get("field")
     matching = [(path, ref) for path, ref in eligible if path == selected_field]
@@ -337,7 +381,9 @@ def offer(
     else:
         # A choice must name the exact reference it was asked for, never any use of a table.
         return None
-    paths = candidate_paths(snapshot, start, target)
+    # Named from another table's rows: which way the rows counted come to those.
+    on = [] if replace_invalid else getattr(reference, "via", [])
+    paths = _ways(snapshot, start, target, on)
     if not 2 <= len(paths) <= MAX_OPTIONS:
         return None
     safe = []
@@ -371,8 +417,8 @@ def offer(
             )
         )
     word = getattr(reference, "label", "") or table_label(snapshot, target)
-    if beside := _asked_with(snapshot, spec, start, field):
-        said = [_named(snapshot, ref) for ref in (reference, *(read.ref for read in beside))]
+    if beside := _asked_with(snapshot, spec, start, field, on):
+        said = [_named(snapshot, ref) for ref in (reference, *(read.ref for read, _ in beside))]
         word = ", ".join(dict.fromkeys(said))
     return Clarification(
         kind="choice",
@@ -384,15 +430,45 @@ def offer(
 
 def apply(snapshot: KnowledgeSnapshot, spec: QuerySpec, choice: JoinPathChoice) -> QuerySpec:
     """The relationship chosen, for the offered field and what it was asked of with it
-    (`_asked_with`), and valid in today's knowledge."""
+    (`_asked_with`), and valid in today's knowledge. One of a definition's is the way to the things
+    it is about: all it reads is of those."""
     if not choice.via or signature(snapshot, choice.via) != choice.signature:
         raise ValueError("relationship choice changed")
     join_path(snapshot, choice.start, choice.table, via=choice.via)
     found = dict(references(spec)).get(choice.field)
     if found is None or getattr(found, "table", None) != choice.table:
         raise ValueError("relationship choice no longer identifies the same reference")
-    beside = _asked_with(snapshot, spec, choice.start, choice.field)
-    return _by(spec, [choice.field, *(read.path for read in beside)], choice.via)
+    ends = choice.via[len(choice.via) - len(found.via) :]
+    on = found.via if ends == found.via != choice.via else []
+    beside = _asked_with(snapshot, spec, choice.start, choice.field, on)
+    paths = _each(choice.field, choice.via, on, beside)
+    if on or not found.via:  # else a path that was none is replaced, and says nothing of others
+        spec = _of_their_things(snapshot, spec, paths, choice.via[: len(choice.via) - len(on)])
+    return _by(spec, paths)
+
+
+def _of_their_things(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, fields: Iterable[str], way: Sequence[str]
+) -> QuerySpec:
+    """`spec`, with all that the definitions placed at these of its references read of the things
+    they are told of read by `way`, the one chosen to those: the one row kept of each too."""
+    joins = {join.id: join for join in snapshot.joins}
+    things = joins[way[-1]].parent_table
+
+    def there(table: str, column: str, via: list[str]) -> tuple[str, str, list[str]]:
+        start = joins[via[0]].child_table if via and via[0] in joins else table
+        return table, column, [*way, *via] if start == things else via
+
+    body = spec.model_dump()
+    for places in {_definition_at(spec, field.split(".")) for field in fields} - {()}:
+        _at(body, places).update(with_columns(_at(spec, places), there).model_dump())
+    return QuerySpec.model_validate(body)
+
+
+def _definition_at(spec: QuerySpec, places: Sequence[str]) -> tuple[str, ...]:
+    """Where the definition that reads the reference at `places` was placed; (): none does."""
+    parts = (tuple(places[:n]) for n in range(1, len(places) + 1))
+    return next((part for part in parts if getattr(_at(spec, part), "held", None)), ())
 
 
 def placed_as_chosen(snapshot: KnowledgeSnapshot, before: QuerySpec, again: QuerySpec) -> QuerySpec:
@@ -400,18 +476,23 @@ def placed_as_chosen(snapshot: KnowledgeSnapshot, before: QuerySpec, again: Quer
     A definition (plan/held.placed) and the asker's scope (default_filter.with_default_filters)
     are placed as they were told each time a spec is read, and what a person had chosen for them
     was lost there: it was asked again when that spec was read, and of each question after it
-    (2026-12-27). A column one of them reads by no path is read by the one it was read by in
-    `before` from the same rows, when that was one throughout: the clients counted themselves are
-    reached by none. One told otherwise since is another, by its tag."""
+    (2026-12-27). A column one of them reads by no path, or by its way on from the things it is
+    told of, is read by the one it was read by in `before` from the same rows, when that was one
+    throughout: the clients counted themselves are reached by none. One told otherwise since is
+    another, by its tag."""
     went = canonical_tables(before, snapshot.table_aliases)
     kept = canonical_tables(again, snapshot.table_aliases).model_copy(deep=True)
-    return kept if as_they_went(_placed(snapshot, went), _placed(snapshot, kept)) else again
+    placed = _placed(snapshot, kept, onward=True)
+    return kept if as_they_went(_placed(snapshot, went), placed, onward=True) else again
 
 
-def _placed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Iterator[tuple[Hashable, Reads]]:
+def _placed(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, *, onward: bool = False
+) -> Iterator[tuple[Hashable, Reads]]:
     """The columns read by what the code placed in `spec`: each by what it was placed for (a
     definition, by its tag, or a default filter, by its term) and by the rows it is read from,
-    those a level counts, or the definition's own."""
+    those a level counts, or the definition's own. Not one whose path starts at other rows, but
+    `onward`."""
     joins = {join.id: join for join in snapshot.joins}
     scope = {(ref.table, ref.column): term.term for term, ref in placed_refs(snapshot, spec)}
     of_level = set()
@@ -421,7 +502,7 @@ def _placed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Iterator[tuple[Hash
                 of_level.add(id(one.ref))
                 at = (one.ref.table, one.ref.column)
                 placed = one.placed or (isinstance(one.ref, Condition) and scope.get(at))
-                if placed and starts_at(joins, one.ref.via, start):
+                if placed and (onward or starts_at(joins, one.ref.via, start)):
                     yield (placed, start, *at), one.ref
     for one in _read(spec, "", own=True):
         if one.placed and id(one.ref) not in of_level:

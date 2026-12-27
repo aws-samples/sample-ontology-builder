@@ -395,7 +395,7 @@ def read_held(
             beside = rows_read(snapshot, written, held, question, settled)
             return beside.spec
 
-        found = placed(spec, held, rows)
+        found = placed(spec, held, rows, snapshot=snapshot)
         if (chosen := spec if replayed else edits) is not None:
             found = replace(found, spec=placed_as_chosen(snapshot, chosen, found.spec))
     except HeldRefused as refused:

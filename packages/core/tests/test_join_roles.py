@@ -192,8 +192,10 @@ def dictionaries(*, status_join=True):
 
 def test_cross_fact_keys_match_the_logical_dictionary_parent_not_just_its_table():
     known = dictionaries()
+    # The code the visits name the same status by, as they hold it: never their kind, a code of
+    # another group of the same table.
     found = _read_as(known, "d.visits", "d.sales", "status")
-    assert (found.table, found.column, found.via) == ("d.codes", "code", ("visit-status",))
+    assert (found.table, found.column, found.via) == ("d.visits", "status", ())
     assert (found.axis, found.one_of) == (None, None)
     rows = {
         "d.sales": [("A", 10.0), ("B", 100.0)],

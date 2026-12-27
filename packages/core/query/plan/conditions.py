@@ -91,7 +91,9 @@ def row_conditions(
     carries its place: the plan reads each of its branches by theirs (nodes.read_paths)."""
     found: list[tuple[Condition | ConditionTree, BoundCondition, SpecPath]] = []
     for c, path in _flat_at(written, at):
-        bound = bound_condition(snapshot, counted, c, measure, field)
+        # (Refused by the place of what is refused, as the spec's own fields are named.)
+        within = path.removeprefix(at).replace("[", ".").replace("]", "")
+        bound = bound_condition(snapshot, counted, c, measure, f"{field}{within}")
         if isinstance(c, ConditionTree):
             _no_entries(c)
             assert isinstance(bound, BoundTree | BoundCompared | BoundOneRow)

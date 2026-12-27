@@ -95,6 +95,8 @@ from core.query.held import (
 from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal, Unsupported
 from core.query.plan.expression import bound_condition, bound_expression, exact
+from core.query.plan.resolve_tables import relationships
+from core.query.plan.same_rows import standing_for
 from core.query.spec import (
     Case,
     CaseBranch,
@@ -122,6 +124,7 @@ from core.query.spec import (
     column_leaves,
     condition_columns,
     on_day,
+    with_columns,
 )
 from core.query.text_figures import numbers as figures_in
 
@@ -969,19 +972,93 @@ def _row_source(m: Measure, held: Mapping[str, HeldDefinition]) -> Measure:
     return m.model_copy(update={"table": d.table})
 
 
+def _by_no_way[T](node: T) -> T:
+    """`node` with no column's way named: what it computes, whichever rows it is read from."""
+    return with_columns(node, lambda table, column, via: (table, column, []))
+
+
+def _from_its_own(
+    spec: QuerySpec, held: Mapping[str, HeldDefinition], snapshot: KnowledgeSnapshot
+) -> QuerySpec:
+    """`spec` with the way each definition reads another table's column by from its own, where
+    another table's rows are counted (definition table held.own_table). Told of customers, "of a
+    branch of 20 or more" is a customer's branch, whichever branch the counted order has of its
+    own; an order comes to the customer first (resolve_tables._join_path)."""
+    of_metric = {m.id: m.table for m in snapshot.metrics}
+    from_table = {j.id: j.child_table for j in snapshot.joins}
+
+    def way(start: str, goal: str) -> list[str]:
+        groups = relationships(snapshot, start, goal)
+        if len(groups) != 1:
+            # Its own things no longer have the one relationship it was told by: the counted rows'
+            # own way to that table would be another's.
+            raise Unsupported("plan.unplanned", field="definition")
+        return [j.id for j in standing_for(snapshot, groups[0])]
+
+    def as_read[T](node: T, tag: str | None, counted: set[str | None]) -> T:
+        """What a definition placed, as it is read on its own table's rows."""
+        d = held.get(split_tag(tag)[0]) if tag else None
+        if d is None or not (others := counted - {d.table, None}):
+            return node
+
+        def there(table: str, column: str, via: list[str]) -> tuple[str, str, list[str]]:
+            start = from_table.get(via[0], d.table) if via else table
+            if via and start in others:
+                return table, column, via  # as a person chose it (placed)
+            named = [*way(d.table, start), *via]
+            if named and not all(relationships(snapshot, t, d.table) for t in others if t):
+                # A customer "of a large branch" says nothing of the branches themselves.
+                raise Unsupported("plan.unplanned", field="definition")
+            return table, column, named
+
+        return with_columns(node, there)
+
+    def of_each[T](value: T, counted: set[str | None]) -> T:
+        def f(at: str, node: Node, tree: bool) -> Node | None:
+            if isinstance(node, Condition) or node.held is None:
+                return None
+            return as_read(node, node.held, counted)
+
+        return cast(T, _rewritten(value, f))
+
+    def level[Q: (QuerySpec, InnerQuery)](q: Q) -> Q:
+        rows = [of_metric.get(m.metric) if m.metric else m.table for m in q.measures]
+        counted = {t for t, m in zip(rows, q.measures, strict=True) if m.derive is None}
+        return q.model_copy(
+            update={
+                "measures": [of_each(m, {t}) for t, m in zip(rows, q.measures, strict=True)],
+                "filters": of_each(q.filters, counted),
+                "dimensions": [
+                    d.model_copy(update={"labels": as_read(d.labels, d.held, counted)})
+                    if d.held and d.labels is not None
+                    else of_each(d, counted)
+                    for d in q.dimensions
+                ],
+            }
+        )
+
+    found = level(spec)
+    return found.model_copy(update={"over": level(spec.over)}) if spec.over is not None else found
+
+
 def placed(
     spec: QuerySpec,
     held: Mapping[str, HeldDefinition],
     beside: Callable[[QuerySpec], QuerySpec] | None = None,
+    *,
+    snapshot: KnowledgeSnapshot | None = None,
 ) -> Placed:
     """`spec` with its held definitions placed (module doc). `beside` reads what is said of the
     rows beside each reference to a calculation over many rows, once every node to be placed
     is its reference (query/restated_rows.py); none: each figure is counted on them as written.
+    `snapshot`: the knowledge whose relationships a definition is read from its own table by,
+    where another's rows are counted (_from_its_own); none: as its columns are written.
     Raises HeldRefused for a tag whose definition is gone while the conversation holds
     others, a cycle, or a spec past its sizes; Unsupported for days a definition counts and
     others said beside it."""
     changed: list[str] = []
     gone: list[str] = []
+    used: list[str] = []
     found = _Expanding()
     # The tags of the rows elsewhere left as they were placed, and with them the definition's own
     # condition of the thing's row.
@@ -1000,7 +1077,19 @@ def placed(
             return node  # a replayed spec's (no session holds it): as it was stored
         if digest != d.digest():
             changed.append(found)
+        elif chosen(node, d):
+            used.append(found)
+            return node
         return _reference(node, found)
+
+    def chosen(node: Expression | ConditionTree, d: HeldDefinition) -> bool:
+        """Whether a person chose the way to the definition's things from the rows counted
+        (join_choice.apply): it is theirs, no part of the definition, and stays."""
+        starts = {via[0] for _, _, via in _routes_in(node)}
+        joins = snapshot.joins if snapshot is not None else ()
+        if not any(j.id in starts and j.child_table != d.table for j in joins):
+            return False
+        return _by_no_way(node) == _by_no_way(expanded(d, held))
 
     def told(tags: Iterable[str | None]) -> tuple[list[str], bool]:
         """The definitions the parts so tagged were expanded from, and whether one of them is
@@ -1063,6 +1152,7 @@ def placed(
 
     out = _parts_rewritten(_parts_rewritten(out, "measures", bind), "dimensions", divided)
     out = cast(QuerySpec, _expanded(out, held, (), found))
+    found.used.extend(used)
     if found.unknown or found.misplaced or found.shared or found.altered or found.undated:
         return Placed(
             spec,
@@ -1084,6 +1174,8 @@ def placed(
             if not i.startswith(DOCUMENT_PREFIX)
         ),
     ]
+    if snapshot is not None:
+        out = _from_its_own(out, held, snapshot)
     return Placed(_validated(out), tuple(said))
 
 
