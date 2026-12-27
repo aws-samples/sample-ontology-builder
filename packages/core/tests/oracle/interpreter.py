@@ -635,6 +635,40 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # condition of `among` on another table's column.
 ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 
+# D61 (definition table date.part) A part of a date is a column of its table, beside the date
+# itself. Each date or time of a table (a DATE, a TIMESTAMP, a text of the time role) has `date`
+# (its day, written YYYY-MM-DD), `year_month` (YYYY-MM), `year`, `quarter_of_year` (1 to 4),
+# `month_of_year` (1 to 12), `day_of_month` (1 to 31), `days_left_in_month` (0 on its last day) and
+# `day_of_week` (1 Monday to 7 Sunday), each named by the date's column, a dot and the part; one
+# that writes a time of day has `hour_of_day` (0 to 23) and `time_of_day` (HH:MM, what is past the
+# minute dropped) too. A name the table holds already is its own column's. The day is the one its
+# time buckets are of (D1), as its rows write it: no zone is moved. The hour of a time that says its
+# zone (a `Z`, an offset, a TIMESTAMP WITH TIME ZONE) is not the hour people there say: not covered.
+# A row of no date, or whose text writes none, has no part, and is read as any column's row of no
+# value (D2). A part is compared with what it can be and nothing else: an hour 24, a day of the week
+# 0, a month written 2026-3, two ends of which the first is the later (22 to 6), are refused.
+# A part that is not of the time of day tells days apart, and what is asked of the days of a table
+# is asked of all of them (D4): with no period every partition is read, as where a time bucket is of
+# them, where the days are asked by a part of the table's dated partition, or of any own date of an
+# event table: a condition compares it with what is written (the question's, a figure's own, one a
+# number is chosen by), a breakdown is by it, or a figure counts how many different ones there are.
+# So is every partition of the rows elsewhere (C4) asked so, by a condition of theirs or by what
+# they come to for each subject (three different days). A part that says something of the row
+# asks no day, and is read of the rows it is of: one shown in a list, compared with another date of
+# the row, or added up as a number. A daily snapshot holds the same things again each day, and is
+# read so only where the days are asked by the question's own conditions (of nothing else in the
+# same one, but that day), by its breakdown or by every figure: asked in part, not covered. Nor is
+# a part of the day of a parent met on its newest partition (D4), which is of that day alone.
+# A daily snapshot's count is of one day (D5, D28): the newest taken, of the days that hold those
+# conditions on the snapshot's day, the question's and the figure's own. Of a breakdown by a part of
+# that day (but beside a bucket of the day itself), or of a condition that reads one beside
+# something else, no one day is told: not covered. A subject is counted once whichever of its days
+# are read, so of several days (D16) its groups are not added up. A bucket of the snapshot's day it
+# was taken in only on days those conditions do not hold on is one of no data (D6).
+# A bucket none of whose days hold the conditions on the parts of its date is none (D9), as of those
+# on the date. Beside a breakdown by a part of the bucketed date, no figure is read along time and
+# no bucket is filled: not covered.
+
 # D70 (definition table agg.median) A median is the middle of the values its rows hold, a row of
 # no value left out and equal values each counted: of an odd count the middle value, of an even
 # count the mean of the two middle values; of no value, none (D6: over no rows, none). Exact of
@@ -867,6 +901,295 @@ def _with_json_fields(
     if read == rows:
         return snapshot, rows  # no table holds a field
     return snapshot.model_copy(update={"tables": tables}), read
+
+
+# D61: the parts of a day, and those of a time of day.
+_DAY_PARTS: dict[str, Callable[[date], Any]] = {
+    "date": lambda d: d.isoformat(),
+    "year_month": lambda d: d.isoformat()[:7],
+    "year": lambda d: d.year,
+    "quarter_of_year": lambda d: (d.month + 2) // 3,
+    "month_of_year": lambda d: d.month,
+    "day_of_month": lambda d: d.day,
+    "days_left_in_month": lambda d: (shift(d.replace(day=1), "month", 1) - d).days - 1,
+    "day_of_week": lambda d: d.isoweekday(),
+}
+_TIME_PARTS: dict[str, Callable[[datetime], Any]] = {
+    "hour_of_day": lambda t: t.hour,
+    "time_of_day": lambda t: f"{t:%H:%M}",
+}
+# D61: what each can be: a number from its least to its most, or a text of one form.
+_PART_RANGE = {
+    "year": (1, 9999),
+    "quarter_of_year": (1, 4),
+    "month_of_year": (1, 12),
+    "day_of_month": (1, 31),
+    "days_left_in_month": (0, 30),
+    "day_of_week": (1, 7),
+    "hour_of_day": (0, 23),
+}
+_PART_FORM = {
+    "date": re.compile(r"\d{4}-\d{2}-\d{2}"),
+    "year_month": re.compile(r"\d{4}-(0[1-9]|1[0-2])"),
+    "time_of_day": re.compile(r"([01]\d|2[0-3]):[0-5]\d"),
+}
+_PART_OF = "a part of a date (D61)"  # marks the column of one
+
+
+def _parts_named(node: Any, table: str | None = None) -> Iterator[tuple[str | None, str, str]]:
+    """D61: each (table, date's column, part) a spec writes as a column's name, the table the one
+    said nearest around it."""
+    if isinstance(node, BaseModel):
+        node = node.model_dump(mode="json")
+    if isinstance(node, dict):
+        table = node.get("table") or table
+        for value in node.values():
+            yield from _parts_named(value, table)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _parts_named(value, table)
+    elif isinstance(node, str):
+        of, dot, part = node.rpartition(".")
+        if dot and of and part in {**_DAY_PARTS, **_TIME_PARTS}:
+            yield table, of, part
+
+
+def _writes_time(t: TableKnowledge, c: ColumnKnowledge) -> bool | None:
+    """D61: whether a date's column writes a time of day; None: one that says its zone."""
+    kind = c.type.lower()
+    if kind.startswith("timestamp"):
+        return None if "zone" in kind else True
+    if kind.startswith("date"):
+        return False
+    newest = t.latest_partition.get(c.name)
+    seen = [newest] if newest else [v for v in c.values if v]
+    if not seen:
+        return False
+    if all(re.match(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}", v) for v in seen):
+        return None if any(re.search(r"(Z|[+-]\d{2}:?\d{2})$", v[10:]) for v in seen) else True
+    return all(_COMPACT_TIME.match(v) for v in seen)
+
+
+def _with_date_parts(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]
+) -> tuple[KnowledgeSnapshot, dict[str, list[tuple]]]:
+    """D61: the parts of dates `spec` names, each a column of its table, its value read in every
+    row."""
+    named = {(of, part) for _, of, part in _parts_named(spec)}
+    if not named:
+        return snapshot, rows
+    tables, read = [], dict(rows)
+    for t in snapshot.tables:
+        at = {c.name: i for i, c in enumerate(t.columns)}
+        added, values = [], []
+        for of, part in sorted(named):
+            c = t.columns[at[of]] if of in at else None
+            if c is None or f"{of}.{part}" in at or not _dated(c):
+                continue
+            timed = _writes_time(t, c) if part in _TIME_PARTS else True
+            if timed is None:
+                raise uncovered("date.part_zone", f"{t.id}.{of}")
+            if not timed:
+                continue
+            number = part in _PART_RANGE
+            added.append(
+                ColumnKnowledge(
+                    name=f"{of}.{part}",
+                    type="bigint" if number else "string",
+                    role="dimension",
+                    description=_PART_OF,
+                )
+            )
+            values.append((at[of], part))
+        if not added:
+            tables.append(t)
+            continue
+        tables.append(t.model_copy(update={"columns": [*t.columns, *added]}))
+        read[t.id] = [(*r, *(_part(r[i], part) for i, part in values)) for r in rows.get(t.id, [])]
+    return snapshot.model_copy(update={"tables": tables}), read
+
+
+def _dated(c: ColumnKnowledge) -> bool:
+    return c.role == "time" or c.type.lower().startswith(("date", "timestamp"))
+
+
+def _part(value: Any, part: str) -> Any:
+    """D61: the part of a row's date, none of no date."""
+    moment = instant(value)
+    if moment is None:
+        return None
+    if part not in _TIME_PARTS:
+        return _DAY_PARTS[part](moment.date())
+    if isinstance(value, str) and (_ISO_DAY.match(value.strip()) or _COMPACT_DAY.match(value)):
+        return None  # a day alone writes no time
+    return _TIME_PARTS[part](moment)
+
+
+def _part_read(t: TableKnowledge, name: str) -> tuple[str, str] | None:
+    """D61: the date's column and the part that a column of `t` is, None of any other."""
+    if not any(c.name == name and c.description == _PART_OF for c in t.columns):
+        return None
+    of, _, part = name.rpartition(".")
+    return of, part
+
+
+def _day_told(t: TableKnowledge, name: str) -> str | None:
+    """D61: the date's column whose days a column of `t` tells apart as a part of it."""
+    read = _part_read(t, name)
+    return read[0] if read is not None and read[1] in _DAY_PARTS else None
+
+
+def _refuse_no_part(data: Data, conditions: Iterable[Condition]) -> None:
+    """D61: a part compared with what it can never be."""
+    for c in conditions:
+        t = next((x for x in data.snapshot.tables if x.id == c.table), None)
+        read = _part_read(t, c.column) if t is not None else None
+        if read is None or c.op in ("is null", "is not null", "like", "not like"):
+            continue
+        written = [str(v) for v in (c.value if isinstance(c.value, list) else [c.value])]
+        for v in written:
+            if read[1] in _PART_RANGE:
+                least, most = _PART_RANGE[read[1]]
+                can_be = re.fullmatch(r"\s*[+-]?\d+(\.0*)?\s*", v) and least <= float(v) <= most
+            else:
+                can_be = _PART_FORM[read[1]].fullmatch(v) and (read[1] != "date" or day(v))
+            if not can_be:
+                raise Undefined("filter.value_type", f"{c.column}: {v!r}")
+        if c.op == "between" and len(written) == 2:
+            low, high = written
+            if (float(low) > float(high)) if read[1] in _PART_RANGE else low > high:
+                raise Undefined("filter.between", f"{c.column}: {low} to {high}")
+
+
+def _leaf_columns(leaf: Any) -> list[tuple[str, str, tuple[str, ...]]]:
+    """D61: the (table, column, path) a condition that is no group reads."""
+    if isinstance(leaf, contract.ColumnsCompared):
+        leaf = contract.ConditionTree(columns=leaf)
+    elif isinstance(leaf, contract.NumbersCompared):
+        leaf = contract.ConditionTree(compared=leaf)
+    elif isinstance(leaf, contract.OneRow):
+        leaf = contract.ConditionTree(one_row=leaf)
+    elif isinstance(leaf, contract.MeasureCompare):
+        return []
+    return [(table, name, tuple(via)) for table, name, via in _condition_columns(leaf)]
+
+
+def _asks_a_day(t: TableKnowledge, c: Any, on: Collection[str]) -> bool:
+    """D61: whether a condition, or one in it, asks which day: it compares parts of one of the dates
+    `on` of `t` that tell its days apart with what is written, not with another date of the row."""
+    for leaf in _leaves(c):
+        read = _leaf_columns(leaf)
+        of = {_day_told(t, name) or name for _, name, _ in read}
+        if (
+            len(of) == 1
+            and of <= set(on)
+            and all(table == t.id and not via for table, _, via in read)
+            and any(_day_told(t, name) for _, name, _ in read)
+        ):
+            return True
+    return False
+
+
+def _of_days(t: TableKnowledge, c: Any, on: Collection[str]) -> bool:
+    """D61: whether a condition asks which day and reads nothing else of the row but those
+    dates."""
+    return _asks_a_day(t, c, on) and all(
+        table == t.id and not via and (name in on or _day_told(t, name) in on)
+        for leaf in _leaves(c)
+        for table, name, via in _leaf_columns(leaf)
+    )
+
+
+def _days_of(t: TableKnowledge) -> list[str]:
+    """D61: the dates the days of a table's partitions are told by: a snapshot's day; of an event
+    table any date of its own."""
+    if not t.temporal_partition_keys:
+        return []
+    key = t.temporal_partition_keys[0]
+    if t.role == "snapshot":
+        return [key]
+    return list(dict.fromkeys([key, *(c.name for c in t.columns if _dated(c))]))
+
+
+def _broken_by_days(t: TableKnowledge, d: Dimension, on: Collection[str]) -> bool:
+    """D61: whether a breakdown is by a part of those dates that tells days apart."""
+    if d.labels is not None:
+        return any(_asks_a_day(t, b.when, on) for b in d.labels.branches)
+    return d.table == t.id and not d.via and _day_told(t, d.column or "") in on
+
+
+def _asks_days(data: Data, spec: QuerySpec, table: str, figures: Iterable[Figure]) -> bool:
+    """D61: whether the question asks its rows of the days of `table`."""
+    t = data.table(table)
+    if not (on := _days_of(t)):
+        return False
+    asking = [_figure_asks(t, f, on) for f in figures if f.table == table]
+    if any(_broken_by_days(t, d, on) for d in spec.dimensions) or all(asking):
+        return True
+    if any(_of_days(t, c, on) for c in spec.filters):
+        return True
+    asked = any(asking) or any(_asks_a_day(t, c, on) for c in spec.filters)
+    if asked and t.role == "snapshot" and spec.period is None and not _in_series(t, spec):
+        raise uncovered("date.part_newest", f"{t.id}: the days of some of it alone")
+    return asked
+
+
+def _in_series(t: TableKnowledge, spec: QuerySpec) -> bool:
+    """D4: whether a time bucket of a table's days reads every partition of it."""
+    key = t.temporal_partition_keys[0]
+    return any(
+        d.time_grain and d.table == t.id and (t.role != "snapshot" or d.column == key)
+        for d in spec.dimensions
+    )
+
+
+def _figure_asks(t: TableKnowledge, f: Any, on: Collection[str]) -> bool:
+    """D61: whether a figure (or one of what rows elsewhere come to) asks of the days: how many
+    different ones there are, or by a condition of its own or one its number is chosen by."""
+    agg = f.agg if isinstance(f, Figure) else f.aggregation
+    own = f.conditions if isinstance(f, Figure) else f.filters
+    if agg == "count_distinct" and _day_told(t, f.column or "") in on:
+        return True
+
+    def chosen(node: Any) -> Iterator[Any]:
+        """The conditions the cases of a number are chosen by, wherever in it."""
+        if isinstance(node, contract.Case):
+            yield from (b.when for b in node.branches)
+        if isinstance(node, BaseModel):
+            for name in type(node).model_fields:
+                yield from chosen(getattr(node, name))
+        elif isinstance(node, list):
+            for value in node:
+                yield from chosen(value)
+
+    return any(_asks_a_day(t, c, on) for c in (*own, *chosen(f.expression)))
+
+
+def _refuse_parents_day(data: Data, spec: QuerySpec, tables: Collection[str]) -> None:
+    """D61: a part of the day of a parent met on its newest partition is of that one day: not
+    covered."""
+    for table, of, part in _parts_named(spec):
+        t = next((x for x in data.snapshot.tables if x.id == table), None)
+        if t is None or t.id in tables or part not in _DAY_PARTS:
+            continue
+        met = [j for j in data.joins if j.parent_table == t.id]
+        if of in t.temporal_partition_keys and not all(j.aligned_on for j in met):
+            raise uncovered("date.part_newest", f"{t.id}.{of}.{part}")
+
+
+def _day_conditions(data: Data, spec: QuerySpec, f: Figure, daily: bool = False) -> list[Any]:
+    """D61: the conditions on the parts of a snapshot's day its one day is chosen among (the
+    question's, the figure's own); one that reads something else beside them tells no day, but
+    where each bucket is one day (`daily`)."""
+    t = data.table(f.table)
+    on = [t.temporal_partition_keys[0]]
+    kept = []
+    for c in (*spec.filters, *f.conditions):
+        if _of_days(t, c, on):
+            kept.append(c)
+        elif not daily and _asks_a_day(t, c, on):
+            raise uncovered("snapshot.day_part", "a part of the day beside something else")
+    return kept
 
 
 class Data:
@@ -3160,6 +3483,8 @@ class Context:
     things: set[tuple] | None = None
     # D20: only a group some figure counts a row of is one (an inner query's subjects).
     counted_only: bool = False
+    # D61: the tables whose days the question asks its rows of.
+    of_days: frozenset[str] = frozenset()
 
 
 def _any_parent_excluded(data: Data, table_id: str) -> bool:
@@ -3913,6 +4238,8 @@ class Presence:
             # question reads every one of that table (D4: a series along it, the table's
             # own figures read along the time axis).
             t = data.table(other)
+            if self._asks_days(t):
+                return data.rows[other]
             if other in ctx.figure_tables:
                 time = snapshot_day(t) or meant_date(t)[0]
                 return pinned_rows(data, other, None, _bucketed(ctx, other, time))
@@ -3928,6 +4255,26 @@ class Presence:
                 raise uncovered("rows_in.time", f"{other}: {times}")
         rows = [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
         return rows
+
+    def _asks_days(self, t: TableKnowledge) -> bool:
+        """D61: whether the rows elsewhere are asked of the days of their table: by a condition of
+        theirs, or by what they come to for each subject."""
+        if not (on := _days_of(t)):
+            return False
+        having = self.rows_in.having
+        if having is not None and (
+            (having.aggregation == "count_distinct" and _day_told(t, having.column or "") in on)
+            or any(_figure_asks(t, f, on) for f in having.figures)
+        ):
+            return True
+        asked = [*self.rows_in.filters, *self.rows_in.kept]
+        if any(_of_days(t, c, on) for c in asked):
+            return True
+        if not any(_asks_a_day(t, c, on) for c in asked):
+            return False
+        if t.role == "snapshot":
+            raise uncovered("date.part_newest", f"{t.id}: a condition of more than its days")
+        return True
 
     def of(self, row: dict) -> bool | None:
         if (
@@ -4012,6 +4359,11 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     data, spec = ctx.data, said_of(ctx.data, ctx.spec, f.table)
     period_on = f.time if ctx.period is not None else None
     bucketed = _bucketed(ctx, f.table, f.grouped_on)
+    if f.table in ctx.of_days:
+        if f.gap is not None and ctx.period is None:
+            # The rows a gap is reported of are the newest day's (D4), every one read before them.
+            raise uncovered("gap.of_days")
+        bucketed |= frozenset(data.table(f.table).temporal_partition_keys)
     rows = pinned_rows(data, f.table, period_on, bucketed)
     if f.gap is not None:
         # §2.3.2: a gap reads the rows before the reporting range; the newest partition
@@ -4129,9 +4481,11 @@ def select_days(
     own: bool = True,
     pick: bool = True,
     period: Range | None = None,
+    spec: QuerySpec | None = None,
 ) -> list[Counted]:
     """§2.2 DaySelection for one bucket or the whole period (D5, D28); pick=False: every
-    day's rows (which groups the question has, D9)."""
+    day's rows (which groups the question has, D9). `spec`: the question, whose conditions on the
+    parts of the day say which days it may be (D61)."""
     inside = [c for c in counted if within.holds(c.day) and (c.own or not own)]
     t = data.table(f.table)
     day_col = snapshot_day(t)
@@ -4142,17 +4496,32 @@ def select_days(
         inside = [c for c in inside if period.holds(day(c.row.get(day_col)))]
         if not pick:
             return inside
-        taken = [d for d in (day(r.get(day_col)) for r in data.rows[f.table]) if period.holds(d)]
+        days = _days_held(data, spec, f, day_col)
+        taken = [d for d in days if period.holds(d)]
         return [c for c in inside if day(c.row.get(day_col)) == max(taken)] if taken else []
     if not pick:
         return inside
     if day_col is None or f.time != day_col or f.agg not in LAST_DAY_AGGREGATIONS:
         return inside
-    table_days = [d for d in (day(r.get(day_col)) for r in data.rows[f.table]) if within.holds(d)]
+    daily = within.start is not None and within.start == within.end
+    table_days = [d for d in _days_held(data, spec, f, day_col, daily) if within.holds(d)]
     if not table_days:
         return []
     newest = max(table_days)
     return [c for c in inside if c.day == newest]
+
+
+def _days_held(
+    data: Data, spec: QuerySpec | None, f: Figure, day_col: str, daily: bool = False
+) -> list[date | None]:
+    """The days a snapshot was taken on (its rows before the rules), of them those that hold the
+    conditions on the parts of the day (D61)."""
+    asked = _day_conditions(data, spec, f, daily) if spec is not None else []
+    return [
+        day(r.get(day_col))
+        for r in data.rows[f.table]
+        if all(condition_holds(data, f.table, r, c) for c in asked)
+    ]
 
 
 class Who(NamedTuple):
@@ -5002,6 +5371,7 @@ def interpret(
     if held:
         spec = substituted(snapshot, spec, held, beside, told)
     snapshot, rows = _with_json_fields(snapshot, rows)
+    snapshot, rows = _with_date_parts(snapshot, spec, rows)
     if any(
         dimension.membership is not None
         for dimension in [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]
@@ -5181,6 +5551,7 @@ def _interpret(
     data.among = frozenset(counted_tables(data, spec))
     for table_id in sorted(data.among) if len(data.among) > 1 else ():
         _refuse_contradictions(snapshot, _asked_of(data, spec, table_id))  # D57
+    _refuse_no_part(data, spec_conditions(spec))
     _refuse_windows_of_one_date(data, spec)
     _refuse_other_days(data, spec)
     if spec.over is not None:
@@ -6602,6 +6973,10 @@ def aggregated_answer(ctx: Context) -> Answer:
         for f in everything:
             need_time(f)
     dims = read_dims(data, spec, base)
+    of_days = frozenset(
+        t for t in {f.table for f in everything} if _asks_days(data, spec, t, everything)
+    )
+    _refuse_parents_day(data, spec, {f.table for f in everything})
     t_i = time_dim(dims)
     for f in everything:
         labels = [d.labels for d in spec.dimensions]
@@ -6611,7 +6986,7 @@ def aggregated_answer(ctx: Context) -> Answer:
     derived = [f for f in resolved if isinstance(f, DerivedFigure)]
     labelled = [f for f in resolved if isinstance(f, LabelFigure)]
     for d in derived:
-        _check_derived(data, spec, resolved, dims, t_i, d)
+        _check_derived(data, spec, resolved, dims, t_i, d, of_days)
     shape = "across" if len({f.table for f in base}) > 1 else "single"
     fill = any(d.dim.fill and d.dim.time_grain for d in dims)
     every = any(d.dim.fill and not d.dim.time_grain for d in dims)
@@ -6651,6 +7026,31 @@ def aggregated_answer(ctx: Context) -> Answer:
         if fill or along:
             raise Undefined("time.own_grouped", dims[t_i].dim.column or "")
         spine = reads_back = False
+    if t_i is not None and any(
+        _broken_by_days(data.table(f.table), d, [on])
+        for f in groups_of
+        if (on := _own_time_column(data, dims[t_i], f))
+        for i, d in enumerate(spec.dimensions)
+        if i != t_i
+    ):
+        # D61: the days of a bucket that are of one group are not the calendar's.
+        if fill or reads_back or any(x.derive.op == "running_total" for x in derived):
+            raise uncovered("spine.part_beside")
+        spine = False
+    for f in everything:
+        day_col = snapshot_day(data.table(f.table))
+        if day_col is None or f.time is None or f.gap is not None:
+            continue
+        one = f.agg in LAST_DAY_AGGREGATIONS if f.time == day_col else as_of(data, f)
+        daily = any(
+            dr.grain == "day" and _bucket_column(dr, f, data.readings) == day_col for dr in dims
+        )
+        if (
+            one
+            and not daily
+            and any(_broken_by_days(data.table(f.table), d, [day_col]) for d in spec.dimensions)
+        ):
+            raise uncovered("snapshot.day_part", "a count by a part of its day")
     calendar_walked = spine or reads_back
     if fill and len(dims) != 1 and "spine_fill_only" in data.readings:
         raise uncovered("dimension.fill_many")
@@ -6684,7 +7084,9 @@ def aggregated_answer(ctx: Context) -> Answer:
         slot = (id(f), asked)
         if slot not in cache:
             own = said_of(data, spec, f.table)  # D57
-            here = Context(data, own, asked, frozenset(g.table for g in everything))
+            here = Context(
+                data, own, asked, frozenset(g.table for g in everything), of_days=of_days
+            )
             read = [replace(dr, dim=d) for dr, d in zip(dims, own.dimensions, strict=True)]
             presence = {
                 id(dr): Presence(here, f.table, dr.dim.rows_in)
@@ -6721,7 +7123,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             if b is not None and on_time(f):
                 within = within.meet(Range(b, bucket_end(b, grain)))
         found = grouped(f, asked).get(key, [])
-        return select_days(data, f, found, within, own=own, pick=pick, period=ctx.period)
+        return select_days(data, f, found, within, own=own, pick=pick, period=ctx.period, spec=spec)
 
     def covered(f: Figure, key: tuple) -> bool | None:
         """D6 (F2): whether the figure's table has data for the key's time bucket; None:
@@ -6739,8 +7141,10 @@ def aggregated_answer(ctx: Context) -> Answer:
         on_day = day_col is not None and _bucket_column(dims[t_i], f, data.readings) == day_col
         if on_day and modern:
             # §2.3 rule 2 (snap.day): a bucket none of whose days the snapshot was taken is
-            # NULL, with a period or without.
-            return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
+            # NULL, with a period or without; of the days its conditions keep (D61).
+            assert day_col is not None
+            taken = _days_held(data, spec, f, day_col, grain == "day")
+            return any(within.holds(d) for d in taken)
         if ctx.period is None and known is not None and modern:
             # D9: with no period the calendar is the covered range; a bucket before it is
             # not covered, but one a row of the group is of (D59).
@@ -6754,6 +7158,16 @@ def aggregated_answer(ctx: Context) -> Answer:
             return True
         end, start = coverage_end(t), coverage_start(t)
         return (end is None or b <= end) and (start is None or bucket_end(b, grain) >= start)
+
+    def days_asked(f: Figure) -> bool:
+        """D61: whether the bucket is one of a snapshot's days, and the figure of those its
+        conditions on the parts of the day keep: a bucket of its other days alone has no data."""
+        day_col = snapshot_day(data.table(f.table))
+        return (
+            day_col is not None
+            and _bucket_column(dims[t_i], f, data.readings) == day_col
+            and bool(_day_conditions(data, spec, f, grain == "day"))
+        )
 
     def measured_range() -> tuple[date, date] | None:
         """D59: with no period, the days all the figures' tables were measured to hold between
@@ -6818,7 +7232,12 @@ def aggregated_answer(ctx: Context) -> Answer:
                 return None
             return 0 if untimed_covered(f) else None
         cover = covered(f, key)
-        if not cover and ctx.period is None and chosen(f, key, own=False, pick=False):
+        if (
+            not cover
+            and ctx.period is None
+            and not days_asked(f)
+            and chosen(f, key, own=False, pick=False)
+        ):
             return 0  # D59: its table's rows are of the bucket, none of them of its own conditions
         if cover is None:
             return BEFORE
@@ -6975,7 +7394,9 @@ def aggregated_answer(ctx: Context) -> Answer:
         bucket = key[t_i] if t_i is not None and t_i in kept else None
         if bucket is not None and on_time(f):
             within = within.meet(Range(bucket, bucket_end(bucket, grain)))
-        found = select_days(data, f, rows, within, own=True, pick=True, period=ctx.period)
+        found = select_days(
+            data, f, rows, within, own=True, pick=True, period=ctx.period, spec=spec
+        )
         if found:
             return aggregate(f, found)
         if f.agg not in ADDING:
@@ -7140,14 +7561,18 @@ def _bucket_kept(data: Data, spec: QuerySpec, dim: Dimension, b: date, grain: st
     def on_axis(c: Condition) -> bool:
         return c.table == dim.table and c.column == dim.column and c.code_set is None
 
-    asked = [
-        c for c in spec.filters if any(isinstance(x, Condition) and on_axis(x) for x in _leaves(c))
-    ]
+    def of_part(c: Condition) -> str | None:
+        """D61: the part of the bucketed date a condition is on."""
+        read = _part_read(data.table(c.table), c.column) if c.table == dim.table else None
+        return read[1] if read is not None and read[0] == dim.column else None
+
+    def of_the_date(c: Condition) -> bool:
+        return on_axis(c) or of_part(c) in _DAY_PARTS
+
+    asked = [c for c in spec.filters if any(of_the_date(x) for x in _column_leaves([c]))]
     if not asked:
         return True
     col = data.column(dim.table, dim.column)
-    if col.type.startswith("timestamp"):
-        return True
     # D9 uses the declared/profiled text form. A first execution row cannot turn an
     # unknown text domain into ISO-only dates: another representation of the same
     # calendar day can satisfy a different lexical comparison, and row order is not
@@ -7160,16 +7585,19 @@ def _bucket_kept(data: Data, spec: QuerySpec, dim: Dimension, b: date, grain: st
     )
     iso = bool(samples) and all(_ISO_DAY.fullmatch(value) for value in samples)
     compact = bool(samples) and all(_COMPACT_DAY.fullmatch(value) for value in samples)
-    if col.type != "date" and not (iso or compact):
-        return True
     pattern = _ISO_DAY if col.type == "date" or iso else _COMPACT_DAY
+    # A time, or a text of another form, is compared with no day.
+    a_day = col.type == "date" or (not col.type.startswith("timestamp") and (iso or compact))
 
     def readable(c: Condition) -> bool:
-        return c.op in ("is null", "is not null") or (
-            c.op not in ("like", "not like")
-            and all(
-                pattern.fullmatch(str(value)) and day(value) is not None
-                for value in (c.value if isinstance(c.value, list) else [c.value])
+        return a_day and (
+            c.op in ("is null", "is not null")
+            or (
+                c.op not in ("like", "not like")
+                and all(
+                    pattern.fullmatch(str(value)) and day(value) is not None
+                    for value in (c.value if isinstance(c.value, list) else [c.value])
+                )
             )
         )
 
@@ -7180,9 +7608,12 @@ def _bucket_kept(data: Data, spec: QuerySpec, dim: Dimension, b: date, grain: st
 
     def on(c: Written, d: date) -> bool | None:
         if isinstance(c, Condition):
+            literal = None if c.op in ("is null", "is not null") else c.value
+            if (part := of_part(c)) in _DAY_PARTS:
+                read = data.column(c.table, c.column)
+                return holds(c.op, read, _DAY_PARTS[part](d), literal, data.readings)
             if not on_axis(c) or not readable(c):
                 return None
-            literal = None if c.op in ("is null", "is not null") else c.value
             return holds(c.op, col, written(d), literal, data.readings)
         if not c.items:
             return None
@@ -7216,7 +7647,9 @@ def _along_days(data: Data, dims: list[DimRead], summed: Iterable[int], f: Figur
     """Whether adding up over `summed` dimensions adds a snapshot's days together."""
     day_col = snapshot_day(data.table(f.table))
     return day_col is not None and any(
-        _bucket_column(dims[i], f, data.readings) == day_col for i in summed
+        _bucket_column(dims[i], f, data.readings) == day_col
+        or _broken_by_days(data.table(f.table), dims[i].dim, [day_col])
+        for i in summed
     )
 
 
@@ -7227,6 +7660,7 @@ def _check_derived(
     dims: list[DimRead],
     t_i: int | None,
     d: DerivedFigure,
+    of_days: frozenset[str] = frozenset(),
 ) -> None:
     """§2.4 I5 with §3 and D58: what a figure may be made of, and what may be added up again."""
     op, of, other = d.derive.op, d.derive.of, d.derive.other
@@ -7256,7 +7690,8 @@ def _check_derived(
         daily = day_col is not None and any(
             dr.grain == "day" and _bucket_column(dr, g, data.readings) == day_col for dr in dims
         )
-        return periodised and not daily
+        several = periodised or (spec.period is None and g.table in of_days)
+        return several and not daily
 
     def adds_over(summed: list[int]) -> Callable[[Figure], bool]:
         """Whether a counted figure adds up over the dimensions `summed`, none of its groups
