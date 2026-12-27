@@ -2303,6 +2303,10 @@ def compared(expression, op, **to):
     return {"filters": [{"compared": {"expression": expression, "op": op, **to}}]}
 
 
+def one_row(each, **kept):
+    return {"filters": [{"one_row": {"table": "plant.repairs", "each": each, **kept}}]}
+
+
 @pytest.mark.parametrize(
     ("said", "words"),
     [
@@ -2324,6 +2328,9 @@ def compared(expression, op, **to):
             "power (kwh > 10, kwh < 90)",
         ),
         ({"filters": [{"definition": "d1"}]}, "급한 건"),
+        (one_row(["machine_id"], by="day"), "day = max(day) / machine_id"),
+        (one_row(["machine_id"], by="day", earliest=True), "day = min(day) / machine_id"),
+        (one_row(["machine_id", "kind"]), "1 / machine_id, 종류"),
         (compared(HOURS, ">", value=1.5), "hours > 1.5"),
         (compared(HOURS, ">=", other=HALF), "hours ≥ hours * 0.5"),
         (

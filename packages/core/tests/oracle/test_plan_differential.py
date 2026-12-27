@@ -1156,8 +1156,11 @@ def test_one_row_of_each_thing_is_kept_as_the_interpreter_counts(kind):
         ex = one_row_example(RandomChooser(SEED * 1_000_003 + i), kind)
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
-        # (but a tree of a figure's own beside a calendar of other groups: not planned yet)
-        calendar = re.fullmatch(r"measures\[\d\]\.filters", out.detail)
+        # (but a tree of a figure's own beside a calendar of other groups, and a calendar of a
+        # date the period is not of: planned of all the rows no more than of one of each thing)
+        calendar = re.fullmatch(r"measures\[\d\]\.filters", out.detail) or (
+            out.detail == "measures[0]" and _along_another_date(ex.spec)
+        )
         handed_on = out.kind == "unplanned" and (out.undefined or calendar)
         if out.kind not in ("match", "refused_both") and not handed_on:
             wrong.append((i, out.kind, out.detail[:200]))
@@ -1166,6 +1169,13 @@ def test_one_row_of_each_thing_is_kept_as_the_interpreter_counts(kind):
     print(kind, dict(kinds))
     assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]
+
+
+def _along_another_date(spec) -> bool:
+    """Whether the buckets a figure is read along are of another date than the period is."""
+    along = any(m.derive is not None and m.derive.op == "running_total" for m in spec.measures)
+    by = spec.period.column if spec.period is not None else None
+    return along and by is not None and by.column not in [d.column for d in spec.dimensions]
 
 
 def _averaged_twice(ex) -> str | None:

@@ -28,6 +28,7 @@ from core.query.spec import (
     LabelBranch,
     Labels,
     Measure,
+    MeasureCompare,
     OneRow,
     Overall,
     Period,
@@ -183,6 +184,9 @@ def test_a_row_kept_of_each_thing_is_written_by_its_table_s_columns_and_an_order
     read = [*of_thing, *of_order, "state", "state", "nights"]
     assert condition_columns(kept) == [(LOANS, name) for name in read]
     assert list(condition_leaves(none_of(OK, kept))) == [OK, kept.one_row]
+    # A figure compared beside it is of a group: it reads no column of the row.
+    many = ConditionTree(figure=MeasureCompare(measure=0, op=">", value=1))
+    assert condition_columns(none_of(many, kept)) == condition_columns(kept)
     for said in ({"earliest": True}, {"then": then}, {"as_of": True}):
         with pytest.raises(ValidationError) as refused:
             OneRow.model_validate({"table": LOANS, "each": ["no"], **said})
@@ -499,7 +503,10 @@ def test_where_two_tables_meet_each_reads_the_row_kept_of_their_parent_and_not_o
 
     # The newest of s is t2 and of r t4, its other retired.
     assert answered(of_both(NEWEST), known_both, held) == [(2, 3)]
-    # A tool is said by the loan's own column, and by the repair's: here of the tools all the same.
+    # The relationship said is the loans': a repair's tool is found by its own, and only one.
+    said = one(TOOLS, "shed", by="since", via=[TO_TOOL.id])
+    assert answered(of_both(said), known_both, held) == [(2, 3)]
+    # One of each tool is every tool its rules keep, each a parent's row to both.
     assert answered(of_both(one(TOOLS, "tool", by="since")), known_both, held) == [(5, 4)]
     t1 = Condition(table=LENT, column="tool", op="=", value="t1")
     compile_plan(known_both, of_both(ConditionTree(any_of=[t1, NEWEST])), today_is=T)

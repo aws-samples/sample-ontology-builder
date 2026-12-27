@@ -1339,8 +1339,8 @@ def test_a_row_is_told_among_those_the_rules_of_its_table_keep():
 def _refuses(node: Part, what: str, **said) -> None:
     with pytest.raises(PlanBug) as found:
         replace(node, **said)
-    assert (found.value.code, found.value.params["node"]) == ("bug.node", type(node).__name__)
-    assert what in found.value.params["detail"]
+    told = {"node": type(node).__name__, "detail": what}
+    assert (found.value.code, found.value.params) == ("bug.node", told)
 
 
 def test_rows_are_told_apart_among_a_table_s_own_by_its_rules_alone():
@@ -1366,19 +1366,16 @@ def test_rows_are_told_apart_among_a_table_s_own_by_its_rules_alone():
     _refuses(beside, parents, picks=(of_parent,))
     # Not of rows another condition kept first.
     asked_first = Filter(input=marks.input, predicate=marks.picks[0], scope="row")
-    _refuses(marks, "by its rules alone", input=asked_first)
+    alone = "the rows told apart are a table's, by its rules alone"
+    _refuses(marks, alone, input=asked_first)
 
 
 @pytest.mark.parametrize(
     ("parts", "kind", "what"),
     [
-        ({"rows_in": [CALLED]}, SemiJoin, "the other rows are a table's rows"),
-        ({"windows": [LAST_CALL]}, Pick, "the rows picked among are a table's rows"),
-        (
-            {"during": LASTING, **by("since", STAYS)},
-            JoinPeriods,
-            "the period rows are a table's rows",
-        ),
+        ({"rows_in": [CALLED]}, SemiJoin, "the other rows"),
+        ({"windows": [LAST_CALL]}, Pick, "the rows picked among"),
+        ({"during": LASTING, **by("since", STAYS)}, JoinPeriods, "the period rows"),
     ],
 )
 def test_the_rows_elsewhere_are_a_table_s_joined_and_kept(parts, kind, what):
@@ -1386,7 +1383,7 @@ def test_the_rows_elsewhere_are_a_table_s_joined_and_kept(parts, kind, what):
     plan = compile_plan(KNOWN, spec, today_is=T).plan
     assert plan is not None
     [node] = [n for n in walk(plan) if isinstance(n, kind)]
-    _refuses(node, what, other=plan)
+    _refuses(node, f"{what} are a table's rows, joined and kept", other=plan)
 
 
 def test_the_answer_has_to_say_that_one_row_of_each_thing_was_kept():
