@@ -350,6 +350,20 @@ def test_a_value_one_reading_takes_for_a_limit_is_none(words, names, clause):
     assert fault.code == "number_unused"
 
 
+def test_what_is_asked_of_a_class_may_be_of_any_rule_the_reading_was_given():
+    """In its own words: which rule it had in mind is not told."""
+    beside = [Rule("Wear is read at noon."), Rule("Heat is in degrees.", of="Memo.pdf")]
+    use = [{"n": n, "use": "unchanged"} for n in (1, 2)]
+    whole = [LIGHT, limit("heavy wear", "checks.heat >= 90")]
+    for classes_, words, kept in (
+        ([LIGHT, HEAVY], BESIDE, [1, 2]),
+        (whole, "Heat below 30 is light wear, and 90 or more is heavy wear.", []),
+    ):
+        d = definition("Wear", words)
+        found = held_to_words(PLANT, d, [], {**record(*classes_), "rules": use}, beside)
+        assert found.held and found.carried == kept
+
+
 def test_two_readings_name_the_classes_without_a_limit_alike():
     words = "Above 95 is full, a partial record is around 80, and an empty one around 10."
     d = definition("Record", words)

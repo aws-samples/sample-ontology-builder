@@ -1008,7 +1008,8 @@ def _by_two_on_each(
         others = [(y, b) for y, b in of if y is not x]
         made = [y for y, b in others if _one_number(x, y) and _one_is_the_total(view, a, b)]
         if made and any(_whose(a) == _whose(b) for _, b in others):
-            return _with_settled(x, x, made[0])
+            read = _with_settled(x, x, made[0])
+            return read.model_copy(update={"carried": _carried_by(held)})
     return None
 
 
@@ -1044,11 +1045,18 @@ def _one_number(a: ReadCalculation, b: ReadCalculation) -> bool:
 
 def _with_settled(read: ReadCalculation, *of: ReadCalculation) -> ReadCalculation:
     """The reading of two that is held, with what either asked and the data left nothing of: a
-    question one of them raised is no less open, once the data parts, for the other's not having."""
+    question one of them raised is no less open, once the data parts, for the other's not having.
+    So of the rules either says it is computed by."""
     each: dict[str, SettledRelation] = {}
     for question in (q for x in of for q in x.settled):
         each.setdefault(json.dumps(sorted(question.ways)), question)
-    return read.model_copy(update={"settled": list(each.values())})
+    return read.model_copy(update={"settled": list(each.values()), "carried": _carried_by(of)})
+
+
+def _carried_by(of: Sequence[ReadCalculation]) -> list[int] | None:
+    """The rules something of any of these readings is of; None where one of them does not say."""
+    each = [read.carried for read in of if read.carried is not None]
+    return sorted({n for those in each for n in those}) if len(each) == len(of) else None
 
 
 def _ever(read: ReadCalculation) -> int:
@@ -1570,6 +1578,7 @@ def held_to_words(
         grounds=_grounds(view, d, named, reading, shortened, whole),
         in_letters=_in_letters(reading, whole, _needed(reading, meant)),
         written_with=written_with,
+        carried=_of_rules(held, theirs, rules, use),
     )
     if record.pair is not None:
         from core.query.document_pairs import bind_pair
@@ -1579,6 +1588,25 @@ def held_to_words(
             return ReadCalculation(why="pair_unverified", written_with=written_with)
         result.pair = pair
     return result
+
+
+def _of_rules(
+    held: HeldDefinition, theirs: str, rules: Sequence[Rule], use: Mapping[int, str]
+) -> list[int]:
+    """The rules something of a calculation is of, by their numbers: each it carries out, and each
+    a clause it holds is quoted from (the day it is counted from), where neither the words of the
+    definition (`theirs`) nor a rule of its own document say that. What it asks of a class
+    without a limit is in the reading's own words, and may be of any."""
+    if held.open_classes:
+        return [*range(1, len(rules) + 1)]
+    since = "" if held.since is None else held.since.says
+    if since in "\n".join([theirs, *(r.words() for r in rules if not r.of)]):
+        since = ""
+    return [
+        n
+        for n, rule in enumerate(rules, 1)
+        if use[n] == "computed" or (since and since in rule.words())
+    ]
 
 
 def _of_the_word(record: Record, word: str) -> Record:

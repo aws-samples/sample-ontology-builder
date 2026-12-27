@@ -22,6 +22,7 @@ from test_same_rows import measured
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     ReadCalculation,
+    SettledRelation,
     defining,
     held_in_view,
     together,
@@ -637,6 +638,14 @@ def test_a_person_is_told_by_the_documents_they_may_read_and_of_no_other(said):
     assert view.terms[0].documents == ["guide", "memo"]
 
 
+def adopted(d: DocumentDefinition) -> TermKnowledge:
+    """The term a person made of it."""
+    return TermKnowledge(
+        term=d.word, meaning=d.meaning, source=f"document:{d.document_id}", added_by="u",
+        added_at="2026-12-27T00:00:00Z", document_definition=d.model_dump(mode="json"),
+    )  # fmt: skip
+
+
 @pytest.mark.parametrize(
     ("kept", "is_given"),
     [
@@ -663,12 +672,7 @@ def test_a_calculation_with_a_rule_of_a_document_not_theirs_is_not_given_them(
     said = SAID["en"]
     d, view = guide(said, **kept), snapshot([STAYS])
     if is_adopted:
-        stored = d.model_dump(mode="json")
-        term = TermKnowledge(
-            term=said.word, meaning=d.meaning, source="document:guide", added_by="u",
-            added_at="2026-12-27T00:00:00Z", document_definition=stored,
-        )  # fmt: skip
-        view = apply_changes(view, [TermAdd(term=term)])
+        view = apply_changes(view, [TermAdd(term=adopted(d))])
     each = [d, remark(said)]
     [held] = held_in(asked(said.ask, *each, view=view)).values()
     assert held.id == document_id("guide", said.word)
@@ -681,6 +685,41 @@ def test_a_calculation_with_a_rule_of_a_document_not_theirs_is_not_given_them(
     assert said.guide in term.meaning and term.source == "document:guide"
     # What everyone else is given is as it was.
     assert view.terms == [] or view.terms[0].document_definition == d.model_dump(mode="json")
+
+
+@pytest.mark.parametrize("is_adopted", [False, True])
+def test_a_calculation_only_read_beside_a_document_is_given_without_what_stands_beside_it(
+    is_adopted,
+):
+    """What a reading left out, what it took from the data, what it asked and what a later one
+    makes of the words may each be in the words of any document it was read with."""
+    said, memo_s = SAID["en"], "the memo's own words"
+    beside = {
+        "left_out": [memo_s],
+        "grounds": [memo_s],
+        "read_anew": {"words": memo_s},
+        "settled": [SettledRelation(name=memo_s, asks=memo_s, ways=[["a"], ["b"]])],
+    }
+    read = {"rules_of": {"guide": 1, "memo": 1}, "taken_from": [], **beside}
+    d, view = guide(said, **read), snapshot([STAYS])
+    if is_adopted:
+        view = apply_changes(view, [TermAdd(term=adopted(d))])
+    held = [] if is_adopted else [d]
+
+    def given(reads: str) -> ReadCalculation:
+        now, found = held_in_view(view, held, whole=False, reads=lambda at: at in reads.split())
+        stored = [t.document_definition for t in now.terms]
+        [one] = found or [DocumentDefinition.model_validate(x) for x in stored]
+        return one.calculation
+
+    whole, theirs = given("guide memo"), given("guide")
+    assert whole == d.calculation
+    assert memo_s not in theirs.model_dump_json()
+    # What it computes, and all that says whether it still stands, is as it was.
+    left = {"left_out", "grounds", "read_anew", "settled"}
+    assert theirs.model_dump(exclude=left) == whole.model_dump(exclude=left)
+    assert [q.ways for q in theirs.settled] == [q.ways for q in whole.settled]
+    assert d.calculation.left_out == [memo_s]
 
 
 def test_the_sentence_a_person_may_read_says_what_it_says_without_the_rule():

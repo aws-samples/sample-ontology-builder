@@ -114,6 +114,23 @@ def test_the_day_stands_beside_a_calculation_written_for_every_row(said, also):
 
 
 @LANGUAGES
+def test_a_day_another_document_says_is_taken_from_it_whatever_the_reading_calls_its_rule(
+    said, also
+):
+    """The clause is quoted from it, and a question is told it: a rule that is said to change
+    nothing of the number is not only what the calculation was read beside."""
+    memo, evening = (Rule(x, of="Memo.pdf") for x in (said.since, f"{said.word}: 19:00."))
+    unchanged = [{"n": n, "use": "unchanged"} for n in (1, 2)]
+    plain, dated = words(said, ""), {**record(said), "rules": unchanged}
+    found = read_as(plain, dated, evening, memo)
+    assert HeldDefinition.model_validate(found.held).since.says == said.since
+    assert found.carried == [2]
+    # Not where the definition's own document says it: beside the word, or in a rule of its own.
+    assert read_as(words(said), dated, evening, memo).carried == []
+    assert read_as(plain, dated, Rule(said.since), memo).carried == []
+
+
+@LANGUAGES
 def test_a_month_said_with_its_year_is_from_its_first_day(said, also):
     found = held(words(said, also.month), record(said, clause=also.month))
     assert found.since is not None and found.since.rows.value == DAY
@@ -303,6 +320,11 @@ def test_of_three_readings_two_on_each_matter_are_of_one_day_too():
     later = {"rows": of("left_on", ">=", "2031-06-01"), "says": EN.since}
     each, total, other = read_("figure", "tip"), read_("measures", "tip"), read_("measures", "fee")
     assert dc._by_two_on_each(KENNEL, [each, total, other]) == total
+    # Made of the rules any of the three says it carries out; where one does not say, of any.
+    those = enumerate((each, total, other), 1)
+    told = [read.model_copy(update={"carried": [n]}) for n, read in those]
+    assert dc._by_two_on_each(KENNEL, told).carried == [1, 2, 3]
+    assert dc._by_two_on_each(KENNEL, [*told[:2], other]).carried is None
     for since in (later, None):
         apart = read_("measures", "fee", since=since)
         assert dc._by_two_on_each(KENNEL, [each, total, apart]) is None

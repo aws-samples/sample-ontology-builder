@@ -2,7 +2,7 @@
 (application/knowledge/document_definitions.pending, application/documents/documents_gone.py): a
 memo deleted, or a page of a wiki that its import replaced, left out or never brought. The rule of
 one that is gone is nobody's: no question's figure is counted by it, and what was read with it is
-read again."""
+read again. While it is there, who may not read it is given nothing it rules, and all the rest."""
 
 import json
 import sys
@@ -97,7 +97,9 @@ class World:
     """A guide that defines a figure, published, and what is published beside it; each document
     read as the product reads it once it is analysed, a model computing the rules it is given."""
 
-    def __init__(self, monkeypatch, lang: str, collections: Any = None) -> None:
+    def __init__(
+        self, monkeypatch, lang: str, collections: Any = None, *, rules_itself: bool = False
+    ) -> None:
         self.word, self.says, self.off, self.covered = SAID[lang]
         if collections is None:
             self.documents = InMemoryDocumentRepository()
@@ -118,7 +120,7 @@ class World:
         self.started: list[str] = []
         self.gone = DocumentsGone(self.records, self.shown, self._start)
         monkeypatch.setattr(module.dc, "read", self._read)
-        self.publish("guide", {})
+        self.publish("guide", {self.off: self.word} if rules_itself else {})
 
     def _start(self, project: str, document: str) -> None:
         self.started.append(document)
@@ -126,25 +128,23 @@ class World:
 
     def _read(self, _client, _model, _snapshot, d, _others, _shown, rules, **_: Any) -> Any:
         self.asked.append(d.word)
-        rows = [
-            leaves
-            for rule in rules
-            for says, leaves in ((self.off, OFF), (self.covered, COVERED))
-            if rule.says == says
-        ]
+        leaves = {self.off: OFF, self.covered: COVERED}
+        carried = [n for n, rule in enumerate(rules, 1) if rule.says in leaves]
+        rows = list(leaves[says] for says in dict.fromkeys(rules[n - 1].says for n in carried))
         fee = {"expression": {"column": {"table": "dw.repairs", "column": "fee"}}}
         made = {"table": "dw.repairs", "aggregation": "sum", "label": d.word, "filters": rows} | fee
         by = {"id": document_id(d.document_id, d.word), "term": d.word, "kind": "measures"}
         whole = {"table": "dw.repairs", "words": "-", "whole": True, "measures": [made]}
-        return ReadCalculation(held={**by, **whole, "figure": None})
+        return ReadCalculation(held={**by, **whole, "figure": None}, carried=carried)
 
     def publish(self, document: str, rules: dict[str, str], stored: bool = True) -> None:
-        """The guide as it defines the figure; any other as it defines a thing of its own and
-        rules of the figure in passing."""
+        """The guide as it defines the figure and rules of it; any other as it defines a thing of
+        its own and rules of the figure in passing."""
         if stored:
             self.documents.put_new(published(document))
         if document == "guide":
-            ruled(self.reader, document, {"A repair is one visit.": self.word}, self.says)
+            each = {"A repair is one visit.": self.word, **rules}
+            ruled(self.reader, document, each, self.says)
         else:
             ruled(
                 self.reader, document, rules or {"A bench is cleaned daily.": "Bench"}, "A bench."
@@ -457,6 +457,48 @@ def test_a_page_that_was_replaced_is_no_document_a_memo_changes(monkeypatch, ser
     _, second = prepared(service, {"how.md": "# How\nother"}, head.id)
     analyzed(service, second)
     assert world.pipeline._changed_by(memo) == ["guide"]
+
+
+# What a paper says of the figure in passing, ruling nothing of it.
+IN_PASSING = {
+    "en": "The Takings are put in the safe every evening.",
+    "ko": "수리 매출은 저녁마다 금고에 넣는다.",
+    "ja": "修理売上は毎晩金庫に入れる。",
+}
+
+
+@pytest.mark.parametrize("lang", SAID)
+def test_a_paper_that_rules_nothing_of_a_figure_keeps_nobody_from_what_its_guide_rules(
+    monkeypatch, lang
+):
+    """The guide says which repairs its figure leaves out, and the paper is read beside it. Who
+    may read the guide alone is given the figure as the guide rules it, before the paper is there
+    and after; but not one that a memo they may not read rules too."""
+    world = World(monkeypatch, lang, rules_itself=True)
+    fees = {"mapped": True, "table": "dw.repairs", "column": "fee", "aggregation": "sum"}
+
+    def given(*reads: str) -> list[str] | None:
+        """The columns its rows are left out by for who may read these, its sentence read whole;
+        None where they are given no more than that."""
+        held = [
+            d.model_copy(update={"structure": fees, "usable": True, "read_as_words": False})
+            for d in pending(world.records, "p", usable=world.usable)
+            if d.word == world.word
+        ]
+        _, theirs = held_in_view(KNOWN, held, whole=False, reads=lambda at: at in reads)
+        [d] = theirs
+        read = as_read(KNOWN, d, theirs)
+        return None if read is None else [c.column for c in read.measures[0].filters]
+
+    assert given("guide") == world.given() == ["state"]
+    world.publish("evening", {IN_PASSING[lang]: "Bench"})
+    assert given("guide") == given("guide", "evening") == world.given() == ["state"]
+    world.publish("memo", {world.covered: "Bench"})
+    assert world.given() == given("guide", "memo") == ["state", "covered"]
+    assert given("guide") is None
+    # Each was read with it.
+    [d] = [d for d in pending(world.records, "p") if d.word == world.word]
+    assert d.calculation.rules_of == {"guide": 1, "evening": 1, "memo": 1}
 
 
 def held_with(

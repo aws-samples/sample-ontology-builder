@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cache, cached_property, partial
 from threading import Lock
-from typing import Any
+from typing import Any, NamedTuple
 
 from application.artifacts import ArtifactNotFound
 from application.documents.document_store import (
@@ -211,6 +211,15 @@ class _Asked:
     coded: frozenset[tuple[str, str]]
     limits: frozenset[LimitSaid] = frozenset()
     key: str = ""
+
+
+class _Ruled(NamedTuple):
+    """The rules a definition is read with, the other documents that say each of them, and what
+    they were looked for by (ReadCalculation)."""
+
+    rules: list[Rule]
+    said_by: list[list[str]]
+    looked_for: dict[str, Any]
 
 
 @dataclass
@@ -410,7 +419,7 @@ class CalculationReader:
             related: list[DocumentDefinition],
             coded: frozenset[tuple[str, str]],
             limits: frozenset[LimitSaid],
-        ) -> tuple[list[Rule], dict[str, Any]] | ReadCalculation | None:
+        ) -> _Ruled | ReadCalculation | None:
             """The rules a definition is read with, its own document's first, and what they
             were looked for by (ReadCalculation: the analysis of each document, the words its
             own word holds, those that say its codes: `coded`); none while its own document's
@@ -419,7 +428,7 @@ class CalculationReader:
             more documents may change it, or more rules bear on it, than are read right for
             one definition."""
             if stated(document) is None:
-                return [], {}
+                return _Ruled([], [], {})
             built_on = [o.word for o in named]
             # "Fleet load" is a load: what is ruled of Load is ruled of it, its words naming
             # it or not ("worked out the same way").
@@ -446,9 +455,10 @@ class CalculationReader:
             # What the analysis says of one read in its passage is no rule beside it.
             said += [p.meaning for o in [d, *named] for p in o.parts if p._passage]
             rules: list[Rule] = []
+            said_by: list[list[str]] = []
+            its_own: set[str] = set()
             read_in: dict[str, int] = {}
             files: dict[str, str] = {}
-            taken: list[str] = []
             of_codes: set[str] = set()
             for at in [*of, *beyond]:
                 if (held := stated(at)) is None:
@@ -483,16 +493,30 @@ class CalculationReader:
                     more = rules_limiting(analysis.statements, limits, said)
                     found += [r for r in more if r.says not in placed]
                 its = there.get(project, at)
-                if at != document:
+                if at == document:
+                    its_own = {r.words() for r in found}
+                else:
                     found = [r._replace(of=its.name if its else at) for r in found]
-                    taken += [at] if found else []
-                rules += [r for r in dict.fromkeys(found) if r not in rules]
+                for rule in dict.fromkeys(found):
+                    if rule not in rules:
+                        rules.append(rule)
+                        said_by.append([])
+                    # One its own document says too, in the same words, is taken from no other.
+                    if rule.words() not in its_own:
+                        said_by[rules.index(rule)].append(at)
                 read_in[at] = analysis.version
                 files[at] = its.sha256 if its else ""
             if len(rules) > MOST_RULES:
                 return ReadCalculation(why="rules_many", detail=[f"{len(rules)} rules"])
-            by = {"of_words": of_words, "of_codes": sorted(of_codes), "taken_from": taken}
-            return rules, {"rules_of": read_in, "rules_in": files, **by}
+            by = {"of_words": of_words, "of_codes": sorted(of_codes)}
+            return _Ruled(rules, said_by, {"rules_of": read_in, "rules_in": files, **by})
+
+        def carried_from(its: _Ruled, read: ReadCalculation) -> dict[str, None]:
+            """The other documents whose rules a calculation carries out; each that rules of it,
+            where it was read before that was kept."""
+            of = its.said_by
+            each = of if read.carried is None else [of[n - 1] for n in read.carried]
+            return dict.fromkeys(at for those in each for at in those)
 
         def columns_elsewhere(held: Any) -> set[str]:
             """The other documents that say of a column a calculation reads, by its name
@@ -556,7 +580,7 @@ class CalculationReader:
         prefix = document_prefix(project, document)
         shown = None
         basis = ""
-        with_rules: dict[int, tuple[list[Rule], dict[str, Any]]] = {}
+        with_rules: dict[int, _Ruled] = {}
         readings: dict[int, ReadCalculation] = {}
         to_read: list[_Asked] = []
         hits = by_code = failed = waiting = 0
@@ -570,7 +594,7 @@ class CalculationReader:
 
         def stands_still(one: _Asked, result: ReadCalculation) -> ReadCalculation:
             """What was read of it now, or what was before where that stands."""
-            _, looked_for = with_rules[id(one.d)]
+            looked_for = with_rules[id(one.d)].looked_for
             before = [p.calculation.held for p in one.d.parts if p.calculation is not None]
             now = result.model_copy(update=with_tellers(looked_for, result.held, *before))
             stood = standing(snapshot, one.d, now, one.related)
@@ -592,7 +616,8 @@ class CalculationReader:
             if found is None or isinstance(found, ReadCalculation):
                 one.key = ""
                 return found
-            rules, looked_for = with_rules[id(one.d)] = found
+            with_rules[id(one.d)] = found
+            rules, _, looked_for = found
             words = [
                 (o.document_id, o.word, o.meaning, o.formula, dc.own_words(o))
                 for o in [one.d, *one.named]
@@ -614,7 +639,7 @@ class CalculationReader:
             if result.held is None:
                 return result
             # Of the same rules, in another analysis of the document they are of.
-            result = result.model_copy(update=with_rules[id(one.d)][1])
+            result = result.model_copy(update=with_rules[id(one.d)].looked_for)
             # What says its codes is looked for next (settled).
             was = result.model_copy(update={"of_codes": None})
             kept = one.d.model_copy(update={"calculation": was})
@@ -631,7 +656,7 @@ class CalculationReader:
             of two rules, and is read again with those. Whether it was; None: another
             document's rules are to be read first."""
             while result is not None and result.held is not None:
-                rules, _ = with_rules[id(one.d)]
+                rules = with_rules[id(one.d)].rules
                 coded = one.coded | telling_of(result.held)
                 taken = dc.limits_of_rules(result.held, [one.d, *one.named], rules)
                 limits = one.limits | taken
@@ -644,18 +669,19 @@ class CalculationReader:
                 if not one.key:
                     return None
                 if one.key == before:  # nothing more is ruled of them, or by it
-                    result = result.model_copy(update=with_rules[id(one.d)][1])
+                    result = result.model_copy(update=with_rules[id(one.d)].looked_for)
                     break
                 result = kept_of(one)
             if result is None:
                 return False
-            _, looked_for = with_rules[id(one.d)]
             if result.held is not None:
+                its = with_rules[id(one.d)]
                 told = sorted(named_elsewhere(result.held))
-                of = [*dict.fromkeys([*looked_for.get("taken_from", []), *told])]
+                of = [*(carried_from(its, result) | dict.fromkeys(told))]
                 words = sorted(defined_elsewhere(one.named) - {*of})
-                looked_for |= {"taken_from": [*of, *words], "words_from": words}
-                result = result.model_copy(update=with_tellers(looked_for, result.held))
+                now = {**with_tellers(its.looked_for, result.held), "carried": None}
+                now |= {"taken_from": [*of, *words], "words_from": words}
+                result = result.model_copy(update=now)
             keep(one.d, stands_still(one, result))
             return True
 
@@ -741,7 +767,7 @@ class CalculationReader:
             d = one.d
             if shown is None or time.monotonic() >= until:
                 return None
-            rules, looked_for = with_rules[id(d)]
+            rules, _, looked_for = with_rules[id(d)]
             more: dict[str, Any] = {"headings": headings()} if len(d.parts) > 1 else {}
             unread: list[str] = []
             if relations is not None:

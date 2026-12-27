@@ -17,12 +17,16 @@ from core.knowledge.document_definitions import (
     DocumentDefinition,
     ReadCalculation,
     for_questions,
+    held_in_view,
     scoped,
     with_document_labels,
 )
+from core.knowledge.model import MetricKnowledge
+from core.query.definition_choice import document_terms, with_document_held
 from core.query.definition_meaning import compared, forms_of, short_of_rules, tells_rows
 from core.query.definitions_read import read_with
 from core.query.document_held import document_id
+from core.query.held import held_in
 
 CALLS, PAPERS, SHIPS = "port.calls", "port.papers", "port.ships"
 PORT = snapshot(
@@ -290,6 +294,52 @@ def test_a_question_is_given_what_was_read_of_all_the_document_says(lang):
     for calculation in (rows_of(over("12")), None):
         d = ruled(LONG, calculation, word, says)
         assert for_questions(PORT, [d]) == [d]
+
+
+MEAN = MetricKnowledge(
+    id="port.calls.hours_mean",
+    name="hours_mean",
+    label="Hours on average",
+    table=CALLS,
+    aggregation="avg",
+    target_column="hours",
+    filters=[],
+    time_column=None,
+)
+STAYS = {
+    "en": ("Mean stay", "The average hours of a call.", "What is the mean stay?"),
+    "ko": ("평균 체류", "기항 한 번의 평균 시간.", "평균 체류는 얼마야?"),
+    "ja": ("平均滞在", "寄港一回の平均時間。", "平均滞在はいくらですか?"),
+}
+
+
+@pytest.mark.parametrize("whole", [True, False], ids=["of all of it", "of a part of it"])
+@pytest.mark.parametrize("lang", STAYS)
+def test_a_metric_its_sentence_is_keeps_no_question_from_what_its_rules_make_of_it(lang, whole):
+    """2026-12-27: a figure whose sentence alone is a metric of the catalog, and which its
+    document leaves rows out of a page on, was held against that metric for a person to tell
+    apart: no question was given it, and the metric answered for it, 740 for 540."""
+    word, says, question = STAYS[lang]
+    port = PORT.model_copy(update={"metrics": [MEAN]})
+
+    def given(*filters, **unheld):
+        """What of it a question is given: how it stands, and what is computed of it."""
+        figures = {"kind": "measures", "measures": [HOURS | {"filters": [*filters]}]}
+        d = ruled(COUNT | {"aggregation": "avg", "column": "hours"}, unheld or figures, word, says)
+        d = d.model_copy(update={"equivalent": [MEAN.id]})
+        view, [asked] = held_in_view(port, [d], whole=whole, reads=lambda _document: True)
+        view = view.model_copy()
+        view._document_definitions = [asked]
+        seen = view.model_copy(update={"terms": document_terms(view, question)})
+        seen._document_definitions = [asked]
+        held = held_in(with_document_held(seen, question)).values()
+        return asked.pending, asked.equivalent, [h.measures[0].filters for h in held]
+
+    [pending, equivalent, [filters]] = given(NOT_OFF)
+    assert (pending, equivalent, [f.value for f in filters]) == ([], [], ["OFF"])
+    # One its rules leave as it is, is that metric; one they are not read to, nobody can tell.
+    assert given()[:2] == ([], [MEAN.id])
+    assert given(**OPEN) == ([MEAN.id], [], [])
 
 
 def test_what_a_code_is_called_stands_whatever_is_counted_of_its_rows():

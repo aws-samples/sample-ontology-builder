@@ -575,6 +575,28 @@ def test_a_calculation_is_held_where_every_rule_given_is_answered():
     assert run(HOTEL, dc.alone(kept), rows) == [(70.0,)]
 
 
+SAFE = Rule("The takings are put in the safe every evening.", of="Evening.pdf")
+
+
+def test_a_calculation_keeps_the_rules_it_carries_out_and_none_it_was_only_read_beside():
+    """By the number each was given under, as either reading of the words says it."""
+    wrote = {
+        use: measures(PAID, rules=uses("computed", use), codes=OFF_SAID)
+        for use in ("asked", "unchanged", "computed")
+    }
+    for use, kept in (("asked", [1]), ("unchanged", [1]), ("computed", [1, 2])):
+        assert read_as(TAKINGS, wrote[use], OFF, SAFE).carried == kept
+    plain = measures(over("sum", "Takings", column="price"))
+    assert read_as(TAKINGS, plain).carried == []
+
+    def read(*uses_: str) -> ReadCalculation:
+        model = Writes(*(wrote[use] for use in uses_))
+        return dc.read(model, "m", HOTEL, TAKINGS, [TAKINGS], "the catalog", [OFF, SAFE])
+
+    assert read("unchanged", "unchanged").carried == [1]
+    assert read("unchanged", "computed").carried == read("computed", "asked").carried == [1, 2]
+
+
 def stay(key: str, state: str, came: str = "", left: str = "", **held: Any) -> tuple:
     day = "2026-01-01 "
     return (

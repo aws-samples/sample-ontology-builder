@@ -475,6 +475,65 @@ def test_a_calculation_keeps_the_documents_that_say_what_a_word_it_is_made_of_me
     assert again.calculation == kept
 
 
+# What two papers rule of a guide's figure, and what the guide rules of it itself.
+FAR, NEAR, OWN = (
+    "Two moves of one day are one reach.",
+    "In the yard a reach is none.",
+    "A move called off reaches nothing.",
+)
+
+
+@pytest.mark.parametrize(
+    ("own", "papers", "carried", "taken"),
+    [
+        # Each is given; what is computed is taken from those it carries out.
+        (OWN, {"far": FAR, "near": NEAR}, [1], []),
+        (OWN, {"far": FAR, "near": NEAR}, [], []),
+        (OWN, {"far": FAR, "near": NEAR}, [1, 2], ["far"]),
+        (OWN, {"far": FAR, "near": NEAR}, [3], ["near"]),
+        # Read before that was kept, it may be of any.
+        (OWN, {"far": FAR, "near": NEAR}, None, ["far", "near"]),
+        # The guide says it in the same words: nothing is taken from who says it too.
+        (FAR, {"far": FAR, "near": NEAR}, [1, 2], []),
+        (FAR, {"far": FAR, "near": NEAR}, None, ["near"]),
+        # Two papers of one name, saying it alike: a rule of both.
+        (OWN, {"far": FAR, "near": FAR}, [2], ["far", "near"]),
+    ],
+)
+def test_a_calculation_is_taken_from_the_documents_whose_rules_it_carries_out(
+    reader, monkeypatch, own, papers, carried, taken
+):
+    ruled(reader, "guide", {own: "Reach"})
+    for paper, rule in papers.items():
+        reader.documents.put_new(published(paper))
+        ruled(reader, paper, {rule: "Bench"}, "A bench is a reach.")
+    d = definition("Reach").model_copy(update={"candidate_id": "c"})
+    asked = []
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules, **_: Any) -> ReadCalculation:
+        asked.append([(r.says, r.of) for r in rules])
+        return summed(d, carried=carried)
+
+    monkeypatch.setattr(module.dc, "read", read)
+    others = [
+        definition("Bench", paper, "A bench is a reach.").model_copy(
+            update={"candidate_id": f"c-{paper}"}
+        )
+        for paper in papers
+    ]
+    records = registered([d, *others])
+    [found] = reader(KNOWN, [d], records)
+    given = [(own, ""), *dict.fromkeys((rule, "Guide.pdf") for rule in papers.values())]
+    assert asked == [given]
+    kept = found.calculation
+    assert kept.taken_from == taken and kept.words_from == [] and kept.carried is None
+    # Every one of them was read with it: another of its analyses is read with it again.
+    assert kept.rules_of == {"guide": 1, "far": 1, "near": 1}
+    # Read again from what was kept of the reading: of the same documents.
+    [again] = reader(KNOWN, [d], records)
+    assert again.calculation == kept and asked == [given]
+
+
 def summed(d: DocumentDefinition, column: str = "distance", **more: Any) -> ReadCalculation:
     """What a definition was read as: a column of the moves added up."""
     made = {"table": "dw.moves", "aggregation": "sum", "label": d.word, "column": column}

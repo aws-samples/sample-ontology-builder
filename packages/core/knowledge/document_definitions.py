@@ -157,7 +157,7 @@ class ReadCalculation(BaseModel):
     rules_of: dict[str, int] = Field(default={}, exclude_if=lambda v: not v)
     # The file of each of those, by its hash: analysed again, it rules what it did.
     rules_in: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
-    # The other documents something of it is taken from: a rule it was read with, what a code it
+    # The other documents something of it is taken from: a rule it carries out, what a code it
     # reads is, or a word it is made of, said by none of its own. None: read before that was
     # kept, and it may be any of `rules_of`.
     taken_from: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -179,6 +179,11 @@ class ReadCalculation(BaseModel):
     # The other documents that define its word and were read to nothing held, or to another
     # figure: while one of them says the word, this one is not used.
     otherwise: list[str] = Field(default=[], exclude_if=lambda v: not v)
+
+    # Of the rules it was read with, the numbers of those something of it is of, by any of the
+    # readings it was held by (document_calculation.held_to_words). A reading's alone: which
+    # documents those are is `taken_from`. None: read before that was kept.
+    carried: list[int] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @property
     def comes_from(self) -> list[str]:
@@ -816,8 +821,11 @@ def still_held(
 
 def _as_words(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefinition:
     """A definition read by no structure: against the metrics of its word pending, else the
-    document's words (formulas)."""
-    pending = list(dict.fromkeys([*d.pending, *d.metrics, *d.equivalent]))
+    document's words (formulas). A metric its sentence was found to be (`equivalent`) is left to
+    be told apart only while no calculation of all its document says of it is held: one that is
+    held is another thing than the sentence, and than that metric with it."""
+    held = d.calculation is not None and d.calculation.held is not None
+    pending = list(dict.fromkeys([*d.pending, *d.metrics, *([] if held else d.equivalent)]))
     words = d.model_copy(
         update={
             "structure": None,
@@ -1351,12 +1359,18 @@ def scoped(
 
 
 def _as_theirs(d: DocumentDefinition, reads: Callable[[str], bool]) -> DocumentDefinition:
-    """`d` as a person who may read some documents is given it: read with a rule of one kept
+    """`d` as a person who may read some documents is given it: computed by a rule of one kept
     from them it is computed by what that one says, which is not theirs to see, nor that there
-    is such a document. It is then what its own sentence says, as before any rule was read."""
-    if (read := d.calculation) is None or all(map(reads, read.stands_on)):
+    is such a document. It is then what its own sentence says, as before any rule was read. Of
+    one read beside such a document and taken from none, what is computed alone: what stands
+    beside that may be in the words of any it was read with."""
+    if (read := d.calculation) is None or all(map(reads, [*read.stands_on, *read.rules_of])):
         return d
-    return d.model_copy(update={"calculation": None})
+    if not all(map(reads, read.stands_on)):
+        return d.model_copy(update={"calculation": None})
+    asked = [q.model_copy(update={"name": "", "asks": ""}) for q in read.settled]
+    beside = {"left_out": [], "grounds": [], "read_anew": None, "settled": asked}
+    return d.model_copy(update={"calculation": read.model_copy(update=beside)})
 
 
 def _adopted_as_theirs(
@@ -1367,9 +1381,12 @@ def _adopted_as_theirs(
     def theirs(t: TermKnowledge) -> TermKnowledge:
         if not (stored := t.document_definition or {}).get("calculation"):
             return t
-        if _as_theirs(DocumentDefinition.model_validate(stored), reads).calculation:
+        d = DocumentDefinition.model_validate(stored)
+        if (now := _as_theirs(d, reads)) is d:
             return t
         kept = {key: part for key, part in stored.items() if key != "calculation"}
+        if now.calculation is not None:
+            kept["calculation"] = now.calculation.model_dump(mode="json")
         return t.model_copy(update={"document_definition": kept})
 
     terms = [theirs(t) for t in snapshot.terms]
