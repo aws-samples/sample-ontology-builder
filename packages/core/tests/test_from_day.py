@@ -7,6 +7,7 @@ from typing import Any, NamedTuple
 
 import pytest
 from test_calculation_reading import definition
+from test_calculation_things import concept
 from test_in_force import (
     DAY,
     EN,
@@ -303,6 +304,99 @@ def test_a_day_of_what_the_many_rows_of_one_thing_come_to_is_left_open():
     assert found.why == "open" and [(x.name, x.why) for x in found.lacks] == [
         (EN.since, "operation")
     ]
+
+
+# The kennel, each stay one row of it, and what a stay is called.
+OF_STAYS = snapshot(
+    [
+        STAYS.model_copy(update={"key_columns": ["stay_id"], "key_verified": True}),
+        WALKS.model_copy(update={"key_columns": ["walk_id"], "key_verified": True}),
+    ],
+    KENNEL.joins,
+).model_copy(
+    update={"concepts": [concept("Stay", "숙박", "宿泊", f"{STAY}.stay_id", f"{WALK}.stay_id")]}
+)
+OF_AN_EDITION = {
+    "en": (
+        "A long stay is one whose walks add up to more than 50 minutes.",
+        "Page 7 lists them.",
+        "| Third edition | 1 May 2031 | Long stays are told by the minutes walked |",
+    ),
+    "ko": (
+        "긴 숙박은 산책 시간을 더해 50분을 넘는 숙박이다.",
+        "목록은 7쪽에 있다.",
+        "| 제3판 | 2031년 5월 1일 | 긴 숙박을 산책한 시간으로 정했다 |",
+    ),
+    "ja": (
+        "長い宿泊とは、散歩の合計が50分を超える宿泊をいう。",
+        "一覧は7ページにある。",
+        "| 第3版 | 2031年5月1日 | 長い宿泊を散歩した時間で決めることにした |",
+    ),
+}
+
+
+@pytest.mark.parametrize("lang", OF_AN_EDITION)
+def test_whether_a_day_is_of_the_rows_of_a_thing_is_told_by_two_readings_of_three(lang):
+    """2026-12-27: the day an edition of the page is of was read once as the day from which on its
+    rows are counted so. That reading ended it, and the next was never asked for."""
+    how, page, edition = OF_AN_EDITION[lang]
+    d, rule = definition("Long stay", how, page), Rule("The page was changed.", edition)
+    aside, of_edition = ({"quote": x, "why": "note"} for x in (page, edition))
+
+    def reads(*wrote: dict) -> tuple[ReadCalculation, int]:
+        model = Reads(*wrote)
+        found = dc.read(model, "m", OF_STAYS, d, [], "the catalog", [rule])
+        return found, len(wrote) - len(model.records)
+
+    def long(minutes: int = 50, **more: Any) -> dict:
+        each = f"EACH(walks.stay_id, SUM(walks.minutes)) > {minutes}"
+        kept = {"kind": "condition", "says_how": how, "condition": each}
+        left = {"left_out": [aside], "rules": [{"n": 1, "use": "unchanged"}]}
+        return {**kept, **left, **more}
+
+    noted = long(left_out=[aside, of_edition])
+    dated = long(from_day={"quote": edition, "day": DAY, "column": "stays.left_on"})
+    for readings in ((noted, dated, noted), (dated, noted, noted)):
+        found, asked = reads(*readings)
+        assert asked == 3 and found.held is not None
+        kept = HeldDefinition.model_validate(found.held)
+        assert kept.since is None and kept.rows_in and found.left_out == [page, edition]
+    # By two alike and no fewer; and the day two say it is of leaves it open.
+    missing = [{"name": "stays", "why": "other", "asks": "?"}]
+    for *readings, asked in (
+        (noted, dated, dated, 3),
+        (dated, noted, dated, 3),
+        (dated, dated, 2),
+        (dated, long(missing=missing), 2),
+        (dated, noted, long(left_out=noted["left_out"], minutes=51), long(51), 4),
+    ):
+        found, times = reads(*readings)
+        assert (found.held, found.why, times) == (None, "open", asked)
+        assert [(x.name, x.why) for x in found.lacks] == [(edition, "operation")]
+    # Of no calculation it is no more than what the words leave open.
+    wrong = {**dated, "condition": "EACH(walks.stay_id, SUM(walks.minutes)) > 60"}
+    found, asked = reads(wrong)
+    assert (found.held, found.why, asked) == (None, "open", 1)
+
+
+def test_a_rule_said_not_to_be_written_beside_a_day_is_the_rule_s_to_settle():
+    """One of three that leaves the number of a rule out has not said that it changes nothing."""
+    how, _, edition = OF_AN_EDITION["en"]
+    rules = [Rule("The page was changed.", edition), Rule("A stay of 9 walks is long as well.")]
+    d = definition("Long stay", how)
+    aside = [{"quote": x, "why": "note"} for x in (edition, rules[1].says)]
+    each = "EACH(walks.stay_id, SUM(walks.minutes)) > 50"
+    wrote = {"kind": "condition", "says_how": how, "condition": each}
+
+    def answered(use: str, **more: Any) -> dict:
+        return {**wrote, "rules": [{"n": 1, "use": "unchanged"}, {"n": 2, "use": use}], **more}
+
+    noted = answered("unchanged", left_out=aside)
+    day = {"quote": edition, "day": DAY, "column": "stays.left_on"}
+    marked = answered("unwritten", left_out=aside[1:], from_day=day)
+    model = Reads(noted, marked, noted)
+    found = dc.read(model, "m", OF_STAYS, d, [], "the catalog", rules)
+    assert (found.held, found.why, len(model.records)) == (None, "open", 1)
 
 
 def test_of_three_readings_two_on_each_matter_are_of_one_day_too():

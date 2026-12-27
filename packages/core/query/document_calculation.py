@@ -44,7 +44,7 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   to say (its period, its groups, how it is shown), or of no effect on the number; one that has
   an effect and is not written leaves the definition its words (`_unanswered`, `_unwritten`),
   unless what says so has written a calculation all the same that holds to the words of that
-  rule too, and two other readings write one (`_but_for_a_mark`).
+  rule too, and two other readings write one (`_but_for_its_word`).
   So is every statement of a word said in several, and what is below is asked of the words of
   them all; two against each other are its owner's to settle, both shown (`_apart`);
 - every number it writes is one the words write, or a rule it carries out, and every number the
@@ -60,7 +60,9 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   (`_uncounted`);
 - a day from which on the words say rows are counted so, with nothing said of those before it,
   is one they write, told by a date the catalog holds of those rows, and no condition of the
-  calculation is on it (`_from_day`): it stands beside what is computed (HeldDefinition.since);
+  calculation is on it (`_from_day`): it stands beside what is computed (HeldDefinition.since).
+  Of what the many rows of each thing come to it is left open, by two readings of three: the
+  day a page was changed on is a note, and one of them may take it for such a day;
 - every class it puts rows in is called what the words call it (`_called`);
 - the compiler computes it on the catalog (`unbound`), through relations the words leave no
   choice of: of several, which one is its owner's to say (`_relations`). Of several that have
@@ -895,9 +897,10 @@ def read(
         if found.held is None:
             if found.why in _SETTLED:
                 # One reading answered it by the words, and this one asks: a third tells. So do
-                # two others of one that wrote it, and says all the same that a rule is not in it.
-                told = not asks_of(held[0], found) if held else found._written
-                if found.why != "open" or asking or not told:
+                # two others of one that wrote it, and says all the same that a rule is not in it,
+                # or that it is counted so from a day on.
+                told = not asks_of(held[0], found) if held else found._but_for == "rule"
+                if found.why != "open" or asking or not (told or found._but_for == "day"):
                     return asking or found
                 asking = found
                 continue
@@ -1403,7 +1406,7 @@ def _once(
                 # That the words tell rows by it after all is said for having been told.
                 return ReadCalculation(why=_ONLY_FILLED.code, detail=[_ONLY_FILLED.said])
             found = _but_for_relations(view, d, named, wrote, rules, headings, found, read_rows)
-            found._written = _but_for_a_mark(view, d, named, wrote, rules, headings, found)
+            found._but_for = _but_for_its_word(view, d, named, wrote, rules, headings, found)
             if found.pair is not None:
                 # A repeated first answer cannot itself confirm the counterfactual.
                 effect = wrote.get("repeat_weight")
@@ -1447,7 +1450,7 @@ def _but_for_relations(
     return whole.model_copy(update={"settled": told}) if len(told) == len(asked) else found
 
 
-def _but_for_a_mark(
+def _but_for_its_word(
     view: KnowledgeSnapshot,
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
@@ -1455,20 +1458,27 @@ def _but_for_a_mark(
     rules: Sequence[Rule],
     headings: Mapping[str, str],
     found: ReadCalculation,
-) -> bool:
-    """Whether a reading that leaves open no more than a rule (or a statement), which it says
-    changes the number and is not written, wrote a calculation that holds to the words were it
-    carried out. What it says of what it wrote and what it wrote are then two answers; and a rule
-    that code finds no part of there (`_uncounted`, `_undated`) is not written, as it says."""
+) -> Literal["", "rule", "day"]:
+    """What alone leaves a reading open where what it wrote holds to the words: that it says of a
+    rule (or a statement) that it changes the number and is not written, were it carried out, or
+    from which day on each thing's rows are counted so, were that a note. What it says of what
+    it wrote and what it wrote are then two answers; and a rule that code finds no part of there
+    (`_uncounted`, `_undated`) is not written, as it says."""
     if found.why != "open":
-        return False
+        return ""
     record = _recorded(wrote)
-    done = {
+    marked = any(u.use == "unwritten" for u in (*record.rules, *record.stated))
+    done: dict[str, Any] = {
         k: [u.model_dump() | ({"use": "computed"} if u.use == "unwritten" else {}) for u in uses]
         for k, uses in (("rules", record.rules), ("stated", record.stated))
     }
+    if record.from_day is not None:
+        note = LeftOut(quote=record.from_day.quote, why="note")
+        done |= {"from_day": None, "left_out": [*record.left_out, note]}
     whole = held_to_words(view, d, named, {**wrote, **done}, rules, headings)
-    return isinstance(whole, ReadCalculation) and whole.held is not None
+    if not isinstance(whole, ReadCalculation) or whole.held is None:
+        return ""
+    return "rule" if marked else "day"
 
 
 # How many times at most a reading is told what is wrong with it.
