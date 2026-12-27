@@ -1349,19 +1349,21 @@ def named_in(
 def each_as_one(
     named: Sequence[DocumentDefinition],
     read_as_one: Callable[[list[DocumentDefinition]], bool] = lambda _: False,
+    of_column: Callable[[DocumentDefinition], object] = lambda _: None,
 ) -> tuple[list[DocumentDefinition], list[str]]:
     """Each word of `named` as the one definition its document's statements are (together),
     and the words two documents define otherwise: which is meant is not a reader's to choose.
     Documents that write the same words of it define one, and so do those whose own readings of
-    it come to one thing (`read_as_one`: definition_meaning.one_of_documents). One that only
-    rules of the word or remarks on it ("the yard calls it so") defines none beside them."""
+    it come to one thing (`read_as_one`: definition_meaning.one_of_documents), and those that
+    each say what a column of the catalog is by its name (`of_column`: columns_named). One that
+    only rules of the word or remarks on it ("the yard calls it so") defines none beside them."""
     stated: dict[str, list[DocumentDefinition]] = defaultdict(list)
     for o in named:
         stated[o.word].append(o)
     found, apart = [], []
     for word, those in stated.items():
         of = defining(those)
-        if _one_in_words(of) or read_as_one(of):
+        if _one_in_words(of) or read_as_one(of) or _of_one_column(of, of_column):
             found.append(together(of))
         else:
             apart.append(word)
@@ -1375,6 +1377,16 @@ def _one_in_words(stated: Sequence[DocumentDefinition]) -> bool:
         by_document[o.document_id].append(o)
     each = [together(those) for those in by_document.values()]
     return len({says(o) for o in each}) == 1 or len({_flat(quoted_words(o)) for o in each}) == 1
+
+
+def _of_one_column(
+    stated: Sequence[DocumentDefinition], of_column: Callable[[DocumentDefinition], object]
+) -> bool:
+    """Whether what documents state of a word is what the column is that has it for its name:
+    two dictionaries of one table word it each in its own way, and mean that column. Not where
+    one says how it is computed, or one was read to another figure than another."""
+    each = all(of_column(o) is not None and not o.formula for o in stated)
+    return each and not _read_apart(stated)
 
 
 def _read_apart(stated: Sequence[DocumentDefinition]) -> bool:

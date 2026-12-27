@@ -180,6 +180,43 @@ def test_a_line_nobody_may_use_is_shown_to_no_reading(reader, monkeypatch, why):
     assert "document_says" not in shown[0] and found.calculation.taken_from == []
 
 
+# A figure that names a column, and what two dictionaries each say of that one.
+TWICE = {
+    "en": ("Loudness = AVG(nz_lv)", "`nz_lv`: how loud it ran.", "`nz_lv`: noise heard, 1 to 5."),
+    "ko": ("소음도 = AVG(nz_lv)", "`nz_lv`: 소리의 크기.", "`nz_lv`: 들린 소음(1~5)."),
+    "ja": ("騒音度 = AVG(nz_lv)", "`nz_lv`: 音の大きさ。", "`nz_lv`: 聞こえた騒音(1~5)。"),
+}
+
+
+@pytest.mark.parametrize("lang", TWICE)
+def test_a_column_two_documents_say_in_their_own_words_is_one(reader, monkeypatch, lang):
+    """The figure that names it is read with what both say, and is none of a divided word."""
+    says, one, other = TWICE[lang]
+    d, own, theirs = loudness(WORDS[lang][0], says), line(one, "guide"), line(other)
+    given: list[Any] = []
+
+    def read(_client, _model, _snapshot, d, others, catalog, _rules):
+        stated = [p.meaning for o in others for p in o.parts]
+        given.append((stated, [says in catalog for says in (one, other)]))
+        return of_column(d, *IT)
+
+    monkeypatch.setattr(module.dc, "read", read)
+
+    def read_with(theirs: DocumentDefinition) -> ReadCalculation:
+        found = reader(KNOWN, [d, own], registered([d, own, theirs]))[0].calculation
+        assert found is not None
+        return found
+
+    assert read_with(theirs).held is not None
+    assert given == [([one, other], [True, True])]
+    # Not where one says how it is computed, or was read to another figure than the other.
+    otherwise = ReadCalculation(why="open", otherwise=["guide"])
+    for more in ({"formula": "nz_lv = rn_ct / 2"}, {"calculation": otherwise}):
+        apart = read_with(theirs.model_copy(update=more))
+        assert (apart.held, apart.why, apart.detail) == (None, "ambiguous_dependency", ["nz_lv"])
+    assert len(given) == 1
+
+
 def again(reader: CalculationReader, document: str, sha256: str = "a" * 64) -> None:
     """The document analysed once more, of the same file or another."""
     now = {"analysis_version": 2, "sha256": sha256}

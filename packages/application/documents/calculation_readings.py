@@ -86,7 +86,7 @@ from core.documents.given_rules import plain
 from core.documents.model import Document, DocumentAnalysis
 from core.documents.open_answers import Pool, Said
 from core.knowledge.codes_told import Place, places_read, places_told
-from core.knowledge.columns_told import columns_told, with_columns_told
+from core.knowledge.columns_told import columns_named, columns_told, with_columns_told
 from core.knowledge.document_definitions import (
     OF_ANOTHER,
     QUOTED,
@@ -393,7 +393,7 @@ class CalculationReader:
         # and its columns each with what they say of it by its name.
         labelled = snapshot.model_copy()
         labelled._document_definitions = others
-        of_columns = columns_told(snapshot, others)
+        of_columns, of_column = columns_told(snapshot, others), columns_named(snapshot)
         known = with_columns_told(with_document_labels(labelled), of_columns)
         every_line = sorted(of_columns.items())
 
@@ -784,7 +784,7 @@ class CalculationReader:
                     basis = fingerprint([dc.CHECKS, self.model, shown, system, tool])
                 # A reading can only pin one meaning per word. Two documents' own will
                 # never bind at query time, so do not pay for either interpretation.
-                named, apart = dc.each_as_one(named_by(d, related), read_as_one)
+                named, apart = dc.each_as_one(named_by(d, related), read_as_one, of_column)
                 if apart:
                     waits_on[id(d)] = apart
                     return
@@ -922,7 +922,8 @@ class CalculationReader:
                     else:
                         picked[by, s.id] = said
                         answers[rule_of(s).says].append(question.said())
-            named, apart = dc.each_as_one(named_by(one.d, one.related, also), one_thing)
+            of = named_by(one.d, one.related, also)
+            named, apart = dc.each_as_one(of, one_thing, of_column)
             if apart or any(r.held is None for o in named if o.word in also for r in read_of(o)):
                 return False
             one.named, one.picked = named, (*picked.values(),)
