@@ -644,7 +644,10 @@ def given(
     return with_document_held(kept, question)
 
 
-def answered(view: KnowledgeSnapshot, question: str, *specs: dict, later=(), told=()):
+def answered(
+    view: KnowledgeSnapshot, question: str, *specs: dict, later=(), told=(), before: str = ""
+):
+    """`before`: the question the person asked before this one, in the same conversation."""
     engine = Writes(list(specs))
     result = answer(
         question,
@@ -655,6 +658,7 @@ def answered(view: KnowledgeSnapshot, question: str, *specs: dict, later=(), tol
         run_sql=on_duck(view, SITES),
         today=TODAY,
         answered=[{"term": t.term, "meaning": t.meaning} for t in told],
+        history=[{"question": before, "summary": ""}] if before else None,
         later=later,
         check=False,
     )
@@ -836,6 +840,118 @@ def test_a_limit_the_question_writes_itself_is_its_own():
         result, _ = answered(view, question, wrote)
         assert result.status == "answered", result.message
         assert shown(result) == found
+
+
+# A question of a class with a limit beside a number of its own (the clause's), and one after
+# it; a question of a number alone, and one that gives the class without a limit its own,
+# from below and from above; a word told in reply, and a question of it.
+BEFORE = {
+    "en": (
+        "How many sites are at the upkeep level Well kept, and how many score 2 or more?",
+        "The same upkeep level, by grade?",
+        "How many sites score 4 or less?",
+        "Taking a Neglected site as one that scores 4 or less, how many are there?",
+        "By upkeep level, taking a Neglected site as a score of 2 or more, how many are there?",
+        ("open", "a score of 2 or more"),
+        "How many sites are open, and how many are at the upkeep level Well kept?",
+    ),
+    "ko": (
+        "관리 수준이 양호인 지점과 점수 2 이상인 지점은 각각 몇 곳?",
+        "같은 관리 수준을 등급별로 보여줘",
+        "점수 4 이하인 지점은 몇 곳?",
+        "방치 지점을 점수 4 이하로 보면 몇 곳?",
+        "방치 지점을 점수 2 이상으로 보면 관리 수준별로 몇 곳?",
+        ("운영 중", "점수 2 이상"),
+        "운영 중인 지점과 관리 수준이 양호인 지점은 각각 몇 곳?",
+    ),
+    "ja": (
+        "管理水準が良好の拠点と、点数が2以上の拠点はそれぞれ何か所?",
+        "同じ管理水準を等級別に見せて",
+        "点数が4以下の拠点は何か所?",
+        "放置の拠点を点数4以下とすると何か所?",
+        "放置の拠点を点数2以上とすると、管理水準別に何か所?",
+        ("運営中", "点数2以上"),
+        "運営中の拠点と、管理水準が良好の拠点はそれぞれ何か所?",
+    ),
+}
+
+
+@LANGUAGES
+def test_a_number_the_person_wrote_before_or_in_reply_is_no_guess_of_the_writers(language):
+    """The follow-up keeps what the question before it asked: its "2 or more" is the person's
+    still, though the document says a site of the class without a limit is around 2."""
+    word, _, kept, *_ = SAID[language]
+    asked, after, *_, (busy, meaning), of_busy = BEFORE[language]
+    d, whole = defined(language), document_id("guide", word)
+    counted = {"aggregation": "count", "table": SITE}
+    of_kept = {**counted, "label": kept, "filters": [{"definition": class_id(whole, kept)}]}
+    from_two = {**counted, "label": "2", "filters": [of("score", ">=", "2")]}
+    wrote = spec(measures=[of_kept, from_two])
+    by_grade = spec(
+        measures=[of_kept, from_two],
+        dimensions=[{"table": SITE, "column": "grade", "label": "grade"}],
+    )
+    assert shown(answered(given(d, asked), asked, wrote)[0]) == [("3", 5)]
+    result, engine = answered(given(d, after), after, by_grade, before=asked)
+    assert (result.status, len(engine.asked)) == ("answered", 1), result.message
+    assert shown(result) == [("A", "3", 5)]
+    # Nobody wrote it: the writer's own, of the value the document says such a site has.
+    assert answered(given(d, after), after, by_grade)[0].status == "needs_clarification"
+    told = person(busy, None).model_copy(update={"meaning": meaning})
+    view = given(d, of_busy, told)
+    result, engine = answered(view, of_busy, wrote, told=[told])
+    assert (result.status, len(engine.asked)) == ("answered", 1), result.message
+    assert shown(result) == [("3", 5)]
+
+
+@LANGUAGES
+def test_a_number_written_before_limits_the_class_it_was_written_of_alone(language):
+    _, _, kept, (name, *_), _, _, of_open, _ = SAID[language]
+    _, _, alone, of_it, own, *_ = BEFORE[language]
+    view = given(defined(language), of_open)
+    limit_ = of("score", "<=", "4")
+    for wrote in (
+        spec(limit_, restricting=[{"words": name, "by": [f"{SITE}.score"]}]),
+        spec(limit_, assumed_terms=[{"term": name, "meaning": "low"}]),
+    ):
+        result, _ = answered(view, of_open, wrote, before=alone)
+        assert result.clarification is not None and result.clarification.term == name
+        result, _ = answered(view, of_open, wrote, before=of_it)
+        assert result.status == "answered", result.message
+        assert shown(result) == [(3,)]
+    # The end the document gives another class is no guess beside a limit of the person's.
+    up_to = {"all_of": [of("score", ">=", "2"), of("score", "<=", "5")]}
+    every = {"branches": [
+        {"label": name, "when": up_to}, {"label": kept, "when": of("score", ">", "5")}
+    ]}  # fmt: skip
+    by_level = spec(dimensions=[{"table": SITE, "label": "level", "labels": every}])
+    result, _ = answered(given(defined(language), own), own, by_level)
+    assert result.status == "answered", result.message
+    assert shown(result) == [(name, 2), (kept, 3), (NONE, 2)]
+    result, _ = answered(view, of_open, by_level)
+    assert result.clarification is not None and result.clarification.term == name
+
+
+def test_a_limit_is_the_persons_where_every_number_of_it_is():
+    """Beside a number of theirs, one nobody wrote is the writer's still; and the end of a class
+    the document limits is no limit of theirs for the rows a word keeps: the question's own
+    number may be of something else."""
+    _, _, kept, (name, *_), *_ = SAID["en"]
+    own = BEFORE["en"][4]
+    up_to = {"all_of": [of("score", ">=", "2"), of("score", "<=", "4.5")]}
+    every = {"branches": [
+        {"label": name, "when": up_to}, {"label": kept, "when": of("score", ">", "5")}
+    ]}  # fmt: skip
+    by_level = spec(dimensions=[{"table": SITE, "label": "level", "labels": every}])
+    question = "Of the sites at the upkeep level Neglected, how many score 3 or less?"
+    not_kept = spec(
+        of("score", "<=", "5"),
+        of("score", "<=", "3"),
+        restricting=[{"words": name, "by": [f"{SITE}.score"]}],
+    )
+    for asked, wrote in ((own, by_level), (question, not_kept)):
+        result, _ = answered(given(defined("en"), asked), asked, wrote)
+        assert result.clarification is not None and result.clarification.term == name
 
 
 REPLY = {"meaning": "score of 3 or less", "table": SITE, "condition": of("score", "<=", "3")}

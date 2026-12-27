@@ -104,28 +104,44 @@ def _deciding(
 
 
 def _guessed(
-    spec: QuerySpec, held: Mapping[str, HeldDefinition], question: str
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    held: Mapping[str, HeldDefinition],
+    question: str,
 ) -> Iterator[tuple[HeldDefinition, OpenClass]]:
-    """The classes without a limit that a spec gives one, a number the question does not write:
-    the value their document says they are about, one it keeps the rows of a word by that is
-    theirs, or that of a label it calls them by."""
-    theirs = _said_in(question)
+    """The classes without a limit that a spec gives one, a number the person never wrote: the
+    value their document says they are about, one it keeps the rows of a word by that is
+    theirs, or that of a label it calls them by. What they wrote before this question, or in
+    reply to one, is theirs as what it writes is. A class called by its name is told by what
+    is written of it: in this question, or in a text of theirs that says the name ("orders of
+    500 or more", asked before, gives "a normal order" no limit)."""
+    from core.query.told_parts import asked_words, in_hand
+
+    now = _said_in(question)
+    replies = (f"{t.term}\n{t.words}" for t in in_hand(snapshot, documents=False))
+    before = [(text, _said_in(text)) for text in (*asked_words(), *replies)]
+    theirs = now.union(*(found for _, found in before))
     labels = [m for _, m in _walk(spec) if isinstance(m, Labels)]
-    rows = [*((b.label, b.when) for m in labels for b in m.branches)]
+    rows = [(b.label, b.when) for m in labels for b in m.branches]
     rows += [(m.otherwise, m) for m in labels if m.otherwise is not None]
-    labelled = {_called(name) for name, by in rows if _numbers_in(by) - theirs}
     recorded = {_called(r.words) for r in spec.restricting}
     recorded |= {_called(a.term) for a in spec.assumed_terms}
     for d in held.values():
         if not d.open_classes or d.labels is None:
             continue
-        told_by = {_operand(x) for b in d.labels.branches for x in _leaves(b.when)}
+        leaves = [x for b in d.labels.branches for x in _leaves(b.when)]
+        told_by = {_operand(x) for x in leaves}
         limits = {n for x in _leaves(spec) if _operand(x) in told_by for n in _numbers_in(x)}
-        own = limits - theirs
-        named = labelled | recorded if own else labelled
-        yield from (
-            (d, c) for c in d.open_classes if own & _said_in(c.says) or _called(c.name) in named
-        )
+        # A label whose limit is the person's may end where the document has another class
+        # begin: "a normal order is 500 or more" is one below its prime orders' 900.
+        ends = theirs | {n for x in leaves for n in _numbers_in(x)}
+        for c in d.open_classes:
+            of_it = now.union(*(found for text, found in before if said(c.name, (text,))))
+            by = [(_numbers_in(m), ends) for name, m in rows if _called(name) == _called(c.name)]
+            by += [(limits, theirs)] if _called(c.name) in recorded else []
+            guessed = any(n - known or not n & of_it for n, known in by if n)
+            if guessed or (limits - theirs) & _said_in(c.says):
+                yield d, c
 
 
 def _asked_back(
@@ -179,7 +195,7 @@ def needs(
     if spec.answerable:
         written = collapsed(spec)
         deciding = list(_deciding(written, held))
-        needed = [*deciding, *_guessed(written, held, question)]
+        needed = [*deciding, *_guessed(snapshot, written, held, question)]
     else:
         needed = [] if spec.clarify is None else list(_asked_back(spec.clarify, held, question))
     for d, c in needed:
