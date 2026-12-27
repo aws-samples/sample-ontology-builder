@@ -13,11 +13,15 @@ for letter, it is written as a name and not as a word of a sentence ("amount", "
 both), and nothing else of the catalog, a field of a JSON column among it, has that name in any
 case. That is told on the whole knowledge, never on a person's view of it: a namesake kept from
 them would make the line look to be of the one column they see.
+
+A question is shown the lines of the definitions its person is given (told_in_view): of the
+documents they may read and of the columns they see, no other.
 """
 
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from functools import cache
 from typing import NamedTuple
 
 from core.knowledge.document_definitions import CODED, DocumentDefinition
@@ -45,21 +49,25 @@ class ColumnSaid(NamedTuple):
 
 def columns_named(whole: KnowledgeSnapshot) -> Callable[[DocumentDefinition], Column | None]:
     """The column of the `whole` knowledge a definition's word is the name of (module doc)."""
-    held: dict[str, set[Column]] = defaultdict(set)
-    for table in whole.tables:
-        for column in table.columns:
-            held[column.name.casefold()].add((table.id, column.name))
-        for name, (_, field) in field_columns(table).items():
-            held[field.keys[-1].casefold()].add((table.id, name))
+
+    @cache
+    def held() -> dict[str, set[Column]]:
+        found: dict[str, set[Column]] = defaultdict(set)
+        for table in whole.tables:
+            for column in table.columns:
+                found[column.name.casefold()].add((table.id, column.name))
+            for name, (_, field) in field_columns(table).items():
+                found[field.keys[-1].casefold()].add((table.id, name))
+        return found
 
     def of(d: DocumentDefinition) -> Column | None:
         word = d.word.strip()
-        places = held.get(word.casefold(), set())
-        place = next(iter(places)) if len(places) == 1 else None
-        if place is None or place[1] != word or d.by_rule:
-            return None
         named = CODED.search(word) or any(f"`{word}`" in said for said in [*d.quotes, d.meaning])
-        return place if named else None
+        if not named or d.by_rule:
+            return None
+        places = held().get(word.casefold(), set())
+        place = next(iter(places)) if len(places) == 1 else None
+        return place if place is not None and place[1] == word else None
 
     return of
 
@@ -70,16 +78,20 @@ def columns_told(
     """What each document says of each column by its name, in the order of `definitions`: the
     first sayings of it (MOST_SAID), each of every document that says so."""
     of = columns_named(whole)
+    return _lines((place, d) for d in definitions if (place := of(d)) is not None)
+
+
+def _lines(
+    each: Iterable[tuple[Column, DocumentDefinition]],
+) -> dict[Column, list[ColumnSaid]]:
     said: dict[Column, dict[tuple[str, str], list[str]]] = defaultdict(lambda: defaultdict(list))
-    for d in definitions:
-        if (place := of(d)) is None:
-            continue
+    for place, d in each:
         words = said[place][d.document_id, d.document_name or d.document_id]
         quoted = [" ".join(q.split()) for q in d.quotes if q.strip()]
         words += [w for w in quoted or [" ".join(d.meaning.split())] if w not in words]
     found = {}
-    for place, each in said.items():
-        lines = [ColumnSaid(*by, _shown(" ".join(words))) for by, words in each.items()]
+    for place, by_document in said.items():
+        lines = [ColumnSaid(*by, _shown(" ".join(words))) for by, words in by_document.items()]
         first = list(dict.fromkeys(line.says for line in lines))[:MOST_SAID]
         found[place] = [line for line in lines if line.says in first]
     return found
@@ -108,3 +120,25 @@ def with_columns_told(
     snapshot = snapshot.model_copy()
     snapshot._document_columns = shown
     return snapshot
+
+
+def of_their_columns(
+    whole: KnowledgeSnapshot, held: Sequence[DocumentDefinition]
+) -> list[DocumentDefinition]:
+    """`held`, each whose word is the name of a column told which (_of_column): on the `whole`
+    knowledge, before anything of it is kept from the person a question is read for."""
+    of, found = columns_named(whole), []
+    for d in held:
+        if (place := of(d)) is not None:
+            d = d.model_copy()
+            d._of_column = place
+        found.append(d)
+    return found
+
+
+def told_in_view(view: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """A person's view with what the definitions they are given (_document_definitions) say of
+    the columns they see, each by the column's name (of_their_columns)."""
+    named = [(d._of_column, d) for d in view._document_definitions if d._of_column is not None]
+    seen = {(t.id, c.name) for t in view.tables for c in t.columns} if named else set()
+    return with_columns_told(view, _lines((at, d) for at, d in named if at in seen))

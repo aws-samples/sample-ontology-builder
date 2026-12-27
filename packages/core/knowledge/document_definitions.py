@@ -245,6 +245,9 @@ class DocumentDefinition(BaseModel):
     # Of one a question is given in its words alone (for_questions): the tables, columns and
     # values a reading made of it, for whose data it is of (read_to). Never stored.
     _read_to: dict[str, Any] | None = PrivateAttr(default=None)
+    # The column its word is the name of, where a question is read with it: what it says is
+    # then shown beside that column (knowledge/columns_told). Never stored.
+    _of_column: tuple[str, str] | None = PrivateAttr(default=None)
     # The passage of its document it stands in, where that is of its word alone (core.
     # documents.passages): what its calculation is read from, its quotes a sentence of it.
     # Never stored: looked for while one is read (None: not yet).
@@ -947,12 +950,15 @@ def read_unread(
     been read had the tables come first, until its document is registered again on it
     (application/documents/documents_before_tables). One kept with another's formula is
     given its own first (as_quoted). On the whole knowledge, never a person's view: one
-    naming a column kept from them is then no definition of theirs (scoped, within_view)."""
+    naming a column kept from them is then no definition of theirs (scoped, within_view), and
+    one whose word is a column's name is told which it is here (columns_told)."""
+    from core.knowledge.columns_told import of_their_columns
+
     held = [d if d._decided else as_quoted(d) for d in held]
-    if not any(unread(d) for d in held if not d._decided):
-        return held
-    columns = _columns(whole)
-    return [d if d._decided else formulas(whole, d, columns) for d in held]
+    if any(unread(d) for d in held if not d._decided):
+        columns = _columns(whole)
+        held = [d if d._decided else formulas(whole, d, columns) for d in held]
+    return of_their_columns(whole, held)
 
 
 # The analysis of its document a definition was read in, as its citation names it
@@ -1589,11 +1595,17 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
     documents gave are said as all of theirs: neither is chosen here (2026-12-24). Those of a
     JSON column's field are kept on the column for the field (_field_labels): its own column
     where the knowledge is read by its fields (json_columns.field_column), and its entry in
-    the column's `json_fields` where SQL is written over them."""
+    the column's `json_fields` where SQL is written over them.
+
+    Beside the labels, what those definitions say of a column by its own name (columns_told)."""
+    from core.knowledge.columns_told import told_in_view
     from core.knowledge.forms import question_language
 
     # (A runner's knowledge may be none: a question it cannot answer.)
-    given, called = _names_given(getattr(snapshot, "_document_definitions", None) or [])
+    if snapshot is None:
+        return snapshot
+    snapshot = told_in_view(snapshot)
+    given, called = _names_given(snapshot._document_definitions)
     if not given:
         return snapshot
     _labels_of_the_concept(snapshot, given, called)

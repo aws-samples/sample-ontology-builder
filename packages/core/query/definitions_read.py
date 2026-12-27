@@ -21,6 +21,10 @@ Read with (`read_with`), from what the answer carried, never a model's reading:
 - each whose code labels name a column of a table its SQL reads, or of a table holding
   that column's concept alike (with_document_labels labels both);
 - each route rule of rows its SQL reads, or read through (route_rules.routes);
+- each that says what a column of a table its SQL reads is, by the column's name
+  (knowledge/columns_told: its writer was shown it): kept for whose words they are, since
+  the answer is shown to nobody who may not open that document. A confirmed case is not
+  held to it, as it is not to a column's description (`changes`);
 - each its spec computes by id: a question changing an answer says no word of the
   definition that answer was computed with (definition_choice.referred);
 - each whose word their words say, as deep as a formula's reader is given them
@@ -112,6 +116,15 @@ def held_digest(held: Iterable[DocumentDefinition]) -> str:
         return json.dumps(said, sort_keys=True, ensure_ascii=False)
 
     return _digest("\n".join(sorted(whole(d) for d in held)))
+
+
+# In the key of a definition read for what it says of a column.
+_OF_A_COLUMN = "#column-"
+
+
+def _line_key(d: DocumentDefinition) -> str:
+    """The key of what a document says of the column a definition's word is the name of."""
+    return f"{d.document_id}{_OF_A_COLUMN}{_digest('.'.join(d._of_column or ()))}"
 
 
 def _tables_read(snapshot: KnowledgeSnapshot, sql: str) -> set[str]:
@@ -249,6 +262,9 @@ def read_with(
     digests: dict[str, set[str]] = defaultdict(set)
     for d in read:
         digests[definition_key(d)].add(definition_digest(d))
+    for d in held:
+        if d._of_column is not None and d._of_column[0] in tables:
+            digests[_line_key(d)].add(definition_digest(d))
     return {
         **sources,
         **{
@@ -263,9 +279,14 @@ def changes(then: Mapping[str, str], now: Mapping[str, str]) -> tuple[str, list[
     the same: definition_changed, a key's digest another; definition_deleted, a key read
     then and not now, held no more or no longer reached; definition_added, a key read now
     that was not then, the first of these that is so), and every key that differs, changed
-    first. Either reading past what code reads in full: definitions_unverifiable, no key."""
+    first. Either reading past what code reads in full: definitions_unverifiable, no key. What
+    a document says of a column defines no word of the case, and tells no two apart."""
     if UNVERIFIABLE in then or UNVERIFIABLE in now:
         return "definitions_unverifiable", []
+    then, now = (
+        {key: digest for key, digest in read.items() if _OF_A_COLUMN not in key}
+        for read in (then, now)
+    )
     changed = sorted(k for k in then.keys() & now.keys() if then[k] != now[k])
     gone = sorted(then.keys() - now.keys())
     new = sorted(now.keys() - then.keys())

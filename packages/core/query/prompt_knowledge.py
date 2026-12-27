@@ -62,12 +62,24 @@ def source_says(column: ColumnKnowledge) -> dict[str, str]:
     return {"source_says": column.source_description[:SHOWN_SOURCE]}
 
 
+# How a document is said to a person kept from part of the data, who may not open it.
+A_DOCUMENT = "a document"
+
+
 def documents_say(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, Any]:
     """What the documents say of a column by its own name, each with whose words they are: beside
     what the catalog and its source say of it, in the place of neither
     (knowledge/columns_told)."""
     told = snapshot._document_columns.get(f"{table_id}.{column}")
+    if told and snapshot._scoped:
+        told = [{**each, "document": A_DOCUMENT} for each in told]
     return {"document_says": told} if told else {}
+
+
+def _told_words(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> list[str]:
+    """What the documents say of a column, as its own words are looked in for a question's."""
+    told = snapshot._document_columns.get(f"{table_id}.{column}", [])
+    return [each["says"][:300] for each in told]
 
 
 def labels_from(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, str]:
@@ -75,8 +87,7 @@ def labels_from(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict
     where no document gave them."""
     told = snapshot._document_labels.get(f"{table_id}.{column}")
     if told and snapshot._scoped:
-        # A person kept from part of the data may not open the document: that one says so.
-        told = "a document"
+        told = A_DOCUMENT
     return {"value_labels_from": told} if told else {}
 
 
@@ -324,6 +335,8 @@ def detail(
         table_id, column_name = column_id.rsplit(".", 1)
         fields[table_id].add(column_name)
     coded: dict[str, set[str]] = defaultdict(set)
+    # The columns shown with what the documents say of them: as with their descriptions.
+    lines: list[str] = []
     tables_shown = []
     whole = set(whole)
     for table in sorted(shown.tables, key=lambda table: table.id):
@@ -340,9 +353,12 @@ def detail(
             c.name for c in table.columns if f"{table.id}.{c.name}" in snapshot._document_labels
         )
         important |= _read_from(table, important, snapshot)
+        told = {c.name: _told_words(snapshot, table.id, c.name) for c in table.columns}
         ranked_columns = Bm25(
             {
-                c.name: tokens(" ".join([c.name, c.label, *c.synonyms, c.description[:300]]))
+                c.name: tokens(
+                    " ".join([c.name, c.label, *c.synonyms, c.description[:300], *told[c.name]])
+                )
                 for c in table.columns
             }
         ).rank(question)
@@ -388,6 +404,8 @@ def detail(
                 continue
             if said_labels or relevant_values:
                 described = True
+            if described and told[column.name]:
+                lines.append(f"{table.id}.{column.name}")
             if (
                 (not lean or column.name in matched)
                 and column.role in {"dimension", "code"}
@@ -410,6 +428,7 @@ def detail(
             )
         tables_shown.append(table.model_copy(update={"columns": columns}))
     shown.tables = tables_shown
+    shown._document_columns = {at: snapshot._document_columns[at] for at in lines}
     shown.code_domains = [
         domain.model_copy(
             update={

@@ -16,6 +16,8 @@ from core.knowledge.columns_told import (
     SHOWN,
     ColumnSaid,
     columns_told,
+    of_their_columns,
+    told_in_view,
     with_columns_told,
 )
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
@@ -219,6 +221,19 @@ def test_nothing_of_it_is_stored_or_sent_nor_left_in_a_view_made_of_another():
     assert told(known, line("rn_ct", "Rounds.")).__dict__ == view.__dict__
     assert [*told(known, line("rn_ct", "Rounds."))._document_columns] == [f"{CHECKS}.rn_ct"]
     assert fitted_catalog(with_columns_told(known, {})).text == fitted_catalog(view).text
+
+
+def test_a_view_is_told_of_the_columns_it_holds_and_of_no_other():
+    """Whichever definitions it was given: a line of a column that is not there is not kept."""
+    whole = plant()
+    view = whole.model_copy()
+    view._document_definitions = of_their_columns(whole, [line("nz_lv", "By ear."), loudness()])
+    assert [d._of_column for d in view._document_definitions] == [NOISE, None]
+    assert [*told_in_view(view)._document_columns] == [f"{CHECKS}.nz_lv"]
+    [checks] = view.tables
+    left = [c for c in checks.columns if c.name != "nz_lv"]
+    without = view.model_copy(update={"tables": [checks.model_copy(update={"columns": left})]})
+    assert told_in_view(without)._document_columns == {}
 
 
 # What came about on each day, or stood at its end, as the manual says of the column.
