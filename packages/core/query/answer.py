@@ -654,8 +654,8 @@ def _compiled(
         log.error("plan.render_mismatch %s", json.dumps({"spec_hash": spec_hash}))
         return _failed("plan.render_mismatch", spec)
     if planned.bound is not None and (over := parent_over_child(planned.bound)) is not None:
-        # An average of a parent's columns over its child's rows (query/parent_figures.py):
-        # told, read again; read so again, a later path answers.
+        # An average, a middle or a spread of a parent's columns over its child's rows
+        # (query/parent_figures.py): told, read again; read so again, a later path answers.
         code, params = over
         text = KO[code].format(**params)
         return _Compile(told=f"[{code}] {text}", said=text, refusal=_refusal(code, params))

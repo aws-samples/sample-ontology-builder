@@ -111,6 +111,26 @@ def test_an_average_of_the_parent_s_columns_over_the_child_s_rows_is_refused():
     assert _refused(_spec()) is not None
 
 
+@pytest.mark.parametrize("figure", ["median", "var_pop", "var_samp", "stddev_pop", "stddev_samp"])
+def test_a_middle_and_a_spread_of_the_parent_s_columns_are_refused_as_an_average_is(figure):
+    station, band = _by(OBSERVATORIES.id, "station", VIA), _by(SIGNALS.id, "band")
+    for asked in ([], [station], [_by(OBSERVATORIES.id, "region", VIA)], [band]):
+        assert _refused(_spec(asked, aggregation=figure)) == _refused(_spec(asked)) is not None
+    # One signal a group, one observatory beside the signals' own breakdown: its value.
+    assert _refused(_spec([_by(SIGNALS.id, "signal_id")], aggregation=figure)) is None
+    assert _refused(_spec([station, band], aggregation=figure)) is None
+    # Of the signals' own number, and of theirs beside the observatory's.
+    own = _of(SIGNALS.id, "power")
+    times_power = {"op": "*", "left": _of(OBSERVATORIES.id, "glare", VIA), "right": own}
+    assert _refused(_spec(aggregation=figure, expression=own)) is None
+    assert _refused(_spec(aggregation=figure, expression=times_power)) is None
+
+
+@pytest.mark.parametrize("figure", ["sum", "min", "max"])
+def test_a_value_read_twice_is_kept_where_twice_is_asked_or_changes_nothing(figure):
+    assert _refused(_spec(aggregation=figure)) is None
+
+
 def test_one_child_row_or_one_parent_beside_the_child_s_own_breakdown_is_its_value():
     band = _by(SIGNALS.id, "band")
     assert _refused(_spec([_by(SIGNALS.id, "signal_id")])) is None
@@ -298,4 +318,4 @@ def test_read_so_again_the_question_goes_to_a_later_path_coded_by_the_refusal():
     [fell] = found.fallthrough
     assert fell.code == CODE
     said = to_person(CODE, found.refusal.params, "en")
-    assert said is not None and said.startswith("interference: averaging observatories'")
+    assert said is not None and said.startswith("interference: calculating with observatories'")

@@ -1,11 +1,12 @@
-"""An average of a parent table's columns read over its child's rows.
+"""An average, a middle or a spread of a parent table's columns read over its child's rows.
 
 A figure counts its table's rows (the child) and may read another table's columns through the
 joins the analysis measured N:1 from it (a parent). An average whose every column is one
 parent's, read over the child's rows, counts each parent row once per child row that reaches
 it, and leaves out the parent rows no child row reaches: the conditions of each observatory
 averaged over its signals' rows weigh an observatory by its signals, and one with none is not
-shown. Such a reading is refused (its code told to the model's retry, answer._compiled; read so
+shown. The middle of the values, and how far they spread, are of the same rows. Such a reading
+is refused (its code told to the model's retry, answer._compiled; read so
 again, a later path answers) unless each group is one row of the child (the breakdown holds one
 of its keys), or one parent row beside a breakdown of the child's own: a key of the parent, or
 the columns that join to it, with a column of the child's. Rows kept one of each thing (definition
@@ -17,7 +18,8 @@ the table it counts meet it on the breakdown (drill-across). BIRD-Interact s2 (2
 none of the 200 right ones.
 
 A sum is not refused: a parent's value summed over its child's rows is also what a unit price
-summed over its sales makes. A published metric is as published. A document's average whose
+summed over its sales makes. Nor is a least or a greatest: a value read twice is the same. A
+published metric is as published. A document's average whose
 repeated subject the document or its owner said the weight of (spec Repeats) is as decided.
 """
 
@@ -44,8 +46,12 @@ from core.query.plan.bound import (
 )
 from core.query.plan.conditions import required
 from core.query.plan.expression import moment_columns
+from core.query.spec import SPREADS
 
 CODE = "figure.parent_over_child_rows"
+
+# The figures a value read twice weighs in twice.
+OF_EVERY_ROW: frozenset[str] = frozenset({"avg", "median"}) | SPREADS
 
 # A table as a figure's rows reach it: its id and the joins from the counted table.
 Position = tuple[str, tuple[BoundJoin, ...]]
@@ -97,10 +103,10 @@ def _plain(d: BoundDimension) -> bool:
 
 
 def _parent_read(spec: BoundSpec, measure: BoundMeasure) -> BoundTable | None:
-    """The parent whose columns alone an average reads over the counted table's rows, when
+    """The parent whose columns alone such a figure reads over the counted table's rows, when
     no group is one row of the counted table, nor one parent row beside a breakdown of its
     own."""
-    if measure.agg != "avg" or measure.metric or measure.weighed:
+    if measure.agg not in OF_EVERY_ROW or measure.metric or measure.weighed:
         return None
     shaped = (measure.window, measure.gap, measure.between, measure.by, measure.overall)
     if any(shaped) or measure.rows_in or measure.divided_by is not None:
@@ -177,7 +183,7 @@ def _specs(bound: BoundSpec) -> Iterator[BoundSpec]:
 
 
 def parent_over_child(bound: BoundSpec) -> tuple[str, dict[str, str]] | None:
-    """The refusal (code, params) of the first average a bound spec reads of a parent's
+    """The refusal (code, params) of the first figure a bound spec reads so of a parent's
     columns over its child's rows (module docstring); None when none."""
     for spec in _specs(bound):
         for measure in spec.measures:

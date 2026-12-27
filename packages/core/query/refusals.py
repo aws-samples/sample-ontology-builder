@@ -618,11 +618,12 @@ SPEC = {
     "definition.unplaced": (
         "스펙의 정의 참조({at})가 정의로 바뀌지 않은 채 남아 계산하지 못했습니다."
     ),
-    # An average of a parent's columns read over its child's rows (query/parent_figures.py).
+    # An average, a middle or a spread of a parent's columns read over its child's rows
+    # (query/parent_figures.py).
     "figure.parent_over_child_rows": (
-        "{measure}: {parent}({parent_id})의 컬럼만 읽는 평균을 {table}({table_id})의 행마다 "
+        "{measure}: {parent}({parent_id})의 컬럼만 읽는 수치를 {table}({table_id})의 행마다 "
         "계산해, {parent}의 한 행이 이어진 {table} 행 수만큼 거듭 세이고 {table} 행이 없는 "
-        "{parent} 행은 빠집니다. {parent}의 행마다 한 번씩 평균하려면 이 수치의 table을 "
+        "{parent} 행은 빠집니다. {parent}의 행마다 한 번씩 세려면 이 수치의 table을 "
         "{parent_id}로 쓰세요. 다른 수치는 저마다 세는 table에 두면 breakdown에서 "
         "만납니다."
     ),
