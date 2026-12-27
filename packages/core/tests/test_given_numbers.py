@@ -158,3 +158,18 @@ def test_a_value_a_text_gives_several_numbers_is_given_each_of_them():
 
     assert [given(n) for n in (1.0, 1.5, 0.0, 2.0)] == [True, True, False, False]
     assert not given(1.5, on | {"numbers": [1.0, True, "1.5", None]})
+
+
+def test_a_number_read_is_the_query_s_by_its_share_of_it_however_small_it_is():
+    """A gram counted as 0.001 in a total asked in tonnes is no number its units give, though
+    the two are less than a hundredth apart; a third is one however many digits it has."""
+    texts = ["How many tonnes were moved?"]
+
+    def given(number: float, read: float) -> bool:
+        one = said("how many tonnes", read, text="T0")
+        body = {"toolUse": {"name": "record_given", "input": {"given": [one]}}}
+        return given_in({"output": {"message": {"content": [body]}}}, [number], texts) == {0}
+
+    assert not given(0.001, 0.000001) and not given(0.001, 0.01) and not given(0.0, 0.001)
+    assert given(0.000001, 0.000001) and given(0.3333, 0.33) and given(0.0, 0.0)
+    assert given(-1.0, -1.0) and not given(-1.0, 1.0)

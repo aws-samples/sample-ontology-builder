@@ -17,6 +17,12 @@ made up. Each text is [id, words].
 - A text may give one value several numbers, each for a use of its own: a member counts as
   1 and a guest as 0, so a member's fee is multiplied by 0.8 and a guest's by 1 gives the
   member 1 and 0.8, and the guest 0 and 1. Give them all.
+- Where the values are the units a row's amount is written in, the units give the number
+  themselves, for the unit a text asks the amount in: in metres a centimetre counts 0.01,
+  in hours a day 24, in a yearly amount a quarterly one 4. The words are those that ask
+  for that unit. This holds only of a unit that is always so many of the other: how much a
+  currency, a box, a month in days or a week in working days comes to is given by its own
+  text or by none.
 - An order of the values (low, medium, high; good, fair, poor), one being better or worse
   than another, the number people commonly use for such a scale, or one you find reasonable
   is given by no text: the person is then asked.

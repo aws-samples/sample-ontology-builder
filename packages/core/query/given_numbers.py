@@ -17,9 +17,12 @@ stand, and only where the number read out of them is the query's ("half-day" bes
 thirds of the day rate" gives no 0.5). A text may give one value a number for each of its uses
 ("on counts as 1, off as 0, so one with it is multiplied by 1.5 and one without by 1"): the
 model says them all, never which one the query must have meant (a person's own answer, held to
-the first of the two alone, was taken for a number no one gave). An order of the values (low,
-medium, high read as 1, 5, 10) is given by no text, and is asked as before. Each reading is
-asked about once a question (told_parts), on whichever path; a request that fails gives none.
+the first of the two alone, was taken for a number no one gave). Units give theirs themselves:
+of a weight kept in grams or kilograms, a text that asks for kilograms gives a gram its 0.001
+("how many kilograms were moved?" was refused, its 0.001 a number no one gave). An order of
+the values (low, medium, high read as 1, 5, 10) is given by no text, and is asked as before.
+Each reading is asked about once a question (told_parts), on whichever path; a request that
+fails gives none.
 """
 
 import json
@@ -46,7 +49,8 @@ log = logging.getLogger(__name__)
 TOOL = "record_given"
 # The most characters of the texts one request reads, the question's own first.
 MOST_CHARACTERS = 40_000
-# How near the number read must be to the query's: a third is written 0.33 or 0.3333.
+# How near the number read must be to the query's, as a share of it: a third is written 0.33
+# or 0.3333, and a gram is 0.001 of a kilogram but no more than 0.000001 of a tonne.
 _NEAR = 0.02
 
 # Reads the readings not known yet of some mappings against the texts given.
@@ -173,7 +177,7 @@ def _is(read: object, number: float) -> bool:
     return (
         isinstance(read, int | float)
         and not isinstance(read, bool)
-        and math.isclose(read, number, rel_tol=_NEAR, abs_tol=_NEAR)
+        and math.isclose(read, number, rel_tol=_NEAR)
     )
 
 
