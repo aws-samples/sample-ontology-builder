@@ -44,11 +44,13 @@ A rule the document says of some of its rows ("온라인 대여의 지점은 …
 row the question's figures count is one of them ("the online rentals at store 1"), told by its
 conditions and all that is known to hold those rows (_Asked.counted, restated_rows.kept_among):
 the question's conditions and the figure's, those of its metric (a metric "the online rentals"),
-the days of the question's period, each of what the figure is divided by too; and what was not
-at the counter was online where the knowledge lists every channel there is. Where some may be
-others, or the rule has a part no column says, it is applied to none and the answer says so, of
-two things the question tells apart too (document.route_partial; 2026-12-25: the counter's
-rentals were counted by the online ones' store).
+the days of the question's period, or those a figure of the period before is moved to, each of
+what the figure is divided by too; that no rental is of a day before the table's first (a rule
+that began by then is of them all, 2026-12-28: "the rentals of store 1", asked with no period,
+were the copy's); and what was not at the counter was online where the knowledge lists every
+channel there is. Where some may be others, or the rule has a part no column says, it is applied
+to none and the answer says so, of two things the question tells apart too (document.route_partial;
+2026-12-25: the counter's rentals were counted by the online ones' store).
 
 Two rules of the same rows and concept that read it differently (one document: the staff's
 store, another: the rented copy's) are a conflict between the documents, not an order to
@@ -61,19 +63,23 @@ of those.
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from functools import cached_property, partial
 from typing import Any
 
 from pydantic import BaseModel
 
+from core.knowledge.days import clock_column, day_of, earliest_day
 from core.knowledge.model import (
     DefinitionCondition,
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
+    TableKnowledge,
     condition_problem,
     normalized,
 )
+from core.knowledge.sql import is_time
 from core.query.join_choice import Reference
 from core.query.named_relations import (
     Held,
@@ -87,6 +93,7 @@ from core.query.named_relations import (
     with_references,
 )
 from core.query.notes import Note, note
+from core.query.plan.periods import shifted_period
 from core.query.plan.resolve_tables import relationships
 from core.query.spec import (
     ColumnRef,
@@ -261,29 +268,69 @@ class _Asked:
     def counted(self, m: Measure, rows: str) -> Iterator[list[QuerySpec | Measure | Condition]]:
         """All that is known to hold the rows of `rows` a figure counts, and then those it is
         divided by, which none of its own conditions does: what the question says of them, the
-        conditions of the metric each is of, and the days of the question's period."""
+        conditions of the metric each is of, and the days they are of. Nothing of a figure of days
+        the table holds no row of."""
         metric = self.metrics.get(m.metric or "")
-        yield [self.spec, m, *self._of_metric(m, metric, rows)]
         below = self.metrics.get(m.divide_by or (metric and metric.divide_by) or "")
-        if below is not None and below.table == rows:
-            yield [self.spec, *self._of_metric(m, below, rows)]
+        divided = below is not None and below.table == rows
+        for of, own in ((metric, (m,)), *([(below, ())] if divided else [])):
+            if (days := self._days(m, of, rows)) is None:
+                continue
+            filters = of.filters if of is not None else []
+            each = (Condition(table=rows, column=f.column, op=f.op, value=f.value) for f in filters)
+            yield [self.spec, *own, *each, *days]
 
-    def _of_metric(
+    def _days(
         self, m: Measure, metric: MetricKnowledge | None, rows: str
-    ) -> Iterator[Condition]:
+    ) -> list[Condition] | None:
+        """What is known of the days of the rows of `rows` that a figure counts by `metric`, or by
+        none: from the table's first on, and within the question's period, or what the figure moves
+        it to. None: the table holds no row of those."""
         from core.query.plan.resolve_fields import time_of  # it reads the plan, as of_them does
 
-        for f in metric.filters if metric is not None else ():
-            yield Condition(table=rows, column=f.column, op=f.op, value=f.value)
-        period = self.spec.period
         table = next((t for t in self.snapshot.tables if t.id == rows), None)
-        # Rows of other days: those of the period before, and of a gap, each row's before it.
-        if period is None or table is None or m.period_shift is not None or m.gap is not None:
-            return
+        if table is None:
+            return []
+        since = self._since(table)
+        column, first = since or ("", date.min)
+        known = [Condition(table=rows, column=column, op=">=", value=str(first))] if since else []
+        period = self.spec.period
+        # Of a gap, each row's before it is counted too, of whatever day.
+        if period is None or m.gap is not None:
+            return known
         time, _ = time_of(self.spec, table, metric.time_column if metric is not None else None)
-        if time is not None:
-            days = [period.start.isoformat(), period.end.isoformat()]
-            yield Condition(table=rows, column=time, op="between", value=days)
+        if time is None:
+            return known
+        start, end = period.start, period.end
+        if m.period_shift is not None:
+            start, end = shifted_period(start, end, m.period_shift)
+        if time == column and end < first:
+            return None
+        days = [str(start), str(end)]
+        return [*known, Condition(table=rows, column=time, op="between", value=days)]
+
+    def _since(self, table: TableKnowledge) -> tuple[str, date] | None:
+        """The column and the day every row of `table` is of, or of a later one, where the
+        knowledge says so: its first dated partition, or the first day of the column its days are
+        measured on, where every row holds a value of that (a row of no day is of no day a rule
+        names). In one person's view a table of several dates says it of none: a metric they are
+        not shown may be what tells the one measured. No day is known that none is after: the
+        newest is measured of the days up to today (newest_data.py), and a row may be of one
+        ahead."""
+        first = earliest_day(table)
+        if first is None:
+            return None
+        if table.temporal_partition_keys:
+            key = table.temporal_partition_keys[0]
+            return (key, first) if day_of(table.earliest_partition.get(key, "")) else None
+        column = clock_column(self.snapshot.metrics, table)
+        dates = [c.name for c in table.columns if is_time(c)]
+        if column is None or (self.snapshot._scoped and dates != [column]):
+            return None
+        # A partitioned table is sampled of one partition alone.
+        parted = any(c.partition_key for c in table.columns)
+        held = any(c.name == column and c.empty_share == 0 for c in table.columns)
+        return (column, first) if held and not parted else None
 
 
 class _Ruling:
@@ -312,7 +359,7 @@ class _Ruling:
             for m in self.figures
             for said in asked.counted(m, rows)
         }
-        if found == {False}:
+        if found <= {False}:
             return False
         return True if found == {True} and not self.rule.unread else None
 

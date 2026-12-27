@@ -11,13 +11,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.analysis.athena import QueryResult
 from core.analysis.interpret import EmptyMeaning, Filter
+from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import (
     Concept,
     ConceptBinding,
     MetricKnowledge,
     SameRows,
 )
+from core.query.answer import answer
 from core.query.join_choice import JoinPathChoice, apply, signature
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.resolve_tables import candidate_paths, relationships
@@ -40,7 +43,7 @@ from core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import _ran, column, join, snapshot, table
+from test_query_semantics import TODAY, _ran, column, join, snapshot, table
 from test_same_rows import filled, measured
 
 RENTAL = table(
@@ -1534,6 +1537,184 @@ def test_the_days_are_known_of_the_date_they_are_asked_on_and_of_no_other_days_r
     ):
         spec = by_store(filters=[AT_STORE_1], period=period, measures=[measure])
         assert of_them(two, spec) is expected
+
+
+def test_a_figure_of_the_period_before_is_of_the_days_it_is_moved_to():
+    """2026-12-28: "the rentals of store 1 from the 16th to the 20th, and their change from the
+    five days before", both after the rule began: 0 and 0 by the copy's store, for 10 and 10."""
+    known, tables = rented_by_day()
+    from_ = {"rule": FROM_THE_11TH, "a year before": A_DAY | {"op": ">=", "value": "2025-01-11"}}
+    count = Measure(metric="rentals", label="n")
+    for shift, since, period, expected in (
+        ("previous", "rule", january(16, 20), ([(10, 10)], READ)),
+        ("previous", "rule", january(15, 19), ([(0, 0)], PASSED)),
+        ("year_ago", "rule", january(11, 20), ([(0, 0)], PASSED)),
+        ("year_ago", "a year before", january(11, 20), ([(20, 0)], READ)),
+        ("year_ago", "a year before", january(10, 20), ([(0, 0)], PASSED)),
+    ):
+        ruling = ruled(known, STAFFS, conditions=[from_[since]])
+        before = count.model_copy(update={"period_shift": shift, "label": "before"})
+        spec = by_store(filters=[AT_STORE_1], period=period, measures=[count, before])
+        assert answered(ruling, tables, spec) == expected, (shift, since, period)
+        # What it is divided by is of those days too.
+        share = before.model_copy(update={"divide_by": "online"})
+        spec = by_store(filters=[AT_STORE_1], period=period, measures=[count, share])
+        assert of_them(ruling, spec) is (True if expected[1] == READ else None)
+
+
+def of_its_days(known, first="2026-01-01", newest="2026-01-20", **of_the_date):
+    """The knowledge once the table's own first and newest days are measured."""
+    of_the_date = {"empty_share": 0.0} | of_the_date
+    tables = [
+        t.model_copy(
+            update={
+                "earliest_date": first,
+                "newest_date": newest,
+                "columns": [
+                    c.model_copy(update=of_the_date) if c.name == "rented_on" else c
+                    for c in t.columns
+                ],
+            }
+        )
+        if t.id == "dw.rental"
+        else t
+        for t in known.tables
+    ]
+    return known.model_copy(update={"tables": tables})
+
+
+FROM_THE_1ST = A_DAY | {"op": ">=", "value": "2026-01-01"}
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+def test_a_rule_that_began_with_the_table_or_before_it_is_of_all_its_rows(rule):
+    """2026-12-28: "from January 1 on, a rental's store is the staff's", of rentals the first of
+    which is of that day: those of store 1, asked with no period, were the copy's, 10 for 60."""
+    known, tables = rented_by_day()
+    store_1 = by_store(filters=[AT_STORE_1])
+    for known_of_it, since, expected in (
+        ({}, FROM_THE_1ST, ([(60,)], READ)),
+        ({}, A_DAY | {"op": ">=", "value": "2024-01-01"}, ([(60,)], READ)),
+        ({}, A_DAY | {"op": ">", "value": "2025-12-31"}, ([(60,)], READ)),
+        ({}, A_DAY | {"op": ">", "value": "2026-01-01"}, ([(10,)], PASSED)),
+        # Where some rows are of no day, or nothing says that none is, they may be of any.
+        ({"empty_share": 0.02}, FROM_THE_1ST, ([(10,)], PASSED)),
+        ({"empty_share": None}, FROM_THE_1ST, ([(10,)], PASSED)),
+        ({"first": None}, FROM_THE_1ST, ([(10,)], PASSED)),
+        ({"first": "2025-12-31"}, FROM_THE_1ST, ([(10,)], PASSED)),
+        # The newest is of the days up to today: a row may be of one ahead.
+        ({}, A_DAY | {"op": "<=", "value": "2026-12-31"}, ([(10,)], PASSED)),
+    ):
+        ruling = ruled(of_its_days(known, **known_of_it), BY_THE_STAFF[rule], conditions=[since])
+        assert answered(ruling, tables, store_1) == expected, (known_of_it, since)
+
+
+def test_the_first_day_is_known_of_the_column_it_is_measured_on():
+    known, _ = rented_by_day()
+    known = of_its_days(known)
+    a_day_back = A_DAY | {"column": "returned_on", "op": ">=", "value": "2026-01-01"}
+    back = column("returned_on", "date", "time").model_copy(update={"empty_share": 0.0})
+    two = of_rentals(known, columns=[back])
+    store_1 = by_store(filters=[AT_STORE_1])
+    for days, conditions, scoped, expected in (
+        (known, [FROM_THE_1ST], False, True),
+        (known, [FROM_THE_1ST], True, True),
+        (two, [FROM_THE_1ST], False, True),
+        (two, [a_day_back], False, None),
+        # Whom a metric is kept from, not that it may be the one the day is measured by.
+        (two, [FROM_THE_1ST], True, None),
+    ):
+        ruling = ruled(days, STAFFS, conditions=conditions)
+        ruling._scoped = scoped
+        assert of_them(ruling, store_1) is expected, (conditions, scoped)
+
+
+def test_the_first_day_of_a_partitioned_table_is_of_its_partitions():
+    """A partition is of one day, each of its rows with it. What is measured of any other column of
+    the table is measured of one partition alone."""
+    known, _ = rented_by_day()
+    known = of_its_days(known)
+    store_1 = by_store(filters=[AT_STORE_1])
+    dt, office = (
+        column(name, "varchar", role).model_copy(update={"partition_key": True})
+        for name, role in (("dt", "time"), ("office", "dimension"))
+    )
+    since = A_DAY | {"column": "dt", "op": ">=", "value": "2026-01-01"}
+    for partition, newest, first, conditions, expected in (
+        (dt, "20260120", "20260101", [since], True),
+        (dt, "20260120", "20251231", [since], None),
+        (dt, "20260120", None, [since], None),
+        (dt, "202601", "202601", [since], None),
+        (dt, "20260120", "20260101", [FROM_THE_1ST], None),
+        (office, None, None, [FROM_THE_1ST], None),
+    ):
+        more = {
+            "temporal_partition_keys": ["dt"] if partition is dt else [],
+            "latest_partition": {"dt": newest} if newest else {},
+            "earliest_partition": {"dt": first} if first else {},
+        }
+        parted = of_rentals(known, columns=[partition], **more)
+        ruling = ruled(parted, STAFFS, conditions=conditions)
+        assert of_them(ruling, store_1) is expected, (partition.name, first, conditions)
+
+
+def test_a_figure_of_days_before_the_tables_first_is_of_no_rows():
+    """No rule is of it then, and none is kept by it from the figure beside it."""
+    known, tables = rented_by_day()
+    known = of_its_days(known)
+    till_then = A_DAY | {"op": "<", "value": "2026-01-01"}
+    count = Measure(metric="rentals", label="n")
+    moved = count.model_copy(update={"period_shift": "previous", "label": "before"})
+    # January, and its change from a December the table holds no row of.
+    since_december = by_store(filters=[AT_STORE_1], period=january(1, 31), measures=[count, moved])
+    december = Period(start=date(2025, 12, 1), end=date(2025, 12, 31))
+    in_december = by_store(filters=[AT_STORE_1], period=december, measures=[count])
+    alone = ruled(known, STAFFS, conditions=[FROM_THE_1ST])
+    assert of_them(alone, since_december) is True
+    assert of_them(alone, in_december) is False
+    # With another rule of the days before, neither is against the other.
+    both = said_by(ruled(known, COPYS, conditions=[till_then]), STAFFS, conditions=[FROM_THE_1ST])
+    assert answered(both, tables, since_december) == ([(60, None)], READ)
+    assert answered(both, tables, in_december) == ([(None,)], PASSED)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "매장 1의 대여는 몇 건이야?",
+        "How many rentals does store 1 have?",
+        "店舗1の貸出は何件？",  # noqa: RUF001
+    ],
+)
+def test_the_first_day_is_known_once_it_is_measured_for_the_question(question):
+    """The knowledge keeps none of a table of no dated partition: it is measured as the question
+    is read (application/questions/newest_data.py), before the rule is."""
+    from test_restated_rows import NoModel, Writes
+
+    known, tables = rented_by_day()
+    known = ruled(of_its_days(known, first=None, newest=None), STAFFS, conditions=[FROM_THE_1ST])
+    known._document_definitions = [
+        DocumentDefinition(word="대여의 매장", meaning="직원의 소속 매장", **vars(d))
+        for d in known._document_definitions
+    ]
+
+    def run_sql(_table, sql, *_checked):
+        rows = [[None if v is None else str(v) for v in row] for row in _ran(tables, sql)]
+        return QueryResult(columns=[], rows=rows, scanned_bytes=0)
+
+    for fresh, expected in ((None, ["10"]), (of_its_days, ["60"])):
+        found = answer(
+            question,
+            known,
+            client=NoModel(),
+            model_id="m",
+            engine=Writes([by_store(filters=[AT_STORE_1])]),
+            run_sql=run_sql,
+            today=TODAY,
+            fresh=fresh,
+            check=False,
+        )
+        assert found.rows == [expected], [n.code for n in found.notes]
 
 
 def test_a_rule_of_a_table_the_reader_may_not_see_reads_nothing_and_stops_nothing():
