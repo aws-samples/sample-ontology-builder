@@ -471,12 +471,9 @@ def test_which_row_was_kept_is_said_where_nothing_puts_them_in_order():
     assert said(alone) == []
     day = Dimension(table=CHECKS, column="on_day", label="day")
     assert said(alone.model_copy(update={"dimensions": [day]})) == []
-    state = Dimension(table=CHECKS, column="state", label="state")
-    assert [n["columns"] for n in said(alone.model_copy(update={"dimensions": [state]}))] == [
-        "state"
-    ]
     # One value of it is asked of every row that can be kept: another row says the same.
     ok = one(CHECKS, "no", "on_day", among=[CHECKED])
+    state = Dimension(table=CHECKS, column="state", label="state")
     assert said(alone.model_copy(update={"filters": [ok], "dimensions": [state]})) == []
     # An order says which.
     ordered = asked(CHECKS, one(CHECKS, "no", by="on_day"))
@@ -484,6 +481,138 @@ def test_which_row_was_kept_is_said_where_nothing_puts_them_in_order():
     assert said(ordered, "filter.tree")
     # Of another figure's rows nothing is said.
     assert said(asked(CHECKS, own=[by_day])) == []
+
+
+BY_DAY = one(CHECKS, "no", "on_day")
+STATE = Dimension(table=CHECKS, column="state", label="state")
+SENT = Dimension(table=CHECKS, column="sent_on", time_grain="month", label="month")
+NUMBER = Dimension(table=CHECKS, column="no", label="no")
+DAY = Dimension(table=CHECKS, column="on_day", time_grain="month", label="month")
+A = Condition(table=CHECKS, column="no", op="=", value="a")
+
+
+def by_state(when) -> Dimension:
+    labels = Labels(branches=[LabelBranch(when=when, label="yes")], otherwise="no")
+    return Dimension(table=CHECKS, label="which", labels=labels)
+
+
+def scored(*conditions) -> Measure:
+    """The nights of the rows that meet each of the conditions, as a number of every row."""
+    nights = {"column": {"table": CHECKS, "column": "nights"}}
+    when = ConditionTree(all_of=list(conditions)) if len(conditions) > 1 else conditions[0]
+    case = {"branches": [{"when": when.model_dump(exclude_none=True), "then": nights}]}
+    return Measure.model_validate(
+        {"table": CHECKS, "aggregation": "sum", "label": "score", "expression": {"case": case}}
+    )
+
+
+def counted(*conditions, **said) -> Measure:
+    said = {"aggregation": "count", "label": "rows"} | said
+    return Measure(table=CHECKS, filters=list(conditions), **said)
+
+
+def of(*filters, measures=None, dimensions=(), **more) -> QuerySpec:
+    return QuerySpec(
+        answerable=True,
+        measures=figures(CHECKS) if measures is None else measures,
+        dimensions=list(dimensions),
+        filters=list(filters),
+        **more,
+    )
+
+
+ON_DAY = JANUARY.model_copy(update={"column": ColumnRef(table=CHECKS, column="on_day")})
+SECOND = one(CHECKS, "state", by="on_day")
+
+
+@pytest.mark.parametrize(
+    ("spec", "told"),
+    [
+        # What says the thing, and what is told by it, is asked of whichever row is kept.
+        (of(BY_DAY, dimensions=[NUMBER]), [("a", 2, 5), ("b", 1, 7)]),
+        (of(BY_DAY, dimensions=[DAY]), [("2026-01-01", 3, 12)]),
+        (of(BY_DAY, A), [(2, 5)]),
+        (of(ConditionTree(any_of=[BY_DAY, A])), [(4, 2 + 3 + 5 + 7)]),
+        (of(BY_DAY, period=ON_DAY), [(3, 12)]),
+        (of(measures=[counted(), counted(BY_DAY, A)], dimensions=[STATE]), None),
+        (of(BY_DAY, measures=[counted(), scored(A)]), [(3, 5)]),
+        (of(measures=[counted(), scored(BY_DAY, A)]), [(6, 5)]),
+        (of(BY_DAY, measures=[counted(column="on_day", aggregation="count")]), [(3,)]),
+        # Of the rows that are so, every one that can be kept is.
+        (of(one(CHECKS, "no", among=[CHECKED]), dimensions=[STATE]), [("ok", 2, 2 + 7)]),
+        # Another of the thing's rows would be of another group, or of none.
+        (of(BY_DAY, dimensions=[STATE]), None),
+        (of(BY_DAY, dimensions=[SENT]), None),
+        (of(BY_DAY, dimensions=[by_state(CHECKED)]), None),
+        (of(dimensions=[by_state(ConditionTree(all_of=[BY_DAY, CHECKED]))]), None),
+        (of(BY_DAY, CHECKED), None),
+        (of(BY_DAY, period=JANUARY), None),
+        (of(measures=[counted(BY_DAY, CHECKED)]), None),
+        (of(BY_DAY, measures=[counted(), counted(CHECKED)]), None),
+        (of(CHECKED, measures=[counted(), counted(BY_DAY)]), None),
+        (of(ConditionTree(any_of=[BY_DAY, CHECKED])), None),
+        (of(none_of(BY_DAY, CHECKED)), None),
+        (of(BY_DAY, measures=[scored(CHECKED)]), None),
+        (of(measures=[counted(), scored(BY_DAY, CHECKED)]), None),
+        (of(BY_DAY, measures=[counted(column="state")]), None),
+        # Nor is what is kept by an order, or of things said by other columns, one row of it.
+        (of(BY_DAY, SECOND), None),
+        (of(BY_DAY, one(CHECKS, "state")), None),
+        (of(BY_DAY, measures=[], dimensions=[STATE]), None),
+    ],
+)
+def test_a_row_kept_in_no_order_is_asked_only_what_every_row_of_the_thing_says(spec, told):
+    if told is not None:
+        assert [tuple(map(str, r)) for r in answered(spec)] == [tuple(map(str, r)) for r in told]
+        return
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(KEYED, spec, today_is=T)
+    assert (refused.value.code, refused.value.params) == ("plan.unplanned", {"field": "one_row"})
+
+
+def test_a_row_kept_in_no_order_reaches_one_parent_by_what_says_the_thing():
+    shed = Dimension(table=TOOLS, column="shed", label="shed")
+    heavy = Condition(table=TOOLS, column="weight", op=">", value="2")
+    loans = [Measure(table=LENT, aggregation="count", label="loans")]
+    tools = [Measure(table=TOOLS, aggregation="count", label="tools")]
+
+    def lent(*filters, dimensions=(), measures=loans, **more) -> QuerySpec:
+        said = {"measures": measures, "filters": list(filters), "dimensions": list(dimensions)}
+        return QuerySpec(answerable=True, **said, **more)
+
+    # Each tool's loans of a day, one: three of the two tools of s, one of r's.
+    by_tool = one(LENT, "tool", "on_day")
+    assert answered(lent(by_tool, dimensions=[shed]), YARD, YARD_ROWS) == [("s", 3), ("r", 1)]
+    assert answered(lent(by_tool, heavy), YARD, YARD_ROWS) == [(2,)]
+    late = Condition(table=LENT, column="on_day", op="=", value="2026-02-02")
+    long = Condition(table=LENT, column="nights", op=">", value="2")
+
+    def on_tools(*filters, each=("tool", "on_day"), **said) -> QuerySpec:
+        kept = RowsIn(table=LENT, kept=[one(LENT, *each)], filters=list(filters), **said)
+        return QuerySpec(answerable=True, measures=tools, rows_in=[kept])
+
+    assert answered(on_tools(late), YARD, YARD_ROWS) == [(2,)]
+    twice = RowsHaving(aggregation="count", op=">=", value=2)
+    assert answered(on_tools(having=twice), YARD, YARD_ROWS) == [(1,)]
+    second = Period(start=D(2026, 2, 2), end=D(2026, 2, 2))
+    assert answered(on_tools(period=second), YARD, YARD_ROWS) == [(2,)]
+    for spec in (
+        # One loan of a day is of one of the tools lent on it.
+        lent(one(LENT, "on_day"), dimensions=[shed]),
+        lent(one(LENT, "on_day"), heavy),
+        # Which of a shed's tools is kept says whose loans are counted.
+        lent(one(TOOLS, "shed")),
+        # Of another table's: whose they are, when, and what they are.
+        on_tools(each=("on_day",)),
+        on_tools(each=("tool",), period=second),
+        on_tools(long),
+    ):
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(YARD, spec, today_is=T)
+        assert (refused.value.code, refused.value.params) == (
+            "plan.unplanned",
+            {"field": "one_row"},
+        )
 
 
 def test_the_table_is_read_once_and_no_word_of_the_condition_reaches_the_model():

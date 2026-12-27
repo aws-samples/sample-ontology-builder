@@ -36,6 +36,7 @@ from core.knowledge.sql import (
 from core.knowledge.time_sense import record_keeping
 from core.query.asked_outputs import requests_entity
 from core.query.asked_words import READER
+from core.query.plan.any_row import any_row_does, any_row_does_there
 from core.query.plan.bound import (
     Additivity,
     Aggregation,
@@ -1297,7 +1298,7 @@ def _one(
         if picked is not None:
             raise Unsupported("plan.unplanned", field="top")  # the first rows, of every thing?
         rules.setdefault(roster.table.id, roster.rules)
-    return BoundSpec(
+    bound = BoundSpec(
         tables=tuple(bound_table(t) for t in counted),
         measures=measures,
         dimensions=dimensions,
@@ -1321,6 +1322,8 @@ def _one(
         rows=picked,
         roster=roster,
     )
+    any_row_does(bound)
+    return bound
 
 
 def _apart_from_order(
@@ -1820,7 +1823,7 @@ def rows_in(
     if isinstance(having, BoundComing) and time is not None:
         # Rows of days of their own, as the counted ones are over a period (join.snapshot_day).
         _of_the_rows_days([*whose, *_figure_columns(having.figures)])
-    return BoundRowsIn(
+    bound = BoundRowsIn(
         source=source,
         other=bound_table(other),
         subject=bound_table(_table(snapshot, subject_id)),
@@ -1839,6 +1842,8 @@ def rows_in(
         having=having,
         followed=tuple(dict.fromkeys(followed)),
     )
+    any_row_does_there(bound)
+    return bound
 
 
 def _kept_there(

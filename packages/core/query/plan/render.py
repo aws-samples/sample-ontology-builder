@@ -18,6 +18,7 @@ from typing import Any, Literal
 from core.knowledge.row_identity import row_identity_of
 from core.knowledge.sql import coverage
 from core.query.notes import Note, note
+from core.query.plan.any_row import told_by_thing
 from core.query.plan.bound import (
     BoundArithmetic,
     BoundCase,
@@ -1292,7 +1293,7 @@ def _unordered_notes(said: Said, plan: Plan) -> None:
         marks = {p: n for n in nodes if isinstance(n, RowMarks | JoinN1) for p in n.picks}
         for asked, columns in together if marks else ():
             for x in asked:
-                left = [c for c in columns if _left_open(x, c)] if not x.said else []
+                left = [c for c in columns if not told_by_thing(x, c)] if not x.said else []
                 if left and x.mark() in marks:
                     _, named = found.setdefault(x.mark(), (marks[x.mark()], {}))
                     named.update(
@@ -1368,25 +1369,6 @@ def _read_of_others(s: SemiJoin) -> _Asked:
     elif s.having is not None and s.having.column is not None:
         columns.append(s.having.column)
     return asked, columns
-
-
-def _left_open(x: BoundOneRow, column: BoundColumn) -> bool:
-    """Whether what `column` says of the row kept is another row's of the thing to say otherwise:
-    no column that says the thing, nor one its rows are picked among at one value; of a row
-    beyond it, the columns that say which that is."""
-    there = tuple(j.id for j in x.via)
-    chain = tuple(j.id for j in column.via)
-    if chain[: len(there)] != there:
-        return False  # of the counted row, or of another row it reaches
-    alike = {c.name for c in x.each}
-    alike |= {
-        c.column.name
-        for c in x.among
-        if isinstance(c, BoundPredicate) and c.op in ("=", "in") and len(c.values) == 1
-    }
-    if chain == there:
-        return column.name not in alike
-    return not {child for child, _ in column.via[len(there)].pairs} <= alike
 
 
 def _one_newest_day(said: Said) -> None:

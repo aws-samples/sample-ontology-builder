@@ -271,11 +271,16 @@ def one_rows_in(c: BoundCondition) -> Iterator[BoundOneRow]:
 
 def expression_one_rows(e: BoundExpression) -> Iterator[BoundOneRow]:
     """The same of the conditions a case of an expression chooses by."""
+    for when in cases_of(e):
+        yield from one_rows_in(when)
+
+
+def cases_of(e: BoundExpression) -> Iterator[BoundCondition]:
+    """The conditions a case of an expression chooses by."""
     if isinstance(e, BoundCase):
-        for when, _ in e.branches:
-            yield from one_rows_in(when)
+        yield from (when for when, _ in e.branches)
     for inner in _inside(e):
-        yield from expression_one_rows(inner)
+        yield from cases_of(inner)
 
 
 def apart_from_time(asked: Iterable[BoundOneRow], spans: Iterable[BoundColumn]) -> None:

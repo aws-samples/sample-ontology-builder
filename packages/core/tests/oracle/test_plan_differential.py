@@ -17,7 +17,7 @@ import pytest
 
 from core.query.parent_figures import parent_over_child
 from core.query.plan import compile_plan
-from core.query.spec import Condition, Dimension, Measure
+from core.query.spec import Condition, Dimension, Measure, one_rows
 from oracle.engine import differ
 from oracle.generator import (
     ACROSS_KINDS,
@@ -1134,7 +1134,9 @@ def test_one_row_of_each_thing_is_kept_as_the_interpreter_counts(kind):
         kinds[out.kind] += 1
         # (a tree of a figure's own beside a calendar of a parent's parents' groups is no plan's)
         # (nor is the state of a day beside a figure of other rows: one period read in two ways)
+        # (nor is a row kept in no order asked what another row of its thing may say otherwise)
         handed_on = kind == "time" or (kind == "as_of" and out.undefined)
+        handed_on = handed_on or any(x.by is None for x in one_rows(ex.spec))
         if out.kind not in ("match", "refused_both", *(["unplanned"] if handed_on else [])):
             wrong.append((i, out.kind, out.detail[:200]))
         if kind == "averaged" and out.kind == "match" and (twice := _averaged_twice(ex)):
