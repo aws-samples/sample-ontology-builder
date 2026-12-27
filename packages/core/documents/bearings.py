@@ -14,12 +14,18 @@ number; one left unanswered is asked once more, and kept as unread after. It dec
 the data and approves nothing: a question is given the document's own statements as before, and
 this says only which of them belong together. That one definition is built on another whose name
 it says is read by code (given_rules.computed_with), no model asked.
+
+A document is read twice at once, for the rule it says once for all of its figures: a reading now
+and then places that on the one figure it stands near, and every other is computed without it
+("amounts are kept in hundredths": two figures were held a hundred times too big, 2026-12-28).
+What either reading places on everything the document defines is of everything. In all else the
+first is read as if it were alone.
 """
 
 import json
 from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -28,15 +34,17 @@ from core.documents.pages import Converse
 from core.prompts import text
 from core.untrusted import BLOCK
 
-PROMPT_VERSION = "documents-bearings-1"
+PROMPT_VERSION = "documents-bearings-2"
 TOOL = "record_bearings"
 ANSWER_TOKENS = 12_000
 # The rules one call answers, and the things defined it answers them of.
 RULES_AT_ONCE = 80
 DEFINED_AT_ONCE = 120
-# The calls one document makes: a book past them has the rules of its first ones read, and
-# the rest never asked; one defining more than the calls hold is asked nothing.
+# The calls one reading of a document makes: a book past them has the rules of its first ones
+# read, and the rest never asked; one defining more than the calls hold is asked nothing.
 MOST_CALLS = 12
+# How often a document is read, all at once.
+READINGS = 2
 # The most of a statement's words the reader is shown.
 SAID_CHARS = 600
 
@@ -228,6 +236,15 @@ def _asked(
     return found
 
 
+class _Reading(NamedTuple):
+    """What one reading said of each rule, by its place; the places it was asked of and said
+    nothing of; and those of a call that did not answer, for one of the parts at least."""
+
+    said: dict[int, SaidOf]
+    silent: set[int]
+    unasked: set[int]
+
+
 def read(
     statements: Sequence[DocumentStatement],
     sections: Mapping[int, str],
@@ -238,12 +255,14 @@ def read(
     at_once: Callable[[Callable[[Part], Any], Iterable[Part]], Iterable[Any]] = map,
     begin: Callable[[], bool] = lambda: True,
     failed: Callable[[Exception], None] = lambda _: None,
+    parted: Callable[[str], None] = lambda _: None,
 ) -> tuple[list[Bearing], list[str]]:
     """What each rule and fact of `statements` bears on, and the ids of those unread: the
-    rules no reading placed, and the facts of a call that did not answer. `known`: the ids of
-    those read before, neither asked of nor told of again. `at_once`: runs the calls (a
-    pool's map), None for one it did not wait for; `begin`: whether a call may begin now;
-    `failed`: told of one that did not answer."""
+    rules no reading placed, and the facts no call answered of. `known`: the ids of those read
+    before, neither asked of nor told of again. `at_once`: runs the calls (a pool's map), None
+    for one it did not wait for, those of the first reading before the second's; `begin`:
+    whether a call may begin now; `failed`: told of one that did not answer; `parted`: told of
+    each rule the two readings place apart, by what they part on ("every", "on", "role")."""
     asked = parts_of(statements, known)
     if not asked:
         return [], []
@@ -257,37 +276,66 @@ def read(
             failed(error)
             return None
 
-    answers: dict[int, list[SaidOf]] = {}
-    silent: set[int] = set()
-    unasked: set[int] = set()
-    for part, found in zip(asked, at_once(one, asked), strict=True):
-        for place in part[1]:
-            if found is None:
-                unasked.add(place)
-            elif place not in found:
-                silent.add(place)
-            else:
-                answers.setdefault(place, []).append(found[place])
+    answers = [*at_once(one, asked * READINGS)]
+    of = len(asked)
+    readings = [_of_parts(asked, answers[n * of : (n + 1) * of]) for n in range(READINGS)]
     bearings = []
-    for place in sorted(answers):
-        if place in silent or place in unasked:
-            # Read of some of the things defined alone: what it is of among the others is
-            # not known, and what is known of it would read as all it is of.
-            continue
-        every = any(a.every for a in answers[place])
-        on = dict.fromkeys(n - 1 for a in answers[place] for n in a.on)
+    for place in sorted({place for reading in readings for place in reading.said}):
+        each = [reading.said[place] for reading in readings if place in reading.said]
+        for what in _apart(each):
+            parted(what)
+        every = any(a.every for a in each)
         bearings.append(
             Bearing(
                 statement=statements[place].id,
-                on=[] if every else [statements[i].id for i in on],
+                on=[] if every else [statements[n - 1].id for n in each[0].on],
                 every=every,
-                role=next((a.role for a in answers[place] if a.role), None),
+                role=next((a.role for a in each if a.role), None),
             )
         )
     placed = {b.statement for b in bearings}
+    unasked = set.intersection(*(reading.unasked for reading in readings))
     unread = [
         s.id
         for i, s in enumerate(statements)
         if (s.kind == "rule" or i in unasked) and s.id not in placed and s.id not in known
     ]
     return bearings, unread
+
+
+def _of_parts(asked: Sequence[Part], answers: Sequence[dict[int, SaidOf] | None]) -> _Reading:
+    """One reading, of the answers of its calls. A rule read of some of the things defined alone
+    is none of what it said: what it is of among the others is not known, and what is known of
+    it would read as all it is of."""
+    each: dict[int, list[SaidOf]] = {}
+    silent: set[int] = set()
+    unasked: set[int] = set()
+    for part, found in zip(asked, answers, strict=True):
+        for place in part[1]:
+            if found is None:
+                unasked.add(place)
+            elif place not in found:
+                silent.add(place)
+            else:
+                each.setdefault(place, []).append(found[place])
+    said = {
+        place: SaidOf(
+            n=place + 1,
+            on=list(dict.fromkeys(n for a in of for n in a.on)),
+            every=any(a.every for a in of),
+            role=next((a.role for a in of if a.role), None),
+        )
+        for place, of in each.items()
+        if place not in silent and place not in unasked
+    }
+    return _Reading(said, silent, unasked)
+
+
+def _apart(each: Sequence[SaidOf]) -> list[str]:
+    """What the readings of one rule part on."""
+    ways = {
+        "every": {a.every for a in each},
+        "on": {frozenset(a.on) for a in each if not a.every},
+        "role": {a.role for a in each},
+    }
+    return [what for what, said in ways.items() if len(said) > 1]

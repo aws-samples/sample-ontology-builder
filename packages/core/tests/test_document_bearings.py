@@ -1,7 +1,8 @@
-"""What a document's rules bear on, read once with it: every rule asked by its number, one
-left out asked once more, and nothing made up of an answer."""
+"""What a document's rules bear on, read twice at once with it: every rule asked by its number,
+one left out asked once more, and nothing made up of an answer."""
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -40,13 +41,22 @@ def answered(*rules: dict[str, Any]) -> dict[str, Any]:
 
 
 class Reader:
-    """A model that gives its answers in turn, and keeps what it was asked."""
+    """A model that gives its answers in turn, and keeps what it was asked. The second reading of
+    the document is given `again`, or what the first was."""
 
-    def __init__(self, *answers: Any) -> None:
-        self.answers, self.asked = list(answers), []
+    def __init__(self, *answers: Any, again: Sequence[Any] | None = None) -> None:
+        self.answers = [*answers, *(answers if again is None else again)]
+        self.calls: list[dict[str, Any]] = []
+
+    @property
+    def asked(self) -> list[dict[str, Any]]:
+        """What each of the two readings asked: the same."""
+        half = len(self.calls) // 2
+        assert self.calls[:half] == self.calls[half:] and not self.answers
+        return self.calls[:half]
 
     def __call__(self, **asked: Any) -> dict[str, Any]:
-        self.asked.append(json.loads(asked["messages"][0]["content"][0]["text"]))
+        self.calls.append(json.loads(asked["messages"][0]["content"][0]["text"]))
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -179,7 +189,7 @@ def test_a_document_no_call_answered_has_all_it_was_asked_of_unread(answer):
     bearings, unread = read(STATED, SECTIONS, Reader(answer, answer), "m", failed=told.append)
     # The fact with the rules: no call said it is of nothing.
     assert bearings == [] and unread == ["s0", "s3", "s4"]
-    assert [type(e) for e in told] == [BearingsFailed]
+    assert [type(e) for e in told] == [BearingsFailed] * 2
 
 
 def many(defines: int, rules: int) -> list[DocumentStatement]:
@@ -262,16 +272,16 @@ def test_what_was_read_before_is_neither_asked_of_nor_told_of_again(monkeypatch)
 
 def test_no_call_is_begun_without_the_time_for_it(monkeypatch):
     monkeypatch.setattr(module, "RULES_AT_ONCE", 2)
-    time = iter([True, False, False])
+    time = iter([True, False, False, False, False])
     told: list[Exception] = []
     # Of the first two rules one is left out, with no time to ask of it again; the call of the
-    # third is not begun. Neither is a call that failed.
-    reader = Reader(answered({"n": 2, "on": [1]}))
+    # third is not begun, nor any of the second reading. Neither is a call that failed.
+    reader = Reader(answered({"n": 2, "on": [1]}), again=[])
     bearings, unread = read(
         many(1, 3), {}, reader, "m", begin=lambda: next(time), failed=told.append
     )
-    assert [b.statement for b in bearings] == ["s1"] and unread == ["s2", "s3"]
-    assert len(reader.asked) == 1 and told == []
+    assert [(b.statement, b.on) for b in bearings] == [("s1", ["s0"])]
+    assert unread == ["s2", "s3"] and len(reader.calls) == 1 and told == []
 
 
 def test_the_calls_are_run_as_the_caller_runs_them(monkeypatch):
@@ -285,7 +295,103 @@ def test_the_calls_are_run_as_the_caller_runs_them(monkeypatch):
 
     reader = Reader(answered({"n": 2, "on": [1]}), answered({"n": 3}))
     read(many(1, 2), {}, reader, "m", at_once=backwards)
-    assert ran == [2]
+    # Both readings in one go, every part of the first before those of the second.
+    assert ran == [4]
+    assert [a["rules"][0]["n"] for a in reader.calls] == [2, 3, 2, 3]
+
+
+# ---- the two readings of a document -----------------------------------------------------
+
+# What a reading says of the first rule and of the last: one it places on everything, and one it
+# places on a word alone.
+WHOLE = {"n": 1, "every": True, "role": "computes"}
+OF_ONE = {"n": 1, "on": [3], "role": "computes"}
+REST = ({"n": 4}, {"n": 5, "on": [2], "role": "counts"})
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "role", "parted"),
+    [
+        (OF_ONE, WHOLE, "computes", ["every"]),
+        (WHOLE, OF_ONE, "computes", ["every"]),
+        (WHOLE, WHOLE, "computes", []),
+        ({"n": 1}, WHOLE, "computes", ["every", "role"]),
+        # What it says of the computing is the first's, where that says it.
+        ({"n": 1, "on": [2], "role": "shown"}, WHOLE, "shown", ["every", "role"]),
+    ],
+)
+def test_what_either_reading_places_on_everything_is_of_everything(first, second, role, parted):
+    """ "Amounts are kept in hundredths" is said once for every figure, and a reading placed it on
+    the one it stands near: each other was told nothing of it."""
+    told: list[str] = []
+    reader = Reader(answered(first, *REST), again=[answered(second, *REST)])
+    bearings, unread = read(STATED, SECTIONS, reader, "m", parted=told.append)
+    assert (bearings[0].statement, bearings[0].on, bearings[0].every) == ("s0", [], True)
+    assert bearings[0].role == role and unread == [] and told == parted
+    # The others are as the two say them.
+    assert [(b.statement, b.on, b.every) for b in bearings[1:]] == [
+        ("s3", [], False),
+        ("s4", ["s1"], False),
+    ]
+
+
+def test_in_all_else_the_first_reading_is_as_it_would_be_alone():
+    """A rule on more words in the second is not of them: either may err, and of a word a rule
+    is wrongly placed on there would be twice as many."""
+    told: list[str] = []
+    first = answered({"n": 1, "on": [2], "role": "date"}, {"n": 4}, {"n": 5, "on": [2, 3]})
+    second = answered(
+        {"n": 1, "on": [3], "role": "counts"}, {"n": 4, "on": [2]}, {"n": 5, "on": [3, 2]}
+    )
+    for each, kept in (
+        ((first, second), [(["s1"], "date"), ([], None), (["s1", "s2"], None)]),
+        ((second, first), [(["s2"], "counts"), (["s1"], None), (["s2", "s1"], None)]),
+    ):
+        told.clear()
+        reader = Reader(each[0], again=[each[1]])
+        bearings, unread = read(STATED, SECTIONS, reader, "m", parted=told.append)
+        assert [(b.on, b.role) for b in bearings] == kept and unread == []
+        assert not any(b.every for b in bearings) and told == ["on", "role", "on"]
+
+
+def test_what_one_of_the_two_did_not_read_is_as_the_other_read_it():
+    """A call that did not answer, or a rule it left out twice."""
+    whole = answered({"n": 1, "on": [2]}, {"n": 4}, {"n": 5, "on": [3]})
+    part = [answered({"n": 1, "on": [3]}), answered({"n": 4})]
+    told: list[Any] = []
+    for first, again, on in (
+        ([RuntimeError("throttled")], [whole], ["s1"]),
+        ([whole], [RuntimeError("throttled")], ["s1"]),
+        (part, [whole], ["s2"]),
+        ([whole], part, ["s1"]),
+    ):
+        reader = Reader(*first, again=again)
+        bearings, unread = read(STATED, SECTIONS, reader, "m", failed=told.append)
+        assert [(b.statement, b.on) for b in bearings] == [("s0", on), ("s3", []), ("s4", ["s2"])]
+        assert unread == []
+    assert [str(e) for e in told] == ["throttled"] * 2
+
+
+def test_a_fact_that_a_call_answered_and_left_out_is_of_nothing_whatever_the_other_did():
+    left = [answered({"n": 1}, {"n": 5}), answered({"n": 1})]
+    for first, again in (
+        (left, [RuntimeError("throttled")]),
+        ([RuntimeError("throttled")], left),
+    ):
+        bearings, unread = read(STATED, SECTIONS, Reader(*first, again=again), "m")
+        assert [b.statement for b in bearings] == ["s0", "s4"] and unread == []
+
+
+def test_a_rule_neither_reading_read_of_everything_defined_is_unread(monkeypatch):
+    """Of some of the things defined by the one, and of the others by the other: what is known of
+    it is no reading of it."""
+    monkeypatch.setattr(module, "DEFINED_AT_ONCE", 2)
+    one, other = answered({"n": 4, "on": [1]}), answered({"n": 4, "every": True})
+    lost = RuntimeError("throttled")
+    bearings, unread = read(many(3, 1), {}, Reader(one, lost, again=[lost, other]), "m")
+    assert bearings == [] and unread == ["s3"]
+    bearings, unread = read(many(3, 1), {}, Reader(one, lost, again=[one, other]), "m")
+    assert [(b.every, b.on) for b in bearings] == [(True, [])] and unread == []
 
 
 def test_what_is_kept_is_read_back_and_what_is_not_so_is_not_written():

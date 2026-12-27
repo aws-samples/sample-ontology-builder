@@ -1,5 +1,5 @@
 """What a published document's rules bear on (core.documents.bearings), read by the
-document's model once it is published, and kept beside its analysis.
+document's model once it is published, twice at once, and kept beside its analysis.
 
 A question reads it with the document's statements (adapters.execution.evidence.KeptSheets),
 and a definition's calculation is read with the rules that bear on it (application/documents/
@@ -15,6 +15,7 @@ statements that are others now, everything.
 import json
 import logging
 import math
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -24,13 +25,21 @@ from application.documents.document_store import JsonFiles, document_prefix, out
 from application.documents.in_time import in_time
 from application.projects.source_context_objects import missing
 from core.bedrock import LONG_CALL_READ_S
-from core.documents.bearings import PROMPT_VERSION, DocumentBearings, Part, parts_of, read
+from core.documents.bearings import (
+    PROMPT_VERSION,
+    READINGS,
+    DocumentBearings,
+    Part,
+    parts_of,
+    read,
+)
 from core.documents.model import DocumentAnalysis, DocumentStatement, Outline
 from core.knowledge.proposal_identity import fingerprint
 
 log = logging.getLogger(__name__)
 
-# The parts of one document read at once, each its own model call.
+# The parts of one document read at once, each its own model call in each of its READINGS: two
+# take no longer than one.
 READ_AT_ONCE = 4
 # What an invocation keeps for a call it begins: a call's read timeout (core.bedrock,
 # adapters/models/document_pipeline.py) and half a minute.
@@ -136,7 +145,8 @@ def read_bearings(
     if not parts or not begin():
         return before
     failed: list[Exception] = []
-    pool = ThreadPoolExecutor(min(READ_AT_ONCE, len(parts)))
+    apart: Counter[str] = Counter()
+    pool = ThreadPoolExecutor(READINGS * min(READ_AT_ONCE, len(parts)))
 
     def at_once(one: Callable[[Part], Any], asked: Iterable[Part]) -> Iterator[Any]:
         calls = [pool.submit(one, part) for part in asked]
@@ -153,6 +163,7 @@ def read_bearings(
             at_once=at_once,
             begin=begin,
             failed=failed.append,
+            parted=lambda what: apart.update([what]),
         )
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
@@ -164,6 +175,8 @@ def read_bearings(
                 "read": len(bearings),
                 "of_none": sum(not b.on and not b.every for b in bearings),
                 "of_every": sum(b.every for b in bearings),
+                # The rules the two readings place apart, by what they part on.
+                "apart": dict(sorted(apart.items())),
                 "kept": len(before.bearings) if before else 0,
                 "unread": len(unread),
                 "failed": sorted({type(e).__name__ for e in failed}),
