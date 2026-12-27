@@ -1201,9 +1201,11 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
     conditions would count by a column they cannot read, its labels name values of one
     (2026-12-02, A4). One given in its words alone is asked of what it was read to as well
     (DocumentDefinition.read_to): they name some of its columns, or none a scope keeps from
-    them. A key its rows are only counted by is none of what those words say. Nor is one
-    theirs whose words name a column kept from them, whatever was read of it: beside its
-    structure stand the words that are no part of it ("usually with a fee_amt above 500")."""
+    them. A key its rows are only counted by is none of what those words say. Where no reading
+    of those words is whole, and they name no column, nothing says what they are of: they are
+    given to no one kept to part of the data. Nor is one theirs whose words name a column kept
+    from them, whatever was read of it: beside its structure stand the words that are no part
+    of it ("usually with a fee_amt above 500")."""
     from core.knowledge.json_columns import field_names
 
     kept: ColumnsKept | None = snapshot._columns_kept
@@ -1285,7 +1287,7 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
             return False
     if not all(seen(table, column) for table, column in definition.named):
         return False
-    if definition.read_as_words and not definition.named:
+    if definition.read_as_words and not (definition.named or definition.said_whole):
         # The document's words alone, reading no column a scope can be checked against:
         # no reader kept to part of the data is given a document's text.
         return False

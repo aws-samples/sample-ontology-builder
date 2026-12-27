@@ -315,11 +315,15 @@ def test_what_a_code_is_called_stands_whatever_is_counted_of_its_rows():
     assert not state.value_labels
 
 
+@pytest.mark.parametrize(
+    "says", ["It stays past noon, 12 hours or more.", "It stays past noon.", "It is a long stay."]
+)
 @pytest.mark.parametrize("calculation", [rows_of(over("12"), NOT_OFF), OPEN])
-def test_one_given_in_its_words_is_still_of_the_columns_it_was_read_to(calculation):
+def test_one_given_in_its_words_is_still_of_the_columns_it_was_read_to(calculation, says):
     """A person kept from a column its sentence, or what was read of the rules with it, is of is
-    given none of it."""
-    d = ruled(LONG, calculation, says="It stays past noon, 12 hours or more.")
+    given none of it; one kept from another table alone is given it as everyone is, whether or
+    not its words name a column."""
+    d = ruled(LONG, calculation, says=says)
     _, given = scoped(PORT, [d], lambda _document: True)
     assert [g.word for g in given] == [d.word]
     [calls, *others] = PORT.tables
@@ -330,6 +334,19 @@ def test_one_given_in_its_words_is_still_of_the_columns_it_was_read_to(calculati
         )
         _, given = scoped(view, [d], lambda _document: True)
         assert bool(given) is (kept == "state" and "kind" not in calculation)
+    view = PORT.model_copy(update={"tables": [calls], "joins": []})
+    _, given = scoped(view, [d], lambda _document: True)
+    assert [g.word for g in given] == [d.word]
+
+
+def test_one_read_in_part_is_given_to_no_one_kept_to_part_of_the_data():
+    """Where the reading of its words is not whole and they name no column, nothing says what
+    else they are of."""
+    d = ruled(None, OPEN, says="It is a long stay.").model_copy(
+        update={"partial": LONG | {"mapped": False}, "usable": False, "read_as_words": True}
+    )
+    assert d.read_to and not d.said_whole
+    assert scoped(PORT, [d], lambda _document: True)[1] == []
 
 
 def test_rows_are_told_by_a_whole_structure_alone():
