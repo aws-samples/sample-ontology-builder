@@ -530,6 +530,21 @@ def test_a_funnel_step_repeating_an_earlier_one_is_never_the_row_that_step_was(r
     assert [row[2] for row in got] == reached
 
 
+def test_a_row_of_no_time_takes_no_step_whether_or_not_a_period_is_asked():
+    rows = [
+        (None, "u1", "view"),
+        (None, "u2", "view"),
+        _at(9, "u2", "view"),
+        _at(10, "u2", "signup"),
+        _at(9, "u3", "view"),
+        (None, "u3", "signup"),
+    ]
+    asked = _steps("view", "signup")
+    for spec in (asked, asked.model_copy(update={"period": JULY})):
+        got = run(snapshot([EVENTS]), spec, {"f.events": rows})
+        assert [row[2:] for row in got] == [(2, 1.0), (1, 0.5)]
+
+
 # Steps whose conditions differ yet may hold for one row: a row one step took is no
 # other step's, however the conditions are written.
 SEEN = table(

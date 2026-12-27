@@ -1113,6 +1113,9 @@ def _funnel(ctx: _Lowering, funnel: Funnel) -> _Rel:
         if step.period is not None:
             p = step.period
             where.append(in_period(p.column, ref(p.column), p.start, p.end))
+        elif not n:
+            # D7: a row of no time takes no step (a later step's is told by the time before it).
+            where.append(exp.not_(exp.Is(this=ref(step.time), expression=exp.Null())))
         moment = _moment(step.time, ref(step.time))
         by_day = step.time.type.lower().startswith("date")
         key = cast(ref(step.subject), "VARCHAR")
