@@ -22,6 +22,7 @@ COLUMNS = [
     column("tool", "string", "code"),
     column("done_on", "date", "time"),
     column("state", "string", "code", values=["ok", "off"]),
+    column("minutes", "bigint", "measure"),
 ]
 OF_TOOLS = [column("tool", "string", "identifier"), column("shed", "string", "code", values=["s"])]
 KEY = {"key_columns": ["id"], "key_verified": True}
@@ -48,7 +49,7 @@ LAST = {"by": "done_on"}
         # In June, along the day that says which check of a tool is its last.
         (known(**KEY), LAST, JUNE, "condition.one_row_period"),
         # No column says which check of a tool is its one, and no key tells them apart.
-        (known(), {}, None, "condition.one_row_order"),
+        (known(), {"among": [OK]}, None, "condition.one_row_order"),
         # Of a table loaded by the day; of the checks of the tools of one shed.
         (known(**BY_DAY), LAST, None, "plan.unplanned"),
         (known(**KEY), LAST | {"among": [IN_S]}, None, "plan.unplanned"),
@@ -56,14 +57,15 @@ LAST = {"by": "done_on"}
 )
 def test_no_second_reading_is_asked_for(knowledge, kept, period, code):
     one = {"one_row": {"table": CHECKS, "each": ["tool"], **kept}}
-    count = {"table": CHECKS, "aggregation": "count", "label": "tools"}
-    spec = {"answerable": True, "measures": [count], "filters": [one, OK]}
+    took = {"table": CHECKS, "aggregation": "sum", "column": "minutes", "label": "minutes"}
+    spec = {"answerable": True, "measures": [took], "filters": [one, OK]}
     if period is not None:
         spec["period"] = period | {"column": {"table": CHECKS, "column": "done_on"}}
     engine = Writes([spec])
     given = PathAnswer(status="answered", sql="SELECT 7 AS n", columns=["n"], rows=[["7"]])
     got = answer(
-        "How many tools of shed s were ok when checked" + (" in June 2026?" if period else "?"),
+        "How long did the checks of shed s take that were ok"
+        + (" in June 2026?" if period else "?"),
         knowledge,
         client=NoModel(),
         model_id="m",

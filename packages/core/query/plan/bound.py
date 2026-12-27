@@ -374,6 +374,9 @@ class BoundOneRow:
     rules: tuple[BoundRule, ...]
     # Where the spec writes it, when it is a list's own condition (nodes.read_paths).
     source: SpecPath = ""
+    # Said by no order and picked last (any_row): every row that can be the one of its thing holds
+    # it, and what is counted of them is counted once of each thing (BoundOnce).
+    every: bool = False
 
     @property
     def table(self) -> BoundTable:
@@ -392,7 +395,20 @@ class BoundOneRow:
             return replace(c, via=(), via_selected=False)
 
         order = tuple((own(c), least) for c, least in self.order)
-        return replace(self, each=tuple(map(own, self.each)), order=order, source="")
+        each = tuple(map(own, self.each))
+        return replace(self, each=each, order=order, source="", every=False)
+
+
+@dataclass(frozen=True)
+class BoundOnce:
+    """That a count is of things and not of rows (definition table cond.one_row, of no order): the
+    rows alike in every column of `each` count once in each group. `spread`: some may be of
+    another group, so that the groups come to more than the whole. `mixed`: some may be left out by
+    what the figure asks by itself, so that two figures of a group count one thing twice."""
+
+    each: tuple[BoundColumn, ...]
+    spread: bool
+    mixed: bool
 
 
 # A condition on each row (definition table cond.tree): on a column of the row, a number
@@ -473,6 +489,8 @@ class TimedMeasure:
     overall: BoundOverall | None = None
     # What a subject its rows repeat weighs is decided (spec Repeats): at each of them.
     weighed: bool = False
+    # A count of the things its rows are of, each once.
+    once: BoundOnce | None = None
 
 
 @dataclass(frozen=True)
@@ -508,9 +526,18 @@ class TimelessMeasure:
     whole: bool = False
     overall: BoundOverall | None = None
     weighed: bool = False
+    once: BoundOnce | None = None
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure
+
+
+def keeps_its_own(m: BoundMeasure) -> bool:
+    """Whether a figure is of the rows its own conditions keep of the question's. A row kept one
+    of each thing that the question asks and the figure holds by itself (any_row), written in no
+    place of the figure's, is not its own."""
+    own = [c for c in m.filters if not isinstance(c, BoundOneRow) or c.source]
+    return bool(own or m.metric_filters)
 
 
 @dataclass(frozen=True)
@@ -554,6 +581,7 @@ class BoundHaving:
     column: BoundColumn | None
     op: CompareOp
     value: float
+    once: BoundOnce | None = None  # a count of the things the rows are of, each once
 
 
 @dataclass(frozen=True)
@@ -1082,7 +1110,7 @@ class BoundSpec:
         """Whether each figure of several tables has conditions of its own: the rows they keep
         then say which groups there are (definition table over.population)."""
         figures = [m for p in self.parts for m in p.measures]
-        return bool(figures) and all(m.filters or m.metric_filters for m in figures)
+        return bool(figures) and all(map(keeps_its_own, figures))
 
     def rules_of(self, table_id: str) -> tuple[BoundRule, ...]:
         return dict(self.rules).get(table_id, ())

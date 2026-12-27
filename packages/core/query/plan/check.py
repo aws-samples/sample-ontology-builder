@@ -22,7 +22,8 @@ cannot answer (a date whose form is not known) is refused (Unsupported).
 - I17 no select of the SQL requires one column to equal two values (contradiction.py):
   no row answers it, and a figure would be 0 with no word of why
 - a row a condition keeps as the one of its thing is told among its table's rows by its
-  rules alone (definition table cond.one_row), wherever a reading asks it
+  rules alone (definition table cond.one_row), wherever a reading asks it; where it is picked
+  last (`every`), what is of those rows counts their things, each once, or keeps one by itself
 - I16 after the aggregate, one order (D11): derived figures, compare, the first n per
   group, top/offset; every node has its place in it (PLACE)
 - a figure is rounded to the decimals asked only where the answer shows it: the answer's
@@ -48,6 +49,7 @@ from core.query.plan.bound import (
     BoundJoin,
     BoundMeasure,
     BoundMembership,
+    BoundOnce,
     BoundOneRow,
     BoundPredicate,
     BoundSpec,
@@ -322,7 +324,7 @@ def readings(plan: Part) -> Iterable[list[Part]]:
 def _asked_one(
     conditions: Iterable[BoundCondition], measures: Iterable[BoundMeasure]
 ) -> Iterable[BoundOneRow]:
-    yield from (x for c in conditions for x in one_rows_in(c))
+    yield from (x for c in conditions for x in one_rows_in(c) if not x.every)
     for m in measures:
         if m.expression is not None:
             yield from expression_one_rows(m.expression)
@@ -331,14 +333,41 @@ def _asked_one(
 def check_one_rows(plan: Part) -> None:
     """Definition table cond.one_row: each row a reading asks to be the one of its thing is told
     where it reads that table (RowMarks, a join's picks), among the rows the table's rules keep
-    and by nothing else the question asks."""
+    and by nothing else the question asks. Of rows picked last, each figure counts the things or
+    keeps one of each by itself."""
     for own in readings(plan):
-        figures = [n.measure for n in own if isinstance(n, TimedAgg | TimelessAgg)]
-        _check_told(own, _asked_one((c for n in own for c in conditions_of(n)), figures))
+        figures = [n for n in own if isinstance(n, TimedAgg | TimelessAgg)]
+        asked = (c for n in own for c in conditions_of(n))
+        _check_told(own, _asked_one(asked, [n.measure for n in figures]))
+        for n in figures:
+            _check_once([*_of_every_figure(own), *n.own], n.measure.once)
     for s in (n for n in walk(plan) if isinstance(n, SemiJoin)):
+        own = list(walk_own(s.other))
         if isinstance(s.having, BoundComing):
             kept = [c for m in s.having.figures for c in m.filters]
-            _check_told(list(walk_own(s.other)), _asked_one(kept, s.having.figures))
+            _check_told(own, _asked_one(kept, s.having.figures))
+            for m in s.having.figures:
+                _check_once([*_of_every_figure(own), *m.filters], m.once)
+        elif s.having is not None:
+            _check_once(_of_every_figure(own), s.having.once)
+
+
+def _of_every_figure(own: list[Part]) -> list[object]:
+    """What every row of a reading holds, whatever figure it is of."""
+    return [n.predicate for n in own if isinstance(n, Filter)]
+
+
+def _check_once(conditions: list[object], once: BoundOnce | None) -> None:
+    """Of the rows kept one of each thing that a figure is of (`conditions`): those picked last are
+    its things, each counted once, or it holds to the one of each by itself."""
+    rows = [c for c in conditions if isinstance(c, BoundOneRow)]
+    last = [c for c in rows if c.every]
+    if once is not None:
+        kept = bool(last) and all(set(c.each) == set(once.each) for c in last)
+    else:
+        kept = {c.mark() for c in last} <= {c.mark() for c in rows if not c.every}
+    if not kept:
+        raise PlanBug("bug.node", node="BoundOnce", detail="rows of a thing counted apart")
 
 
 def _check_told(own: list[Part], asked: Iterable[BoundOneRow]) -> None:
@@ -604,9 +633,10 @@ def _check_i5(plan: Part) -> None:
         if name not in figures:
             return
         m, ratio, part = figures[name]
-        additivity = m.measure.additivity
+        additivity, once = m.measure.additivity, m.measure.once
         groups = along is not None or within is not None
-        if ratio or additivity.kind == "non_additive" or (m.measure.whole and groups):
+        again = once is not None and (once.spread if groups else once.mixed)
+        if ratio or again or additivity.kind == "non_additive" or (m.measure.whole and groups):
             raise PlanBug("bug.additive", measure=m.measure.label, what=what)
         if additivity.kind != "semi_additive":
             return

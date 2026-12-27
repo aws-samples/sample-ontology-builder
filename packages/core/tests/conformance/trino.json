@@ -582,6 +582,27 @@
    }
   },
   {
+   "name": "count_distinct.row_of_two",
+   "sql": "SELECT g, COUNT(DISTINCT ROW(a, b)), COUNT(DISTINCT CASE WHEN x > 1 THEN ROW(a, b) END), COUNT(DISTINCT CASE WHEN x > 9 THEN ROW(a, b) END) FROM (VALUES ('p', 'm', DATE '2026-07-01', 1), ('p', 'm', DATE '2026-07-01', 2), ('p', 'm', DATE '2026-07-02', 1), ('p', 'n', DATE '2026-07-01', 3), ('q', 'm', DATE '2026-07-01', 1)) AS t (g, a, b, x) GROUP BY g ORDER BY g",
+   "trino": {
+    "rows": [
+     [
+      "p",
+      "3",
+      "2",
+      "0"
+     ],
+     [
+      "q",
+      "1",
+      "0",
+      "0"
+     ]
+    ]
+   },
+   "recording": "things-counted-2026-12-27"
+  },
+  {
    "name": "eq.boolean_literal",
    "sql": "SELECT COUNT(*) FROM (VALUES (TRUE), (FALSE), (CAST(NULL AS BOOLEAN))) AS t (x) WHERE x = true",
    "trino": {
@@ -3200,6 +3221,19 @@
     "rounded.fifteen_of_double",
     "rounded.fifteen_of_decimal",
     "map_agg.no_key"
+   ]
+  },
+  {
+   "id": "things-counted-2026-12-27",
+   "recorded_at_utc": "2026-12-27T04:23:48.387000+00:00",
+   "engine": "Athena engine version 3",
+   "workgroup": "knoria-apne2",
+   "query_executions": 1,
+   "data_scanned_bytes": 0,
+   "literal_values_only": true,
+   "sql_sha256": "ba70497f6857a85982bcfc0e3b9203626248bcdedabb6130eac29027385730a0",
+   "probes": [
+    "count_distinct.row_of_two"
    ]
   }
  ]

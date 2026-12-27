@@ -1662,7 +1662,7 @@ def read_paths(node: Part) -> Iterator[SpecPath]:
     elif isinstance(node, SemiJoin) and isinstance(node.having, BoundComing):
         # Figures as a measure's are, each by its place in the limit (rows_in.made).
         for at, m in ((at, m) for at in node.source for m in node.having.figures):
-            trees = (c for c in m.filters if not isinstance(c, BoundPredicate))
+            trees = (c for c in m.filters if not isinstance(c, BoundPredicate) and c.source)
             for path in (
                 *(p for c in trees for p in condition_paths(c, c.source)),
                 *_number_paths(m),

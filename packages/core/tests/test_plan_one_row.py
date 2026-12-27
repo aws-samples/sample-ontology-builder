@@ -511,6 +511,11 @@ def counted(*conditions, **said) -> Measure:
     return Measure(table=CHECKS, filters=list(conditions), **said)
 
 
+def slept(*conditions) -> Measure:
+    """The nights of the rows kept: a value of the row, whichever is."""
+    return counted(*conditions, aggregation="sum", column="nights", label="nights")
+
+
 def of(*filters, measures=None, dimensions=(), **more) -> QuerySpec:
     return QuerySpec(
         answerable=True,
@@ -534,7 +539,7 @@ SECOND = one(CHECKS, "state", by="on_day")
         (of(BY_DAY, A), [(2, 5)]),
         (of(ConditionTree(any_of=[BY_DAY, A])), [(4, 2 + 3 + 5 + 7)]),
         (of(BY_DAY, period=ON_DAY), [(3, 12)]),
-        (of(measures=[counted(), counted(BY_DAY, A)], dimensions=[STATE]), None),
+        (of(measures=[counted(), slept(BY_DAY, A)], dimensions=[STATE]), None),
         (of(BY_DAY, measures=[counted(), scored(A)]), [(3, 5)]),
         (of(measures=[counted(), scored(BY_DAY, A)]), [(6, 5)]),
         (of(BY_DAY, measures=[counted(column="on_day", aggregation="count")]), [(3,)]),
@@ -547,14 +552,13 @@ SECOND = one(CHECKS, "state", by="on_day")
         (of(dimensions=[by_state(ConditionTree(all_of=[BY_DAY, CHECKED]))]), None),
         (of(BY_DAY, CHECKED), None),
         (of(BY_DAY, period=JANUARY), None),
-        (of(measures=[counted(BY_DAY, CHECKED)]), None),
-        (of(BY_DAY, measures=[counted(), counted(CHECKED)]), None),
-        (of(CHECKED, measures=[counted(), counted(BY_DAY)]), None),
+        (of(measures=[slept(BY_DAY, CHECKED)]), None),
+        (of(BY_DAY, measures=[counted(), slept(CHECKED)]), None),
+        (of(CHECKED, measures=[counted(), slept(BY_DAY)]), None),
         (of(ConditionTree(any_of=[BY_DAY, CHECKED])), None),
         (of(none_of(BY_DAY, CHECKED)), None),
         (of(BY_DAY, measures=[scored(CHECKED)]), None),
         (of(measures=[counted(), scored(BY_DAY, CHECKED)]), None),
-        (of(BY_DAY, measures=[counted(column="state")]), None),
         # Nor is what is kept by an order, or of things said by other columns, one row of it.
         (of(BY_DAY, SECOND), None),
         (of(BY_DAY, one(CHECKS, "state")), None),
@@ -562,6 +566,8 @@ SECOND = one(CHECKS, "state", by="on_day")
     ],
 )
 def test_a_row_kept_in_no_order_is_asked_only_what_every_row_of_the_thing_says(spec, told):
+    """Of a value of the row, or of whether a row is the one. (A number of rows is one of things,
+    test_things_counted.)"""
     if told is not None:
         assert [tuple(map(str, r)) for r in answered(spec)] == [tuple(map(str, r)) for r in told]
         return
@@ -574,6 +580,7 @@ def test_a_row_kept_in_no_order_reaches_one_parent_by_what_says_the_thing():
     shed = Dimension(table=TOOLS, column="shed", label="shed")
     heavy = Condition(table=TOOLS, column="weight", op=">", value="2")
     loans = [Measure(table=LENT, aggregation="count", label="loans")]
+    nights = [Measure(table=LENT, aggregation="sum", column="nights", label="nights")]
     tools = [Measure(table=TOOLS, aggregation="count", label="tools")]
 
     def lent(*filters, dimensions=(), measures=loans, **more) -> QuerySpec:
@@ -596,16 +603,19 @@ def test_a_row_kept_in_no_order_reaches_one_parent_by_what_says_the_thing():
     assert answered(on_tools(having=twice), YARD, YARD_ROWS) == [(1,)]
     second = Period(start=D(2026, 2, 2), end=D(2026, 2, 2))
     assert answered(on_tools(period=second), YARD, YARD_ROWS) == [(2,)]
+    # The nights of the loans kept: t1's of the first day is its first one, of one night.
+    long_lent = {"having": RowsHaving(aggregation="sum", column="nights", op=">=", value=16)}
+    assert answered(on_tools(**long_lent), YARD, YARD_ROWS) == [(2,)]
     for spec in (
         # One loan of a day is of one of the tools lent on it.
-        lent(one(LENT, "on_day"), dimensions=[shed]),
-        lent(one(LENT, "on_day"), heavy),
+        lent(one(LENT, "on_day"), dimensions=[shed], measures=nights),
+        lent(one(LENT, "on_day"), heavy, measures=nights),
         # Which of a shed's tools is kept says whose loans are counted.
         lent(one(TOOLS, "shed")),
         # Of another table's: whose they are, when, and what they are.
-        on_tools(each=("on_day",)),
-        on_tools(each=("tool",), period=second),
-        on_tools(long),
+        on_tools(each=("on_day",), **long_lent),
+        on_tools(each=("tool",), period=second, **long_lent),
+        on_tools(long, **long_lent),
     ):
         with pytest.raises(PlanRefusal) as refused:
             compile_plan(YARD, spec, today_is=T)

@@ -8110,8 +8110,9 @@ def beyond_example(c: Chooser, kind: str | None = None) -> Example:
 # or beside them (the two are other numbers), in a tree, of the row's parent or that one's, under
 # a figure made of two, in labels and in a case of the row, in an inner query, on the rows of
 # another table, on each of two tables that meet, with the question read in time, as the state of
-# the day its period ends, and under a parent's number averaged (counted once of each parent, or
-# not).
+# the day its period ends, under a parent's number averaged (counted once of each parent, or
+# not), and under a figure of every row of the question. `once`: always of no order, so that a
+# count is of things, asked by what the rows of a thing do not share, and by what they do.
 ONE_ROW_KINDS = (
     "rows",
     "figure",
@@ -8128,13 +8129,14 @@ ONE_ROW_KINDS = (
     "as_of",
     "averaged",
     "overall",
+    "once",
 )
 
 
-def _one_row_world(c: Chooser) -> World:
+def _one_row_world(c: Chooser, several: bool = False) -> World:
     """Orders written again as versions of a number, by a player of a server; logins. Rows alike
     in everything they are put in order by, keys counted or not, rows of no thing, rules of the
-    counted table and of its parent."""
+    counted table and of its parent. `several`: enough of them that a thing has several."""
     days = sorted(DAYS)[:6]
     pay_rule, player_rule = c.chance(0.3), c.chance(0.3)
     keyed = {"key_columns": ["row_id"], "key_verified": True} if c.chance(0.75) else {}
@@ -8154,7 +8156,7 @@ def _one_row_world(c: Chooser) -> World:
     whole = c.chance(0.5)
     ids += [] if whole else ["p9", None]
     states = ["PAID", "HELD", None, *(["REFUND"] if pay_rule else [])]
-    n = c.int(0, 9)
+    n = c.int(6, 16) if several else c.int(0, 9)
     paid = [
         (
             n - i,
@@ -8169,7 +8171,7 @@ def _one_row_world(c: Chooser) -> World:
         )
         for i in range(n)
     ]
-    n = c.int(0, 6)
+    n = c.int(4, 10) if several else c.int(0, 6)
     seen = [
         (n - i, c.pick(ids), c.pick(["web", "app", None]), c.pick([1, 5, 5, None]), c.pick(days))
         for i in range(n)
@@ -8283,10 +8285,114 @@ def _one_row(c: Chooser, table: str = PAY, **said: Any) -> ConditionTree:
     return ConditionTree(one_row=OneRow.model_validate(asked))
 
 
+def _things_counted(c: Chooser) -> dict[str, Any]:
+    """The number of things some of whose rows count once, by no order: broken down, kept and dated
+    by what the rows of one do not share, or do; beside the rows, another number of them, or a
+    value of the row; and what is made of two of these. Or one condition of the question's read
+    both ways: the things a figure's own condition tells apart, and a value of the row kept."""
+    days = sorted(DAYS)
+    one = _one_row(c, by=None)
+    assert one.one_row is not None
+    valued = c.pick(["amt", "status", "row_id"])
+    counted = Measure(table=PAY, aggregation="count", label="건수")
+    others = [
+        Measure(table=PAY, aggregation="count", column=valued, label="값이 있는 건수"),
+        Measure(table=PAY, aggregation="count", label="조건 건수", filters=[_one_row_leaf(c, PAY)]),
+        Measure(table=PAY, aggregation="count_distinct", column="player_id", label="사람"),
+        Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+    ]
+    measures = [counted, *([c.pick([*others[:2], *others])] if c.chance(0.5) else [])]
+    says_it = [(PAY, name) for name in one.one_row.each]
+    if c.chance(0.1):
+        dims = [Dimension(table=t, column=n, label=f"나눔 {n}") for t, n in c.subset(says_it, 0, 1)]
+        return {"measures": [others[1], c.pick(others[2:])], "dimensions": dims, "filters": [one]}
+    plain = [(PAY, "platform"), (PAY, "status"), (PLAYERS, "country"), (SERVERS, "zone"), *says_it]
+    dims = [Dimension(table=t, column=n, label=f"나눔 {n}") for t, n in c.subset(plain, 0, 2)]
+    grain = None
+    if c.chance(0.25):
+        grain = c.pick(["day", "week", "month"])
+        when = c.pick(["paid_on", "shipped_on"])
+        dims = [Dimension(table=PAY, column=when, label="때", time_grain=grain), *dims[:1]]
+    elif c.chance(0.2):
+        rows = RowsIn(table=LOGINS, subject=PLAYERS)
+        dims = [*dims[:1], Dimension(table=PAY, column="", label="접속", rows_in=rows)]
+    elif c.chance(0.2):
+        labels = _labels(c, lambda: _one_row_leaf(c, PAY))
+        dims = [*dims[:1], Dimension(table=PAY, label="구분", labels=labels)]
+    filters: list[Condition | ConditionTree] = []
+    where = c.pick(["question", "question", "question", "figure", "figures", "both"])
+    if where == "question":
+        filters = [one]
+    elif where == "both":
+        # Of things said by the same columns, among other rows of theirs, or of other things.
+        said = {"each": one.one_row.each} if c.chance(0.7) else {}
+        filters = [one]
+        measures[0] = counted.model_copy(update={"filters": [_one_row(c, by=None, **said)]})
+    for i, m in enumerate(measures[: {"figure": 1, "figures": 2}.get(where, 0)]):
+        measures[i] = m.model_copy(update={"filters": [one, *m.filters]})
+    if c.chance(0.5):
+        filters.append(_one_row_leaf(c, PAY))
+    if c.chance(0.2):
+        filters.append(_one_row_leaf(c, PLAYERS))
+    if len(filters) > 1 and c.chance(0.2):
+        filters = [ConditionTree(all_of=filters)]
+    more: dict[str, Any] = {}
+    if c.chance(0.3):
+        read = ColumnRef(table=PAY, column=c.pick(["paid_on", "paid_on", "shipped_on"]))
+        more["period"] = Period(start=days[c.int(0, 2)], end=days[c.int(2, 5)], column=read)
+    if c.chance(0.25):
+        there = _one_row(c, LOGINS, by=None)
+        having = RowsHaving(
+            aggregation="count",
+            column=c.pick([None, None, "minutes"]),
+            op=c.pick([">=", "<", "="]),
+            value=c.pick([1, 2]),
+        )
+        if c.chance(0.3):
+            own = [_one_row_leaf(c, LOGINS)] if c.chance(0.6) else []
+            of = [
+                RowsFigure(aggregation="count", filters=own),
+                RowsFigure(aggregation=c.pick(["sum", "max", "count"]), column="minutes"),
+            ]
+            two = [FigureFormula(measure=i) for i in (0, 1)]
+            made = FigureFormula(op=c.pick(["+", "-", "/"]), left=two[0], right=two[1])
+            limit = {"op": having.op, "value": having.value}
+            having = RowsHaving(aggregation="made", figures=of, formula=made, **limit)
+        beside = [_one_row_leaf(c, LOGINS)] if c.chance(0.4) else []
+        more["rows_in"] = [
+            RowsIn(
+                table=LOGINS,
+                subject=PLAYERS,
+                present=c.chance(0.7),
+                filters=beside,
+                kept=[there],
+                having=having if c.chance(0.7) else None,
+            )
+        ]
+    ops = ["ratio", "difference", "sum"] if len(measures) > 1 else []
+    ops += ["share", "share"] if dims else []
+    ops += ["running_total", "previous", "moving_average"] if grain else []
+    if ops and c.chance(0.25):
+        op = c.pick(ops)
+        said = {"other": 1} if op in ("ratio", "difference", "sum") else {}
+        said |= {"periods": 2} if op == "moving_average" else {}
+        said |= {"within": 0} if op == "share" and len(dims) > 1 and c.chance(0.4) else {}
+        measures.append(Measure(label="만든 수", derive=Derived(op=op, of=0, **said)))
+    elif dims and not grain and c.chance(0.2):
+        within = [0] if len(dims) > 1 and c.chance(0.5) else []
+        over = {"label": "전체", "overall": Overall(within=within)}
+        measures.append(measures[0].model_copy(update=over))
+    if c.chance(0.15):
+        more["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<="]), value=1)]
+    return {"measures": measures, "dimensions": dims, "filters": filters, **more}
+
+
 def one_row_example(c: Chooser, kind: str | None = None) -> Example:
     kind = kind or c.pick(ONE_ROW_KINDS)
-    w = _one_row_world(c)
+    w = _one_row_world(c, several=kind == "once")
     feats = {f"one_row.{kind}"}
+    if kind == "once":
+        return Example(w, QuerySpec(answerable=True, **_things_counted(c)), feats)
     counted = Measure(table=PAY, aggregation="count", label="건수")
     summed = Measure(table=PAY, aggregation="sum", column="amt", label="합")
     others = [

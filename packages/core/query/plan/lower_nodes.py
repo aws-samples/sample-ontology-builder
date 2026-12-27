@@ -18,6 +18,7 @@ from core.query.plan.bound import (
     BoundCompared,
     BoundFigure,
     BoundHaving,
+    BoundOnce,
     BoundOneRow,
     BoundPredicate,
     BoundTree,
@@ -293,6 +294,9 @@ def _coming(
     7 (definition table rows_in.made)."""
     if isinstance(having, BoundHaving):
         target: exp.Expr | None = None
+        if having.once is not None:
+            value = q.ref(having.column) if having.column is not None else None
+            return {"v": _things(q, having.once, None, value)}, lambda alias: col(alias, "v")
         if having.column is not None:
             ref = q.ref(having.column)
             target = who(q, having.column) if having.agg == "count_distinct" else ref
@@ -457,6 +461,8 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
         target = expression_sql(q.ref, measure.expression, lambda c: condition(q, c))
     kept = all_of(own)
     value = target
+    if measure.once is not None:
+        return _empty_as_said(q, m, _things(q, measure.once, kept, value), kept)
     if kept is not None:
         # A figure's own conditions stay inside its aggregate, beside the others.
         target = exp.Case(ifs=[exp.If(this=kept, true=(target or number(1)).copy())])
@@ -496,6 +502,18 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     counted = exp.Count(this=exp.Case(ifs=[exp.If(this=missing, true=number(1))]))
     none = exp.EQ(this=counted, expression=number(0))
     return exp.Case(ifs=[exp.If(this=none, true=shown)])
+
+
+def _things(q: _Query, once: BoundOnce, kept: exp.Expr | None, value: exp.Expr | None) -> exp.Expr:
+    """How many things the rows are of (definition table cond.one_row, of no order), each once: of
+    those a figure's own conditions keep (`kept`), and that hold the `value` it counts."""
+    names = [q.ref(c) for c in once.each]
+    thing = names[0] if len(names) == 1 else exp.Anonymous(this="ROW", expressions=names)
+    held = exp.not_(exp.Is(this=value, expression=exp.Null())) if value is not None else None
+    asked = all_of([x for x in (kept, held) if x is not None])
+    if asked is not None:
+        thing = exp.Case(ifs=[exp.If(this=asked, true=thing)])
+    return exp.Count(this=exp.Distinct(expressions=[thing]))
 
 
 def _select(q: _Query, shown: Project) -> exp.Select:

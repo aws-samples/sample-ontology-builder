@@ -38,6 +38,7 @@ from core.query.plan.bound import (
     BoundMeasure,
     BoundMoment,
     BoundNumber,
+    BoundOnce,
     BoundOneRow,
     BoundPeriod,
     BoundPredicate,
@@ -53,6 +54,7 @@ from core.query.plan.bound import (
     OwnRule,
     ParentRule,
     TimelessMeasure,
+    keeps_its_own,
 )
 from core.query.plan.check import conditions_of, keeps_null, readings
 from core.query.plan.expression import (
@@ -481,7 +483,8 @@ def _condition_text(c: BoundCondition) -> str:
         order = ", ".join(f"{_column_label(x)} {'asc' if up else 'desc'}" for x, up in c.order)
         among = f" of {_group_text('all_of', [_condition_text(x) for x in c.among])}"
         each = ", ".join(map(_column_label, c.each))
-        return f"the first row per {each} by {order}{among if c.among else ''}"
+        which = f"any row per {each}" if c.every else f"the first row per {each} by {order}"
+        return f"{which}{among if c.among else ''}"
     return _group_text(c.kind, [_condition_text(x) for x in c.items])
 
 
@@ -505,7 +508,12 @@ def condition_said(
         left, right = formula_text(c.left, cases=cases), formula_text(c.right, cases=cases)
         return f"{left} {c.op} {right}"
     if isinstance(c, BoundOneRow):
-        return _one_row_said(c, cases)
+        if not c.every:
+            return _one_row_said(c, cases)
+        # Picked last: that a row can be its thing's. (That each is counted once: _once_notes.)
+        of_a_thing: list[Note | str] = [f"{_column_label(x)} is not null" for x in c.each]
+        among = [condition_said(x, False, cases) for x in c.among]
+        return _group_said("all_of", of_a_thing + among, top)
     return _group_said(c.kind, [condition_said(x, False, cases) for x in c.items], top)
 
 
@@ -714,7 +722,19 @@ def _expression_notes(said: Said, n: TimedAgg | TimelessAgg, e: BoundExpression)
         said.add(n, note("expression.divided", measure=label))
 
 
+def _things_phrase(once: BoundOnce, column: BoundColumn | None) -> Note:
+    """How many things the rows are of (cond.one_row, of no order): of the count of a column's
+    values, those that hold one."""
+    things = note("having.count_distinct", column=", ".join(map(_column_label, once.each)))
+    if column is None:
+        return things
+    held = f"{_column_label(column)} is not null"
+    return note("having.of_rows", figure=things, condition=held)
+
+
 def _figure_phrase(h: BoundHaving) -> Note:
+    if h.once is not None:
+        return _things_phrase(h.once, h.column)
     if h.column is None:
         # Their number, the one figure of no column (resolve_fields: rows_in.having_column).
         return note("having.count")
@@ -725,7 +745,9 @@ def _rows_figure(m: TimelessMeasure, cases: list[Apart]) -> Note:
     """One figure of a subject's rows (definition table rows_in.made): what it is of, and the
     rows it counts. What a number of the row holds that has words of its own is among `cases`."""
     figure = note(f"having.{m.agg}")
-    if m.expression is not None:
+    if m.once is not None:
+        figure = _things_phrase(m.once, m.target)
+    elif m.expression is not None:
         figure = note(f"having.{m.agg}", column=formula_text(m.expression, False, cases))
     elif m.target is not None:
         figure = note(f"having.{m.agg}", column=_column_label(m.target))
@@ -966,9 +988,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 # Whom the statistic over the inner rows counts (prefilter_keeps_groups):
                 # every one of the things where they are asked so (roster.every).
                 subjects = ", ".join(d.label for d in inner.dimensions)
-                several = len(inner.measures) > 1 and all(
-                    m.filters or m.metric_filters for m in inner.measures
-                )
+                several = len(inner.measures) > 1 and all(map(keeps_its_own, inner.measures))
                 code = "over.population_any" if several else "over.population"
                 said.add(n, note(code, by=subjects, measures=measures))
             if n.shares is not None:
@@ -1221,6 +1241,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     said.add(n, note("funnel.same_day", step=step.label))
                 timed = timed or not by_day
     _row_pick_notes(said, plan, spec)
+    _once_notes(said, plan)
     _unordered_notes(said, plan)
     _one_cover(said, plan)
     _one_newest_day(said)
@@ -1280,6 +1301,20 @@ def _row_pick_notes(said: Said, plan: Plan, spec: BoundSpec) -> None:
     said.add(cut, note(code, table=table, measure=alike, **{kind: by}))
 
 
+def _once_notes(said: Said, plan: Plan) -> None:
+    """Definition table cond.one_row, of no order: the figures that are of things, each counted
+    once; where one can be of several groups, that they come to more than the whole."""
+    found: dict[tuple[str, str], tuple[Part, dict[str, None]]] = {}
+    for n in walk(plan):
+        if isinstance(n, TimedAgg | TimelessAgg) and (once := n.measure.once) is not None:
+            code = "one_row.once_per_group" if once.spread else "one_row.once"
+            each = ", ".join(c.label for c in once.each)
+            _, labels = found.setdefault((code, each), (n, {}))
+            labels[n.measure.label.removesuffix("/")] = None  # a share's two figures, said once
+    for (code, each), (node, labels) in found.items():
+        said.add(node, note(code, measure=", ".join(labels), each=each))
+
+
 def _unordered_notes(said: Said, plan: Plan) -> None:
     """Definition table cond.one_row: where nothing says which row of a thing is kept, that the
     one of the least key was, and what a figure, a breakdown or a condition reads of it that
@@ -1293,7 +1328,9 @@ def _unordered_notes(said: Said, plan: Plan) -> None:
         marks = {p: n for n in nodes if isinstance(n, RowMarks | JoinN1) for p in n.picks}
         for asked, columns in together if marks else ():
             for x in asked:
-                left = [c for c in columns if not told_by_thing(x, c)] if not x.said else []
+                if x.said or x.every:
+                    continue
+                left = [c for c in columns if not told_by_thing(x, c)]
                 if left and x.mark() in marks:
                     _, named = found.setdefault(x.mark(), (marks[x.mark()], {}))
                     named.update(
@@ -1654,14 +1691,22 @@ def _predicate(p: Any) -> str:
 
 def _coming_text(h: BoundHaving | BoundComing) -> str:
     if isinstance(h, BoundHaving):
-        return f"{h.agg}({_column(h.column) if h.column is not None else '*'})"
+        return f"{h.agg}({_target_text(h.column, h.once)})"
     figures = {}
     for i, m in enumerate(h.figures):
-        of = _column(m.target) if m.target is not None else "*"
+        of = _target_text(m.target, m.once)
         of = formula_text(m.expression) if m.expression is not None else of
         kept = f" where {_group_text('all_of', [_condition_text(c) for c in m.filters])}"
         figures[f"m{i}"] = f"{m.agg}({of}{kept if m.filters else ''})"
     return figures_text(h.made or BoundFigure(0), figures)
+
+
+def _target_text(column: BoundColumn | None, once: BoundOnce | None) -> str:
+    """What an aggregate is of: a column, the rows, or the things they are of, each once."""
+    if once is None:
+        return _column(column) if column is not None else "*"
+    held = f" where {_column(column)} is not null" if column is not None else ""
+    return f"distinct {', '.join(map(_column, once.each))}{held}"
 
 
 def _labels_text(labels: BoundLabels) -> list[str]:
@@ -1693,7 +1738,7 @@ def _agg(m: TimedAgg | TimelessAgg) -> dict[str, Any]:
         "name": m.name,
         "label": measure.label,
         "aggregation": measure.agg,
-        "target": _column(measure.target) if measure.target else "*",
+        "target": _target_text(measure.target, measure.once),
         "additivity": measure.additivity.kind,
         "source": sorted(m.source),
     }

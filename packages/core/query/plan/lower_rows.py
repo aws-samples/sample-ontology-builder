@@ -232,7 +232,8 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
     NOT of any, COALESCEd to FALSE, so that a row any one of them is unknown on is in it, as
     each condition holds or does not (a NULL row in a complement's, §2.3). The one row kept of
     each thing is known of a row or is not (cond.one_row): in a complement it is what it is, NULL
-    where a row is of no thing, and only the others COALESCEd."""
+    where a row is of no thing, and only the others COALESCEd. Where it is picked last, that a row
+    can be it."""
     if isinstance(c, BoundPredicate):
         return in_code_set(q, c) if c.code_set is not None else compare(c, q.ref(c.column))
     if isinstance(c, BoundCompared):
@@ -246,6 +247,11 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
             assert isinstance(c.left, BoundColumn) and isinstance(c.right, BoundColumn)
             left, right = as_day(c.left, left), as_day(c.right, right)
         return _COMPARED[c.op](this=left, expression=right)
+    if isinstance(c, BoundOneRow) and c.every:
+        its = [exp.not_(exp.Is(this=q.ref(x), expression=exp.Null())) for x in c.each]
+        can_be = all_of([*its, *(condition(q, x) for x in c.among)])
+        assert can_be is not None
+        return can_be
     if isinstance(c, BoundOneRow):
         there = tuple(j.id for j in c.via)
         told = col(q.aliases[there], q.marks[(there, c.mark())])

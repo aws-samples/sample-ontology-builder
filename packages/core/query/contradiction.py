@@ -137,7 +137,8 @@ def _asked_equal(
 def _every(items: Iterable[Condition | ConditionTree]) -> Iterator[Condition]:
     """The conditions every row these keep holds (spec.required, and of an any_of the one it has
     where it has no other), a column compared with a number (cond.compared) as the condition on it
-    that it is."""
+    that it is, and what a row kept in no order is kept among: it holds of every row it is one of
+    (cond.one_row), in the relation it is read by."""
     for c in items:
         if isinstance(c, Condition):
             yield c
@@ -150,6 +151,8 @@ def _every(items: Iterable[Condition | ConditionTree]) -> Iterator[Condition]:
                     yield Condition(
                         table=of.table, column=of.column, via=of.via, op=x.op, value=str(number)
                     )
+        elif (one := c.one_row) is not None and one.by is None:
+            yield from (a.model_copy(update={"via": one.via}) for a in _every(one.among))
 
 
 def _read_by(snapshot: KnowledgeSnapshot, rows: str, c: Condition) -> tuple[str, ...]:
@@ -230,7 +233,7 @@ def in_spec(snapshot, spec) -> str | None:
             if len(values) > 1 or (key in of_all and not values <= of_all[key]):
                 return f"{key[0]}.{key[1]}"
     for there in _elsewhere(spec):
-        kept = equal(there.filters, there.table)
+        kept = equal(_every([*there.filters, *there.kept]), there.table)
         made = there.having.figures if there.having is not None else []
         for own_there in (kept, *(equal(_every(f.filters), there.table) for f in made)):
             for key, values in own_there.items():

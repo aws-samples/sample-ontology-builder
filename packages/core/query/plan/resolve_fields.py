@@ -36,7 +36,7 @@ from core.knowledge.sql import (
 from core.knowledge.time_sense import record_keeping
 from core.query.asked_outputs import requests_entity
 from core.query.asked_words import READER
-from core.query.plan.any_row import any_row_does, any_row_does_there
+from core.query.plan.any_row import things_counted, things_counted_there
 from core.query.plan.bound import (
     Additivity,
     Aggregation,
@@ -1322,8 +1322,7 @@ def _one(
         rows=picked,
         roster=roster,
     )
-    any_row_does(bound)
-    return bound
+    return things_counted(bound)
 
 
 def _apart_from_order(
@@ -1842,8 +1841,7 @@ def rows_in(
         having=having,
         followed=tuple(dict.fromkeys(followed)),
     )
-    any_row_does_there(bound)
-    return bound
+    return things_counted_there(bound)
 
 
 def _kept_there(

@@ -8,7 +8,15 @@ from test_route_rules import BY_COPY, COUNT, TO_STORE, by_store, rented
 from core.query.contradiction import contradiction, in_spec, unnamed
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.resolve_tables import candidate_paths
-from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec, RecordSource
+from core.query.spec import (
+    Condition,
+    ConditionTree,
+    Dimension,
+    InnerQuery,
+    Measure,
+    QuerySpec,
+    RecordSource,
+)
 from core.tests.test_query_semantics import column, join, run, snapshot, table
 
 
@@ -121,6 +129,18 @@ def test_a_relation_named_is_left_out_where_the_plan_follows_that_one_and_no_oth
         assert unnamed(told, spec, by_other) == by_other
         # The plan would ask which of the two is meant: neither is left out.
         assert (unnamed(parted, spec, by_it), unnamed(parted, spec, by_other)) == (by_it, by_other)
+
+
+def test_what_a_parent_s_row_is_kept_among_is_of_the_relation_it_is_read_by():
+    """One of the stores of each region, kept in no order among those of a city."""
+    told, _, _ = rented()
+    in_one, in_another = of_two(A_CITY, (TO_STORE, TO_STORE))
+    among = in_one.model_copy(update={"via": []})
+    kept = {"table": "dw.store", "each": ["region"], "among": [among]}
+    for way, at in ((TO_STORE, "dw.store.city"), (BY_COPY, None)):
+        one = ConditionTree.model_validate({"one_row": {**kept, "via": way}})
+        assert in_spec(told, by_store(filters=[one, in_another])) == at
+        assert in_spec(told, by_store(filters=[one, in_one])) is None
 
 
 def test_a_relation_goes_from_the_rows_counted_or_listed_or_counted_within():
@@ -303,6 +323,43 @@ def test_rows_elsewhere_asked_two_values_of_one_column_are_refused(filters, figu
     with pytest.raises(PlanRefusal) as error:
         compile_plan(VISITED, spec, today_is=date(2026, 9, 27))
     assert error.value.code == "spec.contradiction"
+
+
+def _one_among(value, **order):
+    """One of each person's visits, kept among those of a kind: in no order, or in one."""
+    of = {"table": "d.visits", "each": ["person_id"], "among": [_visit("kind", value)]}
+    return {"one_row": {**of, **order}}
+
+
+@pytest.mark.parametrize(
+    ("kept", "filters", "figures", "at"),
+    [
+        # Any of the rows is as good as another, so that all of them are asked what it is.
+        ([_one_among("a")], [_visit("kind", "b")], [], "d.visits.kind"),
+        ([_one_among("a"), _one_among("b")], [], [], "d.visits.kind"),
+        ([{"all_of": [_one_among("a")]}], [_visit("kind", "b")], [], "d.visits.kind"),
+        ([_one_among("a")], [], [[_visit("kind", "b")]], "d.visits.kind"),
+        ([], [_visit("kind", "a")], [[_one_among("b")]], "d.visits.kind"),
+        ([{"all_of": [_visit("kind", "a")]}], [_visit("kind", "b")], [], "d.visits.kind"),
+        ([_one_among("a")], [_visit("kind", "a")], [[_visit("kind", "a")]], None),
+        ([_one_among("a")], [_visit("kind", ["a", "b"], "in")], [], None),
+        ([{"none_of": [_one_among("a")]}], [_visit("kind", "b")], [], None),
+        # The last of them is one before it is asked anything: a row, and not of that kind.
+        ([_one_among("a", by="amount")], [_visit("kind", "b")], [], None),
+    ],
+)
+def test_rows_kept_among_those_of_one_value_are_asked_no_other(kept, filters, figures, at):
+    there = _visits(filters, figures)
+    spec = _by_visits(there)
+    trees = [ConditionTree.model_validate(x) for x in kept]
+    spec = spec.model_copy(
+        update={"rows_in": [r.model_copy(update={"kept": trees}) for r in spec.rows_in]}
+    )
+    assert in_spec(VISITED, spec) == at
+    if at is not None:
+        with pytest.raises(PlanRefusal) as error:
+            compile_plan(VISITED, spec, today_is=date(2026, 9, 27))
+        assert error.value.code == "spec.contradiction"
 
 
 @pytest.mark.parametrize("asked_of", ["question", "figure", "breakdown", "within"])

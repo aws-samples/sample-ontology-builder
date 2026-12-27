@@ -774,6 +774,16 @@ def test_the_elapsed_and_rounded_probes_are_bound_to_their_recording():
         assert sorted(held + waiting) == sorted(probes)
 
 
+def test_the_count_of_things_said_by_two_columns_is_bound_to_its_recording():
+    """Recorded from Athena on 2026-12-27: how many things a group's rows are of, each once, and
+    those of the rows a condition keeps, as they are written (lower_nodes._things)."""
+    held = _bound(("things-counted-2026-12-27",), "count_distinct")
+    assert held == ["count_distinct.row_of_two"]
+    written = PROBES[held[0]]["sql"]
+    assert "COUNT(DISTINCT ROW(a, b))" in written
+    assert "COUNT(DISTINCT CASE WHEN x > 1 THEN ROW(a, b) END)" in written
+
+
 @pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))
 def test_decimal_average_input_conversion_keeps_the_native_double_result(name):
     probe = PROBES[name]

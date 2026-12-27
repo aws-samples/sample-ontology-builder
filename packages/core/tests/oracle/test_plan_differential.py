@@ -11,13 +11,14 @@ KNOWN: the differences left are the interpreter's, not the plan's, each named wi
 """
 
 import os
+import re
 from collections import Counter
 
 import pytest
 
 from core.query.parent_figures import parent_over_child
 from core.query.plan import compile_plan
-from core.query.spec import Condition, Dimension, Measure, one_rows
+from core.query.spec import Condition, Dimension, Measure
 from oracle.engine import differ
 from oracle.generator import (
     ACROSS_KINDS,
@@ -1123,8 +1124,9 @@ def test_one_row_of_each_thing_is_kept_as_the_interpreter_counts(kind):
     in a tree, of a parent's row, in labels and a case, in an inner query, on another table's rows
     and on each of two tables that meet; what is asked of the row kept against what it is picked
     among; read in time by another date, or by the one that says which it is (refused); as the state
-    of the day the period ends; and a parent's number averaged over rows that count none twice, or
-    some."""
+    of the day the period ends; a parent's number averaged over rows that count none twice, or some;
+    and in no order, things counted by what their rows do not share. What the plan hands on is what
+    the table gives no number of either."""
     kinds: Counter = Counter()
     wrong = []
     n = max(200, N // 10)
@@ -1132,12 +1134,10 @@ def test_one_row_of_each_thing_is_kept_as_the_interpreter_counts(kind):
         ex = one_row_example(RandomChooser(SEED * 1_000_003 + i), kind)
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
-        # (a tree of a figure's own beside a calendar of a parent's parents' groups is no plan's)
-        # (nor is the state of a day beside a figure of other rows: one period read in two ways)
-        # (nor is a row kept in no order asked what another row of its thing may say otherwise)
-        handed_on = kind == "time" or (kind == "as_of" and out.undefined)
-        handed_on = handed_on or any(x.by is None for x in one_rows(ex.spec))
-        if out.kind not in ("match", "refused_both", *(["unplanned"] if handed_on else [])):
+        # (but a tree of a figure's own beside a calendar of other groups: not planned yet)
+        calendar = re.fullmatch(r"measures\[\d\]\.filters", out.detail)
+        handed_on = out.kind == "unplanned" and (out.undefined or calendar)
+        if out.kind not in ("match", "refused_both") and not handed_on:
             wrong.append((i, out.kind, out.detail[:200]))
         if kind == "averaged" and out.kind == "match" and (twice := _averaged_twice(ex)):
             wrong.append((i, "averaged", twice))

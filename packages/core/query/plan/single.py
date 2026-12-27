@@ -43,6 +43,7 @@ from core.query.plan.bound import (
     BoundWindow,
     SpecPath,
     TimedMeasure,
+    keeps_its_own,
 )
 from core.query.plan.conditions import required
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
@@ -259,7 +260,7 @@ def _picked(spec: BoundSpec, keys: list[GrainKey], figures: Sequence[BoundMeasur
         if m.expression is not None:
             asked += expression_one_rows(m.expression)
     found: _Picked = {}
-    for x in asked:
+    for x in (x for x in asked if not x.every):
         there = tuple(j.id for j in x.via)
         found[there] = tuple(dict.fromkeys((*found.get(there, ()), x.mark())))
     return found
@@ -1026,7 +1027,7 @@ def _read(
             plan = Filter(
                 input=plan, predicate=predicate, scope="row", source=frozenset({alone.source})
             )
-    elif inner and all(m.filters or m.metric_filters for m in own.measures):
+    elif inner and all(map(keeps_its_own, own.measures)):
         # Several figures, each of conditions of its own: the rows any of them counts
         # (definition table over.inner, over.population); each counts its own within them.
         figures = tuple((*m.metric_filters, *m.filters) for m in own.measures)

@@ -572,8 +572,29 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # thing's has one. Rows alike in it are put in order by each next column (`then`), its own way, a
 # row of no value last, and then by the columns the table was counted to hold one row of each of
 # (its key, else the first other such set), the way of `by`. Those still alike are each as right,
-# one for the whole answer (D22's ties). Where nothing says which row it is (no `by`), it is the
-# one of the least key, and of a table counted to hold none, refused: a different row each time.
+# one for the whole answer (D22's ties).
+# Where nothing says which row it is (no `by`), any of them is: the condition says that a thing
+# counts once, and the row is picked last. It holds of every row that can be a thing's, so a column
+# `among` holds to one value is asked for no other of the same row: refused, as two conditions are.
+# A count of rows is then one of things: of the rows that hold all the question asks of a row (its
+# conditions, its period) and all the figure does, each group of the breakdown counts those alike in
+# `each` once, and a count of a column's values the things with a row that holds one. A thing with
+# rows in two groups is counted in both, so the groups may come to more than the whole. Such a count
+# adds up over groups (D58, a share, a running total) only where every column of the breakdown says
+# the same of all a thing's rows, and with another of its group (a sum) only where all the figure
+# asks by itself does, that the value it counts is there included (a window of its own is taken not
+# to). Several such conditions of things said by the same columns are one, whose rows hold the
+# `among` of each.
+# Any other figure is of a value of the one row. So is a count under a condition that a row need not
+# hold (an alternative, a complement, a case, a label), which asks whether a row is the one. Both
+# are told only where all that is asked of a row besides (what a case or a label chooses by and
+# whether the value counted is there, too) says the same of every row that can be a thing's: a
+# column of `each`, one that `among` holds to one value, or one of the row such columns lead to. The
+# row is then the one of the least key, one for the whole answer, and of a table counted to hold
+# none, refused. Where something tells a thing's rows apart there is no such number, nor is there a
+# count under conditions of several things at once, nor where the row is one that the counted one
+# reaches: left to another path. Of the rows a subject has in another table (D8) the same, a subject
+# a group of them.
 # A span of time read along a column the rows are put in order by has two readings, the state at
 # its end (the last of the rows up to it) and the things whose last row is in it: the question's
 # period, a time bucket, a window or a rows_in's own days on it are refused, never read as one of
@@ -1400,13 +1421,104 @@ def _one_row_holds(data: Data, table_id: str, row: dict, x: contract.OneRow) -> 
 
 def _in_order(table: TableKnowledge, x: contract.OneRow) -> list[tuple[str, bool]]:
     """D60: the columns the rows are put in order by, and whether from the least: those said,
-    then the counted key; refused where there is neither."""
+    then the counted key."""
     said = [(x.by, x.earliest)] if x.by is not None else []
     said += [(n.column, n.earliest) for n in x.then]
     counted = table.key_columns if table.key_verified else next(iter(table.unique_sets), [])
-    if not said and not counted:
-        raise Undefined("condition.one_row_order", table.id)
     return [*said, *((k, x.earliest or x.by is None) for k in counted)]
+
+
+# D60: a figure of rows one of each thing is kept of in no order, where something asked of them
+# tells a thing's rows apart: no number.
+APART = "one_row.apart"
+
+# A column as a condition writes it: its table, its name, and the joins to it.
+Ref = tuple[str, str, Sequence[str]]
+
+
+def _any_row(c: Written) -> bool:
+    """D60: a condition of one row of each thing where nothing says which."""
+    return isinstance(c, contract.ConditionTree) and c.one_row is not None and c.one_row.by is None
+
+
+def _holds_picked_last(data: Data, table: str, row: dict, c: Written) -> bool | None:
+    """D60: a condition as a count of things asks it: a row kept of its thing in no order is any
+    that can be the thing's."""
+    if not _any_row(c):
+        return condition_holds(data, table, row, c)
+    x = c.one_row
+    its = all(row[name] is not None for name in x.each) and kept_by_rules(data, x.table, row)
+    return its and _can_be_kept(data, x, row)
+
+
+def _counted_once(
+    data: Data,
+    table: str,
+    asked: Sequence[Written],
+    chosen: Sequence[Written],
+    beside: Iterable[Ref],
+    counts: bool,
+) -> list[contract.OneRow]:
+    """D60: of a figure of the rows of `table` that hold each of `asked` (`counts`: their number),
+    the conditions of no order whose things it counts each once; none where the figure is of the
+    row picked, as it is where what a case or a label chooses by (`chosen`), or an alternative,
+    asks whether a row is. `beside`: the other columns asked of a row. Refused where there is no
+    such number."""
+    asked = _flat(asked)
+    once = [c.one_row for c in asked if _any_row(c)]
+    every = [x for x in _one_rows([*asked, *chosen]) if x.by is None]
+    if any(x.table != table or x.via for x in every):
+        raise Undefined(APART, "of a row the counted one reaches")
+    if counts and len(once) == len(every):
+        if len({frozenset(x.each) for x in once}) > 1:
+            raise Undefined(APART, "of several things at once")
+        return once
+    beside = list(beside)
+    for x in every:
+        read = [ref for c in (*asked, *chosen) for ref in _asked_beside(data, c, x)]
+        if not _of_the_thing(data, [x], [*read, *beside]):
+            raise Undefined(APART, "a row picked where another of its thing is asked otherwise")
+        if not _in_order(data.table(x.table), x):
+            raise Undefined("condition.one_row_order", x.table)
+    return []
+
+
+def _asked_beside(data: Data, c: Written, x: contract.OneRow | None = None) -> Iterator[Ref]:
+    """D60: the columns a condition reads, but for those of the one row `x` itself."""
+    if isinstance(c, contract.ConditionTree) and c.one_row is not None:
+        y = c.one_row
+        if y == x:
+            return
+        order = [name for name, _ in _in_order(data.table(y.table), y)]
+        yield from ((y.table, name, y.via) for name in (*y.each, *order))
+        for inner in y.among:
+            yield from ((t, name, y.via) for t, name, _ in _asked_beside(data, inner))
+    elif isinstance(c, contract.ConditionTree) and c.items:
+        for inner in c.items:
+            yield from _asked_beside(data, inner, x)
+    else:
+        yield from _condition_columns(c)
+
+
+def _of_the_thing(data: Data, those: Sequence[contract.OneRow], read: Iterable[Ref]) -> bool:
+    """D60: whether every row that can be a thing's (of each of `those`, one thing) says the same
+    in each of these columns: one of `each`, one `among` holds to one value, or one of the row that
+    such columns lead to."""
+    alike = {name for x in those for name in x.each}
+    for c in _flat([c for x in those for c in x.among]):
+        equal = isinstance(c, Condition) and c.op in ("=", "in") and c.code_set is None
+        if equal and (not isinstance(c.value, list) or len(c.value) == 1):
+            alike.add(c.column)
+    for table, column, via in read:
+        chain = data.path(those[0].table, table, via)
+        if chain is None:
+            return False
+        first = {column}
+        if chain:
+            first = {mine for mine, _ in chain[0].pairs} | {*(chain[0].aligned_on or ())[:1]}
+        if not first <= alike:
+            return False
+    return True
 
 
 def _refuse_dated_by_order(asked: Any, read: Collection[tuple[str, str]]) -> None:
@@ -1421,6 +1533,8 @@ def _refuse_dated_by_order(asked: Any, read: Collection[tuple[str, str]]) -> Non
 def _kept_of_each(data: Data, x: contract.OneRow) -> dict[int, bool | None]:
     """D60: of each row of the table, whether it is the one picked of its thing."""
     said = x.model_dump_json(exclude={"via"})
+    if not _in_order(data.table(x.table), x):
+        raise Undefined("condition.one_row_order", x.table)
     if said not in data.kept_one:
         found: dict[int, bool | None] = {id(r): None for r in data.rows[x.table]}
         can_be: dict[tuple, list[dict]] = {}
@@ -1534,6 +1648,8 @@ def _ways_taken(
     for said, x in asked.items():
         _one_row_checked(data, x)  # wherever it is asked, whether or not any row is read
         table = data.table(x.table)
+        if not _in_order(table, x):
+            continue  # none is picked: its things are counted once, or it is refused
         can_be: dict[tuple, list[dict]] = {}
         for r in data.rows[x.table]:
             if kept_by_rules(data, x.table, r) and _can_be_kept(data, x, r):
@@ -1724,7 +1840,8 @@ def _column_leaves(items: Iterable[Written]) -> list[Condition]:
 def _required(items: Iterable[Written]) -> list[Condition]:
     """D36: the conditions on a column every row a list keeps holds: each of the list, and
     those of an all_of in it, or of an any_of of one; never one of an alternative or a
-    complement. A column compared with a number is the condition on it (D36)."""
+    complement. A column compared with a number is the condition on it (D36), and a row kept in
+    no order is one of those its `among` holds of (D60), of the row it is read of."""
     found: list[Condition] = []
     for c in items:
         if isinstance(c, Condition):
@@ -1739,6 +1856,9 @@ def _required(items: Iterable[Written]) -> list[Condition]:
             if one.column is not None and given is not None:
                 of = {"table": one.column.table, "column": one.column.column, "via": one.column.via}
                 found.append(Condition(**of, op=c.compared.op, value=str(given)))
+        elif c.one_row is not None and c.one_row.by is None:
+            of_it = {"via": c.one_row.via}
+            found += [x.model_copy(update=of_it) for x in _required(c.one_row.among)]
     return found
 
 
@@ -2060,6 +2180,11 @@ class Figure:
     count_all_inputs: bool = False
     unknown_if_missing: bool = False  # D46: no figure where a counted row has no value
     expression_kind: str = ""  # D33: integer, decimal or double
+    # D60: the columns that say the things it counts each once (none: it counts rows). `spread`:
+    # several groups may hold one; `mixed`: so may its rows and those its own conditions leave out.
+    once: tuple[str, ...] = ()
+    spread: bool = False
+    mixed: bool = False
 
 
 @dataclass
@@ -2254,13 +2379,16 @@ def meant_date(t: TableKnowledge) -> tuple[str | None, list[str]]:
     return None, times
 
 
-def additive(data: Data, f: Figure, *, along_time: bool, periodised: bool) -> bool:
+def additive(
+    data: Data, f: Figure, *, along_time: bool, periodised: bool, in_its_row: bool = False
+) -> bool:
     """§3: sum and count add up; count_distinct only over a verified one-column key (on a
     snapshot: the key without its day, on one day); ratios and averages never.
     A snapshot count is semi-additive: it does not add up along its days (I8). A snapshot
-    sum adds up (carry-over unknown: the doc's default adds and notes)."""
+    sum adds up (carry-over unknown: the doc's default adds and notes). A count of things
+    each once does where no two of what is added up count one (D60)."""
     t = data.table(f.table)
-    if f.divide_by is not None or f.gap is not None:
+    if f.divide_by is not None or f.gap is not None or (f.mixed if in_its_row else f.spread):
         return False
     snap = snapshot_day(t) is not None
     if f.agg == "sum":
@@ -3220,11 +3348,16 @@ class Presence:
         self.own = self._own_period(ctx, other)
         on = self._read_along(ctx, other)
         _refuse_dated_by_order([rows_in.kept, rows_in.having], {(other, c) for c in on})
+        self.asked = _flat([*rows_in.filters, *rows_in.kept])
+        self.beside = [*self.asked_of(other), *((other, c, ()) for c in on if c is not None)]
+        if rows_in.having is None and any(True for _ in _one_rows(self.asked)):
+            # D60: whether a subject has a row, any of its thing's says.
+            _counted_once(data, other, self.asked, [], self.beside, True)
         kept = [
             r
             for r in self._target_rows(ctx, other)
             if kept_by_rules(data, other, r)
-            and all(condition_holds(data, other, r, c) for c in (*rows_in.filters, *rows_in.kept))
+            and all(_holds_picked_last(data, other, r, c) for c in self.asked)
         ]
         if "h1_alias" in data.readings and _any_parent_excluded(data, other):
             kept = []
@@ -3352,6 +3485,11 @@ class Presence:
             col = self.data.column(other, h.column)
             if h.aggregation in ("sum", "avg", "min", "max") and not _numeric(col.type):
                 raise Undefined("rows_in.having_number", h.column)
+        valued = [(other, h.column, ())] if h.column and not _never_null(t, h.column) else []
+        counts = h.aggregation == "count"
+        once = self._things([], [], valued if counts else [], counts)
+        if not once:
+            kept = self._picked(kept)
         rows: dict[tuple, list[dict]] = {}
         for r in kept:
             k = theirs(r)
@@ -3359,8 +3497,11 @@ class Presence:
                 rows.setdefault(k, []).append(r)
         found = set()
         for k, mine in rows.items():
-            if h.column is None:
-                figure: Any = len(mine)
+            if once:
+                valid = [r for r in mine if h.column is None or r.get(h.column) is not None]
+                figure: Any = len({tuple(r[name] for name in once) for r in valid})
+            elif h.column is None:
+                figure = len(mine)
             elif h.aggregation == "count":
                 figure = sum(r.get(h.column) is not None for r in mine)
             elif h.aggregation == "count_distinct":
@@ -3406,7 +3547,15 @@ class Presence:
                 expression=f.expression,
                 filters=f.filters,
             )
-            figures.append(_figure(data, QuerySpec(answerable=True), i, figure))
+            made = _figure(data, QuerySpec(answerable=True), i, figure)
+            counts = f.aggregation == "count"
+            column = f.column if counts else None
+            hold = column is not None and not _never_null(data.table(other), column)
+            chosen = [b.when for case in _cases(f.expression) for b in case.branches]
+            made.once = self._things(
+                f.filters, chosen, [(other, column, ())] if hold else [], counts
+            )
+            figures.append(made)
         rows: dict[tuple, list[dict]] = {}
         for r in kept:
             k = theirs(r)
@@ -3414,8 +3563,10 @@ class Presence:
                 rows.setdefault(k, []).append(r)
 
         def comes_to(figure: Figure, mine: list[dict]) -> float | None:
+            holds = _holds_picked_last if figure.once else condition_holds
+            rows_read = mine if figure.once else self._picked(mine)
             conditions = figure.conditions
-            own = [r for r in mine if all(condition_holds(data, other, r, c) for c in conditions)]
+            own = [r for r in rows_read if all(holds(data, other, r, c) for c in conditions)]
             counted = [Counted(r, None) for r in own]
             if figure.expression is not None:
                 for c in counted:
@@ -3431,6 +3582,37 @@ class Presence:
             if made is not None and _HAVING[h.op](float(f"{made:.14e}"), h.value):
                 found.add(k)
         return found
+
+    def _things(
+        self, own: Sequence[Written], chosen: Sequence[Written], valued: list[Ref], counts: bool
+    ) -> tuple[str, ...]:
+        """D60: the columns that say the things a figure of a subject's other rows counts each
+        once (Figure.once)."""
+        if not any(x.by is None for x in _one_rows([self.asked, own, chosen])):
+            return ()
+        asked, beside = [*self.asked, *own], [*self.beside, *valued]
+        once = _counted_once(self.data, self.rows_in.table, asked, chosen, beside, counts)
+        return tuple(once[0].each) if once else ()
+
+    def _picked(self, rows: list[dict]) -> list[dict]:
+        """D60: of rows that can be their thing's, the one picked of each."""
+        picks = [c for c in self.asked if _any_row(c)]
+        other = self.rows_in.table
+        return [r for r in rows if all(condition_holds(self.data, other, r, c) for c in picks)]
+
+    def asked_of(self, end: str) -> list[Ref]:
+        """D60: the columns a row of the counted table, or of the other, is tied by."""
+        r = self.rows_in
+        by = r.having.by if r.having is not None else None
+        dated = r.of is not None and end == self.counted
+        of: list[Ref] = [(r.of.table, r.of.column, r.of.via)] if dated else []
+        if by is not None and end == r.table:
+            return [(by.table, by.column, by.via), *of]
+        if by is not None and end == self.subject:
+            return [(end, self._own_key(end), ()), *of]
+        names, told = self._tied_by(end, self.subject)
+        ways = [row_identity(self.data.table(end), n) for n in names] if told else []
+        return [*((end, n, ()) for n in names), *((end, w.instead, ()) for w in ways if w), *of]
 
     def _told_by(self, by: ColumnRef, subject: str) -> tuple[Callable, Callable]:
         """D56: who each counted row is and whose each of the other rows is, the other rows'
@@ -3539,6 +3721,15 @@ class Presence:
         return found[0] if len(found) == 1 else None
 
     def _tie(self, table_id: str, subject: str) -> Callable[[dict], tuple]:
+        names, told = self._tied_by(table_id, subject)
+        if not told:
+            return lambda r: tuple(r.get(c) for c in names)
+        here = self.data.table(table_id)
+        return lambda r: tuple(who_is(row_identity(here, c), r, c) for c in names)
+
+    def _tied_by(self, table_id: str, subject: str) -> tuple[list[str], bool]:
+        """The columns a table's rows name their subject by, and whether by who a row is in them
+        (D22)."""
         data = self.data
         if table_id == subject:
             joins = [j for j in data.joins if j.parent_table == subject]
@@ -3547,20 +3738,16 @@ class Presence:
                 joins = [self._joined(elsewhere, subject)]
             own = self._own_key(table_id)
             if not joins and own is not None:
-                return lambda r: (r.get(own),)
+                return [own], False
             counted = self._counted_identifier(table_id)
             if not joins and counted is not None:
                 # Who each row is by it, as the figure counts it (D22).
-                ident = row_identity(data.table(table_id), counted)
-                return lambda r: (who_is(ident, r, counted),)
+                return [counted], True
             if not joins:
                 raise uncovered("rows_in.tie", subject)
-            columns = sorted(p for _, p in joins[0].pairs)
-            mine = data.table(table_id)
-            return lambda r: tuple(who_is(row_identity(mine, c), r, c) for c in columns)
+            return sorted(p for _, p in joins[0].pairs), True
         pairs = sorted(self._joined(table_id, subject).pairs, key=lambda p: p[1])
-        here = data.table(table_id)
-        return lambda r: tuple(who_is(row_identity(here, c), r, c) for c, _ in pairs)
+        return [c for c, _ in pairs], True
 
     def _joined(self, table_id: str, subject: str) -> JoinKnowledge:
         """The join a table's rows name their subject by: the one there is, or the one to its
@@ -3726,7 +3913,8 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         if not data.reaches(f.table, table, list(via)):
             raise Undefined("measure.filter_table", table)
     _columns_kinds(data, [*question, *f.conditions])
-    rows = [r for r in rows if all(condition_holds(data, f.table, r, c) for c in question)]
+    holds = _holds_picked_last if f.once else condition_holds
+    rows = [r for r in rows if all(holds(data, f.table, r, c) for c in question)]
     if spec.windows:
         points = Points(ctx)
         for w in spec.windows:
@@ -3739,7 +3927,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     for ri in spec.rows_in:
         presence = Presence(ctx, f.table, ri)
         rows = [r for r in rows if presence.of(r) is ri.present]
-    own = [all(condition_holds(data, f.table, r, c) for c in f.conditions) for r in rows]
+    own = [all(holds(data, f.table, r, c) for c in f.conditions) for r in rows]
     if f.window is not None:
         points = Points(ctx)
         if not data.reaches(f.table, f.window.column.table, f.window.column.via):
@@ -3909,6 +4097,11 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
         read = (lambda r: who_is(f.who, r, f.column)) if f.agg == "count_distinct" else None
         read = read or (lambda r: r.get(f.column))
         values = [v for v in (read(c.row) for c in counted) if v is not None]
+    if f.once:
+        # D60: the things with a row that holds what is counted.
+        made = f.between is not None
+        held = [c.row for c in counted if (c.gap if made else c.row.get(f.column, 1)) is not None]
+        values = list({tuple(r[name] for name in f.once) for r in held})
     agg = f.agg
     if not counted:
         return EMPTY if agg in ("count", "count_distinct", "sum") else None
@@ -6177,6 +6370,68 @@ def _spans_read(data: Data, ctx: Context, dims: list[DimRead], f: Figure) -> set
     return {*read, *((w.column.table, w.column.column) for w in windows)}
 
 
+def _things_counted(ctx: Context, dims: list[DimRead], f: Figure, kept: Any) -> None:
+    """D60: whether the figure counts the things some of its rows are kept one of each of, each
+    once, by all that is asked of them, and what two of its counts may share (Figure.once).
+    `kept`: the breakdowns it is told by (None: every one, D34)."""
+    data, spec = ctx.data, said_of(ctx.data, ctx.spec, f.table)
+    if not any(x.by is None for x in _one_rows([spec.filters, spec.dimensions, *_written_of(f)])):
+        return
+    groups: list[Ref] = []
+    labels: list[Ref] = []
+    chosen = [b.when for case in _cases(f.expression) for b in case.branches]
+    for i, (dr, d) in enumerate(zip(dims, spec.dimensions, strict=True)):
+        if kept is not None and i not in kept:
+            continue
+        if dr.kind == "labels":
+            whens = [b.when for b in d.labels.branches]
+            chosen += whens
+            labels += [ref for when in whens for ref in _asked_beside(data, when)]
+        elif dr.kind == "rows_in":
+            groups += Presence(ctx, f.table, d.rows_in).asked_of(f.table)
+        elif dr.kind == "own_time":
+            groups.append((f.table, _own_time_column(data, dr, f) or need_own_time(f), ()))
+        else:
+            groups.append((d.table, d.column, d.via))
+            who = row_identity(data.table(d.table), d.column) if dr.kind == "plain" else None
+            groups += [(d.table, who.instead, d.via)] if who is not None else []
+    own = [ref for ri in f.rows_in for ref in Presence(ctx, f.table, ri).asked_of(f.table)]
+    counts = f.agg == "count" and f.gap is None
+    if counts and f.column is not None and not _never_null(data.table(f.table), f.column):
+        own.append((f.table, f.column, ()))
+    beside = [*groups, *own]
+    for ri in spec.rows_in:
+        beside += Presence(ctx, f.table, ri).asked_of(f.table)
+    if ctx.period is not None and (on := f.time) is not None:
+        dated = isinstance(on, ParentDate)
+        beside.append((on.table, on.column, on.via) if dated else (f.table, on, ()))
+    if f.gap is not None:
+        beside += [(f.table, f.gap.by, ()), (f.table, f.gap.per, ())]
+    asked = [*spec.filters, *f.conditions]
+    once = _counted_once(data, f.table, asked, chosen, beside, counts)
+    if not once:
+        if spec.windows or f.window or spec.during or spec.near or (counts and f.between):
+            raise uncovered("plan.unplanned", "a row picked in no order beside this")
+        return
+    f.once = tuple(once[0].each)
+    f.spread = not _of_the_thing(data, once, [*groups, *labels])
+    shared = [c.one_row for c in _flat(spec.filters) if _any_row(c)]
+    shared.append(once[0].model_copy(update={"among": []}))
+    for c in _flat(f.conditions):
+        its = c.one_row.among if _any_row(c) else [c]
+        own += [ref for inner in its for ref in _asked_beside(data, inner)]
+    f.mixed = f.window is not None or not _of_the_thing(data, shared, own)
+
+
+def _written_of(f: Figure) -> list[Any]:
+    return [f.conditions, f.expression]
+
+
+def _never_null(t: TableKnowledge, column: str) -> bool:
+    """A column of the table's counted key: every row has a value."""
+    return t.key_verified and column in t.key_columns
+
+
 def aggregated_answer(ctx: Context) -> Answer:
     """Single-table and drill-across answers are one definition: each figure's rows are
     grouped by the breakdown on their own (D12), and the groups of all figures are met."""
@@ -6211,6 +6466,7 @@ def aggregated_answer(ctx: Context) -> Answer:
         labels = [d.labels for d in spec.dimensions]
         held = [spec.filters, f.conditions, f.expression, labels]
         _refuse_dated_by_order(held, _spans_read(data, ctx, dims, f))
+        _things_counted(ctx, dims, f, keeps.get(f.index))
     derived = [f for f in resolved if isinstance(f, DerivedFigure)]
     labelled = [f for f in resolved if isinstance(f, LabelFigure)]
     for d in derived:
@@ -6854,7 +7110,8 @@ def _check_derived(
         return adds
 
     def in_its_row(f: Figure) -> bool:
-        return additive(data, f, along_time=False, periodised=several_days(f))
+        periods = several_days(f)
+        return additive(data, f, along_time=False, periodised=periods, in_its_row=True)
 
     if op == "share":
         within = d.derive.within

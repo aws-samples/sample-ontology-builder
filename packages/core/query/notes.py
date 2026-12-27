@@ -60,6 +60,11 @@ KO = {
     "having.of_rows": "{condition}인 행의 {figure}",
     "having.made": "{left} {op} {right}",
     # The one row kept of each thing where no order says which (definition table cond.one_row).
+    "one_row.once": "{measure}: {each}이(가) 같은 행은 한 번만 셌습니다.",
+    "one_row.once_per_group": (
+        "{measure}: {each}이(가) 같은 행은 그룹마다 한 번만 셌습니다. 같은 것이 여러 그룹에 "
+        "들 수 있어, 그룹별 값을 더하면 전체보다 클 수 있습니다."
+    ),
     "one_row.unordered": (
         "{table}은(는) {each}마다 한 행만 셌습니다. 어느 행인지 정하는 순서가 없어 {key}이(가) "
         "가장 작은 행을 골랐으므로, {columns}에서 나온 값은 고른 행에 따라 달라질 수 있습니다."

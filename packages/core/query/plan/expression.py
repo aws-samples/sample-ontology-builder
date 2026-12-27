@@ -216,9 +216,9 @@ def _one_row(
     """Definition table cond.one_row: the row kept of each thing, picked among its table's rows
     as they are counted. Rows alike in every column said are told apart by the columns the
     analysis counted one row of each of, the way of the first said; where none is said the least
-    of them, and none counted either refused, a different row each time. Not planned: a table of
-    dated partitions (which of its days the thing's rows are of), an inner query's rows, a
-    condition the rows are picked among on another table's column or on a row kept so."""
+    of them, or none is picked (any_row). Not planned: a table of dated partitions (which of its
+    days the thing's rows are of), an inner query's rows, a condition the rows are picked among on
+    another table's column or on a row kept so."""
     table = _table(snapshot, x.table)
     if table.id == "over" or table.temporal_partition_keys:
         raise Unsupported("plan.unplanned", field=field)
@@ -232,13 +232,6 @@ def _one_row(
     key = table.key_columns if table.key_verified else next(iter(table.unique_sets), [])
     keyed = bool(key) and set(key) <= {c.name for c in table.columns}
     each = tuple(read(name) for name in x.each)
-    if x.by is None and not keyed:
-        raise ResolveError(
-            "condition.one_row_order",
-            table=table.id,
-            table_label=table.label or table.id,
-            each=", ".join(c.label for c in each),
-        )
     said = [(read(name), least) for name, least in x.order()]
     rest = [(read(name), x.earliest or x.by is None) for name in (key if keyed else [])]
     among = []

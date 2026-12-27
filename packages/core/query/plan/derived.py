@@ -470,7 +470,9 @@ def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
         if d.op not in _WHAT:
             continue
         for m in _amounts(spec, d):
-            kind = "non_additive" if m.divided_by is not None else m.additivity.kind
+            # Things counted once in each of two figures are fewer together (cond.one_row).
+            again = m.once is not None and (m.once.mixed if d.op == "sum" else m.once.spread)
+            kind = "non_additive" if m.divided_by is not None or again else m.additivity.kind
             said = {"measure": d.label, "of": m.label, "what": _WHAT[d.op]}
             # One group's value not known leaves what the groups come to unknown as well
             # (measure.when_missing); the sum of two figures of one group is empty with it.
