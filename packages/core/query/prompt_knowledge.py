@@ -2,6 +2,7 @@
 
 from collections import defaultdict, deque
 from collections.abc import Iterable
+from typing import Any
 
 from core.knowledge.json_columns import FieldColumn, field_columns
 from core.knowledge.model import (
@@ -23,15 +24,18 @@ SHOWN_DESCRIPTION = 1000
 
 def description_shown(
     snapshot: KnowledgeSnapshot, table: TableKnowledge, column: ColumnKnowledge
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """A column's description as the answer prompts (intent.catalog, direct.catalog)
     show it: every column's on a source an approved context describes, a JSON field's
     explicit dictionary entry, and a code column's (its role a code, or its values
     labelled or of a code list). Beside it, the document its codes' meanings are of: the
-    description was written before the document was read, and may say no one knows them.
+    description was written before the document was read, and may say no one knows them;
+    and what the documents say of the column by its name (documents_say).
     The reader sees only their columns (firewall.visible)."""
     coded = column.role == "code" or bool(column.value_labels) or bool(column.code_domain)
-    by = labels_from(snapshot, table.id, column.name) if column.value_labels else {}
+    by: dict[str, Any] = documents_say(snapshot, table.id, column.name)
+    if column.value_labels:
+        by |= labels_from(snapshot, table.id, column.name)
     if column.description and (
         table.source_id in snapshot.source_context or coded or isinstance(column, FieldColumn)
     ):
@@ -56,6 +60,14 @@ def source_says(column: ColumnKnowledge) -> dict[str, str]:
     if isinstance(column, FieldColumn) or not column.source_description.strip():
         return {}
     return {"source_says": column.source_description[:SHOWN_SOURCE]}
+
+
+def documents_say(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, Any]:
+    """What the documents say of a column by its own name, each with whose words they are: beside
+    what the catalog and its source say of it, in the place of neither
+    (knowledge/columns_told)."""
+    told = snapshot._document_columns.get(f"{table_id}.{column}")
+    return {"document_says": told} if told else {}
 
 
 def labels_from(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, str]:

@@ -140,7 +140,7 @@ from core.query.held import HeldDefinition, OpenClass, Since
 from core.query.in_force import only_from
 from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, own_numbers, said_numbers, written_numbers
-from core.query.prompt_knowledge import description_shown, source_says
+from core.query.prompt_knowledge import description_shown, documents_say, source_says
 from core.query.same_figures import (
     classes_alike,
     conditions_alike,
@@ -1494,8 +1494,12 @@ def held_to_words(
     named_codes = {
         (t.id, c.name, v) for t in view.tables for c in t.columns for v in c.value_labels
     }
-    shortened = _shortened(view, reading, named_codes, whole)
-    meant = _meant(reading, named_codes, whole) | shortened.keys()
+    # What the documents say of the very columns it reads: which value of one means what the
+    # words say, or none. It is no word of how the number is made.
+    of_columns = [said for _, said in _columns_said(view, reading)]
+    known = "\n".join([whole, *of_columns])
+    shortened = _shortened(view, reading, named_codes, known)
+    meant = _meant(reading, named_codes, known) | shortened.keys()
     # Of rows gathered as the words do not say there is no calculation: all that is wrong with
     # what was written is told at once.
     astray = [] if things is None else [Fault(*told) for told in things.told]
@@ -1531,11 +1535,13 @@ def held_to_words(
         *([] if same is not False else [_FORMULA_APART]),
         *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
         *_filled(reading),
-        *_numbers(view, d, named, reading, same is True, rules, done, named_codes, meant),
+        *_numbers(
+            view, d, named, reading, same is True, rules, [*done, *of_columns], named_codes, meant
+        ),
         *([] if held is None else _names(view, d, named, reading, held)),
         *_called(reading, whole),
         *_rest(reading, whole),
-        *_values(view, d, named, reading, whole, meant, [r.quote or r.says for r in carried]),
+        *_values(view, d, named, reading, known, meant, [r.quote or r.says for r in carried]),
         *_of_another(view, (d, *named), reading, rules, use, named_codes),
         *_unheld(view, reading),
         *undated,
@@ -2454,8 +2460,9 @@ def _numbers(
 ) -> list[Fault]:
     """The numbers written that no words say, those the words say that it leaves unsaid, and
     a clause quoted that is not theirs. `formula_same`: the arithmetic's own are held by the
-    value it computes. `done`: the words of the rules carried out, whose numbers it may write
-    (one it leaves unsaid is not told: a rule may be carried out with fewer). `meant`: the
+    value it computes. `done`: the words of the rules carried out and those of the columns it
+    reads, whose numbers it may write (one it leaves unsaid is not told: a rule may be carried
+    out with fewer, and a column's line tells more than is read of it). `meant`: the
     codes the words mean, a number itself said by them where rows are kept by it."""
     from core.query.definition_choice import word_forms
 
@@ -2980,8 +2987,9 @@ def _added_up(view: KnowledgeSnapshot, reading: Reading) -> list[State]:
 
 def _day_s_own(view: KnowledgeSnapshot, reading: Reading) -> list[tuple[str, str]]:
     """The columns of the numbers it adds up over their days that the catalog shows as the
-    reading quotes them in `days_added`: their label, what is said of them, or their source's
-    words. One of those a sum is made of is enough: sales, and what was taken back of them."""
+    reading quotes them in `days_added`: their label, what is said of them, their source's
+    words or a document's. One of those a sum is made of is enough: sales, and what was taken
+    back of them."""
     said = (reading.record.days_added or "").strip()
     found = []
     for x in _added_up(view, reading) if said else []:
@@ -2989,6 +2997,7 @@ def _day_s_own(view: KnowledgeSnapshot, reading: Reading) -> list[tuple[str, str
         column = next(c for c in table.columns if c.name == x.column)
         shown = {**description_shown(view, table, column), **source_says(column)}
         words = [column.label, shown.get("description", ""), shown.get("source_says", "")]
+        words += [each["says"] for each in shown.get("document_says", [])]
         if x.table == x.of and _written_in(said, _flat("\n".join(words))):
             found.append((x.table, x.column))
     return found
@@ -3074,6 +3083,16 @@ def _begins(code: str, words: str) -> bool:
     return code.isalpha() and len(code) < len(words) and _flat(words).startswith(_flat(code))
 
 
+def _columns_said(view: KnowledgeSnapshot, reading: Reading) -> list[tuple[tuple[str, str], str]]:
+    """What the documents say of each column a reading reads, by the column's own name."""
+    read_ = dict.fromkeys(column for p in reading.parts() for column in _read_columns(p))
+    return [
+        (column, each["says"])
+        for column in read_
+        for each in documents_say(view, *column).get("document_says", [])
+    ]
+
+
 def _source_words(view: KnowledgeSnapshot, table: str, column: str) -> str:
     """What the source says of a column: of a field of a JSON column, what it says of that."""
     from core.knowledge.json_columns import field_of
@@ -3097,8 +3116,9 @@ def _grounds(
 ) -> list[str]:
     """What the reading took from the data and not from the words (`whole`), as it is kept for
     whoever reviews it: a column it reads for a name of the written formula that no column has,
-    where the source gives the column that name, a code read as the short form of its words, and
-    a number added up over its days as the catalog alone tells of it."""
+    where the source gives the column that name, a column it reads that a document says of by
+    its own name, a code read as the short form of its words, and a number added up over its
+    days as the catalog alone tells of it."""
     names = {t.id: t.name for t in view.tables}
     read_ = dict.fromkeys(column for p in reading.parts() for column in _read_columns(p))
     held = {c.name.rpartition(".")[2].casefold() for t in view.tables for c in t.columns}
@@ -3109,6 +3129,10 @@ def _grounds(
         for table, column in read_
         for name in told
         if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", _source_words(view, table, column))
+    ]
+    said += [
+        f"{names.get(table, table)}.{column}: {words}"
+        for (table, column), words in _columns_said(view, reading)
     ]
     said += [
         f"{names.get(table, table)}.{column} = {value}: {words}"

@@ -1069,7 +1069,7 @@ class ColumnsKept(NamedTuple):
     # What they are called (casefolded), and none of those the person sees is: the tables
     # that have each, by id, with their own names.
     names: Mapping[str, Mapping[str, str]]
-    # Of those, the ones the catalog writes as no word of a sentence is (_CODED).
+    # Of those, the ones the catalog writes as no word of a sentence is (CODED).
     coded: frozenset[str]
     # The fields of those of JSON, by their own keys: a name where a formula is written of
     # it, for a sentence says such words too (total, status, communication).
@@ -1091,7 +1091,7 @@ def columns_kept(whole: KnowledgeSnapshot, seen: KnowledgeSnapshot) -> ColumnsKe
     names, tables = none_of_theirs(columns), {t.id: t.name.casefold() for t in whole.tables}
     return ColumnsKept(
         {n: {table: tables[table] for table, _ in columns[n]} for n in names},
-        frozenset(n for n in names if any(_CODED.search(c) for _, c in columns[n])),
+        frozenset(n for n in names if any(CODED.search(c) for _, c in columns[n])),
         frozenset(none_of_theirs(fields)),
         frozenset(
             (t.id, c.name)
@@ -1115,7 +1115,7 @@ def _field_keys(snapshot: KnowledgeSnapshot) -> dict[str, list[tuple[str, str]]]
 
 
 # A name as no word of a sentence is written: fee_amt, st2, EntropyVal. STATUS is one too.
-_CODED = re.compile(r"_|\d|[a-z][A-Z]")
+CODED = re.compile(r"_|\d|[a-z][A-Z]")
 # A column written with its table (visits.site), a name before each dot and after it.
 _WITH_ITS_TABLE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\.(?=([A-Za-z_][A-Za-z0-9_]{2,}))")
 
@@ -1128,7 +1128,7 @@ def _names_kept(kept: ColumnsKept, d: DocumentDefinition) -> bool:
     A structure says what the words mean, but for its formula's names and the words beside it
     or beside its calculation (left_out): each of those may be any column's name, or a JSON
     field's. Of the rest a word is a column's name where the structure reads the table that
-    has it, or where it can be nothing else (_CODED, visits.site): "a rejected quantity over
+    has it, or where it can be nothing else (CODED, visits.site): "a rejected quantity over
     5% of that ordered" says nothing of the `quantity` of the stock (2026-12-25). In words no
     structure says, or one says a part of alone, any column's name may be what they are read
     of."""
@@ -1150,7 +1150,7 @@ def _names_kept(kept: ColumnsKept, d: DocumentDefinition) -> bool:
     read |= {str(r.get("rows")) for r in d.structure.get("reads") or []}
     with_table = {(a.casefold(), b.casefold()) for a, b in _WITH_ITS_TABLE.findall(stated)}
     return any(
-        _CODED.search(m)
+        CODED.search(m)
         or m.casefold() in kept.coded
         or not read.isdisjoint(tables)
         or any((name, m.casefold()) in with_table for name in tables.values())

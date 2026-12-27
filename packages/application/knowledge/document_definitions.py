@@ -42,6 +42,7 @@ from core.documents.listed_values import of_their_lists
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement
 from core.documents.resolve import normalized
 from core.knowledge.codes_told import places_read, places_told
+from core.knowledge.columns_told import columns_told
 from core.knowledge.concepts import entity_iri
 from core.knowledge.definition_structure import (
     MOST_TABLES,
@@ -78,6 +79,7 @@ from core.knowledge.document_definitions import (
     first_passage,
     formulas,
     metrics_named,
+    read_by,
     rebased,
     shares_head,
     still_held,
@@ -2163,7 +2165,9 @@ def counted_with(
     words compute whose word this one's definitions or `rules` (what its rules say) say, or
     that names a word they say, or reads a code they say the meaning of. Such a figure is read
     with the rules of both (application/documents/calculation_readings), and one read before
-    this document was published no longer is. `place`: gives definitions the passages they are
+    this document was published no longer is. Where this one says what columns are by their
+    names, so is each that reads one of them, and each nothing is held of: what a column is may
+    be all that it asks. `place`: gives definitions the passages they are
     read in (application/documents/passages), asked for those whose quotes name none."""
     from core.query.definition_choice import definitions_said
     from core.query.document_calculation import own_words
@@ -2190,8 +2194,16 @@ def counted_with(
         if d.document_id == document.id or (d.word in of_rules and len(at) > 1)
     }
 
+    columns = {
+        at
+        for at, those in columns_told(current, every).items()
+        if any(said.document_id == document.id for said in those)
+    }
+
     def reads(d: DocumentDefinition) -> bool:
         held = d.calculation and d.calculation.held
+        if columns and (held is None or any(at[:2] in columns for at in read_by(held))):
+            return True
         return not codes.isdisjoint(places_read([d.structure, d.partial, held]))
 
     def changed(of: list[DocumentDefinition]) -> dict[str, None]:

@@ -76,12 +76,14 @@ from core.documents.definition_rules import (
 from core.documents.given_rules import plain
 from core.documents.model import DocumentAnalysis
 from core.knowledge.codes_told import Place, places_read, places_told
+from core.knowledge.columns_told import columns_told, with_columns_told
 from core.knowledge.document_definitions import (
     QUOTED,
     CalculationLack,
     DocumentDefinition,
     ReadCalculation,
     one_passage,
+    read_by,
     together,
     with_document_labels,
 )
@@ -333,10 +335,13 @@ class CalculationReader:
         beside.sort(key=as_written)  # their rows are kept by ids, which are drawn
         # Which of all their words a text says: read once for every definition.
         words_said = definitions_said(snapshot, [o.word for o in others])
-        # The catalog's codes by the names the documents give them, this one's now among them.
+        # The catalog's codes by the names the documents give them, this one's now among them,
+        # and its columns each with what they say of it by its name.
         labelled = snapshot.model_copy()
         labelled._document_definitions = others
-        known = with_document_labels(labelled)
+        of_columns = columns_told(snapshot, others)
+        known = with_columns_told(with_document_labels(labelled), of_columns)
+        every_line = sorted(of_columns.items())
 
         def named_by(
             d: DocumentDefinition, related: list[DocumentDefinition]
@@ -470,10 +475,30 @@ class CalculationReader:
             by = {"of_words": of_words, "of_codes": sorted(of_codes), "taken_from": taken}
             return rules, {"rules_of": read_in, "rules_in": files, **by}
 
+        def columns_elsewhere(held: Any) -> set[str]:
+            """The other documents that alone say what a column a calculation reads is, by its
+            name (columns_told)."""
+            read = {(table, column) for table, column, _ in read_by(held) if column}
+            by = [{said.document_id for said in of_columns.get(at, ())} for at in read]
+            return {at for those in by if document not in those for at in those}
+
+        def with_tellers(looked_for: dict[str, Any], *held: Any) -> dict[str, Any]:
+            """What a definition was read with, those documents among them: one that says
+            another thing of a column now is as one that rules otherwise now."""
+            if "rules_of" not in looked_for:
+                return looked_for
+            read_in, files = dict(looked_for["rules_of"]), dict(looked_for["rules_in"])
+            for at in sorted({at for each in held for at in columns_elsewhere(each)}):
+                if at not in read_in and (analysis := analysed(at)) is not None:
+                    its = self.documents.get(project, at)
+                    read_in[at], files[at] = analysis.version, its.sha256 if its else ""
+            return {**looked_for, "rules_of": read_in, "rules_in": files}
+
         def named_elsewhere(held: Any) -> set[str]:
             """The other documents that alone say what a code of a calculation is: neither this
-            one names it nor the catalog its column's (with_document_labels)."""
-            found: set[str] = set()
+            one names it nor the catalog its column's (with_document_labels); and those that
+            alone say what a column of it is."""
+            found = columns_elsewhere(held)
             for at in places_read(held):
                 those = {by for by, _ in telling().get(at, ())} if len(at) > 1 else set()
                 if document not in those and at[:2] not in labelled_itself():
@@ -517,7 +542,8 @@ class CalculationReader:
         def stands_still(one: _Asked, result: ReadCalculation) -> ReadCalculation:
             """What was read of it now, or what was before where that stands."""
             _, looked_for = with_rules[id(one.d)]
-            now = result.model_copy(update=looked_for)
+            before = [p.calculation.held for p in one.d.parts if p.calculation is not None]
+            now = result.model_copy(update=with_tellers(looked_for, result.held, *before))
             stood = standing(snapshot, one.d, now, one.related)
             return result if stood is now else stood
 
@@ -543,7 +569,7 @@ class CalculationReader:
                 for o in [one.d, *one.named]
             ]
             under = [headings()] if len(one.d.parts) > 1 else []
-            looked_for["given"] = fingerprint([words, rules, *under])
+            looked_for["given"] = fingerprint([words, rules, *under, *every_line])
             one.key = f"{prefix}/calculations/{fingerprint([basis, words, rules, *under])}.json"
             return None
 
@@ -595,10 +621,12 @@ class CalculationReader:
             if result is None:
                 return False
             _, looked_for = with_rules[id(one.d)]
-            if result.held is not None and "taken_from" in looked_for:
-                of = [*looked_for["taken_from"], *sorted(named_elsewhere(result.held))]
-                looked_for["taken_from"] = list(dict.fromkeys(of))
-                result = result.model_copy(update=looked_for)
+            if result.held is not None:
+                told = sorted(named_elsewhere(result.held))
+                if told or "taken_from" in looked_for:
+                    of = [*looked_for.get("taken_from", []), *told]
+                    looked_for["taken_from"] = list(dict.fromkeys(of))
+                result = result.model_copy(update=with_tellers(looked_for, result.held))
             keep(one.d, stands_still(one, result))
             return True
 
