@@ -76,6 +76,7 @@ from core.documents.definition_rules import (
     LimitSaid,
     Rule,
     changing,
+    of_days,
     rule_of,
     rules_limiting,
     rules_on,
@@ -590,27 +591,31 @@ class CalculationReader:
             return {at for of in each if document not in of for at in of}
 
         @cache
-        def changing_in(document_id: str) -> set[str]:
-            """What the rules of a document say that make a number another whatever is asked."""
+        def left_in(document_id: str) -> tuple[set[str], set[str]]:
+            """What the rules of a document say that make a number another whatever is asked, and
+            what those do that say which day a row is of."""
             if (held := stated(document_id)) is None or held[1] is None:
-                return set()
-            return changing(held[0].statements, held[1])
+                return set(), set()
+            page, bearings = held[0].statements, held[1]
+            return changing(page, bearings), of_days(page, bearings)
 
         def left_by(its: _Ruled, read: ReadCalculation) -> list[RuleLeft]:
-            """The rules of the word that make a calculation another number and that it leaves to
-            what is asked, each with the other documents that say it where this one does not."""
+            """The rules of the word that make a calculation another number, or say which day a
+            row is of, and that it leaves to what is asked, each with the other documents that say
+            it where this one does not."""
             numbers: dict[str, list[int]] = defaultdict(list)
             for n, rule in enumerate(its.rules, 1):
                 if not rule.about:
                     numbers[rule.says].append(n)
-            read_with = its.looked_for.get("rules_of", ())
-            changes = {says for at in read_with for says in changing_in(at)}
+            each_says = [left_in(at) for at in its.looked_for.get("rules_of", ())]
+            changes = {says for changing_it, _ in each_says for says in changing_it}
+            days = {says for _, its_days in each_says for says in its_days} - changes
             found = []
             for says, those in numbers.items():  # two documents may say one rule
-                if says in changes and {*those} <= {*read.asked}:
+                if says in changes | days and {*those} <= {*read.asked}:
                     by = [its.said_by[n - 1] for n in those]
                     of = [] if [] in by else [*dict.fromkeys(at for each in by for at in each)]
-                    found.append(RuleLeft(says=says, of=of))
+                    found.append(RuleLeft(says=says, of=of, of_day=says in days))
             return found
 
         @cache

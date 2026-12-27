@@ -139,7 +139,19 @@ def changing(statements: Sequence[DocumentStatement], bearings: DocumentBearings
     """What the rules of a document say (Rule.says) that make a number another whatever is asked
     of it. One a reading leaves to the question all the same ("those open on that day") is none
     of what it computes, and is to be said beside it."""
-    those = {b.statement for b in bearings.bearings if b.role in _CHANGES}
+    return _said_as(statements, bearings, _CHANGES)
+
+
+def of_days(statements: Sequence[DocumentStatement], bearings: DocumentBearings) -> set[str]:
+    """What those say that put a row in a period: the day it is of, a calendar, a time zone. The
+    number is the same by them until a question names a period."""
+    return _said_as(statements, bearings, frozenset({"date"}))
+
+
+def _said_as(
+    statements: Sequence[DocumentStatement], bearings: DocumentBearings, roles: Collection[Role]
+) -> set[str]:
+    those = {b.statement for b in bearings.bearings if b.role in roles}
     return {rule_of(s).says for s in statements if s.id in those}
 
 

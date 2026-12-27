@@ -133,6 +133,9 @@ class RuleLeft(BaseModel):
     # The other documents that say it, where the definition's own does not: who may not read them
     # is given what is computed without it.
     of: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # It says which day puts a row in a period, and the number is the same by it until one is
+    # asked of: who is given the documents' rules of their tables has it there.
+    of_day: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class ReadCalculation(BaseModel):
@@ -196,11 +199,12 @@ class ReadCalculation(BaseModel):
     # The other documents that define its word and were read to nothing held, or to another
     # figure: while one of them says the word, this one is not used.
     otherwise: list[str] = Field(default=[], exclude_if=lambda v: not v)
-    # The rules that make it another number and are none of it: every reading it was held by left
-    # them to what is asked. Told beside it to whoever writes a question's query.
+    # The rules that make it another number, or say which day a row is of, and are none of it:
+    # every reading it was held by left them to what is asked. Told beside it to whoever writes a
+    # question's query.
     not_in_it: list[RuleLeft] = Field(default=[], exclude_if=lambda v: not v)
     # Of the rules it was read with, the numbers of all that are left so. A reading's alone: which
-    # of them make it another number is `not_in_it`.
+    # of them are told is `not_in_it`.
     asked: list[int] = Field(default=[], exclude_if=lambda v: not v)
 
     # Of the rules it was read with, the numbers of those something of it is of, by any of the

@@ -692,18 +692,30 @@ TO_THE_QUESTION = {
 }
 
 
-@pytest.mark.parametrize(("role", "is_kept"), [("counts", True), ("once", True), ("date", False)])
+# What the guide's rules say of the computing and what the memo's do; then of the guide's own, of
+# the one both say and of the memo's own, whether it is one of a day (None: it is not kept).
+@pytest.mark.parametrize(
+    ("guides", "memos", "of_a_day"),
+    [
+        ("counts", "once", (False, False, False)),
+        ("counts", "date", (False, False, True)),
+        ("date", "date", (True, True, True)),
+        ("date", "shown", (True, True, None)),
+        ("shown", "belongs", (None, None, None)),
+    ],
+)
 @pytest.mark.parametrize("lang", TO_THE_QUESTION)
 def test_a_rule_left_to_the_question_is_kept_beside_what_is_computed_with_whose_it_is(
-    reader, monkeypatch, lang, role, is_kept
+    reader, monkeypatch, lang, guides, memos, of_a_day
 ):
     """A handbook counts what is still open on the day asked of, and every reading left that to the
     question: the figure was held of all there is, and nothing told whoever asked that there was a
-    rule (2026-12-28). The day a row is in, and how a figure is shown, any question has to say."""
+    rule (2026-12-28). One of the day a row is in is told apart; how a figure is shown, any
+    question has to say."""
     (word, other), ours, theirs, both, passing = TO_THE_QUESTION[lang]
     reader.documents.put_new(published("memo"))
-    ruled(reader, "guide", {ours: word, both: word}, role=role)
-    ruled(reader, "memo", {theirs: word, both: word, passing: other}, role=role)
+    ruled(reader, "guide", {ours: word, both: word}, role=guides)
+    ruled(reader, "memo", {theirs: word, both: word, passing: other}, role=memos)
     mine = definition(word).model_copy(update={"candidate_id": "c0"})
     memo = [
         definition(w, "memo").model_copy(update={"candidate_id": f"c{n}"})
@@ -716,14 +728,16 @@ def test_a_rule_left_to_the_question_is_kept_beside_what_is_computed_with_whose_
         given.append([(r.says, r.about) for r in rules])
         return summed(d, asked=[*range(1, len(rules) + 1)])
 
-    def left() -> list[tuple[str, list[str]]]:
+    def left() -> list[tuple[str, list[str], bool]]:
         [found] = reader(KNOWN, [mine], records)
         assert found.calculation.held is not None and found.calculation.asked == []
-        return [(r.says, r.of) for r in found.calculation.not_in_it]
+        return [(r.says, r.of, r.of_day) for r in found.calculation.not_in_it]
 
     monkeypatch.setattr(module.dc, "read", read)
     # The memo is named where it alone says the rule: who may not read it is told nothing of it.
-    kept = [(ours, []), (both, []), (theirs, ["memo"])] if is_kept else []
+    whose = {ours: [], both: [], theirs: ["memo"]}
+    each = zip(whose.items(), of_a_day, strict=True)
+    kept = [(says, of, day) for (says, of), day in each if day is not None]
     assert left() == kept
     assert given == [[(ours, ""), (both, ""), (theirs, ""), (both, ""), (passing, other)]]
     # What was read is on file by the rules' numbers, and is as good the next time.
@@ -733,7 +747,7 @@ def test_a_rule_left_to_the_question_is_kept_beside_what_is_computed_with_whose_
     assert before.asked == [1, 2, 3, 4, 5] and before.not_in_it == []
     # One answered otherwise where the other document says it is not left to the question; and
     # one read before the numbers were kept says nothing of any.
-    for asked, now in (([1, 3, 4, 5], [kept[0], kept[2]] if is_kept else []), ([], [])):
+    for asked, now in (([1, 3, 4, 5], [r for r in kept if r[0] != both]), ([], [])):
         reader.files.put_json(at, before.model_copy(update={"asked": asked}).model_dump_json())
         assert left() == now and len(given) == 1
 

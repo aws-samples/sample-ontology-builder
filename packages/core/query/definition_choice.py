@@ -996,7 +996,9 @@ def _executable(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> HeldDefin
     held = by_code or as_read(snapshot, d, others)
     if by_code or held is None or d.calculation is None or not d.calculation.not_in_it:
         return held
-    left = [rule.says for rule in d.calculation.not_in_it]
+    # Who reads the whole data is given what the documents say of a day among their other rules
+    # (KnowledgeSnapshot._document_rules), and no one else is.
+    left = [r.says for r in d.calculation.not_in_it if snapshot._scoped or not r.of_day]
     return held.model_copy(update={"not_in_it": left})
 
 
