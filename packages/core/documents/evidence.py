@@ -72,6 +72,9 @@ class GivenRule(dict[str, str]):
     # Whether the question comes to it by its own words: it says what one of them means, bears
     # on what does, or is what that is computed with (given_rules._to_the_point).
     asked: bool = False
+    # Whether it was read to say which groups are shown, or what one of none shows (Sheet.groups):
+    # "a branch with no sale is listed all the same".
+    groups: bool = False
     # Its words in the project's other languages, as they were prepared
     # (kept_evidence.Said.texts): for the code to tell a word of the document's by, never
     # among what the writer reads.

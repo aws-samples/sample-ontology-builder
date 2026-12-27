@@ -303,6 +303,7 @@ def given_rules(
                 entries[n][i]["also_defined_in"] = "; ".join(others)
             entries[n][i]["says"] = says
             entries[n][i].of_tables, entries[n][i].asked = i in tied, i in met[n]
+            entries[n][i].groups = i in sheet.groups
             given.append(entries[n][i])
     return given
 

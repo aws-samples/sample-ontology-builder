@@ -986,6 +986,25 @@ def test_a_rule_of_what_is_asked_is_of_the_question_though_no_table_of_it_is_kno
     assert of_question({"says": "x"}) and of_question(GivenRule(says="x"))
 
 
+def test_a_rule_of_which_groups_are_shown_is_marked_for_the_code_alone():
+    book = sheet(
+        "book",
+        said("A loan is one item lent once.", "definition", word="Loan", about=["e"]),
+        said("A branch of no loan is listed all the same.", about=["e"]),
+        said("Loans of staff do not count.", about=["e"]),
+        links=[("e", "table", "dw.loans")],
+    )._replace(bears=((0, 1), (0, 2)), read=frozenset({1, 2}), groups=frozenset({1}))
+    found = given_rules(snapshot(), ["dw.loans"], [About(book)])
+    assert [(g.groups, of_question(g)) for g in found if isinstance(g, GivenRule)] == [
+        (False, True),
+        (True, True),
+        (False, True),
+    ]
+    # Never among what the writer reads, whose bytes are as they were.
+    assert not any("groups" in g for g in found)
+    assert GivenRule(says="x").groups is False
+
+
 def test_all_that_is_written_to_give_the_statements_is_bounded_too(monkeypatch):
     """Six hundred short definitions were written in 68,000 characters (2026-12-24)."""
     words_ = sheet("glossary", *(said(f"W{i}.", "definition", word=f"word {i}") for i in range(90)))

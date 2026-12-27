@@ -51,6 +51,8 @@ class Sheet(NamedTuple):
     bears: tuple[tuple[int, int], ...] = ()
     every: tuple[int, ...] = ()
     read: frozenset[int] = frozenset()
+    # Those read to say which groups are shown, or what one of none shows (its role "empty").
+    groups: frozenset[int] = frozenset()
 
 
 class Wanted(NamedTuple):
@@ -103,6 +105,7 @@ def sheet_of(
         ),
         bears=tuple((at[of], at[b.statement]) for b in known for of in b.on if of in at),
         every=tuple(at[b.statement] for b in known if b.every),
+        groups=frozenset(at[b.statement] for b in known if b.role == "empty"),
         read=frozenset(at[b.statement] for b in known),
     )
 

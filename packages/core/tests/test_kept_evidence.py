@@ -7,6 +7,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from rdflib import Dataset, URIRef
 
+from core.documents.bearings import Bearing, DocumentBearings
 from core.documents.evidence import TEXTS, document_graph_name, graph_evidence_rows, read_evidence
 from core.documents.kept_evidence import Wanted, kept_rows, sheet_of
 from core.documents.links import DocumentLinks, Link
@@ -203,8 +204,9 @@ def test_kept_rows_are_the_rows_the_graph_gives(documents, entities, words, item
     assert len(read_evidence(kept, words)) == len(read_evidence(from_graph, words))
 
 
-def linked(*statements: tuple[str, str], items: list[tuple[str, str]]):
-    """One document stating a rule of each entity, each linked to an item."""
+def linked(*statements: tuple[str, str], items: list[tuple[str, str]], roles=()):
+    """One document stating a rule of each entity, each linked to an item, and read to be of
+    those `roles` (None: not read)."""
     entities = [
         DocumentEntity(id=f"e{i}", name=name, concept="partner", mentions=[said(0)])
         for i, (name, _) in enumerate(statements)
@@ -243,7 +245,12 @@ def linked(*statements: tuple[str, str], items: list[tuple[str, str]]):
             for i, (kind, item) in enumerate(items)
         ],
     )
-    return sheet_of("d.pdf", analysis, links)
+    read = [Bearing(statement=f"s{i}", role=role) for i, role in enumerate(roles) if role]
+    known = DocumentBearings(
+        project_id="p", document_id="d", analysis_version=1, model="synthetic", created_at=NOW,
+        bearings=read,
+    )  # fmt: skip
+    return sheet_of("d.pdf", analysis, links, known if roles else None)
 
 
 def test_what_is_said_of_the_first_thing_asked_comes_first():
@@ -276,6 +283,21 @@ def test_what_documents_say_last_is_read_however_much_they_say():
     rows = kept_rows(SNAPSHOT, [Wanted(sheet._replace(said=pieces), items=[asked])])
     assert len(rows) == much + 1
     assert read_evidence(rows, ["매출"])[0].text == "매출은 취소를 뺀다"
+
+
+def test_what_is_read_to_say_which_groups_are_shown_is_told_from_the_other_rules():
+    """A table by partner lists one of no order too: read so when its document was, and no
+    question could tell it from the two hundred rules it was given among (2026-12-27)."""
+    rules = [
+        ("a", "Orders cancelled do not count."),
+        ("b", "A partner of no order is listed too, its sum left empty."),
+        ("c", "Sums are shown to one place."),
+        ("d", "A partner is a registered company."),
+    ]
+    items = [("table", "dw.vendor")] * len(rules)
+    sheet = linked(*rules, items=items, roles=["counts", "empty", "shown", None])
+    assert sheet.groups == {1} and sheet.read == {0, 1, 2}
+    assert linked(*rules, items=items).groups == frozenset()
 
 
 def test_an_item_the_knowledge_no_longer_holds_is_said_nothing_of():
