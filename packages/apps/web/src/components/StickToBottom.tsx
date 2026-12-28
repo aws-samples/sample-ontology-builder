@@ -22,32 +22,43 @@ export function useStickToBottom<T extends HTMLElement>(grown: DependencyList) {
   const [atEnd, setAtEnd] = useState(true);
   const stuck = useRef(true);
   const settled = useRef(0);
+  const top = useRef(0);
   const attach = useCallback((element: T | null) => {
     box.current = element;
     setShown(element);
   }, []);
 
+  const follow = useCallback(() => {
+    if (!box.current) return;
+    box.current.scrollTop = box.current.scrollHeight;
+    top.current = box.current.scrollTop;
+  }, []);
+
   const toEnd = useCallback(() => {
     stuck.current = true;
+    settled.current = performance.now() + SETTLES_MS;
     setAtEnd(true);
-    if (box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, []);
+    follow();
+  }, [follow]);
 
   useEffect(() => {
     const element = box.current;
     if (!element) return;
     const read = () => {
       const near = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_PX;
-      stuck.current = near;
-      setAtEnd(near);
+      // Going to the end is told a frame late, when more may have come below it: while
+      // what came is laid out, only going up leaves the end.
+      const up = element.scrollTop < top.current - 2;
+      if (up || element.scrollTop > top.current) top.current = element.scrollTop;
+      if (near || up || performance.now() >= settled.current) stuck.current = near;
+      setAtEnd(stuck.current);
     };
     element.addEventListener('scroll', read, { passive: true });
     return () => element.removeEventListener('scroll', read);
   }, [shown]);
 
   useEffect(() => {
-    const element = box.current;
-    if (element && stuck.current) element.scrollTop = element.scrollHeight;
+    if (stuck.current) follow();
     settled.current = performance.now() + SETTLES_MS;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, ...grown]);
@@ -55,16 +66,18 @@ export function useStickToBottom<T extends HTMLElement>(grown: DependencyList) {
   useEffect(() => {
     const element = shown;
     if (!element) return;
-    const size = new ResizeObserver(() => {
-      if (stuck.current && performance.now() < settled.current)
-        element.scrollTop = element.scrollHeight;
-    });
+    const settle = () => {
+      if (stuck.current && performance.now() < settled.current) follow();
+    };
+    const size = new ResizeObserver(settle);
     const watch = () => {
       for (const child of element.children) size.observe(child);
+      settle();
     };
     watch();
-    const added = new MutationObserver(watch);
-    added.observe(element, { childList: true });
+    // The button back to the end is one of them: Firefox leaves room for it, then not.
+    const children = new MutationObserver(watch);
+    children.observe(element, { childList: true });
     // What the reader opens grows downwards from where they pressed.
     const still = () => {
       settled.current = 0;
@@ -73,10 +86,10 @@ export function useStickToBottom<T extends HTMLElement>(grown: DependencyList) {
     for (const act of acts) element.addEventListener(act, still, { passive: true });
     return () => {
       size.disconnect();
-      added.disconnect();
+      children.disconnect();
       for (const act of acts) element.removeEventListener(act, still);
     };
-  }, [shown]);
+  }, [shown, follow]);
 
   return { attach, atEnd, toEnd };
 }

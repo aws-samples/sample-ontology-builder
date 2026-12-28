@@ -76,19 +76,35 @@ test('what came is followed while it is laid out, and not what the reader opens'
   now.mockReturnValue(900);
   grows(thread, 1000, sized);
   expect(thread.scrollTop).toBe(1000);
+  // That scroll is told only after more came below: the reader has not left the end.
+  thread.scrollTop = 800;
+  fireEvent.scroll(thread);
+  grows(thread, 1100, []);
+  fireEvent.scroll(thread);
+  expect(screen.queryByRole('button', { name: '맨 아래로' })).toBeNull();
+  grows(thread, 1100, sized);
+  expect(thread.scrollTop).toBe(1100);
 
   // A table opened under a press grows from where it was pressed.
   fireEvent.pointerDown(screen.getByText('2'));
   grows(thread, 1400, sized);
-  expect(thread.scrollTop).toBe(1000);
+  expect(thread.scrollTop).toBe(1100);
 
   // The next lines are followed again, for a while.
   fireEvent.click(screen.getByRole('button', { name: 'more' }));
   expect(thread.scrollTop).toBe(1400);
   grows(thread, 1500, sized);
   expect(thread.scrollTop).toBe(1500);
-  now.mockReturnValue(9000);
+  // Going up leaves the end at once, with no press in the thread (its scroll bar dragged).
+  thread.scrollTop = 1200;
+  fireEvent.scroll(thread);
   grows(thread, 1600, sized);
-  expect(thread.scrollTop).toBe(1500);
+  expect(thread.scrollTop).toBe(1200);
+  thread.scrollTop = 1400;
+  fireEvent.scroll(thread);
+  // Long after it came, nothing is followed.
+  now.mockReturnValue(9000);
+  grows(thread, 1700, sized);
+  expect(thread.scrollTop).toBe(1400);
   now.mockRestore();
 });
