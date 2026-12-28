@@ -139,6 +139,21 @@ class RuleLeft(BaseModel):
     of_day: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
+class CalculatedFrom(BaseModel):
+    """What a calculation was read from, each piece by its digest: whether it would be read from
+    anything else now (application/documents/calculation_readings)."""
+
+    # The checks, the model and what it is told to do and by what form.
+    by: str
+    # Its own words, those of the definitions beside them, and what they stand under.
+    words: str
+    # What the catalog says, the documents' own words among it: not of the columns it does not
+    # read, where they do not say its word either.
+    catalog: str
+    # The rules it was given.
+    rules: list[str]
+
+
 class ReadCalculation(BaseModel):
     """How a document's words compute a definition, read onto the catalog once and held to
     those words by code (core.query.document_calculation): what a question saying its word
@@ -188,6 +203,9 @@ class ReadCalculation(BaseModel):
     # The digest of all the words it was read from, its own and those given beside them: read
     # again from the same, another figure is another reading of them, no news.
     given: str = Field(default="", exclude_if=lambda v: not v)
+    # The same by piece, and what it was read by: read from just that it is not read again.
+    # Additive: absent, read before that was kept.
+    made_from: CalculatedFrom | None = Field(default=None, exclude_if=lambda v: v is None)
     # What a later reading of the same words computes, where that is another thing: neither is
     # surer, so this one stands (core.query.read_again) with the other kept beside it.
     read_anew: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -222,8 +240,9 @@ class ReadCalculation(BaseModel):
     in_it: list[RuleLeft] = Field(default=[], exclude_if=lambda v: not v)
 
     # Of the rules it was read with, the numbers of those something of it is of, by any of the
-    # readings it was held by (document_calculation.held_to_words). A reading's alone: which
-    # documents those are is `taken_from`. None: read before that was kept.
+    # readings it was held by (document_calculation.held_to_words); of what is not held, those
+    # that not every reading says change nothing of it. A reading's alone: which documents those
+    # are is `taken_from`. None: read before that was kept.
     carried: list[int] | None = Field(default=None, exclude_if=lambda v: v is None)
     # Of one not held: it is one sentence, and no rule of any document it was read with bears on
     # it. What was not held is then no more than that sentence says, and where that was read whole
