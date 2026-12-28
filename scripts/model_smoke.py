@@ -99,6 +99,7 @@ from core.knowledge.model import (
 from core.query import (
     direct,
     document_calculation,
+    document_repeats,
     intent,
     linking,
     measurement_source,
@@ -1432,6 +1433,29 @@ def bearings_said(value: Any) -> None:
         raise ValueError("the rule it was asked of is not answered")
 
 
+def entered_twice() -> list[DocumentStatement]:
+    """What the handbook says of the rows of its orders: which are none, and which are one."""
+    *_, rejected = stated()
+    words = "Two orders of one vendor on one day are one order entered twice, and count as one."
+    at = Evidence(segment=0, start=0, end=len(words), quote=words)
+    return [rejected, DocumentStatement(id="twice", kind="rule", text=words, evidence=at)]
+
+
+def read_repeats(client: Recorder, model: str) -> Any:
+    catalog = vendor_catalog()
+    shown = document_calculation.catalog_text(catalog)
+    ask = document_repeats.asking(client, model, shown, document_repeats.keys_text(catalog))
+    rules = entered_twice()
+    roles = {rule.id: role for rule, role in zip(rules, ("counts", "once"), strict=True)}
+    return document_repeats.read(rules, {0: "Orders"}, roles, catalog, ask)
+
+
+def repeats_said(value: Any) -> None:
+    """An answer of the tool's form that says what the handbook's rule of repeated rows is."""
+    if 2 not in {rule.n for rule in document_repeats.Answer.model_validate(decoded(value)).rules}:
+        raise ValueError("the rule it was asked of is not answered")
+
+
 def read_calculation(client: Recorder, model: str) -> Any:
     catalog = vendor_catalog()
     words = "Orders placed is the number of purchase orders whose status is not 3."
@@ -1921,6 +1945,12 @@ def paths(model: str) -> list[Path]:
             "bearings.read",
             lambda c, m: bearings.read(stated(), {0: "Orders"}, c.converse, m),
             tool_input(bearings_said, name=bearings.TOOL),
+        ),
+        # Which rows of a table a document says are one thing written again.
+        Path(
+            "document_repeats.read",
+            read_repeats,
+            tool_input(repeats_said, name=document_repeats.TOOL),
         ),
         Path(
             "page_tools.read_region",

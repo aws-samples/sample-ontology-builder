@@ -766,7 +766,7 @@ class Client:
 
 def test_the_model_is_shown_the_catalog_and_the_keys_and_what_is_untrusted():
     client = Client(lambda: {"rules": [other(1)]})
-    ask = module.converse(client, "m", "CATALOG {}", keys_text(SURVEY))
+    ask = module.asking(client, "m", "CATALOG {}", keys_text(SURVEY))
     assert ask([{"role": "user", "content": [{"text": "{}"}]}]) == {"rules": [other(1)]}
     [request] = client.asked
     texts = [b["text"] for b in request["system"] if "text" in b]

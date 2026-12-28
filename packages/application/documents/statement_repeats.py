@@ -45,7 +45,7 @@ from core.query.document_repeats import (
     Part,
     Repeats,
     asked,
-    converse,
+    asking,
     keys_text,
     read,
 )
@@ -190,7 +190,7 @@ def _read(
             sections_of(files, analysis),
             left.roles,
             snapshot,
-            converse(client(), model, left.shown, keys_text(snapshot)),
+            asking(client(), model, left.shown, keys_text(snapshot)),
             at_once=at_once,
             begin=begin,
             failed=failed.append,

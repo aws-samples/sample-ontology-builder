@@ -84,6 +84,23 @@ def test_the_smoke_of_a_documents_rules_takes_only_an_answer_that_places_its_rul
     assert path.check(reply({"rules": [{"n": 3, "role": "no such role"}]}))
 
 
+def test_the_smoke_of_rows_written_twice_takes_only_an_answer_that_reads_its_rule():
+    path = next(p for p in paths("test-model") if p.name == "document_repeats.read")
+    recorder = Recorder()
+    path.run(recorder, "test-model")
+    asked = json.loads(recorder.calls[0][1]["messages"][0]["content"][0]["text"])
+    [section] = asked["sections"]
+    assert [s["n"] for s in section["statements"]] == [1, 2]
+
+    def reply(value):
+        use = {"toolUse": {"name": "record_repeats", "input": value}}
+        return {"output": {"message": {"content": [use]}}}
+
+    assert path.check(reply({"rules": [{"n": 2, "kind": "other"}]})) == ""
+    assert "not answered" in path.check(reply({"rules": [{"n": 1, "kind": "other"}]}))
+    assert path.check(reply({"rules": [{"n": 2, "kind": "no such kind"}]}))
+
+
 def test_smoke_exercises_the_real_grader_tool_choice_and_validates_its_reply():
     path = next(p for p in paths("test-model") if p.name == "evaluation.grader")
     recorder = Recorder()

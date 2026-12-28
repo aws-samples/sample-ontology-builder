@@ -317,7 +317,7 @@ def tool_spec() -> dict[str, Any]:
     }
 
 
-def converse(client: Any, model_id: str, shown: str, keys: str) -> Converse:
+def asking(client: Any, model_id: str, shown: str, keys: str) -> Converse:
     """Asks the model of the document, `shown`: the catalog as it reads it."""
 
     def ask(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
