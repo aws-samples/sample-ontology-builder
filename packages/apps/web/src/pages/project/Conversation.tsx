@@ -344,19 +344,23 @@ export function Conversation({
     attach: followThread,
     atEnd,
     toEnd,
-  } = useStickToBottom<HTMLDivElement>([
-    choiceHost,
-    thread.length,
-    last?.status,
-    last?.answer,
-    turns.map((turn) => `${turn.id}:${turn.revision}:${turn.draft ?? ''}`).join('|'),
-    Object.entries(live)
-      .map(
-        ([id, turn]) =>
-          `${id}:${turn.progress?.sequence ?? 0}:${turn.ready.length}:${turn.narration?.at(-1)?.sequence ?? 0}:${turn.narration?.at(-1)?.text ?? ''}`,
-      )
-      .join('|'),
-  ]);
+  } = useStickToBottom<HTMLDivElement>(
+    [
+      choiceHost,
+      thread.length,
+      last?.status,
+      last?.answer,
+      turns.map((turn) => `${turn.id}:${turn.revision}:${turn.draft ?? ''}`).join('|'),
+      Object.entries(live)
+        .map(
+          ([id, turn]) =>
+            `${id}:${turn.progress?.sequence ?? 0}:${turn.ready.length}:${turn.narration?.at(-1)?.sequence ?? 0}:${turn.narration?.at(-1)?.text ?? ''}`,
+        )
+        .join('|'),
+    ],
+    // A question back that ends the thread is read from its first line, however long it is.
+    () => (clarificationBusy || familyLayout.families.at(-1) !== revealFamily ? null : choiceHost),
+  );
   const pendingChoiceKey = shownThread
     .filter(isPendingClarification)
     .map((question) => question.id)

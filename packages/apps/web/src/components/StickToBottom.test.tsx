@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ToEndButton, useStickToBottom } from './StickToBottom';
 
@@ -148,5 +148,47 @@ test('the last lines stay over a box that grows, unless the reader is elsewhere'
   fireEvent.scroll(thread);
   shows(thread, 60, sized);
   expect(thread.scrollTop).toBe(300);
+  now.mockRestore();
+});
+
+/** A thread that ends in a question back, whose first line is 600 down it. */
+function Asked() {
+  const first = useRef<HTMLParagraphElement>(null);
+  const { attach } = useStickToBottom<HTMLDivElement>([], () => first.current);
+  return (
+    <div ref={attach} data-testid="thread">
+      <p ref={first}>which one?</p>
+    </div>
+  );
+}
+
+test('a question back longer than the thread shows is followed to its first line', () => {
+  const sized = layouts();
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  render(<Asked />);
+  const thread = screen.getByTestId('thread');
+  const first = screen.getByText('which one?');
+  first.getClientRects = () => [{}] as unknown as DOMRectList;
+  let above = 600;
+  first.getBoundingClientRect = () => ({ top: above - thread.scrollTop }) as DOMRect;
+  shows(thread, 200, []);
+  grows(thread, 700, sized);
+  expect(thread.scrollTop).toBe(600);
+  // It is longer still once it is laid out, and its first line stays where it is read from.
+  grows(thread, 1000, sized);
+  expect(thread.scrollTop).toBe(600);
+  shows(thread, 150, sized);
+  expect(thread.scrollTop).toBe(600);
+  // A card over it settles a little shorter than it glided open.
+  above = 589;
+  grows(thread, 989, sized);
+  expect(thread.scrollTop).toBe(589);
+
+  // Read to its end, the end is what is followed.
+  thread.scrollTop = 839;
+  fireEvent.scroll(thread);
+  now.mockReturnValue(9000);
+  shows(thread, 100, sized);
+  expect(thread.scrollTop).toBe(989);
   now.mockRestore();
 });

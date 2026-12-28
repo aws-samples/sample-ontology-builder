@@ -202,6 +202,14 @@ for (const [width, height] of [
     // Drawn for their heights alone, and gone before anything can read them.
     await expect(card.locator('[data-choice-size]')).toHaveCount(0);
     await expect(next).toBeInViewport({ ratio: 1 });
+    // As tall as the conversation is, it is read from its first line, also over a longer message.
+    const title = card.getByRole('heading', { level: 3 });
+    await expect(title).toBeInViewport({ ratio: 1 });
+    await page.locator('#question').fill('먼저\n작년 것도\n보여 줘');
+    await expect(title).toBeInViewport({ ratio: 1 });
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await page.locator('#question').fill('');
+    await expect(title).toBeInViewport({ ratio: 1 });
     const place = await at();
     await next.click();
     await expect(panel.getByRole('listitem')).toHaveCount(3);

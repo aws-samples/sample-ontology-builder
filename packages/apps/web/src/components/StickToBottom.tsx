@@ -1,5 +1,12 @@
 import { ArrowDown } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type DependencyList } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DependencyList,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import './ui.css';
 
@@ -9,18 +16,40 @@ const NEAR_PX = 48;
 // after the last of it the end is still followed, unless the reader does something there.
 const SETTLES_MS = 3000;
 
-/** Whether its reader is at the end of a thread, with this much of it shown. */
-const follows = (thread: HTMLElement, shown = thread.clientHeight) =>
-  thread.scrollHeight - shown - thread.scrollTop < NEAR_PX;
+/** Where a thread is followed to: its end, or sooner, where what is read from its first line (a
+ *  question back) would lose that line over the top. A reader well past it is led to the end. */
+function goal(thread: HTMLElement, first: Element | null | undefined): number {
+  const end = thread.scrollHeight;
+  if (!first?.getClientRects().length) return end;
+  const inset = parseFloat(getComputedStyle(thread).scrollPaddingTop) || 0;
+  const below = first.getBoundingClientRect().top - thread.getBoundingClientRect().top - inset;
+  return below < -NEAR_PX ? end : Math.min(end, thread.scrollTop + below);
+}
+
+/** Whether its reader is where the thread is followed to, with this much of it shown. */
+function follows(
+  thread: HTMLElement,
+  first: Element | null | undefined,
+  shown = thread.clientHeight,
+): boolean {
+  return Math.min(thread.scrollHeight - shown, goal(thread, first)) - thread.scrollTop < NEAR_PX;
+}
 
 /**
  * A conversation that follows what arrives only while its reader is at the end: scrolled
  * up to read, it stays where they are, streaming or not, until they come back down.
- * `grown` lists what makes the thread longer; `toEnd` brings the reader back (and is
- * what sending a message does).
+ * `grown` lists what makes the thread longer, and `readFirst` finds what is read from its
+ * first line; `toEnd` brings the reader back (and is what sending a message does).
  */
-export function useStickToBottom<T extends HTMLElement>(grown: DependencyList) {
+export function useStickToBottom<T extends HTMLElement>(
+  grown: DependencyList,
+  readFirst?: () => Element | null,
+) {
   const box = useRef<T | null>(null);
+  const first = useRef(readFirst);
+  useLayoutEffect(() => {
+    first.current = readFirst;
+  });
   // Set when the thread appears, which may be after the first render (a new conversation).
   const [shown, setShown] = useState<T | null>(null);
   const [atEnd, setAtEnd] = useState(true);
@@ -34,7 +63,7 @@ export function useStickToBottom<T extends HTMLElement>(grown: DependencyList) {
 
   const follow = useCallback(() => {
     if (!box.current) return;
-    box.current.scrollTop = box.current.scrollHeight;
+    box.current.scrollTop = goal(box.current, first.current?.());
     top.current = box.current.scrollTop;
   }, []);
 
@@ -49,7 +78,7 @@ export function useStickToBottom<T extends HTMLElement>(grown: DependencyList) {
     const element = box.current;
     if (!element) return;
     const read = () => {
-      const near = follows(element);
+      const near = follows(element, first.current?.());
       // Going to the end is told a frame late, when more may have come below it: while
       // what came is laid out, only going up leaves the end.
       const up = element.scrollTop < top.current - 2;
@@ -74,7 +103,7 @@ export function useStickToBottom<T extends HTMLElement>(grown: DependencyList) {
     const settle = () => {
       // The box under the thread grows with what is written in it: who was at the end still
       // sees the last lines, however long after they came.
-      const pushed = element.clientHeight !== tall && follows(element, tall);
+      const pushed = element.clientHeight !== tall && follows(element, first.current?.(), tall);
       tall = element.clientHeight;
       if (stuck.current && (pushed || performance.now() < settled.current)) follow();
     };
