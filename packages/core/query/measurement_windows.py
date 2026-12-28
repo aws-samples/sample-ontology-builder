@@ -262,6 +262,7 @@ def numerical_operand(obj: Any, number: float, words: str, spec: QuerySpec) -> b
                     "lacks",
                     "parts",
                     "defaulted",
+                    "counted_once",
                     "basis",
                     "quote",
                     "length",

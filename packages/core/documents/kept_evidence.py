@@ -17,6 +17,7 @@ from core.documents.model import DocumentAnalysis
 from core.documents.rdf import document_node, entity_nodes
 from core.documents.texts import shown_texts
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.document_repeats import DocumentRepeats, Repeats
 
 
 class Said(NamedTuple):
@@ -53,6 +54,8 @@ class Sheet(NamedTuple):
     read: frozenset[int] = frozenset()
     # Those read to say which groups are shown, or what one of none shows (its role "empty").
     groups: frozenset[int] = frozenset()
+    # What they say of rows written twice that code holds, by the places of those that say it.
+    repeats: tuple[tuple[tuple[int, ...], Repeats], ...] = ()
 
 
 class Wanted(NamedTuple):
@@ -69,9 +72,10 @@ def sheet_of(
     analysis: DocumentAnalysis,
     links: Any | None,
     bearings: DocumentBearings | None = None,
+    repeats: DocumentRepeats | None = None,
 ) -> Sheet:
-    """The sheet of `analysis`, its `links` (core.documents.links.DocumentLinks) and what its
-    rules bear on, each where it was read."""
+    """The sheet of `analysis`, its `links` (core.documents.links.DocumentLinks), what its
+    rules bear on and what they say of rows written twice, each where it was read."""
     doc = document_node(analysis.project_id, analysis.document_id)
     at = {s.id: i for i, s in enumerate(analysis.statements)}
     known = [b for b in (bearings.bearings if bearings else []) if b.statement in at]
@@ -107,6 +111,11 @@ def sheet_of(
         every=tuple(at[b.statement] for b in known if b.every),
         groups=frozenset(at[b.statement] for b in known if b.role == "empty"),
         read=frozenset(at[b.statement] for b in known),
+        repeats=tuple(
+            (tuple(at[s] for s in x.statements if s in at), x)
+            for x in (repeats.kept if repeats is not None else [])
+            if x.upheld and x.statements[0] in at
+        ),
     )
 
 

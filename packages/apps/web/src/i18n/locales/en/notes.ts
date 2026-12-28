@@ -197,6 +197,12 @@ export default {
       '{{reference}}: the rule given in {{documents}} is for only some of the rows, or for rows that could not be determined, so it was not followed.',
     whole_list:
       "{{breakdown}}: those with no matching rows are listed too, as the rule of the document '{{document}}' says (source-based, not approved).",
+    rows_once:
+      "{{table}}: rows with the same {{each}} were counted once, as the rule of the document '{{document}}' says (source-based, not approved).",
+    copies_out:
+      "{{table}}: rows that repeat another were not counted, as the rule of the document '{{document}}' says (source-based, not approved).",
+    rows_every:
+      "{{table}}: the question asks about the repeated rows themselves, so every row was counted. The rule of the document '{{document}}' counts them once.",
   },
   join: {
     selected: '{{reference}}: calculated using the {{relationship}} relationship.',

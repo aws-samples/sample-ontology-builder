@@ -22,6 +22,9 @@ RULES_UNHELD_FIELD = (
 # document's words.
 RULE_UNHELD = "document.rule_unheld"
 RULE_SHAPE = "a document's rule"
+# What the id of a rule that code holds begins with (repeated_rows.Upheld): its writer names one
+# the question asks nothing of among what it leaves out (QuerySpec.excluded_terms).
+KEPT_ID = "once_"
 
 
 def asked_of(snapshot: KnowledgeSnapshot | None) -> bool:

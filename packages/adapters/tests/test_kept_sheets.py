@@ -17,6 +17,7 @@ from application.documents.document_store import (
 )
 from application.documents.entity_links import links_key
 from application.documents.statement_bearings import bearings_key
+from application.documents.statement_repeats import repeats_key
 from core.documents.bearings import Bearing, DocumentBearings
 from core.documents.evidence import of_tables
 from core.documents.evidence_index import graph_membership
@@ -30,8 +31,11 @@ from core.documents.model import (
 )
 from core.documents.rdf import document_graph
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.rows_alike import RowsAlike
+from core.query.document_repeats import DocumentRepeats, Repeats
 from core.query.execution_trace import Trace, tracing
-from core.query.spec import Measure, QuerySpec
+from core.query.repeated_rows import Upheld
+from core.query.spec import Measure, OneRow, QuerySpec
 
 NOW = datetime(2026, 12, 23, tzinfo=UTC)
 SNAPSHOT = KnowledgeSnapshot(
@@ -314,14 +318,14 @@ def test_a_sheet_is_read_once_a_window_and_again_for_a_new_analysis_or_new_links
     files.get_json = lambda key: opened.append(key) or keep(key)  # type: ignore[method-assign]
     now = [0.0]
     sheets = KeptSheets(files, clock=lambda: now[0])
-    assert sheets.sheet(document) is sheets.sheet(document) and len(opened) == 3
+    assert sheets.sheet(document) is sheets.sheet(document) and len(opened) == 4
     # Judged again: another receipt, whatever the window.
     linked_again = published(files, 0, ORDER)
     assert sheets.sheet(linked_again).said[0].text == ORDER[2]
     now[0] = KeptSheets.SECONDS
     opened.clear()
     sheets.sheet(document)
-    assert len(opened) == 3
+    assert len(opened) == 4
 
 
 def handbook(files: InMemoryDocumentFiles) -> Document:
@@ -476,3 +480,30 @@ def test_the_sheets_held_are_bounded(monkeypatch):
         sheets.sheet(document)
     assert sheets.sheet(documents[2]) is sheets.sheet(documents[2])
     assert sheets.sheet(documents[0]) is not first
+
+
+def test_what_a_document_says_of_rows_written_twice_is_read_beside_its_rules():
+    """Two orders of one number: what code reads of them goes with the rule it is said by."""
+    files = InMemoryDocumentFiles()
+    document = published(files, 0, VENDOR, ("dw.orders", "주문", "번호가 같은 주문은 하나다"))
+    kept = Repeats(
+        statements=["s1"],
+        quote="번호가 같은 주문은 하나다",
+        row=OneRow(table="dw.orders", each=["grade"]),
+        data=RowsAlike(outcome="read", things=2, rows=5, same=2),
+    )
+    given = {"project_id": "p", "document_id": "d0", "analysis_version": 1, "model": "m"}
+    # One that nothing measured is given as the words alone.
+    unsure = kept.model_copy(update={"statements": ["s0"], "data": None})
+    kept_file = DocumentRepeats(**given, created_at=NOW, kept=[kept, unsure])
+    files.put_json(repeats_key("p", "d0", 1), kept_file.model_dump_json())
+    rules = graph_rules("reader", listing(document), sheets=KeptSheets(files), call=refused)
+    [vendor, order] = rules("p", SNAPSHOT, ["dw.vendor", "dw.orders"])
+    assert vendor.repeats == []
+    assert order.repeats == [Upheld(document_id="d0", document="규정 0.pdf", repeats=kept)]
+    assert order == {
+        "document": "규정 0.pdf",
+        "kind": "rule",
+        "about": "주문",
+        "says": "번호가 같은 주문은 하나다",
+    }

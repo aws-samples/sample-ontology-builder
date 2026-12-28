@@ -48,6 +48,19 @@ def test_the_web_says_every_note_the_core_says_in_the_same_korean():
     assert web == ours
 
 
+@pytest.mark.parametrize("language", ["ko", "en", "ja"])
+def test_what_was_counted_once_is_said_whole_in_each_language(language: str):
+    """Of which table, by which document's rule, and what the rows are alike in."""
+    web = _web_messages((WEB_KO.parents[1] / language / "notes.ts").read_text(encoding="utf-8"))
+    for code, *values in (
+        ("document.rows_once", "table", "document", "each"),
+        ("document.copies_out", "table", "document"),
+        ("document.rows_every", "table", "document"),
+    ):
+        assert sorted(re.findall(r"\{\{(\w+)\}\}", web[code])) == sorted(values), code
+        assert "\u2014" not in web[code], code
+
+
 def test_a_note_is_its_code_and_values_and_says_itself_in_korean():
     later = note("later.month", n=1)
     said = note("presence.has", measure="재방문", other="sessions", later=later)

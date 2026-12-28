@@ -164,11 +164,13 @@ def payload(
     if reader == "spec" and previous.spec is not None:
         from core.query.default_filter import without_placed
         from core.query.plan.held import collapsed
+        from core.query.repeated_rows import without_once
         from core.query.whole_list import as_written
 
         # A held definition the code placed is shown as the reference written for it
         # (`{"definition": id}`): the writer keeps the id, never the numbers to edit.
-        shown = previous.spec if snapshot is None else without_placed(snapshot, previous.spec)
+        shown = without_once(snapshot, previous.spec)
+        shown = shown if snapshot is None else without_placed(snapshot, shown)
         said["spec"] = as_written(collapsed(shown)).model_dump(
             mode="json", exclude_none=True, exclude_defaults=True
         )

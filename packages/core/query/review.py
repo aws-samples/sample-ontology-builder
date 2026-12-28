@@ -224,6 +224,7 @@ def read_of(
     if rules := rules_applied(read_by):
         read["rules_applied"] = rules
     read.pop("defaulted", None)  # said as the scope itself, below
+    read.pop("counted_once", None)  # the documents' rules are read beside it
     if default_scope:
         read["default_scope"] = default_scope
     return read

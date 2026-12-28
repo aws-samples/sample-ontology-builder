@@ -74,6 +74,7 @@ from core.knowledge.sql import date_form
 from core.query.contradiction import unnamed
 from core.query.defined_near import DefinitionTarget, Reading, realized
 from core.query.notes import Note, note
+from core.query.rules_unheld import KEPT_ID
 from core.query.spec import (
     Clarification,
     Condition,
@@ -404,6 +405,8 @@ def _unread(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str | None:
     lists = [spec.excluded_terms, *(m.excluded_terms for _, m in _figures(spec))]
     for names in lists:
         for n in names:
+            if n.startswith(KEPT_ID):
+                continue  # a document's rule the question sets aside, by its id
             said = _squeezed(n)
             if _listed(snapshot, known, n) is None and any(
                 w in said or said in w for w in known if len(w) >= 2 and len(said) >= 2

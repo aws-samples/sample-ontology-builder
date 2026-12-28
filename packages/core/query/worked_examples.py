@@ -34,7 +34,7 @@ from core.query.spec import Condition, QuerySpec
 
 # Of a written spec, what is no computation: the words its writer reasoned in, a question
 # back, its parts, and what the code places after it is written (its schema leaves those
-# out: near, combined, defaulted), or never reads of a confirmed answer.
+# out: near, combined, defaulted, counted_once), or never reads of a confirmed answer.
 UNSHOWN = frozenset(
     {
         "answerable",
@@ -50,6 +50,7 @@ UNSHOWN = frozenset(
         "near",
         "combined",
         "defaulted",
+        "counted_once",
     }
 )
 

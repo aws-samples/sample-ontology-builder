@@ -203,6 +203,12 @@ export default {
       '{{reference}}: 문서 {{documents}}의 규칙은 일부 행에만 해당하거나 어느 행에 해당하는지 확인되지 않아 따르지 않았습니다.',
     whole_list:
       "{{breakdown}}: 문서 '{{document}}'의 규칙대로 해당하는 행이 없는 항목도 표에 실었습니다(자료 기준, 미승인).",
+    rows_once:
+      "{{table}}: 문서 '{{document}}'의 규칙대로 {{each}}이(가) 같은 행은 하나만 셌습니다(자료 기준, 미승인).",
+    copies_out:
+      "{{table}}: 문서 '{{document}}'의 규칙대로 다른 행을 되풀이한 행은 세지 않았습니다(자료 기준, 미승인).",
+    rows_every:
+      "{{table}}: 되풀이된 행 자체를 묻는 질문이라 모든 행을 셌습니다. 문서 '{{document}}'의 규칙은 하나만 세는 것입니다.",
   },
   join: {
     selected: '{{reference}}: {{relationship}} 관계로 계산했습니다.',

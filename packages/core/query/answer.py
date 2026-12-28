@@ -37,6 +37,7 @@ from core.query import (
     joined_text,
     own_limits,
     period_coverage,
+    repeated_rows,
     second_look,
     spec_edit,
     told_parts,
@@ -1248,7 +1249,7 @@ def _edit_unkept(
     if edit is None or edited is None or authored.replayed or not spec.answerable:
         return []
     behind = {term.term for term, _ in left_behind(snapshot, edited, spec, question)}
-    before = without_placed(snapshot, edited, behind)
+    before = without_placed(snapshot, repeated_rows.without_once(snapshot, edited), behind)
     return spec_edit.unkept(before, spec, edit.changed, held_in(snapshot), said, snapshot)
 
 
@@ -1286,9 +1287,11 @@ def _left_out_notes(
 
 def _as_shown(snapshot: KnowledgeSnapshot, authored: Authored) -> QuerySpec | None:
     """The spec its writer edits (_spec_edited) as it was shown it: without the default filters
-    the code placed."""
+    and the documents' rules the code placed."""
     edited = _spec_edited(authored)
-    return without_placed(snapshot, edited) if edited is not None else None
+    if edited is None:
+        return None
+    return without_placed(snapshot, repeated_rows.without_once(snapshot, edited))
 
 
 def _spec_edited(authored: Authored) -> QuerySpec | None:
@@ -2010,6 +2013,8 @@ def _spec_path(
                 update={"status": "not_answerable", "message": said, "spec": spec}
             )
             return refused, _fell(MAPPING_UNSOURCED, said)
+        if not authored.replayed:
+            spec = repeated_rows.held_by_code(state.snapshot, spec)
         if not authored.replayed and spec.answerable and spec.rules_unheld:
             # What a document says of the figure asked that this spec, by its own word, does
             # not hold: another figure, never answered as the one asked. A later path,
@@ -2451,6 +2456,31 @@ def _spec_path(
                 # same things.
                 spec, made = as_before, beside
                 result.spec = spec
+            if made.ready is not None:
+                # The rows a document says are one thing written again, counted once where this
+                # spec counts them (query/repeated_rows.py). One not certain to be held is
+                # another figure: a later path is given the rule's words.
+                try:
+                    once = repeated_rows.with_once(state.snapshot, spec)
+                    if once.placed:
+                        beside = more(once.spec, added="repeated_rows")
+                        rule = once.placed[0]
+                        if beside is None or beside.ready is None:
+                            raise repeated_rows.Unheld(rule, "no plan holds it")
+                        differs = repeated_rows.differs_in(once.placed, beside.ready.sql)
+                        if differs is not None:
+                            raise repeated_rows.Unheld(*differs)
+                        noted = repeated_rows.left_said(beside.ready.notes, made.ready.notes)
+                        spec = result.spec = once.spec
+                        made = replace(beside, ready=replace(beside.ready, notes=noted))
+                except repeated_rows.Unheld as unheld:
+                    log.info("repeated_rows.unheld %s", json.dumps({"why": unheld.why}))
+                    said = asked_sentence("rule_unheld", options="", word=unheld.rule.repeats.quote)
+                    refused = result.model_copy(
+                        update={"status": "not_answerable", "message": said, "spec": spec}
+                    )
+                    return refused, _fell("shape", said, shape=RULE_SHAPE, code=RULE_UNHELD)
+                scoped += repeated_rows.aside_notes(state.snapshot, once.aside)
             unmet = made.refusal is not None and made.refusal.code in DATA_UNMET
             refused_by_default = False
             if made.ready is None and not made.ended and spec.defaulted and not unmet:
@@ -2529,7 +2559,9 @@ def _spec_path(
         # without adding them to the answer early or duplicating its final notes.
         from core.query.join_choice import selected_notes
 
-        relationships = selected_notes(state.snapshot, spec)
+        relationships = selected_notes(
+            state.snapshot, repeated_rows.without_once(state.snapshot, spec)
+        )
         plans(spec, [*result.notes, *relationships])
         on_step("query")
         spec_runs(spec)
@@ -3417,6 +3449,7 @@ def _shown(
         *(n for n in period_said if not (covers and n.code in _COVERS)),
         *reading.notes,
         *default_filter_notes(snapshot, spec),
+        *repeated_rows.once_notes(snapshot, spec),
         # A document's definition of a word the question says, compared with none yet.
         *document_definition_notes(snapshot, spec, result.question),
         *scoped,

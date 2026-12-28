@@ -18,6 +18,7 @@ from core.documents.given_rules import (
     found_sheets,
     given_rules,
     placed_elsewhere,
+    plain,
     said_by,
     tables_read,
     words_said,
@@ -34,6 +35,9 @@ from core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
+from core.query.document_repeats import Repeats
+from core.query.repeated_rows import Upheld
+from core.query.spec import OneRow
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
 
@@ -1012,3 +1016,68 @@ def test_all_that_is_written_to_give_the_statements_is_bounded_too(monkeypatch):
     found = given_rules(snapshot(), ["dw.loans"], [About(words_, met(5, 7))])
     assert len(json.dumps(found, ensure_ascii=False)) <= 3_000 + 2 * len(found)
     assert {"W5.", "W7."} <= set(words(found)) and len(found) > 20
+
+
+def once(table: str = "dw.loans", *statements: str) -> Repeats:
+    row = OneRow(table=table, each=["state"])
+    return Repeats(statements=[*(statements or ["s1"])], quote="is one loan", row=row)
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Two slips of one number are one loan.",
+        "번호가 같은 전표 두 장은 한 번의 대출이다.",
+        "同じ番号の伝票が二枚あれば一回の貸出とみなす。",
+    ],
+)
+def test_a_rule_code_holds_is_given_first_with_what_code_reads_of_it(monkeypatch, rule: str):
+    """Its writer is told of it whatever else there is no room for, for the code counts by it."""
+    book = sheet(
+        "book",
+        said("On-time percentage is timely returns over loans.", "metric", word="On-time"),
+        said(rule, segment=1),
+        said("And of the later one nothing is counted.", segment=2),
+        said("Vans are washed on Mondays.", segment=3),
+    )
+    held = book._replace(repeats=(((1, 2), once()),))
+
+    def given(one: Sheet, *of: str) -> list[dict[str, str]]:
+        return given_rules(snapshot(), [*(of or ["dw.loans"])], [About(one, met(0))])
+
+    found = given(held)
+    assert words(found) == [s.text for s in book.said]
+    upheld = Upheld(document_id="book", document="book.md", repeats=once())
+    assert [g.repeats for g in found] == [[], [upheld], [upheld], []]
+    # Never among what the writer reads by itself, whose bytes are as they were.
+    assert found == given(book) and all(g.repeats == [] for g in given(book))
+    # Of a question of other tables, only what else it says.
+    assert [g.repeats for g in given(held, "dw.staff")] == [[]] * 4
+    # What the question comes to is asked for by it, the rule itself no less.
+    assert [g.asked for g in found] == [True, False, False, False]
+    asked = given_rules(snapshot(), ["dw.loans"], [About(held, met(1))])
+    assert [g.asked for g in asked] == [False, True, False, False]
+    # Where not all of it fits, it comes before the rest; one an owner declined is not given.
+    room = sum(len(s.text) for s in book.said[1:3])
+    monkeypatch.setattr(module, "MOST_CHARACTERS", room)
+    assert [g.repeats for g in given(held)] == [[upheld], [upheld]]
+    monkeypatch.setattr(module, "MOST_CHARACTERS", room - 1)
+    assert words(given(held)) == [rule]
+    out = given_rules(
+        snapshot(), ["dw.loans"], [About(held)], declined=frozenset({("book", plain(rule))})
+    )
+    assert rule not in words(out)
+
+
+def test_a_rule_of_the_question_s_tables_is_given_whatever_its_words_are_linked_to():
+    """Its document names a slip of the staff; the rows it is of are the loans'."""
+    book = sheet(
+        "book",
+        said("Two slips of one number are one.", about=["e"]),
+        said("Hours of staff.", about=["e"]),
+        links=[("e", "table", "dw.staff")],
+    )
+    given = given_rules(snapshot(), ["dw.loans"], [About(book)])
+    assert words(given) == []
+    given = given_rules(snapshot(), ["dw.loans"], [About(book._replace(repeats=(((0,), once()),)))])
+    assert words(given) == ["Two slips of one number are one."] and given[0].repeats

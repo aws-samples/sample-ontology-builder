@@ -427,6 +427,8 @@ SAID_SPEC = frozenset(
         "parts",
         # The default filters' terms (their conditions are in `filters`, computed).
         "defaulted",
+        # The documents' rules rows were counted once by (their conditions are in `filters`).
+        "counted_once",
         # The question's words saying who asks (query/scope_choice.py), no condition.
         "asked_as",
         # What the question says of whole kinds, quoted (query/stated_scopes.py): words
@@ -845,6 +847,10 @@ SAID_NOTES = frozenset(
         "document.route_conflict",  # the documents' names whose rules disagree
         "document.route_partial",  # the documents' names whose rules are of other rows too
         "document.whole_list",  # the name of the document whose rule has every one listed
+        # The name of the document whose rule counts a row written twice once.
+        "document.rows_once",
+        "document.copies_out",
+        "document.rows_every",
         # The person's cut identifier, and the value of the rows it matched.
         "answer.prefix_read",
         "answer.prefix_read_one",

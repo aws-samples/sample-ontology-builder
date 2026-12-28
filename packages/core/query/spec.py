@@ -2344,6 +2344,10 @@ class QuerySpec(BaseModel):
     # table's scope.default_filter, query/default_filter.py); said by a note. Never the model's: its
     # schema leaves it out. The conditions themselves are in the spec's own.
     defaulted: SkipJsonSchema[list[str]] = []
+    # The rules of the documents by which rows written twice were counted once, their conditions
+    # placed by the code in the spec's own (query/repeated_rows.py); said by a note. Never the
+    # model's: its schema leaves it out.
+    counted_once: SkipJsonSchema[list[str]] = Field(default=[], exclude_if=_empty)
 
     @model_validator(mode="after")
     def _record_source_authored(self, info: ValidationInfo) -> Self:

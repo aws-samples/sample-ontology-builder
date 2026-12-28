@@ -195,6 +195,12 @@ export default {
       '{{reference}}: 文書 {{documents}} の規則は一部の行だけに当たるか、どの行に当たるか確認できないため、従いませんでした。',
     whole_list:
       '{{breakdown}}: 文書「{{document}}」の規則どおり、該当する行がない項目も表に載せました（資料基準、未承認）。',
+    rows_once:
+      '{{table}}: 文書「{{document}}」の規則どおり、{{each}}が同じ行は1件だけ数えました（資料基準、未承認）。',
+    copies_out:
+      '{{table}}: 文書「{{document}}」の規則どおり、ほかの行を繰り返した行は数えませんでした（資料基準、未承認）。',
+    rows_every:
+      '{{table}}: 繰り返された行そのものについての質問なので、すべての行を数えました。文書「{{document}}」の規則では1件だけ数えます。',
   },
   join: {
     selected: '{{reference}}: {{relationship}} の関係で計算しました。',

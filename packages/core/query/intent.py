@@ -45,6 +45,7 @@ from core.query.held import reference as held_reference
 from core.query.held import shown as shown_held
 from core.query.observation_order import writer_system
 from core.query.prompt_knowledge import description_shown, source_says
+from core.query.repeated_rows import carried_out, shown_rules, without_once
 from core.query.rules_unheld import as_listed
 from core.query.rules_unheld import asked_of as asks_rules_unheld
 from core.query.second_look import Given, LookAgain
@@ -94,7 +95,8 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
     row has two (times_in_a_row), the code sets' only where its catalog lists some, the defined
     concepts' only where a person defined one (defined_concepts), the held definitions' only
     where this conversation holds one whole (core.query.held), the concepts' only where a
-    column is of one (concept_columns)."""
+    column is of one (concept_columns), and that of the documents' rules code holds only where
+    one is among those given (repeated_rows)."""
     left_out = [
         *([] if shows_dynamics(snapshot) else ["query/intent/lifecycle"]),
         *([] if times_in_a_row(snapshot) else ["query/intent/times"]),
@@ -111,6 +113,8 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
     sent = without("query/intent/system-all", *left_out)
     if snapshot.identifier_format == "scoped-v1":
         sent += text("query/intent/scoped-ids")
+    if carried_out(snapshot):
+        sent += text("query/intent/kept-rules")
     return sent
 
 
@@ -347,7 +351,7 @@ def catalog(
         "code_lists": codes,
         **({"code_sets": sets} if (sets := code_set_list(snapshot)) else {}),
         **({"alike": groups} if groups else {}),
-        **({"document_rules": rules} if (rules := snapshot._document_rules) else {}),
+        **({"document_rules": rules} if (rules := shown_rules(snapshot)) else {}),
     }
 
 
@@ -1012,7 +1016,9 @@ def written(
         said=tuple(b["text"] for m in messages for b in m["content"]),
     )
     if failed:
-        messages.extend(_sent_back(*failed))
+        spec, why = failed
+        # As it wrote it: what the code placed by a document's rule is no fault of its own.
+        messages.extend(_sent_back(spec and without_once(snapshot, spec), why))
     from core.query.prompt_aliases import aliases
 
     tool_given = with_edit_fields(

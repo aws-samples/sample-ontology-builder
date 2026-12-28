@@ -58,6 +58,7 @@ from core.knowledge.document_definitions import (
     said_at,
 )
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.repeated_rows import Upheld
 
 # The most a question is given of its documents' statements (some ten pages of rules), and of
 # all that is written to give them (each one's document, what it is of): a page of short
@@ -259,12 +260,17 @@ def given_rules(
     sheets = [*(sheet for sheet, _ in about), *unplaced]
     here: list[set[int]] = []
     of_them: list[set[int]] = []
+    kept: list[set[int]] = []
     outs = [_left_out(sheet, declined) for sheet in sheets]
     for n, (sheet, out) in enumerate(zip(sheets, outs, strict=True)):
         # Of a document nothing places, nothing is known to be about other tables.
         places = _places(snapshot, sheet) if n < len(about) else {}
+        # What code holds of the question's tables is told its writer whatever the document
+        # names in it: the code counts by it.
+        kept.append({i for at, x in sheet.repeats if x.table in asked for i in at} - out)
         here.append(
-            {i for i, s in enumerate(sheet.said) if i not in out and _here(s, places, asked)}
+            kept[n]
+            | {i for i, s in enumerate(sheet.said) if i not in out and _here(s, places, asked)}
         )
         of_them.append({i for i in here[n] if _tables_of(sheet.said[i], places) & asked})
     entries = [
@@ -275,11 +281,12 @@ def given_rules(
         return len(sheets[n].said[i].text), len(json.dumps(entries[n][i], ensure_ascii=False))
 
     library = _Library(snapshot, sheets)
-    chosen: list[set[int]] = [set() for _ in sheets]
+    chosen = [{i for i in sorted(at) if room.fits([size(n, i)])} for n, at in enumerate(kept)]
+    met: list[set[int]] = [set() for _ in sheets]
     for n, i in _to_the_point(library, here, [found for _, found in about]):
-        if i in here[n] and i not in chosen[n] and room.fits([size(n, i)]):
+        if i in here[n] and (i in chosen[n] or room.fits([size(n, i)])):
             chosen[n].add(i)
-    met = [set(at) for at in chosen]
+            met[n].add(i)
     # Then the rest, first of the document most of which is known to be of the question: the
     # rules of staff leave take no room a handbook's own are left out for.
     share = [len(chosen[n] | of_them[n]) / max(1, len(here[n])) for n in range(len(sheets))]
@@ -304,6 +311,11 @@ def given_rules(
             entries[n][i]["says"] = says
             entries[n][i].of_tables, entries[n][i].asked = i in tied, i in met[n]
             entries[n][i].groups = i in sheet.groups
+            entries[n][i].repeats = [
+                Upheld(document_id=sheet.document_id, document=sheet.name, repeats=x)
+                for at, x in sheet.repeats
+                if i in at and i in kept[n]
+            ]
             given.append(entries[n][i])
     return given
 

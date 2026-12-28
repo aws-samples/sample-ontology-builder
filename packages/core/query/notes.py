@@ -243,6 +243,19 @@ KO = {
         "{breakdown}: 문서 '{document}'의 규칙대로 해당하는 행이 없는 항목도 표에 실었습니다"
         "(자료 기준, 미승인)."
     ),
+    # The rows a document says are one thing written again (query/repeated_rows.py).
+    "document.rows_once": (
+        "{table}: 문서 '{document}'의 규칙대로 {each}이(가) 같은 행은 하나만 셌습니다"
+        "(자료 기준, 미승인)."
+    ),
+    "document.copies_out": (
+        "{table}: 문서 '{document}'의 규칙대로 다른 행을 되풀이한 행은 세지 않았습니다"
+        "(자료 기준, 미승인)."
+    ),
+    "document.rows_every": (
+        "{table}: 되풀이된 행 자체를 묻는 질문이라 모든 행을 셌습니다. "
+        "문서 '{document}'의 규칙은 하나만 세는 것입니다."
+    ),
     "join.selected": "{reference}: {relationship} 관계로 계산했습니다.",
     "join.same_rows": (
         "{table}에 이르는 관계가 여럿이지만, {when} {seen} 어느 관계로 읽어도 같은 {table}에 "

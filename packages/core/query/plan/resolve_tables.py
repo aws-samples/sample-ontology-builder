@@ -82,6 +82,8 @@ ANSWER_FIELDS = frozenset(
         "assumed_terms",
         "clarify",
         "defaulted",
+        # The documents' rules whose conditions are the spec's own (query/repeated_rows.py).
+        "counted_once",
         # Who the question says asks (query/scope_choice.py): no condition of its rows.
         "asked_as",
         # What the question says of whole kinds (query/stated_scopes.py): read before the
