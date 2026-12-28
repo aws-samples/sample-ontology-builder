@@ -948,11 +948,20 @@ def test_unspaced_japanese_points_are_evidence_only_for_their_exact_grade_pairs(
     assert not unsourced([grade], ["Fineは3点、Fairは1点。"])
     assert not unsourced([grade], ["Score Fine as 3 and Fair as 1."])
     assert not unsourced([grade], ["Fine은 3점, Fair는 1점."])
+    # The number alone, as a weight or a factor is given.
+    for words in (
+        "Fineは3、Fairは1です。",
+        "Fineに3を掛け、Fairは1とする。",
+        "Fineは3倍、Fairは1倍。",
+    ):
+        assert not unsourced([grade], [words])
     for words in (
         "FineをA3B、FairをA1B。",
         "Fineを第3位、Fairを第1位。",
         "Fineを3%、Fairを1%。",
         "Fineを3点検、Fairを1点検。",
+        "Fineは3件、Fairは1件。",
+        "Fineは3位、Fairは1位。",
         "FineとFairの所得は年3万から年1万。",
         "Fineを3点ではなく、Fairを1点ではなく計算する。",
         "Fineを3点としない。Fairを1点としない。",

@@ -68,9 +68,11 @@ _NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A
 _NEGATIVE = re.compile(r"(?<![\w.)\]])[-\u2212]$")
 # A percent sign after a number: its hundredth is said as well ("30%": 30, and 0.3).
 _PERCENT = re.compile(r"\s?[%\uff05]")
-# A Japanese score written immediately after its value and particle ("Fineを3点").
+# A Japanese number written immediately after its value and particle, a score or the number alone
+# ("Fineを3点", "webは1.2、", "webに2を掛ける").
 _POINTS = re.compile(
-    r"\s*[をはに]\s*([0-9]+(?:\.[0-9]+)?)\s*点(?=$|[\s、。,.;()\uFF08\uFF09]|として|とする)"
+    r"\s*[をはに]\s*([0-9]+(?:\.[0-9]+)?)\s*[点倍]?"
+    r"(?=$|[\s、。,.;()\uFF08\uFF09]|として|とする|とし|です|を[掛か乗])"
 )
 _DENIED_POINTS = re.compile(r"ではなく|でなく|しない|いない|ません|除外|以外|違う|異なる")
 # A value or a name this short is read with its letters' case, as a whole: one or two
