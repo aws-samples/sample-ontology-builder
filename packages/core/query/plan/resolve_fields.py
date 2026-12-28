@@ -1652,10 +1652,7 @@ def _own_day(
     assert r.date is not None
     if r.table == counted:
         return ColumnRef(table=counted, column=r.date)
-    whose = r.subject or _subject_of(
-        snapshot, counted, r.table, frozenset(counted_columns(snapshot, spec, counted))
-    )
-    if whose == counted:
+    if (r.subject or _subject_of(snapshot, counted, r.table)) == counted:
         raise Unsupported("plan.unplanned", field=at)
     table, named = _table(snapshot, counted), _period_column(spec)
     metrics = [_metric(snapshot, m.metric) if m.metric else None for m in figures]
@@ -1841,13 +1838,14 @@ def rows_in(
 ) -> BoundRowsIn:
     """`reading`: the whole question and the tables its figures count, when `spec` is a
     part of a drill-across (else `spec` and its own table). `of_a_thing`: asked by a condition on a
-    row (cond.thing_rows), what its thing's rows come to may be of one bucket of days."""
+    row (cond.thing_rows), what its thing's rows come to may be of one bucket of days, and whose
+    they are is told by the two tables: never by what the question counts or lists."""
     other = _table(snapshot, r.table)
     for c in r.filters:
         if c.table != other.id:
             raise ResolveError("rows_in.filter_table", table=c.table, other=other.id)
     subject = _table(snapshot, r.subject) if r.subject else None
-    named = frozenset(counted_columns(snapshot, spec, counted))
+    named = frozenset(() if of_a_thing else counted_columns(snapshot, spec, counted))
     subject_id = subject.id if subject else _subject_of(snapshot, counted, other.id, named)
     dated = bool(r.date) or r.start_days is not None or r.end_days is not None
     # Its own rows of days of their own, or of what they come to, ask something of each

@@ -7,7 +7,7 @@ in. Every number here was counted by hand. Synthetic data."""
 from datetime import date
 
 import pytest
-from oracle.engine import differ
+from oracle.engine import differ, execute
 from oracle.interpreter import TODAY, Undefined, interpret
 from test_query_semantics import column, join, snapshot, table
 from test_same_rows import measured
@@ -195,6 +195,28 @@ def test_a_thing_is_kept_by_either_of_two_numbers_of_its_rows():
     # The others: huts 2, 4 and 5; of the stays those of hut 2, and never one of no hut.
     assert answered(asked(HUTS, {"none_of": [EITHER]})) == [(3,)]
     assert answered(asked(STAYS, {"none_of": [EITHER]})) == [(3,)]
+
+
+def test_a_row_shown_or_counted_by_its_own_key_is_still_of_its_thing():
+    """Whose rows are asked of the two tables tell, never what the question shows: a stay listed by
+    its own key is no thing of one stay."""
+    stay = Dimension(table=STAYS, column="id", label="stay")
+    by_class = labelled(*CLASSES, of=STAYS)
+    called = {1: "good", 2: "good", 3: "good", 4: "good", 5: "poor", 6: "poor", 7: "poor"}
+    called |= {8: "few", 9: None, 10: None}
+
+    def shown(*by: Dimension, kept: tuple[dict, ...] = ()) -> set[tuple]:
+        listed = asked(STAYS, *kept, measures=[], dimensions=[*by])
+        return {tuple(row) for row in execute(KNOWN, listed, ROWS)[0]}
+
+    assert shown(stay, by_class) == {*called.items()}
+    assert shown(by_class) == {("few",), ("good",), ("poor",), (None,)}
+    assert shown(stay, kept=(EITHER,)) == {(1,), (2,), (3,), (4,), (8,)}
+    # And counted: each beside its class, and by its key.
+    beside = answered(asked(STAYS, dimensions=[stay, by_class]))
+    assert {*beside} == {(at, name, 1) for at, name in called.items()}
+    stays = Measure(table=STAYS, aggregation="count_distinct", column="id", label="stays")
+    assert answered(asked(STAYS, EITHER, measures=[stays])) == [(5,)]
 
 
 def test_a_number_of_its_rows_or_a_column_of_the_row_itself():

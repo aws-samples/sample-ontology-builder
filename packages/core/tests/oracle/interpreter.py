@@ -712,18 +712,20 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # (present=false), such rows in a table, or rows there that come to so much (D29, D56). It stands
 # wherever a condition on a row does (D36): as one of several of which one is enough, in a none_of,
 # of one figure alone, and in a breakdown's labels (D38), which so put each row in the class its
-# thing is in. What a thing's rows come to is of all of them that the condition itself reads (by
-# its own conditions and its days), never of those the question keeps besides: the class of a thing
-# is the same whatever is asked of its rows. The limit is on the number D56 makes, of one aggregate
-# of a column too. A thing of no rows there has a count of 0 and no other figure, so that
-# present=false of so many or more is what keeps those of fewer, and it is in no class told by
-# another figure. Of a row of no thing (a key with a NULL, D8) nothing of the kind is known: a group
-# holds by Kleene's AND, OR and NOT, as with the one row kept of each thing (D60), every other
-# condition as true or false as it is, and a row it is not known of is kept by none, a none_of
-# neither. It has no label where no branch holds of it: `otherwise` is of the rows every branch is
-# known not to hold of. Not covered: of the rows of an inner query (D20), of those another table's
-# rows are chosen by (a rows_in's, a picked date's), in the steps of a funnel, in a case a number is
-# chosen by, or beside every one of the things of a list (D45).
+# thing is in. What a thing's rows come to is of all of them that the condition itself reads (by its
+# own conditions and its days), never of those the question keeps besides, and whose rows they are,
+# where it does not say, the two tables alone tell (D8: the nearest thing the rows of both are of),
+# never the columns the question counts or lists: the class of a thing is the same whatever is asked
+# of its rows. The limit is on the number D56 makes, of one aggregate of a column too. A thing of no
+# rows there has a count of 0 and no other figure, so that present=false of so many or more is what
+# keeps those of fewer, and it is in no class told by another figure. Of a row of no thing (a key
+# with a NULL, D8) nothing of the kind is known: a group holds by Kleene's AND, OR and NOT, as with
+# the one row kept of each thing (D60), every other condition as true or false as it is, and a row
+# it is not known of is kept by none, a none_of neither. It has no label where no branch holds of
+# it: `otherwise` is of the rows every branch is known not to hold of. Not covered: of the rows of
+# an inner query (D20), of those another table's rows are chosen by (a rows_in's, a picked date's),
+# in the steps of a funnel, in a case a number is chosen by, or beside every one of the things of a
+# list (D45).
 # D63 (definition table thing_rows.bucket) What it asks may be of one day, week or month of the
 # thing at a time: of its rows there whose `date` is in the bucket (`grain`) that is `after` buckets
 # after the one of the counted row's own date (`of`), the same one with 0. What they come to is then
@@ -4753,6 +4755,10 @@ class ThingRows(Presence):
         if rows_in.date and rows_in.of is None:
             rows_in = rows_in.model_copy(update={"of": _own_day(ctx, counted, rows_in)})
         super().__init__(ctx, counted, rows_in)
+
+    def _counted_columns(self, counted: str) -> set[str]:
+        """D62: whose rows they are is not told by what the question counts."""
+        return set()
 
     def _own_period(self, ctx: Context, other: str) -> Range | None:
         r = self.rows_in
