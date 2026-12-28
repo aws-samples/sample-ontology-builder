@@ -479,6 +479,9 @@ def test_a_way_from_the_other_table_is_turned_whole_or_not_at_all():
     wrote = asking(which(["loan"], ["desk", "desk_slip"]), sql="slips.fee / loans.days")
     read = by_rows(known, held)
     assert once(known, wrote, fee, read).why == "open" and read.ended == []
+    # Turned, a way from the desk leads from the slip to its desk: no relation to the loan.
+    wrote = asking(which(["slip"], ["desk_slip"]), sql="slips.fee / loans.days")
+    assert once(known, wrote, fee, read).why == "open" and read.ended == []
 
 
 class Model:
