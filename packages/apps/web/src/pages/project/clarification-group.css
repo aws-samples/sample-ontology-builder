@@ -120,8 +120,7 @@
   max-width: 100%;
 }
 /* One's own words' field, apart from the option that opened it. */
-.clarification-group-panel .clarify-text {
-  display: block;
+.clarification-group-panel .own-words {
   margin-top: 8px;
 }
 .clarification-group-option {

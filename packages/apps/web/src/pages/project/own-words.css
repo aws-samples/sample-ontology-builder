@@ -1,0 +1,47 @@
+/* As tall as what stands in it, the way the box a question is written in is: an unseen copy of
+   its words, or of the hint before there are any, takes the room and the field fills it. */
+.own-words-field {
+  --own-words-tallest: min(300px, 40vh);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.own-words-field > textarea,
+.own-words-field::after {
+  grid-area: 1 / 1;
+  max-height: var(--own-words-tallest);
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.own-words-field::after {
+  /* The space keeps a last, still empty line. */
+  content: attr(data-text) ' ';
+  overflow: hidden;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.own-words-field > textarea {
+  display: block;
+  width: 100%;
+  overflow-y: auto;
+  border-color: var(--brand);
+  border-radius: 12px;
+  outline: 0;
+  resize: none;
+  background: rgb(var(--surface-rgb) / 60%);
+  color: var(--ink);
+}
+
+.own-words-field > textarea:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 15%, transparent);
+}
+
+.own-words-field > textarea::placeholder {
+  color: var(--muted);
+}

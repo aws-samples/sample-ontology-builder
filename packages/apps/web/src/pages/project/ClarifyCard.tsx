@@ -5,8 +5,8 @@ import type { ClarifyReply, Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { askedLead } from '../../lib/asked-points';
 import { withinQuestionLimit } from '../../lib/question-limit';
-import { TextLimit } from '../../components/TextLimit';
 import { AskedWords } from './AskedWords';
+import { OwnWordsField } from './OwnWordsField';
 import { readScopeSelection, ScopeSelectionCard } from './ScopeSelectionCard';
 import { useChoiceSubmission } from './useChoiceSubmission';
 import { useChoiceDrafts } from './ChoiceDrafts';
@@ -259,24 +259,15 @@ function SingleClarifyCard({
         </button>
       </div>
       {choice === 'text' && !answered && (
-        <>
-          <textarea
-            className="clarify-text"
-            rows={2}
-            autoFocus={write}
-            aria-label={t('clarify.meaningOf', { term: clarification.term })}
-            value={text}
-            disabled={readonly}
-            onChange={(event) => updateText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                send();
-              }
-            }}
-          />
-          <TextLimit text={text} />
-        </>
+        <OwnWordsField
+          rows={2}
+          autoFocus={write}
+          label={t('clarify.meaningOf', { term: clarification.term })}
+          text={text}
+          disabled={readonly}
+          onChange={updateText}
+          onSend={send}
+        />
       )}
       {answered ? (
         <p className="clarify-done">

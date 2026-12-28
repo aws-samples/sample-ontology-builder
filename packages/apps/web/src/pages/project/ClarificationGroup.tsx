@@ -2,12 +2,12 @@ import { ArrowLeft, ArrowRight, Check, HelpCircle, PenLine } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
-import { TextLimit } from '../../components/TextLimit';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { askedLead } from '../../lib/asked-points';
 import { AskedWords } from './AskedWords';
+import { OwnWordsField } from './OwnWordsField';
 import { questionLabels } from './question-labels';
 import { ChoiceLocation } from './ChoiceLocation';
 import { HistoryRecord } from './ConversationActivity';
@@ -498,17 +498,15 @@ export function ClarificationGroup({
                           </div>
                         )}
                         {draft.choice === 'text' && (
-                          <textarea
-                            className="clarify-text"
+                          <OwnWordsField
                             rows={3}
-                            aria-label={t('clarify.meaningOf', {
+                            label={t('clarify.meaningOf', {
                               term: offer.snapshot.clarification?.term ?? '',
                             })}
-                            value={draft.text}
-                            onChange={(event) => update({ text: event.target.value })}
+                            text={draft.text}
+                            onChange={(text) => update({ text })}
                           />
                         )}
-                        {draft.choice === 'text' && <TextLimit text={draft.text} />}
                         {offer.snapshot.clarification?.kind !== 'choice' &&
                         !offer.snapshot.clarification?.options.some(
                           (option) => option.join_path,

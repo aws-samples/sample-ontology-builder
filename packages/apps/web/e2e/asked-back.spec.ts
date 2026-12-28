@@ -79,3 +79,28 @@ test('numbers in brackets inside a paragraph are left in it', async ({ page }) =
   await expect(asked).toHaveText(words);
   await expect(asked.getByRole('list')).toHaveCount(0);
 });
+
+test('the field grows with an answer to several points, and scrolls only past its tallest', async ({
+  page,
+}) => {
+  await askedBack(page, id, '이탈 위험이 높은 매장', [
+    { question: '이탈 위험이 높은 매장', term: '이탈 위험 지수', words: POINTS.ko },
+  ]);
+  const field = page.getByRole('textbox', { name: '이탈 위험 지수의 뜻' });
+  const room = () => field.evaluate((node: HTMLTextAreaElement) => node.clientHeight);
+  const hidden = () =>
+    field.evaluate((node: HTMLTextAreaElement) => node.scrollHeight - node.clientHeight);
+  const empty = await room();
+  await field.click();
+  await field.pressSequentially('1번은 매장 코드로 해 주세요.');
+  await expect(field).toHaveJSProperty('clientHeight', empty);
+  for (const line of ['2번은 맞아요.', '3번은 20줄로 보여 주세요.', '나머지는 맞아요.']) {
+    await field.press('Shift+Enter');
+    await field.pressSequentially(line);
+    expect(await hidden()).toBeLessThanOrEqual(0);
+  }
+  expect(await room()).toBeGreaterThan(empty + 15);
+  await field.fill(Array.from({ length: 40 }, (_, i) => `${i + 1}번`).join('\n'));
+  expect(await room()).toBeLessThanOrEqual(300);
+  expect(await hidden()).toBeGreaterThan(100);
+});

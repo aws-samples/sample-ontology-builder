@@ -2584,18 +2584,6 @@
   font-size: 10.5px;
 }
 
-.clarify-text {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--brand);
-  border-radius: 12px;
-  outline: 0;
-  resize: vertical;
-  background: rgb(var(--surface-rgb) / 60%);
-  color: var(--ink);
-  font-size: 13px;
-}
-
 .clarify-actions {
   display: flex;
   flex-wrap: wrap;
