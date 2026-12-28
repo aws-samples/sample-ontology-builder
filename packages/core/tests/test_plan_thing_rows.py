@@ -11,6 +11,7 @@ from oracle.engine import differ
 from oracle.interpreter import TODAY, Undefined, interpret
 from test_query_semantics import column, join, snapshot, table
 
+from core.knowledge.model import MetricKnowledge
 from core.query.plan import compile_plan
 from core.query.spec import (
     ColumnRef,
@@ -425,3 +426,207 @@ def test_what_is_asked_of_the_same_rows_is_read_once():
     assert read(asked(STAYS, {"any_of": [paid, *EITHER["any_of"]]})) == 3
     monthly = labelled(*BUSY, of=STAYS)
     assert read(asked(STAYS, EITHER, dimensions=[monthly])) == 3
+
+
+# Which month of its thing a row asks for, where the condition leaves it to the question
+# (definition table held.anew, D65).
+
+CHORES, HELPERS = "alp.chores", "alp.helpers"
+GIVEN_OUT = MetricKnowledge(
+    id="given_out",
+    name="given_out",
+    label="chores given out",
+    table=CHORES,
+    aggregation="count",
+    target_column=None,
+    time_column="given_on",
+)
+
+
+def alp(*dates: str, metrics: tuple[MetricKnowledge, ...] = (), asked_too: bool = True):
+    """The huts and their stays, each also asked for on a day (`asked_too`), and the chores done
+    at a hut (of these `dates`), each with those who helped."""
+    huts, stays = KNOWN.tables
+    asked_on = [column("asked_on", "date", "time")] if asked_too else []
+    chores = [
+        column("id", "bigint", "identifier"),
+        column("hut_id", "bigint", "identifier"),
+        *(column(name, "date", "time") for name in dates),
+        column("cost", "bigint", "measure"),
+    ]
+    helpers = [
+        column("id", "bigint", "identifier"),
+        column("hut_id", "bigint", "identifier"),
+        column("chore_id", "bigint", "identifier"),
+        column("hands", "bigint", "measure"),
+    ]
+    return snapshot(
+        [
+            huts,
+            stays.model_copy(update={"columns": [*stays.columns, *asked_on]}),
+            table(CHORES, chores, **KEY),
+            table(HELPERS, helpers, **KEY),
+        ],
+        [
+            join(STAYS, HUTS, ("hut_id", "id")),
+            join(CHORES, HUTS, ("hut_id", "id")),
+            join(HELPERS, HUTS, ("hut_id", "id")),
+            join(HELPERS, CHORES, ("chore_id", "id")),
+        ],
+        list(metrics),
+    )
+
+
+ONE_DATE, TWO_DATES = alp("done_on"), alp("done_on", "given_on")
+# Hut 1 is busy in March (three stays), hut 2 in April (two).
+CHORES_DONE = [
+    (1, 1, day(MARCH, 30), 10),
+    (2, 1, day(APRIL, 2), 20),
+    (3, 2, day(MARCH, 3), 40),
+    (4, 2, day(APRIL, 4), 80),
+    (5, None, day(APRIL, 5), 160),
+    (6, 1, None, 320),
+]
+HAD = {
+    HUTS: ROWS[HUTS],
+    # Every stay was asked for in April.
+    STAYS: [(*row, day(APRIL, 20)) for row in ROWS[STAYS]],
+    CHORES: CHORES_DONE,
+    # Those who helped, each at a hut and with one of its chores.
+    HELPERS: [
+        (1, 1, 1, 1),
+        (2, 1, 2, 2),
+        (3, 2, 3, 4),
+        (4, 2, 4, 8),
+        (5, 2, 4, 16),
+        (6, 2, None, 32),
+    ],
+}
+# The same chores, each given out in the other month.
+GIVEN = HAD | {
+    CHORES: [
+        (*r[:3], day(APRIL if r[2] and r[2].month == MARCH else MARCH, 15), r[3])
+        for r in CHORES_DONE
+    ]
+}
+# Busy in a month: two stays or more; which month, the row says.
+ANEW = {"date": "slept_on", "grain": "month", "after": 0, "within": "question"}
+ONCE_BUSY = {"any_of": [of_hut(">=", 2, **ANEW)]}
+BY_MONTH = {"label": "month", "time_grain": "month"}
+
+
+def cost(*own: dict) -> Measure:
+    filters = [tree(**c) for c in own]
+    return Measure(table=CHORES, aggregation="sum", column="cost", label="cost", filters=filters)
+
+
+def of_month(month: int, of: str, on: str, via: tuple[str, ...] = ()) -> dict:
+    last = 31 if month == MARCH else 30
+    named = ColumnRef(table=of, column=on, via=list(via))
+    return {"period": Period(start=day(month, 1), end=day(month, last), column=named)}
+
+
+def test_the_rows_a_thing_is_told_by_are_each_of_their_own_month():
+    """By whichever of their dates the question reads them: the stays asked for in April, every one,
+    are as busy as the month they were slept in."""
+    classes = labelled(("busy", of_hut(">=", 2, **ANEW)), otherwise="calm", of=STAYS)
+    named = labelled(*BUSY, otherwise="calm", of=STAYS)
+    for more in ({}, of_month(APRIL, STAYS, "asked_on")):
+        found = answered(asked(STAYS, dimensions=[classes], **more), ONE_DATE, HAD)
+        assert found == {"busy": 5, "calm": 2, None: 3}
+        assert found == answered(asked(STAYS, dimensions=[named], **more), ONE_DATE, HAD)
+    assert answered(asked(STAYS, dimensions=[classes])) == {"busy": 5, "calm": 2, None: 3}
+
+
+@pytest.mark.parametrize(("month", "busy", "all_of_it"), [(MARCH, 10, 50), (APRIL, 80, 260)])
+def test_the_rows_of_another_table_are_of_the_month_the_question_reads_them_by(
+    month, busy, all_of_it
+):
+    period = of_month(month, CHORES, "done_on")
+    both = asked(CHORES, measures=[cost(), cost(ONCE_BUSY)], **period)
+    assert answered(both, ONE_DATE, HAD) == [(all_of_it, busy)]
+    assert answered(asked(CHORES, ONCE_BUSY, measures=[cost()], **period), ONE_DATE, HAD) == [
+        (busy,)
+    ]
+    # The one date they have, named by no one.
+    unnamed = {"period": period["period"].model_copy(update={"column": None})}
+    assert answered(asked(CHORES, ONCE_BUSY, measures=[cost()], **unnamed), ONE_DATE, HAD) == [
+        (busy,)
+    ]
+
+
+def test_each_month_of_a_breakdown_asks_its_own():
+    month = Dimension(table=CHORES, column="done_on", **BY_MONTH)
+    found = answered(asked(CHORES, ONCE_BUSY, measures=[cost()], dimensions=[month]), ONE_DATE, HAD)
+    assert found == {day(MARCH, 1): 10, day(APRIL, 1): 80}
+
+
+def test_a_row_may_be_of_the_day_of_the_row_it_belongs_to():
+    """The hands that helped with the chores of March, and of April, at a hut busy then."""
+    for month, hands in ((MARCH, 1), (APRIL, 24)):
+        spec = asked(
+            HELPERS,
+            ONCE_BUSY,
+            measures=[Measure(table=HELPERS, aggregation="sum", column="hands", label="hands")],
+            **of_month(month, CHORES, "done_on"),
+        )
+        assert answered(spec, ONE_DATE, HAD) == [(hands,)]
+
+
+def test_a_metric_s_own_date_is_the_one_its_rows_are_read_by():
+    """Given out in March: chores 2, 4 and 5, and 6, given out in March and done on no known day; of
+    hut 1, busy then, 2 and 6."""
+    knowledge = alp("done_on", "given_on", metrics=(GIVEN_OUT,))
+    march = Period(start=day(MARCH, 1), end=day(MARCH, 31))
+    given = Measure(metric="given_out", label="given")
+    busy = given.model_copy(update={"filters": [tree(**ONCE_BUSY)]})
+    spec = asked(CHORES, measures=[given, busy], period=march)
+    assert answered(spec, knowledge, GIVEN) == [(4, 2)]
+    # Beside a figure of the date the question names, the rows are read by two.
+    both = asked(CHORES, ONCE_BUSY, measures=[given, cost()], **of_month(MARCH, CHORES, "done_on"))
+    assert differ(knowledge, both, GIVEN).kind == "unplanned"
+
+
+@pytest.mark.parametrize(
+    ("spec", "knowledge", "rows"),
+    [
+        # Of the things themselves, their day of building is of another matter.
+        (asked(HUTS, ONCE_BUSY), ONE_DATE, HAD),
+        (asked(HUTS, ONCE_BUSY, **of_month(MARCH, HUTS, "built_on")), ONE_DATE, HAD),
+        # Of two dates and none named, of none at all.
+        (asked(CHORES, ONCE_BUSY), TWO_DATES, GIVEN),
+        (asked(HELPERS, ONCE_BUSY), ONE_DATE, HAD),
+        # Read by one date and divided by the months of another, its own or its parent's.
+        (
+            asked(
+                CHORES,
+                ONCE_BUSY,
+                dimensions=[Dimension(table=CHORES, column="given_on", **BY_MONTH)],
+                **of_month(MARCH, CHORES, "done_on"),
+            ),
+            TWO_DATES,
+            GIVEN,
+        ),
+        (
+            asked(
+                CHORES,
+                ONCE_BUSY,
+                dimensions=[Dimension(table=HUTS, column="built_on", **BY_MONTH)],
+            ),
+            ONE_DATE,
+            HAD,
+        ),
+    ],
+)
+def test_whose_month_is_asked_is_never_guessed(spec, knowledge, rows):
+    out = differ(knowledge, spec, rows)
+    assert (out.kind, out.detail) == ("unplanned", "filters[0].any_of[0].thing_rows")
+
+
+def test_two_tables_are_each_read_by_their_own_date():
+    """In April: the cost of the chores at the huts busy then, and the stays there."""
+    april = {"period": Period(start=day(APRIL, 1), end=day(APRIL, 30))}
+    knowledge, rows = alp("done_on", asked_too=False), HAD | {STAYS: ROWS[STAYS]}
+    for period in (april, of_month(APRIL, CHORES, "done_on"), of_month(APRIL, STAYS, "slept_on")):
+        both = asked(CHORES, ONCE_BUSY, measures=[cost(), counted(STAYS)], **period)
+        assert answered(both, knowledge, rows) == [(80, 2)]

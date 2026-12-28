@@ -1195,7 +1195,7 @@ def _one(
             if m.derive is None and m.labels is None
         ]
     base = counted_ids[0]
-    things = _things_of(snapshot, spec, base, reading)
+    things = _things_of(snapshot, spec, base, reading, [f.measure for f in figures])
     measures = tuple(
         _measure(
             snapshot,
@@ -1606,11 +1606,16 @@ def _next_period_held(p: BoundRowsIn, period: BoundPeriod | None) -> None:
 
 
 def _things_of(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: str, reading: Reading | None
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    counted: str,
+    reading: Reading | None,
+    figures: Sequence[Measure],
 ) -> Things | None:
     """What binds a condition on the thing a row of `counted` is of (definition table
     cond.thing_rows), as a rows_in is bound: of its rows elsewhere those it reads by itself. Not
-    planned of an inner query's rows, or by a range of days (thing_rows.bucket)."""
+    planned of an inner query's rows, or by a range of days (thing_rows.bucket). `figures`: those
+    that count the rows."""
     if counted == "over":
         return None
 
@@ -1618,9 +1623,55 @@ def _things_of(
         if r.start_days is not None or r.end_days is not None:
             raise Unsupported("plan.unplanned", field=at)
         asked = of_figures(r)
+        if r.date and r.of is None:
+            of = _own_day(snapshot, spec, counted, r, at, figures, reading)
+            asked = asked.model_copy(update={"of": of})
         return BoundThingRows(rows_in(snapshot, spec, counted, asked, at, reading, of_a_thing=True))
 
     return bound
+
+
+def _own_day(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    counted: str,
+    r: RowsIn,
+    at: SpecPath,
+    figures: Sequence[Measure],
+    reading: Reading | None,
+) -> ColumnRef:
+    """Definition table held.anew: the date of a counted row that says which day, week or month of
+    its thing is asked, where what asks it (`r`, at `at`) does not. Of the very rows it is told by,
+    their own; else the one date the question reads the rows by, its `figures` and its buckets
+    alike. Not planned where that is not one, nor of the things themselves, whose dates are of
+    another matter."""
+    assert r.date is not None
+    if r.table == counted:
+        return ColumnRef(table=counted, column=r.date)
+    whose = r.subject or _subject_of(
+        snapshot, counted, r.table, frozenset(counted_columns(snapshot, spec, counted))
+    )
+    if whose == counted:
+        raise Unsupported("plan.unplanned", field=at)
+    table, named = _table(snapshot, counted), _period_column(spec)
+    metrics = [_metric(snapshot, m.metric) if m.metric else None for m in figures]
+    below = [_denominator(snapshot, m, of) for m, of in zip(figures, metrics, strict=True)]
+    metrics += [_metric(snapshot, i) for i in below if i is not None]
+    read = []
+    for own in [of.time_column if of is not None else None for of in metrics] or [None]:
+        if named is not None and (not own or record_keeping(table, own)):
+            read.append(named)
+        elif (dated := time_of(spec, table, own)[0]) is not None:
+            read.append(ColumnRef(table=counted, column=dated))
+    counted_too = reading[1] if reading is not None else frozenset({counted})
+    read += [
+        ColumnRef(table=d.table, column=d.column, via=d.via)
+        for d in spec.dimensions
+        if d.time_grain and d.column and (d.table == counted or d.table not in counted_too)
+    ]
+    if len({(c.table, c.column, *c.via) for c in read}) != 1:
+        raise Unsupported("plan.unplanned", field=at)
+    return read[0]
 
 
 def _joins_n1(snapshot: KnowledgeSnapshot, child: str) -> list[JoinKnowledge]:

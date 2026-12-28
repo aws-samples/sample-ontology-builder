@@ -756,6 +756,17 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # 23:59:59; the times with marks and no offset) asks them as its period, as it does a key's day
 # (D4a): days of no data are no value and never 0 (D6).
 
+# D65 (definition table held.anew) What a definition held asks of each thing may stand as one of
+# several conditions, in a complement, or in the classes it names (D62), and it may be told anew of
+# each day, week or month of the thing (D63: graded anew each month). Of which of them a counted
+# row asks it such a definition does not say (`of` is not written). Where the rows counted are the
+# very ones the thing is told by, it is that of the row's own day there (`date`), by whichever date
+# the question reads them. Of the rows of another table it is that of the date the question reads
+# them by: its period's (D54: of the row each belongs to, too), a metric's own (D12), else the one
+# date they have. Whose month is asked is not told, and it is not covered, where they have none,
+# where the question reads them by two dates or groups them by a bucket of another than it reads
+# them by, and of the things themselves: the day a machine was bought is no month it was graded in.
+
 # D70 (definition table agg.median) A median is the middle of the values its rows hold, a row of
 # no value left out and equal values each counted: of an odd count the middle value, of an even
 # count the mean of the two middle values; of no value, none (D6: over no rows, none). Exact of
@@ -3892,6 +3903,8 @@ class Context:
     counted_only: bool = False
     # D61: the tables whose days the question asks its rows of.
     of_days: frozenset[str] = frozenset()
+    # D65: by table, the dates the question reads its rows by.
+    read_on: Mapping[str, frozenset[Any]] = field(default_factory=dict)
 
 
 def _any_parent_excluded(data: Data, table_id: str) -> bool:
@@ -4726,6 +4739,8 @@ class ThingRows(Presence):
             one = contract.RowsFigure(aggregation=h.aggregation, column=h.column)
             made = {"aggregation": "made", "column": None, "figures": [one]}
             rows_in = rows_in.model_copy(update={"having": h.model_copy(update=made)})
+        if rows_in.date and rows_in.of is None:
+            rows_in = rows_in.model_copy(update={"of": _own_day(ctx, counted, rows_in)})
         super().__init__(ctx, counted, rows_in)
 
     def _own_period(self, ctx: Context, other: str) -> Range | None:
@@ -4749,10 +4764,10 @@ class ThingRows(Presence):
             return super()._made_to(other, kept, theirs)
         if r.of is None:
             raise Undefined("rows_in.of", "date without of")
-        if r.of.table != self.counted:
-            raise uncovered("rows_in.of_elsewhere")
+        if not self.data.reaches(self.counted, r.of.table, r.of.via):
+            raise Undefined("rows_in.of", f"{self.counted} -> {r.of.table}")
         self.data.column(other, r.date)
-        self.data.column(self.counted, r.of.column)
+        self.data.column(r.of.table, r.of.column)
 
         def in_its_bucket(row: dict) -> tuple:
             d = day(row.get(r.date))
@@ -4764,10 +4779,41 @@ class ThingRows(Presence):
         r = self.rows_in
         if r.having is None or not r.date:
             return super().of(row)
-        k, d = self.mine(row), day(row.get(r.of.column))
+        of = self.data.value(self.counted, row, r.of.table, r.of.column, r.of.via)
+        k, d = self.mine(row), day(of)
         if None in k or d is None:
             return None
         return (*k, shift(bucket(d, r.grain), r.grain, r.after)) in self.keys
+
+
+def _own_day(ctx: Context, counted: str, r: RowsIn) -> ColumnRef:
+    """D65: the date of a counted row that says which of its thing's buckets is asked."""
+    if counted == r.table:
+        return ColumnRef(table=counted, column=r.date or "")
+    if counted == (r.subject or _subject_of(ctx.data, counted, r.table)):
+        raise uncovered("plan.unplanned", f"whose {r.grain}: of the things themselves")
+    on = ctx.read_on.get(counted, frozenset())
+    if len(on) != 1:
+        raise uncovered("plan.unplanned", f"whose {r.grain}: {counted} is read by {len(on)} dates")
+    [of] = on
+    if isinstance(of, ParentDate):
+        return ColumnRef(table=of.table, column=of.column, via=list(of.via))
+    return ColumnRef(table=counted, column=of)
+
+
+def _dates_read_by(spec: QuerySpec, figures: Sequence[Figure]) -> dict[str, frozenset[Any]]:
+    """D65: by table, the dates the question reads its rows by: those its figures are of, and
+    those its time buckets are, but of another table counted (D12: each by its own)."""
+    found: dict[str, set[Any]] = {}
+    for f in figures:
+        found.setdefault(f.table, set()).add(f.time)
+    for d in spec.dimensions:
+        for table_id, on in found.items() if d.time_grain and d.column else ():
+            if d.table == table_id and not d.via:
+                on.add(d.column)
+            elif d.table not in found:
+                on.add(ParentDate(d.table, d.column, tuple(d.via)))
+    return {table_id: frozenset(on - {None}) for table_id, on in found.items()}
 
 
 def _thing_rows(node: Any) -> Iterator[RowsIn]:
@@ -7503,6 +7549,7 @@ def aggregated_answer(ctx: Context) -> Answer:
     )
     _refuse_parents_day(data, spec, {f.table for f in everything})
     t_i = time_dim(dims)
+    read_on = _dates_read_by(spec, everything)
     for f in everything:
         labels = [d.labels for d in spec.dimensions]
         held = [spec.filters, f.conditions, f.expression, labels]
@@ -7609,9 +7656,8 @@ def aggregated_answer(ctx: Context) -> Answer:
         slot = (id(f), asked)
         if slot not in cache:
             own = said_of(data, spec, f.table)  # D57
-            here = Context(
-                data, own, asked, frozenset(g.table for g in everything), of_days=of_days
-            )
+            tables = frozenset(g.table for g in everything)
+            here = Context(data, own, asked, tables, of_days=of_days, read_on=read_on)
             read = [replace(dr, dim=d) for dr, d in zip(dims, own.dimensions, strict=True)]
             presence = {
                 id(dr): Presence(here, f.table, dr.dim.rows_in)
