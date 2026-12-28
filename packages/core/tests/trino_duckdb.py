@@ -30,6 +30,11 @@ test_trino_conformance.py):
   JSON that is no list is NULL on Trino, 0 on DuckDB. Not yet pinned by a recorded Athena
   answer. (Trino's JSONPath reads a key of digits of a list, and a position of an object,
   as the other; DuckDB's does not: json_text.json_read guards both, so either reads alike.)
+- JSON_ARRAY_CONTAINS, which DuckDB has not, is whether a value is one of a JSON list's own: a
+  text of its texts, a whole number of those written with no point, a double of those with one,
+  a boolean of its booleans; NULL of no value, and of what is no list. As Trino 478 answers 23
+  texts asked of 15 values (test_trino_duckdb.py); not yet pinned by a recorded Athena answer.
+  (Of text broken after the value it looks for Trino has said yes already; here it is NULL.)
 - format is Java's printf on Trino (format('%.14e', x), query/exact_numbers.py): DuckDB's
   format is another syntax, its printf the same.
 - MAP_AGG is a map of the pairs whose key is not NULL: DuckDB makes one of a list of pairs, and
@@ -315,6 +320,14 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         value = node.expressions[0].sql("duckdb")
         return sqlglot.parse_one(
             f"CASE WHEN json_type({value}) = 'ARRAY' THEN json_array_length({value}) END",
+            read="duckdb",
+        )
+    if isinstance(node, exp.JSONArrayContains):
+        text, value = node.this.sql("duckdb"), node.expression.sql("duckdb")
+        its = f"list_contains(CAST(json_extract({text}, '$[*]') AS JSON[]), to_json({value}))"
+        return sqlglot.parse_one(
+            f"CASE WHEN ({value}) IS NOT NULL AND json_valid({text}) "
+            f"AND json_type({text}) = 'ARRAY' THEN {its} END",
             read="duckdb",
         )
     if isinstance(node, exp.JSONExtractScalar | exp.JSONExtract):

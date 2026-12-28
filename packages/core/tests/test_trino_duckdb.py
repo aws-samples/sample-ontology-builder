@@ -208,3 +208,54 @@ def test_a_function_of_a_number_it_has_none_of_gives_what_trino_gives(written, x
     db.execute("INSERT INTO t VALUES (?, ?)", [x, y])
     [(got,)] = db.execute(to_duckdb(f"SELECT {written} FROM t")).fetchall()
     assert got == given or (math.isnan(got) and math.isnan(given))
+
+
+# (a text of JSON, a value written in SQL, what Trino 478 says of json_array_contains)
+CONTAINS = [
+    ('["a","b"]', "'a'", True),
+    ('["a","b"]', "'A'", False),
+    ('[ "a" ]', "'a'", True),
+    (r'["\u0061"]', "'a'", True),
+    ('[["a"]]', "'a'", False),
+    ('[{"a":"a"}]', "'a'", False),
+    ("[]", "'a'", False),
+    ("[null]", "'null'", False),
+    # A text is no number, and a number written with a point is no whole one.
+    ('["1"]', "1", False),
+    ('["1"]', "'1'", True),
+    ("[1, 2]", "'1'", False),
+    ("[1, 2]", "BIGINT '2'", True),
+    ("[1.0]", "1", False),
+    ("[1.0]", "DOUBLE '1.0'", True),
+    ("[1e0]", "DOUBLE '1.0'", True),
+    ("[1, 2]", "DOUBLE '1.0'", False),
+    ('["a", 1, 2.5, true, null]', "2.5", True),
+    ('["a", 1, 2.5, true, null]', "true", True),
+    ('["true"]', "true", False),
+    # Of no value, and of what is no list, nothing is said.
+    ('["a","b"]', "CAST(NULL AS VARCHAR)", None),
+    ('{"a":1}', "'a'", None),
+    ('"a"', "'a'", None),
+    ("no json", "'a'", None),
+    ("", "'a'", None),
+    (None, "'a'", None),
+]
+
+
+@pytest.mark.parametrize(("text", "value", "given"), CONTAINS)
+def test_a_value_is_looked_for_in_a_json_list_as_trino_looks_for_it(text, value, given):
+    db = duckdb.connect()
+    db.execute("CREATE TABLE t (x VARCHAR)")
+    db.execute("INSERT INTO t VALUES (?)", [text])
+    asked = f"JSON_ARRAY_CONTAINS(x, {value})"
+    sql = f"SELECT {asked}, COUNT(*) FILTER (WHERE {asked}) FROM t GROUP BY 1"
+    assert db.execute(to_duckdb(sql)).fetchall() == [(given, 1 if given else 0)]
+
+
+def test_a_list_of_a_field_is_searched_as_the_field_s_text_is():
+    db = duckdb.connect()
+    db.execute("CREATE TABLE t (x VARCHAR)")
+    db.execute("""INSERT INTO t VALUES ('{"on": ["a", "b"]}'), ('{"on": "a"}'), ('{}')""")
+    for read in ("JSON_EXTRACT(x, '$.on')", "JSON_EXTRACT(JSON_PARSE(x), '$.on')"):
+        sql = f"SELECT JSON_ARRAY_CONTAINS({read}, 'a') FROM t"
+        assert [v for (v,) in db.execute(to_duckdb(sql)).fetchall()] == [True, None, None]
