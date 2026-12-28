@@ -301,6 +301,20 @@ test('at 1024px a document takes the place of its list, its pages as readable as
   }
 });
 
+test('the list of documents stands on the left edge of its tools', async ({ page, request }) => {
+  const name = 'Document list edge';
+  const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+  try {
+    await documents(page, id);
+    await page.goto(`/projects/${id}?open=documents`);
+    const list = (await page.locator('.document-list').first().boundingBox())!;
+    const tools = (await page.locator('.documents-toolbar').boundingBox())!;
+    expect(Math.abs(list.x - tools.x)).toBeLessThanOrEqual(1);
+  } finally {
+    await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+  }
+});
+
 test('resizing under a modal keeps an opaque frozen backdrop and resumes on close', async ({
   page,
   request,

@@ -1088,6 +1088,8 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Room for a focus ring, outside the edge the list shares with its tools. */
+  margin-inline: -3px;
   padding: 3px;
   scrollbar-gutter: stable;
 }
