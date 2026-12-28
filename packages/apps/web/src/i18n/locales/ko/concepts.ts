@@ -236,7 +236,7 @@ export default {
     tableHint: '그 개념을 기록하는 테이블',
     term: '정의한 개념',
     termHint: '사람이 뜻을 정한 말',
-    later: '문서와 API를 연결하면, 같은 개념에 문서 조각과 API가 테이블처럼 붙습니다.',
+    later: '문서를 올리면, 같은 개념에 문서 조각이 테이블처럼 붙습니다.',
   },
   mapLegend: {
     label: '지도 읽는 법',

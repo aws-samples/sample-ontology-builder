@@ -67,7 +67,10 @@ test('with no projects the welcome screen replaces the list and greets the user'
   respond({ projects: [] });
   renderPage('yunwoong');
 
-  expect(await screen.findByText('yunwoong님, 환영합니다')).toBeInTheDocument();
+  const greeting = await screen.findByText('yunwoong님, 환영합니다');
+  // What can be connected today: nothing it cannot take yet.
+  expect(greeting.closest('section')).toHaveTextContent('데이터베이스, CSV, 문서를 연결하면');
+  expect(greeting.closest('section')).not.toHaveTextContent('API');
   expect(screen.getByRole('heading', { name: '첫 프로젝트를 만들어 볼까요?' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: /모든 프로젝트/ })).toBeNull();
 

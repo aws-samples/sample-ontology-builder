@@ -4,7 +4,7 @@ import type ko from '../ko/projects';
 export default {
   loading: 'Loading projects',
   heading: 'Connect your knowledge, and discover answers.',
-  lede: 'Weave data, documents and APIs into one context, and carry questions through to answers with evidence.',
+  lede: 'Weave data and documents into one context, and carry questions through to answers with evidence.',
   new: 'New project',
   settings: 'Project settings',
   search: 'Search projects',
@@ -62,7 +62,7 @@ export default {
     greetingName: 'Welcome, {{name}}',
     greeting: 'Welcome',
     title: 'Shall we create your first project?',
-    lede: 'Connect databases, CSV files, documents and APIs to a project, and the concepts and relations inside them are woven into one knowledge. Ask questions on that knowledge and get answers with evidence.',
+    lede: 'Connect databases, CSV files and documents to a project, and the concepts and relations inside them are woven into one knowledge. Ask questions on that knowledge and get answers with evidence.',
     create: 'Create your first project',
   },
   card: {

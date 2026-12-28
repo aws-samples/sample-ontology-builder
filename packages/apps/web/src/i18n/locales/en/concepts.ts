@@ -258,8 +258,7 @@ export default {
     tableHint: 'A table that records the concept',
     term: 'Defined concept',
     termHint: 'A word whose meaning a person set',
-    later:
-      'Once documents and APIs are connected, their passages and endpoints attach to the same concepts, as tables do.',
+    later: 'Once documents are uploaded, their passages attach to the same concepts, as tables do.',
   },
   mapLegend: {
     label: 'How to read the map',
