@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openKnowledgeReview } from './conversation-navigation';
+import { knowledgeDeck, openKnowledgeReview } from './conversation-navigation';
 import { showcase } from './showcase';
 
 const NAME = 'e2e review workspace layout';
@@ -47,3 +47,31 @@ test('every review tool is one row alike, its words on one line with the others'
   expect(lefts.length).toBeGreaterThan(3);
   expect(new Set(lefts).size).toBe(1);
 });
+
+for (const [language, rows] of [
+  ['ko', 1],
+  ['ja', 1],
+  ['en', 2],
+] as const)
+  test(`on a phone the review tabs take ${rows} row${rows > 1 ? 's' : ''} in ${language}, the tools beside them`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript((value) => localStorage.setItem('knoria.language', value), language);
+    await page.goto(`/projects/${id}`);
+    await (await knowledgeDeck(page)).locator('.deck-review').click();
+    const tabs = page.locator('.review-workspace-tabs [role="tab"]');
+    await expect(tabs).toHaveCount(4);
+    const boxes = await tabs.evaluateAll((all) =>
+      all.map((tab) => {
+        const box = tab.getBoundingClientRect();
+        return { top: box.top, right: box.right, cut: tab.scrollWidth - tab.clientWidth };
+      }),
+    );
+    expect(new Set(boxes.map((box) => box.top)).size).toBe(rows);
+    expect(boxes.filter((box) => box.cut > 0)).toEqual([]);
+    const tools = (await page.locator('.review-workspace-tools summary').boundingBox())!;
+    expect(tools.y).toBe(boxes[0].top);
+    expect(tools.width).toBeGreaterThanOrEqual(36);
+    expect(Math.max(...boxes.map((box) => box.right))).toBeLessThanOrEqual(tools.x);
+  });

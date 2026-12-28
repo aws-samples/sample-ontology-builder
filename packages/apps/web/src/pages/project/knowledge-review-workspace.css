@@ -227,20 +227,36 @@
   }
 
   .review-workspace-nav {
-    flex-wrap: wrap;
-    gap: 0;
+    align-items: flex-start;
+    gap: 4px;
   }
 
+  /* The words name the work; without their pictures the four fit on one row. */
   .review-workspace-tabs {
-    gap: 10px;
+    gap: 0 14px;
   }
 
   .review-workspace-tabs button {
     font-size: 12px;
   }
 
-  .review-workspace-tools {
-    margin-left: auto;
+  .review-workspace-tabs button > svg {
+    display: none;
+  }
+
+  .review-workspace-tools summary {
+    justify-content: center;
+    width: 36px;
+    min-height: 44px;
+  }
+
+  .review-workspace-tools summary > span {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .review-workspace-panel:has(> .knowledge-review-inbox) {
