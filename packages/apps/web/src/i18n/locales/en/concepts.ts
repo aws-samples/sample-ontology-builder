@@ -231,7 +231,7 @@ export default {
     reviewsHint:
       'Concepts whose measurements disagreed with the analysis, or that connect to no other concept.',
     terms: 'Defined concepts {{count}}',
-    termsEmpty: 'Words people explain in conversations collect here.',
+    termsEmpty: 'Concepts people define, and words they explain in conversations, collect here.',
   },
   document: {
     kind: 'Document',
@@ -257,7 +257,7 @@ export default {
     table: '{{title}} table',
     tableHint: 'A table that records the concept',
     term: 'Defined concept',
-    termHint: 'A word people explained in a conversation',
+    termHint: 'A word whose meaning a person set',
     later:
       'Once documents and APIs are connected, their passages and endpoints attach to the same concepts, as tables do.',
   },
@@ -311,7 +311,7 @@ export default {
     judged: 'Judged by analysis',
     stated: 'Stated by a document',
     documents: 'Documents that speak of this concept',
-    terms: 'Concepts defined in conversations',
+    terms: 'Defined concepts',
     noLinks:
       'No other concept connects to this one: no measured join points to its tables, and its tables hold no identifying column of another concept. If they are in fact connected, link the identifying columns in the knowledge editor.',
     problems: 'To check',

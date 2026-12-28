@@ -390,7 +390,7 @@ export default {
     seenValues: '보이는 값',
     linkedTables: '이 컬럼으로 이어지는 표',
     usedBy: '이 컬럼을 쓰는 지표',
-    learnedTerms: '대화에서 배운 개념 정의',
+    learnedTerms: '정의한 개념',
   },
   settings: {
     connectionDetails: '접속 상세 정보',

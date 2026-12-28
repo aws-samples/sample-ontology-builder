@@ -211,7 +211,7 @@ export default {
     reviews: '확인할 개념 {{count}}',
     reviewsHint: '측정이 분석과 맞지 않았거나, 다른 개념과 이어지지 않은 개념입니다.',
     terms: '정의한 개념 {{count}}',
-    termsEmpty: '대화에서 사용자가 알려 준 말이 여기에 쌓입니다.',
+    termsEmpty: '정의한 개념과 대화에서 알려 준 말이 여기에 쌓입니다.',
   },
   document: {
     kind: '문서',
@@ -235,7 +235,7 @@ export default {
     table: '{{title}} 테이블',
     tableHint: '그 개념을 기록하는 테이블',
     term: '정의한 개념',
-    termHint: '대화에서 사용자가 알려 준 말',
+    termHint: '사람이 뜻을 정한 말',
     later: '문서와 API를 연결하면, 같은 개념에 문서 조각과 API가 테이블처럼 붙습니다.',
   },
   mapLegend: {
@@ -285,7 +285,7 @@ export default {
     judged: '분석 판단',
     stated: '문서가 말함',
     documents: '이 개념을 말하는 문서',
-    terms: '대화에서 배운 개념 정의',
+    terms: '정의한 개념',
     noLinks:
       '이 개념과 이어진 다른 개념이 없습니다: 이 개념의 테이블을 가리키는 측정된 조인도, 이 개념의 테이블에 있는 다른 개념의 식별 컬럼도 없습니다. 실제로 연결이 있다면 지식 편집에서 식별 컬럼을 이어 주세요.',
     problems: '확인이 필요한 점',

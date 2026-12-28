@@ -412,7 +412,7 @@ export default {
     seenValues: 'Values seen',
     linkedTables: 'Tables joined through this column',
     usedBy: 'Metrics that use this column',
-    learnedTerms: 'Terms learned in conversation',
+    learnedTerms: 'Defined concepts',
   },
   settings: {
     connectionDetails: 'Connection details',

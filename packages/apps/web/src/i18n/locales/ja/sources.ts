@@ -397,7 +397,7 @@ export default {
     seenValues: '見られる値',
     linkedTables: 'この列でつながるテーブル',
     usedBy: 'この列を使う指標',
-    learnedTerms: '会話で定義した概念',
+    learnedTerms: '定義した概念',
   },
   settings: {
     connectionDetails: '接続の詳細',
