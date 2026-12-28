@@ -310,7 +310,8 @@ def test_what_may_be_read_two_ways_or_none_is_told_back(sql, told):
     [
         "DATE_DIFF('month', jobs.opened_at, jobs.finished_at) > 2",
         "jobs.finished_at <= jobs.opened_at + INTERVAL '2' MONTH",
-        "DATE_TRUNC('month', jobs.opened_at) = DATE_TRUNC('month', jobs.finished_at)",
+        # A part of a moment is a column (test_written_parts), a week of one is none.
+        "DATE_TRUNC('week', jobs.opened_at) = DATE_TRUNC('week', jobs.finished_at)",
         # A time kept as text: its hours are not read.
         "DATE_DIFF('minute', jobs.opened_at, jobs.logged) > 2",
         "jobs.opened_at < CURRENT_DATE - INTERVAL '5' HOUR",
@@ -322,7 +323,7 @@ def test_what_may_be_read_two_ways_or_none_is_told_back(sql, told):
         "jobs.finished_at <= jobs.promised_at + INTERVAL '10'",
         # A number less another in it is no length of a time.
         "MOD(jobs.fee, jobs.fee - 5) > 1",
-        "EXTRACT(HOUR FROM jobs.opened_at) < 9",
+        "EXTRACT(HOUR FROM jobs.opened_at + INTERVAL '5' HOUR) < 9",
     ],
 )
 def test_a_time_no_spec_computes_is_said_as_it_is_written(sql):
@@ -422,12 +423,14 @@ def test_the_time_between_two_columns_is_the_measure_a_spec_had_for_it():
 
 
 def test_the_days_of_a_column_of_times_are_not_its_times():
-    with pytest.raises(NotComputed):
-        Reader(KNOWN).figures([("n", "COUNT(DISTINCT DATE(jobs.opened_at))")])
-    with pytest.raises(NotComputed):
-        Reader(KNOWN).figures([("n", "COUNT(DISTINCT CAST(jobs.opened_at AS DATE))")])
-    [days] = Reader(KNOWN).figures([("n", "COUNT(DISTINCT CAST(jobs.due_on AS DATE))")])
-    assert (days.aggregation, days.column) == ("count_distinct", "due_on")
+    for day, name in (
+        ("DATE(jobs.opened_at)", "opened_at.date"),
+        ("CAST(jobs.opened_at AS DATE)", "opened_at.date"),
+        ("jobs.opened_at", "opened_at"),
+        ("CAST(jobs.due_on AS DATE)", "due_on"),
+    ):
+        [days] = Reader(KNOWN).figures([("n", f"COUNT(DISTINCT {day})")])
+        assert (days.aggregation, days.column) == ("count_distinct", name)
 
 
 def test_the_day_asked_of_is_the_questions_own():
