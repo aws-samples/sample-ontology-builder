@@ -2477,7 +2477,7 @@ def _spec_path(
                         made = replace(beside, ready=replace(beside.ready, notes=noted))
                 except repeated_rows.Unheld as unheld:
                     log.info("repeated_rows.unheld %s", json.dumps({"why": unheld.why}))
-                    said = asked_sentence("rule_unheld", options="", word=unheld.rule.repeats.quote)
+                    said = asked_sentence("rule_unheld", options="", word=unheld.said)
                     refused = result.model_copy(
                         update={"status": "not_answerable", "message": said, "spec": spec}
                     )

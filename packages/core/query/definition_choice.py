@@ -1039,12 +1039,15 @@ def _executable(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> HeldDefin
     others = getattr(snapshot, "_document_definitions", None) or []
     by_code = minted(snapshot, d, others).held if one_passage(d.parts) else None
     held = by_code or as_read(snapshot, d, others)
-    if by_code or held is None or d.calculation is None or not d.calculation.not_in_it:
+    if by_code or held is None or d.calculation is None:
+        return held
+    leans_on = d.calculation.leans_on
+    if not d.calculation.not_in_it and not leans_on:
         return held
     # Who reads the whole data is given what the documents say of a day among their other rules
     # (KnowledgeSnapshot._document_rules), and no one else is.
     left = [r.says for r in d.calculation.not_in_it if snapshot._scoped or not r.of_day]
-    return held.model_copy(update={"not_in_it": left})
+    return held.model_copy(update={"not_in_it": left, "leans_on": list(leans_on)})
 
 
 def _refers(structure: StructuredDefinition, *, earlier: bool = False) -> list[TermRef]:

@@ -114,7 +114,7 @@ from datetime import date, datetime, timedelta
 from decimal import Context, Decimal
 from itertools import pairwise, permutations
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -998,6 +998,18 @@ def catalog_text(snapshot: KnowledgeSnapshot) -> str:
     return fitted_catalog(shown, source_words=True).text
 
 
+class KeptByCode(NamedTuple):
+    """What a definition is given of rows written twice that code counts once wherever a question
+    counts them (core.query.repeated_rows.left_to_code): of its rules, what each says; of its own
+    words and those of the definitions they name, the clauses."""
+
+    rules: Sequence[str] = ()
+    clauses: Sequence[str] = ()
+
+
+NONE_KEPT = KeptByCode()
+
+
 def read(
     client: Any,
     model_id: str,
@@ -1009,6 +1021,7 @@ def read(
     headings: Mapping[str, str] | None = None,
     read_rows: asked_relations.ReadRows | None = None,
     answers: Mapping[str, str] = MappingProxyType({}),
+    kept: KeptByCode = NONE_KEPT,
 ) -> ReadCalculation:
     """`d`'s words read onto `snapshot` (module doc): held where two readings hold and
     compute one thing (of three that part, two on each matter of it: _by_two_on_each,
@@ -1021,7 +1034,7 @@ def read(
     knowledge does not say whether they are one (asked_relations). `answers`: by the word of
     another definition, or by what a rule says, the question of an earlier reading that it
     answers (core.documents.open_answers): each is given with it, that definition though no word
-    of `d` names it."""
+    of `d` names it. `kept`: what code holds of all these, which it is read without."""
     view = with_field_columns(snapshot)
     named, apart = each_as_one(named_in(snapshot, d, others, also=answers))
     if apart:
@@ -1035,7 +1048,7 @@ def read(
         names[-1] += _names_in(wrote)
         return wrote
 
-    found = _of_readings(ask, view, d, named, rules, headings or {}, read_rows, answers)
+    found = _of_readings(ask, view, d, named, rules, headings or {}, read_rows, answers, kept)
     found.also_called = names_found(d.word, own_words(d), names)
     return found
 
@@ -1054,6 +1067,7 @@ def _of_readings(
     under: Mapping[str, str],
     read_rows: asked_relations.ReadRows | None,
     answers: Mapping[str, str],
+    kept: KeptByCode,
 ) -> ReadCalculation:
     """What the readings of `d` hold together (read)."""
     held: list[ReadCalculation] = []
@@ -1071,6 +1085,7 @@ def _of_readings(
             check_repeats=paired,
             read_rows=read_rows,
             answers=answers,
+            kept=kept,
         )
         if found.held is None:
             if found.why in _SETTLED:
@@ -1515,10 +1530,11 @@ def _given(
     rules: Sequence[Rule],
     headings: Mapping[str, str],
     answers: Mapping[str, str] = MappingProxyType({}),
+    kept: KeptByCode = NONE_KEPT,
 ) -> dict[str, Any]:
     """What the model is given of a definition: its words, or each of its statements by its
-    number and the heading it stands under; the others it names; the rules by their number; and
-    of each of those that `answers` a question, that question."""
+    number and the heading it stands under; the others it names; the rules by their number; of
+    each of those that `answers` a question, that question; and what of them code holds."""
 
     def answering(what: str) -> dict[str, str]:
         return {"answers": answers[what]} if what in answers else {}
@@ -1534,6 +1550,8 @@ def _given(
         ],
         "others": [{"word": o.word, "definition": own_words(o)} | answering(o.word) for o in named],
     }
+    if kept.clauses:
+        given["kept_by_code"] = [*kept.clauses]
     if rules:
         given["rules"] = [
             {"n": n, "says": r.says}
@@ -1541,6 +1559,7 @@ def _given(
             | ({"document": r.of} if r.of else {})
             | ({"about": r.about} if r.about else {})
             | ({"kinds": r.kinds} if r.kinds else {})
+            | ({"kept_by_code": True} if r.says in kept.rules else {})
             | answering(r.says)
             for n, r in enumerate(rules, 1)
         ]
@@ -1576,13 +1595,14 @@ def _once(
     check_repeats: bool = False,
     read_rows: asked_relations.ReadRows | None = None,
     answers: Mapping[str, str] = MappingProxyType({}),
+    kept: KeptByCode = NONE_KEPT,
 ) -> ReadCalculation:
     """One reading, each kind of fault of it told once: what comes to light when one is
     mended was not told, and what is written again after it was told is not mended by
     telling it more (2026-12-26: a name no column has took the one telling, and what it
     computed was lost three times to the next fault). What a fault only asks (Fault.asks) is
     answered by what is written after it."""
-    given = _given(d, named, rules, headings, answers)
+    given = _given(d, named, rules, headings, answers, kept)
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": json.dumps(given, ensure_ascii=False)}]}
     ]
@@ -1591,6 +1611,8 @@ def _once(
         messages[0]["content"][0]["text"] = json.dumps(
             {**given, "check_repeats": True}, ensure_ascii=False
         )
+    if any(kept):
+        messages[0]["content"].append({"text": text("knowledge/calculation/kept-rules")})
     told: set[str] = set()
     answered: set[str] = set()
     while True:

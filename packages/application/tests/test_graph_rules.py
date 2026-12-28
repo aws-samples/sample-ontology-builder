@@ -129,6 +129,35 @@ def test_a_person_kept_to_part_of_the_data_is_not_shown_them():
     assert part._document_rules == []
 
 
+def test_a_definition_that_counts_on_a_rule_is_computed_only_for_who_is_given_it():
+    """Rows written twice are counted once by code (query/repeated_rows), and what was read of a
+    definition without that is another number where it is not."""
+    counts_on = {"id": "doc:aaaaaaaa", "leans_on": ["once_a"]}
+    computed = TermKnowledge(
+        term="등급 협력사",
+        meaning="-",
+        source="",
+        added_by="u",
+        added_at=datetime.now(UTC),
+        held=counts_on,
+    )
+    known = SNAPSHOT.model_copy(update={"terms": [computed]})
+    tables = SimpleNamespace(ranked=("pu.vendor",), tables=frozenset({"pu.vendor"}))
+
+    def seen(rules, scope=EVERYTHING):
+        runner = SimpleNamespace(graph_rules=rules)
+        view = QuestionRunner._with_rules(runner, "p", scope, known.model_copy(), tables, ["q"])
+        [term] = view.terms
+        return view._document_rules, term.held
+
+    # Kept to part of the data, no reader of them, a read that fails, or none of that rule.
+    assert seen(lambda *_: [RULE], object()) == ([], None)
+    assert seen(None) == ([], None)
+    assert seen(lambda *_: 1 / 0) == ([], None)
+    assert seen(lambda *_: [RULE]) == ([RULE], None)
+    assert known.terms[0].held == counts_on
+
+
 def test_every_attempt_is_written_with_the_rules_of_its_own_tables():
     """The widened retry as the first (2026-11-30 review: the retry was written without the
     documents' rules the first attempt had, and computed what they ruled out), and with what

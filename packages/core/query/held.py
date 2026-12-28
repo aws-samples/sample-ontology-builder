@@ -153,6 +153,9 @@ class HeldDefinition(BaseModel):
     # What the documents say of it that it does not compute and leaves to what is asked
     # (ReadCalculation.not_in_it): given with one question, for its writer.
     not_in_it: list[str] = Field(default=[], exclude_if=lambda value: not value)
+    # The rules on rows written twice it was read without, by their ids: code holds them of
+    # whatever counts those rows (query/repeated_rows.py), and it is computed only where it does.
+    leans_on: list[str] = Field(default=[], exclude_if=lambda value: not value)
     # The person's words it was minted from (told_parts.reply_of).
     words: str
     whole: bool

@@ -33,6 +33,12 @@ rows of one thing were measured to differ, for nothing says which of them holds;
 their own key in any way but one of them named, for the one taken of a thing may be one that is
 left out; a place no condition can be put; a plan that has no such query. A later path, which
 writes its own query and is given the rule's words, answers it as before.
+
+A definition its document computes is read as if no row were repeated, where the rows are alike in
+all they say (`left_to_code`): the document seldom says which of two is taken in a way a column
+tells, and the definition asked its owner so for ever. What is read so counts on the rule being
+held (ReadCalculation.leans_on). Where it is not given with a question, the definition is its
+words again (`computed_whole`), and a spec that computes it from before is handed on.
 """
 
 import json
@@ -45,15 +51,21 @@ from pydantic import BaseModel
 from sqlglot import exp
 
 from core.knowledge.labels import note_names
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.knowledge.model import (
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+    TermKnowledge,
+)
 from core.knowledge.proposal_identity import fingerprint
 from core.query.default_filter import _counts, _rows_ins
 from core.query.document_names import letters
 from core.query.document_repeats import Repeats
-from core.query.held import held_in
+from core.query.held import definition_of, held_in
 from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.held import placed as definitions_placed
+from core.query.plan.held import referenced
 from core.query.rules_unheld import KEPT_ID
 from core.query.same_figures import conditions_alike, dates_of
 from core.query.spec import (
@@ -95,11 +107,13 @@ class Upheld(BaseModel):
 
 
 class Unheld(Exception):
-    """A rule touches the question's figure and is not certain to be held: `rule`."""
+    """A rule touches the question's figure and is not certain to be held (`rule`), or is not
+    there for a definition that counts on it. `said`: the words to say it by."""
 
-    def __init__(self, rule: Upheld, why: str):
+    def __init__(self, rule: Upheld | None, why: str, said: str = ""):
         super().__init__(why)
         self.rule, self.why = rule, why
+        self.said = rule.repeats.quote if rule is not None else said
 
 
 class Once(NamedTuple):
@@ -128,6 +142,27 @@ def _carried(snapshot: KnowledgeSnapshot, given: Iterable[Upheld]) -> list[Uphel
     return [x for x in found.values() if x.repeats.row is None or of.count(x.table) == 1]
 
 
+def left_to_code(snapshot: KnowledgeSnapshot, said: Iterable[Upheld]) -> list[Upheld]:
+    """Of all that a project's documents say of rows written twice (`said`), what a definition is
+    read without. Where rows of one thing were measured to differ in what a figure may read, a
+    definition says itself which of them it is of, or asks: only its words may tell."""
+    return [
+        x
+        for x in _carried(snapshot, said)
+        if x.repeats.data is not None and not x.repeats.data.apart
+    ]
+
+
+def leans_on(
+    snapshot: KnowledgeSnapshot, rules: Iterable[Upheld], tables: Iterable[str]
+) -> list[str]:
+    """Those of `rules`, by their ids, that a calculation reading `tables` counts on: of one of
+    them, or of a table whose rows theirs belong to."""
+    read = {*tables}
+    above = read.union(*(_belong_to(snapshot, t) for t in read))
+    return [x.id for x in rules if x.table in above]
+
+
 def _belong_to(snapshot: KnowledgeSnapshot, table: str) -> set[str]:
     """The tables whose rows those of `table` belong to, by its relations and by theirs."""
     above, more = set[str](), {table}
@@ -135,6 +170,21 @@ def _belong_to(snapshot: KnowledgeSnapshot, table: str) -> set[str]:
         more = {j.parent_table for j in snapshot.joins if j.child_table in more} - above
         above |= more
     return above
+
+
+def computed_whole(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """The knowledge a question is written with, each definition that counts on a rule code does
+    not hold for this question given as its words alone: the rule's document is gone, is not
+    this person's to read or could not be read now, or its rows are no longer alike."""
+    held = {x.id for x in carried_out(snapshot)}
+
+    def alone(t: TermKnowledge) -> bool:
+        return t.held is not None and not {*(t.held.get("leans_on") or ())} <= held
+
+    if not any(map(alone, snapshot.terms)):
+        return snapshot
+    terms = [t.model_copy(update={"held": None}) if alone(t) else t for t in snapshot.terms]
+    return snapshot.model_copy(update={"terms": terms})
 
 
 def held_statements(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
@@ -480,9 +530,14 @@ def _counts_rows(metrics: dict[str, MetricKnowledge], m: Measure) -> bool:
 def with_once(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Once:
     """`spec` with each rule's condition where the rows it is of are counted. A spec none of
     them touches is as it was. Raises Unheld where one touches it and is not certain to be
-    held."""
+    held, or where a definition it computes was read without one that is not given now."""
     rules = carried_out(snapshot)
     known = {x.id for x in rules}
+    held = held_in(snapshot) if spec.answerable else {}
+    for i in referenced(spec) if held else ():
+        d = held.get(definition_of(i))
+        if d is not None and not {*d.leans_on} <= known:
+            raise Unheld(None, "a rule a definition counts on is not there", d.term)
     if not rules or not spec.answerable or not {*spec.counted_once} <= known:
         return Once(spec)  # one kept from before is as it was, without the rule it was read by
     spec = without_once(snapshot, spec)

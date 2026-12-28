@@ -131,6 +131,7 @@ from core.query.metric_choice import metric_reply
 from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
 from core.query.previous_answer import following, preferred, previous_answer
+from core.query.repeated_rows import computed_whole
 from core.query.requested_entity import entity_reply_words
 from core.query.row_scope import unheld
 from core.query.scope_selection import scope_selection, selected_parts
@@ -1662,15 +1663,16 @@ class QuestionRunner(TermLearning, NewestData):
     ) -> KnowledgeSnapshot:
         """`view` with what the documents state about its tables and what is asked
         (graph_rules), for a person who reads the whole data alone (as the documents'
-        evidence is): a read that fails or is late leaves it as it was."""
+        evidence is): a read that fails or is late leaves it as it was. A definition that
+        counts on one of them that is not there is given as its words (computed_whole)."""
         if self.graph_rules is None or scope != EVERYTHING:
-            return view
+            return computed_whole(view)
         order = [*tables.ranked, *sorted(set(tables.tables) - set(tables.ranked))]
         try:
             view._document_rules = self.graph_rules(project_id, view, order, texts)
         except Exception:
             log.exception("graph rules for %s could not be read", project_id)
-        return view
+        return computed_whole(view)
 
     def read_with(
         self,

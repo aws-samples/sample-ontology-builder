@@ -204,6 +204,10 @@ class ReadCalculation(BaseModel):
     # every reading it was held by left them to what is asked. Told beside it to whoever writes a
     # question's query.
     not_in_it: list[RuleLeft] = Field(default=[], exclude_if=lambda v: not v)
+    # The rules on rows written twice it was read without, by their ids (query/repeated_rows.
+    # Upheld): code holds them wherever a question counts those rows. Without one of them what is
+    # computed is another number, and it is given to no question.
+    leans_on: list[str] = Field(default=[], exclude_if=lambda v: not v)
     # Of the rules it was read with, the numbers of all that are left so. A reading's alone: which
     # of them are told is `not_in_it`.
     asked: list[int] = Field(default=[], exclude_if=lambda v: not v)

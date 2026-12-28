@@ -35,7 +35,13 @@ documents/open_questions.py), after all of this document's are read. Where every
 definition is answered it is read once more with the statements that do, and is held as any
 other is. A statement that defines the word asked about is given as that definition, and only
 where that was read to something itself: what is made of it here has to be just that
-(document_calculation.takes_as_held), not the same words computed over again."""
+(document_calculation.takes_as_held), not the same words computed over again.
+
+What the documents say of rows written twice is read before (application/documents/
+statement_repeats.py). Where the rows are alike in all they say, code counts each such thing once
+wherever a question counts them, and a definition is read without it (query/repeated_rows.
+left_to_code): which of two is taken its words seldom tell by a column, and it asked its owner so
+for ever. It is kept with the calculation that it counts on that (ReadCalculation.leans_on)."""
 
 import logging
 import math
@@ -59,6 +65,7 @@ from application.documents.open_questions import Answer, OpenQuestions
 from application.documents.passages import Passages
 from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings, sections_of
+from application.documents.statement_repeats import load_repeats
 from application.knowledge.document_definitions import (
     MEASURE_SCAN_BYTES,
     as_written,
@@ -120,9 +127,11 @@ from core.query import document_calculation as dc
 from core.query.definition_choice import definitions_said
 from core.query.definition_meaning import one_of_documents, tells_rows
 from core.query.document_held import minted
+from core.query.document_names import letters
 from core.query.names_said import said_alone
 from core.query.plan.same_rows import Chain
 from core.query.read_again import standing
+from core.query.repeated_rows import Upheld, leans_on, left_to_code
 from core.web.structured import CODE_TIERS
 
 log = logging.getLogger(__name__)
@@ -258,12 +267,20 @@ def _rows_of(*read: Any) -> frozenset[str]:
 
 
 class _Ruled(NamedTuple):
-    """The rules a definition is read with, the other documents that say each of them, and what
-    they were looked for by (ReadCalculation)."""
+    """The rules a definition is read with, the other documents that say each of them, what they
+    were looked for by (ReadCalculation), and those on rows written twice that code holds, with
+    what of these rules and of its words says them."""
 
     rules: list[Rule]
     said_by: list[list[str]]
     looked_for: dict[str, Any]
+    once: Sequence[Upheld] = ()
+    kept: dc.KeptByCode = dc.NONE_KEPT
+
+    @property
+    def given(self) -> list[Any]:
+        """What the model is given besides where code holds some of them."""
+        return [self.kept, text("knowledge/calculation/kept-rules")] if self.once else []
 
 
 @dataclass
@@ -466,6 +483,24 @@ class CalculationReader:
             """The definitions that say what a reading, as stored, tells its rows apart by."""
             return frozenset(of for at in {*places_read([*read])} for of in telling().get(at, ()))
 
+        @cache
+        def rows_once() -> dict[str, list[tuple[Upheld, set[str]]]]:
+            """What each document says of rows written twice that code holds, with what its
+            statements that say it are as rules."""
+            said, statements = [], {}
+            for at, its in there.all.items():
+                if (analysis := analysed(at)) is None:
+                    continue
+                read = load_repeats(self.files, project, at, analysis.version)
+                for x in read.kept if read is not None else ():
+                    said.append(Upheld(document_id=at, document=its.name, repeats=x))
+                    those = [s for s in analysis.statements if s.id in x.statements]
+                    statements[said[-1].id] = {rule_of(s).says for s in those}
+            found: dict[str, list[tuple[Upheld, set[str]]]] = defaultdict(list)
+            for x in left_to_code(snapshot, said):
+                found[x.document_id].append((x, statements[x.id]))
+            return found
+
         def ruled(
             d: DocumentDefinition,
             named: list[DocumentDefinition],
@@ -660,7 +695,9 @@ class CalculationReader:
             that say it where this one does not. Of one held: those it carries out, and those that
             make it another number or say which day a row is of, and that it leaves to what is
             asked. Of one that is not: those that make the number another whatever is asked are
-            part of what its word counts all the same, and which day a row is of is left so."""
+            part of what its word counts all the same, and which day a row is of is left so. What
+            code holds of rows written twice (_Ruled.kept) is part of it, whatever a reading says:
+            who is given its sentence alone has nothing else to hold that by."""
             each_says = [left_in(at) for at in its.looked_for.get("rules_of", ())]
             changes = {says for changing_it, _ in each_says for says in changing_it}
             days = {says for _, its_days in each_says for says in its_days} - changes
@@ -676,8 +713,10 @@ class CalculationReader:
                 inside, left = of_it.keys() & changes, of_it.keys() & days
             else:
                 carried = every if read.carried is None else {*read.carried}
-                inside = {its.rules[n - 1].says for n in carried - {*read.asked}}
-                left = asked & (changes | days)
+                inside = {its.rules[n - 1].says for n in carried - {*read.asked}} | {
+                    *its.kept.rules
+                }
+                left = (asked & (changes | days)) - {*its.kept.rules}
 
             def told(those: Collection[str]) -> list[RuleLeft]:
                 found = []
@@ -766,6 +805,24 @@ class CalculationReader:
                 said_by.append([] if of == document else [of])
             return _Ruled(rules, said_by, with_those(its.looked_for, answered_by(one)))
 
+        def with_once(one: _Asked, its: _Ruled) -> _Ruled:
+            """Those of its rules, or of its own words and those they name, that say of rows
+            written twice what code holds."""
+            words = [letters(dc.own_words(o)) for o in [one.d, *one.named]]
+            once: list[Upheld] = []
+            kept: dict[str, None] = {}
+            clauses: dict[str, None] = {}
+            for at in its.looked_for.get("rules_of", ()):
+                for x, says_it in rows_once().get(at, ()):
+                    quote = x.repeats.quote
+                    those = [r.says for r in its.rules if r.says in says_it]
+                    own = [quote] if any(letters(quote) in said for said in words) else []
+                    if those or own:
+                        once.append(x)
+                        kept |= dict.fromkeys(those)
+                        clauses |= dict.fromkeys(own)
+            return its._replace(once=once, kept=dc.KeptByCode([*kept], [*clauses]))
+
         def prepared(one: _Asked) -> ReadCalculation | None:
             """Finds the rules a definition is read with, and where what is read of all that is
             kept. Why it is read with none, where it is not to be read; its key empty, where
@@ -774,13 +831,13 @@ class CalculationReader:
             if found is None or isinstance(found, ReadCalculation):
                 one.key = ""
                 return found
-            its = with_rules[id(one.d)] = with_picked(one, found)
-            rules, _, looked_for = its
+            its = with_rules[id(one.d)] = with_once(one, with_picked(one, found))
+            rules, looked_for = its.rules, its.looked_for
             words = [
                 (o.document_id, o.word, o.meaning, o.formula, dc.own_words(o))
                 for o in [one.d, *one.named]
             ]
-            under = [headings()] if len(one.d.parts) > 1 else []
+            under = [*([headings()] if len(one.d.parts) > 1 else []), *its.given]
             looked_for["given"] = fingerprint([words, rules, *under, *every_line])
             one.key = f"{prefix}/calculations/{fingerprint([basis, words, rules, *under])}.json"
             return None
@@ -842,11 +899,14 @@ class CalculationReader:
             if result.held is not None:
                 its = with_rules[id(one.d)]
                 told = sorted(named_elsewhere(one, result))
+                leaning = leans_on(snapshot, its.once, {at for at, *_ in read_by(result.held)})
+                told += [x.document_id for x in its.once if x.id in leaning]
                 of = [*(carried_from(its, result) | answered_by(one) | dict.fromkeys(told))]
+                of = [at for at in of if at != document]
                 words = sorted(defined_elsewhere(one.named) - {*of})
                 now = {**with_tellers(its.looked_for, result.held), "carried": None, "asked": []}
                 now |= {"taken_from": [*of, *words], "words_from": words}
-                now |= rules_told(its, result)
+                now |= {**rules_told(its, result), "leans_on": leaning}
                 if of:
                     now["written_with"] = {**result.written_with, OF_ANOTHER: ""}
                 result = result.model_copy(update=now)
@@ -937,8 +997,11 @@ class CalculationReader:
             d = one.d
             if shown is None or time.monotonic() >= until:
                 return None
-            rules, _, looked_for = with_rules[id(d)]
+            its = with_rules[id(d)]
+            rules, looked_for = its.rules, its.looked_for
             more: dict[str, Any] = {"headings": headings()} if len(d.parts) > 1 else {}
+            if its.once:
+                more["kept"] = its.kept
             unread: list[str] = []
             if relations is not None:
                 more["read_rows"] = partial(relations, unread)
