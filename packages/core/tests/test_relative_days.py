@@ -25,6 +25,7 @@ from core.query.relative_days import (
     clock_of,
     data_clock,
     days_not_stated,
+    others_said,
     resolved,
     told_lengths,
 )
@@ -445,10 +446,12 @@ def test_a_population_s_own_stated_days_hold_the_period_listed_for_them():
             Stated(kind="period", quote="2026년 7월"),
         ],
     )
-    assert not days_not_stated(question, spec)
-    # Without the population's days, the June the writer listed is held by nothing.
+    assert not days_not_stated(question, spec) and not others_said(question, spec)
+    # Without the population's days no words of a period hold the June the writer listed: it is
+    # looked for in the figures' own dates (period_coverage).
     alone = spec.model_copy(update={"rows_in": []})
-    assert days_not_stated(question, alone)
+    assert not days_not_stated(question, alone)
+    assert others_said(question, alone) == ["2026년 6월"]
 
 
 def test_days_the_question_does_not_state_are_read_again_then_not_answered_here():
@@ -527,9 +530,9 @@ def test_days_carried_are_those_of_the_answer_before_and_no_others():
     # Another month than the answer's is the writer's own.
     ran, _, found = _follow_up("그 달 매출", OF_JUNE, MAY, "그 달")
     assert ran == [] and [f.kind for f in found.fallthrough] == refused
-    # A period this question says for itself is not the one before.
+    # A period this question says for itself is not the one before: no date is of it.
     ran, _, found = _follow_up("7월은 국가별로 어때?", OF_JUNE, JUNE, "2026년 6월", ["7월"])
-    assert ran == [] and [f.kind for f in found.fallthrough] == refused
+    assert ran == [] and [f.kind for f in found.fallthrough] == ["period.unheld"]
     # An answer another path wrote holds no days here, but its question says them.
     elsewhere = replace(OF_JUNE, engine="direct", spec=None)
     ran, calls, found = _follow_up("국가별로 나눠 줘", elsewhere, JUNE, "2026년 6월")
@@ -562,33 +565,34 @@ def test_an_edit_that_lists_no_change_of_period_keeps_the_days_its_words_name(qu
 
 
 @pytest.mark.parametrize(
-    ("days", "words", "edit"),
+    ("days", "words", "edit", "refused"),
     [
         # It lists a period among what it changed, and writes the one before.
         (
             JUNE,
             "그 다음 달",
             {**EDITS, "changed": [BY_COUNTRY, {"part": "period", "now": "그 다음 달"}]},
+            "period.unstated",
         ),
         # Other days than the answer's are its own, a part of them too.
-        (MAY, "그 달", EDITS),
-        ((JUNE[0], D(2026, 6, 15)), "그 달", EDITS),
-        ((D(2026, 6, 16), JUNE[1]), "그 달", EDITS),
-        # Words that write a number say days of their own.
-        (JUNE, "7월", EDITS),
-        (JUNE, "七月", EDITS),
-        (JUNE, "July", EDITS),
-        (JUNE, "in jul", EDITS),
+        (MAY, "그 달", EDITS, "period.unstated"),
+        ((JUNE[0], D(2026, 6, 15)), "그 달", EDITS, "period.unstated"),
+        ((D(2026, 6, 16), JUNE[1]), "그 달", EDITS, "period.unstated"),
+        # Words that write a number say days of their own, and no date is of them.
+        (JUNE, "7월", EDITS, "period.unheld"),
+        (JUNE, "七月", EDITS, "period.unheld"),
+        (JUNE, "July", EDITS, "period.unheld"),
+        (JUNE, "in jul", EDITS, "period.unheld"),
         # A question of its own, or one whose writer does not say, keeps nothing.
-        (JUNE, "그 달", {"edits_previous": False, "changed": []}),
-        (JUNE, "그 달", None),
+        (JUNE, "그 달", {"edits_previous": False, "changed": []}, "period.unstated"),
+        (JUNE, "그 달", None, "period.unstated"),
     ],
 )
-def test_no_other_words_for_a_period_are_taken_for_the_days_before(days, words, edit):
+def test_no_other_words_for_a_period_are_taken_for_the_days_before(days, words, edit, refused):
     question = f"{words} 매출을 국가별로 나눠 줘"
     ran, calls, found = _follow_up(question, OF_JUNE, days, "2026년 6월", [words], edit)
     assert ran == [] and len(calls) == 2
-    assert [f.kind for f in found.fallthrough] == ["period.unstated"]
+    assert [f.kind for f in found.fallthrough] == [refused]
 
 
 def test_the_word_for_a_quarter_writes_no_number_of_its_own():
@@ -607,7 +611,7 @@ def test_the_word_for_a_quarter_writes_no_number_of_its_own():
     # One it numbers is a quarter of its own.
     for words in ("第三四半期", "第3四半期"):
         ran, calls, found = _follow_up(f"{words}の売上は?", spring, days, said, [words], EDITS)
-        assert ran == [] and [f.kind for f in found.fallthrough] == ["period.unstated"]
+        assert ran == [] and [f.kind for f in found.fallthrough] == ["period.unheld"]
 
 
 def test_an_agent_s_rewording_keeps_the_days_the_person_s_words_name():
@@ -620,10 +624,12 @@ def test_an_agent_s_rewording_keeps_the_days_the_person_s_words_name():
     )
     agent, edit = "그 달(30일간) 매출을 국가별로", edit_of(EDITS)
     with following(OF_JUNE):
-        assert days_not_stated(agent, spec, edit)
-        with asked_by_person("그 달은 국가별로 어때?"):
-            assert not days_not_stated(agent, spec, edit)
-            assert days_not_stated(agent, spec)
+        assert others_said(agent, spec) == ["30일간"]
+        for person in ("그 달은 국가별로 어때?", "그 달(30일간)은 국가별로 어때?"):
+            with asked_by_person(person):
+                assert others_said(agent, spec) == (["30일간"] if "30" in person else [])
+                assert not days_not_stated(agent, spec, edit)
+                assert days_not_stated(agent, spec)
 
 
 def test_an_answer_of_no_days_leaves_none_to_keep():
@@ -808,17 +814,17 @@ def test_a_period_listed_is_held_by_the_days_of_the_rows_counted_within():
     # Two periods listed and one of them held: the other is not, whichever holds the first.
     two = {"stated": [Stated(kind="period", quote=q) for q in ("2026년 6월", "2026년 5월")]}
     asked, june = "2026년 6월과 2026년 5월 국가 평균 매출", _of(JUNE, "2026년 6월")
-    assert days_not_stated(asked, _averaged(june, **two))
+    assert others_said(asked, _averaged(june, **two)) == ["2026년 5월"]
     # The days of a population counted within hold what is listed for them.
     counted = _averaged(june, **two)
     counted.over.rows_in = [RowsIn(table="dw.sales", period=_of(MAY, "2026년 5월"))]
-    assert not days_not_stated(asked, counted)
+    assert others_said(asked, counted) == []
     of_a_figure = _averaged(june, **two)
     of_a_figure.over.measures[0].rows_in = counted.over.rows_in
-    assert not days_not_stated(asked, of_a_figure)
+    assert others_said(asked, of_a_figure) == []
     of_a_class = _averaged(june, **two)
     of_a_class.over.dimensions[0].rows_in = counted.over.rows_in[0]
-    assert not days_not_stated(asked, of_a_class)
+    assert others_said(asked, of_a_class) == []
 
 
 def test_the_words_kept_name_the_days_before_beside_others_the_question_says():

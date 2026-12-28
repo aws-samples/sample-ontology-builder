@@ -1256,7 +1256,8 @@ def _period_unmoved(
 ) -> bool:
     """Whether its writer says that an edit is of another period than the answer shown before the
     question, and wrote the days of that one (spec_edit.unmoved), which the question does not say.
-    Days beside a period it lists as the question's are sent back as such (days_not_stated)."""
+    Days beside a period it lists as the question's are sent back as such (days_not_stated,
+    Unheld.beside)."""
     from core.query.relative_days import says_its_days
 
     edit, edited = authored.edit, _as_shown(snapshot, authored)
@@ -1850,8 +1851,15 @@ def _spec_path(
                 if checked
                 else []
             )
-            # And one that lists the period as changed and is of the days it was.
-            unmoved = checked and _period_unmoved(state.snapshot, authored, spec, question)
+            # And one that lists the period as changed and is of the days it was: told so where it
+            # is not told of the question's own that it does not hold.
+            beside = bool(undated and undated.beside)
+            unmoved = (
+                checked and not beside and _period_unmoved(state.snapshot, authored, spec, question)
+            )
+            # The question's words for the days of the answer before may write a number ("those 3
+            # months"), and be no other period.
+            kept_days = _DAYS_KEPT if beside and carried(spec) else ""
             if (
                 edit_lost
                 or unmoved
@@ -1892,7 +1900,7 @@ def _spec_path(
                 rules = state.snapshot._document_rules
                 repairs = [
                     *([condition_coverage.repair(lost)] if lost else []),
-                    *([period_coverage.repair(undated)] if undated else []),
+                    *([period_coverage.repair(undated) + kept_days] if undated else []),
                     *([period_coverage.rate_repair(rates)] if rates else []),
                     *([told_parts.spec_repair(told_lost, spec)] if told_lost else []),
                     *([held_repair] if held_repair else []),
@@ -2092,8 +2100,6 @@ def _spec_path(
             )
             continue
         days_said = carried_said(question, spec)
-        if not authored.replayed:
-            spec = as_carried(question, spec)
         if not authored.replayed and (
             unheld := period_coverage.still_unheld(
                 state.snapshot, question, spec, sides_told, asked_ends
@@ -2103,6 +2109,8 @@ def _spec_path(
             # made of two is of it on the other side alone: not answered here, for its figures
             # are of other rows, or of all there are.
             return not_of_the_period(unheld)
+        if not authored.replayed:
+            spec = as_carried(question, spec)
         if not authored.replayed and (
             guessed := calendar_guessed(state.snapshot, spec, answered, question)
         ):

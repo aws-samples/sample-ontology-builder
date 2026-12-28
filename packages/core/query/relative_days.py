@@ -13,11 +13,13 @@ checked as the plan checks it: plan.periods.check_quote), or those of the answer
 follows (`carried`; and `_kept`, where the question has words of its own for them: "that month").
 They are the question's, or its inner query's where that counts the rows (`_asked_days`).
 A spec writing days the question does not state so (a relative phrase, a
-month or a day without its year, or no quote at all), or beside a period the writer listed as
-the question's (QuerySpec.stated) that they do not hold, is read once more, asked to name the
-kind (`days_not_stated`); read so twice, the QuerySpec path does not answer it (period.unstated):
-its days would be the model's. No word of the question is read here as saying a period: what it
-says is the writer's structure, checked against its words.
+month or a day without its year, or no quote at all), or beside a period of no number the writer
+listed as the question's (QuerySpec.stated) that they do not hold, is read once more, asked to
+name the kind (`days_not_stated`); read so twice, the QuerySpec path does not answer it
+(period.unstated): its days would be the model's. A period beside them that writes a number may be
+a condition's, or a figure's moved to it, and is looked for there (`others_said`, period_coverage).
+No word of the question is read here as saying a period: what it says is the writer's structure,
+checked against its words.
 """
 
 import calendar
@@ -118,6 +120,17 @@ def unheld_periods(question: str, spec: QuerySpec) -> list[str]:
     ]
 
 
+def others_said(question: str, spec: QuerySpec) -> list[str]:
+    """Those of them (unheld_periods) that write a number, of a spec whose own days are said: the
+    days of a condition, or of a figure moved to the period before, may be one, and are looked at
+    for it (period_coverage.unheld). Of an agent's question, those the person's words say too."""
+    asked = _asked_in(question)
+    if not any(_days_said(words, spec) for words in asked):
+        return []
+    found = [unheld_periods(words, spec) for words in asked]
+    return [quote for quote in found[0] if _numbered(quote) and all(quote in of for of in found)]
+
+
 # A date the model wrote beside a word it quoted ("어제(2026-07-28)"): the word, then the date.
 _WITH_ITS_DATE = re.compile(r"^(?P<word>.+?)\s*[(\[\uff08][^)\]\uff09]*[)\]\uff09]\s*$")
 
@@ -152,28 +165,40 @@ def as_said(question: str, spec: QuerySpec, today: date) -> QuerySpec:
 def days_not_stated(question: str, spec: QuerySpec, edit: SpecEdit | None = None) -> bool:
     """The spec writes days the question does not state: with no quote of the question's words
     naming their year ("7월" written as 07-01..07-29, the data's days, not the question's), or
-    beside a period of the question it does not hold (unheld_periods), but for words without a
-    number where the writer's record of its `edit` keeps the last answer's days (_kept).
+    beside a period of the question it does not hold (unheld_periods): one of no number, that the
+    writer's record of its `edit` does not say is the last answer's (_kept), and more of them than
+    there are periods before its own that a figure is counted in ("전월", Measure.period_shift).
 
     An agent's calculation (its question its own rewording) states the days the person's
     words state: "어제(2026-07-31)" asked by the agent as "어제" is the person's 07-31,
     not a relative day to find."""
+    return all(_days_not_stated(words, spec, edit) for words in _asked_in(question))
+
+
+def _asked_in(question: str) -> list[str]:
+    """The words a question is asked in: its own, and the person's where an agent reworded them."""
     from core.query.service_choice import person_words
 
-    found = _days_not_stated(question, spec, edit)
     person = person_words()
-    if found and person and person.strip() != (question or "").strip():
-        return _days_not_stated(person, spec, edit)
-    return found
+    if person is None or person.strip() in ("", question.strip()):
+        return [question]
+    return [question, person]
 
 
 def _days_not_stated(question: str, spec: QuerySpec, edit: SpecEdit | None) -> bool:
     if not spec.answerable or spec.period_relative is not None:
         return False
-    unheld = unheld_periods(question, spec)
-    if unheld and not (_kept(spec, edit) and not any(map(_numbered, unheld))):
+    unheld = {q for q in unheld_periods(question, spec) if not _numbered(q)}
+    before = {m.period_shift for m in (spec.over or spec).measures if m.period_shift is not None}
+    if len(unheld) > len(before) and not _kept(spec, edit):
         return True
-    return not all(_said_with_year(p, question) or _before(p) for p in _asked_days(spec))
+    return not _days_said(question, spec)
+
+
+def _days_said(question: str, spec: QuerySpec) -> bool:
+    """Whether the days a spec's rows are counted in are each said: by some words, naming their
+    year, or by the answer shown before them."""
+    return all(_said_with_year(p, question) or _before(p) for p in _asked_days(spec))
 
 
 # A month's name says its number: July is the 7 of 7월 and 7月.
