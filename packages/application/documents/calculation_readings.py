@@ -38,12 +38,21 @@ other is. A statement that defines the word asked about is given as that definit
 where that was read to something itself: what is made of it here has to be just that
 (document_calculation.takes_as_held), not the same words computed over again.
 
+What was held is not read again while it would be read from just what it was (CalculatedFrom): its
+words, its rules and what the catalog says, but for the columns it does not read. A further
+document says something of one of those, and every definition of a project was read again for it,
+one turn of seven, each a chance to lose what was held (18 databases, 2026-12-29). Read again with
+more rules, by a reading that holds nothing and finds nothing in them, what was held stands
+(query/read_again.nothing_in): those a further document brings, and those the first reading of it
+was found to need itself.
+
 What the documents say of rows written twice is read before (application/documents/
 statement_repeats.py). Where the rows are alike in all they say, code counts each such thing once
 wherever a question counts them, and a definition is read without it (query/repeated_rows.
 left_to_code): which of two is taken its words seldom tell by a column, and it asked its owner so
 for ever. It is kept with the calculation that it counts on that (ReadCalculation.leans_on)."""
 
+import json
 import logging
 import math
 import time
@@ -112,6 +121,7 @@ from core.knowledge.date_parts import own_places
 from core.knowledge.document_definitions import (
     OF_ANOTHER,
     QUOTED,
+    CalculatedFrom,
     CalculationLack,
     DocumentDefinition,
     ReadCalculation,
@@ -134,7 +144,7 @@ from core.query.document_held import minted
 from core.query.document_names import letters
 from core.query.names_said import said_alone
 from core.query.plan.same_rows import Chain
-from core.query.read_again import standing
+from core.query.read_again import held_before, may_say_more, nothing_in, standing
 from core.query.repeated_rows import Upheld, leans_on, left_to_code
 from core.web.structured import CODE_TIERS
 
@@ -263,11 +273,19 @@ class _Asked:
     picked: tuple[Said, ...] = ()
     answers: dict[str, str] = field(default_factory=dict)
     key: str = ""
+    # What it was held to with fewer rules, and with which: of the codes, rows and limits of that
+    # reading more are ruled.
+    stood: tuple[ReadCalculation, _Ruled] | None = None
 
 
 def _rows_of(*read: Any) -> frozenset[str]:
     """The tables whose rows readings, as stored, are of."""
     return frozenset(at[0] for at in places_read([*read]) if len(at) == 1)
+
+
+def _digest(rule: Rule) -> str:
+    """A rule as it is given, for telling whether it was given before."""
+    return fingerprint([*rule])[:16]
 
 
 class _Ruled(NamedTuple):
@@ -776,7 +794,7 @@ class CalculationReader:
         )
         prefix = document_prefix(project, document)
         shown = None
-        basis = ""
+        basis = by = ""
         with_rules: dict[int, _Ruled] = {}
         readings: dict[int, ReadCalculation] = {}
         to_read: list[_Asked] = []
@@ -792,14 +810,89 @@ class CalculationReader:
                 once = part is d.parts[0] or result.held is not None
                 readings[id(part)] = result if once else also
 
+        @cache
+        def catalog_told() -> tuple[str, dict[tuple[str, str], tuple[str, frozenset[str]]]]:
+            """The catalog as a reading is shown it (dc.catalog_text), by digests: all but its
+            columns, and but for how far the data goes, which no definition is made of; and each
+            column, with the defined words that are said of it."""
+            whole = json.loads((shown or "{}").removeprefix("CATALOG "))
+            columns = {}
+            for table in whole.get("tables", ()):
+                table.pop("newest_data", None)
+                for c in table.pop("columns", ()):
+                    said = words_said(json.dumps(c, ensure_ascii=False))
+                    columns[table["id"], c["name"]] = fingerprint(c), frozenset(said)
+            return fingerprint(whole), columns
+
+        def made_from(one: _Asked, held: Any) -> CalculatedFrom:
+            """What a calculation of a definition is read from, as all of it is now."""
+            its, of = with_rules[id(one.d)], [one.d, *one.named]
+            words = [(o.document_id, o.word, o.formula, dc.own_words(o)) for o in of]
+            under = [*([headings()] if len(one.d.parts) > 1 else []), *its.given]
+            read = {(table, column) for table, column, _ in read_by(held)}
+            its_words = {o.word for o in of}
+            whole, columns = catalog_told()
+            told = [
+                [*at, says]
+                for at, (says, said) in columns.items()
+                if at in read or said & its_words
+            ]
+            return CalculatedFrom(
+                by=by,
+                words=fingerprint([words, *under]),
+                catalog=fingerprint([whole, *told]),
+                rules=sorted({*map(_digest, its.rules)}),
+            )
+
+        def words_given(one: _Asked, rules: Collection[Rule]) -> list[str]:
+            return [*(dc.own_words(o) for o in [one.d, *one.named]), *(r.words() for r in rules)]
+
+        def nothing_new(one: _Asked, after: ReadCalculation) -> bool:
+            """Whether a later reading that holds nothing finds nothing in the rules that what was
+            held before was not read with, all else it was read from being as it was."""
+            before = held_before(one.d)
+            if after.held is not None or before is None or (was := before.made_from) is None:
+                return False
+            now = made_from(one, before.held)
+            if (was.words, was.catalog) != (now.words, now.catalog):
+                return False
+            given = [(n, r, _digest(r)) for n, r in enumerate(with_rules[id(one.d)].rules, 1)]
+            if not {*was.rules} <= {at for _, _, at in given}:
+                return False
+            new = [(n, rule) for n, rule, at in given if at not in was.rules]
+            had = words_given(one, [rule for _, rule, at in given if at in was.rules])
+            return nothing_in(new, had, before, after, words_said)
+
+        def as_stood(one: _Asked, after: ReadCalculation) -> ReadCalculation | None:
+            """What it was held to with fewer of its rules, where the reading given them all holds
+            nothing and finds nothing in the rest."""
+            if one.stood is None:
+                return None
+            before, its = one.stood
+            now = with_rules[id(one.d)]
+            numbers = {rule: n for n, rule in enumerate(now.rules, 1)}
+            if before.carried is None or not numbers.keys() >= {*its.rules}:
+                return None
+            new = [(n, rule) for rule, n in numbers.items() if rule not in its.rules]
+            if not nothing_in(new, words_given(one, its.rules), before, after, words_said):
+                return None
+            carried, asked = (
+                sorted(numbers[its.rules[n - 1]] for n in those)
+                for those in (before.carried, before.asked)
+            )
+            return before.model_copy(update={**now.looked_for, "carried": carried, "asked": asked})
+
         def stands_still(one: _Asked, result: ReadCalculation) -> ReadCalculation:
             """What was read of it now, or what was before where that stands."""
             looked_for = with_rules[id(one.d)].looked_for
             before = [p.calculation.held for p in one.d.parts if p.calculation is not None]
             now = result.model_copy(update=with_tellers(looked_for, result.held, *before))
-            stood = standing(snapshot, one.d, now, one.related)
+            alone = nothing_new(one, result)
+            stood = standing(snapshot, one.d, now, one.related, alone=alone)
             if stood is now:
                 return result
+            if alone:  # and is read from just that from now on
+                stood = stood.model_copy(update={"made_from": made_from(one, stood.held)})
             if not stood.in_it:  # kept before those were: by what the rules say of the number
                 left = {rule.says for rule in stood.not_in_it}
                 told = rules_told(with_rules[id(one.d)], ReadCalculation())["in_it"]
@@ -896,6 +989,34 @@ class CalculationReader:
                 return None
             return result
 
+        def as_it_was(one: _Asked) -> ReadCalculation | None:
+            """What it was held to before, where it would be read from just what it was then: two
+            readings answered those words alike, and a third is asked nothing new. None where
+            anything of it is other now, and it is to be read as it was begun."""
+            before = held_before(one.d)
+            if before is None or before.made_from is None or may_say_more(before):
+                return None
+            begun = one.coded, one.rows, one.limits
+            one.coded |= telling_of(before.held)
+            one.rows |= _rows_of(before.held)
+            while prepared(one) is None and one.key:
+                its = with_rules[id(one.d)]
+                of = [one.d, *one.named]
+                if not (taken := dc.limits_of_rules(before.held, of, its.rules)) <= one.limits:
+                    one.limits |= taken
+                    continue
+                if made_from(one, before.held) != before.made_from:
+                    break
+                now = with_tellers(its.looked_for, before.held)
+                stood = before.model_copy(update=now)
+                d = one.d.model_copy(update={"calculation": stood})
+                if dc.as_read(snapshot, d, one.related) is None:
+                    break
+                return stood
+            one.coded, one.rows, one.limits = begun
+            prepared(one)
+            return None
+
         def unruled(one: _Asked) -> bool:
             """Whether it is one sentence that no document says more of: its own was asked, and
             each that may, and none has a rule that bears on it."""
@@ -917,6 +1038,7 @@ class CalculationReader:
                 if (coded, rows, limits) == (one.coded, one.rows, one.limits):
                     break
                 one.coded, one.rows, one.limits, before = coded, rows, limits, one.key
+                stood = result, with_rules[id(one.d)]
                 if (refused := prepared(one)) is not None:
                     keep(one.d, refused)
                     return True
@@ -925,9 +1047,12 @@ class CalculationReader:
                 if one.key == before:  # nothing more is ruled of them, or by it
                     result = result.model_copy(update=with_rules[id(one.d)].looked_for)
                     break
+                one.stood = stood
                 result = kept_of(one)
             if result is None:
                 return False
+            if result.held is None:
+                result = as_stood(one, result) or result
             if result.held is not None:
                 its = with_rules[id(one.d)]
                 told = sorted(named_elsewhere(one, result))
@@ -939,13 +1064,15 @@ class CalculationReader:
                 now = {**with_tellers(its.looked_for, result.held), "carried": None, "asked": []}
                 now |= {"taken_from": [*of, *words], "words_from": words, "left_again": []}
                 now |= {**rules_told(its, result), "leans_on": leaning}
+                now |= {"made_from": made_from(one, result.held)}
                 if of:
                     now["written_with"] = {**result.written_with, OF_ANOTHER: ""}
                 result = result.model_copy(update=now)
             else:
                 now = {**rules_told(with_rules[id(one.d)], result), "unruled": unruled(one)}
                 result = result.model_copy(update=now)
-            keep(one.d, stands_still(one, result))
+            stands = stands_still(one, result)
+            keep(one.d, stands if stands.held else stands.model_copy(update={"carried": None}))
             return True
 
         by_word: dict[str, list[DocumentDefinition]] = defaultdict(list)
@@ -976,7 +1103,7 @@ class CalculationReader:
             return one_of_documents(snapshot, [now[id(o)] for o in of], [*now.values()]) is not None
 
         def begin(d: DocumentDefinition, read_as_one: Callable[..., bool]) -> None:
-            nonlocal shown, basis, by_code, hits, waiting, failed
+            nonlocal shown, basis, by, by_code, hits, waiting, failed
             try:
                 its_own = {id(part) for part in d.parts}
                 related = [o for o in others if id(o) not in its_own]
@@ -989,6 +1116,7 @@ class CalculationReader:
                     shown = dc.catalog_text(known)
                     system, tool = text("knowledge/calculation/system"), dc.tool_spec()
                     basis = fingerprint([dc.CHECKS, self.model, shown, system, tool])
+                    by = fingerprint([dc.CHECKS, self.model, system, tool])
                 # A reading can only pin one meaning per word. Two documents' own will
                 # never bind at query time, so do not pay for either interpretation.
                 named, apart = dc.each_as_one(named_by(d, related), read_as_one, of_column)
@@ -1003,6 +1131,9 @@ class CalculationReader:
                     keep(d, refused)
                     return
                 done = settled(one, kept_of(one)) if one.key else None
+                if done is False and (was := as_it_was(one)) is not None:
+                    keep(d, was)
+                    done = True
                 if done is None:
                     waiting += 1
                 elif done:
@@ -1137,6 +1268,7 @@ class CalculationReader:
             if apart or any(r.held is None for o in named if o.word in also for r in read_of(o)):
                 return False
             one.named, one.picked = named, (*picked.values(),)
+            one.stood = None  # what answers it is what it is to be held by
             one.answers = {what: "\n".join(dict.fromkeys(qs)) for what, qs in answers.items()}
             return prepared(one) is None and bool(one.key)
 
