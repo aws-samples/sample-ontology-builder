@@ -72,9 +72,11 @@ export function ConversationProgress({
   const locate = (ids: string[]) => {
     const wanted = new Set(ids);
     const thread = container.current?.closest('.question-main');
-    const target = [...(thread?.querySelectorAll<HTMLElement>('[data-question-id]') ?? [])].find(
+    const found = [...(thread?.querySelectorAll<HTMLElement>('[data-question-id]') ?? [])].filter(
       (element) => wanted.has(element.dataset.questionId ?? ''),
     );
+    // A question back is answered under its request, not in the place its answer will have.
+    const target = found.find((element) => element.closest('.conversation-choices')) ?? found[0];
     const scroller = target?.closest<HTMLElement>('.question-thread');
     if (!target || !scroller) return false;
     const tab = target.closest<HTMLButtonElement>('button[role="tab"]');

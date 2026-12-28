@@ -147,6 +147,28 @@ test('navigation activates only the saved question tab and never a submit action
   expect(submit).not.toHaveBeenCalled();
 });
 
+test('choosing goes to a question back where it is answered, not to the place its answer will have', async () => {
+  const user = userEvent.setup();
+  const { container } = render(
+    <section className="question-main">
+      <div className="question-thread">
+        <div className="answer-slot" data-question-id="choice" />
+        <div className="conversation-choices">
+          <div className="clarify" data-question-id="choice">
+            Which scope?
+          </div>
+        </div>
+      </div>
+      <ConversationProgress onViewAnswer={vi.fn()} progress={base} />
+    </section>,
+  );
+  const thread = container.querySelector<HTMLElement>('.question-thread')!;
+  thread.scrollTo = vi.fn();
+  await user.click(screen.getByRole('button', { name: '선택하기' }));
+  expect(thread.scrollTo).toHaveBeenCalledOnce();
+  expect(container.querySelector('.clarify')).toHaveFocus();
+});
+
 test('choosing starts at the first displayed pending tab when saved questions arrive out of order', async () => {
   const first = { ...choice, id: 'first', question: 'First scope' };
   const second = { ...choice, id: 'second', question: 'Second scope' };

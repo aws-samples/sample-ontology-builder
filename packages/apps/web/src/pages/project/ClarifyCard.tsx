@@ -136,6 +136,7 @@ function SingleClarifyCard({
   return (
     <div
       className="clarify"
+      data-question-id={question.id}
       onKeyDown={(event) => {
         if (readonly || submitted.current || event.target instanceof HTMLTextAreaElement) return;
         const index = Number(event.key) - 1;

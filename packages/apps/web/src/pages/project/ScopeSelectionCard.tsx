@@ -130,6 +130,7 @@ export function ScopeSelectionCard({
     <section
       ref={choiceLayout}
       className="scope-selection"
+      data-question-id={question.id}
       aria-label={t('scopeSelection.title')}
       aria-busy={busy || undefined}
     >

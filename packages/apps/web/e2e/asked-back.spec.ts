@@ -126,7 +126,7 @@ for (const width of [1440, 390])
     // Nothing to step through and nothing to look over: the question, its answer, and sending it.
     await expect(card).toBeVisible();
     await expect(thread.getByRole('tab')).toHaveCount(0);
-    await expect(card.locator('.asked-words > p').first()).toBeInViewport();
+    await expect(card.locator('.asked-words > p').first()).toBeInViewport({ ratio: 1 });
     // Only the conversation scrolls: nothing in the card does.
     expect(
       await card.evaluate((node) =>
@@ -139,10 +139,18 @@ for (const width of [1440, 390])
     ).toBe(false);
     const field = card.getByRole('textbox', { name: '이탈 위험 지수의 뜻' });
     const answer = card.getByRole('button', { name: '답하기' });
+    const first = card.locator('.asked-words > p').first();
+    const top = async () => Math.round((await first.boundingBox())!.y);
+    const opened = await top();
     await thread.hover();
     await page.mouse.wheel(0, 2000);
     await expect(field).toBeInViewport({ ratio: 1 });
     await expect(answer).toBeInViewport({ ratio: 1 });
+    // The way back to it from the box below leads to its first line again.
+    await page.getByRole('button', { name: '선택하기' }).click();
+    await expect.poll(top).toBe(opened);
+    await expect(card).toBeFocused();
+    await page.mouse.wheel(0, 2000);
     await expect(answer).toBeDisabled();
     await field.click();
     await field.press('Enter');
