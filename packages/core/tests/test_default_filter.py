@@ -32,8 +32,10 @@ from core.query.default_filter import (
     with_default_filters,
     without_placed,
 )
+from core.query.held import HeldDefinition
 from core.query.path import PathAnswer
 from core.query.plan import answer_rows, compile_plan
+from core.query.plan.held import tagged
 from core.query.previous_answer import PreviousAnswer, following, payload
 from core.query.spec import (
     ColumnRef,
@@ -50,12 +52,15 @@ from core.query.spec import (
     QuerySpec,
     RowsIn,
     StatedScope,
+    things_asked,
 )
+from core.query.spec_attempt import read_held
 from core.query.spec_edit import SpecChange, SpecEdit
 from core.query.stated_scopes import reading
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_held_answer import NoModel
+from test_held_things import term
 from test_query_semantics import _plain, _ran, column, join, loaded, on_duck, snapshot, table
 from test_spec_edit import Edits
 
@@ -337,6 +342,155 @@ def test_sql_listing_rows_by_the_customer_column_leaves_it_unconditioned_not_bro
     per_customer = 'SELECT "customer_id", count(*) FROM "dw"."devices" GROUP BY "customer_id"'
     [said] = unapplied_notes(known, "svc-x 디바이스 수", tables, per_customer)
     assert said.code == "scope.default_filter_lifted"
+
+
+# What a device's tickets come to, asked of it as a condition on its row (ConditionTree.thing_rows),
+# which stands wherever one does: what a document's definition is placed as where it is one of
+# several that are enough, or what classes are told by. Of c-001's devices d1 and d3 have a ticket,
+# of c-002's d4. The default names the customer on the tickets alone, so every device is counted.
+A_DEVICE = {"table": DEVICES, "aggregation": "count", "label": "n"}
+SERVICE = {"table": DEVICES, "column": "service", "label": "service"}
+NO_SERVICE = {"table": DEVICES, "column": "service", "op": "=", "value": "svc-z"}
+SOME = {"op": ">=", "value": 1}
+OF_TICKETS = TermRef(table=TICKETS, column="customer_id", values=["c-001"])
+OURS_THERE = Condition(table=TICKETS, column="customer_id", op="=", value="c-001")
+
+
+def ours_on(*refers: TermRef) -> KnowledgeSnapshot:
+    return knowing(ours(refers=[*refers]))
+
+
+def its_tickets(**said) -> dict:
+    """A device's tickets, over every day: one or more, unless `said`."""
+    return {"table": TICKETS, "within": "ever", "having": {"aggregation": "count", **SOME}, **said}
+
+
+def made_of(*figures: dict) -> dict:
+    return {"having": {"aggregation": "made", "figures": [*figures], **SOME}}
+
+
+def of_devices(*filters: dict, **said) -> QuerySpec:
+    asked = {"answerable": True, "measures": [A_DEVICE], "filters": [*filters], **said}
+    return QuerySpec.model_validate(asked)
+
+
+def in_classes(when: dict) -> QuerySpec:
+    labels = {"branches": [{"label": "with", "when": when}], "otherwise": "without"}
+    return of_devices(dimensions=[{"table": DEVICES, "label": "class", "labels": labels}])
+
+
+def over_each(when: dict) -> QuerySpec:
+    each = {"table": DEVICES, "column": "device_id", "label": "d"}
+    inner = {"measures": [A_DEVICE], "dimensions": [each], "filters": [when]}
+    of_each = {"table": "over", "aggregation": "count", "label": "n"}
+    return of_devices(over=inner, measures=[of_each])
+
+
+TICKETED = {"thing_rows": its_tickets()}
+EITHER = {"any_of": [TICKETED, NO_SERVICE]}
+IN_TURN = {"all_of": [{"any_of": [{"none_of": [EITHER]}, NO_SERVICE]}]}
+OF_EITHER = A_DEVICE | {"label": "either", "filters": [EITHER]}
+MADE = {"thing_rows": its_tickets(**made_of({"aggregation": "count"}))}
+
+
+@pytest.mark.parametrize(
+    ("spec", "of_ours", "of_everyone"),
+    [
+        (of_devices(rows_in=[its_tickets()]), [(2,)], [(3,)]),
+        (of_devices(TICKETED), [(2,)], [(3,)]),
+        (of_devices({"thing_rows": its_tickets(having=None)}), [(2,)], [(3,)]),
+        (of_devices(MADE), [(2,)], [(3,)]),
+        (of_devices({"thing_rows": its_tickets(present=False)}), [(3,)], [(2,)]),
+        (of_devices(EITHER), [(2,)], [(3,)]),
+        (of_devices({"none_of": [TICKETED]}), [(3,)], [(2,)]),
+        (of_devices(IN_TURN), [(3,)], [(2,)]),
+        (of_devices(measures=[A_DEVICE, OF_EITHER]), [(5, 2)], [(5, 3)]),
+        (in_classes(TICKETED), [("with", 2), ("without", 3)], [("with", 3), ("without", 2)]),
+        (over_each(EITHER), [(2,)], [(3,)]),
+    ],
+    ids=[
+        "rows elsewhere",
+        "alone",
+        "any at all",
+        "made of figures",
+        "none there",
+        "either",
+        "none of them",
+        "in turn",
+        "a figure's",
+        "a label's",
+        "an inner query's",
+    ],
+)
+def test_what_a_thing_s_rows_come_to_is_of_the_asker_s_rows_wherever_it_is_asked(
+    spec, of_ours, of_everyone
+):
+    """Asked as a condition it was read of every customer's tickets, and the answer said nothing of
+    it (2026-12-29: of what a spec asks of rows elsewhere, rows_in alone was a place)."""
+    known, question = ours_on(OF_TICKETS), "티켓이 있는 디바이스 수"
+    applied = with_default_filters(known, spec, question)
+    assert applied.defaulted == [OURS]
+    assert counted(known, applied) == of_ours and counted(known, spec) == of_everyone
+    # Said as it is of rows_in, placed once however often, and taken off as it was placed.
+    elsewhere = with_default_filters(known, of_devices(rows_in=[its_tickets()]), question)
+    assert default_filter_notes(known, applied) == default_filter_notes(known, elsewhere) != []
+    assert with_default_filters(known, applied, question) == applied
+    assert without_placed(known, applied) == spec
+
+
+NOT_TICKETED = {"any_of": [{"none_of": [TICKETED]}, NO_SERVICE]}
+A_CASE = {"case": {"branches": [{"when": NOT_TICKETED, "then": {"number": 1}}]}}
+OF_ITS_SERVICE = {"table": DEVICES, "subject": SERVICES}
+WITH_ONE_TICKETED = OF_ITS_SERVICE | made_of({"aggregation": "count", "filters": [TICKETED]})
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        of_devices(measures=[A_DEVICE | {"aggregation": "sum", "expression": A_CASE}]),
+        of_devices(rows_in=[WITH_ONE_TICKETED]),
+        of_devices(rows_in=[OF_ITS_SERVICE | {"kept": [{"all_of": [EITHER]}]}]),
+        of_devices({"any_of": [NO_SERVICE, {"thing_rows": WITH_ONE_TICKETED}]}),
+    ],
+    ids=["a case's", "a figure's of rows elsewhere", "those rows' own", "one within another"],
+)
+def test_no_place_a_thing_s_rows_are_asked_at_is_left_to_every_customer(spec):
+    """Where the plan leaves the question to a later path, too: what is told of it is the same."""
+    known = ours_on(OF_TICKETS)
+    applied = with_default_filters(known, spec, "디바이스 수")
+    [asked] = [r for r in things_asked(applied) if r.table == TICKETS]
+    assert asked.filters == [OURS_THERE] and applied.defaulted == [OURS]
+    assert with_default_filters(known, applied, "디바이스 수") == applied
+    assert without_placed(known, applied) == spec
+
+
+def test_the_rows_of_a_table_near_another_s_are_none_a_thing_has_elsewhere():
+    """What is near is said of the target's rows, which no column of the counted table is of."""
+    near = of_devices(near=[{"table": DEVICES, "target": TICKETS, "within_m": 100}])
+    applied = with_default_filters(knowing(), near, "디바이스 수")
+    assert applied.filters == [OWN] and applied.near == near.near
+
+
+@pytest.mark.parametrize(
+    ("question", "scopes"),
+    [
+        ("c-002의 티켓이 있는 디바이스 수", []),
+        ("전체 고객사의 티켓이 있는 디바이스 수", [every("고객사", "전체 고객사")]),
+        ("devices with a ticket, of all customers", [every("customers", "all customers")]),
+        ("우리 회사 제외 티켓이 있는 디바이스 수", [left_out(OURS, "우리 회사 제외")]),
+    ],
+)
+def test_what_a_thing_s_rows_come_to_is_of_whom_the_question_says(question, scopes):
+    known, spec = knowing(), of_devices(EITHER, scopes=scopes)
+    assert with_default_filters(known, spec, question) == spec
+    lifted = lifted_notes(known, spec, question)
+    elsewhere = of_devices(rows_in=[its_tickets()], scopes=scopes)
+    assert lifted == lifted_notes(known, elsewhere, question)
+    assert {n.code for n in lifted} == {"scope.default_filter_lifted"}
+    # A definition that names another's rows itself asks for theirs.
+    theirs = {"table": TICKETS, "column": "customer_id", "op": "=", "value": "c-002"}
+    of_theirs = of_devices({"any_of": [{"thing_rows": its_tickets(filters=[theirs])}, NO_SERVICE]})
+    assert with_default_filters(known, of_theirs, "티켓이 있는 디바이스 수") == of_theirs
 
 
 def test_through_the_answer_the_spec_path_counts_the_default_and_says_so():
@@ -2014,6 +2168,81 @@ def test_a_question_of_its_own_is_the_asker_s_again():
     of_seoul = asked.model_copy(update={"filters": [Condition.model_validate(SEOUL)]})
     assert with_default_filters(talk.known, of_seoul, said["by"], widened).defaulted
     assert with_default_filters(talk.known, asked, "And seoul?", widened).defaulted
+
+
+# A document's definition by what a device's tickets come to, one of two that are enough: the code
+# places what it asks of them among the conditions (ConditionTree.thing_rows), the default within.
+OF_WATCHED = {
+    "ko": {
+        "word": "우리 고객사", "column": "고객사", "every": "모든 고객사", "term": "주의 기기",
+        "first": "주의 기기는 몇 대야?", "by": "서비스별로는?", "wide": "모든 고객사로 보면?",
+    },
+    "en": {
+        "word": "our customer", "column": "customer", "every": "all customers",
+        "term": "watched device", "first": "How many watched devices are there?",
+        "by": "By service?", "wide": "And for all customers?",
+    },
+    "ja": {
+        "word": "自社の顧客", "column": "顧客", "every": "すべての顧客", "term": "要注意機器",
+        "first": "要注意機器は何台?", "by": "サービス別では?", "wide": "すべての顧客では?",
+    },
+}  # fmt: skip
+
+
+class _Watched(_Talk):
+    """A conversation over the devices a document says to watch."""
+
+    rows = ROWS
+
+    def __init__(self, said: dict[str, str]):
+        # The document names no days its tickets are of.
+        of_it = {"thing_rows": {k: v for k, v in its_tickets().items() if k != "within"}}
+        self.watched = HeldDefinition(
+            id="doc:watched",
+            kind="condition",
+            term=said["term"],
+            words=said["term"],
+            table=DEVICES,
+            whole=True,
+            condition=ConditionTree.model_validate({"any_of": [of_it, NO_SERVICE]}),
+        )
+        its_word = ours(refers=[OF_TICKETS]).model_copy(update={"term": said["word"]})
+        self.known = knowing(its_word, term(self.watched))
+        [customer] = [c for c in self.known.table(TICKETS).columns if c.name == "customer_id"]
+        customer.label = said["column"]
+        self.column, self.every = said["column"], said["every"]
+        self.previous: PreviousAnswer | None = None
+        self.shown: dict = {}
+
+
+@pytest.mark.parametrize("language", list(OF_WATCHED))
+def test_a_definition_the_default_was_placed_in_is_the_document_s_still_when_read_again(language):
+    said = OF_WATCHED[language]
+    talk = _Watched(said)
+    watched = {"measures": [A_DEVICE], "filters": [{"definition": talk.watched.id}]}
+    assert talk.ask(said["first"], **watched) == ([["2"]], KEPT, 1)
+    # What was counted holds the default among the document's own conditions...
+    assert talk.previous is not None and talk.previous.spec is not None
+    kept = talk.previous.spec
+    [asked] = things_asked(kept)
+    assert asked.filters == [OURS_THERE] and tagged(kept) == [talk.watched.tag()]
+    # ...which are the document's when it is read as it was kept: none is said to have changed
+    # since, or to be written otherwise, and the default is placed in them again.
+    again = read_held(talk.known, kept, said["first"], may_send_back=True, replayed=True)
+    assert (again.correction, again.refused, again.unplanned, again.notes) == (None, None, None, ())
+    [asked] = things_asked(again.spec)
+    assert asked.filters == [] and tagged(again.spec) == [talk.watched.tag()]
+    assert with_default_filters(talk.known, again.spec, said["first"]) == kept
+    # The writer of the question after it is shown the document's word alone.
+    by_service = watched | {"dimensions": [SERVICE]}
+    ours_by_service = [["svc-x", "1"], ["svc-y", "1"]]
+    assert talk.ask(said["by"], **by_service) == (ours_by_service, KEPT, 1)
+    shown = talk.shown["previous_answer"]["spec"]
+    assert shown["filters"] == [{"definition": talk.watched.id}] and "defaulted" not in shown
+    everyone_s = [["svc-x", "2"], ["svc-y", "1"]]
+    assert talk.ask(said["wide"], wide=True, **by_service) == (everyone_s, LIFTED, 1)
+    [asked] = things_asked(talk.previous.spec)
+    assert asked.filters == [] and tagged(talk.previous.spec) == [talk.watched.tag()]
 
 
 # A default on a table the answer read only to break its figures down: a follow-up that asks for

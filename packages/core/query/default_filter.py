@@ -418,12 +418,30 @@ def _rows_ins(written: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+def _is_rows_in(written: dict[str, Any]) -> bool:
+    """Whether a part of a spec written as JSON is a RowsIn: no other has what its rows come to."""
+    return "having" in written
+
+
+def _rows_elsewhere(written: Any) -> list[dict[str, Any]]:
+    """Every row elsewhere a spec written as JSON asks of the thing a row is of (RowsIn), wherever
+    it stands: each rows_in (_rows_ins), and what a condition asks (ConditionTree.thing_rows),
+    alone or among others, of a figure, in a label or a case, of an inner query."""
+    if isinstance(written, list):
+        return [r for child in written for r in _rows_elsewhere(child)]
+    if not isinstance(written, dict):
+        return []
+    own = [written] if _is_rows_in(written) else []
+    return own + [r for child in written.values() for r in _rows_elsewhere(child)]
+
+
 def _paths_read(number: Any, table: str) -> list[list[str]]:
     """The paths a number computed on each row (an expression written as JSON) reads
-    `table`'s columns on, each once: a column's own, a mapped one's, a case's conditions'."""
+    `table`'s columns on, each once: a column's own, a mapped one's, a case's conditions' (none
+    of the rows elsewhere one asks of)."""
     if isinstance(number, list):
         found = [path for child in number for path in _paths_read(child, table)]
-    elif isinstance(number, dict):
+    elif isinstance(number, dict) and not _is_rows_in(number):
         found = [path for child in number.values() for path in _paths_read(child, table)]
         if number.get("table") == table and number.get("column"):
             found.append(number.get("via") or [])
@@ -533,9 +551,10 @@ def _places(
     """Where in `written` (spec as JSON) the rows of the default's table are counted, with the
     path its condition is on there: the level that counts them (the spec, or its inner query),
     else each figure whose own conditions read the table, or whose number of each row does
-    (_numbered); each rows_in and during of it. The one set of places a default is both
-    decided by and placed at (decided on what the spec reads and placed on its levels only, a
-    figure's own condition on the table would be noted scoped and counted unscoped)."""
+    (_numbered); each row elsewhere asked of a thing (_rows_elsewhere) and during of it. The one
+    set of places a default is both decided by and placed at (decided on what the spec reads and
+    placed on its levels only, a figure's own condition on the table would be noted scoped and
+    counted unscoped)."""
     found: list[tuple[dict[str, Any], list[str]]] = []
     level, at = (spec.over, written["over"]) if spec.over is not None else (spec, written)
     if level is not None and ref.table in _level_tables(snapshot, level):
@@ -548,7 +567,7 @@ def _places(
                 for own, m in zip(at["measures"], level.measures, strict=True)
                 if any(table == ref.table for c in m.filters for table, _ in condition_columns(c))
             ]
-    found += [(r, []) for r in _rows_ins(written) if r.get("table") == ref.table]
+    found += [(r, []) for r in _rows_elsewhere(written) if r["table"] == ref.table]
     if written.get("during") and written["during"].get("table") == ref.table:
         found.append((written["during"], []))
     return found
