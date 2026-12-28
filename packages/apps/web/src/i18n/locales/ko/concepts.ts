@@ -146,8 +146,8 @@ export default {
   },
   lanes: {
     event: { title: '사건', caption: '결제·환불처럼 일어난 일, 한 행이 한 건' },
-    snapshot: { title: '일별 상태', caption: '유저·캐릭터의 하루치 상태' },
-    reference: { title: '기준정보', caption: '국가·서버·코드처럼 이름을 주는 표' },
+    snapshot: { title: '일별 상태', caption: '고객 등급·재고처럼 하루에 한 번 남긴 상태' },
+    reference: { title: '기준정보', caption: '국가·상품·코드처럼 이름을 주는 표' },
   },
   view: {
     graph: '지식 그래프',
@@ -169,8 +169,8 @@ export default {
     reviewKnowledge: '검토할 지식 보기',
     searchGraph: '개념·테이블·컬럼 검색',
     searchMap: '테이블·컬럼 검색',
-    findGraph: '개념·테이블·컬럼 찾기 (예: 유저, guid)',
-    findMap: '테이블·컬럼 찾기 (예: 국가, guid)',
+    findGraph: '개념·테이블·컬럼 찾기 (예: 고객, customer_id)',
+    findMap: '테이블·컬럼 찾기 (예: 국가, country_code)',
     found: '{{count}}개',
     lit: {
       project: '전체 지식을 탐색합니다.',
@@ -223,10 +223,10 @@ export default {
   graphLegend: {
     label: '그래프 읽는 법',
     concepts: '개념',
-    conceptsHint: '유저·결제·상품처럼 업무에서 부르는 것. 클수록 여러 테이블에 있습니다.',
-    arrow: '한 개념이 다른 개념을 가리킵니다 (결제 → 유저: 결제 기록에 유저가 적혀 있음)',
+    conceptsHint: '고객·주문·상품처럼 업무에서 부르는 것. 클수록 여러 테이블에 있습니다.',
+    arrow: '한 개념이 다른 개념을 가리킵니다 (주문 → 고객: 주문 기록에 고객이 적혀 있음)',
     stated: '흐린 화살표는 분석이 판단한 관계입니다 (값을 비교해 측정한 조인은 아님)',
-    kind: "열린 화살표는 '~의 한 종류'입니다 (기기 기록 → 단말). 상하위 관계 {{count}}개",
+    kind: "열린 화살표는 '~의 한 종류'입니다 (단골 고객 → 고객). 상하위 관계 {{count}}개",
     kindOf: '{{narrower}}은(는) {{broader}}의 한 종류입니다',
     isolated: '점선 원',
     isolatedHint: '다른 개념과 이어지지 않은 개념',
@@ -377,7 +377,7 @@ export default {
       relations:
         '키가 아닌 것은 유리가 되고, 조인이 키에서 키로 이어집니다. 사람이 확인할 곳은 따로 셉니다.',
       concepts:
-        '각 조각이 무엇에 관한 것인지(유저, 결제, 상품…), 그 개념의 층으로 들려 올라갑니다.',
+        '각 조각이 무엇에 관한 것인지(고객, 주문, 상품 등)에 따라 그 개념의 층으로 올라갑니다.',
       inventory: '모든 조각이 종류별 칸으로 날아가 정리됩니다. 어디서나 같은 분류입니다.',
     },
     joins: '조인',

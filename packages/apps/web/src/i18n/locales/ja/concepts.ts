@@ -148,8 +148,8 @@ export default {
   },
   lanes: {
     event: { title: 'イベント', caption: '決済・返金のように起きたこと。1行が1件' },
-    snapshot: { title: '日次の状態', caption: 'ユーザー・キャラクターの1日分の状態' },
-    reference: { title: '基準情報', caption: '国・サーバー・コードのように名前を与える表' },
+    snapshot: { title: '日次の状態', caption: '顧客ランク・在庫のように1日に1回残す状態' },
+    reference: { title: '基準情報', caption: '国・商品・コードのように名前を与える表' },
   },
   view: {
     graph: 'ナレッジグラフ',
@@ -171,8 +171,8 @@ export default {
     reviewKnowledge: '抽出した知識を確認',
     searchGraph: '概念・テーブル・カラムを検索',
     searchMap: 'テーブル・カラムを検索',
-    findGraph: '概念・テーブル・カラムを探す (例: ユーザー, guid)',
-    findMap: 'テーブル・カラムを探す (例: 国, guid)',
+    findGraph: '概念・テーブル・カラムを探す (例: 顧客, customer_id)',
+    findMap: 'テーブル・カラムを探す (例: 国, country_code)',
     found: '{{count}}件',
     lit: {
       project: 'すべての知識を探索します。',
@@ -225,11 +225,10 @@ export default {
   graphLegend: {
     label: 'グラフの見方',
     concepts: '概念',
-    conceptsHint:
-      'ユーザー・決済・商品のように業務で呼ぶもの。大きいほど多くのテーブルに現れます。',
-    arrow: 'ある概念が別の概念を指します (決済 → ユーザー: 決済記録にユーザーが書かれている)',
+    conceptsHint: '顧客・注文・商品のように業務で呼ぶもの。大きいほど多くのテーブルに現れます。',
+    arrow: 'ある概念が別の概念を指します (注文 → 顧客: 注文記録に顧客が書かれている)',
     stated: '薄い矢印は分析が判断した関係です (値を比較して測定した結合ではありません)',
-    kind: '白抜きの矢印は「〜の一種」です（端末記録 → 端末）。上位・下位の関係 {{count}}件',
+    kind: '白抜きの矢印は「〜の一種」です（常連客 → 顧客）。上位・下位の関係 {{count}}件',
     kindOf: '{{narrower}}は{{broader}}の一種です',
     isolated: '点線の円',
     isolatedHint: '他の概念とつながっていない概念',
@@ -381,7 +380,7 @@ export default {
       relations:
         'キー以外はガラスになり、結合がキーからキーへ弧を描きます。人が確かめる所を数えます。',
       concepts:
-        '各ピースが、何についてのものか(ユーザー、決済、商品…)その概念の層へ浮かび上がります。',
+        '各ピースが、何についてのものか(顧客、注文、商品など)その概念の層へ浮かび上がります。',
       inventory: 'すべてのピースが種類ごとの枠へ飛んで整理されます。どこでも同じ分類です。',
     },
     joins: '結合',

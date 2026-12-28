@@ -153,10 +153,13 @@ export default {
       title: 'Events',
       caption: 'Things that happened, like payments and refunds; one row each',
     },
-    snapshot: { title: 'Daily state', caption: 'A day’s state of users and characters' },
+    snapshot: {
+      title: 'Daily state',
+      caption: 'A state kept once a day, like customer tiers and stock',
+    },
     reference: {
       title: 'Reference data',
-      caption: 'Tables that give names, like countries, servers and codes',
+      caption: 'Tables that give names, like countries, products and codes',
     },
   },
   view: {
@@ -180,8 +183,8 @@ export default {
     reviewKnowledge: 'Review extracted knowledge',
     searchGraph: 'Search concepts, tables and columns',
     searchMap: 'Search tables and columns',
-    findGraph: 'Find concepts, tables, columns (e.g. user, guid)',
-    findMap: 'Find tables, columns (e.g. country, guid)',
+    findGraph: 'Find concepts, tables, columns (e.g. customer, customer_id)',
+    findMap: 'Find tables, columns (e.g. country, country_code)',
     found: '{{count}} found',
     lit: {
       project: 'Explore all knowledge.',
@@ -244,11 +247,11 @@ export default {
     label: 'How to read the graph',
     concepts: 'Concept',
     conceptsHint:
-      'What the business calls things, like users, payments and products. Larger means found in more tables.',
-    arrow: 'One concept points at another (payment → user: a payment record names its user)',
+      'What the business calls things, like customers, orders and products. Larger means found in more tables.',
+    arrow: 'One concept points at another (order → customer: an order record names its customer)',
     stated:
       'A faint arrow is a relation the analysis judged (not a join measured by comparing values)',
-    kind: 'An open arrow is a kind of (device record → device). {{count}} such links',
+    kind: 'An open arrow is a kind of (regular customer → customer). {{count}} such links',
     kindOf: '{{narrower}} is a kind of {{broader}}',
     isolated: 'Dashed circle',
     isolatedHint: 'A concept connected to no other concept',
@@ -404,7 +407,7 @@ export default {
       relations:
         'All but the keys turn to glass, and each join arcs from key to key. What a person should check is counted.',
       concepts:
-        'Each piece rises to the layer of the business thing it is about (users, payments, items…).',
+        'Each piece rises to the layer of the business thing it is about (customers, orders, products and so on).',
       inventory: 'Every piece flies into a cell of its kind: the same classes everywhere.',
     },
     joins: 'Joins',
