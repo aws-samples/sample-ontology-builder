@@ -63,7 +63,7 @@ test('answer improvement shows loading until the request completes, without an e
     </QueryClientProvider>,
   );
   expect(screen.getByRole('status')).toHaveTextContent('질문과 답변 결과를 모으고 있습니다');
-  expect(screen.queryByText('QuerySpec이 넘긴 질문이 아직 없습니다.')).toBeNull();
+  expect(screen.queryByText(/아직 모인 질문이 없습니다/)).toBeNull();
   await act(async () => finish(Response.json(report)));
   expect(await screen.findByText('35%')).toBeVisible();
   expect(screen.queryByRole('status')).toBeNull();
@@ -118,7 +118,7 @@ test('a failed request replaces the loading indicator with its error', async () 
   expect(screen.queryByRole('status')).toBeNull();
 });
 
-test('what the QuerySpec could not say comes most met first, the first opened as what to learn next', async () => {
+test('what the QuerySpec could not say comes most met first, the first opened as where to look', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => Response.json(report)),
@@ -128,17 +128,24 @@ test('what the QuerySpec could not say comes most met first, the first opened as
       <FallthroughDialog projectId="p1" open onClose={() => {}} />
     </QueryClientProvider>,
   );
-  const dialog = await screen.findByRole('dialog', { name: 'QuerySpec이 못 한 질문' });
+  const dialog = await screen.findByRole('dialog', { name: '정의로 계산하지 못한 질문' });
   expect(await within(dialog).findByText('35%')).toBeInTheDocument();
-  // Each path is named with its count, not told by its colour alone.
-  expect(within(dialog).getByText('못 답함').parentElement).toHaveTextContent('못 답함3');
+  // Each way of answering in plain words, the engine's own name behind it, and how many:
+  // not told by its colour alone.
+  const ways = within(within(dialog).getAllByRole('list')[0]).getAllByRole('listitem');
+  expect(ways.map((way) => way.textContent)).toEqual([
+    expect.stringMatching(/^지식의 정의로 계산 \(QuerySpec\)\d+$/),
+    expect.stringMatching(/^지식 그래프로 조회 \(Ontop\)\d+$/),
+    expect.stringMatching(/^AI가 직접 쓴 SQL로 계산\d+$/),
+    '답하지 못함3',
+  ]);
   const [first, second] = within(dialog)
     .getAllByRole('button', { expanded: undefined })
     .filter((b) => b.hasAttribute('aria-expanded'));
   expect(first).toHaveTextContent('share within each group');
-  expect(first).toHaveTextContent('다음에 배울 것');
+  expect(first).toHaveTextContent('먼저 볼 유형');
   // What answered them is said in words to a screen reader.
-  expect(first).toHaveTextContent('Ontop이 답함 3, 직접 쓴 SQL이 답함 1, 못 답함 1');
+  expect(first).toHaveTextContent('지식 그래프로 조회 3, AI가 직접 쓴 SQL로 계산 1, 답하지 못함 1');
   expect(first).toHaveAttribute('aria-expanded', 'true');
   expect(within(dialog).getByText('VIP share of each channel')).toBeVisible();
   expect(second).toHaveAttribute('aria-expanded', 'false');

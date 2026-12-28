@@ -505,19 +505,20 @@ export default {
     },
   },
   passedOn: {
-    shapes: 'QuerySpecで表せなかった形 (多い順)',
-    next: '次に学ぶもの',
+    shapes: 'ナレッジの定義で計算できなかった種類 (多い順)',
+    next: 'まず確認する種類',
     path: {
-      queryspec: 'QuerySpecが回答',
-      ontop: 'Ontopが回答',
-      direct: 'モデルが書いたSQLが回答',
+      queryspec: 'ナレッジの定義で計算',
+      ontop: 'ナレッジグラフで検索',
+      direct: 'AI が書いた SQL で計算',
       none: '回答できず',
     },
-    title: 'QuerySpecで扱えなかった質問',
-    loading: '引き継がれた質問を形ごとにまとめています',
+    title: '定義で計算できなかった質問',
+    loading: '質問を種類ごとに集めています',
     summary:
-      '最近の質問{{asked}}件のうち{{passed}}件を、QuerySpecが次の経路に引き継ぎました。多く集まった形からQuerySpecに加えてください。',
-    empty: 'QuerySpecが引き継いだ質問はまだありません。',
+      '最近の質問 {{asked}} 件のうち {{passed}} 件は、ナレッジの定義だけでは計算できず、別の方法を試しました。',
+    empty:
+      'まだ質問はありません。ナレッジの定義だけでは計算できない質問が出ると、種類ごとにここに集まります。',
     count: '{{count}}件',
   },
   steward: {
@@ -589,7 +590,7 @@ export default {
       metrics: '検証済みの指標',
       terms: '定義した概念',
     },
-    passedOn: 'QuerySpecで扱えなかった質問',
+    passedOn: '定義で計算できなかった質問',
     growth: 'ナレッジの推移',
     growthLast: 'v{{version}} · 検証済み指標 {{count}}',
     growthPoint: 'v{{version}} · 検証済み指標 {{count}} · 変更を見る',

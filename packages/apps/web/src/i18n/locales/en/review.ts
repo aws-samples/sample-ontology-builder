@@ -24,7 +24,7 @@ export default {
       definitions:
         'Compare registered definitions with their source evidence and alternatives, and inspect earlier decisions.',
       questions:
-        'See how questions handled through other paths were answered, and find recurring patterns to improve.',
+        'See how each question was answered, and start with the types that get stuck most often.',
     },
     tools: 'Review tools',
     back: 'Back to decisions',

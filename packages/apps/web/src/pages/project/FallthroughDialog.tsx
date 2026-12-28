@@ -13,6 +13,9 @@ import './passed-on.css';
 export const PATHS = ['queryspec', 'ontop', 'direct', 'none'] as const;
 export type PathTaken = (typeof PATHS)[number];
 
+/** What engineers call a way of answering, beside the plain words for it. */
+const ENGINE: Partial<Record<PathTaken, string>> = { queryspec: 'QuerySpec', ontop: 'Ontop' };
+
 const pathOf = (engine: string): PathTaken =>
   engine === 'ontop' || engine === 'direct' ? engine : 'none';
 
@@ -27,7 +30,8 @@ export function pathsTaken(report: PassedOnReport): Record<PathTaken, number> {
 }
 
 /**
- * The questions the QuerySpec passed on to Ontop or to SQL the model wrote. Above, where
+ * The questions the QuerySpec passed on to Ontop or to SQL the model wrote, in words an
+ * administrator reads: the engines' own names stand small behind them. Above, where
  * every question asked went, as one bar. Below, what it could not say, gathered by shape
  * (names that mean one shape gathered as one), the most met first: each a bar as long as
  * how many, in the hues of the paths that answered them, opened to its questions. The
@@ -90,7 +94,7 @@ export function FallthroughReport({ projectId }: { projectId: string }) {
           </section>
         </>
       ) : (
-        <p className="field-hint">{t('passedOn.empty')}</p>
+        <p className="passed-on-empty">{t('passedOn.empty')}</p>
       )}
     </div>
   );
@@ -119,7 +123,10 @@ function PathsBar({ report }: { report: PassedOnReport }) {
         {PATHS.map((p) => (
           <li key={p} data-path={p} data-none={taken[p] === 0 || undefined}>
             <i aria-hidden="true" />
-            {t(`passedOn.path.${p}`)}
+            <span>
+              {t(`passedOn.path.${p}`)}
+              {ENGINE[p] && <small> ({ENGINE[p]})</small>}
+            </span>
             <strong>{number(taken[p])}</strong>
           </li>
         ))}
