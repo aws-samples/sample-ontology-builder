@@ -10,6 +10,19 @@ test('large numbers read in Korean units', () => {
   expect(compactKo(422489.99)).toBe('42.2만');
 });
 
+test('a short number of four digits is separated, in each language that has one', async () => {
+  const said = async (language: string) => {
+    await i18n.changeLanguage(language);
+    return [87_500_000, -12_345_678, 1_015_797, 99_999_999_999, 184_200_000].map((n) =>
+      compactKo(n),
+    );
+  };
+  // Three significant digits and the unit stay as they were.
+  expect(await said('ja')).toEqual(['8,750万', '-1,230万', '102万', '1,000億', '1.84億']);
+  expect(await said('en')).toEqual(['87.5M', '-12.3M', '1.02M', '100B', '184M']);
+  expect(await said('ko')).toEqual(['8,750만', '-1,230만', '102만', '1,000억', '1.84억']);
+});
+
 test('scientific strings from Athena are numbers', () => {
   expect(toNumber('2.4799765699E10')).toBe(24799765699);
   expect(toNumber('KR')).toBeNull();
@@ -35,7 +48,7 @@ test('a zero reads 0, never -0, and a value below zero keeps its sign', () => {
   expect(fullKo(zero, 'percent')).toBe('0%');
   expect(compactKo(-0.00123456)).toBe('-0.00123');
   expect(compactKo(-1.004)).toBe('-1');
-  expect(compactKo(-12345678)).toBe('-1230만');
+  expect(compactKo(-12345678)).toBe('-1,230만');
   expect(fullKo(-1234.4)).toBe('-1,234.4');
 });
 

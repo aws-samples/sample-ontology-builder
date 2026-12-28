@@ -60,6 +60,9 @@ export function toNumber(value: string | null | undefined): number | null {
 /** From here a number is written in a short unit. */
 export const SHORT_FROM = 1e5;
 
+/** A short unit is counted in separated digits like any number: 87500000 -> "8,750만". */
+export const SHORT = { notation: 'compact', useGrouping: true } as const;
+
 /**
  * Large numbers in the screen's own units, three significant digits:
  * 24799765699 -> "248억" / "248億" / "24.8B"; below 100,000 in full: 9300 -> "9,300";
@@ -69,7 +72,7 @@ export function compactKo(value: number, reading: Reading = 'number'): string {
   if (reading === 'usd') return usd(value);
   if (reading === 'percent') return percentText(value, 3, 0);
   if (Math.abs(value) >= SHORT_FROM) {
-    return numberFormat({ notation: 'compact', maximumSignificantDigits: 3 }).format(value);
+    return numberFormat({ ...SHORT, maximumSignificantDigits: 3 }).format(value);
   }
   if (Number.isInteger(value)) return whole().format(value);
   return Math.abs(value) >= 1 ? decimal().format(value) : significant(3).format(value);

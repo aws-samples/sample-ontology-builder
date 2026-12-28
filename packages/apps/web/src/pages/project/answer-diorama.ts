@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { scenePalette } from '../../components/diorama/scene-palette';
+import { locale } from '../../i18n';
 import { returnedRole } from '../../lib/answer-values';
-import { toNumber } from '../../lib/format';
+import { SHORT, toNumber } from '../../lib/format';
 import { internalColumn } from '../../lib/identifier-reference';
 import type { Flight, Place } from '../../components/diorama/atoms';
 import type { AnswerRead } from '../../lib/answer-basis';
@@ -417,8 +418,8 @@ const hash = (n: number) => {
 function compact(v: string | null | undefined): string {
   const n = toNumber(v);
   if (n === null) return v ?? '-';
-  return new Intl.NumberFormat(undefined, {
-    notation: 'compact',
+  return new Intl.NumberFormat(locale(), {
+    ...SHORT,
     maximumFractionDigits: 1,
     signDisplay: 'negative',
   }).format(n);
