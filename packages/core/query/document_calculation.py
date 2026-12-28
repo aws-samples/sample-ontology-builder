@@ -55,7 +55,9 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   So it does of a unit the column is not kept in, with how many of the column's own that is: the
   "20kHz" of a column of hertz is 20000 there (`_in_another_unit`). The "80%" of a column the
   catalog keeps in % is 80, and no part of a whole (`_off_its_unit`). A 0 written for the rows a
-  figure says nothing of is none of its: such a row has no number (`_with_no_zero_unsaid`);
+  figure says nothing of is none of its: such a row has no number (`_with_no_zero_unsaid`). What
+  a rule its document states of another word alone says is that word's (`_of_another`), but for a
+  number that only turns what is read, as a unit does, which is asked of once;
 - every column and table the written formula names is read by it, a key aside: a key is the
   group the words compute it for, which is the question's to say (`_names`);
 - every value it reads as a number, or keeps rows by, is one the words write (a day, however
@@ -109,7 +111,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -1920,7 +1922,7 @@ def held_to_words(
         *_values(view, d, named, reading, known, meant, [r.quote or r.says for r in carried]),
         *_dates_unsaid(reading, known, answered),
         *_quoted_of_another(view, reading),
-        *_of_another(view, (d, *named), reading, rules, use, named_codes),
+        *_of_another(view, (d, *named), reading, rules, use, named_codes, answered),
         *_unheld(view, reading),
         *undated,
         *astray,
@@ -4169,13 +4171,21 @@ def _of_another(
     rules: Sequence[Rule],
     use: Mapping[int, str],
     named_codes: Set[Code],
+    answered: Set[str],
 ) -> list[Fault]:
     """What a calculation takes from a rule its document states of another word (Rule.about).
     Which column holds a thing such a rule may tell; a number, a value or a condition that it
     alone says is that word's: "clean it at a loss of 5%, or 30 days after the last time" is
     when a cleaning is due, and the loss to clean at is 5% (2026-12-25). A condition that
     writes neither (a yes or no, a missing value, two columns compared) does not show whose
-    words it is by: with such a rule said to be carried out, it is asked."""
+    words it is by: with such a rule said to be carried out, it is asked.
+
+    How many of what a column holds are one of what is told is of the column, whatever word the
+    rule was placed on: "amounts are kept in pence and told in pounds" stood in a handbook that
+    defines two of a company's figures, and a note's third, read of the same column and divided
+    by 100, was told that the 100 was the other two's (2026-12-28). So is a number that does no
+    more than turn what the calculation reads (_turning) asked of once, for a rate of the other
+    word does so too ("the fee is twice the price"), and one written again is taken."""
     carried = {n: r for n, r in enumerate(rules, 1) if use[n] == "computed"}
     theirs = {n: r.about for n, r in carried.items() if r.about}
     if not theirs:
@@ -4194,24 +4204,61 @@ def _of_another(
     its_own += [r.words() for n, r in carried.items() if n not in theirs]
     numbers, values = lacking("\n".join(its_own))
     of_none = lacking("\n".join([*its_own, *(carried[n].words() for n in theirs)]))
-    taken = [f"{n:f}" for n in sorted(numbers - of_none[0])]
+    alone = numbers - of_none[0]
+    turning = alone & _turning(reading)
+    taken = [f"{n:f}" for n in sorted(alone - turning)]
     taken += [v for v in values if v not in of_none[1]]
     taken += [f"the condition on {c}" for c in _wordless(view, reading)]
     row = reading.record.one_row
     if row is not None and _letters(row.quote) not in _letters("\n".join(its_own)):
         taken.append("the row in `one_row`")
-    if not taken:
-        return []
     each = "; ".join(f"rule {n} is of {about!r}" for n, about in theirs.items())
-    return [
-        Fault(
-            "rule_of_another",
+    faults = []
+    if taken:
+        told = (
             f"{each}, not of this word, and is said to be computed. What it alone says is no part "
             f"of this calculation: {', '.join(taken)}. Write what the definition, `others` and "
             "the rules of this word say; that rule is then unchanged. Where it says how this "
-            "word itself is computed, ask that in `missing`",
+            "word itself is computed, ask that in `missing`"
         )
-    ]
+        faults.append(Fault("rule_of_another", told))
+    if turning and _OF_THE_COLUMN not in answered:
+        told = (
+            f"{each}, and it alone says {_listed(sorted(turning))}, by which the calculation "
+            "multiplies or divides. Where the rule says in what unit a column this calculation "
+            "reads is kept or told, that is of every word that reads the column, and the record "
+            "is right as it stands: write the same again. Where it says how that other word is "
+            "computed, take it out; the rule is then unchanged"
+        )
+        faults.append(Fault("unit_of_another", told, frozenset({_OF_THE_COLUMN})))
+    return faults
+
+
+# What is asked of a number that another word's rule alone says and that turns what is read.
+_OF_THE_COLUMN = "rules: a number of another word's that turns a column"
+
+
+def _turning(reading: Reading) -> set[Decimal]:
+    """The numbers a calculation writes only to multiply what it reads by, or to divide it by, as
+    how many of one unit another is: a whole number, or a part in ten of it ("pence" as 0.01).
+    None of a limit, of what is added, or of what a row is given; nor a share, which takes a part
+    of the thing."""
+    every, turning = Counter[Decimal](), Counter[Decimal]()
+    for p in reading.parts():
+        for _, m in _walk(p):
+            every.update(own_numbers(m))
+            if not isinstance(m, Expression | FigureFormula) or m.op not in ("*", "/"):
+                continue
+            sides = [(m.right, m.left), *([(m.left, m.right)] if m.op == "*" else [])]
+            for by, of in sides:
+                if by is not None and by.number is not None and of is not None:
+                    turning[exact(by.number)] += of.number is None
+    return {
+        n
+        for n, times in turning.items()
+        if n > 0 and times == every[n]
+        if n == n.to_integral_value() or _power_of_ten(float(n))
+    }
 
 
 def _wordless(view: KnowledgeSnapshot, reading: Reading) -> dict[str, None]:
