@@ -1389,18 +1389,59 @@
   }
 }
 
+/* No room for a document beside its list: it takes the list's place, whole, and its close
+   gives the list back. One scroll there: the page, then what was read from it. The close
+   is the panel's and not the scroll's, so it is in reach however far down one has read. */
 @media (max-width: 900px) {
-  .dialog.sources-modal.sources-modal-stage {
+  .dialog.sources-modal.sources-modal-stage[open] {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .dialog.sources-modal-stage::before,
+  .sources-modal-stage > .dialog-header,
+  .sources-modal-stage .sources-modal-back,
+  .sources-modal-stage .sources-modal-intro,
+  .sources-modal-stage .documents-view {
+    display: none;
   }
 
   .documents-detail-panel {
     grid-column: 1;
-    grid-row: auto;
+    padding: 0;
   }
 
-  .sources-modal-stage .documents-view {
-    display: none;
+  .documents-detail-panel .document-detail {
+    padding: 22px 20px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .documents-detail-panel .document-detail > * {
+    flex: none;
+  }
+
+  .documents-detail-panel .document-head {
+    position: static;
+  }
+
+  .document-panel-close {
+    z-index: 3;
+    top: 16px;
+    right: 12px;
+    background: rgb(var(--surface-rgb) / 82%);
+  }
+
+  .documents-detail-panel .viewer-canvas {
+    max-height: 60dvh;
+  }
+
+  .documents-detail-panel .document-analysis {
+    overflow: visible;
+  }
+
+  .document-analysis .inspector-tabs {
+    position: static;
   }
 }
 

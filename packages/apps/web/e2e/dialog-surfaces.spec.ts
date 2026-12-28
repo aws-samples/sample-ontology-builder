@@ -142,6 +142,47 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const width of [768, 390]) {
+  test(`a document opened at ${width}px takes the window, its close always in reach`, async ({
+    page,
+    request,
+  }) => {
+    const name = `Narrow document ${width}`;
+    const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+    try {
+      await page.setViewportSize({ width, height: 844 });
+      await documents(page, id);
+      await page.goto(`/projects/${id}?open=documents`);
+      const row = page.getByRole('button', { name: /policy\.md/ }).first();
+      await row.click();
+      await expect(page.getByRole('heading', { name: 'policy.md', exact: true })).toBeVisible();
+      const panel = page.locator('.documents-detail-panel');
+      const close = panel.getByRole('button', { name: '문서 닫기', exact: true });
+      await expect(row).toBeHidden();
+      const inside = async () => {
+        const [box, at] = [(await panel.boundingBox())!, (await close.boundingBox())!];
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width);
+        expect(at.y).toBeGreaterThanOrEqual(box.y);
+        expect(at.y + at.height).toBeLessThanOrEqual(box.y + 80);
+      };
+      await inside();
+      // Nothing of it runs past the panel's right edge, and what was read is below the page.
+      const detail = panel.locator('.document-detail');
+      expect(await detail.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      await expect(panel.getByText('A policy from the original document.')).toBeInViewport();
+      await detail.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      await expect(panel.getByRole('tab', { name: '연결', exact: true })).toBeInViewport();
+      await inside();
+      await close.click();
+      await expect(row).toBeVisible();
+    } finally {
+      await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+    }
+  });
+}
+
 test('resizing under a modal keeps an opaque frozen backdrop and resumes on close', async ({
   page,
   request,
