@@ -10,8 +10,11 @@ rental of a store's copy, a payment of its staff), is read as its rows each of t
 keeps: a rental is store 3's when its copy is and its staff is, every path held at once,
 so no reading of whose it is reads more than another would. One such table a join of more
 than one column, or a loop of joins, reaches is out of the person's view (fenced): what it
-keeps the rule does not say. The tables the rows refer to (a film, a genre) are read
-whole: they say what things are, not whose rows they are.
+keeps the rule does not say. A join of a table with itself (a rental that takes the place of
+an earlier one) says which row another goes back to, and nothing of whose either is: the
+table's rows are those its other joins keep, wherever the SQL reads them, the earlier row's
+as well. The tables the rows refer to (a film, a genre) are read whole: they say what things
+are, not whose rows they are.
 
 A rule is held as the whole knowledge says it, whatever of that the person sees (RowView):
 a rental's copy says whose it is to one who may read rentals alone (rule_reads). One of
@@ -332,7 +335,8 @@ def restrictions(
     """(table -> the rows of it the person may read, the tables out of their view): each
     table a rule is of by its rules; each whose rows refer to one by a chain of N:1 joins
     by every such join; fenced, one of those a join of other than one column or a loop
-    reaches, and every table whose rows refer to a fenced one.
+    reaches, and every table whose rows refer to a fenced one. A join of a table with itself
+    is none of these.
 
     Every table is fenced where a rule is of nothing the knowledge holds (unheld). On the
     view a person sees, what the whole knowledge said of their rules (RowView); of any
@@ -347,8 +351,9 @@ def restrictions(
         return {}, every
     ruled = ruled_tables(snapshot, rows)
     found = {t: Restriction(own=tuple(rules)) for t, rules in ruled.items()}
+    refers = [j for j in snapshot.joins if j.child_table != j.parent_table]
     children: dict[str, set[str]] = defaultdict(set)
-    for j in snapshot.joins:
+    for j in refers:
         children[j.parent_table].add(j.child_table)
     reached: set[str] = set()
     todo = list(ruled)
@@ -359,8 +364,7 @@ def restrictions(
                 todo.append(child)
     held = set(ruled) | reached
     parents = {
-        t: [j for j in snapshot.joins if j.child_table == t and j.parent_table in held]
-        for t in reached
+        t: [j for j in refers if j.child_table == t and j.parent_table in held] for t in reached
     }
     fenced: set[str] = set()
     undecided = set(reached)

@@ -534,6 +534,72 @@ def test_a_follow_up_editing_sql_goes_to_the_path_that_wrote_it():
     assert FOLLOWS_ELSEWHERE in [f.kind for f in found.fallthrough]
 
 
+def _asked_of_an_edit(question="What counts as a big order?", **more):
+    asking = {"kind": "term", "term": "big", "question": question, "reads_as": "condition"}
+    return {"answerable": False, "edits_previous": True, "clarify": asking | more}
+
+
+def _edited(*inputs, look_again=False, answered=None):
+    """An edit of SQL's answer, its writer giving each of `inputs`, and what the path that wrote
+    that answer was asked."""
+    model, asked = Model(*inputs), []
+
+    def run(question, known, periods):
+        asked.append(question)
+        return PathAnswer(status="answered", sql=BEFORE_SQL, columns=["Order"], rows=[["1"]])
+
+    with following(BEFORE):
+        found = answer(
+            "Only the big ones",
+            snapshot(),
+            client=model,
+            model_id="test",
+            today=TODAY,
+            check=False,
+            run_sql=lambda *_: QueryResult([], [], 0),
+            later=[Path("direct", run)],
+            look_again=look_again,
+            answered=answered,
+        )
+    return found, asked, model
+
+
+def test_what_an_edit_of_sql_leaves_open_is_asked_before_the_path_that_wrote_it_edits_it():
+    # That path can ask the person nothing: it would answer by a reading of its own.
+    found, asked, _ = _edited(_asked_of_an_edit())
+    assert found.status == "needs_clarification" and not asked
+    assert found.clarification.question == "What counts as a big order?"
+    assert found.clarification.term == "big"
+
+
+@pytest.mark.parametrize("clarify", [None, {}, {"term": "big", "question": ""}])
+def test_an_edit_that_asks_nothing_goes_to_the_path_that_wrote_it(clarify):
+    found, asked, _ = _edited({"answerable": False, "edits_previous": True, "clarify": clarify})
+    assert found.engine == "direct" and asked == ["Only the big ones"]
+
+
+def test_an_edit_its_writer_answers_beside_a_question_goes_to_the_path_that_wrote_it():
+    found, asked, model = _edited(_asked_of_an_edit() | {"answerable": True})
+    assert found.engine == "direct" and asked == ["Only the big ones"] and len(model.calls) == 1
+    assert FOLLOWS_ELSEWHERE in [f.kind for f in found.fallthrough]
+
+
+def test_an_edit_seen_again_with_nothing_open_goes_to_the_path_that_wrote_it():
+    nothing_open = {"answerable": False, "edits_previous": True}
+    found, asked, model = _edited(_asked_of_an_edit(), nothing_open, look_again=True)
+    assert len(model.calls) == 2
+    assert found.status == "answered" and found.engine == "direct"
+    assert asked == ["Only the big ones"]
+    assert FOLLOWS_ELSEWHERE in [f.kind for f in found.fallthrough]
+
+
+def test_an_edit_seen_again_is_asked_as_its_writer_asks_it_then():
+    whole = "What counts as a big order? The list would have one row per order. Is that right?"
+    found, asked, _ = _edited(_asked_of_an_edit(), _asked_of_an_edit(whole), look_again=True)
+    assert found.status == "needs_clarification" and not asked
+    assert found.clarification.question == whole
+
+
 def test_a_step_aside_no_later_path_took_is_said_in_the_reader_s_language():
     # The step-aside's reason is the cascade's, never the reader's words (BIRD-Interact
     # s2d: its Korean reason ended an English follow-up the later path failed).

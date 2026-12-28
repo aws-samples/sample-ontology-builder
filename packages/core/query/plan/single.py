@@ -24,12 +24,15 @@ from core.knowledge.model import RowIdentity
 from core.knowledge.row_identity import row_identity_of
 from core.knowledge.sql import partition_pin
 from core.query.plan.bound import (
+    BoundArithmetic,
     BoundBetween,
+    BoundCase,
     BoundColumn,
     BoundComing,
     BoundCondition,
     BoundDerived,
     BoundDimension,
+    BoundElapsed,
     BoundHaving,
     BoundJoin,
     BoundMeasure,
@@ -37,9 +40,11 @@ from core.query.plan.bound import (
     BoundPeriod,
     BoundPoint,
     BoundPredicate,
+    BoundRounded,
     BoundRowsIn,
     BoundRule,
     BoundSpec,
+    BoundSquareRoot,
     BoundTable,
     BoundWindow,
     SpecPath,
@@ -1329,10 +1334,10 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
     """§D11 (T3): the first n asked are the first n by the ranked measure (top.measure),
     shown in the order asked (sort), else in time order when the rows have a time bucket;
     without them the rows are in the order asked, else a series keeps its newest rows,
-    anything else its first by the figure the others make (unranked), else by the first
-    measure. Rows after the first n (offset, no top) are after the first n of that order, a
-    series' after its first n by the measure. ROWS_SHOWN at most, one row more read so that
-    the answer knows it was cut (definition table order.asked)."""
+    anything else its first by the figure the others make, or that a list works out of its rows
+    (unranked), else by the first measure. Rows after the first n (offset, no top) are after
+    the first n of that order, a series' after its first n by the measure. ROWS_SHOWN at most,
+    one row more read so that the answer knows it was cut (definition table order.asked)."""
     shown = _keys_unshown(spec, shown, keys)
     grain = tuple(k.name for k in keys)
     ordered_by = next((k for k in keys if k.grain), None)
@@ -1477,10 +1482,35 @@ def unranked(spec: BoundSpec) -> int | None:
     """With no order asked, the figure the rows are first by when the others make it: the
     first derived figure made of two measures in the answer's own buckets (a ratio, a
     difference; never one read along time, nor a share, which orders as its one measure
-    or within its groups) or by a formula of them, its place among the measures. None: the
+    or within its groups) or by a formula of them, else the number computed on each row that a
+    list shows beside its values (_computed), its place among the measures. None: the
     first measure ranks (ordered). A figure made of the measures is the answer's final one,
     the others its inputs (2026-12-05: a ratio's rows were shown by its numerator's order), and
     so is not one that another of those is made of in its turn (definition table derive.chain)."""
     made = [d for d in spec.derived if d.of_two and not d.along_time]
     inputs = {place for d in made for place in d.reads}
-    return next((d.index for d in made if d.index not in inputs), None)
+    final = next((d.index for d in made if d.index not in inputs), None)
+    return final if final is not None else _computed(spec)
+
+
+def _computed(spec: BoundSpec) -> int | None:
+    """Definition table order.computed: where the first measure is a column's greatest or least
+    value, as a list of records shows a value of each, the first number computed on each row
+    and taken the same way. What a list works out of its records is what it was asked for, the
+    values beside it what that is made of (2026-12-29: a list with a ratio of two values of each
+    record was in the order of the first of the two)."""
+    plain = [m for m in spec.measures if _of_every_row(m)]
+    first = next((m for m in plain if m.index == spec.ranked), None)
+    if first is None or first.agg not in ("max", "min") or first.target is None:
+        return None
+    computed = (m for m in plain if m.agg == first.agg and isinstance(m.expression, _WORKED_OUT))
+    return next((m.index for m in computed), None)
+
+
+# A number worked out on a row; a column, a number and a column's values read as numbers are not.
+_WORKED_OUT = (BoundArithmetic, BoundCase, BoundElapsed, BoundRounded, BoundSquareRoot)
+
+
+def _of_every_row(m: BoundMeasure) -> bool:
+    """A figure of a column or of a number of each row, over every row its group holds."""
+    return not (keeps_its_own(m) or m.rows_in or m.window or m.divided_by or m.overall)

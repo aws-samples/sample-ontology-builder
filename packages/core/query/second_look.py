@@ -12,7 +12,11 @@ So once, before the person sees it, its writer is given its own question back as
 result (`look_again`) and writes it again: with what is settled left out and what else it would
 decide on its own put in, each as a reading a yes settles; or, with nothing of it open, the
 answer; or that the data holds nothing of what the figure needs, each missing value named, where
-no reply could make it computable. The first question is asked as it was (`stands`) where the
+no reply could make it computable. A table to come is said whole as its last point, what a row
+is, the columns and the order, for the person to set right: of 134 wrong answers of that
+benchmark (2026-12-28) 82 hung on something nobody was asked, the order, a label or how a value
+is written among them. A question that edits what another path wrote is left to that path where
+nothing of it is open (`aside`). The first question is asked as it was (`stands`) where the
 second reading is none of these, or answers by its own reading of a word the first asked about:
 what the person was to say is never taken as said.
 
@@ -45,6 +49,7 @@ from typing import TYPE_CHECKING
 
 from core.prompts import text
 from core.query.computed_terms import asking_words, words_asked
+from core.query.previous_answer import FOLLOWS_ELSEWHERE
 from core.query.spec import AlsoAsked, Clarification, QuerySpec
 
 if TYPE_CHECKING:
@@ -71,11 +76,13 @@ class Given:
 @dataclass(frozen=True)
 class Looked:
     """What came of a second look: the reading to take in place of the question back (None:
-    it is asked as it was), the words of it that what was given settles, and the tokens of
-    each call made."""
+    it is asked as it was), the words of it that what was given settles, why the question is
+    left to the path whose answer it edits (its writer found nothing of it open), and the
+    tokens of each call made."""
 
     authored: Authored | None = None
     settled: frozenset[str] = frozenset()
+    aside: str = ""
     tokens: tuple[Mapping[str, int], ...] = ()
 
 
@@ -107,6 +114,9 @@ def looked(given: Answer, author: Callable[[], Authored], *, guessed: bool = Fal
             seen.append(author())
             look = _twice(first, once, _of_guesses(first, seen[1]))
     except Exception as error:
+        if getattr(error, "code", "") == FOLLOWS_ELSEWHERE:
+            log.info("clarify.looked outcome=aside")
+            return Looked(aside=str(error))
         log.warning("clarify.look_failed error=%s calls=%d", type(error).__name__, len(seen) + 1)
     if seen:
         log.info(

@@ -200,6 +200,8 @@ A period recorded as changed whose days are still those of the answer before is 
 
 What held the answer before to fewer rows and holds this one no more is said on the answer, whether the model recorded the change or not (`scope.previous_left_out`): "Computed without these conditions of the previous question: Region = Seoul, 2026-08-01~2026-08-31." Someone who asked for the change sees it confirmed, and someone who did not sees that the figure is of other rows. It covers a condition, a period, a definition and the number a figure was compared with. It is not said where the answer shows what took the place of the part that is gone: another value of the same column, another period, a breakdown by the column, or the same condition on one figure alone.
 
+A follow-up that changes an answer that Ontop or the SQL path wrote is left to that path, which edits the query it wrote. That path can ask the person nothing, so what the follow-up leaves open is asked back first, and the question goes to that path once the person has replied.
+
 ### The Data's Own "Today"
 
 A question may name a period relative to today, such as "last week", but the data may not run up to today. So Knoria measures the newest day the data holds, and uses it beside today's date when it reads a period.
@@ -300,6 +302,7 @@ A question back costs the person a turn, so it has to ask what is open, all of i
 
 - What the question, the knowledge, an earlier answer or an earlier reply already settles is left out. Where nothing is left to ask, the question is answered instead
 - What else is open and would change the answer is asked with it, at most five points on a line each, as the reading the model would take ("I would sort by the visits, the most first. Is that right?"), so that one reply settles them together
+- Where the answer would be a table, the table itself is said as the last point, for the person to set right: what one row is, the columns in their order, the sort and how many rows are shown, with a label, a share or a date as it would stand there
 - Where the model asked about a figure the data holds nothing for, so that no reply could make it computable, the question is refused with what is missing
 
 A word the model guessed is answered in place of code's question only when the model shows what settles it. It copies the words that do: a document's sentence, a label or a value of the catalog, or what the person said before. Code takes the answer when every copy stands in what the model was given to read and the model settles each word so a second time. The answer then says how each of these words was read, and by what (`word.read_by`).

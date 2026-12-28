@@ -4,4 +4,4 @@ First see whether each thing you ask has to be asked at all. {{> query/intent/se
 
 Where something is open, the question has to ask everything your answer would still take from your own choice. {{> query/intent/left-open}}
 
-Write the question back again with those added. Keep what you still ask in the words you asked it, and as open as it was: a definition you ask for stays a question and does not become a reading to agree with. After it, number on. {{> query/intent/added-points}} With nothing to add, write it again as it was.
+Write the question back again with those added. Keep what you still ask in the words you asked it, and as open as it was: a definition you ask for stays a question and does not become a reading to agree with. After it, number on. {{> query/intent/added-points}} {{> query/intent/the-table}} With nothing to add, write it again as it was.

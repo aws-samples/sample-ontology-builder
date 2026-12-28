@@ -2373,6 +2373,8 @@ def _spec_path(
             for spent in look.tokens:
                 result.tokens = _added(result.tokens, spent)
             result.elapsed_ms["intent"] += int((time.monotonic() - started) * 1000)
+            if look.aside:
+                return result, _fell(FOLLOWS_ELSEWHERE, look.aside)
             if looked_at is None:
                 return ended[0].model_copy(
                     update={"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}

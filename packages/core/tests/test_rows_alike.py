@@ -295,6 +295,23 @@ def test_only_rows_that_name_these_by_their_counted_key_hang_on_them():
     assert [j.child_table for j in hanging(view, view.table(SHEETS))] == [QUERIES]
 
 
+def test_a_join_of_the_table_with_itself_changes_nothing_that_is_read():
+    """A sheet that names the one it was read in again as, joined to it or not."""
+    sheets = SURVEY.table(SHEETS)
+    names = {"columns": [*sheets.columns, ident("read_as")]}
+    view = with_table(SHEETS, **names)
+    own = join(SHEETS, SHEETS, ("read_as", "sheet_id"))
+    found, asked = [], []
+    for joins in (view.joins, [*view.joins, own]):
+        read = view.model_copy(update={"joins": joins})
+        rows = [(*sheet(1, "a"), None), (*sheet(2, "a"), 1), (*sheet(3, "b"), None)]
+        asks = Asks({SHEETS: rows, MARKS: [(1, 1, 1, 5), (2, 2, 1, 5)]}, read)
+        found.append(read_alike(read, SHEETS, ("form_ref",), asks, 10**6, read_on=DAY))
+        asked.append(asks.asked)
+    assert found[0] == found[1] and asked[0] == asked[1]
+    assert (found[0].outcome, found[0].things, found[0].apart) == ("read", 1, {"read_as": 1})
+
+
 # ---- what may be read ------------------------------------------------------------------------
 
 

@@ -30,6 +30,7 @@ from core.analysis.json_text import JSON_RARE_VALUES, JSON_SAMPLE_ROWS, JSON_VAL
 from core.analysis.keys_held import HeldKeys
 from core.analysis.link_relationships import Relationship
 from core.analysis.metric_validity import counted_apart, mixed_operations, quoted
+from core.analysis.own_rows import as_told
 from core.analysis.profile import MAX_VALUE_LENGTH, ColumnProfile, TableProfile, no_value_marker
 from core.analysis.unseen import unseen_values
 from core.bedrock import LONG_OUTPUT_TOKENS
@@ -360,8 +361,8 @@ def evidence(
     held: Sequence[HeldKeys] = (),
 ) -> dict[str, Any]:
     """What the model is allowed to know about the table, as compact JSON. `held`: its columns
-    read to be named for the things of another table whose keys they hold (held_names), with
-    how to say so."""
+    read to be named for the things of another table whose keys they hold (held_names), and those
+    for other rows of its own (own_rows), each with how to say so."""
     profiles = {c.name: c for c in profile.columns}
     columns = []
     remaining_paths = _TABLE_PATH_LIMIT
@@ -420,10 +421,20 @@ def evidence(
             {
                 "keys_held": {
                     "how_to_read": text("analysis/interpret/keys-held"),
-                    "columns": [h.model_dump() for h in held],
+                    "columns": [h.model_dump() for h in others],
                 }
             }
-            if held
+            if (others := [h for h in held if not h.alike])
+            else {}
+        ),
+        **(
+            {
+                "own_rows": {
+                    "how_to_read": text("analysis/interpret/own-rows"),
+                    "columns": [{"column": h.column} | as_told(h) for h in own],
+                }
+            }
+            if (own := [h for h in held if h.alike])
             else {}
         ),
     }

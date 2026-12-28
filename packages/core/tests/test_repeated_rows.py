@@ -447,6 +447,39 @@ def test_what_counts_none_of_those_rows_is_as_it_was(spec: QuerySpec):
     assert answered(spec, AGAIN_ROWS) == answered(spec, ONCE)
 
 
+def with_what_it_names(joined: bool) -> KnowledgeSnapshot:
+    """The survey, its sheets with a column of the sheet each was read in again as."""
+    tables = [
+        t.model_copy(update={"columns": [*t.columns, ident("read_as")]}) if t.id == SHEETS else t
+        for t in SURVEY.tables
+    ]
+    own = [join(SHEETS, SHEETS, ("read_as", "sheet_id"))] if joined else []
+    return SURVEY.model_copy(update={"tables": tables, "joins": [*SURVEY.joins, *own]})
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        asked(count(), PAGES),
+        asked(count(), dimensions=[by(DESKS, "area")], filters=[held("state", "D")]),
+        asked(count(), filters=[Condition(table=SHEETS, column="read_as", op="is null", value="")]),
+        asked(SCORES),
+        asked(count(QUERIES)),
+        asked(AREAS, rows_in=[with_many(MANY)]),
+    ],
+)
+@pytest.mark.parametrize(
+    "said", [rule(), rule(None, row=None, left_out=held("state", "X"))], ids=["alike", "says so"]
+)
+def test_a_table_joined_with_itself_is_counted_once_as_it_was(said: Upheld, spec: QuerySpec):
+    """What is placed, what is told of it and the SQL are the same with the join and without."""
+    apart, joined = (known(said, view=with_what_it_names(own)) for own in (False, True))
+    once = with_once(joined, spec)
+    assert once == with_once(apart, spec)
+    assert once_notes(joined, once.spec) == once_notes(apart, once.spec)
+    assert compile_plan(joined, once.spec).sql == compile_plan(apart, once.spec).sql
+
+
 def test_a_rule_touches_a_spec_only_where_it_is_given():
     spec = asked(count())
     assert with_once(SURVEY, spec) == Once(spec)

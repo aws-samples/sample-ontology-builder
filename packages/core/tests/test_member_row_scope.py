@@ -3,8 +3,10 @@ rows of the tables referring to those by every join at once, the tables it canno
 rows are out of view; held by the SQL that runs, whatever wrote it, and by the knowledge the
 member sees."""
 
+import random
+
 import pytest
-from test_query_semantics import column, join, loaded, snapshot, table
+from test_query_semantics import _ran, column, compiled, join, loaded, snapshot, table
 
 from core.knowledge.model import ConceptBinding, KnowledgeSnapshot
 from core.query.firewall import DataScope, visible
@@ -21,6 +23,7 @@ from core.query.row_scope import (
     ruled_tables,
     unheld,
 )
+from core.query.spec import QuerySpec
 
 STORE = table("dvd.store", [column("store_id", "int", "identifier")], role="dimension")
 STAFF = table(
@@ -385,3 +388,271 @@ def test_a_rule_of_a_table_known_by_another_name_is_the_view_s_too():
     assert fenced_tables(seen, few.translated(seen.table_aliases).rows).isdisjoint(
         {"dvd.film", "dvd.inventory"}
     )
+
+
+# ---- a table joined with itself --------------------------------------------------------------
+# A rental may take the place of an earlier one, a staff member answer to another, a note to a
+# note. Which row one goes back to says nothing of whose either is.
+
+AGAIN = join("dvd.rental", "dvd.rental", ("again_of", "rental_id"))
+BOSS = join("dvd.staff", "dvd.staff", ("answers_to", "staff_id"))
+NOTE = table(
+    "dvd.note", [column("note_id", "int", "identifier"), column("reply_to", "int", "identifier")]
+)
+REPLY = join("dvd.note", "dvd.note", ("reply_to", "note_id"))
+
+
+def _with(whole: KnowledgeSnapshot, name: str, added: str, **extra) -> KnowledgeSnapshot:
+    """`whole` with one more column of a table."""
+    more = [column(added, "int", "identifier", **extra)]
+    tables = [
+        t.model_copy(update={"columns": [*t.columns, *more]}) if t.id == name else t
+        for t in whole.tables
+    ]
+    return whole.model_copy(update={"tables": tables})
+
+
+APART = _with(DVD, "dvd.rental", "again_of", values=["1000", "1002"])
+APART = _with(APART, "dvd.staff", "answers_to")
+APART = APART.model_copy(update={"tables": [*APART.tables, NOTE]})
+SHOP = APART.model_copy(update={"joins": [*DVD.joins, AGAIN, BOSS, REPLY]})
+EVERY = ROWS | {
+    # The boss of store 1's 10 is store 2's 20, that of its 11 its own 10.
+    "dvd.staff": [(10, 1, 20), (11, 1, 10), (20, 2, None)],
+    # Of store 1: 1000, 1004 that takes its place, and 1005 that takes the place of store 2's
+    # 1002. Of store 2: 1002 and 1006, which takes the place of store 1's 1000.
+    "dvd.rental": [
+        (1000, 100, 10, None), (1001, 300, 20, None), (1002, 200, 20, None),
+        (1003, None, 10, None), (1004, 300, 11, 1000), (1005, 100, 11, 1002),
+        (1006, 200, 20, 1000),
+    ],
+    "dvd.payment": [(1, 1000, 5.0), (3, 1002, 9.0), (4, 1004, 11.0), (5, 1005, 13.0),
+                    (6, 1006, 17.0)],
+    "dvd.note": [(1, None), (2, 1)],
+}  # fmt: skip
+# What is left of them for one kept to store 1, by hand.
+THEIRS = EVERY | {
+    "dvd.store": [(1,)],
+    "dvd.staff": [(10, 1, 20), (11, 1, 10)],
+    "dvd.inventory": [(100, 1, 7), (300, 1, 8)],
+    "dvd.rental": [(1000, 100, 10, None), (1004, 300, 11, 1000), (1005, 100, 11, 1002)],
+    "dvd.payment": [(1, 1000, 5.0), (4, 1004, 11.0), (5, 1005, 13.0)],
+}
+
+
+def _theirs(sql: str) -> list[tuple]:
+    """What the SQL reads of all the rows for one kept to store 1. It must be what it reads where
+    there are no other rows than theirs, and not what it reads of all of them."""
+    seen = visible(SHOP, DataScope(rows=STORE_1))
+    held = restricted_sql(sql, PLACES, restrictions(seen, STORE_1)[0])
+    ran = [
+        sorted(_ran(loaded(SHOP, rows), text), key=repr)
+        for rows, text in ((EVERY, held), (THEIRS, sql), (EVERY, sql))
+    ]
+    assert ran[0] == ran[1] != ran[2], held
+    return ran[0]
+
+
+PLACES = {t.id: (t.database, t.name) for t in SHOP.tables}
+
+
+def test_a_table_joined_with_itself_is_read_as_its_other_joins_keep_it():
+    """It had been taken for a loop: the table and all that refers to it were out of view."""
+    found, fenced = restrictions(SHOP, STORE_1)
+    assert (found, fenced) == restrictions(APART, STORE_1)
+    assert [column for column, *_ in found["dvd.rental"].via] == ["inventory_id", "staff_id"]
+    seen = visible(SHOP, DataScope(rows=STORE_1))
+    assert {"dvd.rental", "dvd.payment", "dvd.staff", "dvd.note"} <= {t.id for t in seen.tables}
+    # Another store's rental may be one that theirs goes back to: its number is not shown them.
+    rental = next(t for t in seen.tables if t.id == "dvd.rental")
+    assert [c.values for c in rental.columns] == [[]] * 4
+
+
+@pytest.mark.parametrize(
+    ("sql", "read"),
+    [
+        # The earlier one of 1005 is store 2's: there is none for them.
+        (
+            "SELECT a.rental_id, b.rental_id, b.staff_id FROM dvd.rental a "
+            "LEFT JOIN dvd.rental b ON a.again_of = b.rental_id",
+            [(1000, None, None), (1004, 1000, 10), (1005, None, None)],
+        ),
+        (
+            "SELECT a.rental_id FROM dvd.rental a JOIN dvd.rental b ON a.again_of = b.rental_id",
+            [(1004,)],
+        ),
+        # Nor is 1006 one that takes the place of theirs.
+        (
+            "SELECT b.rental_id, count(a.rental_id) FROM dvd.rental b "
+            "LEFT JOIN dvd.rental a ON a.again_of = b.rental_id GROUP BY 1",
+            [(1000, 1), (1004, 0), (1005, 0)],
+        ),
+        (
+            "SELECT a.rental_id, b.staff_id FROM dvd.rental a, dvd.rental b "
+            "WHERE a.again_of = b.rental_id",
+            [(1004, 10)],
+        ),
+        (
+            'SELECT a.rental_id, "RENTAL".staff_id FROM dvd.rental a '
+            'JOIN "DVD"."RENTAL" ON a.again_of = "RENTAL".rental_id',
+            [(1004, 10)],
+        ),
+        (
+            "SELECT count(*) FROM dvd.payment p JOIN (dvd.rental a JOIN dvd.rental b "
+            "ON a.again_of = b.rental_id) ON p.rental_id = a.rental_id",
+            [(1,)],
+        ),
+        (
+            "SELECT rental_id FROM dvd.rental a WHERE NOT EXISTS "
+            "(SELECT 1 FROM dvd.rental b WHERE b.again_of = a.rental_id)",
+            [(1004,), (1005,)],
+        ),
+        (
+            "SELECT rental_id FROM dvd.rental WHERE again_of NOT IN "
+            "(SELECT rental_id FROM dvd.rental)",
+            [(1005,)],
+        ),
+        (
+            "SELECT a.rental_id, (SELECT max(b.staff_id) FROM dvd.rental b "
+            "WHERE b.rental_id = a.again_of) FROM dvd.rental a",
+            [(1000, None), (1004, 10), (1005, None)],
+        ),
+        (
+            "WITH first AS (SELECT * FROM dvd.rental WHERE again_of IS NULL) "
+            "SELECT f.rental_id, count(r.rental_id) FROM first f "
+            "LEFT JOIN dvd.rental r ON r.again_of = f.rental_id GROUP BY 1",
+            [(1000, 1)],
+        ),
+        (
+            "WITH RECURSIVE chain (rental_id, root) AS (SELECT rental_id, rental_id "
+            "FROM dvd.rental WHERE again_of IS NULL UNION ALL SELECT r.rental_id, c.root "
+            "FROM dvd.rental r JOIN chain c ON r.again_of = c.rental_id) SELECT * FROM chain",
+            [(1000, 1000), (1004, 1000)],
+        ),
+        (
+            "SELECT rental_id FROM dvd.rental UNION SELECT rental_id FROM dvd.rental b",
+            [(1000,), (1004,), (1005,)],
+        ),
+        # Of a table the rule is of itself: 10 answers to one they may not read.
+        (
+            "SELECT s.staff_id, b.staff_id, b.store_id FROM dvd.staff s "
+            "LEFT JOIN dvd.staff b ON s.answers_to = b.staff_id",
+            [(10, None, None), (11, 10, 1)],
+        ),
+    ],
+)
+def test_sql_that_reads_a_table_twice_reads_the_kept_rows_in_both_places(sql, read):
+    assert _theirs(sql) == read
+
+
+RENTALS = {"table": "dvd.rental", "aggregation": "count", "label": "rentals"}
+PAID = {"table": "dvd.payment", "column": "amount", "aggregation": "sum", "label": "paid"}
+OF_EARLIER = {"table": "dvd.rental", "column": "staff_id", "via": [AGAIN.id], "label": "staff"}
+ITS_STORE = {
+    "table": "dvd.staff", "column": "store_id", "label": "store",
+    "via": [AGAIN.id, "dvd.rental->dvd.staff"],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("measures", "dimensions", "read"),
+    [
+        ([RENTALS], [OF_EARLIER], [(10, 1), (None, 2)]),
+        ([RENTALS], [ITS_STORE], [(1, 1), (None, 2)]),
+        # A figure of each of two tables, one of them counted and read beside the other.
+        (
+            [RENTALS, PAID],
+            [{"table": "dvd.rental", "column": "staff_id", "label": "staff"}],
+            [(10, 1, 5.0), (11, 2, 24.0)],
+        ),
+    ],
+    ids=["the earlier one's staff", "and their store", "two figures"],
+)
+def test_a_compiled_question_that_reads_a_table_twice_reads_the_kept_rows_in_both(
+    measures, dimensions, read
+):
+    """Written from what the person sees of the knowledge, as their questions are."""
+    asked = QuerySpec.model_validate(
+        {"answerable": True, "measures": measures, "dimensions": dimensions}
+    )
+    sql = compiled(visible(SHOP, DataScope(rows=STORE_1)), asked).sql
+    assert sql.count('"dvd"."rental"') == 2
+    assert _theirs(sql) == sorted(read, key=repr)
+
+
+def test_a_table_the_rule_is_of_is_held_to_it_whatever_joins_it_with_itself():
+    of_store = Restriction(own=(("store_id", frozenset({"1"})),))
+    assert restrictions(SHOP, STORE_1)[0]["dvd.staff"] == of_store
+    # By a column of its own: 11 alone, not the 10 they answer to.
+    alone = (RowScope(values=frozenset({"11"}), table="dvd.staff", column="staff_id"),)
+    found, fenced = restrictions(SHOP, alone)
+    assert (found, fenced) == restrictions(APART, alone)
+    assert found["dvd.staff"] == Restriction(own=(("staff_id", frozenset({"11"})),))
+    both = "SELECT s.staff_id, b.staff_id FROM dvd.staff s LEFT JOIN dvd.staff b ON "
+    held = restricted_sql(f"{both} s.answers_to = b.staff_id", PLACES, found)
+    assert _ran(loaded(SHOP, EVERY), held) == [(11, None)]
+    # Of the rentals by their number: the one that theirs goes back to is not theirs.
+    one = (RowScope(values=frozenset({"1004"}), table="dvd.rental", column="rental_id"),)
+    found = restrictions(SHOP, one)[0]
+    again = "SELECT a.rental_id, b.rental_id FROM dvd.rental a LEFT JOIN dvd.rental b ON "
+    held = restricted_sql(f"{again} a.again_of = b.rental_id", PLACES, found)
+    assert _ran(loaded(SHOP, EVERY), held) == [(1004, None)]
+    kept = visible(SHOP, DataScope(rows=one))._row_view.names.kept
+    assert kept[("dvd.rental", "again_of")] == frozenset({"1004"})
+
+
+def test_tables_that_do_not_say_whose_they_are_stay_out_of_view_joined_with_themselves_or_not():
+    """Two that refer to each other, three that do in a ring, one joined by two columns, and what
+    refers to any of them."""
+    ring = [f"dvd.ring{n}" for n in range(3)]
+    below = {"dvd.of_ring": ring[2], "dvd.of_review": "dvd.review"}
+    named = ("id", "inventory_id", "next_id", "staff_id", "own_id")
+    tables = [table(t, [column(c, "int", "identifier") for c in named]) for t in (*ring, *below)]
+    joins = [
+        *(join(t, ring[(n + 1) % 3], ("next_id", "id")) for n, t in enumerate(ring)),
+        join(ring[0], "dvd.staff", ("staff_id", "staff_id")),
+        join("dvd.of_ring", ring[2], ("next_id", "id")),
+        join("dvd.of_review", "dvd.review", ("inventory_id", "inventory_id")),
+    ]
+    whole = APART.model_copy(
+        update={"tables": [*APART.tables, *tables], "joins": [*APART.joins, *joins]}
+    )
+    out = {"dvd.review", "dvd.left_side", "dvd.right_side", *ring, *below}
+    assert fenced_tables(whole, STORE_1) == out
+    own = {t: join(t, t, ("own_id", "id")) for t in sorted(out)}
+    for of in ({"dvd.left_side"}, {ring[1], "dvd.of_ring"}, {"dvd.review", "dvd.of_review"}, out):
+        shop = whole.model_copy(update={"joins": [*(own[t] for t in of), *whole.joins]})
+        assert restrictions(shop, STORE_1) == restrictions(whole, STORE_1)
+        assert out.isdisjoint(t.id for t in visible(shop, DataScope(rows=STORE_1)).tables)
+
+
+def test_a_table_that_nothing_but_itself_leads_to_is_read_whole():
+    """Notes: no rule reaches them, whichever note each answers, and none ever did."""
+    found, fenced = restrictions(SHOP, STORE_1)
+    assert "dvd.note" not in found and "dvd.note" not in fenced
+    sql = "SELECT a.note_id, b.note_id FROM dvd.note a JOIN dvd.note b ON a.reply_to = b.note_id"
+    assert _ran(loaded(SHOP, EVERY), restricted_sql(sql, PLACES, found)) == [(2, 1)]
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_no_join_of_a_table_with_itself_changes_which_rows_a_person_reads(seed):
+    """Whatever tables there are and however they are joined, loops and joins by two columns among
+    them: what is kept and what is out of view are as where no table is joined with itself."""
+    chance = random.Random(seed)
+    names = [f"g.t{n}" for n in range(7)]
+    columns = [column(c, "int", "identifier") for c in ("id", "of", "by", "own")]
+    pairs = {tuple(chance.sample(names, 2)) for _ in range(chance.randrange(3, 13))}
+
+    def joined(child, parent, by):
+        two = [("by", "by")] if chance.random() < 0.15 else []
+        return join(child, parent, (by, "id"), *two)
+
+    others = [joined(child, parent, "of") for child, parent in sorted(pairs)]
+    own = [joined(t, t, "own") for t in names if chance.random() < 0.5]
+    apart = snapshot([table(n, columns) for n in names], others)
+    both = [*others, *own]
+    chance.shuffle(both)
+    rows = (RowScope(values=frozenset({"1"}), table=chance.choice(names), column="id"),)
+    whole = apart.model_copy(update={"joins": both})
+    assert restrictions(whole, rows) == restrictions(apart, rows)
+    assert all(rule.own or rule.via for rule in restrictions(whole, rows)[0].values())

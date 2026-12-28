@@ -17,7 +17,7 @@ settles nothing here either; and, where it is that table's things, to the interp
 
 from collections.abc import Iterable, Mapping, Sequence
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from core.analysis.link_relationships import UNSAID, Relationship
 from core.analysis.profile import ColumnProfile, TableProfile
@@ -32,7 +32,8 @@ COLUMNS_A_TABLE = 8
 
 
 class HeldKeys(BaseModel):
-    """A column whose values are keys of another table, that nothing in the names says."""
+    """A column whose values are keys of another table, that nothing in the names says; or of
+    other rows of its own (`alike`: analysis/own_rows.py)."""
 
     column: str
     # The table those are the keys of, its key, and what of its rows is shown.
@@ -44,6 +45,10 @@ class HeldKeys(BaseModel):
     keys: int
     values: int
     shown: dict[str, list[str]] = {}
+    # Of a column measured to name other rows of its own table alone (analysis/own_rows.py): how
+    # many of its rows name one, and the columns the two hold the same in.
+    rows: int = Field(default=0, exclude_if=lambda v: not v)
+    alike: list[str] = Field(default=[], exclude_if=lambda v: not v)
 
 
 def held_keys(

@@ -12,8 +12,10 @@ from core.knowledge.model import MetricKnowledge, TermKnowledge, TermRef
 from core.query.answer import answer
 from core.query.engines import ReplayEngine
 from core.query.held import HeldDefinition
-from core.query.join_choice import apply, offer, placed_as_chosen, references
+from core.query.join_choice import apply, nothing_to_choose, offer, placed_as_chosen, references
 from core.query.path import Path, PathAnswer
+from core.query.plan import compile_plan
+from core.query.plan.resolve_tables import candidate_paths, nearest
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.spec import Dimension, Measure, QuerySpec
 from core.query.spec_edit import SpecChange, SpecEdit
@@ -100,6 +102,31 @@ def test_role_choice_changes_only_the_offered_reference_and_returns_the_right_ro
     picked = next(o for o in result.clarification.options if o.join_path == choice)
     assert said.params["relationship"] == picked.label
     assert said.params["reference"] == "주"
+
+
+@pytest.mark.parametrize("ways", [["origin"], ["origin", "destination"]])
+def test_a_table_joined_with_itself_is_no_other_way_to_another(ways):
+    """A flight that names the one it was moved from, and an airport the one it is a field of:
+    nothing more is asked of how the flights are read by their airports, nor otherwise."""
+    known, spec, _ = world()
+    joins = [j for j in known.joins if j.id in ways]
+    own = [
+        join("d.flights", "d.flights", ("moved_from", "id")),
+        join("d.airports", "d.airports", ("field_of", "id")),
+    ]
+    plain, more = (known.model_copy(update={"joins": of}) for of in (joins, [*joins, *own]))
+    asked = {"start": "d.flights", "goal": "d.airports", "field": "dimensions.0"}
+    said = offer(plain, spec, asked)
+    assert offer(more, spec, asked) == said
+    assert len(said.options if said else [ways]) == len(ways)
+    assert sorted(candidate_paths(more, "d.flights", "d.airports")) == sorted((w,) for w in ways)
+    assert candidate_paths(more, "d.flights", "d.flights") == ((),)
+    assert (nearest(more)["d.flights"], nothing_to_choose(more)) == (
+        nearest(plain)["d.flights"],
+        {},
+    )
+    if not said:
+        assert compile_plan(more, spec).sql == compile_plan(plain, spec).sql
 
 
 @pytest.mark.parametrize("route", ["origin", "destination"])

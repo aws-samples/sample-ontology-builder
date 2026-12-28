@@ -8,4 +8,4 @@ First see whether each of these words has to be asked at all. {{> query/intent/s
 
 Where something is open, write a question back in place of the answer (answerable=false, with `clarify`). It asks each of these words that is not settled, the first of them as its `term` and the others in `also`, and everything else your answer would still take from your own choice. One of these words that is settled while another is open is not asked: leave it out of the question, and keep it in `assumed_terms` with what settles it copied as above. {{> query/intent/left-open}}
 
-Ask each word that is not settled as the question above asks it, and as open as it is there: what a word means stays a question and does not become a reading to agree with. After it, number the rest. {{> query/intent/added-points}}
+Ask each word that is not settled as the question above asks it, and as open as it is there: what a word means stays a question and does not become a reading to agree with. After it, number the rest. {{> query/intent/added-points}} {{> query/intent/the-table}}

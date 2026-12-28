@@ -679,7 +679,9 @@ def test_the_writer_is_shown_it_where_a_row_has_two_times(membership):
             assert (
                 schema == intent.tool_spec(membership=membership)["toolSpec"]["inputSchema"]["json"]
             )
-            assert intent.system_for(known) == intent.system()
+            # (One date is enough for what is told of its parts: test_date_parts_told.)
+            sent = intent.system_for(known).replace(text("query/intent/date-parts"), "")
+            assert sent == intent.system()
         return takes
 
     def seen(name: str, *kinds: str, parent: str = "") -> TableKnowledge:
