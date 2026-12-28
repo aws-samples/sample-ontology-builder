@@ -100,7 +100,8 @@ test('with less motion asked for, the list and the arriving page are simply ther
 
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));
-  await page.route(`**/api/projects/${id}/sources`, async (route) => {
+  // The page draws its mark while the project itself is read, not while its sources are.
+  await page.route(`**/api/projects/${id}`, async (route) => {
     await held;
     await route.fallback();
   });
