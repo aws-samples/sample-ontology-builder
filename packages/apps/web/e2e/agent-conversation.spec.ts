@@ -2766,8 +2766,18 @@ for (const width of [1440, 390, 320]) {
       const restoredBasis = page.locator('.current-calculation-completed');
       await expect(restoredBasis).toHaveCount(1);
       await expect(restoredBasis).not.toHaveAttribute('open');
-      await restoredBasis.locator('summary').click();
+      // Folded, it is its own words from the left edge of the result under it, and no taller;
+      // opened, what was pressed stays where it was.
+      const name = restoredBasis.locator('summary');
+      const result = (await page.locator('.agent-result').first().boundingBox())!;
+      const folded = (await name.boundingBox())!;
+      expect(folded.x).toBeCloseTo(result.x, 0);
+      expect((await restoredBasis.boundingBox())!.height).toBeCloseTo(folded.height, 0);
+      await name.click();
       await expect(restoredBasis.locator('dl')).toContainText('2026-11-06 ~ 2026-11-12');
+      const opened = (await name.boundingBox())!;
+      expect(opened.x).toBeCloseTo(folded.x, 0);
+      expect(opened.y).toBeCloseTo(folded.y, 0);
     } finally {
       await c.clean();
     }
