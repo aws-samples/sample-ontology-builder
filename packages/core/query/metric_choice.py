@@ -615,7 +615,7 @@ def asks_service(asking: Clarification) -> bool:
     return bool(refs) and all(r.table and not r.column and not r.values for r in refs)
 
 
-# The option clicked on the immediately preceding question. It can resolve only the
+# The option picked on the immediately preceding question. It can resolve only the
 # same choice, issued again from the current visible knowledge below.
 metric_reply: ContextVar[tuple[Clarification, Option] | None] = ContextVar(
     "metric_reply", default=None
@@ -623,7 +623,10 @@ metric_reply: ContextVar[tuple[Clarification, Option] | None] = ContextVar(
 
 
 def answered_namesake(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> QuerySpec:
-    """A writer can repeat the stored choice itself, before the host visits its metric gate."""
+    """A writer can repeat the stored choice itself, before the host visits its metric gate. Not
+    of a reply in words: what else it asks for a writer that asks again has not written."""
+    from core.query.told_parts import took_in_words
+
     picked = metric_reply.get()
     if (
         picked is None
@@ -635,6 +638,7 @@ def answered_namesake(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: st
         or spec.refused_for
         or spec.lacks
         or spec.chat
+        or took_in_words()
     ):
         return spec
     proposed = spec.model_copy(update={"answerable": True, "clarify": None})

@@ -178,9 +178,11 @@ def test_the_answer_before_stays_the_answer_when_a_choice_asked_again_is_read_ag
     assert [c["previous_answer"] for c in calls] == [None, None]
 
 
-def test_metric_click_belongs_to_one_visible_question_and_saved_spec():
+def test_metric_picked_belongs_to_one_visible_question_and_saved_spec():
     from application.questions.conversation_state import metric_reply_of
+    from core.query.offered_options import means
     from core.query.spec import QuerySpec
+    from core.query.told_parts import beside
 
     now = datetime.now(UTC)
     spec = QuerySpec(answerable=False, clarify=CHOICE)
@@ -203,6 +205,16 @@ def test_metric_click_belongs_to_one_visible_question_and_saved_spec():
         }
     )
     assert metric_reply_of([parent], current, KNOWN) == (CHOICE, CHOICE.options[0])
+    # Taken in words, as they were just read.
+    said = "The second one"
+    words = current.model_copy(update={"term_answer": TermAnswer(question_id=parent.id, text=said)})
+    read = TermKnowledge(
+        term=CHOICE.term, meaning=beside("It.", said, [(2, means(CHOICE.options[1]))]),
+        source="conversation:c", added_by="tester", added_at=now,
+    )  # fmt: skip
+    assert metric_reply_of([parent], words, KNOWN, read) == (CHOICE, CHOICE.options[1])
+    none = read.model_copy(update={"meaning": beside("Neither.", said)})
+    assert metric_reply_of([parent], words, KNOWN, none) is None
     for change in (
         {"question": "How about other plants?"},
         {"asked_by": "another-user"},

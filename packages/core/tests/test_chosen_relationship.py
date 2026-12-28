@@ -614,7 +614,7 @@ def test_a_reply_is_read_with_the_relationships_it_was_offered(language):
     assert relationship_taken(asked, receiver, "whatever it was read as") == RECEIVER
 
 
-def test_a_reply_to_any_other_question_is_read_as_it_was():
+def test_what_any_other_question_offers_is_not_one_of_these():
     proposals = Clarification(
         kind="term", term="score", question="How many points is each?", reads_as="mapping",
         options=[Option(label="gold = 3, silver = 1"), Option(label="gold = 2, silver = 1")],
@@ -627,9 +627,9 @@ def test_a_reply_to_any_other_question_is_read_as_it_was():
     assert "enum" not in agreed
     assert taken_up.assumption.agreed == "gold = 3, silver = 1"
     assert relationship_taken(proposals, "the first one", taken_up.meaning) is None
-    heard(plain, "points", model)
+    heard(plain, "those points", model)
     payload, agreed = model.last
-    assert "offered" not in payload and "enum" not in agreed
+    assert payload["offered"] == ["Points"] and "enum" not in agreed
 
 
 def test_a_number_said_with_a_relationship_defines_no_word():

@@ -4,11 +4,12 @@ reads."""
 
 from datetime import UTC, datetime, timedelta
 
-from application.questions.conversation_state import chosen_of
+from application.questions.conversation_state import chosen_of, picked_of
 from application.questions.question_store import Question, TermAnswer
-from core.knowledge.model import TermRef
+from core.knowledge.model import TermKnowledge, TermRef
 from core.query.answer import Answer
 from core.query.spec import Clarification, Option
+from core.query.told_parts import beside
 
 T0 = datetime(2026, 10, 5, 3, 0, tzinfo=UTC)
 
@@ -41,14 +42,42 @@ def test_the_picks_answering_choices_asked_earlier_are_kept_oldest_first():
         "dw.bravo_user_mst",
         "dw.alpha_user_mst",
     ]
-    # A pick after the question, a reply in words, or a term's (not a choice's): none.
+    # A pick after the question, a reply that takes none, or a term's (not a choice's): none.
     assert chosen_of([asked, picked], turn("q0", -1)) == []
-    words = turn("q5", 1, reply=TermAnswer(question_id="q1", text="B"))
+    words = turn("q5", 1, reply=TermAnswer(question_id="q1", text="neither of them"))
     assert chosen_of([asked, words], now) == []
     termed = turn("q6", 0, kind="term")
     assert (
         chosen_of([termed, turn("q7", 1, reply=TermAnswer(question_id="q6", option=0))], now) == []
     )
+
+
+def test_one_taken_in_words_is_as_good_as_picked():
+    """By its name, or as the words were read to take it: kept with the turn, or just read."""
+    asked, now = turn("q1", 0), turn("q4", 3)
+    named = turn("q2", 1, reply=TermAnswer(question_id="q1", text=" b "))
+    assert chosen_of([asked, named], now) == ["dw.bravo_user_mst"]
+
+    def read(*took):
+        meaning = beside("고른 범위", "두 번째요", took)
+        return TermKnowledge(
+            term="NRU", meaning=meaning, source="conversation:c", added_by="u", added_at=T0
+        )
+
+    words = turn("q5", 1, reply=TermAnswer(question_id="q1", text="두 번째요"))
+    kept = words.model_copy(update={"applied_answer": read((2, "B"))})
+    assert chosen_of([asked, words], now) == []
+    assert chosen_of([asked, kept], now) == ["dw.bravo_user_mst"]
+    # Of the question being answered, what was just read; of no other turn.
+    assert chosen_of([asked, words], words, read((2, "B"))) == ["dw.bravo_user_mst"]
+    assert chosen_of([asked, words, now], now, read((2, "B"))) == []
+    # Two of them, or an option since written otherwise, is no one of those offered.
+    asking = asked.answer.clarification
+    assert picked_of(words, asking, read((1, "A"), (2, "B"))) is None
+    assert picked_of(words, asking, read((2, "C"))) is None
+    # One clicked, or named, is what it is whatever the words were read as.
+    for reply in (TermAnswer(question_id="q1", option=0), TermAnswer(question_id="q1", text="A")):
+        assert picked_of(turn("q6", 1, reply=reply), asking, read((2, "B"))) == 0
 
 
 def test_every_member_apart_picked_is_carried_as_one_pick_of_them_all():

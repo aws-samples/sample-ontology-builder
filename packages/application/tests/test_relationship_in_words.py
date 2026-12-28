@@ -111,7 +111,7 @@ class Talk:
 
     def _ask(self, _project, text, snapshot, *_args, **options):
         self.asides.append(bool(options.get("spec_aside")))
-        kept = ("answered", "later", "spec_aside", "told_earlier", "response_language")
+        kept = ("answered", "chosen", "later", "spec_aside", "told_earlier", "response_language")
         return answer(
             text,
             snapshot,

@@ -12,11 +12,13 @@ from core.query.answer import answer
 from core.query.asker import asked_as_person
 from core.query.default_filter import with_default_filters
 from core.query.default_reading import applied, meanings, reading
+from core.query.offered_options import shown
 from core.query.outside_default import lifted, lifting, picks
 from core.query.scope_choice import picked
-from core.query.terms import term_from_option
+from core.query.terms import term_from_option, term_from_text
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_chosen_relationship import Reads
 from test_default_filter import DEVICES, ROWS, TICKETS, T, devices, every, knowing, ours
 from test_query import FakeModel
 from test_query_semantics import _ran, loaded
@@ -76,6 +78,28 @@ def test_host_picks_keep_native_all_order_and_share_ours(first_path, next_path, 
     assert result.rows == [[expected]]
     assert len(ran) == 1  # No second comparison query, and no second clarification.
     assert ("c-001" in ran[0]) is (choice == 0)
+
+
+@pytest.mark.parametrize("path", ["criteria", "rows"])
+@pytest.mark.parametrize("choice", [0, 1])
+@pytest.mark.parametrize(
+    "said", [("첫 번째요", "두 번째요"), ("The first", "The second one"), ("1つ目で", "2つ目で")]
+)
+def test_a_scope_taken_in_words_is_that_pick_and_what_is_clicked_after_it_is_the_newer(
+    path, choice, said
+):
+    known, asked_as, by = knowing(), WHO if path == "criteria" else "", {"added_by": "alice"}
+    asking = _query(known, asked_as)[0].clarification
+    draft = {"meaning": "고른 범위", "agreed": shown(asking)[choice]}
+    in_words = term_from_text(
+        asking, said[choice], known, Reads(draft), "fake", source="conversation:c1", **by
+    )
+    other = term_from_option(asking, asking.options[1 - choice], source="conversation:c1", **by)
+    # A word answered twice keeps both, the newer last (application question_terms).
+    again = in_words.model_copy(update={"meaning": f"{in_words.meaning} · {other.meaning}"})
+    for taught, expected in ((in_words, "24"[choice]), (again, "42"[choice])):
+        result, ran = _query(apply_change(known, TermAdd(term=taught)), asked_as)
+        assert (result.status, result.rows, len(ran)) == ("answered", [[expected]], 1)
 
 
 def _taught(term, form, choice="all", **updates):

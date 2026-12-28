@@ -110,7 +110,7 @@ from core.knowledge.document_definitions import (
     read_unread,
 )
 from core.knowledge.edit import TermAdd, apply_changes
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.steward import Check, MeasureInput, measure
 from core.knowledge.wording import Words, as_read, read_in
 from core.query import asked_words, linking
@@ -1056,6 +1056,7 @@ class QuestionRunner(TermLearning, NewestData):
         if selected_relationship is not None and self.operational:
             answer_metrics.relationship_chosen()
         added = applied = None
+        found: TermKnowledge | None = None
         chose: list[Chosen] = []
         snapshot, answered = self._inherited_terms(question, snapshot, turns)
         # The words defined earlier in the conversation: read as told, not asked again.
@@ -1086,7 +1087,7 @@ class QuestionRunner(TermLearning, NewestData):
         previous = previous_of(turns, question)
         # A member of a family the person picked earlier in the conversation (a choice
         # asked back): kept for the questions after it that name none.
-        chosen = chosen_of(turns, question)
+        chosen = chosen_of(turns, question, found)
         # A definition the person picked earlier in it, of a word a document defines
         # otherwise than the data: the conversation's choice (not asked again in it).
         snapshot = defined_in_conversation(turns, question, snapshot)
@@ -1166,7 +1167,7 @@ class QuestionRunner(TermLearning, NewestData):
                 )
             )
             with (
-                metric_reply.set(metric_reply_of(turns, question, snapshot)),
+                metric_reply.set(metric_reply_of(turns, question, snapshot, found)),
                 following(previous, unanswered=unanswered),
                 entity_reply_words(
                     None if question.agent_turn_id or question.parent_id else entity_words,
@@ -1187,7 +1188,7 @@ class QuestionRunner(TermLearning, NewestData):
                     snapshot,
                     earlier,
                     scope,
-                    answered=answered_words(answered, chain, replied),
+                    answered=answered_words(answered, chain, replied, turns),
                     told_earlier=told_earlier,
                     later=[p for p in later if p.engine == "direct"] if aside else later,
                     on_path=on_path,

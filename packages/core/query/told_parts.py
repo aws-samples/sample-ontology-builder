@@ -102,6 +102,12 @@ _OPEN, _CLOSE = "«", "»"
 # Each of them a meaning holds: a word answered twice joins its meanings in order (" · ",
 # application question_terms).
 _BESIDE = re.compile(rf"\n{_OPEN}(.+?){_CLOSE}(?= · |\Z)", re.S)
+# An option of the question back that a reply took, kept on a line before it (beside): its place,
+# a circled number (1 to 50), which reads as no figure of anyone's, and what it means
+# (offered_options.means).
+_CIRCLED = (range(0x2460, 0x2474), range(0x3251, 0x3260), range(0x32B1, 0x32C0))
+_PLACES = "".join(chr(c) for run in _CIRCLED for c in run)
+_TOOK = re.compile(rf"\n\[([{_PLACES}]) ((?:(?!\n\[[{_PLACES}] ).)+)\]\Z", re.S)
 _SHOWN = 160
 # What a percentage is a share times, as a number unheld is said.
 _HUNDRED = "100"
@@ -220,8 +226,12 @@ class Told:
     percent: bool = False
     # Its words with what is no value of theirs left blank, each in its own place: a day of a
     # document's that the person said tells no rows apart (in_force.to_hold), the number of an
-    # option a reply took (chosen_relationship.without_place). What of them the SQL holds.
+    # option a reply took (Reply.held_to, chosen_relationship.without_place), a document's name
+    # (_without_names). What of them the SQL holds.
     held_to: str = ""
+    # The options of the question back it answers, of a reply that took none of them
+    # (offered_options.shown): what "none of these" is said of. No proposal of Knoria's.
+    options: tuple[str, ...] = ()
 
     def asks(self, part: ToldPart) -> ToldPart:
         """A part with what of its quote the SQL holds."""
@@ -233,13 +243,14 @@ class Told:
         return part.model_copy(update={"quote": kept})
 
     def payload(self) -> dict[str, Any]:
+        offered = [*self.offered, *self.options]
         return {
             "term": self.term,
             "definition": self.words,
             **({"replies_to": self.replies_to} if self.replies_to else {}),
             **({"formula": self.formula} if self.formula else {}),
             **({"assumption": self.assumption} if self.assumption else {}),
-            **({"offered": list(self.offered)} if self.offered and not self.assumption else {}),
+            **({"offered": offered} if offered and not self.assumption else {}),
         }
 
 
@@ -316,6 +327,8 @@ class _Answered:
     earlier: bool = False
     # The question back they answered with it (computed_terms.questions_of).
     replies_to: str = ""
+    # The options of it they took none of (Told.options).
+    options: tuple[str, ...] = ()
 
 
 _answered: ContextVar[tuple[_Answered, ...]] = ContextVar("told_answered", default=())
@@ -329,11 +342,15 @@ _numbers_read: ContextVar[dict[value_mappings.NumberRead, bool] | None] = Contex
 )
 
 
-def _offered(given: Mapping[str, Any]) -> tuple[str, ...]:
+def _offered(given: Mapping[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The proposals of Knoria's an answer took none of, and the options of any other question
+    back it took none of: the first written apart in one text, the others a list."""
     from core.query.computed_terms import OFFERED_APART
 
     offered = given.get("offered") or ""
-    return tuple(o for o in str(offered).split(OFFERED_APART) if o.strip())
+    if not isinstance(offered, str):
+        return (), tuple(map(str, offered))
+    return tuple(o for o in offered.split(OFFERED_APART) if o.strip()), ()
 
 
 @contextmanager
@@ -355,12 +372,14 @@ def told_with(
                 str(a.get("term", "")),
                 str(a.get("meaning", "")),
                 str(a.get("assumption", "") or ""),
-                _offered(a),
+                proposals,
                 str(a.get("asked", "") or ""),
                 str(a.get("term", "")) in before,
                 str(a.get("replies_to", "") or ""),
+                options,
             )
             for a in answered or ()
+            for proposals, options in [_offered(a)]
         )
     )
     said = _asked.set(tuple(a for a in asked if a.strip()))
@@ -387,25 +406,72 @@ def formulas_asked() -> list[str]:
     return [a.term for a in _answered.get() if a.asked == ASKED_FORMULA and a.term.strip()]
 
 
-def beside(meaning: str, said: str) -> str:
-    """A reading of a person's reply with their own words kept beside it (terms.with_words)."""
-    return f"{meaning}\n{_OPEN}{said}{_CLOSE}" if meaning else said
+@dataclass(frozen=True)
+class Reply:
+    """One reply a term's meaning keeps (beside): what the person said, and each option of the
+    question back they took by it, by its place (the first is 1) and what it means."""
+
+    said: str
+    took: tuple[tuple[int, str], ...] = ()
+
+    @property
+    def words(self) -> str:
+        """What they said, the options they took said out."""
+        return "\n".join([*(option for _, option in self.took), self.said])
+
+    @property
+    def held_to(self) -> str:
+        """The same words with what is no value of theirs left blank: the place of an option they
+        took ("number 2 please"), and the numbers of the option where they gave one of their own,
+        which may stand in its stead ("the second one, but from 8")."""
+        said, options = self.said, [option for _, option in self.took]
+        for place, _ in self.took:
+            said = without_number(said, place)
+        if stated(said):
+            options = [_NUMBER.sub(lambda m: " " * len(m[0]), option) for option in options]
+        return "\n".join([*options, said])
+
+
+def beside(meaning: str, said: str, took: Sequence[tuple[int, str]] = ()) -> str:
+    """A reading of a person's reply with their own words kept beside it (terms.with_words), after
+    the options they took by them (Reply.took)."""
+    options = "".join(f"\n[{_PLACES[at - 1]} {option}]" for at, option in took if _PLACES[at - 1 :])
+    return f"{meaning}{options}\n{_OPEN}{said}{_CLOSE}" if meaning else said
+
+
+def newest_reply(meaning: str) -> Reply:
+    """The reply a term's meaning holds beside its reading (beside), the newest of them, else the
+    meaning."""
+    head, opened, rest = meaning.rpartition(f"\n{_OPEN}")
+    if opened and head and rest.endswith(_CLOSE):
+        return Reply(rest[: -len(_CLOSE)].strip(), _took(head))
+    return Reply(meaning.strip())
+
+
+def _took(head: str) -> tuple[tuple[int, str], ...]:
+    """The options said last in what stands before a reply."""
+    found: list[tuple[int, str]] = []
+    while (option := _TOOK.search(head)) is not None:
+        found.insert(0, (_PLACES.index(option[1]) + 1, option[2]))
+        head = head[: option.start()]
+    return tuple(found)
 
 
 def reply_of(meaning: str) -> str:
-    """The person's own words a term's meaning holds beside its reading (beside), else the
-    meaning: what they said, never the model's reading of it."""
-    head, opened, rest = meaning.rpartition(f"\n{_OPEN}")
-    if opened and head and rest.endswith(_CLOSE):
-        return rest[: -len(_CLOSE)].strip()
-    return meaning.strip()
+    """The person's own words a term's meaning holds beside its reading (beside), with the options
+    they took by them, else the meaning: what they said, never the model's reading of it."""
+    return newest_reply(meaning).words
 
 
 def replies_of(meaning: str) -> tuple[str, ...]:
     """Each of the person's replies a term's meaning holds, in their own words, the oldest
     first (reply_of: the newest). A word answered twice keeps both: how far back "recently"
     goes, then the date it is counted on."""
-    return tuple(said.strip() for said in _BESIDE.findall(meaning)) or (meaning.strip(),)
+    found, at = [], 0
+    for said in _BESIDE.finditer(meaning):
+        found.append(Reply(said[1].strip(), _took(meaning[at : said.start()])).words)
+        at = said.end()
+    return tuple(found) or (meaning.strip(),)
 
 
 def current_replies() -> tuple[str, ...]:
@@ -421,6 +487,12 @@ def told_before() -> frozenset[str]:
     `earlier`), as they were asked: said of another question, whose words this one may
     replace."""
     return frozenset(a.term for a in _answered.get() if a.earlier)
+
+
+def took_in_words() -> bool:
+    """Whether a reply to this question took an option in words (Reply.took), which may say more
+    than one clicked does."""
+    return any(newest_reply(a.meaning).took for a in _answered.get() if not a.earlier)
 
 
 def told_here() -> tuple[str, ...]:
@@ -459,13 +531,14 @@ def in_hand(
             continue
         # Its columns are the writer's to list (ToldPart.columns): a reading's refers may
         # hold a column the person named only to say it is not the one meant.
-        words = reply_of(given.meaning)
+        reply = newest_reply(given.meaning)
+        words, left = reply.words, without_place(reply.held_to)
         if given.assumption and _flat(given.assumption) not in _flat(words):
             # Agreed to in other words than the proposal's ("your example works"): the
             # proposal is what they agreed to, its numbers held to the SQL as theirs.
-            words = f"{given.assumption}\n{words}".strip()
+            words, left = (f"{given.assumption}\n{w}".strip() for w in (words, left))
         if words:
-            left = without_place(words)
+            left = _without_names(snapshot, left)
             told = Told(
                 given.term,
                 words,
@@ -475,6 +548,7 @@ def in_hand(
                 earlier=given.earlier,
                 replies_to=given.replies_to,
                 held_to=left if left != words else "",
+                options=given.options,
             )
             same = _flat(words)
             asked = found[same].replies_to if same in found else ""
@@ -506,6 +580,20 @@ def in_hand(
                 )
                 found.setdefault(_flat(d.meaning), told)
     return list(found.values())
+
+
+def _document_names(snapshot: KnowledgeSnapshot | None) -> set[str]:
+    """What the documents whose definitions are in hand are called: said of a definition a person
+    took ("the one in Glossary 2026.pdf"), a name says whose it is, and is no value of theirs."""
+    definitions = getattr(snapshot, "_document_definitions", None) or []
+    return {name for d in definitions if (name := (d.document_name or d.document_id).strip())}
+
+
+def _without_names(snapshot: KnowledgeSnapshot, words: str) -> str:
+    """The words with each document's name (_document_names) left blank."""
+    for name in _document_names(snapshot):
+        words = re.sub(re.escape(name), " " * len(name), words, flags=re.IGNORECASE)
+    return words
 
 
 def _in_percent(d: DocumentDefinition) -> bool:
@@ -1220,9 +1308,10 @@ def _unheld(
     of_columns = _named_numbers(snapshot, read)
     found: list[Unheld] = []
     taken: set[int] = set()
-    # A definition's word quoted (its own, another's in hand) names it, no value.
+    # A definition's word quoted (its own, another's in hand) names it, no value; so does the
+    # document it is of.
     terms = [t.term for t in definitions]
-    words = {_flat(t) for t in terms}
+    words = {_flat(t) for t in (*terms, *_document_names(snapshot))}
     asked = _asked.get()
 
     def names_only(value: str) -> bool:
@@ -1732,17 +1821,18 @@ def spec_quotes_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unh
     words aside, _WORDS): no label, no condition's value, no column, no output's name, nor
     a metric's it names (BIRD-Interact s2v: a reply's 'Public Health Emergency' and
     'Standard Health Status' written as the question's 'Health Crisis' and 'Normal Health
-    Status'). A quote naming a word, no value, is none: a definition's word in hand, or
-    words the person's questions write ("by 'risky' I mean ..."; told_with `asked`). A spec
-    writing no labels shows none of their words as values: what its SQL leaves out of them
-    is said (said), never sent back (a quote naming a kind the conditions compute, "the
-    'Investment Focused' type", is no value the spec writes)."""
+    Status'). A quote naming a word, no value, is none: a definition's word in hand, a
+    document's name, or words the person's questions write ("by 'risky' I mean ..."; told_with
+    `asked`). A spec writing no labels shows none of their words as values: what its SQL
+    leaves out of them is said (said), never sent back (a quote naming a kind the conditions
+    compute, "the 'Investment Focused' type", is no value the spec writes)."""
     if not _labels(spec) or (held_to := _held_to(snapshot, spec)) is None:
         return []
     definitions, written, metrics = held_to
     own = {k: v for k, v in written.items() if k not in _WORDS}
     texts = {f for t in _texts([own, metrics]) for f in _forms(t.strip(_WILDCARDS))}
-    names = {f for d in definitions for f in _forms(d.term)}
+    named = (*(d.term for d in definitions), *_document_names(snapshot))
+    names = {f for name in named for f in _forms(name)}
     asked = _flat("\n".join(_asked.get()))
     found: list[Unheld] = []
     for told in definitions:

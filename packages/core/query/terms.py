@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,7 +12,7 @@ from core.bedrock import READING_ANSWER_TOKENS, SHORT_ANSWER_TOKENS
 from core.knowledge.identifiers import canonical_tables, written_ids
 from core.knowledge.model import MODEL, Assumption, KnowledgeSnapshot, TermKnowledge, TermRef
 from core.prompts import text
-from core.query import chosen_relationship
+from core.query import chosen_relationship, offered_options
 from core.query.context import converse_within
 from core.query.execution_trace import start_span
 from core.query.held import HeldDefinition, definition_of, held_id, held_in, with_references
@@ -26,7 +27,7 @@ from core.query.spec import (
     Expression,
     Option,
 )
-from core.query.told_parts import beside, compact_reply, numbers
+from core.query.told_parts import beside, compact_reply, newest_reply, numbers
 from core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
@@ -80,7 +81,7 @@ def term_from_option(
     picked (Option.held) is held as the person's definition of their word (_picked_held)."""
     return TermKnowledge(
         term=clarification.term,
-        meaning=option.meaning or " ".join(p for p in (option.label, option.description) if p),
+        meaning=offered_options.means(option),
         refers=option.refers,
         source=source,
         added_by=added_by,
@@ -202,15 +203,16 @@ def holds_structure(clarification: Clarification, text: str) -> bool:
     return bool(numbers(text)) or clarification.reads_as in ("computed", "condition")
 
 
-def with_words(meaning: str, said: str) -> str:
+def with_words(meaning: str, said: str, took: Sequence[tuple[int, str]] = ()) -> str:
     """The term's meaning as read, and the person's own reply beside it when the reading
     left any of it out: a reply says more than the word asked (2026-12-03: "NTM means ...;
     only include signals with a bandwidth ratio under 0.001 and a drift under 1" was read
-    as the categories alone, and the answer counted every signal of another class)."""
+    as the categories alone, and the answer counted every signal of another class). The options
+    offered that it `took` are said out before it: of itself it may say only which."""
     meaning, said = meaning.strip(), compact_reply(said)
-    if not said or compact_reply(meaning) == said:
+    if not said or (not took and compact_reply(meaning) == said):
         return meaning
-    return beside(meaning, said)
+    return beside(meaning or (said if took else ""), said, took)
 
 
 def term_from_text(
@@ -223,6 +225,11 @@ def term_from_text(
     source: str,
     added_by: str,
 ) -> TermKnowledge:
+    clicked = offered_options.named(clarification, text)
+    if clicked is not None:
+        # An option's name and no more says no more than a click on it.
+        option = clarification.options[clicked]
+        return term_from_option(clarification, option, source=source, added_by=added_by)
     # The definitions this conversation holds already: a new one may refer to them.
     others = held_in(snapshot)
     structured = holds_structure(clarification, text)
@@ -231,15 +238,17 @@ def term_from_text(
     schema.pop("title", None)
     if structured and others:
         schema = with_references(schema)
-    # What was offered to take: proposals of a value, or relationships, one of these or none.
+    # What was offered to take: proposals of a value, or relationships, one of these or none; else
+    # the options of an ordinary question, one or several of them.
     shown = offered(clarification)
     routes = chosen_relationship.offered(clarification)
+    options = offered_options.shown(clarification)
     if routes:
         schema["properties"]["agreed"]["enum"] = ["", *routes]
     payload: dict[str, Any] = {
         "term": clarification.term,
         "asked": clarification.question,
-        **({"offered": shown or routes} if shown or routes else {}),
+        **({"offered": to_take} if (to_take := shown or routes or options) else {}),
         "answer": text,
         **(
             {
@@ -303,6 +312,7 @@ def term_from_text(
     # A reply to a proposal: what was offered, and the one agreed to, if any (a reply that
     # leaves the choice back agrees to none, and nothing is applied from it).
     agreed, meaning = draft.agreed.strip(), draft.meaning
+    took: list[tuple[int, Option]] = []
     if routes:
         # A relationship taken is what the person means, in its own name (relationship_taken):
         # no proposal of a value, nor a definition of the word it was asked of.
@@ -310,10 +320,19 @@ def term_from_text(
         if way is not None:
             meaning, held = clarification.options[way].meaning, None
         agreed = ""
+    else:
+        took = offered_options.taken(clarification, agreed)
+        if options:
+            agreed = ""  # An option taken is what the person means, no proposal of a value.
+    refers: list[TermRef] = []
+    for ref in (*(ref for _, option in took for ref in option.refers), *draft.refers):
+        if ref not in refers:
+            refers.append(ref)
+    theirs = [(place, offered_options.means(option)) for place, option in took]
     return TermKnowledge(
         term=clarification.term,
-        meaning=with_words(meaning, text),
-        refers=ground(draft.refers, snapshot),
+        meaning=with_words(meaning, text, theirs),
+        refers=ground(refers, snapshot),
         synonyms=draft.synonyms,
         source=source,
         added_by=added_by,
@@ -323,6 +342,17 @@ def term_from_text(
         # Read with what was asked: a reply of "yes" is read as the sentence it says yes to.
         documents=clarification.documents_shown(),
     )
+
+
+def option_taken(clarification: Clarification, meaning: str) -> int | None:
+    """Which of the options a question back offers a reply in words took, by the `meaning` kept of
+    it: one of them alone, as it was offered."""
+    took = newest_reply(meaning).took
+    if len(took) != 1:
+        return None
+    [(place, means)] = took
+    there = clarification.options[place - 1 : place]
+    return place - 1 if [offered_options.means(o) for o in there] == [means] else None
 
 
 def relationship_taken(clarification: Clarification, said: str, meaning: str) -> int | None:

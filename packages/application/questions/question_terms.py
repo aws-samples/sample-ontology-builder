@@ -12,7 +12,7 @@ from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.likeness import plain
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.chosen_relationship import Chosen, taken
-from core.query.computed_terms import answered_word, formula_asked, questions_of
+from core.query.computed_terms import answered_word, formula_asked, options_of, questions_of
 from core.query.definitions_read import field_sources, field_sources_current
 from core.query.spec import Clarification
 from core.query.terms import relationship_taken, term_from_option, term_from_text
@@ -356,15 +356,34 @@ def answered_words(
     terms: list[TermKnowledge],
     chain: list[tuple[Question, Question]],
     before: Iterable[tuple[Question, Question]] = (),
-) -> list[dict[str, str]]:
+    turns: Iterable[Question] = (),
+) -> list[dict[str, Any]]:
     """The words the person taught, as the question is answered with them (`answered`):
     each with what they were asked of it in this chain of replies, how it is computed or
     what it means (computed_terms), and with the question back it answers, there or in the
-    turns before it (`before`, TermLearning._replied_before)."""
+    turns before it (`before`, TermLearning._replied_before). What that question offered is
+    told of a reply in words, as its asker may see it now (`turns`, answer_scope)."""
+    before = list(before)
     asked_back = _asked_back(chain)
     formula_terms = formula_asked(asked_back)
     questions = questions_of(_asked_back(before)) | questions_of(asked_back)
-    return [answered_word(term, formula_terms, questions) for term in terms]
+    options = _offered([*before, *chain], turns)
+    return [answered_word(term, formula_terms, questions, options) for term in terms]
+
+
+def _offered(
+    replies: Iterable[tuple[Question, Question]], turns: Iterable[Question]
+) -> dict[str, list[str]]:
+    """The options of the question back each word was answered to last, where it was answered in
+    words: an option clicked needs none of the others."""
+    seen = {turn.id: turn for turn in turns if not turn.withheld}
+    found: dict[str, list[str]] = {}
+    for holder, asked in replies:
+        found |= {word: [] for word in options_of(_asked_back([(holder, asked)]))}
+        reply, now = holder.term_answer, seen.get(asked.id)
+        if reply is not None and reply.option is None and now is not None:
+            found |= options_of(_asked_back([(holder, now)]))
+    return found
 
 
 def _asked_back(replies: Iterable[tuple[Question, Question]]) -> list[Clarification]:

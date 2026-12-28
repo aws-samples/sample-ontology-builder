@@ -66,7 +66,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
 from core.query.chosen_relationship import Chosen, chosen_by_asker, taken
 from core.query.column_schema import project_schema, read_schema
-from core.query.computed_terms import answered_word, formula_asked, questions_of
+from core.query.computed_terms import answered_word, formula_asked, options_of, questions_of
 from core.query.evaluate import read_only_tables
 from core.query.execution_trace import annotate, span
 from core.query.explore import held_now
@@ -493,7 +493,11 @@ def _engine_answer(
         if (one := taken(answer.clarification, answer.spec, way, said)) is not None:
             chose.append(one)
         asked_back.append(answer.clarification)
-        taught.append(answered_word(term, formula_asked(asked_back), questions_of(asked_back)))
+        taught.append(
+            answered_word(
+                term, formula_asked(asked_back), questions_of(asked_back), options_of(asked_back)
+            )
+        )
     evidence_mode: Literal["base", "unavailable", "none"] = (
         "unavailable" if candidate and run.changes else "none"
     )

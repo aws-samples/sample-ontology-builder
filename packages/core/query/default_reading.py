@@ -17,6 +17,7 @@ from typing import Literal
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from core.knowledge.semantics import _norm
 from core.query.default_filter import _kinds, _named_other, _said, default_filters, own_value_said
+from core.query.told_parts import _CLOSE, newest_reply
 
 Reading = Literal["ours", "all"]
 Form = Literal["criteria", "rows"]
@@ -299,8 +300,12 @@ def _one_scope(snapshot: KnowledgeSnapshot, term: TermKnowledge, kind: str) -> b
 
 
 def _parts(snapshot: KnowledgeSnapshot, taught: TermKnowledge) -> tuple[str, ...]:
-    """Recognize a complete host join, never extract a choice from arbitrary prose."""
-    text = taught.meaning.strip()
+    """Recognize a complete host join, never extract a choice from arbitrary prose. An option taken
+    in words is kept whole as it was offered (told_parts.Reply): it is that option, taken alone."""
+    if took := newest_reply(taught.meaning).took:
+        return (took[0][1],) if len(took) == 1 else ()
+    # One clicked after a reply in words, which ends in a closing mark: the newer alone.
+    text = taught.meaning.rpartition(f"{_CLOSE}{_JOINED}")[2].strip()
     if _JOINED not in text:
         return (text,)
     current = applied(snapshot)

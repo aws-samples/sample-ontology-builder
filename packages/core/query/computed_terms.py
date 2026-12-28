@@ -18,6 +18,7 @@ so.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 from core.knowledge.model import TermKnowledge
 from core.query.asked_words import asked, quoted_words
@@ -62,17 +63,33 @@ def questions_of(asked_back: Iterable[Clarification]) -> dict[str, str]:
     return {word: "\n".join(dict.fromkeys(q for q in told if q)) for word, told in found.items()}
 
 
+def options_of(asked_back: Iterable[Clarification]) -> dict[str, list[str]]:
+    """The words (casefolded) questions back asked first, each with the options it was offered,
+    as the person saw them (offered_options.shown): the newest question's, of one asked twice."""
+    from core.query.offered_options import shown
+
+    return {_key(asking.term): shown(asking) for asking in asked_back}
+
+
 def answered_word(
-    term: TermKnowledge, formula_terms: set[str], questions: Mapping[str, str] | None = None
-) -> dict[str, str]:
+    term: TermKnowledge,
+    formula_terms: set[str],
+    questions: Mapping[str, str] | None = None,
+    options: Mapping[str, Sequence[str]] | None = None,
+) -> dict[str, Any]:
     """A word the person answered, as the intent model reads it (`answered`): of an answer
     to Knoria's proposals, the one they agreed to (`assumption`, applied as this analysis's
     assumption), else the ones offered that they took none of (`offered`, not offered
     again). `replies_to`: the question back it answers, whole (questions_of), beside the word
     it asked first: a reply is read by what it replies to ("yes", "the second one", "1) ...
-    2) ..."), and one reading of several it proposed and the person let stand is theirs."""
+    2) ..."), and one reading of several it proposed and the person let stand is theirs. Of any
+    other question back a reply in words answers, `offered` is the `options` it took none of, a
+    list: one it took is in its `meaning` (told_parts.Reply.took)."""
+    from core.query.told_parts import newest_reply
+
     proposal = term.assumption
     question = (questions or {}).get(_key(term.term), "")
+    left = [] if newest_reply(term.meaning).took else (options or {}).get(_key(term.term), ())
     return {
         "term": term.term,
         "meaning": term.meaning,
@@ -82,6 +99,8 @@ def answered_word(
         **(
             {"offered": OFFERED_APART.join(proposal.offered)}
             if proposal and proposal.offered and not proposal.agreed
+            else {"offered": list(left)}
+            if left and proposal is None
             else {}
         ),
     }

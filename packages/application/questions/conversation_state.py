@@ -8,16 +8,17 @@ from collections.abc import Sequence
 
 from application.questions.question_store import Question
 from core.knowledge.edit import Change, EditError, TermAdd, apply_changes
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
 from core.query.explored import rested_on
 from core.query.follow_up import continues_unanswered
+from core.query.offered_options import named
 from core.query.previous_answer import PreviousAnswer, UnansweredRequest
 from core.query.question_limit import QUESTION_CHARACTERS
 from core.query.relative_days import YEAR_PICKED, picked_year
 from core.query.spec import Clarification, Option, QuerySpec
-from core.query.terms import term_from_option
+from core.query.terms import option_taken, term_from_option
 
 log = logging.getLogger(__name__)
 
@@ -222,12 +223,31 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
     )
 
 
-def metric_reply_of(
-    turns: list[Question], question: Question, snapshot: KnowledgeSnapshot
-) -> tuple[Clarification, Option] | None:
-    """The option this user clicked, on their own still-visible question and knowledge version."""
+def picked_of(
+    question: Question, asking: Clarification, read: TermKnowledge | None = None
+) -> int | None:
+    """Which option of a question back its reply took: the one clicked, or typed by its name, else
+    the one their words were read to take (terms.option_taken), as they were just read (`read`) or
+    as that reading was kept."""
     reply = question.term_answer
-    if reply is None or reply.option is None:
+    if reply is None:
+        return None
+    picked = reply.option if reply.option is not None else named(asking, reply.text or "")
+    if picked is None and (kept := read or question.applied_answer or question.knowledge_added):
+        picked = option_taken(asking, kept.meaning)
+    return picked if picked is not None and 0 <= picked < len(asking.options) else None
+
+
+def metric_reply_of(
+    turns: list[Question],
+    question: Question,
+    snapshot: KnowledgeSnapshot,
+    read: TermKnowledge | None = None,
+) -> tuple[Clarification, Option] | None:
+    """The option this user picked (picked_of), on their own still-visible question and knowledge
+    version."""
+    reply = question.term_answer
+    if reply is None:
         return None
     previous = next((turn for turn in turns if turn.id == reply.question_id), None)
     if (
@@ -248,33 +268,37 @@ def metric_reply_of(
         return None
     asked = previous.answer.clarification
     written = previous.answer.spec.clarify
-    if asked is None or written is None or not 0 <= reply.option < len(asked.options):
+    if asked is None or written is None or (picked := picked_of(question, asked, read)) is None:
         return None
-    selected = asked.options[reply.option]
+    selected = asked.options[picked]
     # Document suggestions can be prepended to the displayed list. A user has
     # selected a metric only if the exact option also belongs to the saved spec.
     return (written, selected) if selected in written.options else None
 
 
-def chosen_of(turns: list[Question], question: Question) -> list[str]:
-    """The tables the person picked, oldest first, answering a choice asked back earlier in
-    this conversation (an option referring to one table): a later question naming no
-    member of that family is answered from it (alike_tables.family_choice), said so.
+def chosen_of(
+    turns: list[Question], question: Question, read: TermKnowledge | None = None
+) -> list[str]:
+    """The tables the person picked (picked_of), oldest first, answering a choice asked back
+    earlier in this conversation (an option referring to one table): a later question naming no
+    member of that family is answered from it (alike_tables.family_choice), said so. `read`:
+    this question's own reply in words, as it was just read.
     Conversation state, never knowledge; and only a table of the view the question is
     read with is ever taken (the snapshot is the person's)."""
     asked = {q.id: q for q in turns}
     found: list[str] = []
     for q in sorted(turns, key=lambda t: t.asked_at):
         reply = q.term_answer
-        if q.asked_at > question.asked_at or reply is None or reply.option is None:
+        if q.asked_at > question.asked_at or reply is None:
             continue
         before = asked.get(reply.question_id)
         clarification = before.answer.clarification if before and before.answer else None
         if clarification is None or clarification.kind != "choice":
             continue
-        if not 0 <= reply.option < len(clarification.options):
+        picked = picked_of(q, clarification, read if q.id == question.id else None)
+        if picked is None:
             continue
-        option = clarification.options[reply.option]
+        option = clarification.options[picked]
         if option.join_path is not None:
             continue  # Applied to its saved spec only, not to later unrelated questions.
         if (year := picked_year(option)) is not None:
