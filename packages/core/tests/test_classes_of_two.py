@@ -4,6 +4,7 @@ no word put them in an order. Told of a definition before it is held, in the pro
 (core.query.document_calculation). Synthetic tables and wording; the models are fakes."""
 
 import random
+from datetime import datetime
 
 import pytest
 from test_calculation_reading import PLANT, definition
@@ -19,6 +20,9 @@ from core.query.held import HeldDefinition
 from core.query.same_figures import _holds
 
 HOT, LATE = of("score", ">=", "10"), of("late", ">", "0")
+A_OR_B, B_OR_C = of("grade", "in", ["A", "B"]), of("grade", "in", ["B", "C"])
+AS_LATE = {"columns": {"column": {"table": SITE, "column": "late"}, "op": "=",
+                       "other": {"table": SITE, "column": "score"}}}  # fmt: skip
 FROM_MAY = ("since", of("note", ">=", "2031-05-01"))
 
 
@@ -46,6 +50,18 @@ def two(*branches: tuple[str, dict]) -> list[tuple[str, str]]:
         [("over 5", of("score", ">", "5")), ("nine", of("score", "in", ["9", "9.5"]))],
         [("early", of("note", "<", "2031-05-01")), ("may", of("note", "<=", "2031-04-30T12:00"))],
         [("early", of("note", "<=", "2031-05-01")), FROM_MAY, ("odd", HOT)],
+        [("best", of("grade", "=", "A")), ("good", of("grade", "=", "B")), ("odd", HOT)],
+        [("odd", HOT), ("odd", LATE), ("best", of("grade", "=", "A"))],
+        # An end in common, and another number of them that is not one.
+        [
+            ("low", {"all_of": [of("score", "between", ["0", "5"]), LATE]}),
+            ("fair", {"all_of": [of("score", "between", ["5", "9"]), of("late", ">", "3")]}),
+        ],
+        # What the first says nothing of: two columns held against each other, what is left out.
+        [("high", HOT), ("even", {"all_of": [of("score", ">=", "5"), AS_LATE]})],
+        [("high", HOT), ("not late", {"none_of": [of("late", ">=", "5")]})],
+        # Days that are listed are no range: they may be of one.
+        [("early", of("note", "<", "2031-05-01")), ("two", of("note", "in", ["2031-04-30", "x"]))],
     ],
 )
 def test_two_classes_a_row_may_be_of_are_told(branches):
@@ -53,7 +69,7 @@ def test_two_classes_a_row_may_be_of_are_told(branches):
     if len(names) == 2:
         assert two(*branches) == [tuple(names)]
     else:  # each with the last
-        assert two(*branches) == [(names[0], names[2]), (names[1], names[2])]
+        assert two(*branches) == [*dict.fromkeys((name, names[2]) for name in names[:2])]
 
 
 @pytest.mark.parametrize(
@@ -68,6 +84,7 @@ def test_two_classes_a_row_may_be_of_are_told(branches):
         ],
         # What the one holds the other leaves out.
         [("high", HOT), ("late", {"all_of": [LATE, {"none_of": [HOT]}]})],
+        [("late", {"all_of": [LATE, {"none_of": [HOT]}]}), ("high", HOT)],
         [("high", HOT), ("late", {"all_of": [LATE, {"none_of": [LATE, of("score", ">=", "8")]}]})],
         [
             ("bad", {"any_of": [of("late", ">=", "15"), of("score", "<", "6")]}),
@@ -88,6 +105,13 @@ def test_two_classes_a_row_may_be_of_are_told(branches):
         [("late and high", {"all_of": [LATE, HOT]}), ("late", LATE)],
         [("best", of("grade", "=", "A")), ("good", of("grade", "in", ["A", "B"]))],
         [("best", of("grade", "=", "A")), ("graded", of("grade", "is not null", ""))],
+        [("late best", {"all_of": [of("grade", "=", "A"), LATE]}), ("best", of("grade", "=", "a"))],
+        [
+            ("late rest", {"all_of": [of("grade", "!=", "A"), LATE]}),
+            ("rest", of("grade", "!=", "a")),
+        ],
+        [("both", {"all_of": [A_OR_B, B_OR_C]}), ("some", of("grade", "in", ["B", "D"]))],
+        [("both", {"all_of": [B_OR_C, A_OR_B]}), ("some", of("grade", "in", ["B", "D"]))],
         [("best", of("grade", "=", "A")), ("not bad", of("grade", "not in", ["C", "D"]))],
         [("over 8", of("score", ">", "8")), ("not low", {"none_of": [of("score", "<", "3")]})],
         # Days and times.
@@ -105,9 +129,11 @@ def test_classes_that_are_told_apart_are_not(branches):
 def test_a_condition_of_too_many_ways_is_left_as_it_is(monkeypatch):
     either = {"any_of": [of("score", "=", str(n)) for n in range(6)]}
     pair = [("a", {"all_of": [either, {"any_of": [LATE, HOT]}]}), ("b", of("grade", "=", "A"))]
+    monkeypatch.setattr(class_rows, "_MOST_WAYS", 12)
     assert two(*pair) == [("a", "b")]
     monkeypatch.setattr(class_rows, "_MOST_WAYS", 11)
     assert two(*pair) == []
+    monkeypatch.setattr(class_rows, "_MOST_WAYS", 6)
     assert two(("a", either), pair[1]) == [("a", "b")]
     monkeypatch.setattr(class_rows, "_MOST_WAYS", 5)
     assert two(("a", either), pair[1]) == []
@@ -132,6 +158,132 @@ def test_no_row_is_of_two_classes_that_are_not_told(seed):
         assert not ends or one <= other or len(ends) == 1, d.labels
         assert not other < one or not other, d.labels
     assert seen > 50 and alone > 50 and shown > 0.6 * alone
+
+
+# Every limit that a condition of the test below writes on a column, and what lies before, between
+# and after those: whatever may be told of a value is told of one of these.
+LIMITS = {
+    "score": ["0", "1", "2.5", "3"],
+    "note": ["2031-05-01", "2031-05-01T09:00", "2031-05-01 18:00", "2031-05-02"],
+}
+BESIDE = {
+    "score": ["-1", "0.5", "2", "2.75", "4"],
+    "note": [
+        "2031-04-30",
+        "2031-05-01T04:00",
+        "2031-05-01T12:00:30",
+        "2031-05-01T20:00",
+        "2031-06-01",
+    ],
+}
+RANGES = {
+    "<": lambda v, a: v < a,
+    "<=": lambda v, a: v <= a,
+    ">": lambda v, a: v > a,
+    ">=": lambda v, a: v >= a,
+}
+
+
+def at(name: str, written: str) -> float | datetime | str:
+    if name == "score":
+        return float(written)
+    return datetime.fromisoformat(written) if name == "note" else written
+
+
+ENDS = {name: {at(name, v) for v in LIMITS[name]} for name in LIMITS}
+EVERY = {
+    **{name: {None, *ENDS[name], *(at(name, v) for v in BESIDE[name])} for name in LIMITS},
+    "grade": {None, "A", "B", "C"},
+}
+
+
+def one_condition(c: random.Random, name: str) -> tuple[dict, set, bool]:
+    """A condition on a column, what of it that keeps, and whether it is a range."""
+    every, some = EVERY[name], EVERY[name] - {None}
+    if name in LIMITS and c.random() < 0.75:
+        op = c.choice([*RANGES, "between"])
+        if op == "between":
+            low, high = sorted(c.sample(LIMITS[name], 2), key=lambda v: at(name, v))
+            kept = {v for v in some if at(name, low) <= v <= at(name, high)}
+            return of(name, op, [low, high]), kept, True
+        limit = c.choice(LIMITS[name])
+        return of(name, op, limit), {v for v in some if RANGES[op](v, at(name, limit))}, True
+    listed = c.sample(sorted(LIMITS.get(name, ["A", "B", "C"])), 2)
+    values = {at(name, v) for v in listed}
+    if name == "note":  # a text that writes no range is one text
+        none, any_of_it = of(name, "is null", ""), of(name, "is not null", "")
+        return c.choice([(none, {None}, False), (any_of_it, some, False)])
+    return c.choice(
+        [
+            (of(name, "in", listed), values, False),
+            (of(name, "not in", listed), every - values, False),
+            (of(name, "=", listed[0]), {at(name, listed[0])}, name == "score"),
+            (of(name, "!=", listed[0]), every - {at(name, listed[0])}, False),
+            (of(name, "is null", ""), {None}, False),
+            (of(name, "is not null", ""), some, False),
+        ]
+    )
+
+
+# The conditions of a way, by the column each is on: it, what of the column it keeps, and whether
+# it is a range.
+type Way = dict[str, list[tuple[dict, set, bool]]]
+NO_RANGE = [({}, set(), False)]
+
+
+def a_way(c: random.Random, like: Way) -> Way:
+    """Conditions that hold together: one on a column, or two ranges of it. Or those of another
+    way with one of its ranges another."""
+    ranged = [name for name in LIMITS if name in like and like[name][0][2]]
+    if ranged and c.random() < 0.4:
+        name = c.choice(ranged)
+        return {**like, name: [next(x for _ in range(99) if (x := one_condition(c, name))[2])]}
+    found: Way = {}
+    for name in c.sample([*EVERY], c.randint(1, len(EVERY))):
+        first, second = one_condition(c, name), one_condition(c, name)
+        both = first[2] and second[2] and len(first[1] & second[1]) > 1 and c.random() < 0.5
+        found[name] = [first, second] if both else [first]
+    return found
+
+
+def written(way: Way) -> dict:
+    each = [condition for of_it in way.values() for condition, _, _ in of_it]
+    return each[0] if len(each) == 1 else {"all_of": each}
+
+
+def kept_of(way: Way) -> dict[str, set]:
+    return {
+        n: every.intersection(*(some for _, some, _ in way.get(n, [])))
+        for n, every in EVERY.items()
+    }
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_two_classes_are_told_where_a_row_is_of_both_and_nothing_says_which(seed):
+    """By every value that each column may hold: all that are told are so, and all that are so
+    are told."""
+    c, told, apart, ended = random.Random(seed), 0, 0, 0
+    for _ in range(700):
+        first = a_way(c, {})
+        later = a_way(c, first)
+        ours, theirs = kept_of(first), kept_of(later)
+        if not all(ours.values()) or not all(theirs.values()):
+            continue  # a class of no row at all
+        both = {name: ours[name] & theirs[name] for name in EVERY}
+        parted = [name for name in EVERY if ours[name] != theirs[name]]
+        an_end = False  # two ranges of one column, which share a value that a limit names
+        if len(parted) == 1 and all(way.get(parted[0], NO_RANGE)[0][2] for way in (first, later)):
+            an_end = len(both[parted[0]]) == 1 and both[parted[0]] <= ENDS[parted[0]]
+        if not all(both.values()):
+            so = False
+        elif all(theirs[name] <= ours[name] for name in EVERY):
+            so = True  # none is left of the later
+        else:
+            so = not an_end and not all(ours[name] <= theirs[name] for name in EVERY)
+        found = two(("a", written(first)), ("b", written(later)))
+        assert found == ([("a", "b")] if so else []), (written(first), written(later))
+        told, apart, ended = told + so, apart + (not so), ended + an_end
+    assert min(told, apart) > 150 and ended > 5
 
 
 # ---- of a definition ------------------------------------------------------------------

@@ -144,7 +144,7 @@ def of_two(labels: Labels, numbers: Container[tuple[str, str]]) -> list[tuple[st
         )
         if none_left or not told:
             found.append((first.label, later.label))
-    return found
+    return [*dict.fromkeys(found)]  # a class of two branches is one class
 
 
 # The conditions of one way for a row to be of a class, all of which it holds.
@@ -207,7 +207,7 @@ def _leaves_out(a: _Way, b: _Way, numbers: Container[tuple[str, str]]) -> bool:
 def _within(a: _Way, b: _Way, numbers: Container[tuple[str, str]]) -> bool:
     """Whether every row that holds `a` holds `b`: each condition of it is one of `a`, or says
     less than those do."""
-    ranges, values = _kept(a, numbers)[0], _values(a)
+    ranges, values, empty = _kept(a, numbers)[0], _values(a), _empty(a)
     written = {canonical(c) for c in a}
 
     def held(c: Rows) -> bool:
@@ -215,6 +215,8 @@ def _within(a: _Way, b: _Way, numbers: Container[tuple[str, str]]) -> bool:
             return True
         if (limit := _limited(c, numbers) or _dated(c)) is not None:
             at, one = limit
+            if at in values:
+                return all(isinstance(v, Decimal) and _held_in(v, one) for v in values[at])
             return at in ranges and _inside(ranges[at], one)
         if isinstance(c, ConditionTree):
             left = [_ways(x) for x in c.none_of]
@@ -226,7 +228,17 @@ def _within(a: _Way, b: _Way, numbers: Container[tuple[str, str]]) -> bool:
             return at in ranges.keys() | values.keys()
         if (kept := _values([c]).get(at)) is not None:
             return at in values and values[at] <= kept
-        return bool(left_out := _not_kept(c)) and values.get(at, left_out).isdisjoint(left_out)
+        return bool(left_out := _not_kept(c)) and leaves(at, left_out)
+
+    def leaves(at: Hashable, left_out: set[Hashable]) -> bool:
+        """Whether `a` keeps none of these values of a column: a row of none is of no value."""
+        if at in empty or any(
+            left_out <= _not_kept(x) for x in a if isinstance(x, Condition) and _column(x) == at
+        ):
+            return True
+        if at in values:
+            return values[at].isdisjoint(left_out)
+        return at in ranges and not any(_held_in(v, ranges[at]) for v in left_out)
 
     return all(map(held, b))
 
