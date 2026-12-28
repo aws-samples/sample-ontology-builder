@@ -38,6 +38,28 @@ def test_an_optional_value_of_a_row_the_pattern_reads_is_bounded_with_it():
     assert _asked(f"{READ} OPTIONAL {{ ?o {guid} ?g }} {period}").bounds is None
 
 
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "SELECT (SUM(IF(EXISTS {{ {it} }}, ?a, 0)) AS ?s) WHERE {{ {rows} }}",
+        "SELECT ?a (EXISTS {{ {it} }} AS ?x) WHERE {{ {rows} }}",
+        "SELECT ?a WHERE {{ {rows} }} GROUP BY ?a HAVING(EXISTS {{ {it} }})",
+        "SELECT ?a WHERE {{ {rows} }} ORDER BY (EXISTS {{ {it} }})",
+    ],
+)
+def test_an_exists_of_a_select_a_having_or_an_order_bounds_nothing(asked):
+    """The parser leaves such a pattern as it is written, its FILTER beside the triples:
+    what it reads is read whole, and the rows around it by their own period."""
+    rows = f'{READ} FILTER(?d >= "2026-07-28" && ?d < "2026-07-30")'
+    same = f"?q {DT} ?e FILTER(?e > '2026-07-28')"
+    other = f"?q {_p('dw.users', 'guid')} ?g FILTER(?g > 'a')"
+    read = [asked_periods(SNAPSHOT, asked.format(it=it, rows=rows)) for it in (same, other)]
+    assert [r["dw.sales"].bounds for r in read] == [
+        None,
+        (("base_dt", ">=", "2026-07-28"), ("base_dt", "<", "2026-07-30")),
+    ]
+
+
 def test_a_fixed_value_and_an_in_list_bound_it():
     assert _asked(f'?r {AMT} ?a . ?r {DT} "2026-07-29" .').bounds == (
         ("base_dt", "=", "2026-07-29"),

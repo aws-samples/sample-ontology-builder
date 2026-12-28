@@ -30,6 +30,7 @@ from pydantic.json_schema import SkipJsonSchema
 from rdflib import RDF, Literal, URIRef, Variable
 from rdflib.namespace import XSD
 from rdflib.plugins.sparql import prepareQuery
+from rdflib.plugins.sparql.algebra import translatePath, traverse
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.term import Identifier
 
@@ -770,8 +771,14 @@ def _triple_patterns(node: CompValue) -> list[tuple[Any, Any, Any]]:
     pattern of an EXISTS or a NOT EXISTS as parsed (its translation is an attribute, not
     an item _nodes reads), and an entry there is one subject's whole list (its `;`, its
     `,`, a blank node's [ ]) as one run of terms, the subject again before each pair:
-    `?s <p1> ?a ; <p2> ?b` is s p1 a s p2 b."""
-    return [t for entry in node["triples"] for t in batched(entry, 3, strict=True)]
+    `?s <p1> ?a ; <p2> ?b` is s p1 a s p2 b. One of a SELECT, a HAVING or an ORDER BY is
+    not translated at all: its predicates, each a path of one there, are read as they
+    are in the others."""
+    return [
+        (s, traverse(p, visitPost=translatePath) if isinstance(p, CompValue) else p, o)
+        for entry in node["triples"]
+        for s, p, o in batched(entry, 3, strict=True)
+    ]
 
 
 def _variables(node: Any) -> set[Variable]:
@@ -1300,7 +1307,7 @@ def _occurrences(node: Any, held: tuple, found: list, root: bool = True) -> None
     name = node.name
     if name in ("BGP", "TriplesBlock"):
         found.append((_triple_patterns(node), held))
-    elif name == "Filter":
+    elif name == "Filter" and "p" in node:  # as parsed, beside its pattern, it holds none
         _occurrences(node["p"], (*held, *_conjuncts(node["expr"])), found, root)
         _occurrences(node["expr"], (), found, root)
     elif name == "LeftJoin" and (own := _own_values(node)) is not None:
