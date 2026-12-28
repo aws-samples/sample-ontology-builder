@@ -180,6 +180,24 @@ def test_the_days_are_added_up_where_the_words_quoted_say_so(language):
     assert len(told(word, made(TOTAL, days_added="  "))) == 1
 
 
+TWO_DAYS = {
+    "en": "What stands there on the 4th of a month is added to what stands there on the 6th.",
+    "ko": "매달 4일에 든 양에 6일에 든 양을 더한다.",
+    "ja": "毎月4日に入っている量に、6日に入っている量を足す。",
+}
+
+
+@EACH_LANGUAGE
+def test_the_days_told_by_their_number_in_a_month_are_added_up_where_the_words_say_so(language):
+    """Two days of a month are two states, and as many of every month: which days they are says
+    nothing of whether one is added to the other."""
+    word, said = WATER[language][0], TWO_DAYS[language]
+    total = f"{TOTAL} FILTER (WHERE DAY(levels.read_on) IN (4, 6))"
+    assert counted(defined(word, said), made(total, days_added=said)) == 10 + 12 + 5 + 7
+    [adds] = told(defined(word, said), made(total))
+    assert "adds up levels.litres over every levels.read_on" in adds
+
+
 @EACH_LANGUAGE
 def test_the_state_of_the_last_day_is_one_number_of_each_thing(language):
     last = "SUM(EACH(levels.tank_id, MAX_BY(levels.litres, levels.read_on)))"

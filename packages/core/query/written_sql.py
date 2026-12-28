@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from difflib import get_close_matches
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import sqlglot
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError
@@ -74,6 +74,10 @@ from core.query.spec import (
     Spread,
 )
 from core.query.text_match import said_not
+
+if TYPE_CHECKING:
+    from core.query.document_dates import OfDate
+    from core.query.written_parts import Parts
 
 type Rows = Condition | ConditionTree
 
@@ -267,8 +271,11 @@ class Reader:
     lengths: set[Decimal] = field(default_factory=set)
     over: Each | None = None
     _paths: list[str] = field(default_factory=list)
+    _parts: Parts = field(init=False)
 
     def __post_init__(self) -> None:
+        from core.query.written_parts import Parts
+
         self._columns = {t.id: {c.name.casefold(): c for c in t.columns} for t in self.view.tables}
         self._tables: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
         for t in self.view.tables:
@@ -281,6 +288,12 @@ class Reader:
             table = self._table(one.table)
             self._tables[one.name.casefold()] = [(table, tuple(one.via))]
         self._times = _Times(self)
+        self._parts = Parts(self)
+
+    @property
+    def dates(self) -> Mapping[tuple[str, str], OfDate]:
+        """The columns it has named for parts of dates (HOUR(x)), each with the date it is of."""
+        return self._parts.dates
 
     def _table(self, name: str) -> str:
         found = {t for t, _ in self._tables.get(name.casefold(), [])}
@@ -302,7 +315,8 @@ class Reader:
         """A column written by itself."""
 
         def read() -> ColumnRef:
-            if (found := self._column(self._parsed(sql))) is None:
+            tree = self._parsed(sql)
+            if self._parts.at(tree) is not None or (found := self._column(tree)) is None:
                 raise NotRead(f"{sql.strip()[:200]} is more than a column, table.column")
             return found
 
@@ -321,7 +335,7 @@ class Reader:
                     limits += self._limits(part)
                 else:
                     own.append(self._rows(part))
-            return _all_or_none(own), limits
+            return self._every(own) if own else None, limits
 
         return self._whole(read)
 
@@ -350,7 +364,8 @@ class Reader:
 
     def _parsed(self, sql: str) -> exp.Expr:
         """`sql` as a tree, each column of two names or more in it a place of `_paths`: names
-        the parser takes for its own words ("orders.order") are the catalog's."""
+        the parser takes for its own words ("orders.order") are the catalog's. So is each part of
+        a date (HOUR(x)), the column a spec has for it (core.query.written_parts)."""
 
         def placed(m: re.Match[str]) -> str:
             if m["path"] is None:
@@ -369,7 +384,7 @@ class Reader:
             tree = tree.this
         if isinstance(tree, exp.Query | exp.DDL | exp.DML):
             raise NotRead("write the expression alone, with no SELECT around it")
-        return tree
+        return self._parts.placed(tree)
 
     def _named(self, text: str) -> str:
         """Words of the parser's with the columns as they were written."""
@@ -409,6 +424,8 @@ class Reader:
     def _column(self, e: exp.Expr) -> ColumnRef | None:
         """The column `e` is; None where it is another expression. A name the catalog holds
         no column of is told back with those near it."""
+        if (part := self._parts.column(e)) is not None:
+            return part
         path = self._path(e)
         if path is None:
             return None
@@ -461,7 +478,8 @@ class Reader:
         return next((t.name for t in self.view.tables if t.id == table), table)
 
     def known(self, of: ColumnRef | Mapped) -> ColumnKnowledge:
-        return self._columns[of.table][of.column.casefold()]
+        part = self._parts.columns.get((of.table, of.column))
+        return self._columns[of.table][of.column.casefold()] if part is None else part
 
     # ---- a number of one row ---------------------------------------------------------
 
@@ -470,6 +488,8 @@ class Reader:
         if (written := self._literal(e)) is not None:
             return Expression(number=written)
         if (column := self._column(e)) is not None:
+            if self._parts.at(e) is not None and not self._parts.is_number(e):
+                raise NotComputed(self._written(e))
             return self._whether(column) or Expression(column=column)
         if isinstance(e, exp.Neg):
             self.free.add(Decimal(0))
@@ -516,7 +536,7 @@ class Reader:
             )
         key, made, *more = e.expressions
         by = self._column(_open(key))
-        if by is None:
+        if by is None or self._parts.at(key) is not None:
             raise NotRead(f"EACH begins with a column, and {self._written(key)} is none")
         said = [_open(x) for x in more]
         if any(not (isinstance(x, exp.Literal) and x.is_string and str(x.this)) for x in said):
@@ -723,14 +743,15 @@ class Reader:
         self, branches: Sequence[tuple[Rows, Expression]], otherwise: Expression | None = None
     ) -> Expression:
         """A number chosen by conditions; several values of one column each given its own are
-        that column's values read as numbers (spec.Mapped), but the two of a yes or no one."""
+        that column's values read as numbers (spec.Mapped), but the two of a yes or no one, and
+        those of a part of a date, which are no values the column was measured to hold."""
         case = Case(
             branches=[CaseBranch(when=when, then=then) for when, then in branches],
             otherwise=otherwise,
         )
         given = {b.then.number for b in case.branches}
         mapped = case_mapping(case) if len(given) > 1 else None
-        if mapped is None or yes_or_no(self.known(mapped)):
+        if mapped is None or yes_or_no(self.known(mapped)) or self._parts.holds(mapped):
             return Expression(case=case)
         return Expression(mapped=mapped)
 
@@ -938,10 +959,16 @@ class Reader:
             | exp.NullSafeNEQ,
         )
 
+    def _every(self, rows: Sequence[Rows]) -> Rows:
+        """Conditions that hold together. A night written `HOUR(x) >= 22 AND HOUR(x) < 6` holds
+        for no row, and is told back."""
+        self._parts.together(_each_of(every := _all(rows)))
+        return every
+
     def _rows(self, e: exp.Expr) -> Rows:
         e = _open(e)
         if isinstance(e, exp.And):
-            return _all([self._rows(x) for x in e.flatten()])
+            return self._every([self._rows(x) for x in e.flatten()])
         if isinstance(e, exp.Or):
             return _any([self._rows(x) for x in e.flatten()])
         if isinstance(e, exp.Not):
@@ -995,6 +1022,8 @@ class Reader:
             raise NotRead("whether a value is missing is IS NULL or IS NOT NULL")
         if op == "=":
             self._no_row_picked(left, right)
+        if (part := self._parts.compared(left, op, right)) is not None:
+            return part
         if (timed := self._times.compared(left, op, right)) is not None:
             return timed
         if _a_value(right) and (read := self._read_as(left)) is not None:
@@ -1088,9 +1117,11 @@ class Reader:
     def _among(self, e: exp.In, op: Literal["in", "not in"]) -> Rows:
         of = _open(e.this)
         folded = isinstance(of, exp.Lower | exp.Upper | exp.Trim)
-        column = self._column(_open(of.this) if folded else _uncast(of))
         if not e.expressions or e.args.get("query") is not None:
             raise NotComputed(self._written(e))
+        if (part := self._parts.among(of, e.expressions, op)) is not None:
+            return part
+        column = self._column(_open(of.this) if folded else _uncast(of))
         if (read := self._read_as(of)) is not None:
             inside, column, text = read
             same = e.copy()
@@ -1108,6 +1139,8 @@ class Reader:
 
     def _between(self, e: exp.Between) -> Rows:
         low, high = e.args["low"], e.args["high"]
+        if (part := self._parts.between(e.this, low, high)) is not None:
+            return part
         column = self._column(_uncast(_open(e.this)))
         if column is not None and _a_value(_open(low)) and _a_value(_open(high)):
             return _condition(
@@ -1138,7 +1171,8 @@ class Reader:
         if isinstance(of, exp.Lower | exp.Upper):
             of = _open(of.this)
         column = self._column(_uncast(of))
-        if column is None or not (isinstance(pattern, exp.Literal) and pattern.is_string):
+        text = isinstance(pattern, exp.Literal) and pattern.is_string
+        if column is None or not text or self._parts.at(_uncast(of)) is not None:
             raise NotComputed(self._written(e))
         return _condition(column, op, str(pattern.this))
 
@@ -1231,7 +1265,8 @@ class _Figures:
             )
         if isinstance(e, exp.Round):
             raise self.reader._not_a_number(e)
-        if isinstance(e, exp.Column) and not self.reader._found(self.reader._path(e) or ""):
+        label = isinstance(e, exp.Column) and self.reader._parts.at(e) is None
+        if label and not self.reader._found(self.reader._path(e) or ""):
             raise NotRead(f"no measure before it has the label {self.reader._written(e)}")
         if isinstance(e, exp.Column) or self.reader._path(e) is not None:
             raise NotRead(
@@ -1341,8 +1376,9 @@ class _Figures:
         if isinstance(e, exp.Count):
             if distinct:
                 column = read._column(_uncast(inside))
-                # (The days of a time's column are fewer than its times.)
-                if column is None or read._times.cut(inside):
+                if column is not None and read._times.cut(inside):
+                    column = read._parts.day(column)  # they are fewer than its times
+                if column is None:
                     raise NotComputed(read._written(e))
                 return self._over(
                     column.table, kept, aggregation="count_distinct", column=column.column
@@ -1384,8 +1420,11 @@ class _Figures:
         if not isinstance(e, exp.Count) or self.key is not None:
             return
         of = [*_put_together(inside)]
+        parts = (self.reader._parts.at(_uncast(x)) for x in of)
+        if any(p is not None for p in parts) or any(map(self.reader._times.cut, of)):
+            return
         columns = [self.reader._column(_uncast(x)) for x in of]
-        if any(c is None for c in columns) or any(map(self.reader._times.cut, of)):
+        if any(c is None for c in columns):
             return
         named = {(c.table, c.column) for c in columns if c is not None}
         if len(named) > 1 and len({table for table, _ in named}) == 1:
@@ -1551,11 +1590,12 @@ class _Figures:
         """The value a share of the rows lie below: the median, or a percentile kept."""
         share = self._constant(at)
         name = _NAMED_SHARES.get(exact(share)) if share is not None else None
+        part = self.reader._parts.at(_uncast(_open(of)))
         if share is not None:  # the 0.9 of the words' "90th", said by which one it is
             self.reader.free.add(exact(share))
             self.reader.numbers.add(exact(share) * 100)
         column = self.reader._column(_uncast(_open(of)))
-        if name is None or column is None:
+        if name is None or column is None or (part and not self.reader._parts.is_number(of)):
             raise NotComputed(self.reader._written(e))
         return self._over(column.table, kept, aggregation=name, column=column.column)
 
@@ -1563,7 +1603,10 @@ class _Figures:
         """MAX_BY(x, y): the x of the row of the last y."""
         column = self.reader._column(_uncast(_open(e.this)))
         by = self.reader._column(_uncast(_open(e.expression)))
+        parts = [self.reader._parts.at(_uncast(x)) for x in (e.this, e.expression)]
         if column is None or by is None or column.table != by.table or e.args.get("count"):
+            raise NotComputed(self.reader._written(e))
+        if any(p is not None for p in parts):  # of a day with several rows no one is its last
             raise NotComputed(self.reader._written(e))
         return self._over(
             column.table,
@@ -1615,7 +1658,9 @@ def told_as(view: KnowledgeSnapshot, table: str, column: str) -> Literal["day", 
     """What a column's values tell: a day, or a time of one, as the compiler reads them (a text
     whose form was not measured is of days); None: neither."""
     of = next(t for t in view.tables if t.id == table)
-    known = next(c for c in of.columns if c.name == column)
+    known = next((c for c in of.columns if c.name == column), None)
+    if known is None:
+        return None  # a part of a date, which is none
     kind, form = value_kind(known.type), date_form(of, known)
     if kind == "timestamp" or form in ("iso_time", "compact_time"):
         return "time"
@@ -1638,6 +1683,14 @@ class _When:
 
     def later(self, by: _Length) -> _When:
         return replace(self, days=self.days + by[0], clock=self.clock + by[1])
+
+
+# What says a month's state, where a table keeps one for each day.
+_OF_A_MONTH = (
+    "The record that stands for a month is the last one in it, MAX_BY(value, day), and which month "
+    "is the question's; of several things that each have one, it is an aggregate of each one's, "
+    "SUM(EACH(key, MAX_BY(value, day))) for their total"
+)
 
 
 @dataclass
@@ -1663,12 +1716,15 @@ class _Times:
                 "the time of day a question is asked at is not known: count by days, with "
                 "CURRENT_DATE and DATE(x)"
             )
+        if (part := self.reader._parts.at(e)) is not None:
+            if part.way == "first":
+                raise NotComputed(self.reader._written(e))
+            return None
         if isinstance(e, exp.LastDay):
             raise NotRead(
-                f"{self.reader._written(e)}: no row is held against the end of its month. The "
-                "record that stands for a month is the last one in it, MAX_BY(value, day), and "
-                "which month is the question's; of several things that each have one, it is an "
-                "aggregate of each one's, SUM(EACH(key, MAX_BY(value, day))) for their total"
+                f"{self.reader._written(e)}: a date is held against the end of its own month, "
+                "DATE(x) = LAST_DAY_OF_MONTH(x), and against another's by the months of the two, "
+                f"DATE_TRUNC('month', a) <= DATE_TRUNC('month', b). {_OF_A_MONTH}"
             )
         if isinstance(e, exp.TimestampTrunc):
             raise NotComputed(self.reader._written(e))

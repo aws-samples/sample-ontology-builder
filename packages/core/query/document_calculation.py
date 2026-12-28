@@ -109,7 +109,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Context, Decimal
 from itertools import pairwise, permutations
@@ -121,6 +121,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from core.bedrock import EXPLORING_ANSWER_TOKENS
 from core.documents.definition_rules import LimitSaid, Rule, limits_said
 from core.knowledge.codes_told import places_read, places_told
+from core.knowledge.date_parts import with_parts
 from core.knowledge.days import day_of
 from core.knowledge.definition_structure import _counts_rows, catalog_names
 from core.knowledge.document_definitions import (
@@ -142,7 +143,7 @@ from core.knowledge.model import MODEL, ColumnKnowledge, KnowledgeSnapshot, Tabl
 from core.knowledge.written_formula import Node, arithmetic_of, checked, numbers_of
 from core.knowledge.written_scales import swapped
 from core.prompts import text
-from core.query import asked_relations, document_one_row
+from core.query import asked_relations, document_dates, document_one_row
 from core.query.context import converse_within
 from core.query.document_days import State, added_up, days_of
 from core.query.document_held import document_id
@@ -835,6 +836,18 @@ class Reading:
     one_row: OneRow | None = None
     # The units the catalog keeps the columns it reads in.
     kept_in: frozenset[str] = frozenset()
+    # The columns it names for parts of dates, each with the date it is of.
+    dates: document_dates.Dates = field(default_factory=dict)
+
+    def columns(self) -> list[tuple[str, str]]:
+        """Each column it reads, by its table, once and in order: of a part of a date the date's
+        own, which is what the catalog and the documents say something of."""
+        read_ = (column for p in self.parts() for column in _read_columns(p))
+        return list(dict.fromkeys(map(self.own, read_)))
+
+    def own(self, column: tuple[str, str]) -> tuple[str, str]:
+        of = self.dates.get(column)
+        return column if of is None else (of.table, of.column)
 
     def parts(self) -> list[BaseModel]:
         """What it computes, to be walked."""
@@ -883,8 +896,9 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
         tuple(limits),
         reader.over,
         reader.one_row,
+        dates=dict(reader.dates),
     )
-    read_ = {column for p in reading.parts() for column in _read_columns(p)}
+    read_ = {*reading.columns()}
     units = (c.unit for t in view.tables for c in t.columns if c.unit and (t.id, c.name) in read_)
     return replace(reading, kept_in=frozenset(units))
 
@@ -1786,6 +1800,7 @@ def held_to_words(
         return [Fault("form", f"kind is {record.kind}, but its field is not written")]
     if (lack := _with_one_row(reading)) is not None:
         return ReadCalculation(why="open", lacks=[lack, *limits], written_with=written_with)
+    view = with_parts(view, {name for _, name in reading.dates})
     words = Words(d.word, own_words(d), theirs, whole)
     things = None
     if reading.limits or reading.over is not None:
@@ -1858,6 +1873,7 @@ def held_to_words(
         *_called(reading, whole),
         *_rest(reading, whole),
         *_values(view, d, named, reading, known, meant, [r.quote or r.says for r in carried]),
+        *_dates_unsaid(reading, known, answered),
         *_quoted_of_another(view, reading),
         *_of_another(view, (d, *named), reading, rules, use, named_codes),
         *_unheld(view, reading),
@@ -1886,7 +1902,7 @@ def held_to_words(
         held=held.model_dump(mode="json"),
         left_out=_left_out(reading),
         grounds=_grounds(view, d, named, reading, shortened, whole),
-        in_letters=_in_letters(reading, whole, _needed(reading, meant)),
+        in_letters=_in_letters(reading, whole, _needed(reading, meant) | _of_dates(reading)),
         written_with=written_with,
         carried=_of_rules(held, theirs, rules, use),
         checks=CHECKS,
@@ -2034,8 +2050,7 @@ def _one_row_astray(
     if row.among and among not in _letters(words.whole):
         told = f"`among_said` quotes what the words do not say: {said.among_said!r}"
         return [Fault("misquoted", told)]
-    read_ = {column for p in reading.parts() for column in _read_columns(p)}
-    found = document_one_row.astray(view, row, [said.quote, *holding], words, read_)
+    found = document_one_row.astray(view, row, [said.quote, *holding], words, {*reading.columns()})
     found = found or document_one_row.undecided(view, row, reading.parts())
     return [Fault(*told) for told in found]
 
@@ -2068,9 +2083,8 @@ def _whose_rows(view: KnowledgeSnapshot, reading: Reading, words: str) -> str:
     from core.query.plan.resolve_tables import candidate_paths
 
     columns: dict[str, set[str]] = {}
-    for part in reading.parts():
-        for table, column in _read_columns(part):
-            columns.setdefault(table, set()).add(column.rpartition(".")[2].casefold())
+    for table, column in reading.columns():
+        columns.setdefault(table, set()).add(column.rpartition(".")[2].casefold())
     whole = [t for t in columns if all(o == t or candidate_paths(view, t, o) for o in columns)]
     if not whole:
         return next(iter(columns), "")
@@ -2220,7 +2234,7 @@ def _how_said(
         return []
     clause = reading.record.says_how or ""
     pieces = [x for x in map(_letters, re.split(r"\.{3}|\u2026", clause)) if x]
-    read_ = {column for p in reading.parts() for column in _read_columns(p)}
+    read_ = {*reading.columns()}
     codes = {
         _letters(label.meaning)
         for t in view.tables
@@ -2371,11 +2385,13 @@ def _quoted(statement: DocumentDefinition, headings: Mapping[str, str]) -> str:
 
 def _counted_by(reading: Reading) -> set[date]:
     """The days a condition of the reading is on, or a time is counted from or to, and those
-    beside them: until the 31st is before the 1st."""
+    beside them: until the 31st is before the 1st. Of a month or a year, those it begins and
+    ends at."""
     within = [m for p in reading.parts() for _, m in _walk(p)]
     conditions = [m for m in within if isinstance(m, Condition)]
     on = {day for m in conditions for v in _each(m.value) if (day := day_of(v))}
     on |= {m.day for m in within if isinstance(m, Moment) and m.day is not None}
+    on |= document_dates.days_of(document_dates.kept_by(reading.parts(), reading.dates))
     return {day + timedelta(days=n) for day in on for n in (-1, 0, 1)}
 
 
@@ -2539,7 +2555,7 @@ def _codes_unread(
     says nowhere else, is in that clause in the other too."""
     from core.query.definition_choice import definitions_said
 
-    read_ = {column for p in reading.parts() for column in _read_columns(p)}
+    read_ = {*reading.columns()}
     keys = {name.rpartition(".")[2] for _, name in read_ if "." in name}
     places: dict[str, set[tuple[str, str]]] = defaultdict(set)
     under_key: set[str] = set()
@@ -2623,7 +2639,9 @@ def _column_alone(d: DocumentDefinition, reading: Reading) -> bool:
     if reading.one_row is not None:
         return False
     if reading.figure is not None:
-        return reading.figure.column is not None or _of_some_rows(reading.figure)
+        of = reading.figure.column  # the hour of a call is made of its time
+        alone = of is not None and (of.table, of.column) not in reading.dates
+        return alone or _of_some_rows(reading.figure)
     own = own_words(d)
     if len(reading.measures) != 1 or not any(
         c.why != "part_of_a_name" and c.quote in own for c in reading.record.left_out
@@ -2845,7 +2863,7 @@ def _without_written(
     for n in reversed(figures_said(words)):
         if exact(n.value) in written:
             words = f"{words[: n.start]} {words[n.end :]}"
-    read_ = {column for p in reading.parts() for column in _read_columns(p)}
+    read_ = {*reading.columns()}
     names = {
         re.sub(r"[\W_]", "", n.casefold())
         for t in view.tables
@@ -2921,9 +2939,9 @@ def _numbers(
         faults.append(Fault("number_invented", told))
     asked = own
     counted = _counted_by(reading)
-    for written_day, day in _dated(own):  # said by the condition on it
-        if day in counted:
-            asked = asked.replace(written_day, " ")
+    for (start, end), day in sorted(day_places(own), reverse=True):
+        if day in counted:  # said by the condition on it: a month with its year, by its first
+            asked = f"{asked[:start]} {asked[end:]}"
     # Without its year too, which other words have to write for the condition to stand.
     within = {(day.month, day.day) for day in counted}
     for written_day, at in _dated_in_a_year(asked):
@@ -2967,6 +2985,7 @@ def _numbers(
     percent = {Decimal(n): Decimal(n) / 100 for n in _SHARE.findall(asked)}
     put_on = _signed_shares(asked)
     units = _in_another_unit(reading, own)
+    written |= document_dates.numbers_used(*_kept_and_said(reading, own))
     unused = sorted(
         n
         for n in written_numbers(_PLACED.sub(" ", asked))
@@ -3144,9 +3163,67 @@ def _ways_written(words: str) -> tuple[set[Decimal], set[Decimal]]:
 
 
 def _needed(reading: Reading, meant: Set[Code]) -> set[Decimal]:
-    """The numbers a reading writes that words have to say."""
-    needed = {n for p in reading.parts() for _, m in _walk(p) for n in _uncoded(m, meant)}
+    """The numbers a reading writes that words have to say: those of the parts of dates are
+    looked for as what they are (_dates_unsaid)."""
+    needed = {
+        n
+        for p in reading.parts()
+        for _, m in _walk(p)
+        if not _of_a_date(reading, m)
+        for n in _uncoded(m, meant)
+    }
     return (needed - _structural(reading) - reading.free) | reading.lengths
+
+
+def _of_a_date(reading: Reading, m: BaseModel) -> bool:
+    """Whether it is a condition on a part of a date."""
+    return isinstance(m, Condition) and (m.table, m.column) in reading.dates
+
+
+def _of_dates(reading: Reading) -> set[Decimal]:
+    """The numbers its conditions on parts of dates write."""
+    every = (m for p in reading.parts() for _, m in _walk(p))
+    return {n for m in every if _of_a_date(reading, m) for n in own_numbers(m)}
+
+
+def _kept_and_said(
+    reading: Reading, words: str
+) -> tuple[list[document_dates.Kept], document_dates.Said]:
+    """The values it holds parts of dates to, and what `words` say of such."""
+    kept = document_dates.kept_by(reading.parts(), reading.dates)
+    if not kept:
+        return [], document_dates.Said(set(), set(), set(), set(), set())
+    clock, rest = document_dates.times_written(words)
+    flat = _flat(words)
+    quoted = [
+        (c.table, c.column, c.value)
+        for c in reading.record.codes
+        if (said := _flat(c.words)) and said in flat
+    ]
+    return kept, document_dates.Said(
+        _said(rest),
+        {exact(n.value) for n in _spelled(reading, words)},
+        clock,
+        _days_said(words),
+        document_dates.quoted_for(quoted, reading.dates),
+    )
+
+
+def _dates_unsaid(reading: Reading, words: str, answered: Set[str]) -> list[Fault]:
+    """The parts of dates it keeps rows by that `words` do not say, and two dates it holds
+    against each other by their month alone, which the words may mean of the same year."""
+    faults = []
+    if lacking := document_dates.unsaid(*_kept_and_said(reading, words)):
+        faults.append(Fault("date_part_unsaid", document_dates.told(lacking)))
+    alone = document_dates.of_any_year(reading.parts(), reading.dates)
+    if asked := [x for x in alone if x not in answered]:
+        told = (
+            f"{'; '.join(asked)}: so of two dates years apart. The month a date is of, with its "
+            "year, is DATE_TRUNC('month', x), and its day DATE(x). Where the words mean the month, "
+            "the quarter or the day of whichever year, write the same again"
+        )
+        faults.append(Fault("date_part_alone", told, frozenset(asked)))
+    return faults
 
 
 def _left_out(reading: Reading) -> list[str]:
@@ -3636,10 +3713,9 @@ def _begins(code: str, words: str) -> bool:
 
 def _columns_said(view: KnowledgeSnapshot, reading: Reading) -> list[tuple[tuple[str, str], str]]:
     """What the documents say of each column a reading reads, by the column's own name."""
-    read_ = dict.fromkeys(column for p in reading.parts() for column in _read_columns(p))
     return [
         (column, each["says"])
-        for column in read_
+        for column in reading.columns()
         for each in documents_say(view, *column).get("document_says", [])
     ]
 
@@ -3668,10 +3744,11 @@ def _grounds(
     """What the reading took from the data and not from the words (`whole`), as it is kept for
     whoever reviews it: a column it reads for a name of the written formula that no column has,
     where the source gives the column that name, a column it reads that a document says of by
-    its own name, a code read as the short form of its words, and a number added up over its
-    days as the catalog alone tells of it."""
+    its own name, a code read as the short form of its words, the words read as a day of the
+    week, a month or a time, and a number added up over its days as the catalog alone tells of
+    it."""
     names = {t.id: t.name for t in view.tables}
-    read_ = dict.fromkeys(column for p in reading.parts() for column in _read_columns(p))
+    read_ = reading.columns()
     held = {c.name.rpartition(".")[2].casefold() for t in view.tables for c in t.columns}
     words = "\n".join(_written(d, named, set())).replace("\\_", "_")
     told = [n for n in dict.fromkeys(_NAME.findall(words)) if n.casefold() not in held]
@@ -3689,6 +3766,15 @@ def _grounds(
         f"{names.get(table, table)}.{column} = {value}: {words}"
         for (table, column, value), words in shortened.items()
         if (table, column) in read_
+    ]
+    kept = {(k.of.table, k.of.column, k.value) for k in _kept_and_said(reading, whole)[0]}
+    said += [
+        f"{names[of]}.{column} = {value}: {' '.join(c.words.split())}"
+        for c in reading.record.codes
+        for of, column, value in document_dates.quoted_for(
+            [(c.table, c.column, c.value)], reading.dates
+        )
+        if (of, column, value) in kept
     ]
     adds = (reading.record.days_added or "").strip()
     if adds and not _written_in(adds, _flat(whole)):
@@ -3770,6 +3856,8 @@ def _unsaid(
         for _, m in _walk(p):
             if isinstance(m, Mapped):
                 values = [n.value for n in m.numbers]
+            elif _of_a_date(reading, m):  # looked for as what it is (_dates_unsaid)
+                continue
             elif isinstance(m, Condition) and (m.table, m.column) not in flags:
                 values = [x for v in _each(m.value) if not _is_number(v) for x in _pieces(m, v)]
             elif isinstance(m, Moment) and m.day is not None and m.day not in days:
@@ -3811,7 +3899,10 @@ def _of_another(
         shortened = _shortened(view, reading, named_codes, words)
         meant = _meant(reading, named_codes, words) | shortened.keys()
         numbers = _needed(reading, meant) - _says(reading, words)
-        return numbers, _unsaid(view, reading, words, meant)
+        values = _unsaid(view, reading, words, meant)
+        for k in document_dates.unsaid(*_kept_and_said(reading, words)):
+            values[f"{k.of.said} {k.value}"] = None
+        return numbers, values
 
     its_own = [own_words(o) for o in defined]
     its_own += [r.words() for n, r in carried.items() if n not in theirs]
@@ -3847,9 +3938,9 @@ def _wordless(view: KnowledgeSnapshot, reading: Reading) -> dict[str, None]:
             if isinstance(m, Condition) and (
                 m.op in ("is null", "is not null") or (m.table, m.column) in flags
             ):
-                found[m.column] = None
+                found[reading.own((m.table, m.column))[1]] = None
             elif isinstance(m, ColumnsCompared):
-                found[m.column.column] = None
+                found[reading.own((m.column.table, m.column.column))[1]] = None
     return found
 
 
