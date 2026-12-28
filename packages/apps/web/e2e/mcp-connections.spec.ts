@@ -1,4 +1,26 @@
 import { expect, test } from '@playwright/test';
+import { showcase } from './showcase';
+
+test('the way to the connections stands apart from the text above it', async ({ page }) => {
+  const name = 'Connect dialog';
+  const { id } = await (await page.request.post('/api/projects', { data: { name } })).json();
+  try {
+    await showcase(page, id);
+    await page.goto(`/projects/${id}`);
+    await page.getByRole('button', { name: /^계정:/ }).click();
+    await page.getByRole('button', { name: '앱에 연결' }).click();
+    const dialog = page.getByRole('dialog');
+    const text = dialog.getByRole('tabpanel');
+    const link = dialog.getByRole('link', { name: '내 앱 연결 관리' });
+    const [above, below] = [(await text.boundingBox())!, (await link.boundingBox())!];
+    expect(below.y - (above.y + above.height)).toBeGreaterThanOrEqual(12);
+    const color = (at: typeof link) => at.evaluate((el) => getComputedStyle(el).color);
+    expect(await color(link)).not.toBe(await color(text));
+  } finally {
+    await page.request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+  }
+});
+
 for (const width of [1440, 390]) {
   test(`connections are managed without an active project at ${width}px`, async ({
     page,

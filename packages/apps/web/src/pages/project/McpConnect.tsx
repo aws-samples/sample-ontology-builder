@@ -1,4 +1,4 @@
-import { Cable } from 'lucide-react';
+import { ArrowRight, Cable } from 'lucide-react';
 import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -117,7 +117,10 @@ export function McpConnect({ projectId }: { projectId: string }) {
                 onRevoked={() => setQuickRevision((value) => value + 1)}
               />
             )}
-            <a href="/connections">{t('mcp.oauth.manage')}</a>
+            <a className="mcp-manage-link" href="/connections">
+              {t('mcp.oauth.manage')}
+              <ArrowRight size={14} aria-hidden="true" />
+            </a>
           </div>
         </Dialog>,
         document.body,

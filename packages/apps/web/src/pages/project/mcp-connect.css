@@ -12,6 +12,18 @@
   margin-top: 24px;
 }
 
+.mcp-manage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 18px;
+  color: var(--link);
+}
+
+.mcp-manage-link:hover {
+  text-decoration: underline;
+}
+
 .header-mcp-connect {
   display: flex;
   align-items: center;
