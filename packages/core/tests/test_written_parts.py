@@ -430,12 +430,52 @@ def test_the_days_and_the_hours_of_each_things_rows_are_counted_over_them():
         (f"{LIT} = LAST_DAY_OF_MONTH({LIT})", "Write DATE\\(x\\)"),
         # Against the end of another's month: by the months of the two.
         (f"DATE({LIT}) <= LAST_DAY_OF_MONTH({DUE})", "by the months of the two"),
+        (f"DATE({LIT}) = LAST_DAY_OF_MONTH({DUE})", "by the months of the two"),
         (f"DATE_DIFF('day', {LIT}, LAST_DAY_OF_MONTH({DUE})) = 0", "by the months of the two"),
     ],
 )
 def test_what_no_part_of_a_date_is_or_can_be_is_told(sql, told):
     with pytest.raises(NotRead, match=told):
         Reader(POTTERY).rows(sql)
+
+
+@pytest.mark.parametrize(
+    ("kept", "of_one_day"),
+    [
+        ({"key_columns": ["kiln_id", "seen_on"], "key_verified": True}, True),
+        (
+            {
+                "time_character": "periodic",
+                "grain_columns": ["kiln_id", "seen_on"],
+                "key_columns": ["count_id"],
+                "key_verified": True,
+            },
+            True,
+        ),
+        # A key nobody found to hold says nothing of its rows, and rows of any day are none's.
+        ({"key_columns": ["kiln_id", "seen_on"]}, False),
+        ({"key_columns": ["count_id"], "key_verified": True}, False),
+    ],
+)
+def test_where_a_row_is_the_record_of_one_day_the_last_of_a_month_is_not_its_last_day(
+    kept, of_one_day
+):
+    """The stock at the end of a month is that of the last day it was counted on."""
+    columns = [
+        column("count_id", "string", "identifier"),
+        column("kiln_id", "string", "identifier"),
+        column("seen_on", "date", "time"),
+        column("jars", "bigint", "measure"),
+    ]
+    reader = Reader(snapshot([table("pottery.stock", columns, **kept)]))
+    sql = "stock.seen_on = LAST_DAY_OF_MONTH(stock.seen_on)"
+    if of_one_day:
+        with pytest.raises(NotRead, match="a row is the record of one day"):
+            reader.rows(sql)
+        return
+    last = reader.rows(sql)
+    assert isinstance(last, Condition)
+    assert (last.column, last.op, last.value) == ("seen_on.days_left_in_month", "=", "0")
 
 
 def test_a_night_turned_round_is_told_beside_a_number_of_each_thing():

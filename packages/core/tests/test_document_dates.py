@@ -19,6 +19,7 @@ from core.knowledge.document_definitions import DocumentDefinition, ReadCalculat
 from core.knowledge.model import TermKnowledge
 from core.query import document_calculation as dc
 from core.query.answer import answer
+from core.query.document_dates import OfDate, quoted_for
 from core.query.held import HeldDefinition
 
 OF, KILNS = "FROM pottery.firings", "FROM pottery.kilns"
@@ -270,6 +271,7 @@ def test_classes_are_told_by_hours_as_rows_are():
         ("lit on the 5th of a month", f"DAY({LIT}) = 6", False),
         ("lit on the last 3 days of a month", "{left} < 3", True),
         ("lit on the last 3 days of a month", "{left} <= 2", False),
+        ("lit on the last day of a month with 0 jars", CLOSING, False),
         ("lit at 10:01 on the 5th", f"DAY({LIT}) = 1", False),
         ("lit in 2026", f"YEAR({LIT}) = 2026", True),
         ("lit in 2026", f"YEAR({LIT}) = 2025", False),
@@ -285,6 +287,7 @@ def test_classes_are_told_by_hours_as_rows_are():
         ("lit from April 15, 2026", f"DATE_FORMAT({LIT}, '%Y-%m') >= '2026-04'", False),
         ("lit on 2026-05-31", f"DATE_FORMAT({LIT}, '%Y-%m-%d') = '2026-05-31'", True),
         ("lit on 2026-05-31", f"DATE_FORMAT({LIT}, '%Y-%m-%d') = '2026-05-30'", False),
+        ("lit on 2026-05-30", f"DATE_FORMAT({LIT}, '%Y-%m-%d') = '2026-05-31'", False),
     ],
 )
 def test_a_value_is_said_by_what_the_words_write_of_it(said, condition, so):
@@ -305,6 +308,28 @@ def test_midnight_and_noon_are_said_in_letters():
     assert isinstance(found, ReadCalculation) and found.in_letters == {"noon": 12}
     # Or quoted for the hour they mean, as for any other part.
     assert codes_of(read_as(d, wrote | {"codes": [means(12, "noon")]})) == []
+
+
+@pytest.mark.parametrize(
+    ("said", "thirteenth"),
+    [
+        ("A blessed firing is one lit on the thirteenth of a month.", "the thirteenth"),
+        ("고사 소성은 매달 열사흘에 불을 붙인 소성입니다.", "열사흘"),
+        ("祈願の焼成とは、毎月十三日に火を入れた焼成をいいます。", "十三日"),
+    ],
+)
+def test_a_day_of_the_month_is_said_in_letters(said, thirteenth):
+    d = definition("Such firings", said)
+    wrote = where(f"DAY({LIT}) = 13")
+    assert codes_of(read_as(d, wrote)) == ["date_part_unsaid"]
+    told = {"numbers": [{"words": thirteenth, "value": 13}]}
+    assert codes_of(read_as(d, wrote | told)) == []
+
+
+def test_words_are_quoted_for_the_date_of_their_own_table():
+    dates = {("shop.a", "at.day_of_week"): OfDate("shop.a", "at", "day_of_week", "a.at")}
+    assert quoted_for([("shop.a", "a.at", "06")], dates) == {("shop.a", "at", "6")}
+    assert not quoted_for([("shop.b", "b.at", "6"), ("shop.a", "a.due", "6")], dates)
 
 
 def test_a_number_the_words_write_beside_the_hours_is_still_asked_for():
