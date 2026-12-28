@@ -495,3 +495,37 @@ def test_what_a_definition_is_computed_from_is_sent_though_its_words_name_none_o
     assert needed_tables(known, [], other) == ({"d.stay"} if document else set())
     bare = known.model_copy(update={"terms": [term.model_copy(update={"held": None})]})
     assert needed_tables(bare, [], question) == set()
+
+
+@pytest.mark.parametrize("fields", [[], [JsonField(path=["fee"], kind="number", seen=9)]])
+def test_the_date_a_definition_reads_a_part_of_is_sent(fields):
+    """Its own words name no column: which hour, and that there is one, is told by the date."""
+    walk = table(
+        "d.walk",
+        [
+            column("walk_id", "string", "identifier"),
+            column("began", "timestamp", "time"),
+            column("ended", "timestamp", "time"),
+            *[column(f"x{i}", "string", "attribute") for i in range(30)],
+            column("extra", "string", "attribute", json_fields=fields),
+        ],
+    )
+    late = {"table": "d.walk", "column": "began.hour_of_day", "op": ">=", "value": "20"}
+    held = {"id": "doc:late0000", "term": "Late walk", "kind": "condition", "table": "d.walk",
+            "condition": late, "words": "a walk after dark", "whole": True}  # fmt: skip
+    term = TermKnowledge(
+        term="Late walk",
+        meaning="A walk after dark.",
+        source="document:guide",
+        added_by="document",
+        added_at=datetime.now(UTC),
+        held=HeldDefinition.model_validate(held).model_dump(mode="json"),
+    )
+    known = with_field_columns(snapshot([walk])).model_copy(update={"terms": [term]})
+    shown = detail(known, ["d.walk"], "How many late walks?", compact=True).table("d.walk")
+    names = {c.name for c in shown.columns}
+    assert "began" in names and len(names) < 12
+    assert not any(name.startswith("began.") for name in names)
+    bare = known.model_copy(update={"terms": []})
+    without = detail(bare, ["d.walk"], "How many late walks?", compact=True).table("d.walk")
+    assert names - {c.name for c in without.columns} <= {"began"}

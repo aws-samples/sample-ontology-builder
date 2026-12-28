@@ -4,6 +4,7 @@ from collections import defaultdict, deque
 from collections.abc import Iterable
 from typing import Any
 
+from core.knowledge.date_parts import own_name
 from core.knowledge.json_columns import FieldColumn, field_columns
 from core.knowledge.model import (
     ColumnKnowledge,
@@ -189,12 +190,13 @@ def joined_columns(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
 
 
 def _read_from(table: TableKnowledge, wanted: set[str], snapshot: KnowledgeSnapshot) -> set[str]:
-    """The JSON columns of `table` that a field `wanted`, or one whose codes a document
-    explains, is read from, where the field is no column of the table itself."""
-    if not any(c.json_fields for c in table.columns):
-        return set()
+    """The columns of `table` that what is `wanted` and is none of them is read from: the JSON
+    of a field, or of one whose codes a document explains, and the date of a part."""
     own = {c.name for c in table.columns}
-    return {
+    dates = {own_name(table, name) for name in wanted - own} & own
+    if not any(c.json_fields for c in table.columns):
+        return dates
+    return dates | {
         source.name
         for name, (source, _) in field_columns(table).items()
         if name not in own and (name in wanted or f"{table.id}.{name}" in snapshot._document_labels)
