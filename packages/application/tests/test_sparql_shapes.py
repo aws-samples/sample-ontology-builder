@@ -9,6 +9,7 @@ from datetime import date
 
 from application.questions.paths import sparql_path
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.rdf import column_property
 from core.query.sparql import dropped_projection, named_keys, ungrouped
 
 ROWS = "?r <urn:x:d> ?d . ?r <urn:x:a> ?a"
@@ -87,6 +88,59 @@ def test_the_path_refuses_both_before_asking_ontop_or_the_warehouse():
     got = run("월별 매출", SNAPSHOT)
     assert (got.status, len(translated), ran) == ("not_answerable", 1, [])
     assert got.message.startswith("[ontop.projection_dropped]")
+
+
+OF_LOANS = KnowledgeSnapshot(
+    **{
+        **SNAPSHOT.model_dump(),
+        "tables": [
+            {
+                "id": "lib.loans",
+                "source_id": "s",
+                "database": "lib",
+                "name": "loans",
+                "role": "event",
+                "columns": [
+                    {"name": "taken_at", "type": "timestamp(3)", "role": "time"},
+                    {"name": "late", "type": "boolean", "role": "code"},
+                ],
+            }
+        ],
+    }
+)
+LATE, TAKEN = (f"<{column_property(OF_LOANS, 'lib.loans', c)}>" for c in ("late", "taken_at"))
+LOANS = f"?r {LATE} ?late . ?r {TAKEN} ?taken"
+THIRTY = '"P30D"^^<http://www.w3.org/2001/XMLSchema#duration>'
+
+
+def test_an_expression_that_is_an_error_on_every_row_is_passed_on_before_it_is_asked():
+    """A moment plus thirty days is no value in SPARQL: the rows its FILTER keeps are none,
+    and so are its negation's, with nothing failing. Passed on by its code, and one hidden
+    under IF and COALESCE, whose every row would have been counted 0, with it."""
+    longer = f"?taken + {THIRTY} > NOW()"
+    for sparql in (
+        f"SELECT (COUNT(?r) AS ?n) WHERE {{ {LOANS} FILTER({longer}) }}",
+        f"SELECT (COUNT(?r) AS ?n) WHERE {{ {LOANS} FILTER(!({longer})) }}",
+        f"SELECT (SUM(COALESCE(IF({longer}, 1, 0), 0)) AS ?n) WHERE {{ {LOANS} }}",
+        f"SELECT (COUNT(?r) AS ?n) WHERE {{ {LOANS} FILTER(!(YEAR(?taken) = '2026')) }}",
+    ):
+        ran: list[str] = []
+        run, translated = path(sparql, "SELECT 1", ran)
+        got = run("30일 넘게 빌린 책", OF_LOANS)
+        assert (got.status, translated, ran) == ("not_answerable", [], []), got.message
+        assert got.failure_code == "sparql.never_computed"
+        assert got.message.startswith("[sparql.never_computed]")
+        # What was written goes with it, as with what the other checks pass on.
+        assert got.source is not None and "?r" in got.source
+
+
+def test_a_truth_written_as_text_is_asked_as_the_truth_it_says():
+    for written in ("'true'", "1"):
+        ran: list[str] = []
+        sparql = f"SELECT (COUNT(?r) AS ?n) WHERE {{ {LOANS} FILTER(?late = {written}) }}"
+        run, translated = path(sparql, "SELECT 1", ran)
+        run("늦은 대출 수", OF_LOANS)
+        assert translated == [sparql.replace(written, "true")]
 
 
 def test_sparql_that_fails_to_parse_twice_fails_the_path_coded_asking_ontop_nothing():

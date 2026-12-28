@@ -90,6 +90,7 @@ from core.query.sparql import (
     ungrouped,
     unmapped_namesakes,
 )
+from core.query.sparql_kinds import NEVER_COMPUTED, as_held, never_computed
 from core.query.text_match import insensitive_like
 from core.query.told_parts import Unheld, formulas_asked, in_hand, sparql_repair, sql_unheld
 from core.query.unrequired_properties import made_optional
@@ -336,11 +337,11 @@ def sparql_path(
                 tokens=tokens,
             )
         # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks; a
-        # column nothing requires is read under OPTIONAL, so a row without it is kept
+        # true or false is written as its column holds it (sparql_kinds); a column nothing
+        # requires is read under OPTIONAL, so a row without it is kept
         # (unrequired_properties).
-        written = written.model_copy(
-            update={"sparql": made_optional(snapshot, named_keys(written.sparql))}
-        )
+        held = as_held(snapshot, named_keys(written.sparql))
+        written = written.model_copy(update={"sparql": made_optional(snapshot, held)})
         if (
             repair is not None
             and repair[1] == TIME_AXIS_REPAIR
@@ -377,6 +378,20 @@ def sparql_path(
                     "값을 SELECT가 읽습니다(묶는 식은 GROUP BY (식 AS ?v)로 이름 붙여야 합니다)."
                 ),
                 failure_code=UNGROUPED,
+                tokens=tokens,
+            )
+        if never := never_computed(snapshot, written.sparql):
+            # An error on every row: its FILTER keeps none, its value is empty, and an IF
+            # or a COALESCE over it gives every row its other side. Nothing would fail,
+            # and what comes back is not what was asked.
+            return PathAnswer(
+                status="not_answerable",
+                source=written.sparql,
+                message=(
+                    f"[{NEVER_COMPUTED}] {'; '.join(never)}: 종류가 다른 값의 비교나 셈이라 "
+                    "SPARQL에서는 어느 행에서도 값이 되지 않습니다."
+                )[:500],
+                failure_code=NEVER_COMPUTED,
                 tokens=tokens,
             )
         if through:

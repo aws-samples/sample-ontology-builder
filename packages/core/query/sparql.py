@@ -1077,6 +1077,9 @@ _LITERAL_FORMS = {
 _DAY_OF_TIME = {"iso_time": "iso_date", "compact_time": "compact_date"}
 _DAY_BOUNDS = {">=", "<"}
 _T_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d")
+# What xsd:boolean writes true and false as: beside a column of them, each means one, and
+# is written so by the code (core/query/sparql_kinds.py as_held).
+TRUTHS = {"true": "true", "false": "false", "1": "true", "0": "false"}
 _FLIP = {">=": "<=", "<=": ">=", ">": "<", "<": ">", "=": "=", "!=": "!="}
 
 
@@ -1142,7 +1145,13 @@ def literal_mismatches(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
         text = value.datatype in (None, XSD.string)
         example = _example(table, column)
         where = f"{column.name} {op} {value.n3()}"
-        if kind.startswith(_NUMERIC_TYPES) and text:
+        if kind.startswith("boolean"):
+            if value.datatype != XSD.boolean and str(value).lower() not in TRUTHS:
+                said.append(
+                    f"{where}: {column.name}은(는) 참거짓 컬럼입니다. 따옴표 없이 true나 false로 "
+                    "쓰세요."
+                )
+        elif kind.startswith(_NUMERIC_TYPES) and text:
             said.append(f"{where}: {column.name}은(는) 숫자 컬럼입니다. 따옴표 없이 숫자로 쓰세요.")
         elif not kind.startswith(_NUMERIC_TYPES) and value.datatype in _NUMERIC_XSD:
             said.append(f"{where}: {column.name}은(는) 문자 컬럼입니다. 따옴표로 쓰세요.")
