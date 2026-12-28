@@ -142,6 +142,23 @@ test("a number for each value Knoria proposed is this analysis's assumption: nev
   );
 });
 
+test('a question with nothing to choose shows the field for its answer at once', async () => {
+  const open = question('지수');
+  open.answer!.clarification = {
+    kind: 'term',
+    reads_as: 'computed',
+    term: '위험 지수',
+    question: '"위험 지수"는 어떻게 계산하나요?',
+    options: [],
+  };
+  const { user } = setup([open, north]);
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  const words = screen.getByRole('textbox', { name: '위험 지수의 뜻' });
+  expect(words).toHaveAttribute('placeholder', expect.stringContaining('뜻을 문장으로'));
+  await user.type(words, '연체일 합계');
+  expect(screen.getByText('선택 완료 1 / 2')).toBeInTheDocument();
+});
+
 test('new questions and changed offers preserve unrelated drafts but invalidate review', async () => {
   const { user, props, rerender } = setup();
   await chooseBoth(user);

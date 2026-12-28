@@ -270,3 +270,25 @@ test("a number for each value Knoria proposed is this analysis's assumption: nev
   await userEvent.keyboard('{Enter}');
   expect(onReply).toHaveBeenCalledExactlyOnceWith({ option: 0, remember: false });
 });
+
+test('with nothing to choose there is only the answer to write, its hint in the field', async () => {
+  const open = {
+    ...asked,
+    answer: {
+      ...asked.answer,
+      clarification: { ...asked.answer!.clarification!, options: [] },
+    },
+  } as unknown as Question;
+  const onReply = vi.fn();
+  render(<ClarifyCard question={open} canReply busy={false} onReply={onReply} />);
+  expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+  const words = screen.getByRole('textbox', { name: '활성의 뜻' });
+  expect(words).toHaveAttribute('placeholder', expect.stringContaining('뜻을 문장으로'));
+  expect(words).not.toHaveFocus();
+  expect(screen.getByRole('button', { name: '답하기' })).toBeDisabled();
+  await userEvent.type(words, '30일 안에 접속한 사람{Enter}');
+  expect(onReply).toHaveBeenCalledExactlyOnceWith({
+    text: '30일 안에 접속한 사람',
+    remember: false,
+  });
+});

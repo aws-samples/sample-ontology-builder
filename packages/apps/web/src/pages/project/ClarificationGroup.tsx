@@ -16,6 +16,7 @@ import {
   clarificationOffer,
   clarificationReply,
   isPendingClarification,
+  ownWordsHint,
   type ClarificationDraft,
   type ClarificationOffer,
 } from './clarification-batch';
@@ -155,7 +156,8 @@ export function ClarificationGroup({
   const at = tabs.indexOf(active);
   const offer = offers.find((item) => item.question.id === active);
   const draft = offer ? current.drafts[offer.question.id] : undefined;
-  const about = offer?.snapshot.clarification && clarificationAbout(offer.snapshot.clarification);
+  const asked = offer?.snapshot.clarification;
+  const about = asked && clarificationAbout(asked);
   // Reuse a choice only after an explicit action, for identical questions about
   // the same value. Existing drafts and different meanings remain independent.
   const sameChoiceOffers =
@@ -438,49 +440,51 @@ export function ClarificationGroup({
                             )}
                           />
                         </div>
-                        <div
-                          className="clarification-group-options"
-                          role="radiogroup"
-                          aria-label={askedLead(
-                            label(
-                              offer.snapshot.clarification?.question ?? '',
-                              offer.question.question,
-                            ),
-                          )}
-                        >
-                          {offer.snapshot.clarification?.options.map((option, index) => (
-                            <label className="clarification-group-option" key={index}>
+                        {asked && asked.options.length > 0 && (
+                          <div
+                            className="clarification-group-options"
+                            role="radiogroup"
+                            aria-label={askedLead(
+                              label(
+                                offer.snapshot.clarification?.question ?? '',
+                                offer.question.question,
+                              ),
+                            )}
+                          >
+                            {asked.options.map((option, index) => (
+                              <label className="clarification-group-option" key={index}>
+                                <input
+                                  type="radio"
+                                  name={`${id}-${offer.question.id}`}
+                                  checked={draft.choice === index}
+                                  onChange={() => update({ choice: index })}
+                                />
+                                <span>
+                                  <strong>{option.label}</strong>
+                                  {option.description && <small>{option.description}</small>}
+                                  {option.refers.some((ref) => ref.values?.length) && (
+                                    <small>
+                                      {option.refers.flatMap((ref) => ref.values ?? []).join(', ')}
+                                    </small>
+                                  )}
+                                </span>
+                              </label>
+                            ))}
+                            <label className="clarification-group-option">
                               <input
                                 type="radio"
                                 name={`${id}-${offer.question.id}`}
-                                checked={draft.choice === index}
-                                onChange={() => update({ choice: index })}
+                                checked={draft.choice === 'text'}
+                                onChange={() => update({ choice: 'text' })}
                               />
                               <span>
-                                <strong>{option.label}</strong>
-                                {option.description && <small>{option.description}</small>}
-                                {option.refers.some((ref) => ref.values?.length) && (
-                                  <small>
-                                    {option.refers.flatMap((ref) => ref.values ?? []).join(', ')}
-                                  </small>
-                                )}
+                                <strong>
+                                  <PenLine size={13} aria-hidden="true" /> {t('clarify.ownWords')}
+                                </strong>
                               </span>
                             </label>
-                          ))}
-                          <label className="clarification-group-option">
-                            <input
-                              type="radio"
-                              name={`${id}-${offer.question.id}`}
-                              checked={draft.choice === 'text'}
-                              onChange={() => update({ choice: 'text' })}
-                            />
-                            <span>
-                              <strong>
-                                <PenLine size={13} aria-hidden="true" /> {t('clarify.ownWords')}
-                              </strong>
-                            </span>
-                          </label>
-                        </div>
+                          </div>
+                        )}
                         {sameChoiceOffers.length > 0 && (
                           <div className="clarification-group-shared">
                             <button type="button" onClick={applySameChoice}>
@@ -499,12 +503,12 @@ export function ClarificationGroup({
                             </span>
                           </div>
                         )}
-                        {draft.choice === 'text' && (
+                        {asked && draft.choice === 'text' && (
                           <OwnWordsField
                             rows={3}
-                            label={t('clarify.meaningOf', {
-                              term: offer.snapshot.clarification?.term ?? '',
-                            })}
+                            label={t('clarify.meaningOf', { term: asked.term })}
+                            // With nothing to choose there is only the answer to write.
+                            hint={asked.options.length ? undefined : t(ownWordsHint(asked))}
                             text={draft.text}
                             onChange={(text) => update({ text })}
                           />

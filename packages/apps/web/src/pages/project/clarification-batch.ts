@@ -40,6 +40,16 @@ export function clarificationAbout(clarification: Clarification) {
   return { relationship, proposal, keepable };
 }
 
+/** What to write in one's own words: a meaning, a way to connect, or the value to use. */
+export function ownWordsHint(clarification: Clarification) {
+  const { relationship, keepable } = clarificationAbout(clarification);
+  return keepable
+    ? 'clarify.ownWordsHint'
+    : relationship
+      ? 'clarify.ownRouteHint'
+      : 'clarify.ownChoiceHint';
+}
+
 export function clarificationOffer(question: Question): ClarificationOffer | undefined {
   if (
     question.withheld ||

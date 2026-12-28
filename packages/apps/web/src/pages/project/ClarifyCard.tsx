@@ -10,7 +10,7 @@ import { OwnWordsField } from './OwnWordsField';
 import { readScopeSelection, ScopeSelectionCard } from './ScopeSelectionCard';
 import { useChoiceSubmission } from './useChoiceSubmission';
 import { useChoiceDrafts } from './ChoiceDrafts';
-import { clarificationAbout, clarificationOffer } from './clarification-batch';
+import { clarificationAbout, clarificationOffer, ownWordsHint } from './clarification-batch';
 
 export function ClarifyCard({
   snapshot,
@@ -71,7 +71,8 @@ function SingleClarifyCard({
   const [write, setWrite] = useState(false);
   const { sent, retry, submitted, begin } = useChoiceSubmission(question.status, busy, failed);
   if (!clarification) return null;
-  const { relationship, proposal, keepable } = clarificationAbout(clarification);
+  const { proposal, keepable } = clarificationAbout(clarification);
+  const hint = t(ownWordsHint(clarification));
   const answered = question.status === 'clarified' || sent;
   const readonly = !canReply || answered;
   type Choice = number | 'text';
@@ -183,82 +184,80 @@ function SingleClarifyCard({
           />
         )}
       </p>
-      <div
-        className="clarify-options"
-        role="radiogroup"
-        aria-label={askedLead(clarification.question)}
-      >
-        {clarification.options.map((option, index) => (
+      {/* With nothing to choose there is only the answer to write. */}
+      {clarification.options.length > 0 && (
+        <div
+          className="clarify-options"
+          role="radiogroup"
+          aria-label={askedLead(clarification.question)}
+        >
+          {clarification.options.map((option, index) => (
+            <button
+              key={option.label}
+              ref={(el) => {
+                options.current[index] = el;
+              }}
+              type="button"
+              role="radio"
+              data-choice={index}
+              aria-checked={choice === index}
+              tabIndex={stop === index ? 0 : -1}
+              disabled={readonly}
+              className="clarify-option"
+              onClick={() => choose(index)}
+            >
+              <span className="clarify-key">{index + 1}</span>
+              <span className="clarify-body">
+                <strong>{option.label}</strong>
+                {option.description && <small>{option.description}</small>}
+                {/* The values an option means are the data's own; its tables and columns
+                    are ids, said by their labels in the option's words (the server's
+                    shown_clarification), never here. */}
+                {option.refers.some((ref) => ref.values?.length) && (
+                  <span className="clarify-refers">
+                    {option.refers
+                      .filter((ref) => ref.values?.length)
+                      .map((ref, i) => (
+                        <code key={i}>{ref.values?.join(', ')}</code>
+                      ))}
+                  </span>
+                )}
+              </span>
+              {choice === index && <Check size={15} aria-hidden="true" />}
+            </button>
+          ))}
           <button
-            key={option.label}
             ref={(el) => {
-              options.current[index] = el;
+              options.current[clarification.options.length] = el;
             }}
             type="button"
             role="radio"
-            data-choice={index}
-            aria-checked={choice === index}
-            tabIndex={stop === index ? 0 : -1}
+            data-choice="text"
+            aria-checked={choice === 'text'}
+            tabIndex={stop === 'text' ? 0 : -1}
             disabled={readonly}
             className="clarify-option"
-            onClick={() => choose(index)}
+            onClick={() => {
+              choose('text');
+              setWrite(true);
+            }}
           >
-            <span className="clarify-key">{index + 1}</span>
-            <span className="clarify-body">
-              <strong>{option.label}</strong>
-              {option.description && <small>{option.description}</small>}
-              {/* The values an option means are the data's own; its tables and columns
-                  are ids, said by their labels in the option's words (the server's
-                  shown_clarification), never here. */}
-              {option.refers.some((ref) => ref.values?.length) && (
-                <span className="clarify-refers">
-                  {option.refers
-                    .filter((ref) => ref.values?.length)
-                    .map((ref, i) => (
-                      <code key={i}>{ref.values?.join(', ')}</code>
-                    ))}
-                </span>
-              )}
+            <span className="clarify-key">
+              <PenLine size={13} aria-hidden="true" />
             </span>
-            {choice === index && <Check size={15} aria-hidden="true" />}
+            <span className="clarify-body">
+              <strong>{t('clarify.ownWords')}</strong>
+              <small>{hint}</small>
+            </span>
           </button>
-        ))}
-        <button
-          ref={(el) => {
-            options.current[clarification.options.length] = el;
-          }}
-          type="button"
-          role="radio"
-          data-choice="text"
-          aria-checked={choice === 'text'}
-          tabIndex={stop === 'text' ? 0 : -1}
-          disabled={readonly}
-          className="clarify-option"
-          onClick={() => {
-            choose('text');
-            setWrite(true);
-          }}
-        >
-          <span className="clarify-key">
-            <PenLine size={13} aria-hidden="true" />
-          </span>
-          <span className="clarify-body">
-            <strong>{t('clarify.ownWords')}</strong>
-            <small>
-              {keepable
-                ? t('clarify.ownWordsHint')
-                : relationship
-                  ? t('clarify.ownRouteHint')
-                  : t('clarify.ownChoiceHint')}
-            </small>
-          </span>
-        </button>
-      </div>
+        </div>
+      )}
       {choice === 'text' && !answered && (
         <OwnWordsField
           rows={2}
           autoFocus={write}
           label={t('clarify.meaningOf', { term: clarification.term })}
+          hint={clarification.options.length ? undefined : hint}
           text={text}
           disabled={readonly}
           onChange={updateText}
