@@ -8,7 +8,6 @@ from dataclasses import replace
 from datetime import date
 
 import pytest
-from oracle.engine import differ
 from pydantic import TypeAdapter, ValidationError
 from sqlglot import exp, parse_one
 from test_query_semantics import (
@@ -308,36 +307,6 @@ def test_of_two_ways_to_the_row_each_belongs_to_the_one_written_is_followed():
     assert kept(by(after.id), known, held) == "2"
     unsaid = made(">=", 15, average, of="tour.stops", by=whose)
     assert refused(unsaid, known) == "path.ambiguous"
-
-
-def test_of_two_relations_to_the_subject_the_rows_are_of_it_by_the_one_named():
-    """Who led a trip, and who went second; a question of the trips themselves says neither."""
-    trips = TRIPS.model_copy(
-        update={"columns": [*TRIPS.columns, column("second_id", "string", "identifier")]}
-    )
-    second = join("tour.trips", "tour.guides", ("second_id", "guide_id")).model_copy(
-        update={"id": "the second guide"}
-    )
-    known = snapshot([GUIDES, trips, STOPS], [OF_GUIDE, second, OF_TRIP])
-    went = ["g4", "g4", None, "g1", "g2", "g4", "gone"]
-    held = {
-        **ROWS,
-        "tour.trips": [(*t, g) for t, g in zip(ROWS["tour.trips"], went, strict=True)],
-    }
-
-    def by(name: str, **more) -> RowsIn:
-        of = {"table": "tour.trips", "column": name}
-        return made(">=", 2, TRIP_COUNT, by=of, **more)
-
-    assert (kept(by("guide_id"), known, held), kept(by("second_id"), known, held)) == ("1", "4")
-    assert kept(by("second_id", present=False), known, held) == "1235"
-    assert refused(made(">=", 2, TRIP_COUNT), known) == "rows_in.tie"
-    for of in ("tour.trips", "tour.stops"):
-        rows = Measure(table=of, aggregation="count", label="rows")
-        spec = QuerySpec(answerable=True, measures=[rows], rows_in=[by("second_id")])
-        assert differ(known, spec, held).refusal.startswith("rows_in.tie:")
-    asked = QuerySpec(answerable=True, measures=[GUIDE_COUNT], rows_in=[by("second_id")])
-    assert differ(known, asked, held).kind == "match"
 
 
 def test_of_the_questions_days_or_of_days_of_their_own():
