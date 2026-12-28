@@ -1,4 +1,4 @@
-import { LogOut } from 'lucide-react';
+import { Cable, LogOut } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { locale } from '../i18n';
@@ -51,11 +51,12 @@ export function AccountMenu() {
           <ThemeChoices />
           {signOut && (
             <button type="button" ref={first} onClick={signOut}>
-              <LogOut size={15} aria-hidden="true" />
+              <LogOut size={18} aria-hidden="true" />
               {t('account.signOut')}
             </button>
           )}
           <a ref={management} href="/connections">
+            <Cable size={18} aria-hidden="true" />
             {projectText('mcp.oauth.manage')}
           </a>
         </div>

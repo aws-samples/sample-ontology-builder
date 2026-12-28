@@ -67,6 +67,8 @@ test('the account menu stays while its choices are pressed, and closes when left
   const light = menu.getByRole('button', { name: '라이트', exact: true });
 
   await avatar.click();
+  // Opaque: it lies over the page's title, and nothing blurs that behind it.
+  await expect(menu).toHaveCSS('background-color', /^rgb\(/);
   await light.click();
   await expect(light).toHaveAttribute('aria-pressed', 'true');
   await avatar.click();

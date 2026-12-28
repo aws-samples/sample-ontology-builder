@@ -7,6 +7,21 @@ import { SessionContext } from './auth';
 
 afterEach(() => setTheme('system'));
 
+test('every row of the menu has a mark before its words', () => {
+  render(
+    <SessionContext.Provider value={{ name: 'Developer', signOut: vi.fn() }}>
+      <AccountMenu />
+    </SessionContext.Provider>,
+  );
+  pressInSafari(screen.getByRole('button', { name: '계정: Developer' }));
+  for (const row of [
+    screen.getByRole('group', { name: '화면 테마' }),
+    screen.getByRole('button', { name: '로그아웃' }),
+    screen.getByRole('link', { name: '내 앱 연결 관리' }),
+  ])
+    expect(row.firstElementChild?.tagName).toBe('svg');
+});
+
 test('its choices answer a press in Safari, which gives a button no focus', () => {
   const signOut = vi.fn();
   render(
