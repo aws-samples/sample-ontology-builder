@@ -48,9 +48,10 @@ CALL_RESERVE_S = LONG_CALL_READ_S + 30
 WRITE_RESERVE_S = 20
 # The invocations one document's reading takes at most: MOST_CALLS parts, READ_AT_ONCE at a
 # time and each asked twice at most, are six calls one after another, two to an invocation
-# where each takes all the time it has; and one for its calculations and those it may change,
-# read after them. What is left then waits for its next registration.
-ROUNDS = 4
+# where each takes all the time it has; one for what they say of rows that repeat (statement_
+# repeats: all at once, each told once of what does not hold); and one for its calculations and
+# those it may change, read after them. What is left then waits for its next registration.
+ROUNDS = 5
 
 
 def bearings_key(project_id: str, document_id: str, version: int) -> str:

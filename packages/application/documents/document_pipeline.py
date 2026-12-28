@@ -1537,17 +1537,24 @@ class DocumentPipeline:
 
     def _rules_ahead(self, document: Document, analysis: DocumentAnalysis) -> bool:
         """Whether some of what the document's rules bear on is still to be read
-        (statement_bearings): its calculations are read with it, after it. A page read by
-        code has none."""
+        (statement_bearings), or of what they say of rows that repeat (statement_repeats): its
+        calculations are read with it, after it. A page read by code has none."""
         if not self.document_bearings or self._by_code(document):
             return False
         from application.documents.statement_bearings import left_of
 
         try:
-            return bool(left_of(self.files, analysis).parts)
+            return bool(left_of(self.files, analysis).parts) or self._repeats_ahead(analysis)
         except Exception:
             log.exception("what the rules of %s bear on was not found", document.id)
             return False
+
+    def _repeats_ahead(self, analysis: DocumentAnalysis) -> bool:
+        """Whether some of what the document's rules say of rows that repeat is still to be read,
+        or measured."""
+        from application.documents.statement_repeats import left_of
+
+        return left_of(self.files, analysis, lambda: self._snapshot(analysis.project_id)).any
 
     def _bearings_left(
         self,
@@ -1570,6 +1577,7 @@ class DocumentPipeline:
                 return
             if ahead:
                 self._read_bearings(document, analysis, remaining_s)
+                self._read_repeats(document, analysis, remaining_s)
         except Exception:
             log.exception("what the rules of %s bear on was not read", document.id)
         if self.start_bearings is None:
@@ -1638,6 +1646,31 @@ class DocumentPipeline:
             lambda: self._is_current(document, analysis.version),
         )
 
+    def _read_repeats(
+        self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
+    ) -> bool:
+        """What the document's rules say of rows that repeat, read once what they bear on is and
+        before its calculations. Whether the time ran out with some left. A read that fails
+        leaves its rules to be given as their words."""
+        from application.documents.statement_bearings import CALL_RESERVE_S
+        from application.documents.statement_repeats import read_repeats
+
+        try:
+            read_repeats(
+                self.files,
+                analysis,
+                lambda: self._snapshot(document.project_id),
+                lambda: self._counted(document),
+                self._model_for(document),
+                self._measure(document),
+                remaining_s,
+                lambda: self._is_current(document, analysis.version),
+            )
+            return remaining_s() < CALL_RESERVE_S and self._repeats_ahead(analysis)
+        except Exception:
+            log.exception("what the rules of %s say of repeated rows was not read", document.id)
+            return False
+
     def _is_current(self, document: Document, version: int | None) -> bool:
         """Whether the document's published analysis is still this one: a later one may have
         been published since it was begun with, or the document removed."""
@@ -1650,9 +1683,9 @@ class DocumentPipeline:
         document_id: str,
         remaining_s: Callable[[], float] = lambda: math.inf,
     ) -> dict[str, Any]:
-        """What is left to read of what a published document's rules bear on, then with it
-        its calculations and those it may change, read in an invocation of its own
-        (start_bearings). `more`: the time ran out with some left."""
+        """What is left to read of what a published document's rules bear on and say of rows
+        that repeat, then with it its calculations and those it may change, read in an
+        invocation of its own (start_bearings). `more`: the time ran out with some left."""
         from application.documents.statement_bearings import CALL_RESERVE_S, left_of
 
         document = self.documents.get(project_id, document_id)
@@ -1668,6 +1701,7 @@ class DocumentPipeline:
             analysis = load_analysis(self.files, project_id, document_id, document.analysis_version)
             self._read_bearings(document, analysis, remaining_s)
             more = remaining_s() < CALL_RESERVE_S and bool(left_of(self.files, analysis).parts)
+            more = more or self._read_repeats(document, analysis, remaining_s)
         if not more:
             more = self._calculate(document, remaining_s)
         return {"document": document_id, "more": more}

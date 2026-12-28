@@ -204,17 +204,25 @@ def _of_no_thing(view: KnowledgeSnapshot, row: OneRow) -> list[tuple[str, str]]:
     ]
 
 
-def _of_another(
+class ThingSaid(NamedTuple):
+    """How the words tell which thing the rows are of, by the names the knowledge has."""
+
+    # The columns of `each` whose thing they do not name; and of the other columns that say which
+    # of something a row is of, those they do name, each with what they call it.
+    untold: list[str]
+    others: dict[str, set[str]]
+
+
+def thing_said(
     view: KnowledgeSnapshot,
     row: OneRow,
     told: Sequence[str],
     words: Words,
     read_: Set[tuple[str, str]],
-) -> list[tuple[str, str]]:
-    """That the words tell of another thing than the rows are said to be of, or of none where
-    these rows are of several. The clause itself is asked first, then what it stands in, then
-    the definition, then all that is said."""
-    of, name = row.table, view.table(row.table).name
+) -> ThingSaid:
+    """Which thing the words say the rows are of. The clause itself is asked first, then what it
+    stands in, then the definition, then all that is said (`astray`, for the arguments)."""
+    of = row.table
     each = [n for n in row.each if (c := _column(view, of, n)) and c.role != "time"]
     names = {n: _called_by(view, of, ColumnRef(table=of, column=n)) for n in each}
     others = {
@@ -231,9 +239,23 @@ def _of_another(
         by = ColumnRef(table=of, column=each[0])
         if not _said(view, _kinds(view, of, by, read_), told[:1]):
             untold = []  # the one thing these rows are of
+    return ThingSaid(untold, {c: x & said for c, x in others.items() if x & said})
+
+
+def _of_another(
+    view: KnowledgeSnapshot,
+    row: OneRow,
+    told: Sequence[str],
+    words: Words,
+    read_: Set[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """That the words tell of another thing than the rows are said to be of, or of none where
+    these rows are of several."""
+    name = view.table(row.table).name
+    untold, others = thing_said(view, row, told, words, read_)
     if not untold:
         return []
-    named = [f"{name}.{c} ({', '.join(sorted(x & said))})" for c, x in others.items() if x & said]
+    named = [f"{name}.{c} ({', '.join(sorted(x))})" for c, x in others.items()]
     how = f"tell of another thing: {'; '.join(named)}" if named else "do not tell of that thing"
     return [
         (
@@ -461,7 +483,7 @@ def told_by_columns[T: BaseModel](
     def column(_: str, x: Expression | Rows, __: bool) -> Rows | None:
         if not isinstance(x, ConditionTree) or (row := x.one_row) is None:
             return None
-        at = next((i for i, other in enumerate(met) if _one_pick(row, other, days)), len(met))
+        at = next((i for i, other in enumerate(met) if one_pick(row, other, days)), len(met))
         if at == len(met):
             met.append(row)
         name = f"{_PICKED} {at}"
@@ -472,7 +494,7 @@ def told_by_columns[T: BaseModel](
     return [_rewritten(x, column) for x in of]
 
 
-def _one_pick(a: OneRow, b: OneRow, days: Set[tuple[str, str]]) -> bool:
+def one_pick(a: OneRow, b: OneRow, days: Set[tuple[str, str]]) -> bool:
     """Whether two readings pick the same row of the same things, whichever way the rows that can
     be it are written."""
     if (a.table, {*a.each}, a.order()) != (b.table, {*b.each}, b.order()):
@@ -521,7 +543,7 @@ def _of_that_row(own: OneRow, other: OneRow, days: Set[tuple[str, str]]) -> bool
     """Whether a calculation is of the row another word is counted by: where any of a thing's rows
     is that one, of a row that can be it for the other word, whatever more it asks of it."""
     if own.by is not None or other.by is not None:
-        return _one_pick(own, other, days)
+        return one_pick(own, other, days)
     return (own.table, {*own.each}) == (other.table, {*other.each}) and all(
         any(conditions_alike(c, x, days) for x in own.among) for c in other.among
     )
