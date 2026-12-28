@@ -151,6 +151,12 @@ def test_a_person_kept_from_one_of_them_is_not_asked():
     assert seen.name_collisions == []
     whole = visible(knowledge, DataScope(denied_columns=frozenset({"d.signup.dt"})))
     assert [c.metrics for c in whole.name_collisions] == [sorted([ON.id, SIGNED.id])]
+    # Of three, it is a choice between the two they see, and the third is not named.
+    of_three = known(ON, ALL, SIGNED)
+    [every] = of_three.name_collisions
+    [choice] = visible(of_three, DataScope(tables=frozenset({"d.gadget"}))).name_collisions
+    assert set(every.metrics) == {ON.id, ALL.id, SIGNED.id}
+    assert set(choice.metrics) == {ON.id, ALL.id}
 
 
 def test_found_collisions_alone_never_hold_a_publish_for_review():

@@ -22,7 +22,7 @@ from core.analysis.athena import QueryFailed
 from core.knowledge.concept_roles import roles_as_seen
 from core.knowledge.concepts import relations_as_seen
 from core.knowledge.days import clock_column
-from core.knowledge.document_definitions import columns_kept, documents_in
+from core.knowledge.document_definitions import ColumnsKept, columns_kept, documents_in
 from core.knowledge.identifiers import binding_key, column_parts
 from core.knowledge.json_columns import field_name, own_columns
 from core.knowledge.metric_names import metrics_decided
@@ -1045,10 +1045,6 @@ def visible(
         for i in (worded("individual", i.name, i) for i in snapshot.individuals)
         if scope.reads_source(i.source) and (held is None or individual_kept(held.names, i))
     ]
-    # What each figure is called in the words they see: a word is a choice between those it
-    # names to them.
-    by_id = {t.id: t for t in tables}
-    called = {m.id: figure_names(m, by_id) for m in metrics} if snapshot.name_collisions else {}
     # A business meaning is theirs by an item of it they see, never by its name alone.
     linked = {x.meaning_id for x in (*metrics, *terms, *concepts) if x.meaning_id}
     members = {
@@ -1105,13 +1101,6 @@ def visible(
                 for p in snapshot.definition_pairs
                 if set(p.metrics) <= {m.id for m in metrics}
             ],
-            # A word naming several metrics names, to this person, only those they see:
-            # one left of them is no choice to ask about.
-            "name_collisions": [
-                c.model_copy(update={"metrics": kept})
-                for c in snapshot.name_collisions
-                if len(kept := [i for i in c.metrics if i in called and c.word in called[i]]) > 1
-            ],
             "terms": terms,
             "meanings": [
                 _meaning_seen(worded("meaning", m.id, m), scope, linked, members)
@@ -1152,6 +1141,8 @@ def visible(
     # A field a newer release wrote is kept for those who read everything; here it is
     # not decided, so it is not shown.
     seen = _known_only(seen)
+    kept_names = columns_kept(snapshot, seen)
+    seen = _choices_seen(_called_as_seen(seen, kept_names))
     if held is not None:
         seen = rows_kept(seen, held)
     for table in seen.tables:
@@ -1159,7 +1150,7 @@ def visible(
     seen._source_context = None
     seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})
     seen._row_view = held
-    seen._columns_kept = columns_kept(snapshot, seen)
+    seen._columns_kept = kept_names
     seen._metrics_decided = metrics_decided(snapshot)
     # One person's view: nothing measured on it is shared (value_probe's kept answers).
     seen._scoped = True
@@ -1186,6 +1177,50 @@ def _meaning_seen(
             ),
         }
     )
+
+
+def _called_as_seen(seen: KnowledgeSnapshot, kept: ColumnsKept) -> KnowledgeSnapshot:
+    """The view without the other names of its items that are what a column kept from the person
+    is called (ColumnsKept.names_one). An item keeps the rest of its names, and what a sentence
+    says of it is left as it is."""
+    if not kept.names and not kept.fields:
+        return seen
+
+    def theirs(names: list[str]) -> list[str]:
+        return [name for name in names if not kept.names_one(name)]
+
+    def called[T: BaseModel](item: T) -> T:
+        told: dict[str, Any] = {}
+        if names := getattr(item, "synonyms", None):
+            told["synonyms"] = theirs(names)
+        if aliases := getattr(item, "alt_labels", None):
+            told["alt_labels"] = {language: theirs(names) for language, names in aliases.items()}
+        if forms := getattr(item, "i18n", None):
+            told["i18n"] = {language: called(form) for language, form in forms.items()}
+        same = all(getattr(item, name) == now for name, now in told.items())
+        return item if same else item.model_copy(update=told)
+
+    named = ("metrics", "concepts", "terms", "meanings", "individuals")
+    update: dict[str, Any] = {name: [*map(called, getattr(seen, name))] for name in named}
+    update["tables"] = [
+        called(t).model_copy(update={"columns": [*map(called, t.columns)]}) for t in seen.tables
+    ]
+    return seen.model_copy(update=update)
+
+
+def _choices_seen(seen: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """The view with each word that names several metrics as it is one to the person: a choice
+    between those it names in the words they see. One left of them is no choice to ask about."""
+    if not seen.name_collisions:
+        return seen
+    by_id = {t.id: t for t in seen.tables}
+    called = {m.id: figure_names(m, by_id) for m in seen.metrics}
+    choices = [
+        c.model_copy(update={"metrics": theirs})
+        for c in seen.name_collisions
+        if len(theirs := [i for i in c.metrics if i in called and c.word in called[i]]) > 1
+    ]
+    return seen.model_copy(update={"name_collisions": choices})
 
 
 def _known_only(value):

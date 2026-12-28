@@ -1296,6 +1296,18 @@ class ColumnsKept(NamedTuple):
     # Those that tell a table's rows apart, by (table, column).
     keys: frozenset[tuple[str, str]]
 
+    def names_one(self, name: str) -> bool:
+        """Whether one of a list of names is, whole, what one of these is called, by itself or
+        after its table's or its JSON column's: `clm_no` among the other names of a claim's number
+        says that there is such a column. A sentence may say the same word of something else."""
+        said = " ".join(name.split()).casefold()
+        parts = [said] if " " in said else [p for p in _WITHIN.split(said) if p]
+        return any(p in self.names for p in parts) or (bool(parts) and parts[-1] in self.fields)
+
+
+# What stands between the names of a column written with what it is in: claims.clm_no, body["a"].
+_WITHIN = re.compile(r"[.\[\]\"]+")
+
 
 def columns_kept(whole: KnowledgeSnapshot, seen: KnowledgeSnapshot) -> ColumnsKept:
     """The columns of `whole` that `seen`, a person's view of it, leaves out. A name in more
@@ -1665,7 +1677,9 @@ def as_shown(view: KnowledgeSnapshot) -> KnowledgeSnapshot:
     document says. What it is computed by may be taken from documents they may not read, and one
     read before those were kept does not say so: only a question holds that to what they may read
     (scoped), and nobody is shown it. The tables and columns its sentence was read as are theirs
-    where they may read them all (within_view)."""
+    where they may read them all (within_view). A name in it that is a column's kept from them is
+    not told (_names_told)."""
+    kept: ColumnsKept | None = view._columns_kept
 
     def shown(t: TermKnowledge) -> TermKnowledge:
         if (stored := t.document_definition) is None:
@@ -1674,11 +1688,40 @@ def as_shown(view: KnowledgeSnapshot) -> KnowledgeSnapshot:
         read = {key: stored[key] for key in ("structure", "named") if stored.get(key)}
         if read and _is_within(view, said | read):
             said |= read
+        said = said if kept is None else _names_told(said, kept)
         return t.model_copy(update={"document_definition": said})
 
     if all(t.document_definition is None for t in view.terms):
         return view
     return view.model_copy(update={"terms": [shown(t) for t in view.terms]})
+
+
+def _names_told(said: dict[str, Any], kept: ColumnsKept) -> dict[str, Any]:
+    """A definition as it is shown, without the names in it that are a column's kept from the
+    person: another name its document gives the word, in any language, and the column that a part
+    it leaves out is of (LeftOut.of: what "for each site" tells apart)."""
+
+    def theirs(names: Iterable[str]) -> list[str]:
+        return [name for name in names if not kept.names_one(name)]
+
+    told = dict(said)
+    if names := told.get("also_called"):
+        told["also_called"] = theirs(names)
+    if forms := told.get("i18n"):
+        told["i18n"] = {
+            language: form | {"synonyms": theirs(names)}
+            if (names := form.get("synonyms"))
+            else form
+            for language, form in forms.items()
+        }
+    if left := (told.get("structure") or {}).get("left_out"):
+        told["structure"] = told["structure"] | {
+            "left_out": [
+                part | {"of": ""} if kept.names_one(str(part.get("of") or "")) else part
+                for part in left
+            ]
+        }
+    return told
 
 
 def _is_within(view: KnowledgeSnapshot, stored: dict[str, Any]) -> bool:

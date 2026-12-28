@@ -7,7 +7,7 @@ holds. Synthetic throughout: whatever has a name with `hush` in it is kept from 
 
 import copy
 import sys
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -28,8 +28,12 @@ from core.knowledge.model import (
     ConceptRelation,
     DefinitionPair,
     FamilyPartition,
+    Individual,
     KnowledgeSnapshot,
+    Meaning,
+    MeaningDecision,
     MetricKnowledge,
+    NameCollision,
     PartitionLag,
     RowIdentity,
     ScopeValue,
@@ -37,6 +41,7 @@ from core.knowledge.model import (
     TableKnowledge,
     TermKnowledge,
     TermRef,
+    TextForm,
 )
 from core.knowledge.row_identity import IdentityWithheld
 from core.knowledge.sql import metric_sql
@@ -57,8 +62,8 @@ NAMES_NO_COLUMN = {
     "scan_floor_samples.kind scan_floor_samples.seen scan_floor_samples.layout file_layout "
     "files_digest newest_date earliest_date partition_lag.first partition_lag.last "
     "proposed_row_identities.marker proposed_row_identities.groups row_identities.marker "
-    "row_identities.groups i18n{} i18n.label i18n.description i18n.synonyms i18n.basis",
-    ColumnKnowledge: "type label description source_description synonyms unit outcomes.operation "
+    "row_identities.groups i18n{} i18n.label i18n.description i18n.basis",
+    ColumnKnowledge: "type label description source_description unit outcomes.operation "
     "outcomes.success outcomes.failure empty_means.rows empty_means.count_label "
     "source_value_meanings{} no_value_marker proposed_no_value_marker "
     "proposed_no_value_marker_by declined_no_value_markers value_observations.value "
@@ -68,8 +73,7 @@ NAMES_NO_COLUMN = {
     "proposed_exclusion proposed_exclusion_by declined_exclusions "
     "proposed_exclusion_scope_reason proposed_exclusion_scope_by values value_dynamics{} "
     "value_fills{} "
-    "json_fields.path json_fields.values i18n{} i18n.label i18n.description i18n.synonyms "
-    "i18n.basis",
+    "json_fields.path json_fields.values i18n{} i18n.label i18n.description i18n.basis",
 }
 HUSHED = "hush_code"
 KEPT = DataScope(denied_columns=frozenset({f"dw.sales.{HUSHED}", "dw.people.hush_no"}))
@@ -258,6 +262,129 @@ def test_what_was_measured_by_a_kept_column_is_shown_without_it():
         "dw.people.grade",
         None,
     ]
+
+
+# What the number of a member is called in a shop's sales, in the base language and in another.
+CALLED = {
+    "en": ("member number", "会員番号"),
+    "ko": ("회원 번호", "member number"),
+    "ja": ("会員番号", "회원 번호"),
+}
+
+
+def _called(names: list[str], others: list[str]) -> KnowledgeSnapshot:
+    """Each kind of item that has other names, called by `names`, and by `others` in another
+    language; and a choice between two figures that go by each of them."""
+    now = datetime(2026, 12, 28, tzinfo=UTC)
+    i18n = {"en": TextForm(label="Number", synonyms=others, origin="generated", basis="b")}
+    called = {"synonyms": names, "i18n": i18n}
+    known = _world()
+    [bought, count] = known.metrics
+    decided = MeaningDecision(decided_by="kim", decided_at=now, evidence=["said so"])
+    meaning = Meaning(id="m", alt_labels={"en": others, "ko": names}, decision=decided)
+    words = dict.fromkeys(n.strip().casefold() for n in names if n.strip())  # as they are kept
+    ties = [NameCollision(word=n, metrics=[bought.id, "dw.sales.again"]) for n in words]
+    sales = known.table("dw.sales")
+    sales.columns = [c.model_copy(update=called) if c.name == "buyer" else c for c in sales.columns]
+    of = {"added_by": "kim", "added_at": now, "source": "kim"}
+    again = bought.model_copy(update={"id": "dw.sales.again", "name": "again", **called})
+    return known.model_copy(
+        update={
+            "metrics": [bought.model_copy(update=called), again, count],
+            "concepts": [c.model_copy(update=called) for c in known.concepts],
+            "individuals": [Individual(name="the desk", **called, **of)],
+            "terms": [TermKnowledge(term="number", meaning="who", meaning_id="m", **called, **of)],
+            "meanings": [meaning],
+            "name_collisions": ties,
+        }
+    )
+
+
+def _names(seen: KnowledgeSnapshot) -> list[list[str]]:
+    """What each item of `_called` is called, one after another."""
+    buyer = next(c for c in seen.table("dw.sales").columns if c.name == "buyer")
+    metrics = [m for m in seen.metrics if m.name in ("bought", "again")]
+    items = [buyer, *metrics, *seen.concepts, *seen.individuals, *seen.terms]
+    [meaning] = seen.meanings
+    return [
+        *(i.synonyms for i in items),
+        *(i.i18n["en"].synonyms for i in items),
+        *meaning.alt_labels.values(),
+    ]
+
+
+def _choices(seen: KnowledgeSnapshot) -> list[str]:
+    return [c.word for c in seen.name_collisions]
+
+
+@pytest.mark.parametrize("language", CALLED)
+def test_no_other_item_is_called_by_the_name_of_a_kept_column(language):
+    """`hush_no` among what a sale's member is called said that the members have such a column, on
+    every screen and in what a question is asked with (9 of 832 synonyms, 2026-12-28)."""
+    word, other = CALLED[language]
+    written = ["hush_no", " HUSH_NO ", "people.hush_no", "dw.people.hush_no"]
+    known = _called([written[0], word, *written[1:]], [other, *written])
+    scope = DataScope(
+        tables=frozenset({"dw.sales", "dw.people"}), denied_columns=KEPT.denied_columns
+    )
+    seen = visible(known, scope)
+    assert "hush" not in seen.model_dump_json().casefold()
+    told = _names(seen)
+    assert len(told) == 7 * 2 + 2 and {tuple(names) for names in told} == {(word,), (other,)}
+    assert _choices(seen) == [word]
+    # The version is as it was, and so is what a person is shown who may read the column, or one
+    # of that name in another table: it is then a name of theirs.
+    whole = visible(known, DataScope(tables=frozenset({"dw.sales", "dw.people"})))
+    assert (_names(whole), _choices(whole)) == (_names(known), _choices(known))
+    people = known.table("dw.people")
+    also = people.model_copy(update={"id": "dw.staff", "name": "staff"})
+    known = known.model_copy(update={"tables": [*known.tables, also]})
+    scope = DataScope(
+        tables=frozenset({"dw.sales", "dw.people", "dw.staff"}), denied_columns=KEPT.denied_columns
+    )
+    seen = visible(known, scope)
+    assert (_names(seen), _choices(seen)) == (_names(known), _choices(known))
+
+
+@pytest.mark.parametrize(
+    ("names", "theirs"),
+    [
+        # A name that is a word too, whole and not in a longer one.
+        (["grade", "top grade", "min. grade", "grades"], ["top grade", "min. grade", "grades"]),
+        (["Grade", "people.grade", "dw.people.grade"], []),
+        # The fields of a JSON column are read of it: by their own names and after its own.
+        (["state", "body.state", 'body["a.b"]', "calls.body.state", "body"], []),
+        (["the state", "a.c", "St. b", "", " "], ["the state", "a.c", "St. b", "", " "]),
+    ],
+)
+def test_a_name_is_a_kept_columns_whole_or_after_what_the_column_is_in(names, theirs):
+    known = _called(names, names)
+    [calls] = _json_world().tables
+    calls = calls.model_copy(update={"columns": [c for c in calls.columns if c.name == "body"]})
+    known = known.model_copy(update={"tables": [*known.tables, calls]})
+    kept = frozenset({"dw.people.grade", "dw.people.hush_no", f"{CALLS}.body"})
+    seen = visible(known, DataScope(denied_columns=kept))
+    assert {tuple(each) for each in _names(seen)} == {tuple(theirs)}
+    assert _choices(seen) == [name.casefold() for name in theirs if name.strip()]
+    # A field of a name they have in a column of theirs is theirs; not one said of the kept one.
+    sales = known.table("dw.sales")
+    sales.columns.append(column("state", "string", "code"))
+    if "state" in names:
+        told = _names(visible(known, DataScope(denied_columns=kept)))
+        assert {tuple(each) for each in told} == {("state",)}
+
+
+def test_a_word_two_figures_are_still_called_by_is_asked_of_whatever_column_has_the_name():
+    """Taken out of their other names it is what their labels say: shown as it was, and one of the
+    two is not to be picked in silence."""
+    known = _called(["grade"], [])
+    kept = DataScope(denied_columns=frozenset({"dw.people.grade"}))
+    seen = visible(known, kept)
+    assert (_choices(known), _choices(seen)) == (["grade"], [])
+    labelled = [m.model_copy(update={"label": "Grade"}) for m in known.metrics[:2]]
+    known = known.model_copy(update={"metrics": [*labelled, *known.metrics[2:]]})
+    seen = visible(known, kept)
+    assert _choices(seen) == ["grade"] and all(m.synonyms == [] for m in seen.metrics)
 
 
 def test_and_all_of_it_is_there_for_a_person_kept_from_none_of_it():

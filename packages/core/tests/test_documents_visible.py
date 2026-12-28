@@ -383,6 +383,52 @@ def test_what_an_adopted_definition_was_read_as_is_shown_where_all_it_reads_is_t
     assert shown(READER, structure="?")["structure"] is None
 
 
+@pytest.mark.parametrize("lang", ADOPTED)
+def test_a_name_in_an_adopted_definition_that_is_a_kept_column_s_is_not_shown(lang):
+    """What "for each site" tells apart was shown as the column it is, and so was another name the
+    guide gives its figure: neither is a word of the sentence that a view is held to."""
+    word, *_ = ADOPTED[lang]
+    known = knowledge()
+    known.tables[0].columns.append(ColumnKnowledge(name="site_cd", type="string"))
+
+    def of(*columns: str) -> dict:
+        """The definition, each part it leaves out of one of `columns`, and called by them."""
+        left = [{"words": "for each", "what": "each_of", "of": name} for name in columns]
+        form = {"label": word, "synonyms": [word, *columns], "origin": "edited", "basis": "b"}
+        return adopted(
+            lang,
+            structure={"mapped": True, "table": "d.sale", "column": "shop_id", "left_out": left},
+            also_called=[*columns, word],
+            i18n={"en": form, "ja": {"label": word, "origin": "edited", "basis": "b"}},
+        )
+
+    def shown(scope: DataScope, stored: dict) -> dict:
+        view = known.model_copy(
+            update={"terms": [term("Takings", GUIDE, document_definition=stored)]}
+        )
+        [found] = as_shown(visible(view, scope)).terms
+        return found.document_definition
+
+    said = {"also_called", "i18n", "structure"}
+    stored = of("shop_id", "site_cd", "d.sale.site_cd")
+    for whole in (shown(EVERYTHING, stored), shown(READER, stored)):
+        assert {k: whole[k] for k in said} == {k: stored[k] for k in said}
+    kept = DataScope(
+        tables=TABLES,
+        denied_columns=frozenset({"d.sale.site_cd"}),
+        documents=frozenset({"document:guide"}),
+    )
+    told = shown(kept, stored)
+    assert "site_cd" not in str(told)
+    # All the rest is told as it was: the definition is theirs, and every part it leaves out.
+    assert told["also_called"] == ["shop_id", word]
+    assert told["i18n"] == of("shop_id")["i18n"]
+    assert told["structure"] == of("shop_id", "", "")["structure"]
+    assert {k: v for k, v in told.items() if k not in said} == {
+        k: v for k, v in whole.items() if k not in said
+    }
+
+
 def test_a_view_with_no_adopted_definition_is_shown_as_it_is():
     seen = visible(knowledge(terms=[term("tier", "kim")]), KEPT)
     assert as_shown(seen) is seen
