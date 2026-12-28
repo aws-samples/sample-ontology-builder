@@ -6,6 +6,8 @@ may hold it; the last of them, SQL, holds whatever a rule says.
 The writer says it: whether a query holds "a trip is counted once however many tickets it was
 sold with" is a reading of the query, and the one who wrote it knows what it left out. It says
 so once asked: told of the omission in `reason` alone, the figure was answered without the rule.
+A rule that code reads itself is passed on the same way where code is not certain to hold it
+(RuleUnheld).
 """
 
 from typing import Any
@@ -25,6 +27,15 @@ RULE_SHAPE = "a document's rule"
 # What the id of a rule that code holds begins with (repeated_rows.Upheld): its writer names one
 # the question asks nothing of among what it leaves out (QuerySpec.excluded_terms).
 KEPT_ID = "once_"
+
+
+class RuleUnheld(Exception):
+    """A rule of the figure asked that code reads, and is not certain to hold. `said`: the words
+    to say it by, the document's; `why`: what the code saw, in none of its words."""
+
+    def __init__(self, why: str, said: str):
+        super().__init__(why)
+        self.why, self.said = why, said
 
 
 def asked_of(snapshot: KnowledgeSnapshot | None) -> bool:

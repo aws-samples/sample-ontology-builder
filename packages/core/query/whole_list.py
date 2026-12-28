@@ -17,6 +17,14 @@ words. Where one does the code writes it (`every_listed`): each breakdown asked 
 registered thing, its figures left empty where the rule has them so (Dimension.blank), the
 spec otherwise as it was, and run again. The answer names the document (document.whole_list).
 
+The rules may have fewer than all that are registered listed ("every gallery that was lit that
+week"), and the words by which they do are read with them (Listing.only). A table of all of them
+is then not what they say: a thing they leave out would stand there with nothing. Of the eight
+businesses tried two had such a rule, and each of the ten tables listed whole by it had one or two
+lines too many (2026-12-28). So where one with nothing would be shown, or is shown by a writer
+that asked for every one itself, the question is a later path's, which is given the rule
+(RuleUnheld).
+
 The answer stays as it was where no such rule is given or none holds, where the request or the
 second query fails, where the plan makes no such list, and where the list adds no row or more
 than are shown. A writer that asked for every one itself is held to what the rule has written
@@ -36,7 +44,9 @@ from core.bedrock import SHORT_ANSWER_TOKENS, tokens_of
 from core.knowledge.model import KnowledgeSnapshot
 from core.prompts import text
 from core.query.context import converse_within
+from core.query.document_names import letters
 from core.query.notes import Note, note
+from core.query.rules_unheld import RuleUnheld
 from core.query.spec import Dimension, QuerySpec
 from core.query.spec_result import zero
 from core.untrusted import BLOCK
@@ -51,11 +61,13 @@ TOOL = "record_listing"
 
 @dataclass(frozen=True)
 class Listing:
-    """The rule a table lists every one by (documents.evidence.GivenRule), and whether it has
-    the figures of one with nothing left empty, not written as 0."""
+    """The rule a table lists every one by (documents.evidence.GivenRule), whether it has the
+    figures of one with nothing left empty, not written as 0, and the rule that has fewer than all
+    that are registered listed, itself or another of those given: none, where all of them are."""
 
     rule: Mapping[str, Any]
     blank: bool
+    only: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -102,6 +114,7 @@ def request(
     fields = {
         "lists": {"type": "string", "enum": ["every", "counted"]},
         "rule": {"type": "integer"},
+        "only": {"type": "array", "items": {"type": "string"}},
         "nothing": {"type": "string", "enum": ["blank", "zero", "unsaid"]},
     }
     tool = {
@@ -126,10 +139,15 @@ def listing_of(response: Mapping[str, Any], rules: Sequence[Mapping[str, Any]]) 
     given = uses[0].get("input") if len(uses) == 1 and uses[0].get("name") == TOOL else None
     if not isinstance(given, dict) or given.get("lists") != "every":
         return None
-    number = given.get("rule")
+    number, only = given.get("rule"), given.get("only")
     if not isinstance(number, int) or not 1 <= number <= len(rules):
         return None
-    return Listing(rules[number - 1], blank=given.get("nothing") == "blank")
+    if not isinstance(only, list) or not all(isinstance(words, str) for words in only):
+        return None
+    rule, words = rules[number - 1], [w for w in map(letters, only) if w]
+    # The one of them those words are of, or the one it goes by where they are told otherwise.
+    some = next((r for r in rules if words and words[0] in letters(r.get("says", ""))), rule)
+    return Listing(rule, given.get("nothing") == "blank", some if words else None)
 
 
 def read_listing(
@@ -152,10 +170,11 @@ def read_listing(
         return None, {}
     found = listing_of(response, rules)
     log.info(
-        "listing.read rules=%d every=%s blank=%s",
+        "listing.read rules=%d every=%s blank=%s some=%s",
         len(rules),
         found is not None,
         found is not None and found.blank,
+        found is not None and found.only is not None,
     )
     return found, tokens_of(response.get("usage", {}))
 
@@ -172,16 +191,21 @@ def every_listed[Ready](
     """The answer of `spec`, whose rows are `rows`, with every one of the things it is broken
     down by, None where it stands (module doc). `read`: the rule it is listed by; `compiled`:
     a spec made ready to run, None where the plan does not make it; `run`: its rows and what
-    is said of them, None where it did not run."""
+    is said of them, None where it did not run. Raises RuleUnheld where the rules have fewer
+    than all of them listed, and one with nothing is or would be."""
     if not of_things(spec) or not rows.rows or len(rows.rows) > spec.limit:
         return None
     asked = any(d.fill for d in spec.dimensions)
-    if asked and not _nothing_as_zero(rows.rows, len(spec.measures)):
+    nothing = _with_nothing(rows.rows, len(spec.measures))
+    if asked and not nothing:
         return None
     if not (rules := listing_rules(snapshot)) or compiled(whole(spec)) is None:
         return None
-    listing = read(rules)
-    if listing is None or (asked and not listing.blank):
+    if (listing := read(rules)) is None:
+        return None
+    if asked and listing.only is not None:
+        raise _of_some(listing.only)
+    if asked and not (listing.blank and any(nothing)):
         return None
     every = whole(spec, blank=listing.blank)
     if (ready := compiled(every)) is None or (ran := run(ready)) is None:
@@ -189,6 +213,8 @@ def every_listed[Ready](
     found, said = ran
     if not asked and not len(rows.rows) < len(found.rows) <= spec.limit:
         return None
+    if listing.only is not None:
+        raise _of_some(listing.only)
     log.info("listing.applied rows=%d of=%d", len(rows.rows), len(found.rows))
     by = ", ".join(d.label for d in every.dimensions if d.fill)
     ruled = note("document.whole_list", breakdown=by, document=listing.rule.get("document", ""))
@@ -216,11 +242,15 @@ def whole(spec: QuerySpec, blank: bool = False) -> QuerySpec:
     return spec.model_copy(update={"dimensions": [every(d) for d in spec.dimensions]})
 
 
-def _nothing_as_zero(rows: Sequence[Sequence[Any]], figures: int) -> bool:
-    """Whether a row shows a thing with nothing as 0: no figure of it (each after what the
-    table is by) is of any other value, and one is 0."""
+def _of_some(rule: Mapping[str, Any]) -> RuleUnheld:
+    return RuleUnheld("only some of them are listed", str(rule.get("says", "")))
+
+
+def _with_nothing(rows: Sequence[Sequence[Any]], figures: int) -> list[list[Any]]:
+    """The figures (each after what the table is by) of the rows that show a thing with nothing:
+    those of them written as 0, none being of any other value."""
     shown = ([v for v in row[-figures:] if v is not None] for row in rows)
-    return any(values and all(zero(v) for v in values) for values in shown)
+    return [values for values in shown if all(zero(v) for v in values)]
 
 
 def kept_empty(spec: QuerySpec, previous: QuerySpec | None) -> QuerySpec:

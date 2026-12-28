@@ -65,8 +65,8 @@ def known(*rules: GivenRule, of=KNOWN):
     return view
 
 
-def said(lists="every", number=1, nothing="blank") -> dict:
-    return {"lists": lists, "rule": number, "nothing": nothing}
+def said(lists="every", number=1, nothing="blank", only=()) -> dict:
+    return {"lists": lists, "rule": number, "only": [*only], "nothing": nothing}
 
 
 class Model:
@@ -195,6 +195,10 @@ def test_the_rule_named_is_the_one_said_and_what_the_person_told_is_read():
         said(number=0),
         said(number=2),
         said(number="1"),
+        # What leaves some of them out is read with it, or nothing is.
+        {"lists": "every", "rule": 1, "nothing": "blank"},
+        said() | {"only": "that takes repairs"},
+        said() | {"only": [1]},
         {},
         [{"text": "every"}],
         [used(said()), used(said())],
@@ -311,10 +315,12 @@ def test_every_one_the_writer_asked_for_shows_what_the_rule_has_written_for_none
     model = Model(spec([COUNT, SEEN], [NAMED]))
     found, ran = asked_of(model, rows=busy)
     assert ["Birch", "1", "0"] in found.rows and model.read == []
-    # An average has no value for one with nothing, whatever is written there.
+    # An average has no value for one with nothing, whatever is written there: what is read is
+    # whether every one is listed.
     model = Model(spec([HOURS], [NAMED]))
     found, ran = asked_of(model)
-    assert ["Cedar", None] in found.rows and len(ran) == 1 and model.read == []
+    assert ["Cedar", None] in found.rows and len(ran) == 1 and len(model.read) == 1
+    assert "document.whole_list" not in codes(found) and not found.spec.dimensions[0].blank
 
 
 def test_one_asked_whole_beside_one_that_is_not_is_left_as_it_was_asked():
@@ -384,10 +390,27 @@ def test_a_stored_answer_is_run_as_it_was_and_one_doubted_is_sent_back_as_it_was
 
 def test_what_the_reading_names_is_held_to_the_rules_given():
     rules = [rule(), rule("Another")]
-    named = listing_of({"output": {"message": {"content": [used(said(number=2))]}}}, rules)
-    assert named is not None and named.rule is rules[1] and named.blank
+
+    def read(**reading):
+        return listing_of({"output": {"message": {"content": [used(said(**reading))]}}}, rules)
+
+    named = read(number=2)
+    assert named is not None and named.rule is rules[1] and named.blank and named.only is None
+    assert read(only=["", " "]).only is None
+    # The rule that leaves some of them out: that of the words copied, however they are marked.
+    assert read(number=2, only=["Lists every SHOP."]).only is rules[0]
+    assert read(number=2, only=["some other words"]).only is rules[1]
     for response in ({}, {"output": {}}, {"output": {"message": {"content": ["text"]}}}):
         assert listing_of(response, rules) is None
+
+
+def test_all_that_is_read_of_an_answer_is_asked_for():
+    model = Model(OF_SHOPS)
+    asked_of(model)
+    [tool] = model.read[0]["toolConfig"]["tools"]
+    asked = tool["toolSpec"]["inputSchema"]["json"]
+    assert {*asked["required"]} == {*asked["properties"]} == {*said()}
+    assert asked["properties"]["only"] == {"type": "array", "items": {"type": "string"}}
 
 
 def test_a_list_cut_at_the_rows_shown_is_not_listed_further():

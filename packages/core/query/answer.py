@@ -185,7 +185,7 @@ from core.query.review import (
 from core.query.row_cap import at_most, count_of, counting, limit_of
 from core.query.row_keys import with_row_keys
 from core.query.rules_beside import unfound_notes
-from core.query.rules_unheld import RULE_SHAPE, RULE_UNHELD
+from core.query.rules_unheld import RULE_SHAPE, RULE_UNHELD, RuleUnheld
 from core.query.said import Said, without_sentences
 from core.query.said import quoted as quoted_in
 from core.query.scan_estimate import (
@@ -2477,12 +2477,7 @@ def _spec_path(
                         spec = result.spec = once.spec
                         made = replace(beside, ready=replace(beside.ready, notes=noted))
                 except repeated_rows.Unheld as unheld:
-                    log.info("repeated_rows.unheld %s", json.dumps({"why": unheld.why}))
-                    said = asked_sentence("rule_unheld", options="", word=unheld.said)
-                    refused = result.model_copy(
-                        update={"status": "not_answerable", "message": said, "spec": spec}
-                    )
-                    return refused, _fell("shape", said, shape=RULE_SHAPE, code=RULE_UNHELD)
+                    return _rule_unheld(result, spec, unheld)
                 scoped += repeated_rows.aside_notes(state.snapshot, once.aside)
             unmet = made.refusal is not None and made.refusal.code in DATA_UNMET
             refused_by_default = False
@@ -2650,16 +2645,20 @@ def _spec_path(
         if not (unavailable or authored.replayed or state.via_repair or client is None):
             # A table of figures by registered things, where a document says which of them such a
             # table lists: every one, if it does, though no row counts it (query/whole_list.py).
-            every = _every_listed(
-                result,
-                state.snapshot,
-                spec,
-                compiled,
-                rows,
-                partial(more, added="listing"),
-                run_sql,
-                partial(whole_list.read_listing, client, model_id, question, answered),
-            )
+            # One that lists only some of them is a later path's, given the rule's words.
+            try:
+                every = _every_listed(
+                    result,
+                    state.snapshot,
+                    spec,
+                    compiled,
+                    rows,
+                    partial(more, added="listing"),
+                    run_sql,
+                    partial(whole_list.read_listing, client, model_id, question, answered),
+                )
+            except RuleUnheld as unheld:
+                return _rule_unheld(result, spec, unheld)
             if every is not None:
                 # What this plan says of a rule's condition the rule's own note says, as before.
                 noted = repeated_rows.left_said(every.ready.notes, compiled.notes)
@@ -3528,6 +3527,15 @@ def _found(
     return found, rows
 
 
+def _rule_unheld(result: Answer, spec: QuerySpec, unheld: RuleUnheld) -> tuple[Answer, Fallthrough]:
+    """A question whose answer a document's rule decides that code is not certain to hold:
+    refused in the rule's words, its fall-through to a later path, which is given them."""
+    log.info("answer.rule_unheld %s", json.dumps({"why": unheld.why}))
+    said = asked_sentence("rule_unheld", options="", word=unheld.said)
+    refused = result.model_copy(update={"status": "not_answerable", "message": said, "spec": spec})
+    return refused, _fell("shape", said, shape=RULE_SHAPE, code=RULE_UNHELD)
+
+
 def _every_listed(
     result: Answer,
     snapshot: KnowledgeSnapshot,
@@ -3541,7 +3549,8 @@ def _every_listed(
     """A spec's answer with every registered thing its figures are by, where a document has such
     a table list them (whole_list.every_listed), None where the answer stands. The second query
     is run within the question's budget and what it may read; one that fails is no failure of
-    the answer. The time and the tokens it takes are the answer's."""
+    the answer. The time and the tokens it takes are the answer's. Raises RuleUnheld where the
+    rule has only some of them listed."""
     from core.query.data_availability import DataUnavailable
     from core.query.spec_attempt import execute_query, own_rows
 

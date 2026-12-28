@@ -16,6 +16,8 @@ Answer `counted` when
 
 `rule`: the number of the rule you go by, 0 where you answer `counted`.
 
+`only`: the words by which these rules put fewer than all the registered things in this table: what one has to be, have or do before it is listed, or which ones are left out. Look for them in every rule that is said of this table, not only in the one you go by. Copy them as they are written, in their own language, one entry for each: of "the table by room shows each room that hangs paintings and was lit that week" there are two, "hangs paintings" and "was lit that week"; of "a room on loan is not in the table" there is one, "a room on loan is not in the table". Give `[]` where every registered one is listed, and where you answer `counted`. Words that have one listed all the same (one with nothing, one being repainted, one that is new) leave none out, and neither do words about the table itself (which figure it shows, which report it is part of) or about another table.
+
 `nothing`: what the rules say is written in the figures of one with nothing:
 
 - `blank` when they are left empty, marked with a dash or said in words, and not written as 0;

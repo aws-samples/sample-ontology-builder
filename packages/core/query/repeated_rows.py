@@ -66,7 +66,7 @@ from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.held import placed as definitions_placed
 from core.query.plan.held import referenced
-from core.query.rules_unheld import KEPT_ID
+from core.query.rules_unheld import KEPT_ID, RuleUnheld
 from core.query.same_figures import conditions_alike, dates_of
 from core.query.spec import (
     Condition,
@@ -106,14 +106,13 @@ class Upheld(BaseModel):
         return self.repeats.table
 
 
-class Unheld(Exception):
+class Unheld(RuleUnheld):
     """A rule touches the question's figure and is not certain to be held (`rule`), or is not
-    there for a definition that counts on it. `said`: the words to say it by."""
+    there for a definition that counts on it (`said`: its word)."""
 
     def __init__(self, rule: Upheld | None, why: str, said: str = ""):
-        super().__init__(why)
-        self.rule, self.why = rule, why
-        self.said = rule.repeats.quote if rule is not None else said
+        super().__init__(why, rule.repeats.quote if rule is not None else said)
+        self.rule = rule
 
 
 class Once(NamedTuple):
