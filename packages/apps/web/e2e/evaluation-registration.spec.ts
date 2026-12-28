@@ -500,9 +500,10 @@ test('long conversations keep the composer visible and preserve the place being 
     await input.fill('다음 기준도 함께 정리해 줘.');
     await send.click();
     await expect(thread.getByText('다음 기준도 함께 정리해 줘.', { exact: true })).toBeVisible();
-    await thread.evaluate((el) => {
-      el.scrollTop = 0;
-    });
+    // Up as a reader goes, by the wheel: what was sent is still being laid out, and a jump
+    // no one's hand made can be overtaken by the thread following its own end.
+    await thread.hover();
+    await page.mouse.wheel(0, -100_000);
     await expect(dialog.getByRole('button', { name: '맨 아래로', exact: true })).toBeVisible();
     release();
     await expect(
