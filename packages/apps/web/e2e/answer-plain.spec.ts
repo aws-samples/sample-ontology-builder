@@ -215,6 +215,9 @@ test('a reply arriving now comes in group by group, all of it in the page at onc
   expect(delays.at(-1)).toBeGreaterThan(0);
   expect(delays).toEqual([...delays].sort((a, b) => a - b));
   await expect(words.first()).toHaveCSS('animation-name', 'reveal-word-in');
+  // Where no spaces are written a whole sentence is one word: a box of its own would begin
+  // it on a new line, and the lines would change once it is only text.
+  await expect(words.first()).toHaveCSS('display', 'inline');
   if (shots) {
     // The reveal frame by frame: every animation held at the same moment.
     const area = page.locator('.question-thread');

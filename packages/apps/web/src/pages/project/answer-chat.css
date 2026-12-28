@@ -89,11 +89,9 @@
 }
 
 /* A reply arriving now (AnswerCard's data-arrived): its words come in a short group at a
-   time, each rising out of a soft blur (RevealWords, lib/reveal-words.ts); what follows
-   them comes once they have. A reply already in the conversation is simply there. */
+   time (RevealWords, lib/reveal-words.ts), on the lines they keep; what follows them comes
+   once they have. A reply already in the conversation is simply there. */
 .reveal-word {
-  display: inline-block;
-  max-width: 100%;
   overflow-wrap: anywhere;
   animation: reveal-word-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
   animation-delay: calc(var(--group, 0) * 35ms);
