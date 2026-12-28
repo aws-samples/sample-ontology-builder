@@ -5778,6 +5778,16 @@ def _days_written(c: Chooser, w: World, table: str, *, trees: bool = True) -> li
     return c.pick(ways)
 
 
+def _or_of_its_player(c: Chooser, w: World, said: list[Any], other: str) -> list[Any]:
+    """That a row holds these conditions or its player has rows in another table, of some days of
+    theirs or of any: no days alone (definition table cond.thing_rows)."""
+    days = _days_written(c, w, other, trees=False) if c.chance(0.5) else []
+    within = "question" if days and c.chance(0.7) else "ever"
+    there = RowsIn(table=other, filters=days, within=within, present=c.chance(0.7))
+    of_days = said[0] if len(said) == 1 else ConditionTree(all_of=said)
+    return [ConditionTree(any_of=[of_days, ConditionTree(thing_rows=there)])]
+
+
 def _happened(c: Chooser, table: str, label: str, filters: Sequence[Any] = ()) -> Measure:
     options = [("count", None), ("count_distinct", "player_id"), ("min", "player_id")]
     if table == PAY:
@@ -5846,6 +5856,8 @@ def days_said_example(c: Chooser, kind: str) -> Example:
     dimensions = [c.pick(by)] if c.chance(0.6) else []
     also = apart if table == PAY and c.chance(0.4) else []
     filters: list[Any] = []
+    if of_player := c.chance(0.2):
+        said = _or_of_its_player(c, w, said, other)
     if kind == "question":
         filters = [*said, *also]
         figures_ = [_happened(c, table, "m0")]
@@ -5855,7 +5867,7 @@ def days_said_example(c: Chooser, kind: str) -> Example:
         figures_ = [_happened(c, table, "m0", [*said, *also])]
         if c.chance(0.6):
             figures_.append(_happened(c, table, "m1", _days_written(c, w, table)))
-        if c.chance(0.3):
+        if not of_player and c.chance(0.3):
             # Of another table, each on days of its own, or on its newest.
             days = _days_written(c, w, other) if c.chance(0.7) else []
             figures_.append(_happened(c, other, "m2", days))

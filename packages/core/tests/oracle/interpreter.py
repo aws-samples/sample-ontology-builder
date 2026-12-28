@@ -1276,8 +1276,9 @@ def _asks_a_day(t: TableKnowledge, c: Any, on: Collection[str]) -> bool:
 
 def _of_days(t: TableKnowledge, c: Any, on: Collection[str]) -> bool:
     """D61: whether a condition asks which day and reads nothing else of the row but those
-    dates."""
-    return _asks_a_day(t, c, on) and all(
+    dates, nor asks anything of its thing (D62)."""
+    alone = _asks_a_day(t, c, on) and not any(True for _ in _leaves_of_things(c))
+    return alone and all(
         table == t.id and not via and (name in on or _day_told(t, name) in on)
         for leaf in _leaves(c)
         for table, name, via in _leaf_columns(leaf)
@@ -1383,8 +1384,8 @@ def _refuse_one_day_met(data: Data, counted: str, ref: Ref) -> None:
 
 
 def _ranges_said(data: Data, table: str, figures: list[list[Any]]) -> list[list[Any]]:
-    """D71: the conditions of each figure that say a day and read such dates alone; none where one
-    has none."""
+    """D71: the conditions of each figure that say a day and read such dates alone, asking nothing
+    of the row's thing (D62); none where one has none."""
 
     def opened(conditions: Iterable[Any]) -> Iterator[Any]:
         for c in conditions:
@@ -1392,6 +1393,8 @@ def _ranges_said(data: Data, table: str, figures: list[list[Any]]) -> list[list[
             yield from opened(c.all_of) if whole else [c]
 
     def of_days(c: Any) -> bool:
+        if any(True for _ in _leaves_of_things(c)):
+            return False
         read = [ref for leaf in _leaves(c) for ref in _leaf_columns(leaf)]
         return bool(_dates_said(data, table, [c])) and all(_when(data, table, r) for r in read)
 

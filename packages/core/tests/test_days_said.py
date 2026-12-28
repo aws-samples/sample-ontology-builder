@@ -12,6 +12,7 @@ from datetime import date, datetime
 from typing import Any
 
 import pytest
+from oracle.engine import differ
 from test_beside_a_state import (
     BY_PARTITION,
     DAM,
@@ -549,6 +550,25 @@ def test_rows_elsewhere_are_of_the_days_their_own_conditions_say():
         "dam.releases": [*ROWS["dam.releases"], ("2026-06-01", "r6", "c", date(2026, 6, 1), 8)],
     }
     assert _asked(KEPT, spec, ROWS | rows)[0] == [["2"]]
+
+
+def test_a_day_or_what_its_thing_has_elsewhere_is_no_day_alone():
+    """Let out in April, or of a tank that was checked: every tank is a group, one that has no such
+    rows too. The interpreter's reading of the definition has it so as well."""
+    last = ("2026-06-01", "r6", "c", date(2026, 6, 1), 8)
+    checks = [row for row in CHECKED_ROWS["dam.checks"] if row[1] == "b"]
+    rows = CHECKED_ROWS | {
+        "dam.releases": [*ROWS["dam.releases"], last],
+        "dam.checks": checks,
+    }
+    checked = {"thing_rows": {"table": "dam.checks", "within": "ever"}}
+    either = {"any_of": [_on("releases.let_out_on", "between", APRIL), checked]}
+    by_tank = {"dimensions": [{"table": "dam.releases", "column": "tank_id", "label": "tank"}]}
+    spec = _spec(_sum("releases", either), **by_tank)
+    assert dict(_asked(CHECKED, spec, rows)[0]) == {"a": "4", "b": "10", "c": "0"}
+    every = {t.id: rows.get(t.id, []) for t in CHECKED.tables}
+    found = differ(CHECKED, spec, every)
+    assert (found.kind, found.detail) == ("match", "")
 
 
 @pytest.mark.parametrize(
