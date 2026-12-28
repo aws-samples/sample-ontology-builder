@@ -84,3 +84,46 @@ for (const language of ['ko', 'en', 'ja'])
     expect(await askew(tabs)).toEqual([]);
     expect(await askew(detail.locator('.edit-button'))).toEqual([]);
   });
+
+test('a document is read by its whole name on a phone, its state under it', async ({ page }) => {
+  const doc = (id: string, name: string, more: object) => ({
+    id,
+    project_id: 'p',
+    name,
+    media_type: 'application/pdf',
+    size: 1_800_000,
+    uploaded_by: 'u1',
+    uploaded_at: '2026-10-01T00:00:00Z',
+    status: 'analyzed',
+    stage: 'done',
+    segments: 1,
+    extracted: 1,
+    analysis_version: 1,
+    error: '',
+    summary: '',
+    concepts: {},
+    ...more,
+  });
+  const names = ['분기별 매출 집계 기준 2026.pdf', '반품 사유 코드표 정리본.pdf'];
+  await page.route(`**/api/projects/${id}/documents?standalone=true`, (route) =>
+    route.fulfill({
+      json: {
+        documents: [
+          doc('d1', names[0], {}),
+          doc('d2', names[1], { status: 'processing', analysis_version: null }),
+        ],
+      },
+    }),
+  );
+  await page.goto(`/projects/${id}?open=documents`);
+  const rows = page.locator('.document-list > li');
+  for (const [at, name] of names.entries()) {
+    const said = rows.nth(at).getByText(name);
+    await expect(said).toBeVisible();
+    expect(await said.evaluate((el) => el.scrollWidth - el.clientWidth), name).toBe(0);
+    const state = (await rows.nth(at).locator('.document-status').boundingBox())!;
+    const box = (await said.boundingBox())!;
+    expect(state.y).toBeGreaterThan(box.y + box.height);
+    expect(Math.abs(state.x - box.x)).toBeLessThanOrEqual(1);
+  }
+});
