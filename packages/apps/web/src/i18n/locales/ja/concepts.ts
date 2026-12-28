@@ -375,15 +375,9 @@ export default {
       concepts: '概念分解',
       inventory: '構成インベントリ',
     },
-    eyebrow: {
-      model: 'Assemble',
-      relations: 'Trace & check',
-      concepts: 'Concept layers',
-      inventory: 'Classify',
-    },
     caption: {
       model:
-        '列が一枚の板、テーブルはその列を積んだ塔です。イベント・日次状態・基準情報のレーンに並びます。',
+        '列が一枚の板で、その列を積んだ塔がテーブルです。イベント・日次の状態・基準情報ごとに並んでいます。',
       relations:
         'キー以外はガラスになり、結合がキーからキーへ弧を描きます。人が確かめる所を数えます。',
       concepts:
@@ -392,7 +386,6 @@ export default {
     },
     joins: '結合',
     toCheck: '確認箇所',
-    checks: 'Checks',
     check: {
       unverifiedKey: 'キーが確認されていないテーブル',
       weakJoin: '一致する行が95%未満の結合',
@@ -407,7 +400,6 @@ export default {
     layerContents: 'テーブル{{tables}}個のカラム・指標{{count}}個',
     emptyLayer: 'この概念の層には、まだカラムや指標が配置されていません。',
     metrics: '指標',
-    inventory: 'Inventory',
     pieces: 'テーブル {{tables}} 件の列と指標 {{metrics}} 件',
   },
 } satisfies Messages<typeof ko>;

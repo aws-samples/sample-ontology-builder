@@ -236,15 +236,6 @@
   pointer-events: none;
 }
 
-.diorama-eyebrow {
-  margin: 0 0 6px;
-  color: var(--brand);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.24em;
-  text-transform: uppercase;
-}
-
 .diorama-caption p {
   margin: 0;
 }
@@ -454,17 +445,12 @@
 
 .knowledge-model .diorama-caption > :not(.diorama-counts) {
   grid-column: 1;
-}
-
-.knowledge-model .diorama-eyebrow {
-  margin-bottom: 3px;
-  font-size: var(--text-2xs);
-  letter-spacing: 0.14em;
+  align-self: center;
 }
 
 .knowledge-model .diorama-counts {
   grid-column: 2;
-  grid-row: 1 / 4;
+  grid-row: 1;
   display: flex;
   align-items: center;
   gap: 18px;
@@ -591,10 +577,6 @@
   background: none;
   backdrop-filter: none;
   font-size: var(--text-2xs);
-}
-
-.knowledge-model .diorama-card > .diorama-eyebrow {
-  display: none;
 }
 
 .knowledge-model .diorama-card ul {

@@ -58,6 +58,8 @@ test('the knowledge turns into a model and back, each arrangement its own', asyn
     const button = modes.getByRole('button', { name: new RegExp(name) });
     await button.click();
     await expect(button).toHaveAttribute('aria-pressed', 'true');
+    // What the arrangement shows is said in the screen's language, with no label of ours.
+    await expect(dialog.locator('.diorama-caption')).toHaveText(/^[^A-Za-z]+$/);
     if (shots) {
       await page.waitForTimeout(500);
       await dialog.screenshot({ path: `${shots}/${n + 1}-${name}-mid.png` });

@@ -371,15 +371,9 @@ export default {
       concepts: '개념 분해',
       inventory: '구성 인벤토리',
     },
-    eyebrow: {
-      model: 'Assemble',
-      relations: 'Trace & check',
-      concepts: 'Concept layers',
-      inventory: 'Classify',
-    },
     caption: {
       model:
-        '컬럼 하나가 한 장, 테이블은 그 컬럼들이 쌓인 탑입니다. 사건·일별 상태·기준정보 레인 위에 놓였습니다.',
+        '컬럼 하나가 한 장이고, 그 컬럼들을 쌓은 탑이 테이블입니다. 사건, 일별 상태, 기준정보끼리 줄지어 있습니다.',
       relations:
         '키가 아닌 것은 유리가 되고, 조인이 키에서 키로 이어집니다. 사람이 확인할 곳은 따로 셉니다.',
       concepts:
@@ -388,7 +382,6 @@ export default {
     },
     joins: '조인',
     toCheck: '확인할 곳',
-    checks: 'Checks',
     check: {
       unverifiedKey: '키가 확인되지 않은 테이블',
       weakJoin: '맞는 행이 95% 미만인 조인',
@@ -403,7 +396,6 @@ export default {
     layerContents: '테이블 {{tables}}개의 컬럼·지표 {{count}}개',
     emptyLayer: '이 개념의 층에 배치된 컬럼이나 지표가 아직 없습니다.',
     metrics: '지표',
-    inventory: 'Inventory',
     pieces: '테이블 {{tables}}개의 컬럼과 지표 {{metrics}}개',
   },
 } as const;

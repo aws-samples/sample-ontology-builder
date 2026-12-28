@@ -398,15 +398,9 @@ export default {
       concepts: 'Concepts',
       inventory: 'Inventory',
     },
-    eyebrow: {
-      model: 'Assemble',
-      relations: 'Trace & check',
-      concepts: 'Concept layers',
-      inventory: 'Classify',
-    },
     caption: {
       model:
-        'Each column is a slab; a table is the tower its columns make, on lanes of events, daily states and reference tables.',
+        'Each column is a slab, and a table is the tower its columns make. Events, daily states and reference tables each stand in a row of their own.',
       relations:
         'All but the keys turn to glass, and each join arcs from key to key. What a person should check is counted.',
       concepts:
@@ -415,7 +409,6 @@ export default {
     },
     joins: 'Joins',
     toCheck: 'To check',
-    checks: 'Checks',
     check: {
       unverifiedKey: 'Tables whose key is not verified',
       weakJoin: 'Joins matching under 95% of rows',
@@ -430,7 +423,6 @@ export default {
     layerContents: '{{count}} columns and metrics from {{tables}} tables',
     emptyLayer: 'No columns or metrics are assigned to this concept layer yet.',
     metrics: 'Metrics',
-    inventory: 'Inventory',
     pieces: 'The columns of {{tables}} tables and {{metrics}} metrics',
   },
 } satisfies Messages<typeof ko>;

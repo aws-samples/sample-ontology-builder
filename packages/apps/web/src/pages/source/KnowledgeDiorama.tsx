@@ -455,7 +455,6 @@ export default function KnowledgeDiorama({
               </>
             ) : (
               <>
-                <p className="diorama-eyebrow">{t(`diorama.eyebrow.${mode}`)}</p>
                 <p>{t(`diorama.caption.${mode}`)}</p>
                 {mode === 'concepts' && <p>{t('diorama.pickLayer')}</p>}
               </>
@@ -568,7 +567,6 @@ export default function KnowledgeDiorama({
               animate={{ opacity: 1, x: 0 }}
               transition={spring.panel}
             >
-              <p className="diorama-eyebrow">{t('diorama.checks')}</p>
               <ul>
                 {shape.checks.map((c) => (
                   <li key={c.kind} data-zero={c.count === 0 || undefined}>
@@ -586,7 +584,6 @@ export default function KnowledgeDiorama({
               animate={{ opacity: 1, x: 0 }}
               transition={spring.panel}
             >
-              <p className="diorama-eyebrow">{t('diorama.inventory')}</p>
               <p className="diorama-total">{shape.atoms.length.toLocaleString()}</p>
               <p>{t('diorama.pieces', { tables: shape.towers.length, metrics: metrics.length })}</p>
             </motion.aside>
