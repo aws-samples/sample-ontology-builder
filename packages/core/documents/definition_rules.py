@@ -205,7 +205,7 @@ def rules_of_rows(
     word = {s.id: plain(s.term) for s in statements if s.term.strip()}
     found = set()
     for b in bearings.bearings:
-        if b.role != "once" or b.every:
+        if b.role != "once":
             continue
         on = {word[thing] for thing in b.on if thing in word}
         for table in tables:
