@@ -5408,6 +5408,170 @@ def day_sense_example(c: Chooser, kind: str | None = None, shape: str | None = N
     return Example(w, spec, feats)
 
 
+# The kinds of what happened asked beside a day's state (definition table sense.event_day): from a
+# first day to a last, beside a snapshot's figure of one day (read); with no first or no last day,
+# or of the days of what its rows belong to; beside no figure of a snapshot's; beside one of several
+# days; and over a period of the question that the days of one of the two are not all of (the four
+# refused).
+BESIDE_STATE_KINDS = ("days", "open", "alone", "summed", "outside")
+# How the players' levels are kept: a partition for each day, a row for each day the table has as a
+# column like any other, or one row of each player as they are now.
+KEPT_AS = ("partitions", "days", "now")
+
+
+def _levels_kept(w: World, kept: str) -> World:
+    """A world whose daily snapshot of players' levels is kept so (KEPT_AS)."""
+    if kept == "partitions":
+        return w
+    daily, rows = w.snapshot.table(DAILY), w.rows[DAILY]
+    if kept == "days":
+        character, key = "periodic", ["base_dt", "player_id"]
+        columns = [_col("base_dt", "date", "time"), *daily.columns[1:]]
+        rows = [(day_of(r[0]), *r[1:]) for r in rows]
+    else:
+        character, key = "current_state", ["player_id"]
+        columns = daily.columns[1:]
+        rows = list({r[1]: r[1:] for r in rows}.values())
+    table = daily.model_copy(
+        update={
+            "temporal_partition_keys": [],
+            "latest_partition": {},
+            "earliest_partition": {},
+            "columns": columns,
+            "time_character": character,
+            "grain_columns": key,
+            "key_columns": key,
+        }
+    )
+    tables = [table if t.id == DAILY else t for t in w.snapshot.tables]
+    snapshot = w.snapshot.model_copy(update={"tables": tables})
+    return replace(w, snapshot=snapshot, rows={**w.rows, DAILY: rows})
+
+
+def _on_days(w: World, table: str, op: str, *days: date) -> Condition:
+    """A condition on the days of a table's own date (of the players', the day they joined)."""
+    column = "signup_on" if table == PLAYERS else _time_column(w, table)
+    form = "compact" if table == PAY and w.pay_time == "compact" else "iso"
+    written = [_text_day(d, form) for d in days]
+    return Condition(
+        table=table, column=column, op=op, value=written if len(written) > 1 else written[0]
+    )
+
+
+def _levels(c: Chooser, w: World, kept: str, days: Sequence[date], *, by_period: bool) -> Measure:
+    """The players' levels of one of some days, by how they are kept: with a period, a partitioned
+    snapshot is counted on one day of it (D5), and with none it is read on its newest."""
+    agg = "count" if kept == "partitions" and by_period else c.pick(["sum", "count", "max"])
+    levels = Measure(
+        table=DAILY, aggregation=agg, column=None if agg == "count" else "level", label="s"
+    )
+    if kept != "days":
+        return levels
+    if c.chance(0.3):
+        # One player's first or last, of the period's days or of those from a day on or until one.
+        agg = c.pick(["last", "first"])
+        picked = [Condition(table=DAILY, column="player_id", op="=", value="p1")]
+        if not by_period:
+            picked.append(_on_days(w, DAILY, "<=" if agg == "last" else ">=", c.pick(days)))
+        last = {"aggregation": agg, "column": "level", "by": "base_dt", "filters": picked}
+        return levels.model_copy(update=last)
+    return levels.model_copy(update={"filters": [_on_days(w, DAILY, "=", c.pick(days))]})
+
+
+def _levels_summed(c: Chooser, w: World, kept: str, *, by_period: bool) -> Measure:
+    """The players' levels of several days, added up over them: those of a period, of days its own
+    condition keeps, or of none in particular where a day is a column like any other."""
+    agg = c.pick(["sum", "max"] if kept == "partitions" and by_period else ["sum", "count", "max"])
+    several = [_on_days(w, DAILY, "between", *sorted(c.subset(DAYS[:6], 2, 2)))]
+    return Measure(
+        table=DAILY,
+        aggregation=agg,
+        column=None if agg == "count" else "level",
+        label="s",
+        filters=c.pick([[], several]) if kept == "days" else [],
+    )
+
+
+def beside_state_example(c: Chooser, kind: str) -> Example:
+    """A day's state (time_sense day_state) asked of what happened beside a snapshot's figure
+    (definition table sense.event_day, BESIDE_STATE_KINDS): purchases or logins over the question's
+    period or the days their own conditions keep, or a daily snapshot's entries over the period."""
+    kept = c.pick(KEPT_AS if kind != "outside" else KEPT_AS[:2])
+    w = _levels_kept(_entered_members(world(c)), kept)
+    feats = set(w.features) | {"shape.sense", f"sense.beside_{kind}", f"kept.{kept}"}
+    summed = kind == "summed"
+    # Levels of no days are of none of a period's, and those a partition a day of several in one.
+    by_period = (summed and kept != "days") or (kept != "now" and c.chance(0.4))
+    start, end = c.pick([p for p in PERIODS if p[0] < p[1]])
+    period: Period | None = Period(start=start, end=end)
+    filters: list[Condition] = []
+    entries = by_period and kind not in ("open", "outside") and c.chance(0.3)
+    if entries:
+        entered = Condition(table=MEMBERS, column="active", op="=", value="1", reading="entries")
+        flow = Measure(table=MEMBERS, aggregation="count", label="n", filters=[entered])
+    else:
+        table = c.pick([PAY, LOGINS])
+        agg = c.pick(["count", "sum"]) if table == PAY else "count"
+        flow = Measure(
+            table=table, aggregation=agg, column="amt" if agg == "sum" else None, label="n"
+        )
+    own = [
+        [_on_days(w, flow.table, ">=", start), _on_days(w, flow.table, "<=", end)],
+        [_on_days(w, flow.table, ">", start), _on_days(w, flow.table, "<", end)],
+        [_on_days(w, flow.table, "between", start, end)],
+        [_on_days(w, flow.table, "=", start)],
+    ]
+    if kind == "open":
+        # No first day, no last, neither; or both of the day the player of each row joined.
+        joined = ColumnRef(table=PLAYERS, column="signup_on")
+        period = Period(start=start, end=end, column=joined)
+        own = [
+            [_on_days(w, flow.table, "<=", end)],
+            [_on_days(w, flow.table, ">=", start)],
+            [],
+            [_on_days(w, PLAYERS, "between", start, end)],
+        ]
+    within = [d for d in DAYS if start <= d <= end]
+    if summed:
+        state = _levels_summed(c, w, kept, by_period=by_period)
+    else:
+        state = _levels(c, w, kept, within if by_period else DAYS[:4], by_period=by_period)
+    if not by_period or (kind == "days" and not entries and c.chance(0.3)):
+        flow = flow.model_copy(update={"filters": c.pick(own)})
+    if not by_period:
+        period = None
+    if kind == "outside":
+        # What happened in all the days, and the last of them the question's own: its period, or
+        # the day of a partition; or what happened in a period, beside the level before it.
+        state = Measure(table=DAILY, aggregation="count", label="s")
+        flow = flow.model_copy(update={"filters": c.pick([own[0], own[2]])})
+        way = c.pick(["period", "partition" if kept == "partitions" else "before"])
+        period = Period(start=end, end=end) if way == "period" else None
+        if way == "partition":
+            filters = [_on_days(w, DAILY, "=", end)]
+        elif way == "before":
+            before = [_on_days(w, DAILY, "=", start - timedelta(days=1))]
+            state = state.model_copy(update={"filters": before})
+            flow = flow.model_copy(update={"filters": []})
+            period = Period(start=start, end=end)
+    figures = [state, flow]
+    if kind == "alone":
+        # Beside nothing, itself again, or the players themselves (whose rows are of no day).
+        players = Measure(table=PLAYERS, aggregation="count", label="p")
+        again = flow.model_copy(update={"label": "n2"})
+        figures = c.pick([[flow], [flow, again], [players, flow]])
+    elif c.chance(0.3):
+        figures.append(Measure(derive=Derived(of=0, op="ratio", other=1), label="r"))
+    spec = QuerySpec(
+        answerable=True,
+        measures=figures,
+        filters=filters,
+        period=period,
+        time_sense="day_state",
+    )
+    return Example(w, spec, feats)
+
+
 # The kinds of a daily snapshot's state read through a join (definition table join.snapshot_day):
 # met on each counted row's own day (an aligned join, over a period), on the snapshot's
 # newest day (no period: now), or over a period through a join not aligned (refused).

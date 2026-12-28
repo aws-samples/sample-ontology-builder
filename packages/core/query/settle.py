@@ -26,13 +26,16 @@ from core.knowledge.semantics import _norm, namesakes
 from core.knowledge.sql import table_cover
 from core.knowledge.time_sense import last_activity, record_keeping
 from core.query.asked_words import READER
+from core.query.document_days import days_of
+from core.query.key_days import KeyConditionRefused, as_period
 from core.query.notes import Note, note
-from core.query.period_coverage import held_by_days
+from core.query.period_coverage import days_by_date, held_by_days
 from core.query.spec import (
     ColumnRef,
     Condition,
     ConditionTree,
     Measure,
+    Period,
     QuerySpec,
     RowsIn,
     condition_columns,
@@ -228,6 +231,9 @@ class SenseReading:
     # The measures time_sense was read for (each naming a valid metric, among namesakes
     # or not): what a compiler counts it consumed by (the plan's I1).
     read: tuple[int, ...] = ()
+    # Where a figure of what happened is read beside the state asked for, those whose days nothing
+    # else in the answer says (period_coverage.said does).
+    apart: tuple[int, ...] = ()
 
 
 def _refused(
@@ -255,6 +261,115 @@ def _own_sense(snapshot: KnowledgeSnapshot, table_id: str | None) -> str | None:
     if table.role == "snapshot" and table.temporal_partition_keys:
         return "day_state"
     return None
+
+
+def _calculated(snapshot: KnowledgeSnapshot, measure: Measure) -> Measure | MetricKnowledge:
+    """What a figure is calculated by: the metric it is, or itself."""
+    return next((m for m in snapshot.metrics if m.id == measure.metric), measure)
+
+
+def _state_of_a_day(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool | None:
+    """Whether a figure of a snapshot's rows is the state its things are in on one day, by what the
+    table keeps and the day of those rows, whatever the writer of the question calls it: one row
+    of each thing as it is now, or as it was each day, and then those of one day alone. Over
+    several days it is no state: the water of a tank is counted again for every day it stood
+    there. None of any other figure."""
+    of = _calculated(snapshot, measure)
+    table = next((t for t in snapshot.tables if t.id == of.table), None)
+    if table is None or table.role != "snapshot" or _reads_entries(spec, measure):
+        return None
+    # (parted: a partition for each day, read one at a time.)
+    period, parted = spec.period, bool(table.temporal_partition_keys)
+    days = days_of(table) | {*table.temporal_partition_keys[:1]}
+    if not days:
+        return table.time_character == "current_state" and period is None
+    kept = _days_kept(snapshot, spec, measure)
+    if period is None and parted:
+        # Read on its newest partition, whatever days its own conditions keep.
+        return not any((table.id, day) in kept for day in days)
+    on = period.column if period is not None else None
+    ends: dict[str | None, tuple[str, str]] = {}
+    for day in days:
+        its = kept.get((table.id, day), ("", ""))
+        if its is None or (period is not None and not _in_the_period(period, its)):
+            return False
+        if period is not None and not any(its):
+            if on is not None and on.table == table.id and on.column != day:
+                return False  # the period is on another date of its rows, of any day
+            its = str(period.start), str(period.end)
+        ends[day] = its
+    if all(_from_to(its) and its[0][:10] == its[1][:10] for its in ends.values()):
+        return True
+    if measure.aggregation in ("first", "last") and measure.by in ends:
+        # One row's, the first or the last of the days it is picked from, which has to be said.
+        first, last = ends[measure.by]
+        said = last if measure.aggregation == "last" else first
+        return bool(said) and not (first and last and first > last)
+    # How many rows such a table has in a period is counted on one day of it (the plan's day
+    # selection).
+    return parted and of.aggregation == "count"
+
+
+def _of_its_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool:
+    """Whether the rows of a figure of what happened have a first day and a last one: those of the
+    question's period, or of conditions on a date of theirs (_events_of)."""
+    of = measure.table or ""
+    own = _events_of(snapshot, of)
+    kept = _days_kept(snapshot, spec, measure)
+    theirs = [days for (table, _), days in kept.items() if table in own]
+    if (period := spec.period) is None:
+        return any(map(_from_to, theirs))
+    others = _reached(snapshot, of) - own
+    elsewhere = period.column is not None and period.column.table in others
+    return not elsewhere and all(_in_the_period(period, days) for days in theirs)
+
+
+def _events_of(snapshot: KnowledgeSnapshot, table: str) -> set[str]:
+    """The tables whose dates say when the rows of a table of events happened: itself, and the
+    events each is a part of (the order a line is of). A date of what they belong to otherwise (the
+    day the member who paid joined) is no time of theirs."""
+    return {
+        t for t in _reached(snapshot, table) if t == table or _own_sense(snapshot, t) == "period"
+    }
+
+
+def _days_kept(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure
+) -> dict[tuple[str, str], tuple[str, str] | None]:
+    """The first and the last day a figure's conditions keep of each date (days_by_date): None of a
+    date that a first and a last do not say the days of, listed one by one or kept by a tree (any
+    of, none of) or by the way a condition names."""
+    conditions = (*spec.filters, *measure.filters)
+    others = [c for c in conditions if isinstance(c, ConditionTree) or c.via]
+    read = {place: None for c in others for place in condition_columns(c)}
+    return days_by_date(snapshot, spec, measure) | read
+
+
+def _from_to(days: tuple[str, str] | None) -> bool:
+    """Whether the days conditions keep of a date are those from a first to a last."""
+    first, last = days or ("", "")
+    return bool(first and last) and first[:10] <= last[:10]
+
+
+def _in_the_period(period: Period, days: tuple[str, str] | None) -> bool:
+    """Whether the days a figure's own conditions keep of a date, if any, are days of the
+    question's period. Every figure is counted over that period too: with the last day of May for
+    the question's, what was let out in May would be that day's, and with May for it, the water left
+    on the last day of April none."""
+    if days is None or not any(days):
+        return days is not None
+    first, last = str(period.start), str(period.end)
+    return _from_to(days) and first <= days[0][:10] and days[1][:10] <= last
+
+
+def _as_dated(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec | None:
+    """A question as the plan dates it: the day a condition of all of it holds a table's dated
+    partition to is its period, of every figure (key_days). None of one the plan refuses for such a
+    condition: it says how the day is written, and nothing is counted."""
+    try:
+        return as_period(snapshot, spec)
+    except KeyConditionRefused:
+        return None
 
 
 def _own_date(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> str | None:
@@ -498,13 +613,15 @@ def _a_day_of_events(
 ) -> bool:
     """Whether the question's own grain is a day for a figure of what happened (an event table's own
     figure, or a daily snapshot's entries; the definition table's sense.event_day): a period of one
-    day, or a time bucket of a day splitting it by its date (its table's own, a snapshot's day for
-    its entries, or another figure table's time axis). Each day's events are then the day's; asked
-    "as of a day" with no day grain, its events would be a total running to it, which no definition
-    gives."""
+    day (which its own conditions keep it to, if they say its days), or a time bucket of a day
+    splitting it by its date (its table's own, a snapshot's day for its entries, or another figure
+    table's time axis). Each day's events are then the day's; asked "as of a day" with no day grain,
+    its events would be a total running to it, which no definition gives."""
     period = spec.period
     if period is not None and period.start == period.end:
-        return True
+        own = _events_of(snapshot, measure.table or "")
+        kept = days_by_date(snapshot, spec, measure)
+        return all(_in_the_period(period, kept[place]) for place in kept if place[0] in own)
     table = next(t for t in snapshot.tables if t.id == measure.table)
     own = (
         {table.temporal_partition_keys[0]}
@@ -801,7 +918,7 @@ def _over_inner(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
             "time_sense": reading.spec.time_sense,
         }
     )
-    return SenseReading(asked, reading.notes, read=reading.read)
+    return SenseReading(asked, reading.notes, read=reading.read, apart=reading.apart)
 
 
 def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
@@ -817,12 +934,19 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     asked of a snapshot's figure is read where its days give one without adding their
     states up (_a_period_of_days); a day's state asked of what happened, where the
     question's grain is a day: that day's events (_a_day_of_events), a state of the
-    subject from another daily table met on the row's own day (_apart_from_its_day)."""
+    subject from another daily table met on the row's own day (_apart_from_its_day); and
+    beside a figure that is such a state (_state_of_a_day), over days of its own
+    (_of_its_days): the water let out in a month beside what stood in the tanks on its last
+    day. The question states one sense for all its figures, and theirs is another: each is
+    read by its own, as where none is stated, and the answer says its days (`apart`). Both are
+    judged by the days the plan counts them over (_as_dated)."""
     if spec.over is not None and spec.time_sense != "unstated":
         return _over_inner(snapshot, spec)
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     measures, notes, read = [], [], []
     by_conditions = _dated_by_conditions(snapshot, spec)
+    happened: list[int] = []  # figures of what happened, read beside the state asked for
+    dated_as = _as_dated(snapshot, spec) if spec.time_sense == "day_state" else None
     for index, measure in enumerate(spec.measures):
         chosen = valid.get(measure.metric or "")
         if chosen is None:
@@ -849,6 +973,13 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
                 )
             ):
                 read.append(index)
+            elif (
+                own == "period"
+                and spec.time_sense == "day_state"
+                and (dated_as is None or _of_its_days(snapshot, dated_as, dated_as.measures[index]))
+            ):
+                read.append(index)
+                happened.append(index)
             elif own is not None and spec.time_sense != "unstated":
                 code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
                 sense = (_SENSE[spec.time_sense],)
@@ -917,6 +1048,15 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
             note("metric.read_as", metric=chosen.label, sense=_SAID[wanted], others=others)
         )
         measures.append(measure)
+    if happened:
+        others = [m for i, m in enumerate(measures) if i not in happened]
+        states = {_state_of_a_day(snapshot, dated_as or spec, m) for m in others} - {None}
+        if not states or (False in states and dated_as is not None):
+            # None of the figures is the state asked for, or one adds it up over days: the
+            # question would be answered with what happened.
+            sense = (_SENSE["day_state"],)
+            label = spec.measures[happened[0]].label
+            return _refused(spec, "sense.event_period", {"sense": sense}, measure=label)
     if spec.time_sense == "day_state" and spec.measures and not read:
         # A day's state asked of figures of no time (the subjects themselves): their rows as they
         # are now, the current state, said; not a refusal. Over a period or to date it stays one:
@@ -938,6 +1078,15 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         # not plan a sense of time there yet (plan.unplanned time_sense), a later path tries.
         named = [m.label for m in spec.measures if not m.derive] or [spec.measures[0].label]
         return _refused(spec, NO_TIME, measure=", ".join(named))
+    # (A daily snapshot's own figure is of the day the plan reads it on, and says.)
+    apart = [
+        i
+        for i, m in enumerate(measures)
+        if happened and _own_sense(snapshot, _calculated(snapshot, m).table) != "day_state"
+    ]
     return SenseReading(
-        spec.model_copy(update={"measures": measures}), tuple(notes), read=tuple(read)
+        spec.model_copy(update={"measures": measures}),
+        tuple(notes),
+        read=tuple(read),
+        apart=tuple(apart),
     )

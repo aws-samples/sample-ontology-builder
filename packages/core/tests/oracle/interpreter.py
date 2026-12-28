@@ -125,7 +125,16 @@ AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
 #   of no sense. With no day grain refused (sense.event_period): a total running to a
 #   day is no definition's. A state of the subject read from another daily snapshot is
 #   that same day's (a join meeting each row on its own day, D30; one that does not is
-#   refused, sense.state_newest).
+#   refused, sense.state_newest). Beside a figure that is such a state, what happened from a
+#   first day to a last is read over those days, as with no sense: the days of the question's
+#   period, or those conditions of its own keep of one date of its rows, or of an event they
+#   are parts of. Such a state is a snapshot's own figure of one day: the day a condition
+#   holds it to, or the period; the newest with no period (a dated partition); the one a count
+#   of a period is of (D5); the first or the last row's by the day, of a period or of days said
+#   to begin or to end; or of a snapshot of one row a thing, as it is now. Days a figure's own
+#   conditions say and the question's period does not hold are neither's (a day a condition of
+#   the question fixes on a dated partition is its period, D4a). Where a snapshot's figure is
+#   of several days, or none is one's, what happened is refused as it is by itself.
 # D30 (definition table join.snapshot_day) A parent row with a dated partition reached by an N:1
 #   join is the one of the child row's own day when the join is aligned by day
 #   (`aligned_on`: the two days equal as text, as each writes its day), else the one of
@@ -6236,7 +6245,8 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
     metric_tables = {x.id: x.table for x in snapshot.metrics}
     figures = {m.table or metric_tables.get(m.metric or "") for m in spec.measures}
     read = False
-    for m in spec.measures:
+    beside = ""  # D29: what happened over days of its own, read where a state stands beside it
+    for place, m in enumerate(spec.measures):
         if m.derive is not None:
             continue
         if m.metric:
@@ -6274,7 +6284,7 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
         a_day = (
             own == "period"
             and asked == "day_state"
-            and _of_a_day(tables, t, spec, figures, entered)
+            and _of_a_day(snapshot, tables, t, spec, m, figures, entered)
         )
         if a_day:
             _states_of_its_day(snapshot, tables, t, spec, m)
@@ -6289,11 +6299,146 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
         ):
             read = True
             continue
+        if asked == "day_state":
+            dated = _key_day(snapshot, spec)
+            if _from_day_to_day(snapshot, tables, t, dated, dated.measures[place]):
+                read, beside = True, beside or m.label
+                continue
         code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
         raise Undefined(code, f"{m.label}: {asked}")
+    if beside:
+        dated = _key_day(snapshot, spec)
+        if {_one_day_s(snapshot, tables, dated, m) for m in dated.measures} - {None} != {True}:
+            raise Undefined("sense.event_period", f"{beside}: {asked}, no figure a day's state")
     if not read and asked != "day_state":
         # A day's state of figures of no time is their current rows.
         raise Undefined("sense.no_time", asked)
+
+
+_Ends = tuple[date | None, date | None]
+
+
+def _kept_days(
+    tables: dict[str, TableKnowledge], spec: QuerySpec, m: Measure
+) -> dict[tuple[str, str], _Ends | None]:
+    """D29: the first and the last day that conditions every row of a figure holds keep of each
+    date they read (None where none bounds that side), each a condition written by itself; no days
+    of a date that one lists several of, or says in an alternative, a complement or another way."""
+    after, before, read, otherwise = {}, {}, set(), set()
+    for c in [*spec.filters, *m.filters]:
+        if not isinstance(c, Condition) or c.via:
+            otherwise |= set(contract.condition_columns(c))
+            continue
+        at = (c.table, c.column)
+        if c.table not in tables or c.column not in dated_columns(tables[c.table]):
+            continue
+        read.add(at)
+        days = [day(v) for v in (c.value if isinstance(c.value, list) else [c.value])]
+        if c.op == "in" and len(days) > 1:
+            otherwise.add(at)
+        if None in days or c.op not in ("=", "in", "between", ">", ">=", "<", "<="):
+            continue
+        if c.op not in ("<", "<="):
+            after.setdefault(at, []).append(days[0] + timedelta(days=c.op == ">"))
+        if c.op not in (">", ">="):
+            before.setdefault(at, []).append(days[-1] - timedelta(days=c.op == "<"))
+    return {
+        at: None
+        if at in otherwise
+        else (max(after.get(at, []), default=None), min(before.get(at, []), default=None))
+        for at in read | otherwise
+    }
+
+
+def _of_the_period(period: Period, ends: _Ends | None) -> bool:
+    """D29: whether the days a figure's own conditions keep of a date are the period's too."""
+    if ends == (None, None):
+        return True  # none is said (a day left out of them all)
+    return (
+        ends is not None and None not in ends and period.start <= ends[0] <= ends[1] <= period.end
+    )
+
+
+def _of_the_event(
+    snapshot: KnowledgeSnapshot, tables: dict[str, TableKnowledge], t: TableKnowledge, table: str
+) -> bool:
+    """D29: whether a table's dates are those of a row of what happened: its own table's, or an
+    event's it is a part of."""
+    if table == t.id:
+        return True
+    of = tables.get(table)
+    return of is not None and of.role == "event" and _leads(snapshot, t.id, table)
+
+
+def _days_said(
+    snapshot: KnowledgeSnapshot,
+    tables: dict[str, TableKnowledge],
+    t: TableKnowledge,
+    spec: QuerySpec,
+    m: Measure,
+) -> list[_Ends | None]:
+    """D29: the days that conditions keep of each date of a figure of what happened."""
+    kept = _kept_days(tables, spec, m)
+    return [ends for (table, _), ends in kept.items() if _of_the_event(snapshot, tables, t, table)]
+
+
+def _from_day_to_day(
+    snapshot: KnowledgeSnapshot,
+    tables: dict[str, TableKnowledge],
+    t: TableKnowledge,
+    spec: QuerySpec,
+    m: Measure,
+) -> bool:
+    """D29: whether what happened is of the days from a first to a last: those of the question's
+    period, unless it is of a date of what its rows belong to that is no event; or those its
+    conditions keep of a date of its table, or of an event its rows are parts of."""
+    said = _days_said(snapshot, tables, t, spec, m)
+    if spec.period is not None:
+        on = spec.period.column
+        of_it = on is None or _of_the_event(snapshot, tables, t, on.table)
+        if not of_it and _leads(snapshot, t.id, on.table):
+            return False
+        return all(_of_the_period(spec.period, ends) for ends in said)
+    return any(e is not None and None not in e and e[0] <= e[1] for e in said)
+
+
+def _one_day_s(
+    snapshot: KnowledgeSnapshot, tables: dict[str, TableKnowledge], spec: QuerySpec, m: Measure
+) -> bool | None:
+    """D29: whether a snapshot's own figure is the state of one day; None of any other figure."""
+    metric = next((x for x in snapshot.metrics if x.id == m.metric), None)
+    t = tables.get((metric.table if metric else m.table) or "")
+    entered = [c for c in _required([*m.filters, *spec.filters]) if c.reading == "entries"]
+    if m.derive is not None or t is None or t.role != "snapshot":
+        return None
+    if entered or m.reading == "entries":
+        return None
+    key = snapshot_day(t)
+    dates = {c.name for c in t.columns if c.role == "time" and c.name in t.grain_columns}
+    dates = (dates if t.time_character == "periodic" else set()) | ({key} if key else set())
+    if not dates:
+        return t.time_character == "current_state" and spec.period is None
+    kept = _kept_days(tables, spec, m)
+    if key is not None and spec.period is None:
+        return not any((t.id, c) in kept for c in dates)  # its newest partition (D4)
+    ends = {c: kept.get((t.id, c), (None, None)) for c in dates}
+    if spec.period is not None:
+        on = spec.period.column
+        if not all(_of_the_period(spec.period, e) for e in ends.values()):
+            return False
+        for c in [c for c, e in ends.items() if e == (None, None)]:
+            if on is not None and on.table == t.id and on.column != c:
+                return False
+            ends[c] = (spec.period.start, spec.period.end)
+    if None in ends.values():
+        return False
+    if all(None not in e and e[0] == e[1] for e in ends.values()):
+        return True
+    if m.aggregation in ("first", "last") and m.by in dates:
+        begins, stops = ends[m.by]
+        said = begins if m.aggregation == "first" else stops
+        return said is not None and (None in (begins, stops) or begins <= stops)
+    return key is not None and (metric or m).aggregation in LAST_DAY_AGGREGATIONS
 
 
 def _leads(snapshot: KnowledgeSnapshot, start: str, goal: str) -> bool:
@@ -6336,18 +6481,27 @@ def _of_the_days(
 
 
 def _of_a_day(
+    snapshot: KnowledgeSnapshot,
     tables: dict[str, TableKnowledge],
     t: TableKnowledge,
     spec: QuerySpec,
+    m: Measure,
     figures: set[str | None],
     entered: bool,
 ) -> bool:
     """D29: the question's grain is a day for a figure of what happened: a period of one
-    day, or a time bucket of a day on its date (its table's own; a snapshot's day for its
-    entries) or on another figure table's time."""
+    day, which its own conditions say no other of, or a time bucket of a day on its date (its
+    table's own; a snapshot's day for its entries) or on another figure table's time."""
     period = spec.period
     if period is not None and period.start == period.end:
-        return True
+        # (One row of each thing as it was that day, of all there were: no days of the figure's.)
+        asked, of = (
+            x.model_copy(
+                update={"filters": [c for c in x.filters if isinstance(c, Condition) and not c.via]}
+            )
+            for x in (spec, m)
+        )
+        return all(_of_the_period(period, e) for e in _days_said(snapshot, tables, t, asked, of))
     own = {snapshot_day(t)} if entered else set(dated_columns(t))
     for d in spec.dimensions:
         if d.time_grain != "day" or d.table not in figures:

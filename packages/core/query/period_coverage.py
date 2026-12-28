@@ -715,31 +715,43 @@ def still_unheld(
     return next((s.periods for s in sides if s.kind == "rate" or not s.asked_in(told)), ())
 
 
-def said(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None) -> list[Note]:
+def said(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None = None,
+    apart: Collection[int] = (),
+) -> list[Note]:
     """The days each figure is of, where the question's periods are the figures' own: those its
     conditions keep of each date, and that a figure beside one of a period is of every date. Of a
-    metric over another whose own conditions are of the periods, the days of each of the two."""
+    metric over another whose own conditions are of the periods, the days of each of the two.
+    `apart`: the figures of a question whose sense of time is not that of all of them
+    (settle.SenseReading): the days of each are said whether or not it lists a period, and
+    beside one of all of them too."""
     asked = periods_said(None, spec)
-    if not asked or not _each_its_own(spec):
+    if apart:
+        spec = spec.model_copy(update={"time_sense": "unstated"})
+    elif not asked or not _each_its_own(spec):
         return []
     whole, kept = _figures(snapshot, spec, question, asked)
     measures = (spec.over or spec).measures
     over = _over(snapshot, spec, question, asked)
     # Each part of a figure, by what it is called: the whole of it, or one of its two.
-    parts: list[tuple[str, Measure, _Dates]] = []
+    parts: list[tuple[str, int, Measure, _Dates]] = []
     for place, dates in kept.items():
         figure, two = measures[place], over.get(place)
         if two is None or not two.own.of(asked):
-            parts.append(("", figure, dates))
+            parts.append(("", place, figure, dates))
             continue
         below = Measure(label=figure.label, metric=two.below.id)
-        parts += [("ratio.numerator", figure, dates), ("ratio.denominator", below, two.under)]
+        parts.append(("ratio.numerator", place, figure, dates))
+        parts.append(("ratio.denominator", place, below, two.under))
     of_days: dict[tuple[str, str, str, str], list[str]] = defaultdict(list)
     of_all: dict[str, list[str]] = defaultdict(list)
-    for part, figure, dates in parts:
+    for part, place, figure, dates in parts:
         for days in _own_days(snapshot, spec, figure):
             of_days[part, *days].append(figure.label)
-        if not (whole.bounded or dates.of(asked)):
+        # (A figure the state asked is of is of its day, which the plan says.)
+        if not (whole.bounded or dates.of(asked)) and (place in apart or not apart):
             of_all[part].append(figure.label)
 
     def named(part: str, labels: Sequence[str]) -> Note | str:
@@ -995,9 +1007,22 @@ def _columns(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], ColumnKnowled
 def _own_days(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, figure: Measure
 ) -> list[tuple[str, str, str]]:
-    """The label of each date a figure's own conditions and its question's keep days of, with the
-    first and the last of them, and the hour where one is written ("" where nothing bounds it): of
-    dates of its own rows, each bounded by one value at a time."""
+    """The label of each date a figure's own conditions and its question's keep days of, with those
+    days (days_by_date)."""
+    columns = _columns(snapshot)
+    return [
+        (columns[place].label or columns[place].name, *days)
+        for place, days in days_by_date(snapshot, spec, figure).items()
+        if days is not None and any(days)
+    ]
+
+
+def days_by_date(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, figure: Measure
+) -> dict[_Place, tuple[str, str] | None]:
+    """The first and the last day a figure's own conditions and its question's keep of each date,
+    and the hour where one is written ("" where nothing bounds it), of dates of its own rows: None
+    of a date whose days are listed one by one."""
     columns = _columns(snapshot)
     ends: dict[tuple[str, str], _Ends] = defaultdict(_Ends)
     listed: set[tuple[str, str]] = set()
@@ -1011,15 +1036,15 @@ def _own_days(
         if condition.op == "in" and len(condition.value) > 1:
             listed.add(place)
         _keep(ends, condition, columns.get(place))
-    return [
-        (
-            columns[place].label or columns[place].name,
+    return {
+        place: None
+        if place in listed
+        else (
             _at(max(kept.first, default=None), kept.starts, "00:00" if kept.stops else ""),
             _at(min(kept.last, default=None), kept.stops, "24:00" if kept.starts else ""),
         )
         for place, kept in ends.items()
-        if place not in listed
-    ]
+    }
 
 
 def _at(day: date | None, hours: dict[date, str], otherwise: str) -> str:
@@ -1027,8 +1052,10 @@ def _at(day: date | None, hours: dict[date, str], otherwise: str) -> str:
     return f"{day} {hours.get(day, otherwise)}".strip() if day is not None else ""
 
 
-def _said(first: str, last: str) -> Note:
-    """Days by their ends, both counted."""
+def _said(first: str, last: str) -> Note | str:
+    """Days by their ends, both counted; a day alone by itself."""
+    if first == last:
+        return first
     if not first:
         return note("days.to", end=last)
     if not last:

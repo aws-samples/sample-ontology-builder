@@ -23,6 +23,7 @@ from oracle.engine import differ
 from oracle.generator import (
     ACROSS_KINDS,
     APART_KINDS,
+    BESIDE_STATE_KINDS,
     BEYOND_KINDS,
     CHAIN_KINDS,
     COMBINED_SHAPES,
@@ -66,6 +67,7 @@ from oracle.generator import (
     RandomChooser,
     _time_column,
     across_example,
+    beside_state_example,
     beyond_example,
     chain_example,
     code_set_example,
@@ -725,6 +727,34 @@ def test_a_day_s_state_asked_of_what_happened_answers_as_the_interpreter_counts(
         assert kinds["refused_both"] == n, dict(kinds)
     else:
         assert kinds["match"] >= n // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", BESIDE_STATE_KINDS)
+def test_what_happened_beside_a_day_s_state_answers_as_the_interpreter_counts(kind):
+    """Definition table sense.event_day, on the plan compiler: beside a snapshot's figure of one
+    day, however its days are kept, what happened over days of its own answers as the interpreter
+    counts it; with no first day or no last, beside no such figure, beside one of several days, or
+    where one of the two is of days the question's period does not hold, it is refused by both (a
+    partition's day written as a condition of one figure by what it says to write)."""
+    kinds: Counter = Counter()
+    wrong = []
+    refusals = {"sense.event_period"} | ({"period.key_condition"} if kind != "alone" else set())
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = beside_state_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+        elif kind != "days" and out.refusal.partition(":")[0] not in refusals:
+            wrong.append((i, "refused_apart", f"{out.refusal[:80]} != {out.undefined}"))
+    print("beside a state", kind, dict(kinds))
+    assert kinds["match"] + kinds["refused_both"] == n, dict(kinds)
+    if kind == "days":
+        assert kinds["match"] >= n // 2, dict(kinds)
+    else:
+        assert kinds["refused_both"] == n, dict(kinds)
     assert not wrong, wrong[:5]
 
 

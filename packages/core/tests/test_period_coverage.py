@@ -2445,7 +2445,8 @@ def test_the_hours_a_condition_writes_are_held_and_said():
         # A day written with no hour, or by its first or last minute, is all of it.
         ((nine, at("<=", "2026-12-25")), "2026-12-24 09:00~2026-12-25 24:00"),
         ((at(">=", "2026-12-23"), noon), "2026-12-23 00:00~2026-12-24 12:30"),
-        ((at("between", ["2026-12-24 00:00", "2026-12-24 23:59:59"]),), "2026-12-24~2026-12-24"),
+        ((at("between", ["2026-12-24 00:00", "2026-12-24 23:59:59"]),), "2026-12-24"),
+        ((nine, at("<=", "2026-12-24")), "2026-12-24 09:00~2026-12-24 24:00"),
         # The narrowest of the hours of a day, and none of a day that bounds nothing.
         ((nine, at(">=", "2026-12-24 10:00:00")), "2026-12-24 10:00부터"),
         ((noon, at("<=", "2026-12-24 11:00:00")), "2026-12-24 11:00까지"),
@@ -3127,7 +3128,12 @@ def test_the_days_said_are_those_every_condition_of_the_figure_leaves():
     for elsewhere in (tree, path, _on("grade", "=", "2026-03-01")):
         assert not said(SNAPSHOT, _spec(["3월"], _count("가입자", elsewhere)))
     assert not said(SNAPSHOT, _spec(["3월"], _count("가입자", apart)))
-    assert "2026-03-01~2026-03-01" in said(SNAPSHOT, _spec(["3월"], _count("가입자", one)))[0].text
+    # A day alone is said by itself, and a date nothing bounds is not said.
+    others = (_on("signup_on", "!=", "2026-03-09"), _on("signup_on", "not in", ["2026-03-10"]))
+    assert not said(SNAPSHOT, _spec(["3월"], _count("가입자", *others)))
+    assert [n.text for n in said(SNAPSHOT, _spec(["3월"], _count("가입자", one, *others)))] == [
+        "가입자: signup_on이(가) 2026-03-01인 행으로 계산했습니다."
+    ]
     # A date by its column's role or its type, by the column's label.
     known = _known()
     known.tables[0].columns += [
