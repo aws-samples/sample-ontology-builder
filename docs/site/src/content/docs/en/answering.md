@@ -197,7 +197,8 @@ A question may name a period relative to today, such as "last week", but the dat
 - Each table's newest data is measured at most once an hour; a failed measurement is tried again after 5 minutes
 - The model names a relative period by its kind (`last_week`, `last_n_days`); code finds its days on the calendar from the day the question was asked, in the `Asia/Seoul` zone
 - A period wholly outside the data is `not_answerable` with `period.no_data` or `period.no_data_before`, never a blank figure or 0
-- A relative period that lies wholly after the newest data is counted once more when the answer is a single figure, this time back from the data's newest day in place of today, and the answer says so (`period.counted_to_data`)
+- A relative period that lies wholly after the newest data is counted once more when the answer is a single figure, this time back from the data's newest day in place of today, and the answer says so (`period.counted_to_data`). The answer is kept with the days it counted, so a question after it is of those days
+- A "recently" that says no length is asked back with three lengths (7, 30 and 90 days), each with its days. They are counted back from today, or from the data's newest day when the last 7 days hold none of the data, and the question then says that day. The days picked are the ones counted, a length replied is counted back from the same day, and a question after the answer keeps its days
 
 For example, when the data ends on 14 February 2006 and "last week" is asked long after, the answer reads: "Counted for last week (2006-02-06~2006-02-12), back from the data's newest payment date, 2006-02-14." The first reading, counted from today, stays in the answer as a fall-through record of kind `period.data_clock`.
 

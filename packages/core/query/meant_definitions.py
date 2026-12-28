@@ -90,7 +90,7 @@ def asks_meaning(asking: Clarification) -> bool:
         and bool(asking.term.strip())
         and asking.unit is None
         and asking.outside is None
-        and not any(o.join_path is not None or o.year is not None for o in asking.options)
+        and not any(o.join_path or o.year is not None or o.days for o in asking.options)
     )
 
 

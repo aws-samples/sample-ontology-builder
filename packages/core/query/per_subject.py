@@ -66,7 +66,7 @@ def _one_column(asking: Clarification) -> TermRef | None:
         return None
     refs: set[tuple[str, str]] = set()
     for option in asking.options:
-        if option.join_path is not None or option.year is not None:
+        if option.join_path is not None or option.year is not None or option.days is not None:
             return None
         if not option.refers or any(not r.table or not r.column or r.values for r in option.refers):
             return None

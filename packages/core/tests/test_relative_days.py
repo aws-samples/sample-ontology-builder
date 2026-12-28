@@ -1883,9 +1883,10 @@ def test_a_question_changing_an_answer_keeps_the_length_it_was_over():
         (rel("last_n_days", 90, length="90일"), WED, (D(2026, 4, 30), D(2026, 7, 28))),
         # Asked again the day after, it is as long, not the same days.
         (rel("last_n_days", 90, length="90일"), D(2026, 7, 30), (D(2026, 5, 1), D(2026, 7, 29))),
-        # Another length than the answer's is the writer's own.
-        (rel("last_n_days", 60, length="60일"), WED, (D(2026, 6, 29), D(2026, 7, 28))),
-        (rel("last_n_months", 3, length="3개월"), WED, (D(2026, 6, 29), D(2026, 7, 28))),
+        # Another length than the answer's is the writer's own: the question says none, so it is
+        # of that answer's days.
+        (rel("last_n_days", 60, length="60일"), WED, (D(2026, 4, 30), D(2026, 7, 28))),
+        (rel("last_n_months", 3, length="3개월"), WED, (D(2026, 4, 30), D(2026, 7, 28))),
     ):
         written = by_country(period_relative=asked)
         with following(shown):

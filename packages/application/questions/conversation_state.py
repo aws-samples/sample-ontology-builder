@@ -16,7 +16,7 @@ from core.query.follow_up import continues_unanswered
 from core.query.offered_options import named
 from core.query.previous_answer import PreviousAnswer, UnansweredRequest
 from core.query.question_limit import QUESTION_CHARACTERS
-from core.query.relative_days import YEAR_PICKED, picked_year
+from core.query.relative_days import YEAR_PICKED, picked_days, picked_year
 from core.query.spec import Clarification, Option, QuerySpec
 from core.query.terms import option_taken, term_from_option
 
@@ -304,6 +304,9 @@ def chosen_of(
         if (year := picked_year(option)) is not None:
             # A year of the data for a period said without one (relative_days).
             found.append(f"{YEAR_PICKED}{year}")
+            continue
+        if (days := picked_days(option)) is not None:
+            found.append(days)  # How far back a "recently" of this conversation goes.
             continue
         refers = option.refers
         valued = [r for r in refers if r.table and r.column and r.values]

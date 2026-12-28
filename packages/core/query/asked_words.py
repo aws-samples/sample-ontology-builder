@@ -743,6 +743,25 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "The data holds {word} in several years. Which year do you mean? {options}",
         "ja": "データには複数の年の{word}があります。どの年の{word}で見ますか? {options}",
     },
+    # How far back a "recently" that says no length goes (relative_days.recent_days).
+    "recent": {
+        "ko": "'{word}'이(가) 어느 기간인지 정해지지 않았습니다. 어느 기간으로 볼까요? {options}",
+        "en": 'How far back does "{word}" go? {options}',
+        "ja": "「{word}」がどの期間か決まっていません。どの期間で見ますか? {options}",
+    },
+    "recent_to": {
+        "ko": (
+            "데이터는 {newest}까지 있고, '{word}'이(가) 어느 기간인지 정해지지 않았습니다. "
+            "어느 기간으로 볼까요? {options}"
+        ),
+        "en": 'The data runs to {newest}. How far back does "{word}" go? {options}',
+        "ja": (
+            "データは{newest}まであり、「{word}」がどの期間か決まっていません。"
+            "どの期間で見ますか? {options}"
+        ),
+    },
+    "recent_word": {"ko": "최근", "en": "recently", "ja": "最近"},
+    "recent_option": {"ko": "최근 {days}일", "en": "Last {days} days", "ja": "直近{days}日間"},
     # Not a question back: what a later path's answer says of the attempt before it, in
     # its reason (claims.held_spec_reason). The note's words (notes.KO, the screen's).
     "other_path": {

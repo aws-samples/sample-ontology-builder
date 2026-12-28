@@ -138,6 +138,25 @@ def test_a_year_picked_is_kept_for_the_conversation():
     assert chosen_of([asked, picked], turn("q3", 2)) == [f"{YEAR_PICKED}2012"]
 
 
+def test_the_days_picked_for_a_recently_are_kept_for_the_conversation():
+    """How far back a "recently" goes, asked with a few lengths and their days
+    (relative_days.recent_days): the days picked are the conversation's, as they were offered."""
+    asked = turn("q1", 0)
+    assert asked.answer is not None
+    offered = {7: ("2026-06-24", "2026-06-30"), 30: ("2026-06-01", "2026-06-30")}
+    asked.answer.clarification = Clarification(
+        kind="choice", term="최근", question="어느 기간으로 볼까요?",
+        options=[Option(label=f"최근 {n}일", days=days) for n, days in offered.items()],
+    )  # fmt: skip
+    asked = Question.model_validate_json(asked.model_dump_json())  # as stored
+    for reply in (
+        TermAnswer(question_id="q1", option=1),
+        TermAnswer(question_id="q1", text="최근 30일"),
+    ):
+        picked = turn("q2", 1, reply=reply)
+        assert chosen_of([asked, picked], turn("q3", 2)) == ["days:2026-06-01~2026-06-30"]
+
+
 def test_options_differing_in_their_table_alone_pick_the_table():
     """The options were each game's table, read by one value (its churned users): the game
     picked is its table, or the family is asked again; a reading of values differing

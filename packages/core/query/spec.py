@@ -1738,6 +1738,11 @@ class Option(BaseModel):
     # period said without one): the code's, carried so a later question reads the pick
     # by it, never by the option's words.
     year: SkipJsonSchema[int | None] = Field(default=None, exclude_if=lambda value: value is None)
+    # The days an option of a "recently" asked back stands for (relative_days.recent_days),
+    # first and last: the code's, carried as the year is.
+    days: SkipJsonSchema[tuple[date, date] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # The executable definition a document's formula offered for another word is minted into
     # (definition_choice.definition_option; core.query.held.HeldDefinition, as stored): the
     # code's, carried so the pick holds it as the person's (terms.term_from_option).
@@ -1754,6 +1759,8 @@ class Option(BaseModel):
             raise PydanticCustomError("join_choice_server_only", "join_path is server-issued")
         if self.year is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("year_server_only", "year is server-issued")
+        if self.days is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("days_server_only", "days is server-issued")
         if self.held is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("held_server_only", "held is server-issued")
         if self.documents and (info.context or {}).get("model"):

@@ -443,21 +443,158 @@ def _carried(r: RelativePeriod) -> bool:
     return relative_days(r, kept.end + timedelta(days=1)) == (kept.start, kept.end)
 
 
+def _bare(spec: QuerySpec, question: str | None, edits: bool) -> RelativePeriod | None:
+    """The spec's relative period when it is of the last days or months and the question says
+    no length of it (_length_said): a "recently" alone."""
+    r = spec.period_relative
+    if r is None or r.relative not in ("last_n_days", "last_n_months"):
+        return None
+    return None if _length_said(r, question, edits) else r
+
+
 def bare_recent(
     spec: QuerySpec, question: str | None, edits: bool = False
 ) -> tuple[QuerySpec, list[Note]]:
-    """`spec` with a relative period of the last days or months read as the last
-    RECENT_DAYS days when the question says no length of it (_length_said), and the note
-    saying so; as it was otherwise."""
-    r = spec.period_relative
-    if r is None or r.relative not in ("last_n_days", "last_n_months"):
-        return spec, []
-    if _length_said(r, question, edits):
+    """`spec` with a "recently" alone (_bare) read as the last RECENT_DAYS days, and the note
+    saying so; as it was otherwise. Where no one can be asked how far back it goes (a spec run
+    again): a person's question is asked (recent_days)."""
+    r = _bare(spec, question, edits)
+    if r is None:
         return spec, []
     fixed = r.model_copy(update={"relative": "last_n_days", "n": RECENT_DAYS, "length": None})
     said = note("period.recent_default", days=str(RECENT_DAYS))
     spec = _lengths_unsaid(spec, r.length, said)
     return spec.model_copy(update={"period_relative": fixed}), [said]
+
+
+# How far back a "recently" alone may go, in days, offered when it is asked back.
+_RECENT_LENGTHS = (7, 30, 90)
+_A_DAY = timedelta(days=1)
+
+# The days the person picked for one (conversation_state.chosen_of).
+DAYS_PICKED = "days:"
+
+
+def picked_days(option: Option) -> str | None:
+    """The mark of the days an option of a "recently" asked back stands for (Option.days),
+    carried as the conversation's."""
+    return f"{DAYS_PICKED}{option.days[0]}~{option.days[1]}" if option.days is not None else None
+
+
+def _recent_clock(snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> date:
+    """The day a "recently" is counted back from: today, or the day after the data's newest where
+    the shortest length offered for it would hold none of the data."""
+    after = data_clock(snapshot, spec, today) + _A_DAY
+    return after if after <= today - timedelta(days=min(_RECENT_LENGTHS)) else today
+
+
+def _back_from(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    r: RelativePeriod,
+    today: date,
+    question: str | None,
+) -> date:
+    """The day the last days or months of `r` are counted back from. Today, for a length the
+    question says itself, whatever the data holds. One the person replied when asked how far back
+    it goes is counted as those offered them were (_recent_clock), and that of the answer before
+    it from the data's end where that answer was."""
+    if r.from_day is not None or not r.length or said_in(r.length, question):
+        return today
+    if _length_told(r.length):
+        return _recent_clock(snapshot, spec, today)
+    after, kept = data_clock(snapshot, spec, today) + _A_DAY, _shown_before()
+    return after if kept is not None and kept.end + _A_DAY == after < today else today
+
+
+def recent_days(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None,
+    today: date,
+    chosen: Sequence[str] = (),
+    *,
+    edits: bool = False,
+    asks: bool = False,
+) -> tuple[QuerySpec, list[Note]] | None:
+    """`spec` with a "recently" that says no length (_bare) as the days it is, and their note;
+    None when it holds none. In a question changing the answer before it that says no period
+    itself, that answer's days; else those the person picked in this conversation. With neither,
+    `asks` has them asked back (PeriodAsked): how far back it goes is theirs to say (2026-12-28:
+    read as a month back from today over data that had ended five months before, it counted no
+    row, and the questions after it were asked of the same empty days)."""
+    r = _bare(spec, question, edits)
+    if r is None:
+        return None
+    if edits and not _says_a_period(spec, question) and (kept := _shown_before()) is not None:
+        period = Period(start=kept.start, end=kept.end, column=r.column or kept.column)
+        said = note("period.range", start=str(kept.start), end=str(kept.end))
+        return _on_days(spec, r, period, said), [said]
+    picks = [c.removeprefix(DAYS_PICKED).split("~") for c in chosen if c.startswith(DAYS_PICKED)]
+    if picks:
+        start, end = (date.fromisoformat(day) for day in picks[-1])
+        length = note("relative.last_n_days", n=(end - start).days + 1)
+        said = note("period.relative", asked=length, start=str(start), end=str(end))
+        return _on_days(spec, r, Period(start=start, end=end, column=r.column), said), [said]
+    if asks and (spec.answerable or spec.unsupported):
+        raise PeriodAsked(_how_far_back(snapshot, spec, question, today))
+    return None
+
+
+def _on_days(spec: QuerySpec, r: RelativePeriod, period: Period, said: Note) -> QuerySpec:
+    spec = _lengths_unsaid(spec, r.length, said)
+    return spec.model_copy(update={"period": period, "period_relative": None})
+
+
+def _says_a_period(spec: QuerySpec, question: str | None) -> bool:
+    """Whether the question itself says one of the periods its writer listed as asked."""
+    return any(
+        s.kind == "period" and _quoted_at(s.quote, question or "") is not None for s in spec.stated
+    )
+
+
+def _shown_before() -> Period | None:
+    """The days of the answer shown before this question, where its spec holds them."""
+    from core.query.previous_answer import previous_answer
+
+    before = previous_answer()
+    days = _asked_days(before.spec) if before is not None and before.spec is not None else []
+    return next((p for p in days if p.end != date.max), None)
+
+
+def _how_far_back(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None, today: date
+) -> Clarification:
+    """The question back of a "recently" alone: a few lengths, each with its days, counted back
+    from today or, where the data ended before the last of them began, from its newest day, which
+    is said (_recent_clock)."""
+    words = [s.quote for s in spec.stated if s.kind == "period"]
+    word = next((w for w in words if _quoted_at(w, question or "") is not None), None)
+    word = word or asked_sentence("recent_word", options="")
+    clock = _recent_clock(snapshot, spec, today)
+    options = []
+    for n in _RECENT_LENGTHS:
+        start, end = clock - timedelta(days=n), clock - _A_DAY
+        label = asked_sentence("recent_option", options="", days=str(n))
+        options.append(
+            Option(
+                label=label,
+                description=f"{start}~{end}",
+                meaning=f"{label} ({start}~{end})",
+                days=(start, end),
+            )
+        )
+    return Clarification(
+        kind="choice",
+        term=word,
+        question=asked_sentence(
+            "recent" if clock == today else "recent_to",
+            word=word,
+            newest=str(clock - _A_DAY),
+            options=", ".join(f"{o.label} ({o.description})" for o in options),
+        ),
+        options=options,
+    )
 
 
 def _lengths_unsaid(spec: QuerySpec, words: str | None, said: Note) -> QuerySpec:
@@ -765,19 +902,28 @@ def resolved(
     chosen: Sequence[str] = (),
     *,
     edits: bool = False,
+    asks: bool = False,
 ) -> tuple[QuerySpec, list[Note]]:
     """The spec with its relative period as the days it is, and the note saying them. A period said
     from a stated day (the definition table's period.from_day) is found from that day, the
     question's words naming it (`question`) as a stated period's are. `edits`: the question
-    changes the answer before it, whose length its period may keep (_carried)."""
+    changes the answer before it, whose length its period may keep (_carried). `asks`: a person
+    is there to say how far back a "recently" alone goes (recent_days)."""
     spec, weeks = month_last_week(spec, question, today, snapshot)
     if weeks:
         return spec, weeks
+    found = recent_days(snapshot, spec, question, today, chosen, edits=edits, asks=asks)
+    if found is not None:
+        return found
     spec, recent = bare_recent(spec, question, edits)
     r = spec.period_relative
     if r is None:
         return spec, []
     clock = clock_of(r, snapshot, spec, today, question)
+    newest = clock
+    if r.relative in ("last_n_days", "last_n_months"):
+        clock = _back_from(snapshot, spec, r, today, question)
+        newest = clock - _A_DAY
     start, end = relative_days(r, clock_from(r, clock, question))
     held = _in_data_year(snapshot, spec, r, start, chosen)
     if held is not None:
@@ -785,7 +931,7 @@ def resolved(
         recent = [*recent, year_said]
     asked = _asked(r)
     if clock != today:
-        asked = note("relative.data_month", asked=asked, day=str(clock))
+        asked = note("relative.data_month", asked=asked, day=str(newest))
     # Words of its length the question does not say and a reply does: what the answer read of
     # that reply (told_lengths).
     told = r.length if r.length and not said_in(r.length, question) else None

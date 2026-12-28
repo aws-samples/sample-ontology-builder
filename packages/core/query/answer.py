@@ -229,6 +229,7 @@ from core.query.spec import (
     ConditionTree,
     Measure,
     Option,
+    Period,
     QuerySpec,
     column_leaves,
     condition_columns,
@@ -2101,9 +2102,11 @@ def _spec_path(
             continue
         try:
             edits = authored.edit is not None and authored.edit.edits_previous
-            period = read_period(state.snapshot, spec, today, question, chosen, edits)
+            asks = not authored.replayed
+            period = read_period(state.snapshot, spec, today, question, chosen, edits, asks=asks)
         except PeriodAsked as asked:
-            # Which year of the data a period said without one means (relative_days).
+            # Which year of the data a period said without one means, or how far back a
+            # "recently" goes (relative_days).
             result.spec = spec
             return _asked_back(result, state.snapshot, asked.asking)
         except ResolveError as error:
@@ -6741,8 +6744,17 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             }
             if given.spec is not None:
                 current = update.get("spec", given.spec)
+                # Its days are those counted: a question after it is asked of them, never of
+                # days the data does not hold (2026-12-28: "which three had the most?" after
+                # such an answer was, and found none).
+                days = (
+                    {"period": _on_counted_days(current.period, counted)}
+                    if given.engine == "queryspec" and current.period is not None
+                    else {}
+                )
                 update["spec"] = current.model_copy(
                     update={
+                        **days,
                         "reason": _off_the_days(reason, claimed, counted),
                         "assumed_terms": [
                             # A meaning is what the word is read as: kept whole where
@@ -6861,6 +6873,12 @@ class _Recount:
     start: date
     end: date
     column_schema: ColumnSchema | None = None
+
+
+def _on_counted_days(period: Period, counted: _Recount) -> Period:
+    """The days a recount counted, on the date `period` was read on, quoting no words: the
+    question's are of the days it asked."""
+    return Period(start=counted.start, end=counted.end, column=period.column)
 
 
 def _pretty(sql: str) -> str:
@@ -7162,7 +7180,7 @@ def _to_the_data(
     from datetime import timedelta
 
     from core.query.row_policy import certified_sql
-    from core.query.spec import Period, RelativePeriod
+    from core.query.spec import RelativePeriod
 
     spec, run_sql = given.spec, options.get("run_sql")
     if given.engine != "queryspec" or spec is None or spec.period is None or run_sql is None:
