@@ -154,7 +154,7 @@ def _draft(kind: type[TermDraft], given: Any, said: str) -> TermDraft:
 
 
 class TermDraft(BaseModel):
-    meaning: str = Field(description="용어의 뜻, 한국어 한 문장")
+    meaning: str = Field(description="용어의 뜻 한 문장, 사용자가 그 뜻을 말한 언어로")
     refers: list[TermRef] = []
     synonyms: list[str] = Field(default=[], description="사용자가 함께 쓴 다른 이름")
     agreed: str = Field(

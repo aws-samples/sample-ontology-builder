@@ -56,6 +56,7 @@ from core.query.asked_outputs import (
     sent_back,
     unshown,
 )
+from core.query.asked_words import IN_READER_LANGUAGE, reader_payload
 from core.query.call_ended import CUT_OFF as CUT
 from core.query.call_ended import called, ended
 from core.query.chosen_call import one_call
@@ -121,7 +122,9 @@ class SparqlAnswer(BaseModel):
     # Its reason before its verdict: written first, the verdict is the reason's (put
     # first, `answerable` was false in answers whose reason went on to answer, SPARQL and
     # all).
-    reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
+    reason: str = Field(
+        default="", description=f"답할 수 없거나 가정한 것이 있으면 적는다({IN_READER_LANGUAGE})"
+    )
     # Said on the field it is written by: the measured contradiction was a reason that
     # answered under answerable=false, a period the data held in part.
     answerable: bool = Field(
@@ -501,7 +504,6 @@ def to_sparql(
     `lean`: it records why it refuses by kind (lean.RefusedFields), and is told to call its
     tool, not forced to (chosen_call)."""
     from core.query.alike_tables import selection_payload
-    from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
     from core.query.previous_answer import payload as previous_payload
 

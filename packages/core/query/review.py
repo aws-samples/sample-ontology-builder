@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 from core.bedrock import SHORT_ANSWER_TOKENS, tokens_of
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.prompts import text
-from core.query.asked_words import reader_payload
+from core.query.asked_words import IN_READER_LANGUAGE, reader_payload
 from core.query.ranks import groups_said, rank_window, ranks_said
 from core.query.read import Read
 from core.query.readings import as_shown
@@ -61,7 +61,7 @@ class Review(BaseModel):
     problem: str = Field(
         default="",
         description="답하지 않을 때: SQL이 계산하는 것과 질문이 묻는 것의 차이 "
-        "(reader_language가 있으면 그 언어로, 없으면 한국어로)",
+        f"({IN_READER_LANGUAGE})",
     )
     kind: Difference | None = Field(
         default=None,
