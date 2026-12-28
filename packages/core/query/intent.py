@@ -76,6 +76,7 @@ def system() -> str:
     return without(
         "query/intent/system-all",
         "query/intent/lifecycle",
+        "query/intent/date-parts",
         "query/intent/times",
         "query/intent/code-sets",
         "query/intent/defined-terms",
@@ -91,14 +92,16 @@ def system() -> str:
 
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
-    column shows `dynamics`, that of how long it is from one time to another only where a
-    row has two (times_in_a_row), the code sets' only where its catalog lists some, the defined
+    column shows `dynamics`, that of the parts of a date only where a table has one
+    (holds_dates), that of how long it is from one time to another only where a row has two
+    (times_in_a_row), the code sets' only where its catalog lists some, the defined
     concepts' only where a person defined one (defined_concepts), the held definitions' only
     where this conversation holds one whole (core.query.held), the concepts' only where a
     column is of one (concept_columns), and that of the documents' rules code holds only where
     one is among those given (repeated_rows)."""
     left_out = [
         *([] if shows_dynamics(snapshot) else ["query/intent/lifecycle"]),
+        *([] if holds_dates(snapshot) else ["query/intent/date-parts"]),
         *([] if times_in_a_row(snapshot) else ["query/intent/times"]),
         *([] if code_set_list(snapshot) else ["query/intent/code-sets"]),
         *([] if any(t.structure for t in snapshot.terms) else ["query/intent/defined-terms"]),
@@ -116,6 +119,12 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
     if carried_out(snapshot):
         sent += text("query/intent/kept-rules")
     return sent
+
+
+def holds_dates(snapshot: KnowledgeSnapshot) -> bool:
+    """Whether a column of some table is a date or a time: each part of it is a column of that
+    table then (core.knowledge.date_parts), which no catalog lists."""
+    return any(is_time(c) for t in snapshot.tables for c in t.columns)
 
 
 def times_in_a_row(snapshot: KnowledgeSnapshot) -> bool:

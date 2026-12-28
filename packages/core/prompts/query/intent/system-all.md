@@ -148,7 +148,7 @@ missing: a confident guess becomes a wrong number a person trusts.
   (일별, 주별, 월별, 추이; daily, by month, over time; 日別, 月別, 推移, among other ways to
   say it). A period alone ("지난주 구매자 수", "7월 매출") asks one figure over the whole
   period.
-- A trend whose empty periods should show as zero (every day of a range, days with no
+{{> query/intent/date-parts}}- A trend whose empty periods should show as zero (every day of a range, days with no
   rows included) sets `fill` on its time dimension.
 - A breakdown asked to show every registered one, those with no rows included (every
   branch: the question says so, or a document's rule about that breakdown), sets `fill`

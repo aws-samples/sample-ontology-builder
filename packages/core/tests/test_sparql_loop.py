@@ -271,7 +271,7 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # compute is written, asked or left out by what the question says of it
         # (query/intent/held-rules); sent only where one is shown, so no request without one
         # changed.
-        == "d1dd2f76f6a139f248d7f1091c2c435839e4633141082b55fd2bcedc25c920f2"
+        == "9b33b78706726e8b5665948d449ffc9ac3e379c13fc3dcae286bb12642672b09"
     )
 
 
