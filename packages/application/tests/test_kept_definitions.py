@@ -315,6 +315,17 @@ def test_what_is_told_by_a_part_of_a_date_stands_while_the_date_is_as_it_was(lan
     assert bool(after.calculation and after.calculation.held) is stands
 
 
+def test_a_day_read_of_a_time_is_none_of_the_values_the_time_is_listed_with():
+    """Which days there are is another list with each day's rows."""
+    word, words = "Loan of that day", "A loan taken on 2 May 2031"
+    library = Library(catalog(taken_at={"values": ["2031-05-02"]}))
+    library.analysed((word, words, UNREAD), text=words)
+    library.ruled(word, ("taken_at.date", "=", "2031-05-02"))
+    library.publish(catalog(taken_at={"values": ["2031-06-30"]}))
+    [after] = library.analysed((word, words, UNREAD), text=words)
+    assert after.calculation and after.calculation.held
+
+
 def test_a_column_gone_takes_what_was_read_by_it():
     word, words, _ = WORDS["en"]
     library = Library()

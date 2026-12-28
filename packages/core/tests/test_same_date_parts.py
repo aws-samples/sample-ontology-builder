@@ -5,12 +5,14 @@ week, the month two dates are of), compared by the dates that have it (core.quer
 from typing import Any
 
 import pytest
+from test_query_semantics import column, snapshot, table
 
 from core.knowledge.date_parts import PARTS
 from core.query.same_figures import (
     Dates,
     conditions_alike,
     conditions_apart,
+    dates_of,
     figures_alike,
     measures_alike,
 )
@@ -60,6 +62,8 @@ WEEKDAY = of_part("at.day_of_week", "<=", "5")
 SAME_MONTH = held_to("at.year_month", "=", "due.year_month")
 LATER_MONTH = held_to("at.year_month", ">", "due.year_month")
 APRIL = of_part("at.year_month", "=", "2031-04")
+MONDAY = of_part("at.day_of_week", "=", "1")
+SUNDAY = of_part("at.date", "=", "2031-04-06")
 
 
 @pytest.mark.parametrize(
@@ -116,6 +120,8 @@ APRIL = of_part("at.year_month", "=", "2031-04")
             APRIL,
             {"all_of": [of_part("at", ">=", "2031-04-01"), of_part("at", "<", "2031-05-01")]},
         ),
+        # A day that is a Sunday, and is said to be.
+        (SUNDAY, {"all_of": [SUNDAY, of_part("at.day_of_week", "=", "7")]}),
         # Two dates of one month, and one of a later month than the other.
         (
             SAME_MONTH,
@@ -181,6 +187,32 @@ def test_a_part_of_a_date_is_told_by_the_dates_that_have_it(one, other):
         (of_part("at.days_left_in_month", "=", "0"), of_part("at.day_of_month", ">=", "28")),
         (APRIL, of_part("at.month_of_year", "=", "4")),
         (APRIL, {"all_of": [of_part("at", ">=", "2031-04-01"), of_part("at", "<", "2031-05-02")]}),
+        (SUNDAY, {"all_of": [SUNDAY, MONDAY]}),
+        # The first Monday of a month is its 7th at the latest; by the 8th it may be the second.
+        (
+            {"all_of": [MONDAY, of_part("at.day_of_month", "<=", "7")]},
+            {"all_of": [MONDAY, of_part("at.day_of_month", "<=", "8")]},
+        ),
+        # The June of a year before is by May of this one.
+        (
+            {
+                "all_of": [
+                    of_part("at.month_of_year", "<=", "5"),
+                    of_part("at.year_month", "<=", "2031-05"),
+                ]
+            },
+            {
+                "all_of": [
+                    of_part("at.month_of_year", "<=", "6"),
+                    of_part("at.year_month", "<=", "2031-05"),
+                ]
+            },
+        ),
+        # Where no time is written, there is no hour.
+        (
+            {"any_of": [of_part("at.hour_of_day", "is null"), NIGHT["any_of"][0]]},
+            NIGHT["any_of"][0],
+        ),
         # The month of another year, a later day of one month, two months later.
         (SAME_MONTH, held_to("at.month_of_year", "=", "due.month_of_year")),
         (SAME_MONTH, held_to("at.date", "=", "due.date")),
@@ -297,6 +329,27 @@ def test_what_no_part_can_be_is_the_same_only_as_it_is_written():
     text = as_one(**of_part("at.time_of_day", "like", "09:%"))
     assert conditions_alike(text, text, TIMES)
     assert not conditions_apart(text, as_one(**of_part("at.hour_of_day", "=", "9")), TIMES)
+    fifth, sixth = (as_one(**of_part("at.day_of_week", "like", n)) for n in "56")
+    assert not conditions_alike(fifth, sixth, TIMES) and not conditions_apart(fifth, sixth, TIMES)
+
+
+def test_which_dates_are_days_and_which_names_are_a_part_of_one_the_catalog_tells():
+    view = snapshot(
+        [table("t.a", [column("at", "timestamp", "time"), column("day", "date", "time")])]
+    )
+    for of, one in (("day", True), ("at", False)):
+        # The days of a column that holds days alone are what it holds.
+        each, by_day = (
+            figure(aggregation="count_distinct", column=column) for column in (of, f"{of}.date")
+        )
+        assert measures_alike(each, by_day, dates_of(view, *each, *by_day)) == one
+    night, first = as_one(**NIGHT), as_one(**of_part("day.day_of_month", "=", "1"))
+    read = dates_of(view, night, first)
+    assert read == {("t.a", "day")}
+    assert {name: (of, part.name) for (_, name), (of, part) in read.parts.items()} == {
+        "at.hour_of_day": ("at", "hour_of_day"),
+        "day.day_of_month": ("day", "day_of_month"),
+    }
 
 
 def test_a_column_whose_name_ends_like_a_part_is_a_column_where_it_is_none():

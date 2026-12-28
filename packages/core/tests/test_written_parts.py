@@ -246,6 +246,7 @@ def test_a_part_written_another_way_is_the_same_part(sql, same):
         f"HOUR({LIT}) NOT BETWEEN 7 AND 21",
         f"DAY({LIT}) <> 1",
         f"DAY({LIT}) NOT IN (1, 11, 21)",
+        f"DAY({LIT}) NOT IN (1)",
         f"NOT (HOUR({LIT}) >= 22 OR HOUR({LIT}) < 6)",
         f"DATE({LIT}) <> LAST_DAY_OF_MONTH({LIT})",
         f"DATE({LIT}) <> DATE_TRUNC('month', {LIT})",
@@ -401,6 +402,8 @@ def test_the_days_and_the_hours_of_each_things_rows_are_counted_over_them():
         (f"DATE_FORMAT({LIT}, '%Y-%m') = '202605'", "is not written so"),
         (f"DATE_FORMAT({LIT}, '%H:%i') >= '25:00'", "to its minute"),
         (f"DATE_FORMAT({LIT}, '%H:%i') >= '9'", "to its minute"),
+        (f"CAST({LIT} AS TIME) >= TIME '09:75'", "to its minute"),
+        (f"CAST({LIT} AS TIME) <= TIME '09:30:75'", "to its minute"),
         # Written by a function that counts otherwise elsewhere, or by a minute alone.
         (f"DAYOFWEEK({LIT}) = 1", "1 for Monday to 7 for Sunday"),
         (f"DATE_FORMAT({LIT}, '%W') = 'Monday'", "1 for Monday to 7 for Sunday"),
@@ -427,6 +430,7 @@ def test_the_days_and_the_hours_of_each_things_rows_are_counted_over_them():
         (f"{LIT} = LAST_DAY_OF_MONTH({LIT})", "Write DATE\\(x\\)"),
         # Against the end of another's month: by the months of the two.
         (f"DATE({LIT}) <= LAST_DAY_OF_MONTH({DUE})", "by the months of the two"),
+        (f"DATE_DIFF('day', {LIT}, LAST_DAY_OF_MONTH({DUE})) = 0", "by the months of the two"),
     ],
 )
 def test_what_no_part_of_a_date_is_or_can_be_is_told(sql, told):
@@ -482,8 +486,12 @@ NOTED = with_field_columns(
         # Weeks, and quarters in their order.
         ("rows", f"DATE_TRUNC('week', {LIT}) = DATE_TRUNC('week', {DUE})"),
         ("rows", f"DATE_TRUNC('quarter', {LIT}) > DATE_TRUNC('quarter', {DUE})"),
+        ("rows", f"DATE_TRUNC('quarter', {LIT}) = DATE '2026-04-01'"),
         ("figures", f"COUNT(DISTINCT DATE_TRUNC('week', {LIT}))"),
         ("figures", f"COUNT(DISTINCT DATE_TRUNC('quarter', {LIT}))"),
+        ("figures", f"COUNT(DISTINCT CAST({LIT} AS TIME))"),
+        # What is left of its month, otherwise than in days.
+        ("rows", f"DATE_DIFF('month', {LIT}, LAST_DAY_OF_MONTH({LIT})) = 0"),
         # A moment moved, or one of two.
         ("rows", f"HOUR({LIT} + INTERVAL '9' HOUR) >= 22"),
         ("rows", f"HOUR(COALESCE({LIT}, {DUE})) >= 22"),
@@ -491,17 +499,25 @@ NOTED = with_field_columns(
         ("rows", f"DATE_TRUNC('month', {LIT}) = DATE_TRUNC('month', {DUE}) + INTERVAL '1' MONTH"),
         ("rows", f"DATE_TRUNC('month', {LIT}) = DATE_TRUNC('month', CURRENT_DATE)"),
         ("rows", f"DATE_TRUNC('month', {LIT}) = {DUE}"),
+        (
+            "rows",
+            f"LAST_DAY_OF_MONTH(DATE_TRUNC('month', {LIT})) = DATE(DATE_TRUNC('month', {LIT}))",
+        ),
         ("rows", f"DATE_DIFF('month', DATE_TRUNC('month', {DUE}), DATE_TRUNC('month', {LIT})) = 1"),
         ("rows", f"HOUR({LIT}) >= HOUR(CURRENT_TIMESTAMP)"),
         # Times of day of two dates to the second, and against a column of another kind.
         ("rows", f"CAST({LIT} AS TIME) < CAST({DUE} AS TIME)"),
         ("rows", f"DATE_TRUNC('month', {LIT}) = firings.book_month"),
         ("rows", f"DATE_FORMAT({LIT}, '%Y%m') = firings.book_month"),
+        ("rows", f"DATE_FORMAT({LIT}, '%Y-%m') = firings.jars"),
         ("rows", f"DATE_FORMAT({LIT}, '%Y-%m') LIKE '2026%'"),
         # A text or a day computed with, and the last of a day of several rows.
         ("number", f"DATE_FORMAT({LIT}, '%H:%i') + 1"),
+        ("number", f"CAST(DATE_FORMAT({LIT}, '1%m') AS DOUBLE)"),
         ("number", f"DATE_TRUNC('month', {LIT})"),
+        ("number", f"DATE_TRUNC('year', {LIT})"),
         ("figures", f"MAX(DATE_TRUNC('month', {LIT}))"),
+        ("figures", f"MAX(DATE_TRUNC('year', {LIT}))"),
         ("figures", f"MAX_BY(firings.jars, DATE_TRUNC('month', {LIT}))"),
         ("figures", f"MAX_BY(HOUR({LIT}), {LIT})"),
     ],
