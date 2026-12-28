@@ -189,6 +189,11 @@
     flex-wrap: wrap;
     gap: 2px 10px;
   }
+
+  /* Why it failed says what to do next: read whole. */
+  .document-row > .document-row-name > .document-error {
+    white-space: normal;
+  }
 }
 
 .document-row-name {

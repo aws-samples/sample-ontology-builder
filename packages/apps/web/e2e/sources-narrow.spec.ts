@@ -105,12 +105,14 @@ test('a document is read by its whole name on a phone, its state under it', asyn
     ...more,
   });
   const names = ['분기별 매출 집계 기준 2026.pdf', '반품 사유 코드표 정리본.pdf'];
+  const failed = '파일을 열 수 없습니다. 다른 형식으로 저장해 다시 올려 주세요.';
   await page.route(`**/api/projects/${id}/documents?standalone=true`, (route) =>
     route.fulfill({
       json: {
         documents: [
           doc('d1', names[0], {}),
           doc('d2', names[1], { status: 'processing', analysis_version: null }),
+          doc('d3', '상담 녹음.m4a', { status: 'failed', analysis_version: null, error: failed }),
         ],
       },
     }),
@@ -126,6 +128,8 @@ test('a document is read by its whole name on a phone, its state under it', asyn
     expect(state.y).toBeGreaterThan(box.y + box.height);
     expect(Math.abs(state.x - box.x)).toBeLessThanOrEqual(1);
   }
+  const reason = rows.nth(2).getByText(failed);
+  expect(await reason.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
 test('what each source holds is said in one line of the list of sources', async ({ page }) => {
