@@ -1670,7 +1670,8 @@ def _but_for_relations(
     if not isinstance(whole, ReadCalculation) or whole.held is None:
         return found
     read_by = _read_by(view, HeldDefinition.model_validate(whole.held))
-    settled = [asked_relations.settled(view, lack, read_by, read_rows) for lack in asked]
+    tables = {place[0] for place in places_read(whole.held)}
+    settled = [asked_relations.settled(view, lack, read_by, read_rows, tables) for lack in asked]
     told = [question for question in settled if question is not None]
     return whole.model_copy(update={"settled": told}) if len(told) == len(asked) else found
 

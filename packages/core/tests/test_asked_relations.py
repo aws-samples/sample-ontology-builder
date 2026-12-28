@@ -294,10 +294,100 @@ def test_the_relations_are_the_same_ones_asked_from_the_other_table():
 
 
 FLOOR_DESK = joined("floor_desk", FLOORS, DESKS, ("floor_id", "floor_id"))
+NEAR = joined("near", LOANS, BRANCHES, ("copy_id", "branch_id"))
 SLIP = {
     "slip": joined("slip", SLIPS, LOANS, ("loan_id", "loan_id")),
     "loan": joined("loan", LOANS, SLIPS, ("loan_id", "loan_id")),
 }
+
+
+def test_one_relation_written_from_its_two_ends_leaves_nothing_to_choose():
+    """A question whose two ways are the same columns joined, the one read from the desk and the
+    other from its floor, is between nothing: whatever the rows say, and none are read."""
+    known = library("copy", "desk_branch", floor_desk=FLOOR_DESK)
+    read = by_rows(known, rows(), sent=(sent := []))
+    two = which(BY_FLOOR, ["desk", "floor_desk", "floor_branch"])
+    found = once(known, asking(two), read=read)
+    assert (found.why, [q.ways for q in found.settled], sent) == ("", [[BY_FLOOR]], [])
+    assert found.settled[0].fact is None
+    # Of one step each, each from its own end.
+    slips = library("copy", **SLIP)
+    fee = definition("Fee per day", "The fee of a loan's slip over the days of the loan.")
+    for ways in ((["slip"], ["loan"]), (["loan"], ["slip"])):
+        found = once(slips, asking(which(*ways), sql="slips.fee / loans.days"), fee)
+        assert [len(q.ways) for q in found.settled] == [1], ways
+    # It stands while the calculation goes by it, and no longer once it goes by another.
+    d = charge()
+    d.calculation = once(known, asking(two))
+    assert dc.as_read(known, d, [d]) is not None
+    nearer = library("copy", "desk_branch", floor_desk=FLOOR_DESK, near=NEAR)
+    assert dc.as_read(nearer, d, [d]) is None
+    # One way written twice is one alone, and so is one given alone.
+    for ways in ((BY_FLOOR, BY_FLOOR), (BY_FLOOR,)):
+        assert once(known, asking(which(*ways)), read=read).why == "open", ways
+    # Of three, the third is another relation: what its rows say is asked.
+    three = library("desk_branch", floor_desk=FLOOR_DESK)
+    asked = asking(which(BY_FLOOR, ["desk", "floor_desk", "floor_branch"], BY_COPY))
+    assert once(three, asked).why == "open"
+    found = once(three, asked, read=by_rows(three, rows(), sent=sent))
+    assert found.settled[0].ways == [BY_COPY, BY_FLOOR] and len(sent) == 1
+
+
+# A measure of the rows of one table alone, of the loans or of their branches.
+LONGEST = "Longest loan", "The most days a loan of a branch was out.", "max(loans.days)"
+DEAREST = "Dearest rate", "The highest daily rate of a member's loans.", "max(branches.rate)"
+
+
+def alone(of, *missing):
+    label, says, sql = of
+    measures = [{"label": label, "sql": sql}]
+    wrote = {"kind": "measures", "measures": measures, "missing": list(missing)}
+    return definition(label, says), wrote
+
+
+@pytest.mark.parametrize("of", [LONGEST, DEAREST])
+def test_a_calculation_of_one_of_the_two_tables_is_held_where_the_ways_are_one(of):
+    """The most days of a branch's loans is read on the loans alone, and the highest rate of a
+    member's on the branches. By which the two are met is no part of either, and where every loan
+    reaches one branch by each, it is nothing to choose."""
+    known = measured(library(), held := rows())
+    d, wrote = alone(of, which(BY_COPY, BY_DESK))
+    d.calculation = once(known, wrote, d)
+    assert [sorted(q.ways) for q in d.calculation.settled] == [[BY_COPY, BY_DESK]]
+    assert dc._read_by(known, HeldDefinition.model_validate(d.calculation.held)) == {}
+    # What parts them later brings the question back, and what no one has read since.
+    assert dc.as_read(known, d, [d]) is not None
+    apart = measured(library(), parted("another"))
+    for later in (apart, library()):
+        assert dc.as_read(later, d, [d]) is None
+    # One of them is a relation no longer: the other is all there is. Neither is: it is another.
+    assert dc.as_read(measured(library("copy"), held), d, [d]) is not None
+    assert dc.as_read(measured(library("copy", "desk_branch"), held), d, [d]) is None
+    # And it is not held where the rows part them now, or were not read.
+    for view in (apart, library()):
+        assert once(view, wrote, d).why == "open"
+    d, wrote = alone(of, which(BY_COPY, BY_FLOOR))
+    found = once(view := far(), wrote, d, by_rows(view, held))
+    assert found.settled[0].ways == found.settled[0].fact.paths == [BY_COPY, BY_FLOOR]
+    # One way alone does not say what it is asked against.
+    d, wrote = alone(of, which(BY_COPY))
+    assert once(known, wrote, d).why == "open"
+
+
+def test_a_question_of_tables_the_calculation_does_not_meet_stands():
+    """How a desk is met with its branch is no question of the loans' days alone, nor of a
+    calculation that goes to each of the two from the loan."""
+    held = rows()
+    ways = which(["desk_branch"], ["floor", "floor_branch"])
+    by_desk = joined("only", LOANS, BRANCHES, ("copy_id", "branch_id"))
+    at_desk = "case when desks.floor_id is not null then loans.days * branches.rate end"
+    for view, d, plain, asked in (
+        (library(), *alone(LONGEST), alone(LONGEST, ways)[1]),
+        (library("copy", only=by_desk), charge(), asking(sql=at_desk), asking(ways, sql=at_desk)),
+    ):
+        read = by_rows(view, held, sent=(sent := []))
+        assert once(view, plain, d).held is not None
+        assert once(view, asked, d, read).why == "open" and sent == []
 
 
 def test_a_step_named_from_its_other_end_is_the_relation_it_is():
@@ -466,8 +556,7 @@ def test_a_calculation_stands_while_its_relations_reach_one_row():
     held[DESKS] = [(desk, branch, branch) for desk, branch, _ in held[DESKS]]
     now = measured(library(desk_branch=moved), held)
     assert stands(now) and not stands(now.model_copy(update={"same_rows": known.same_rows}))
-    nearer = joined("near", LOANS, BRANCHES, ("copy_id", "branch_id"))
-    now = library(near=nearer)
+    now = library(near=NEAR)
     assert not stands(measured(now, rows()))
     assert not stands(now.model_copy(update={"same_rows": known.same_rows}))
 

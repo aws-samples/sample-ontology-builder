@@ -17,12 +17,17 @@ be read by:
 
 - a way that is not the catalog's, or goes from a row to many of another table: which of those is
   meant is another question;
-- ways between other tables than the calculation relates, or of two ends each;
+- ways of two ends each, or between tables the calculation reads both of and relates by others;
 - one way alone: what it is asked against is not said.
 
 Two tables of one row each for each other are joined both ways round, by the same columns, and a
-reader names either for a step of a way: it is the relation of those columns, read the way the
-others go on (`_onward`).
+reader names either for a step of a way, or for the whole of it: it is the relation of those
+columns, read the way the others go on (`_onward`). Two ways that are one so leave nothing to
+choose, whatever the rows say.
+
+A calculation of one of the two tables alone ("the last detection of an account" is the latest day
+of the detections) relates it to the other by none of them: the question is by which its rows are
+met with the thing it is told of, and what leaves nothing to choose of that is the same.
 
 What was settled so is kept with the calculation (SettledRelation), what was read for it too, and
 asked again of each knowledge it is given on (`stand`): rows that come later may part them. What
@@ -56,11 +61,14 @@ def settled(
     lack: CalculationLack,
     read_by: ReadBy,
     read: ReadRows | None = None,
+    tables: Set[str] = frozenset(),
 ) -> SettledRelation | None:
     """What a question of which relation is meant comes to where each it is between takes every
     row to one row; None where it stands. `read`: reads the rows of those the knowledge says
-    nothing of; none given, they are not read."""
-    if lack.why != "which_join" or (chains := _between(snapshot, lack.ways, read_by)) is None:
+    nothing of; none given, they are not read. `tables`: those the calculation reads."""
+    if lack.why != "which_join":
+        return None
+    if (chains := _between(snapshot, lack.ways, read_by, tables)) is None:
         return None
     known = one_row(snapshot, chains)
     fact = None if known or read is None else read(chains)
@@ -122,14 +130,13 @@ def _stands(snapshot: KnowledgeSnapshot, question: SettledRelation, read_by: Rea
             if (chain := _chain(snapshot, joins, way)) is None:
                 return False
             chains[tuple(way)] = chain
-    now = {
-        way
-        for (start, goal), by in read_by.items()
-        for way in by
-        if any((c[0].child_table, c[-1].parent_table) == (start, goal) for c in chains.values())
-    }
-    since = _since(snapshot, question)
-    return bool(now) and now <= chains.keys() and one_row(snapshot, [*chains.values()], since)
+    # What the calculation relates the two by: of one that reads the one table alone, nothing.
+    ends = {_ends(chain) for chain in chains.values()}
+    met = [by for two, by in read_by.items() if two in ends]
+    now = {way for by in met for way in by}
+    if not chains or not now <= chains.keys() or (met and not now):
+        return False
+    return one_row(snapshot, [*chains.values()], _since(snapshot, question))
 
 
 def _since(snapshot: KnowledgeSnapshot, question: SettledRelation) -> list[SameRows]:
@@ -150,30 +157,40 @@ def _analysis(snapshot: KnowledgeSnapshot) -> str:
 
 
 def _between(
-    snapshot: KnowledgeSnapshot, ways: Sequence[Sequence[str]], read_by: ReadBy
+    snapshot: KnowledgeSnapshot,
+    ways: Sequence[Sequence[str]],
+    read_by: ReadBy,
+    tables: Set[str],
 ) -> list[Chain] | None:
     """The relations a question is between, those the calculation reads the same two tables by
     first; None where they are not the catalog's between those two, or one alone. Asked from
     the other table's side, they are the same ones the other way round, where the catalog has
-    them so."""
+    them so. One that was written from its two ends is one, and all there is to choose."""
     joins = {join.id: join for join in snapshot.joins}
     asked = [_chain(snapshot, joins, _onward(snapshot, joins, way)) for way in ways]
     chains = [chain for chain in asked if chain is not None]
-    ends = {(chain[0].child_table, chain[-1].parent_table) for chain in chains}
-    if len(chains) < len(asked) or len(ends) != 1:
+    if not chains or len(chains) < len(asked):
         return None
-    [(start, goal)] = ends
-    if (start, goal) not in read_by and (goal, start) in read_by:
-        turned = [_turned(snapshot, joins, chain) for chain in chains]
-        chains = [chain for chain in turned if chain is not None]
-        if len(chains) < len(turned):
-            return None
-        start, goal = goal, start
-    own = [_chain(snapshot, joins, way) for way in sorted(read_by.get((start, goal), ()))]
-    if not own or None in own:
+    start, goal = ends = _ends(chains[0])
+    if ends not in read_by and (goal, start) in read_by:
+        ends = goal, start
+    # Of tables it relates by none of them, one it reads and one it does not.
+    if ends not in read_by and len({start, goal} & tables) != 1:
+        return None
+    turned = [
+        chain if _ends(chain) == ends else _turned(snapshot, joins, chain) for chain in chains
+    ]
+    chains = [chain for chain in turned if chain is not None and _ends(chain) == ends]
+    own = [_chain(snapshot, joins, way) for way in sorted(read_by.get(ends, ()))]
+    if len(chains) < len(turned) or None in own or (ends in read_by and not own):
         return None
     each = {tuple(join.id for join in chain): chain for chain in (*own, *chains) if chain}
-    return list(each.values()) if len(each) > 1 else None
+    return list(each.values()) if len({*map(tuple, ways)}) > 1 or len(each) > 1 else None
+
+
+def _ends(chain: Chain) -> tuple[str, str]:
+    """The table a way goes from and the one it comes to."""
+    return chain[0].child_table, chain[-1].parent_table
 
 
 def _chain(
