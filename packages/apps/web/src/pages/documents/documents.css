@@ -272,13 +272,15 @@
   color: var(--danger-ink);
 }
 
-.document-failed pre {
+.document-failed p {
   max-height: 160px;
   margin: 0;
   overflow: auto;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: 13px;
+  line-height: 1.65;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .document-body {

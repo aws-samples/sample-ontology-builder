@@ -212,7 +212,10 @@ test('uploads with the same filename remain separate and can each be opened', as
   expect(rows[0]).toHaveTextContent('분석 완료');
   expect(rows[1]).toHaveTextContent('분석 실패');
   await userEvent.click(rows[1]);
-  expect(await screen.findByRole('alert')).toHaveTextContent('추출 결과를 읽지 못했습니다');
+  // Said as a sentence, not set as code.
+  expect(within(await screen.findByRole('alert')).getByRole('paragraph')).toHaveTextContent(
+    '추출 결과를 읽지 못했습니다',
+  );
   await userEvent.click(rows[0]);
   expect(await screen.findByRole('complementary', { name: '분석 결과' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /이전 기록/ })).not.toBeInTheDocument();
