@@ -93,6 +93,16 @@ Not every answer passed on is dropped. A doubted answer is kept and used as a la
 
 Where the Ontop stack is deployed, each translation has a time limit (`KNORIA_ONTOP_TIMEOUT_S`, 25 seconds by default). When a translation fails on Ontop's side (a server error, a timeout, a failed connection) and not because of the question, the rest of that turn skips the Ontop path (`KNORIA_ONTOP_SKIP_AFTER_ERROR`, on by default; code `ontop.skipped`). A turn here is everything that runs to answer one request: an agent's turn, a split question with its parts, or the questions chained by replies.
 
+### When No Path Answers
+
+What the question ends with depends on how the QuerySpec path ended:
+
+- It refused the question for what the knowledge lacks: `not_answerable`, with its reason.
+- It stopped only at what a QuerySpec can express: `not_answerable`, with the reason of the last path that read the data and refused the question. Where none did, the answer says why the SQL path did not finish.
+- It failed of itself: the model gave no reading, the spec did not compile or run, the path crashed, or it left a follow-up to the path whose SQL that follow-up edits. Where the path asked last read the data and refused the question, and not only because its query language cannot write the calculation, that refusal is the answer: `not_answerable`, with its reason. Otherwise the question is `failed`, and it can be asked again.
+
+A refusal that the code gave a later path (one with a `code`) is about what that path wrote, so it is not said to the person in place of the first path's.
+
 ---
 
 ## Intake and Admission

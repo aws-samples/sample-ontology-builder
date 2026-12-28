@@ -5962,6 +5962,26 @@ def _cascade(
             # It ran and found nothing: said so, with what could not be told of it, never as
             # a question that could not be computed.
             return begun.settled(unresolved_empty_answer(by(*unconfirmed)))
+        if why := _refused_by_the_last(first, passed):
+            # Refused, not failed. What the first path wrote is no part of it: a SQL of its that
+            # did not run is on its fall-through.
+            return begun.settled(
+                first.model_copy(
+                    update={
+                        "status": "not_answerable",
+                        "message": why,
+                        "said": tried,
+                        "refusal": None,
+                        "sql": "",
+                        "sql_pretty": "",
+                        "reason_shown": "",
+                        "notes": [],
+                        "fallthrough": passed,
+                        "tokens": tokens,
+                        "elapsed_ms": elapsed,
+                    }
+                )
+            )
         said = _said_by_a_later_path(first, passed)
         return begun.settled(
             _gated(
@@ -6053,6 +6073,24 @@ def _spec_unsaid(
         partial(restricting_words.term_applied, snapshot, spec, conditions),
         names_of(held_in(snapshot), rows_kept(spec)),
     )
+
+
+def _refused_by_the_last(first: Answer, passed: Sequence[Fallthrough]) -> str:
+    """Why the question is refused, in the words of the path asked last, where that path read the
+    question over the data and refused it, and the first one failed of itself: its model gave no
+    reading, its spec did not compile or run, it crashed, or it stepped aside for the path whose
+    SQL a follow-up edits. A path that failed so found nothing out about the question, and shown as
+    the answer its failure hid what the others had found (2026-12-28: "an error occurred", with a
+    button to ask again, where two paths had said that no column records what was asked). None
+    where the path asked last did not finish, where the product refused what it wrote (a coded
+    refusal), or where only its query language cannot say the calculation (shape): what the data
+    holds is not known from any of these, and asked again the question may be answered."""
+    if first.status != "failed" or not passed:
+        return ""
+    last = passed[-1]
+    if last.kind != "not_answerable" or last.code or last.refused_for == "shape":
+        return ""
+    return last.reason.strip()
 
 
 def _said_by_a_later_path(first: Answer, passed: list[Fallthrough]) -> str:
