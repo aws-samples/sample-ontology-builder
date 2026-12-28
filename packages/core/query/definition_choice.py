@@ -1560,16 +1560,38 @@ def compares_columns(snapshot: KnowledgeSnapshot, question: str) -> bool:
     )
 
 
+def _left_unread(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None) -> set[str]:
+    """The ids of what the documents say a thing or a class is that the question says and an
+    answer's spec stands without reading (Uncomputed.once), and of those only their words name:
+    the answer was not counted by them."""
+    from core.query.document_held import document_id
+
+    found = uncomputed_formulas(snapshot, question, spec) if spec is not None else []
+    unread = {u.id for u in found if u.once}
+    if not unread:
+        return set()
+    said, built_on = _formula_reading(snapshot, formula_question(snapshot, question, spec))
+    every, names = [*said, *built_on], _catalog_names(snapshot)
+    read = {
+        document_id(e.document_id, e.word)
+        for d in said
+        if document_id(d.document_id, d.word) not in unread
+        for e in _built_on(snapshot, d, every, names)
+    }
+    return {document_id(d.document_id, d.word) for d in every} - read
+
+
 def used_definition_notes(
     snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None = None
 ) -> list[Note]:
     """What an answer read with a document's definition says: whose, and that it is the
     document's, not approved (figure.document_definition_used): of each word the question
-    says, of each the spec refers to by id (referred: the answer it changes said it), and of
-    each the person's reply said that the spec says it read (_said_used). One counted by a limit
-    of the person's own (own_limits), or that the answer before was counted by ("and with 500 or
-    more?"), is said to be that (held.otherwise), not the document's. And where one asks for a
-    value no row holds (definition_notes.unseen_notes)."""
+    says but those the spec leaves unread (_left_unread), of each the spec refers to by id
+    (referred: the answer it changes said it), and of each the person's reply said that the spec
+    says it read (_said_used). One counted by a limit of the person's own (own_limits), or that
+    the answer before was counted by ("and with 500 or more?"), is said to be that
+    (held.otherwise), not the document's. And where one asks for a value no row holds
+    (definition_notes.unseen_notes)."""
     said = [
         *_usable(snapshot, question),
         *_listings(snapshot, question),
@@ -1587,7 +1609,8 @@ def used_definition_notes(
     earlier = previous_answer()
     counted = referred(snapshot, earlier.spec) if earlier is not None else []
     own = of_documents(snapshot, question, spec, [*said, *counted]) if spec is not None else {}
-    documented = [d for d in said if document_id(d.document_id, d.word) not in own]
+    held = {*own, *_left_unread(snapshot, question, spec)}
+    documented = [d for d in said if document_id(d.document_id, d.word) not in held]
     return [
         *(note("held.otherwise", term=d.term) for d in own.values()),
         *(

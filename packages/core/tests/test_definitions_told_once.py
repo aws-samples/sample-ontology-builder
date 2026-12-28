@@ -163,6 +163,11 @@ def _codes(found: Answer) -> list[str]:
     return [n.code for n in found.notes]
 
 
+def _counted_by(found: Answer) -> list[str]:
+    """The words the answer says it was counted by the document's definition of."""
+    return [n.params["word"] for n in found.notes if n.code == "figure.document_definition_used"]
+
+
 def _refused(found: Answer) -> list[str]:
     return [f.code for f in found.fallthrough]
 
@@ -181,6 +186,8 @@ def test_a_word_that_is_no_figure_is_told_of_once_and_what_is_written_then_stand
         # one read again.
         assert "sent_back.formula_uncomputed" not in _codes(found)
         assert ("answer.retried_sent_back" in _codes(found)) == (again != _spec())
+        # Nor is one that does not say so said to be counted by the guide's definition.
+        assert _counted_by(found) == again["used_terms"]
     # One that says so is not told at all, and one kept from before is answered as it is.
     for spec, engine in (
         (_spec("전시장"), None),
@@ -188,6 +195,7 @@ def test_a_word_that_is_no_figure_is_told_of_once_and_what_is_written_then_stand
     ):
         found, given = _asked(question, shot, spec, engine=engine)
         assert found.rows == [["2"]] and len(given) == (0 if engine else 1)
+        assert _counted_by(found) == ([] if engine else ["전시장"])
 
 
 @pytest.mark.parametrize("question", ONE_HALL, ids=IN_THREE)
@@ -197,6 +205,35 @@ def test_it_is_told_whichever_reading_leaves_it_unsaid(question):
     found, given = _asked(question, _held(HALL), _misnamed("전시장"), _spec())
     assert (found.rows, len(given), _refused(found)) == ([["2"]], 3, []), found.message
     assert HALL.meaning not in given[1] and _MEANT.split("\n")[0] in given[2]
+
+
+PATH = _written(
+    "관람로", "관람로는 전시장과 전시장을 잇는 길이다.", names=("visitor path", "観覧路")
+)
+WALKS = [
+    ("관람로에서 먹이를 준 것은 몇 번이야?", "관람로와 전시장에서 먹이를 준 것은 몇 번이야?"),
+    (
+        "How many feedings were there on the visitor path?",
+        "How many feedings were there on the visitor path and in the exhibition hall?",
+    ),
+    ("観覧路での給餌は何回?", "観覧路と展示場での給餌は何回?"),
+]
+
+
+@pytest.mark.parametrize(("walk", "both"), WALKS, ids=IN_THREE)
+def test_an_answer_says_it_was_counted_by_the_definitions_it_reads_alone(walk, both):
+    """One left unread is not what the answer was counted by, and neither is one that only its
+    words name: the answer said that both were. One read is read with what its words name."""
+    shot = _held(HALL, PATH)
+    for question, used, counted_by in (
+        (walk, [], []),
+        (walk, ["관람로"], ["관람로", "전시장"]),
+        (both, ["관람로"], ["관람로", "전시장"]),
+        (both, ["전시장"], ["전시장"]),
+        (both, ["전시장", "관람로"], ["관람로", "전시장"]),
+    ):
+        found, _ = _asked(question, shot, _spec(*used))
+        assert (found.rows, sorted(_counted_by(found))) == ([["2"]], counted_by), found.message
 
 
 # One concept's names: the guide's word is one, and the question says the other.
@@ -229,6 +266,7 @@ def test_another_name_of_its_concept_is_not_the_word_of_a_thing(question, itself
     shot = _held(HALL, concepts=[ONE_CONCEPT])
     found, given = _asked(question, shot, _spec())
     assert (found.rows, len(given), _refused(found)) == ([["2"]], 1, []), found.message
+    assert _counted_by(found) == []
     found, given = _asked(itself, shot, _spec())
     assert (found.rows, len(given)) == ([["2"]], 2) and HALL.meaning in given[1]
 
