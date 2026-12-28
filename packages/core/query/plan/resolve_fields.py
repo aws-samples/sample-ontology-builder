@@ -1198,8 +1198,12 @@ def _one(
             for i, m in enumerate(spec.measures)
             if m.derive is None and m.labels is None
         ]
-    base = counted_ids[0]
-    things = _things_of(snapshot, spec, base, reading, [f.measure for f in figures])
+    # Figures made of one another alone count no table: refused where those are read (derive.cycle).
+    things = (
+        _things_of(snapshot, spec, counted_ids[0], reading, [f.measure for f in figures])
+        if counted_ids
+        else None
+    )
     measures = tuple(
         _measure(
             snapshot,
@@ -1218,6 +1222,7 @@ def _one(
     derived = _derived(spec, kinds)
     _decimals_of_numbers(spec, {f.index: f.measure for f in figures}, kinds)
     counted = [_table(snapshot, t) for t in counted_ids]
+    base = counted_ids[0]
     paths = filter_paths
     if paths is None:
         paths = [f"filters[{i}]" for i in range(len(spec.filters))]
