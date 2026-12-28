@@ -21,7 +21,8 @@ So, before the SQL runs:
   it only shows, compares, orders or partitions by it (a partition by its rounding, as a
   GROUP BY). An ORDER BY name is read as the engine reads it: the output of that name
   first, its case aside, so the value it orders by is named by its source where an output
-  shares its name. An equality keeps its rounding: a rounded value asked to be one.
+  shares its name (a subquery read without a name is given one first). An equality keeps
+  its rounding: a rounded value asked to be one.
 - A DOUBLE rounded is rounded as the decimal its 15 significant digits write (what a
   double holds exactly): 0.285 to 0.29, as the data's decimals round.
 - A division of exact numbers (integers, decimals) and an average of decimals are taken
@@ -46,6 +47,7 @@ import math
 import re
 from collections.abc import Iterable, Mapping
 from decimal import Decimal, InvalidOperation
+from itertools import count
 
 import sqlglot
 from sqlglot import exp
@@ -1196,6 +1198,25 @@ def _rank_input(tree: exp.Expr, kinds: NumberKinds, field: str) -> bool:
     return True
 
 
+def _name_subqueries(tree: exp.Expr) -> None:
+    """Give each subquery a FROM or a JOIN reads without a name one that the SQL uses nowhere. A
+    value it is ordered by is named by its source (_ordered_by), and Trino, which reads a subquery
+    without a name, reads no column named by none ("".x)."""
+    unnamed = [
+        s
+        for s in tree.find_all(exp.Subquery)
+        if isinstance(s.parent, exp.From | exp.Join)
+        and isinstance(s.unnest(), exp.Select | exp.SetOperation)
+        and not s.alias
+    ]
+    if not unnamed:
+        return
+    used = {i.name.casefold() for i in tree.find_all(exp.Identifier)}
+    names = (name for n in count(1) if (name := f"unnamed_{n}") not in used)
+    for subquery, name in zip(unnamed, names, strict=False):
+        subquery.set("alias", exp.TableAlias(this=exp.to_identifier(name)))
+
+
 def exact_numbers(sql: str, snapshot: KnowledgeSnapshot, *, final_precision: str = "") -> str:
     """`sql` with its values compared and ordered unrounded, its DOUBLE roundings
     decimal, and its exact divisions and decimal averages in DOUBLE (module docstring)."""
@@ -1207,6 +1228,7 @@ def exact_numbers_of(
 ) -> str:
     try:
         tree = sqlglot.parse_one(sql, dialect=DIALECT)
+        _name_subqueries(tree)
         changed = bool(final_precision) and _rank_input(
             tree, NumberKinds(tree, columns), final_precision
         )

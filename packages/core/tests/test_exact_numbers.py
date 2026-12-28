@@ -246,6 +246,58 @@ def test_the_rewrite_is_its_own_fixed_point(sql):
     assert exact_numbers(once, READINGS) == once
 
 
+# Read without a name, as Trino lets one be, and shown rounded by the query around it.
+UNNAMED = "(SELECT probe, ROUND(score, 2) AS s FROM lab.readings)"
+BY_VALUE = [("e", 0.29), ("c", 7.9), ("a", 8.0), ("d", 8.0), ("b", 8.02)]
+
+
+@pytest.mark.parametrize(
+    ("sql", "names"),
+    [
+        (f"SELECT probe, s FROM {UNNAMED} ORDER BY s, probe DESC", ["unnamed_1"]),
+        (f"SELECT probe, s FROM ({UNNAMED}) WHERE s > 0 ORDER BY 2, probe DESC", ["unnamed_1"]),
+        (
+            "SELECT probe, s FROM (SELECT 7 AS unnamed_1) AS n JOIN "
+            f"{UNNAMED} ON unnamed_1 = 7 ORDER BY s, probe DESC",
+            ["n", "unnamed_2"],
+        ),
+        (
+            f"SELECT probe, s FROM {UNNAMED} CROSS JOIN (SELECT MAX(hits) AS most FROM "
+            "lab.readings) WHERE most > 0 ORDER BY s, probe DESC",
+            ["unnamed_1", "unnamed_2"],
+        ),
+        (
+            f"SELECT probe, s FROM {UNNAMED[:-1]} UNION ALL SELECT 'z', 9.0 WHERE FALSE) "
+            "WHERE s / 1 > 0 ORDER BY s, probe",
+            ["unnamed_1"],
+        ),
+    ],
+)
+def test_a_value_of_a_subquery_without_a_name_is_named_by_one_it_is_given(sql, names):
+    """Trino has no column of a source named "": 'ORDER BY "".s' was refused before a row was
+    read, of SQL that ran as it was written."""
+    ran_as = exact_numbers(sql, READINGS)
+    tree = sqlglot.parse_one(ran_as, read="trino")
+    assert '""' not in ran_as
+    read = [s for s in tree.find_all(exp.Subquery) if isinstance(s.parent, exp.From | exp.Join)]
+    assert sorted(s.alias for s in read) == names
+    assert ran(sql) == BY_VALUE
+    assert exact_numbers(ran_as, READINGS) == ran_as
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT probe FROM (SELECT probe FROM lab.readings) ORDER BY probe",
+        # Two tables in parentheses are no subquery, and their columns are named by the tables.
+        "SELECT a.probe, ROUND(b.score, 2) AS s FROM (lab.readings a JOIN lab.readings b "
+        "ON a.probe = b.probe) ORDER BY s",
+    ],
+)
+def test_no_other_source_is_given_a_name(sql):
+    assert "unnamed" not in exact_numbers(sql, READINGS)
+
+
 def test_sql_that_does_not_parse_is_returned_as_it_was():
     assert exact_numbers("SELECT ROUND(", READINGS) == "SELECT ROUND("
 
