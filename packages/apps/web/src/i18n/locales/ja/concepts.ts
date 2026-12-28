@@ -324,6 +324,7 @@ export default {
     hintSelected:
       'もう一度クリックすると展開します: 概念はどのテーブルのどのカラムにあるか、テーブルはカラムと接続を表示します。',
     hint: 'クリックすると説明が開き、もう一度クリックすると展開します。',
+    metrics: '指標 {{count}}',
     concept: '概念 {{label}}',
     table: 'テーブル {{title}}',
     document: 'ドキュメント {{name}}',

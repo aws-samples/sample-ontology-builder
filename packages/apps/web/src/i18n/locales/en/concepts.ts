@@ -352,6 +352,8 @@ export default {
     hintSelected:
       'Click again to unfold: for a concept, which columns of which tables; for a table, its columns and links.',
     hint: 'Click to open a description; click again to unfold.',
+    metrics: '{{count}} metrics',
+    metrics_one: '{{count}} metric',
     concept: 'Concept {{label}}',
     table: 'Table {{title}}',
     document: 'Document {{name}}',

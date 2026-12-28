@@ -322,6 +322,7 @@ export default {
     hintSelected:
       '한 번 더 누르면 펼쳐 봅니다: 개념은 어느 테이블의 어느 컬럼에 있는지, 테이블은 컬럼과 연결을.',
     hint: '누르면 설명이 열리고, 한 번 더 누르면 펼쳐집니다.',
+    metrics: '지표 {{count}}',
     concept: '개념 {{label}}',
     table: '테이블 {{title}}',
     document: '문서 {{name}}',

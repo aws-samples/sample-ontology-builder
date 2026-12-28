@@ -8,13 +8,18 @@ export type Bounds = { x: number; y: number; width: number; height: number };
 const MIN_ZOOM = 0.3;
 const MAX_ZOOM = 2.5;
 const clamp = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+/** A phone's pane: the picture is fitted closer to its edges, and its words are held up. */
+const narrow = (box: { width: number }) => box.width < 480;
+/** How much larger than the picture a narrow pane draws its words, so they can be read. */
+const wordScale = (box: { width: number }, zoom: number) =>
+  narrow(box) ? Math.min(1.6, Math.max(1, 0.8 / zoom)) : 1;
 
 /**
  * The whole picture in view; a tall one (a drilled-in table with many columns) is instead
  * kept readable and starts at its top, to be scrolled.
  */
 function fit(box: { width: number; height: number }, bounds: Bounds, whole: boolean): Camera {
-  const pad = 28;
+  const pad = narrow(box) ? 12 : 28;
   const across = (box.width - pad * 2) / bounds.width;
   const down = (box.height - pad * 2) / bounds.height;
   const readable = whole ? Math.min(across, down) : Math.min(across, 0.8);
@@ -148,7 +153,12 @@ export function MapCanvas({
         }}
       >
         {defs && <defs>{defs}</defs>}
-        <g transform={`translate(${camera.x} ${camera.y}) scale(${camera.zoom})`}>{children}</g>
+        <g
+          transform={`translate(${camera.x} ${camera.y}) scale(${camera.zoom})`}
+          style={{ ['--words' as string]: wordScale(box, camera.zoom) }}
+        >
+          {children}
+        </g>
       </svg>
       <p className="map-hint">{hint}</p>
     </div>

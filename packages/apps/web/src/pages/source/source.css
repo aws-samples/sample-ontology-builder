@@ -2235,6 +2235,15 @@
   pointer-events: none;
 }
 
+/* On a phone's pane the whole graph is drawn small: its words are held at a size that is
+   read (MapCanvas). */
+.graph-concept-words,
+.graph-concept-count,
+.graph-table-label,
+.graph-term text {
+  transform: scale(var(--words, 1));
+}
+
 .graph-concept-label {
   fill: var(--ink);
   font-size: 13.5px;

@@ -312,19 +312,20 @@ export function ConceptMap({
               ) : (
                 <BookOpen x={-7} y={-7} width={14} height={14} aria-hidden="true" />
               )}
-              <text y={node.r + 17} textAnchor="middle" className="graph-concept-label">
-                {shownLabel(c.concept, c.concept.name)}
-              </text>
-              {(c.metrics.length > 0 || c.terms.length > 0) && (
-                <text y={node.r + 32} textAnchor="middle" className="graph-concept-meta">
-                  {[
-                    c.metrics.length && `ƒ ${c.metrics.length}`,
-                    c.terms.length && `#${c.terms.length}`,
-                  ]
-                    .filter(Boolean)
-                    .join('  ')}
-                </text>
-              )}
+              {/* Under the ring and clear of it. A word people defined is a node of its own
+                  beside the concept, so only the metrics are counted here. */}
+              <g transform={`translate(0 ${node.r + 10})`}>
+                <g className="graph-concept-words">
+                  <text y={12} textAnchor="middle" className="graph-concept-label">
+                    {shownLabel(c.concept, c.concept.name)}
+                  </text>
+                  {c.metrics.length > 0 && (
+                    <text y={27} textAnchor="middle" className="graph-concept-meta">
+                      {t('conceptMap.metrics', { count: c.metrics.length })}
+                    </text>
+                  )}
+                </g>
+              </g>
             </g>
           );
         }
