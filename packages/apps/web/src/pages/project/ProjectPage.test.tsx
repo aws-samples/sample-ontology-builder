@@ -612,7 +612,7 @@ test('a question shows the moment it is sent, and the desk waits until data is o
 
 test('without knowledge the question box explains why it is closed', async () => {
   renderPage([]);
-  expect(await screen.findByPlaceholderText(/분석이 끝난 뒤/)).toBeDisabled();
+  expect(await screen.findByPlaceholderText(/분석이 끝나면/)).toBeDisabled();
 });
 
 test('the directory leads to each source kind and back', async () => {
