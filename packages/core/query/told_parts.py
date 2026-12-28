@@ -78,6 +78,8 @@ from core.query.spec import QuerySpec
 # A unit or particle of any other script after the digits ("10점", "0.3을", "2倍") is no
 # part of the number; a Latin letter or digit after them makes a name (q3, x2), no number.
 _NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A-Za-z0-9_])")
+# A day as a question back writes one.
+_DAY_WRITTEN = re.compile(r"(?<![\w.-])\d{4}-\d{2}-\d{2}(?![\w-])")
 # Where one part of a definition ends: a sentence's end followed by space, a line.
 _PIECE = re.compile(r"(?<=[.;!?。])\s+|\n+")
 # A value a definition writes between quote marks, on one line: straight quotes opening
@@ -231,8 +233,9 @@ class Told:
     percent: bool = False
     # Its words with what is no value of theirs left blank, each in its own place: a day of a
     # document's that the person said tells no rows apart (in_force.to_hold), the number of an
-    # option a reply took (Reply.held_to, chosen_relationship.without_place), a document's name
-    # (_without_names). What of them the SQL holds.
+    # option a reply took (Reply.held_to, chosen_relationship.without_place), one the question
+    # back wrote before them (without_ours), a document's name (_without_names). What of them
+    # the SQL holds.
     held_to: str = ""
     # The options of the question back it answers, of a reply that took none of them
     # (offered_options.shown): what "none of these" is said of. No proposal of Knoria's.
@@ -543,6 +546,9 @@ def in_hand(
         # hold a column the person named only to say it is not the one meant.
         reply = newest_reply(given.meaning)
         words, left = reply.words, without_place(reply.held_to)
+        if given.replies_to and reply.said:
+            taken, said = left[: -len(reply.said)], left[-len(reply.said) :]
+            left = taken + without_ours(said, given.replies_to)
         if given.assumption and _flat(given.assumption) not in _flat(words):
             # Agreed to in other words than the proposal's ("your example works"): the
             # proposal is what they agreed to, its numbers held to the SQL as theirs.
@@ -728,6 +734,18 @@ def without_number(words: str, number: float) -> str:
     if first is None:
         return words
     return words[: first.start()] + " " * len(first[0]) + words[first.end() :]
+
+
+def without_ours(said: str, asked: str) -> str:
+    """A reply with each number the question back it answers (`asked`) writes left blank: said
+    again it is a place of that question's list ("your point 3 is right"), or a value it proposed,
+    agreed to or turned down ("no, not above 80"), and in either case none the person gave. The
+    spec's writer wrote it; what is theirs to give is the number the question did not have. A day
+    it writes is one value, its month no 12 of theirs."""
+    for day in set(_DAY_WRITTEN.findall(asked)):
+        said, asked = (text.replace(day, " " * len(day)) for text in (said, asked))
+    ours = set(numbers(asked))
+    return _NUMBER.sub(lambda m: " " * len(m[0]) if _value(m) in ours else m[0], said)
 
 
 def stated(words: str) -> list[float]:

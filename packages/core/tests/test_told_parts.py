@@ -715,6 +715,47 @@ def test_a_told_definition_says_the_question_it_answers():
         assert [d.term for d in in_hand(SNAPSHOT, earlier=False)] == ["recent"]
 
 
+ASKED_BACK = (
+    "How is risk counted?\n1. I would read big spenders as customers above 80. Yes?\n"
+    "2. I would count from today (2026-12-03). Yes?\n3. One row per customer, 10 rows. Right?"
+)
+
+
+@pytest.mark.parametrize(
+    ("reply", "required"),
+    [
+        ("Your point 3 is right.", []),
+        ("**Point 2:** the columns are right. On 1 to 3: yes.", []),
+        ("No, not a score above 80.", []),
+        ("But today is 2025-04-01, not 2026-12-03.", ["2025", "4"]),
+        ("Not above 80 but above 95, and your point 2 is right.", ["95"]),
+        ("1. Above 95.\n2. Yes.\n3. Each has its own number (1, 2, 3, and so on).", ["95"]),
+        ("Weighted 0.7, and at most 12 rows.", ["0.7", "12"]),
+    ],
+)
+def test_a_number_the_question_back_wrote_is_none_the_reply_gives(reply, required):
+    said = {"term": "big spenders", "meaning": f"A reading of it.\n«{reply}»"}
+    sql = "SELECT customer_id FROM dw.sales"
+    with told_with([{**said, "replies_to": ASKED_BACK}]):
+        assert [u.missing for u in unheld(in_hand(SNAPSHOT), [], sql)] == required
+        sent = spec_unheld(SNAPSHOT, _by_country())
+        assert [u.missing for u in sent] == required
+        assert all(u.missing in u.words for u in sent)  # said where it is theirs
+    # Of no question known, each is theirs as before.
+    with told_with([said]):
+        assert len(unheld(in_hand(SNAPSHOT), [], sql)) >= len(required)
+
+
+def test_an_option_taken_and_a_proposal_agreed_to_keep_the_numbers_they_say():
+    """What a person took of the question back is theirs by taking it, though it wrote it."""
+    took = with_words("Above 80.", "the second one", took=[(2, "customers above 80")])
+    agreed = {"assumption": "customers above 80", "meaning": "your point 1 works"}
+    sql = "SELECT customer_id FROM dw.sales"
+    for given in ({"meaning": took}, agreed):
+        with told_with([{"term": "big spenders", "replies_to": ASKED_BACK, **given}]):
+            assert [u.missing for u in unheld(in_hand(SNAPSHOT), [], sql)] == ["80"]
+
+
 def test_sql_writing_a_told_quoted_label_otherwise_is_written_again_once_told_which():
     model = _writer(LABELLED.format(high="Risk Zone"), LABELLED.format(high="High Risk Zone"))
     got = _direct(model, answered=({"term": "risk zone", "meaning": ZONES.words},))
