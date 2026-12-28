@@ -16,11 +16,8 @@ its own: it is told what was chosen. Where the spec says of the table what only 
 be (a buyer's country beside a receiver's), the choice is of the column it was asked of alone, and
 the other is still to be asked.
 
-It is written only where every figure is then read by it (`_of_every_figure`). Three of those five
-asked for a figure of each of two tables. By the relationship chosen the rows of the one were
-broken down by it, and those of the other, which belong to them, by the nearest of their own: one
-group of five came to 2.55 where it is 2.52. Such a question is left as it was written, to a path
-that is told which was chosen.
+The rows of another table counted beside, which belong to those it was chosen for, are read by it
+too (definition table across.via): the scans of the parcels, by who sent the parcel.
 """
 
 from collections.abc import Iterator, Sequence
@@ -33,7 +30,7 @@ from core.knowledge.likeness import plain
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.join_choice import Read, _asked_with, apply, onward, read_from, references
 from core.query.plan.errors import PlanRefusal
-from core.query.plan.resolve_tables import join_path, relationships
+from core.query.plan.resolve_tables import join_path
 from core.query.plan_only import Reads
 from core.query.spec import Clarification, InnerQuery, JoinPathChoice, QuerySpec
 
@@ -108,40 +105,9 @@ def as_chosen(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
             by_it = apply(snapshot, read, one.choice.model_copy(update={"field": field}))
         except KeyError, ValueError, PlanRefusal:
             continue  # The relationships are others since: it is asked again.
-        if by_it != read and _of_every_figure(snapshot, read, by_it, one.choice.start):
+        if by_it != read:
             spec = read = by_it
     return spec
-
-
-def _of_every_figure(
-    snapshot: KnowledgeSnapshot, was: QuerySpec, now: QuerySpec, start: str
-) -> bool:
-    """Whether every figure reads by the relationship chosen what `now` does and `was` by none. A
-    path named is of the rows it starts from, those of `start`: the rows of another counted table
-    read the column by the nearest relationship they have (definition table across.via). Where
-    they are of rows of `start` (the scans of the parcels, counted beside the parcels), that is to
-    be the same one."""
-    before = {path: ref.via for path, ref in references(was)}
-    chosen = {path for path, ref in references(now) if ref.via != before[path]}
-    return all(
-        read.placed or f"{at}{read.path}" not in chosen or _by_it_too(snapshot, table, read.ref)
-        for at, level in _levels(now)
-        for table, reads in read_from(snapshot, level).items()
-        if table != start
-        for read in reads
-    )
-
-
-def _by_it_too(snapshot: KnowledgeSnapshot, table: str, ref: Reads) -> bool:
-    """Whether the rows of another counted table reach a column by the path it is named by, from
-    the first table on it that they lead to. Where they lead to none the column is their own."""
-    starts = {join.id: join.child_table for join in snapshot.joins}
-    for at, name in enumerate(ref.via):
-        if ways := relationships(snapshot, table, starts[name]):
-            theirs = {(*(j.id for j in way), *ref.via[at:]) for group in ways for way in group}
-            own = relationships(snapshot, table, ref.table)
-            return len(own) == 1 and any(tuple(j.id for j in way) in theirs for way in own[0])
-    return True
 
 
 def _levels(spec: QuerySpec) -> Iterator[tuple[str, QuerySpec | InnerQuery]]:

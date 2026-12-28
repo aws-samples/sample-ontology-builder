@@ -9,7 +9,7 @@ from pathlib import Path as FilePath
 
 import pytest
 
-from core.knowledge.model import MetricKnowledge, SameRows
+from core.knowledge.model import Concept, ConceptBinding, MetricKnowledge, SameRows
 from core.query.path import Path
 from core.query.paths_apart import Apart, paths_apart
 from core.query.plan.same_rows import reads
@@ -436,7 +436,7 @@ def test_the_one_named_beside_several_as_near_is_told(fields, told):
         {"dimensions": [person("name", *way, label=way[0]) for way in (BY_DRIVER, BY_GUIDE)]},
         {"dimensions": [OWNED, person("left_on", *BY_GUIDE, label="Left")]},
         {"dimensions": [OWNED, person("name", label="Name")], "filters": []},
-        # The cars of those who joined early too: of whom, a path from the trips does not say.
+        # The cars of those who joined early too: the plan may know whose by a code of each.
         {"measures": [COUNT, OF_CARS]},
         # What a definition reads is its owner's to say.
         {"filters": [{"all_of": [early()], "held": "early@1a2b"}]},
@@ -444,6 +444,24 @@ def test_the_one_named_beside_several_as_near_is_told(fields, told):
 )
 def test_which_of_several_is_meant_is_asked_where_the_question_does_not_say_one(fields):
     assert apart(GUIDED, **fields) == []
+
+
+def test_one_each_counted_table_names_by_its_own_code_is_read_so_with_nothing_told():
+    """The trips each drove who joined early, beside the cars each has: whose is no question, a
+    trip's by its driver's code and a car's by its owner's, though the path is said once alone."""
+    bound = [
+        ConceptBinding(table=PEOPLE.id, columns=["id"], identity=True),
+        ConceptBinding(table=TRIPS.id, columns=["driver"]),
+        ConceptBinding(table=CARS.id, columns=["owner"]),
+    ]
+    person_ = Concept(name="person", label="Person", bindings=bound)
+    known = GUIDED.model_copy(update={"concepts": [person_]})
+    both = [COUNT | {"filters": [early(*BY_DRIVER)]}, OF_CARS]
+    each = trips(dimensions=[person("id", label="Person")], filters=[], measures=both)
+    engine = Writes(each)
+    found = by_spec(engine, known=known, run=on_duck(known, ROWS), asked="Trips and cars of each?")
+    assert (found.status, len(engine.asked)) == ("answered", 1)
+    assert sorted(found.rows) == [["p1", "2", "1"], ["p2", "0", "1"], ["p3", "1", "0"]]
 
 
 def test_a_follow_up_that_names_another_of_them_is_told_of_that_one():

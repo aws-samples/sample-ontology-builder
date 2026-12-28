@@ -294,7 +294,7 @@ A reply (`POST .../questions/{id}/reply`, or the MCP tool `reply`) takes one of 
 
 The question asked back becomes `clarified`, and the same question is recorded again as a new `running` question that carries the reply. It takes a slot like any question. A clarification that comes back unchanged after it was answered is not asked a second time. If the reply was in the person's own words, the question is read once more by the SQL path alone, which is given those words. If that does not settle it, or if the reply picked an option, the question ends as `not_answerable`.
 
-A relationship answered in words ("the second one, biggest first") is the one the question is then computed by, as if it had been picked, and what else the reply says is read with it. A question that also counts the rows of a table that would be read by another relationship goes to the SQL path, which is told which one the reply took. A reply that is one option's whole name is that option picked.
+A relationship answered in words ("the second one, biggest first") is the one the question is then computed by, as if it had been picked, and what else the reply says is read with it. Where the question also counts the rows of a table that belong to those (the scans of the parcels), they are read by it too. A reply that is one option's whole name is that option picked.
 
 A reply can answer with a name the project already defines ("by the realised rate", "loyal customers only"). The question is then read with that definition, as if it had said the name itself:
 

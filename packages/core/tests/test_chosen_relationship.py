@@ -10,6 +10,8 @@ from test_join_choices import (
     COUNTED,
     PARCELS,
     SAID,
+    SCANNED,
+    SCANS,
     answered,
     by_country,
     classed,
@@ -39,7 +41,7 @@ from core.query.chosen_relationship import (
     without_place,
 )
 from core.query.computed_terms import answered_word
-from core.query.join_choice import offer, references
+from core.query.join_choice import apply, offer, references
 from core.query.spec import Clarification, JoinPathChoice, Option, QuerySpec
 from core.query.terms import relationship_taken, term_from_text
 
@@ -313,9 +315,7 @@ def counted_with(*ways, table_=None):
     )
 
 
-SCANS = "post.scans"
 OF_A_PARCEL = (SCANS, "parcel", PARCELS, "scanned")
-SCANNED = COUNTED | {"table": SCANS, "label": "Scans"}
 A_PARCEL_S = {"metric": f"every-{SCANS}", "divide_by": f"every-{PARCELS}", "label": "Scans each"}
 A_SCAN_S = {"metric": f"every-{PARCELS}", "divide_by": f"every-{SCANS}", "label": "Parcels each"}
 
@@ -330,60 +330,51 @@ A_SCAN_S = {"metric": f"every-{PARCELS}", "divide_by": f"every-{SCANS}", "label"
 @pytest.mark.parametrize(
     "figures", [[COUNTED, SCANNED], [SCANNED, COUNTED], [A_PARCEL_S], [A_SCAN_S]]
 )
-def test_it_is_not_taken_where_a_figure_of_the_same_rows_would_not_be_read_by_it(ways, figures):
-    """A parcel's scans beside the parcels, by country: the one chosen says nothing of a scan to the
-    plan (definition table across.via), which would read its own keeper's, or know of none."""
+@pytest.mark.parametrize("option", [SENDER, RECEIVER])
+def test_the_rows_that_belong_to_those_it_was_chosen_for_are_read_by_it_too(ways, figures, option):
+    """A parcel's scans beside the parcels, by country: the one chosen for a parcel is its scans',
+    whoever keeps one (definition table across.via)."""
     known = counted_with(*ways)
     spec = by_country(None, measures=figures)
     of = QuerySpec.model_validate(spec)
-    chosen = taken(offered_at(known, spec), of, SENDER)
+    chosen = taken(offered_at(known, spec), of, option)
     found, _ = again([chosen], spec, known=known)
-    assert found.status == "needs_clarification" and read(found.spec) == [("country",)]
+    assert (found.status, read(found.spec)) == ("answered", [("country", WAYS[option])])
+    assert found.rows == answered(apply(known, of, chosen.choice), known=known).rows
+    if figures == [COUNTED, SCANNED] and option == SENDER:
+        assert found.rows == [["US", "3", "5"], ["KR", "2", "3"], ["JP", "1", "1"]]
     # What one figure alone reads is of its own rows.
     alone = {"dimensions": [], "measures": [figure("Gold", None, "gold"), SCANNED]}
     found, _ = again([chosen], of_gold(filters=[], **alone), known=known)
-    assert (found.status, read(found.spec)) == ("answered", [("grade", "sender")])
-    # So where its writer names whose country it is itself.
-    named = of_gold("receiver", filters=[], measures=alone["measures"])
-    of = QuerySpec.model_validate(named)
-    asked = offer(known, of, {"start": PARCELS, "goal": CLIENTS, "field": "measures.0.filters.0"})
-    with chosen_by_asker([taken(asked, of, SENDER)]):
-        assert read(as_chosen(known, of)) == [("grade", "sender"), ("country", "receiver")]
+    assert (found.status, read(found.spec)) == ("answered", [("grade", WAYS[option])])
     # A definition placed there is of its own things for every figure.
     held = counted_with(*ways).model_copy(update={"terms": good().terms})
     placed = of_gold(dimensions=[], measures=[COUNTED, SCANNED], filters=[{"definition": "dgood"}])
     asked = answered(placed, known=held)
-    found, _ = again([took(asked, SENDER)], placed, known=held)
-    assert (found.status, read(found.spec)) == ("answered", [("grade", "sender")])
+    found, _ = again([took(asked, option)], placed, known=held)
+    assert (found.status, read(found.spec)) == ("answered", [("grade", WAYS[option])])
 
 
-def test_one_chosen_for_the_scans_is_not_taken_where_their_parcels_would_not_be_read_by_it():
+def test_one_chosen_for_the_scans_is_their_parcels_too():
     known = counted_with(OF_A_PARCEL)
     of = QuerySpec.model_validate(by_country(None, measures=[SCANNED, COUNTED]))
     asked = offer(known, of, {"start": SCANS, "goal": CLIENTS, "field": "dimensions.0"})
     place = next(i for i, o in enumerate(asked.options) if o.join_path.via == ["scanned", "sender"])
-    with chosen_by_asker([taken(asked, of, place)]):
-        assert as_chosen(known, of) is of
-        alone = QuerySpec.model_validate(by_country(None, measures=[SCANNED]))
-        assert read(as_chosen(known, alone)) == [("country", "scanned", "sender")]
+    found, _ = again([taken(asked, of, place)], of, known=known)
+    assert (found.status, read(found.spec)) == ("answered", [("country", "scanned", "sender")])
+    assert found.rows == [["US", "5", "3"], ["KR", "3", "2"], ["JP", "1", "1"]]
 
 
-@pytest.mark.parametrize(
-    ("ways", "is_taken"),
-    [
-        # A client's branch, of the clients counted beside the parcels: by the same way on.
-        ([(CLIENTS, "branch", "post.branches", "branch")], True),
-        # Or by one of two of theirs, which the parcels' sender does not say.
-        ([(CLIENTS, name, "post.branches", name) for name in ("branch", "home")], False),
-    ],
-)
-def test_it_is_taken_where_the_other_rows_read_what_is_left_of_it(ways, is_taken):
+@pytest.mark.parametrize("names", [("branch",), ("branch", "home")])
+def test_rows_on_the_path_chosen_read_what_is_left_of_it(names):
+    """A client's branch, of the clients counted beside the parcels: the one the path chosen for a
+    parcel goes on by, of one of theirs or of two."""
     branches = table(
         "post.branches",
         [column("id", "string", "identifier"), column("city", "string", "attribute")],
         role="dimension", key_columns=["id"], key_verified=True, label="Branches",
     )  # fmt: skip
-    known = counted_with(*ways, table_=branches)
+    known = counted_with(*((CLIENTS, n, branches.id, n) for n in names), table_=branches)
     of_clients = COUNTED | {"table": CLIENTS, "label": "Clients"}
     city = {"table": branches.id, "column": "city", "label": "City"}
     spec = of_gold(measures=[COUNTED, of_clients], dimensions=[city], filters=[])
@@ -391,23 +382,21 @@ def test_it_is_taken_where_the_other_rows_read_what_is_left_of_it(ways, is_taken
     asked = offer(known, of, {"start": PARCELS, "goal": branches.id, "field": "dimensions.0"})
     place = next(i for i, o in enumerate(asked.options) if o.join_path.via == ["sender", "branch"])
     with chosen_by_asker([taken(asked, of, place)]):
-        kept = as_chosen(known, of)
-    assert read(kept, branches.id) == [("city", *(["sender", "branch"] if is_taken else []))]
+        assert read(as_chosen(known, of), branches.id) == [("city", "sender", "branch")]
 
 
-def test_what_an_inner_question_counts_of_two_is_held_to_one_too():
+def test_what_an_inner_question_counts_of_two_is_read_by_one_too():
     known = counted_with(OF_A_PARCEL, (SCANS, "keeper", CLIENTS, "keeper"))
     inner = by_country(None, measures=[COUNTED, SCANNED]) | {"filters": []}
     del inner["answerable"]
-    mean = {"table": "over", "aggregation": "avg", "column": "m0", "label": "Mean"}
-    spec = {"answerable": True, "measures": [mean], "over": inner}
+    most = {"table": "over", "aggregation": "max", "column": "m1", "label": "Most scans"}
+    spec = {"answerable": True, "measures": [most], "over": inner}
     of = QuerySpec.model_validate(spec)
     at = {"start": PARCELS, "goal": CLIENTS, "field": "over.dimensions.0"}
     chosen = taken(offer(known, of, at), of, SENDER)
-    with chosen_by_asker([chosen]):
-        assert as_chosen(known, of) is of
-        alone = QuerySpec.model_validate(spec | {"over": inner | {"measures": [COUNTED]}})
-        assert read(as_chosen(known, alone)) == [("country", "sender")]
+    found, _ = again([chosen], spec, known=known)
+    assert (found.status, read(found.spec)) == ("answered", [("country", "sender")])
+    assert found.rows == [["5"]]  # by who keeps them, four
 
 
 def test_what_an_inner_question_reads_is_read_by_it_too():

@@ -25,8 +25,18 @@ from core.query.path import Path as LaterPath
 from core.query.path import PathAnswer
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
-from test_chosen_relationship import OF_A_PARCEL, SCANNED, SCANS, counted_with
-from test_join_choices import CLIENTS, COUNTED, POSTED, SAID, by_country, of_gold, post
+from test_chosen_relationship import OF_A_PARCEL, counted_with
+from test_join_choices import (
+    CLIENTS,
+    COUNTED,
+    POSTED,
+    SAID,
+    SCANNED,
+    SCANS,
+    by_country,
+    of_gold,
+    post,
+)
 from test_left_empty_told import Writes
 from test_query_semantics import on_duck
 
@@ -229,17 +239,16 @@ def test_one_whose_query_does_not_run_is_read_by_the_model_s_sql_told_which():
 
 
 @pytest.mark.parametrize("language", ["ko", "en", "ja"])
-def test_one_that_not_every_figure_would_be_read_by_is_left_to_the_model_s_sql_told_which(language):
-    """The parcels by country and their scans, each kept by a client of its own."""
+def test_the_rows_of_another_table_counted_beside_are_read_by_it_too(language):
+    """The parcels by country and their scans, each kept by a client of its own: both are by the
+    parcel's sender, and no other path is asked."""
     known = counted_with(OF_A_PARCEL, (SCANS, "keeper", CLIENTS, "keeper"))
-    said = REPLIES[language][0]
     spec = by_country(None, measures=[COUNTED, SCANNED])
     talk = Talk(language, spec, reader=Reader(1), direct=True, known=known)
     talk.turn()
-    name = talk.options()[1]
-    found = talk.turn({"text": said})
-    assert (found.status, found.engine) == ("answered", "direct")
-    assert talk.sql == [[f"{name}\n«{said}»"]]
+    found = talk.turn({"text": REPLIES[language][0]})
+    assert (found.status, found.engine, talk.sql) == ("answered", "queryspec", [])
+    assert found.rows == [["US", "3", "5"], ["KR", "2", "3"], ["JP", "1", "1"]]
 
 
 def test_one_named_that_is_another_since_is_read_again_and_one_clicked_is_refused():

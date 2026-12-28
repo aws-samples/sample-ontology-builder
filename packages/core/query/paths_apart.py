@@ -15,8 +15,9 @@ where the writer, told, names none.
 So with one spec: the orders by the receiver's country, "only those of gold customers", the path
 written for the country and none for the grade. The person was asked of whom, who had just said it.
 Its writer is told first of the one it named, and what it leaves unsaid then is asked. Where it
-named two, or reads one column both ways, which is meant is the person's to say, and so where
-another table counted beside reads the column too: a path is of one table's rows (across.via).
+named two, or reads one column both ways, which is meant is the person's to say. Nor is it told
+where another table counted beside reads the column too: with none named, the plan may know it in
+each by the code its rows name the thing by, and a path written there would be of both (across.via).
 
 Compared over each level of a spec by itself (the question's rows, its inner question's), for each
 table its figures count. A part with rows of its own (a condition of rows in another table, a
