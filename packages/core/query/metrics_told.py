@@ -34,13 +34,14 @@ from core.knowledge.document_definitions import DocumentDefinition, canonical, n
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.query.definition_choice import defined_words, definition_said_at
-from core.query.document_calculation import _of_days, _rows_counted, alike, as_read, unbound
+from core.query.document_calculation import _rows_counted, alike, as_read, unbound
 from core.query.document_held import document_id, document_ids
 from core.query.held import HeldDefinition, definition_of
 from core.query.plan.held import other_number, referenced
 from core.query.same_figures import (
     conditions_alike,
     conditions_apart,
+    dates_of,
     measures_alike,
     measures_apart,
 )
@@ -114,7 +115,7 @@ def names_other_rows(
                 for c in x.conditions
             ]
     ours, theirs = _met_by_both(list(_each(ours)), _kept_by(metric))
-    days = _of_days(view, form) if form is not None else set()
+    days = dates_of(view, form) if form is not None else set()
     return bool(ours) and conditions_apart(_all(ours), _all(theirs), days)
 
 
@@ -325,7 +326,7 @@ def _is_one(
     """Whether the metric computes what the definition does; None where it is not told here. Two
     where they mean two things (module docstring); of a word that is `settled`, whatever the
     metric leaves out of its definition. `view`: with its JSON columns' fields as columns."""
-    days, figure = _of_days(view, form), _figure_of(metric, valid)
+    days, figure = dates_of(view, form), _figure_of(metric, valid)
     # Of the rows before the day one is counted from, a metric says what its document does not.
     alike = True if form.since is None else False if settled else None
     if form.kind == "condition" and figure and form.table == metric.table:

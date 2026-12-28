@@ -12,7 +12,9 @@ on some rows, just what it is held against, a little under it and a little over 
 0.8 is not x / 100 over 0.85). The times of a row are near one another: about each day a
 calculation names, as far apart as it holds two of them to be, and a second more or less. They
 are told to the second, so 24 hours counted whole, which are up to an hour more, are told from
-24 hours by the clock; a second counted whole is a second.
+24 hours by the clock; a second counted whole is a second. A part of a date (`Dates.parts`: its
+hour, the day of the week) is what the date a row holds has of it, and a row where it is to be
+another is one whose date is moved there.
 Rows taken so by chance are kept by hardly any of many conditions together, and two calculations
 that part in one of those would be one. So for each group of conditions (those of a figure's
 rows, the parts of an either-or, what a class is of) a row is brought to where any one of them
@@ -34,7 +36,8 @@ Whether a calculation keeps its digits is told on such rows too (`digits_lost`).
 import math
 import random
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence, Set
+from calendar import monthrange
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -42,9 +45,11 @@ from decimal import Decimal
 from fractions import Fraction
 from functools import cache
 from itertools import pairwise
-from typing import Any, Protocol
+from typing import Any, Protocol, Self
 
+from core.knowledge.date_parts import PARTS, DatePart, part_of
 from core.knowledge.days import day_of
+from core.knowledge.model import KnowledgeSnapshot
 from core.query.plan.expression import as_written, brought_to, exact
 from core.query.plan.held import _rewritten, _walk, canonical
 from core.query.spec import (
@@ -67,6 +72,7 @@ from core.query.spec import (
     Moment,
     NumbersCompared,
 )
+from core.query.written_sql import told_as
 
 # A column: its table and its name.
 Key = tuple[str, str]
@@ -111,6 +117,31 @@ _SECONDS = {"second": 1, "minute": 60, "hour": 3_600, "day": _DAY}
 _APART = 2 * _DAY
 # The day a question is asked of, on the line of all days: past any a document names.
 _TODAY = date(2222, 2, 2)
+# The share of rows whose date is moved to where a part of it is what tells its readings apart,
+# and how far apart two dates of a row may be for a part of the one to be another of the other.
+_PART_TOLD = 0.7
+_PARTS_APART = {
+    "date": (_DAY,),
+    "year_month": (31 * _DAY, 366 * _DAY),
+    "year": (366 * _DAY,),
+    "quarter_of_year": (92 * _DAY, 366 * _DAY),
+    "month_of_year": (31 * _DAY, 366 * _DAY),
+    "day_of_month": (_DAY, 31 * _DAY),
+    "days_left_in_month": (_DAY, 31 * _DAY),
+    "day_of_week": (_DAY, 7 * _DAY),
+    "hour_of_day": (3_600, _DAY),
+    "time_of_day": (60, _DAY),
+}
+# How long it is until a part of a date is the same again: in months, and in days.
+_PARTS_AGAIN = {
+    "quarter_of_year": (12, 0),
+    "month_of_year": (12, 0),
+    "day_of_month": (1, 0),
+    "days_left_in_month": (1, 0),
+    "day_of_week": (0, 7),
+    "hour_of_day": (0, 1),
+    "time_of_day": (0, 1),
+}
 # A number whose values lie near one another and far from 0 (`digits_lost`): its column here,
 # where they are, and how far from there.
 _CLOSE = "\x00close"
@@ -132,7 +163,46 @@ class Uncomputed(Exception):
     """A part these rows do not compute (a percentile, a set of codes, a figure of groups)."""
 
 
-# (`days`, below: the columns that hold days alone, of the times the two read.)
+class Dates(frozenset[Key]):
+    """The columns that hold days alone, of the times two calculations read; and, of the names
+    they read, those that are a part of a date (core.knowledge.date_parts), each with the date's
+    own column and which part it is."""
+
+    parts: Mapping[Key, tuple[str, DatePart]]
+
+    def __new__(
+        cls,
+        days: Iterable[Key] = (),
+        parts: Mapping[Key, tuple[str, DatePart]] | None = None,
+    ) -> Self:
+        made = super().__new__(cls, days)
+        made.parts = parts or {}
+        return made
+
+
+def dates_of(view: KnowledgeSnapshot, *read: Any) -> Dates:
+    """The dates of what is read, for it to be computed on rows (`days`, below)."""
+    named = {
+        (m.table or "", m.column)
+        for x in read
+        for _, m in _walk(x)
+        if isinstance(m, Condition | ColumnRef | DatePoint | Mapped | Measure) and m.column
+    }
+    days: set[Key] = set()
+    parts: dict[Key, tuple[str, DatePart]] = {}
+    for table in view.tables:
+        for name in (name for of, name in named if of == table.id):
+            if (found := part_of(table, name)) is not None:
+                parts[table.id, name] = (found[0].name, found[1])
+            own = name if found is None else found[0].name
+            held = any(c.name == own for c in table.columns)
+            if held and told_as(view, table.id, own) == "day":
+                days.add((table.id, own))
+    return Dates(days, parts)
+
+
+# (`days`, below: the columns that hold days alone, of the times the two read; `dates_of`, where a
+# part of one may be read.)
 
 
 def figures_alike(a: Expression, b: Expression, days: Set[Key] = frozenset()) -> bool:
@@ -472,6 +542,7 @@ class _Rows:
 
     def __init__(self, read: Iterable[Any], seed: int, days: Set[Key], decided: bool):
         self.seed, self._days, self._with_decided = seed, days, decided
+        self._parts = days.parts if isinstance(days, Dates) else {}
         self._columns: dict[Key, _Column] = {}
         # The days the times of a row are about, and the seconds two of them are held apart by.
         self._about: set[date] = set()
@@ -492,11 +563,21 @@ class _Rows:
         self._made: dict[str, list[Row]] = {}
 
     def _at(self, table: str | None, column: str) -> _Column:
-        return self._columns.setdefault((table or "", column), _Column())
+        key = (table or "", column)
+        if (part := self._parts.get(key)) is not None:
+            self._at(table, part[0]).time = True
+            self._apart |= {*_PARTS_APART[part[1].name]}
+        return self._columns.setdefault(key, _Column())
+
+    def _own(self, key: Key) -> Key:
+        """The column a row holds what `key` is in: of a part of a date, the date's."""
+        return (key[0], self._parts[key][0]) if key in self._parts else key
 
     def _see(self, m: Any) -> None:
         if isinstance(m, Expression) and m.column is not None:
             self._at(m.column.table, m.column.column).number = True
+        elif isinstance(m, Condition | Mapped) and (m.table, m.column) in self._parts:
+            self._see_part(m)
         elif isinstance(m, Mapped):
             self._at(m.table, m.column).words |= {str(n.value) for n in m.numbers}
         elif isinstance(m, DatePoint):
@@ -519,7 +600,8 @@ class _Rows:
         elif isinstance(m, ColumnsCompared):
             one, other = (self._at(ref.table, ref.column) for ref in (m.column, m.other))
             one.repeats = other.repeats = True
-            self._together.append((one, other))
+            if not {(ref.table, ref.column) for ref in (m.column, m.other)} & self._parts.keys():
+                self._together.append((one, other))
         elif isinstance(m, NumbersCompared):
             for side in (m.expression, m.other):
                 if side is not None and m.value is not None and side.column is not None:
@@ -537,6 +619,23 @@ class _Rows:
                 self._at(m.table, m.column).repeats = True
             elif m.column is not None and m.aggregation != "count":
                 self._at(m.table, m.column).number = True
+
+    def _see_part(self, m: Condition | Mapped) -> None:
+        """What a part of a date is compared with, or read as a number by."""
+        (own, part), at = self._parts[m.table, m.column], self._at(m.table, m.column)
+        if isinstance(m, Mapped):
+            told = [str(n.value) for n in m.numbers]
+        elif m.op in ("is null", "is not null"):
+            self._at(m.table, own).missing = True
+            return
+        else:
+            told = [str(v) for v in (m.value if isinstance(m.value, list) else [m.value])]
+        if not all(part.holds(v) for v in told) or getattr(m, "op", "") in ("like", "not like"):
+            raise Uncomputed("a part as it is written")
+        if part.number:
+            at.near |= {float(v) for v in told}
+        else:
+            at.words |= {*told}
 
     def _see_moment(self, m: Moment) -> None:
         if m.column is not None:
@@ -569,7 +668,7 @@ class _Rows:
         """The rows of `table`: every column named in the calculations is on each (one of
         another table is read through its join, one value for the row)."""
         if table not in self._made:
-            order = sorted(self._columns)
+            order = sorted(self._columns.keys() - self._parts.keys())
             at = random.Random(f"{self.seed}|{table}")
             # (As many more in each set, so a share of the rows is told from their number.)
             count = _ROWS + self.seed + _FOR_EACH * (len(self._apart) - 1)
@@ -608,7 +707,7 @@ class _Rows:
             # (What is not computed here is told where the rows are read.)
             with suppress(Uncomputed):
                 base = self._brought_to(so, max((rows[0], base), key=_done(so)))
-                read = {key for c in so for key in c.columns}
+                read = {self._own(key) for c in so for key in c.columns}
                 told = [{key: row[key] for key in read} for row in self._beside(base, each, so)]
                 made += [at.choice(rows) | one for one in told for _ in range(at.randint(1, times))]
         return made
@@ -628,9 +727,29 @@ class _Rows:
         """`row` with `x` in a column, and the others changed that a condition of `so` holds
         against that one and that no longer do (of a stay from the first of May, the day it ended
         where it is to be of a week)."""
-        held = [c for c in so if key in c.columns and 1 < len(c.columns) <= _FEW]
         there = row | {key: x}
+        if key not in self._parts:
+            held = [c for c in so if key in c.columns and 1 < len(c.columns) <= _FEW]
+        else:
+            # The date it is of is moved, and with it what others say of that: one of the days that
+            # have it is as they say, what is said of the part itself being as it is there.
+            so = [
+                c if key not in c.columns or c.done(there) == 1 else replace(c, holds=not c.holds)
+                for c in so
+            ]
+            held, own = [c for c in so if self._reads(c, key)], self._own(key)
+            there = max((row | {own: t} for t in self._where(key, x, row)), key=_done(held))
         return there if all(c.done(there) == 1 for c in held) else self._brought_to(so, there, key)
+
+    def _reads(self, c: _Stated, key: Key) -> bool:
+        """Whether a condition reads a column, or a part of the date it is or is a part of."""
+        return self._own(key) in map(self._own, c.columns)
+
+    def _where(self, key: Key, x: Value, row: Row) -> list[Value]:
+        """The times a date is moved to for the part `key` of it to be `x`: the nearest, and the
+        next before that and after it where it is so again."""
+        near = (row | {key: x})[self._own(key)]
+        return [near, *_again(near, self._parts[key][1])] if isinstance(near, _Time) else [near]
 
     def _moved(self, key: Key, x: Value, row: Row) -> list[Row]:
         """`row` with `x` in a column; of a time, with every other of its times as much later or
@@ -656,22 +775,31 @@ class _Rows:
         for _ in range(_PASSES):
             short = {key for c in so if c.done(row) < 1 for key in c.columns} - {but}
             for key in sorted(short):
-                of = [c for c in so if key in c.columns]
+                own = self._own(key)
+                of = [c for c in so if self._reads(c, key)]
                 held = [*self._named(key), *(x for c in of for x in self._passed(key, row, c))]
-                if self._columns[key].time and but is None:
-                    of = [c for c in so if any(self._columns[k].time for k in c.columns)]
-                    tried = [*(there for x in held for there in self._moved(key, x, row)), row]
+                if key in self._parts:  # it is another where the date is moved
+                    held = [t for x in held for t in self._where(key, x, row)]
+                if self._columns[own].time and but is None:
+                    of = [c for c in so if any(self._timely(k) for k in c.columns)]
+                    tried = [*(there for x in held for there in self._moved(own, x, row)), row]
                 else:
-                    tried = [*(row | {key: x} for x in held), row]
+                    tried = [*(row | {own: x} for x in held), row]
                 row = max(tried, key=_done(of))
         return row
+
+    def _timely(self, key: Key) -> bool:
+        return self._columns[self._own(key)].time
 
     def _named(self, key: Key) -> list[Value]:
         """What a column may hold that tells one condition on it alone from another: each value
         one names and one that none does, and what is on both sides of each number and day."""
         column = self._columns[key]
         found: list[Value] = [None] if column.missing else []
-        if column.time:
+        if key in self._parts:
+            named = [*sorted(column.near), *sorted(column.words)]
+            found += dict.fromkeys(x for v in named for x in _next_to(self._parts[key][1], v))
+        elif column.time:
             days = [day.toordinal() * _DAY for day in sorted(column.days)]
             found += self._as_times(key, (day + n for day in days for n in (-1, 0, _DAY)))
         elif column.words and not column.number:
@@ -687,7 +815,9 @@ class _Rows:
         for m, read in c.limits:
             if key not in read:
                 continue
-            if self._columns[key].time:
+            if key in self._parts:
+                found += self._parts_told(m, key, row)
+            elif self._columns[key].time:
                 found += self._as_times(key, self._times_told(m, key, row))
             else:
                 found += self._numbers_told(m, key, row)
@@ -722,12 +852,39 @@ class _Rows:
         x = None if of_words else _where_passed(m, row, key)
         return [] if x is None else [v for v, _ in _about_limit(m, row, key, x, self._limits)]
 
+    def _parts_told(self, m: NumbersCompared | ColumnsCompared, key: Key, row: Row) -> list[Value]:
+        """What a part of a date can be on both sides of where it, held against another column or
+        in a number held against one, passes it."""
+        part = self._parts[key][1]
+        if isinstance(m, ColumnsCompared):
+            return _next_to(part, row[_other_of(m, key)])
+        if not part.number:
+            return []
+        year = _number(Expression(column=ColumnRef(table=key[0], column=key[1])), row) or 2000
+        of = range(int(year) - 3, int(year) + 4) if part.name == "year" else _all_of(part)
+        sides: list[tuple[Value, float]] = []
+        for x in map(float, of):
+            a, b = _held_against(m, row | {key: x})
+            sides += [] if a is None or b is None else [(x, a - b)]
+        found: list[Value] = []
+        for (one, under), (other, above) in pairwise(sides):
+            if (under > 0) != (above > 0) or (under >= 0) != (above >= 0):
+                found += [one, other]
+        return found
+
     def _row(self, order: Sequence[Key], at: random.Random) -> Row:
         times: list[int] = []
         if self._timed:
             day = at.choice(sorted(self._about) or [_TODAY])
             times.append(day.toordinal() * _DAY + at.randrange(_DAY))
-        return {key: self._value(key, at, times) for key in order}
+        row: Row = {key: self._value(key, at, times) for key in order}
+        if self._parts:
+            row = _Dated(row, self._days, self._parts)
+            for key in sorted(self._columns.keys() & self._parts.keys()):
+                named = self._named(key) if row[self._own(key)] is not None else []
+                if named and at.random() < _PART_TOLD:
+                    row = row | {key: at.choice(named)}
+        return row
 
     def _value(self, key: Key, at: random.Random, times: list[int]) -> Value:
         """What a row holds in a column. `times`: its own moment, and the times it holds."""
@@ -759,6 +916,8 @@ def _at_limit(
     (`_about_limit`); none where nothing tried does."""
     named = (x.column for _, x in _walk(m) if isinstance(x, Expression) and x.column)
     columns = sorted({(c.table, c.column) for c in named})
+    if isinstance(rows[0], _Dated):  # a part of a date is one of a few whole numbers
+        columns = [key for key in columns if key not in rows[0].parts]
     for row in at.sample(rows, _AT_EACH):
         tried = ((key, _where_passed(m, row, key)) for key in at.sample(columns, len(columns)))
         found = next(((key, x) for key, x in tried if x is not None), None)
@@ -835,6 +994,135 @@ def _when_passed(
             found += [low, high]
             break
     return found
+
+
+class _Dated(dict[Key, Value]):
+    """A row that holds dates parts of which are read. Such a part is what the date has of it, and
+    a row with another is the one whose date is moved there."""
+
+    def __init__(
+        self, held: Mapping[Key, Value], days: Set[Key], parts: Mapping[Key, tuple[str, DatePart]]
+    ):
+        super().__init__(held)
+        self.days, self.parts = days, parts
+
+    def __missing__(self, key: Key) -> Value:
+        own, part = self.parts[key]
+        held = self[key[0], own]
+        return _part_of(held, part) if isinstance(held, _Time) else None
+
+    def __or__(self, other: Mapping[Key, Value]) -> _Dated:  # type: ignore[override]
+        row = _Dated(self, self.days, self.parts)
+        for key, x in other.items():
+            if key not in self.parts:
+                row[key] = x
+                continue
+            own, part = (key[0], self.parts[key][0]), self.parts[key][1]
+            held = row[own]
+            now = held if isinstance(held, _Time) else _Time(_TODAY.toordinal() * _DAY)
+            there = None if x is None else _moved_to(now, part, x)
+            row[own] = _Day(there // _DAY * _DAY) if there and own in self.days else there
+        return row
+
+
+def _part_of(held: _Time, part: DatePart) -> float | str:
+    """What a part of a date is at a time (definition table date.part)."""
+    day, clock = date.fromordinal(held // _DAY), held % _DAY
+    match part.name:
+        case "date":
+            return day.isoformat()
+        case "year_month":
+            return f"{day.year:04d}-{day.month:02d}"
+        case "time_of_day":
+            return f"{clock // 3_600:02d}:{clock % 3_600 // 60:02d}"
+        case "year":
+            return float(day.year)
+        case "quarter_of_year":
+            return float((day.month + 2) // 3)
+        case "month_of_year":
+            return float(day.month)
+        case "day_of_month":
+            return float(day.day)
+        case "days_left_in_month":
+            return float(monthrange(day.year, day.month)[1] - day.day)
+        case "day_of_week":
+            return float(day.isoweekday())
+        case _:
+            return float(clock // 3_600)
+
+
+def _moved_to(held: _Time, part: DatePart, x: float | str) -> _Time:
+    """The time near `held` whose part `x` is: of the same day where the part is of the time of
+    day, else at the same time of one near it. `held` itself where no day has such a part."""
+    if not part.holds(x if isinstance(x, str) else f"{x:g}"):
+        return held
+    day, clock = date.fromordinal(held // _DAY), held % _DAY
+    months = day.year * 12 + day.month - 1
+    n = int(x) if isinstance(x, float) else 0
+    match part.name:
+        case "hour_of_day":
+            clock = n * 3_600 + clock % 3_600
+        case "time_of_day":
+            hour, minute = str(x).split(":")
+            clock = int(hour) * 3_600 + int(minute) * 60 + clock % 60
+        case "date":
+            day = date.fromisoformat(str(x))
+        case "day_of_week":
+            day = date.fromordinal(day.toordinal() + n - day.isoweekday())
+        case "day_of_month" | "days_left_in_month":
+            # (Of the months that have so many days, this one or the next.)
+            last = part.name == "days_left_in_month"
+            ends = [(m, monthrange(m // 12, m % 12 + 1)[1]) for m in range(months, months + 3)]
+            month, end = next((m, e) for m, e in ends if (n < e if last else n <= e))
+            day = date(month // 12, month % 12 + 1, end - n if last else n)
+        case _:
+            if part.name == "year_month":
+                year, month = map(int, str(x).split("-"))
+                months = year * 12 + month - 1
+            elif part.name == "year":
+                months = n * 12 + day.month - 1
+            elif part.name == "quarter_of_year":
+                months = day.year * 12 + (n - 1) * 3 + (day.month - 1) % 3
+            else:
+                months = day.year * 12 + n - 1
+            end = monthrange(months // 12, months % 12 + 1)[1]
+            day = date(months // 12, months % 12 + 1, min(day.day, end))
+    return _Time(day.toordinal() * _DAY + clock)
+
+
+def _again(held: _Time, part: DatePart) -> list[Value]:
+    """The times next before `held` and next after it at which a part of it is the same: the same
+    hour of the day before, the month a year on. None of a part that never is again."""
+    months, days = _PARTS_AGAIN.get(part.name, (0, 0))
+    found: list[Value] = []
+    for sign in (-1, 1) if months or days else ():
+        there = _Time(held + sign * days * _DAY)
+        if months:
+            day = date.fromordinal(held // _DAY)
+            at = day.year * 12 + day.month - 1 + sign * months
+            there = _moved_to(held, PARTS["year_month"], f"{at // 12:04d}-{at % 12 + 1:02d}")
+        found.append(_moved_to(there, part, _part_of(held, part)))
+    return found
+
+
+def _all_of(part: DatePart) -> range:
+    return range(part.least, part.most + 1)
+
+
+def _next_to(part: DatePart, x: Value) -> list[Value]:
+    """A value of a part of a date, with the ones before it and after it, of those it can be."""
+    if x is None or not part.holds(x if isinstance(x, str) else f"{x:g}"):
+        return []
+    if not isinstance(x, str):
+        return [n for n in (x - 1, x, x + 1) if part.least <= n <= part.most]
+    if part.name == "time_of_day":
+        at = int(x[:2]) * 60 + int(x[3:])
+        return [f"{n // 60:02d}:{n % 60:02d}" for n in (at - 1, at, at + 1) if 0 <= n < 1440]
+    if part.name == "year_month":
+        months = int(x[:4]) * 12 + int(x[5:]) - 1
+        return [f"{n // 12:04d}-{n % 12 + 1:02d}" for n in (months - 1, months, months + 1)]
+    day, last = date.fromisoformat(x).toordinal(), date.max.toordinal()
+    return [date.fromordinal(n).isoformat() for n in (day - 1, day, day + 1) if 0 < n <= last]
 
 
 def _other_of(m: ColumnsCompared, key: Key) -> Key:
@@ -1036,7 +1324,11 @@ def _number(e: Expression, row: Row) -> float | None:
         return _as_number(row[e.column.table, e.column.column])
     if e.mapped is not None:
         held = row[e.mapped.table, e.mapped.column]
-        found = next((n.number for n in e.mapped.numbers if str(n.value) == held), None)
+        given = (
+            (_as_number(n.value) if isinstance(held, float) else str(n.value), n.number)
+            for n in e.mapped.numbers
+        )
+        found = next((number for value, number in given if value == held), None)
         found = e.mapped.otherwise if found is None else found
         return None if found is None else float(found)
     if e.elapsed is not None:

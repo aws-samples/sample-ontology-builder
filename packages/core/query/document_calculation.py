@@ -177,6 +177,7 @@ from core.query.prompt_knowledge import description_shown, documents_say, source
 from core.query.same_figures import (
     classes_alike,
     conditions_alike,
+    dates_of,
     digits_lost,
     figures_alike,
     measures_alike,
@@ -186,11 +187,9 @@ from core.query.spec import (
     CASE_BRANCHES,
     SPREADS,
     Case,
-    ColumnRef,
     ColumnsCompared,
     Condition,
     ConditionTree,
-    DatePoint,
     Derived,
     Dimension,
     Expression,
@@ -385,7 +384,7 @@ def takes_otherwise(
         return True
     if not any(isinstance(m, OneRow) for _, m in _walk(other)):
         return False
-    days = _of_days(with_field_columns(snapshot), held, other)
+    days = dates_of(with_field_columns(snapshot), held, other)
     return document_one_row.misses(held, other, days)
 
 
@@ -422,7 +421,7 @@ def takes_as_held(snapshot: KnowledgeSnapshot, read: ReadCalculation, of: ReadCa
         held, other = (HeldDefinition.model_validate(x.held) for x in (read, of))
     except ValidationError:
         return False
-    days = _of_days(with_field_columns(snapshot), held, other)
+    days = dates_of(with_field_columns(snapshot), held, other)
     if other.measures and other.over is None:
         own = _own_rows(held, other)
         of_those = [
@@ -1204,7 +1203,7 @@ def _one_share(
         share, other = (HeldDefinition.model_validate(z.held) for z in (x, y))
         if not _is_a_hundredth(view, share, other):
             continue
-        days = _of_days(view, share)
+        days = dates_of(view, share)
         [told] = told_by_columns([share], days)
         made = [_rows_counted(view, m) for m in told.measures]
         if made and share_of_its_whole(made, days):
@@ -1265,7 +1264,7 @@ def _one_is_the_total(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinit
     row, total = (a, b) if a.figure is not None else (b, a)
     if (_whose(row), _whose(total)) != ("each", "all"):
         return False
-    days = _of_days(view, row, total)
+    days = dates_of(view, row, total)
     row, total = told_by_columns([row, total], days)
     [added], own = total.measures, {"column": None, "expression": row.figure}
     each = added.model_copy(update=own | {"table": row.table, "filters": []})
@@ -1314,7 +1313,7 @@ def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool
     table: of two tables they are two."""
     if a.kind != b.kind or (a.over is None) != (b.over is None) or not _from_one_day(a, b):
         return False
-    days = _of_days(view, a, b)
+    days = dates_of(view, a, b)
     a, b = told_by_columns([a, b], days)
     if a.measures:
         one, other = ([_rows_counted(view, m) for m in x.measures] for x in (a, b))
@@ -1352,17 +1351,6 @@ def _rows_since(read: ReadCalculation | None) -> Condition | None:
 def _from_a_day(read: ReadCalculation | None) -> date | None:
     rows = _rows_since(read)
     return day_of(str(rows.value)) if rows is not None else None
-
-
-def _of_days(view: KnowledgeSnapshot, *read: BaseModel) -> set[tuple[str, str]]:
-    """The columns read that hold days, with no time of day."""
-    columns = {
-        (m.table, m.column)
-        for x in read
-        for _, m in _walk(x)
-        if isinstance(m, ColumnRef | DatePoint)
-    }
-    return {(t, c) for t, c in columns if told_as(view, t, c) == "day"}
 
 
 def _rows_counted(view: KnowledgeSnapshot, m: Measure) -> Measure:
@@ -3530,7 +3518,7 @@ _DIVISOR_UNSAID = Fault(
 def _over_itself(view: KnowledgeSnapshot, reading: Reading) -> list[Fault]:
     """A number over the same number: 1 whatever the rows are, and nothing any words compute."""
     parts = reading.parts()
-    days = _of_days(view, *parts)
+    days = dates_of(view, *parts)
     totals = [[_rows_counted(view, m) for m in each] for each in reading.of_many()]
     named = [name for each in totals if (name := over_itself(each, days))]
     if not named:

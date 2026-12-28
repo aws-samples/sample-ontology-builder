@@ -20,7 +20,7 @@ not one thing, the sentence was not the whole of it (`short_of_rules`).
 import hashlib
 import threading
 from collections import OrderedDict
-from collections.abc import Sequence, Set
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from itertools import repeat
 from typing import Literal
@@ -37,7 +37,6 @@ from core.knowledge.document_definitions import (
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.document_calculation import (
-    _of_days,
     _rooted,
     _rows_counted,
     alike,
@@ -51,6 +50,7 @@ from core.query.plan.held import _walk
 from core.query.same_figures import (
     conditions_alike,
     conditions_apart,
+    dates_of,
     measures_alike,
     measures_apart,
 )
@@ -64,7 +64,6 @@ from core.query.spec import (
     NumbersCompared,
     OneRow,
 )
-from core.query.written_sql import told_as
 
 type Column = tuple[str, str]
 type Meaning = Literal["same", "more", "fewer", "apart", "untold"]
@@ -355,16 +354,6 @@ def _read(rows: Condition | ConditionTree) -> list[Column]:
     return [(m.table, m.column) for _, m in _walk(rows) if isinstance(m, Condition | ColumnRef)]
 
 
-def _days(view: KnowledgeSnapshot, *parts: Condition | ConditionTree | Measure) -> Set[Column]:
-    read = {
-        (m.table or "", m.column)
-        for part in parts
-        for _, m in _walk(part)
-        if isinstance(m, Condition | ColumnRef | DatePoint)
-    }
-    return {(t, c) for t, c in read if told_as(view, t, c) == "day"}
-
-
 def _means(view: KnowledgeSnapshot, a: Form, b: Form) -> Literal["same", "apart", "untold"]:
     """Whether two forms are one thing, or two, told on rows."""
     if a == b:
@@ -372,14 +361,14 @@ def _means(view: KnowledgeSnapshot, a: Form, b: Form) -> Literal["same", "apart"
     if a.since != b.since:
         return "apart"  # one of them says nothing of some rows the other counts
     if a.condition is not None and b.condition is not None:
-        days = _days(view, a.condition, b.condition)
+        days = dates_of(view, a.condition, b.condition)
         rows, others = told_by_columns([a.condition, b.condition], days)
         if conditions_alike(rows, others, days):
             return "same" if _one_each(view, a.table, b.table) else "untold"
         return "apart" if conditions_apart(rows, others, days) else "untold"
     if a.measure is not None and b.measure is not None:
         each = [_rows_counted(view, m) for m in (a.measure, b.measure)]
-        days = _days(view, *each)
+        days = dates_of(view, *each)
         one, other = ([m] for m in told_by_columns(each, days))
         if measures_alike(one, other, days):
             return "same"
@@ -389,7 +378,7 @@ def _means(view: KnowledgeSnapshot, a: Form, b: Form) -> Literal["same", "apart"
             return "same"
         plain = a.held.over is None and b.held.over is None
         if a.held.measures and b.held.measures and plain:
-            days = _of_days(view, a.held, b.held)
+            days = dates_of(view, a.held, b.held)
             read = told_by_columns([a.held, b.held], days)
             one, other = ([_rows_counted(view, m) for m in x.measures] for x in read)
             apart = measures_apart(one, other, days)
