@@ -169,12 +169,14 @@ export function VersionChanges({
             {t(`versions.status.${status}`)}
           </span>
         )}
-        <span>{origin}</span>
-        {data && data.reached.length > 0 && (
-          <span className="version-total">
-            {t('versions.total', { count: data.reached.length })}
-          </span>
-        )}
+        <span>
+          {origin}
+          {data && data.reached.length > 0 && (
+            <span className="version-total">
+              {t('versions.total', { count: data.reached.length })}
+            </span>
+          )}
+        </span>
         <span className="version-actions">
           {data && data.reached.length > 0 && (
             <button

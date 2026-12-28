@@ -74,6 +74,10 @@ test('history summary and paged list follow language changes and search translat
       </QueryClientProvider>,
     );
     expect(await screen.findByText(/住所数 0 · 住所数 1/)).toBeInTheDocument();
+    // How many changed follows how the version came to be, in one sentence of text: apart,
+    // a narrow window started a line with the dot between them.
+    const total = container.querySelector('.version-total')!;
+    expect(total.parentElement).toHaveTextContent(/^データ分析.*21 件/);
     await user.click(screen.getByRole('button', { name: 'すべて表示' }));
     const names = () =>
       Array.from(container.querySelectorAll('.version-change-name strong'), (el) => el.textContent);

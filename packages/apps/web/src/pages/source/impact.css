@@ -265,9 +265,9 @@
   color: var(--muted);
 }
 
+/* The dot stays with the sentence before it: a wrapped line never starts with one. */
 .version-total::before {
-  margin-right: 8px;
-  content: '·';
+  content: '\a0· ';
 }
 
 .version-actions {
