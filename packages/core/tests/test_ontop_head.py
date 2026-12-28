@@ -126,14 +126,39 @@ def test_a_volatile_expression_is_not_recomputed_or_matched_but_its_alias_can_be
     assert query.args["order"].expressions[0].this == exp.column("v0", table="ontop", quoted=True)
 
 
-@pytest.mark.parametrize(
-    "order",
-    ["t.hidden", "SUM(t.hidden)", "2", "0", "(SELECT MAX(n) FROM other)", "RAND()"],
-)
+@pytest.mark.parametrize("order", ["2", "0", "(SELECT MAX(n) FROM other)", "RAND()"])
 def test_an_order_without_an_exposed_native_value_is_refused_instead_of_lost(order):
     head = "ans1(k)\nCONSTRUCT [k] [k/RDF(k0,xsd:string)]\nNATIVE [k0]"
     with pytest.raises(Unread, match="ORDER BY"):
         projected(head, f"SELECT t.k AS k0 FROM t ORDER BY {order}")
+    # Beside a DISTINCT, a key of its own would part rows that are one.
+    with pytest.raises(Unread, match="ORDER BY"):
+        projected(head, "SELECT DISTINCT t.k AS k0 FROM t ORDER BY t.hidden")
+
+
+@pytest.mark.parametrize(
+    ("order", "rows"),
+    [
+        ("SUM(t.h) DESC", ["b", "c", "a"]),
+        ("SQRT(SUM(t.h)) ASC, k0", ["a", "c", "b"]),
+        (
+            "CASE WHEN SUM(t.h) > 2 AND k0 = 'b' THEN 0 ELSE 1 END ASC, SUM(t.h) ASC",
+            ["b", "a", "c"],
+        ),
+        ("LENGTH(k0) ASC, SUM(t.h) DESC", ["b", "c", "a"]),
+    ],
+)
+def test_a_sort_key_no_native_column_gives_is_one_more_of_them_and_is_not_shown(order, rows):
+    """The native query computes it, over the rows it sorts, where its own LIMIT is; the
+    wrapper sorts by it and shows what the SPARQL asks."""
+    head = "ans1(k)\nCONSTRUCT [k] [k/RDF(k0,xsd:string)]\nNATIVE [k0]"
+    native = (
+        "SELECT t.k AS k0 FROM (VALUES ('a', 1), ('b', 2), ('b', 3), ('c', 4)) AS t(k, h) "
+        f"GROUP BY t.k ORDER BY {order}"
+    )
+    assert _rows(head, native) == [(k,) for k in rows]
+    assert _rows(head, native + " LIMIT 2") == [(k,) for k in rows[:2]]
+    assert [c.alias for c in projected(head, native).expressions] == ["k"]
 
 
 # item_type_share as Ontop wrote it: three variables over six native columns,
@@ -239,26 +264,64 @@ def test_a_type_name_with_its_own_parentheses_is_one_name():
     assert [float(v) for (v,) in _rows(head, sql)] == [1.5, 0.0]
 
 
-def test_a_variable_bound_to_a_constant_or_several_columns_is_not_shown():
+def test_a_variable_bound_to_a_constant_is_not_shown():
     """players_2plus/"0"^^xsd:integer (repeat_buyer_ratio): Ontop proved its value from the
-    mapping, and no native column holds it. A value over two columns is no one column's.
-    Neither is shown: the path passes the question on (a constant so read matched no
-    gold)."""
+    mapping, and no native column holds it. It is not shown: the path passes the question
+    on (a constant so read matched no gold)."""
     constant = (
         'ans1(g, k)\nCONSTRUCT [g, k] [k/"0"^^xsd:integer, g/RDF(g1,xsd:string)]\n   NATIVE [g1]'
     )
     with pytest.raises(Unread, match="k: a constant"):
         projected(constant, "SELECT 'x' AS g1")
-    several = (
-        "ans1(m)\nCONSTRUCT [m] [m/RDF(BIGINTToVARCHAR(COALESCE2(a,b)),xsd:integer)]\n"
-        "   NATIVE [a, b]"
-    )
-    with pytest.raises(Unread, match="m: its value reads 2 native columns"):
-        projected(several, "SELECT 1 AS a, 2 AS b")
     # A value of no column under an RDF term is a constant too.
     typed = 'ans1(k)\nCONSTRUCT [k] [k/RDF("0"^^BIGINT,xsd:integer)]\n   NATIVE [v0]'
     with pytest.raises(Unread, match="reads 0 native columns"):
         projected(typed, "SELECT 1 AS v0")
+
+
+@pytest.mark.parametrize(
+    ("term", "shown"),
+    [
+        # The first that is there; the greater of two.
+        ("RDF(BIGINTToVARCHAR(COALESCE2(a,b)),xsd:integer)", [3, 7, None]),
+        ('RDF(BIGINTToVARCHAR(COALESCE3(a,b,"0"^^BIGINT)),xsd:integer)', [3, 7, 0]),
+        ("RDF(BIGINTToVARCHAR(IF_THEN_ELSE(NUM_GT(a,b),a,b)),xsd:integer)", [3, 7, None]),
+        # A text joined of a name and two counts: each written there as text, the whole
+        # empty where a part is, unless something stands in for it.
+        (
+            'RDF(||4(k,": "^^VARCHAR,BIGINTToVARCHAR(a),"/"^^VARCHAR),xsd:string)',
+            ["x: 3/", None, None],
+        ),
+        (
+            'RDF(||3(k,"-"^^VARCHAR,COALESCE2(BIGINTToVARCHAR(b),"none"^^VARCHAR)),xsd:string)',
+            ["x-1", "y-7", None],
+        ),
+        (
+            'RDF(||2("n="^^VARCHAR,IF_THEN_ELSE(NUM_GTE(b,"7"^^BIGINT),"many"^^VARCHAR,'
+            "BIGINTToVARCHAR(b))),xsd:string)",
+            ["n=1", "n=many", None],
+        ),
+        # Bound where either type is.
+        (
+            "RDF(k,COALESCE2(IF_ELSE_NULL(IS_NOT_NULL(a),xsd:string),IF_ELSE_NULL("
+            'STR_NON_STRICT_EQ(k,"y"^^VARCHAR),xsd:string)))',
+            ["x", "y", None],
+        ),
+    ],
+)
+def test_a_value_made_of_several_native_columns_is_made_as_the_head_says(term, shown):
+    head = f"ans1(v)\nCONSTRUCT [v] [v/{term}]\n   NATIVE [k, a, b]"
+    sql = "SELECT * FROM (VALUES ('x', 3, 1), ('y', NULL, 7), (NULL, NULL, NULL)) AS t (k, a, b)"
+    assert [v for (v,) in _rows(head, sql)] == shown
+
+
+def test_a_moment_joined_to_a_text_is_not_written_as_the_warehouse_writes_it():
+    head = (
+        'ans1(v)\nCONSTRUCT [v] [v/RDF(||2("at "^^VARCHAR,TIMESTAMPToVARCHAR(t)),xsd:string)]\n'
+        "   NATIVE [t]"
+    )
+    with pytest.raises(Unread, match="written as text otherwise"):
+        projected(head, "SELECT TIMESTAMP '2026-07-01 00:00:00' AS t")
 
 
 def test_a_type_chosen_by_a_code_binds_where_the_code_is_one_named():
@@ -292,3 +355,47 @@ def test_a_head_using_what_is_not_read_here_is_unread():
     for head in unread:
         with pytest.raises(Unread):
             projected(head, "SELECT 1 AS v0")
+
+
+def test_a_sort_key_that_reads_a_name_of_the_select_is_computed_from_what_it_names():
+    """A SELECT does not read its own names, which its ORDER BY does."""
+    head = (
+        "ans1(k, n)\nCONSTRUCT [k, n] [k/RDF(k0,xsd:string), "
+        "n/RDF(BIGINTToVARCHAR(n0),xsd:integer)]\n   NATIVE [k0, n0]"
+    )
+    given = "(VALUES ('a', 1), ('a', 3), ('b', 3), ('c', 9)) AS t(k, n)"
+    native = (
+        f"SELECT t.k AS k0, SUM(t.n) AS n0 FROM {given} GROUP BY t.k ORDER BY n0 / COUNT(*) DESC"
+    )
+    assert [(k, int(n)) for k, n in _rows(head, native)] == [("c", 9), ("b", 3), ("a", 4)]
+    # Not by its name, which the test's engine would read there and the warehouse does not.
+    query = projected(head, native).sql(dialect="trino")
+    assert "SUM(t.n) / COUNT(*)" in query and "n0 / COUNT(*) AS" not in query
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("NUM_GT", [0, 0, 1]),
+        ("NUM_GTE", [0, 1, 1]),
+        ("NUM_LT", [1, 0, 0]),
+        ("NUM_LTE", [1, 1, 0]),
+    ],
+)
+def test_two_numbers_are_compared_as_the_head_names_it(name, shown):
+    said = f'IF_THEN_ELSE({name}(a,b),"1"^^BIGINT,"0"^^BIGINT)'
+    head = (
+        f"ans1(a, x)\nCONSTRUCT [a, x] [a/RDF(BIGINTToVARCHAR(a),xsd:integer), "
+        f"x/RDF(BIGINTToVARCHAR({said}),xsd:integer)]\n   NATIVE [a, b]"
+    )
+    native = "SELECT t.a AS a, t.b AS b FROM (VALUES (1, 2), (2, 2), (3, 2)) AS t(a, b)"
+    assert [int(x) for _, x in sorted(_rows(head, native))] == shown
+
+
+def test_a_value_one_of_whose_types_is_always_there_is_always_bound():
+    head = (
+        "ans1(k)\nCONSTRUCT [k] [k/RDF(k0,COALESCE2(IF_ELSE_NULL(IS_NOT_NULL(a),xsd:string),"
+        "xsd:string))]\n   NATIVE [k0, a]"
+    )
+    native = "SELECT t.k AS k0, t.a AS a FROM (VALUES ('x', 1), ('y', NULL)) AS t(k, a)"
+    assert sorted(_rows(head, native)) == [("x",), ("y",)]

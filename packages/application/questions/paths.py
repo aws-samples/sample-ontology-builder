@@ -453,9 +453,10 @@ def sparql_path(
             # Proved empty from the mapping before any data is read: a query that asks
             # what the graph cannot hold, not an answer of no rows. Passed on.
             return _proved_empty(written.sparql, tokens)
-        if dropped_projection(written.sparql, sql):
+        if not head and dropped_projection(written.sparql, sql):
             # A variable lost in translation (a breakdown's key with its GROUP BY): the
-            # rows would be another figure's. Passed on before it runs.
+            # rows would be another figure's. Passed on before it runs. A head says so
+            # itself, variable by variable (one native column may make two of them).
             return PathAnswer(
                 status="not_answerable",
                 source=written.sparql,

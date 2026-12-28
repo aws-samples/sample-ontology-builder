@@ -23,17 +23,18 @@ SPARQL names it:
 A cast of the term to text (BIGINTToVARCHAR) is how Ontop writes an RDF literal. It is
 left out, so the value keeps the native column's type; another cast is kept.
 
-Each variable's value is one native column, under casts and COALESCE2(column, constant).
-A variable whose value is a constant (players_2plus/"0"^^xsd:integer: Ontop proved it) or
-reads several columns is not shown from the native SQL: projected() raises Unread, as it
-does for a function not read here, and the path passes the question on
-(PROJECTION_UNREAD). The native columns are not shown by position then. A constant is
-rare in stored runs and matched no gold; several columns never came.
+A value is made of one native column or of several (a text joined of a name and a count,
+the first of two that is there), as the head says. A variable whose value is a constant
+(players_2plus/"0"^^xsd:integer: Ontop proved it) is not shown from the native SQL:
+projected() raises Unread, as it does for a function not read here, and the path passes
+the question on (PROJECTION_UNREAD). The native columns are not shown by position then. A
+constant is rare in stored runs and matched no gold.
 """
 
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import reduce
 from typing import Literal
 
 import sqlglot
@@ -148,13 +149,15 @@ def projected_with_schema(
 def _project(read: Head, native_sql: str) -> exp.Select:
     columns = [exp.alias_(_variable(read, v), v, quoted=True) for v in read.variables]
     inner = sqlglot.parse_one(native_sql, dialect="trino")
+    # Before the wrapper is made: a sort key the native query does not give is given.
+    order = _order(read, inner)
     shown = exp.select(*columns).from_(
         exp.Subquery(this=inner, alias=exp.TableAlias(this=exp.to_identifier(_SQL)))
     )
     # Trino need not preserve an inner ORDER BY when the display cap is added to
     # this wrapper. Repeat that order over the exposed native values; keep any
     # native LIMIT/OFFSET, DISTINCT and grouping exactly where they were.
-    if order := _order(read, inner):
+    if order is not None:
         shown.set("order", order)
     return shown
 
@@ -231,6 +234,31 @@ def _order(read: Head, native: exp.Expr) -> exp.Order | None:
             raise Unread("ORDER BY cannot be read from exposed native columns")
         return node
 
+    def beside(value: exp.Expr, unread: Unread) -> exp.Column:
+        """A sort key no native column gives (a sum beside another, a square root) as one
+        more of them, which the wrapper sorts by and does not show: computed by the native
+        query, once, over the rows it sorts. Not beside a DISTINCT, whose rows it would
+        part, and not a value that is another each time it is computed."""
+        if (
+            not isinstance(query, exp.Select)
+            or query.args.get("distinct")
+            or value.find(exp.Query, exp.Window, exp.Rand, exp.Randn, exp.Uuid)
+        ):
+            raise unread
+
+        def written(node: exp.Expr) -> exp.Expr:
+            # A SELECT does not read its own names, which an ORDER BY does.
+            if isinstance(node, exp.Column) and not node.table:
+                for item in outputs:
+                    if isinstance(item, exp.Alias) and item.alias.lower() == node.name.lower():
+                        named: exp.Expr = item.this
+                        return named.copy()
+            return node
+
+        name = f"knoria_order_{len(query.selects)}"
+        query.append("expressions", exp.alias_(value.copy().transform(written), name, quoted=True))
+        return _column(name)
+
     keys = []
     for key in order.expressions:
         if not isinstance(key, exp.Ordered):
@@ -242,7 +270,10 @@ def _order(read: Head, native: exp.Expr) -> exp.Order | None:
                 raise Unread("ORDER BY position is outside known native outputs")
             lifted = exposed(projected_name(outputs[position - 1]))
         else:
-            lifted = value.transform(lift)
+            try:
+                lifted = value.transform(lift)
+            except Unread as unread:
+                lifted = beside(value, unread)
         kept = key.copy()
         kept.set("this", lifted)
         keys.append(kept)
@@ -264,9 +295,8 @@ def _variable(read: Head, variable: str) -> exp.Expression:
     if term.name != "RDF" or len(term.args) != 2:
         raise Unread(f"{variable}: not an RDF term")
     value, datatype = term.args
-    read_from = _columns(value, read)
-    if len(read_from) != 1:
-        raise Unread(f"{variable}: its value reads {len(read_from)} native columns")
+    if not _columns(value, read):
+        raise Unread(f"{variable}: its value reads 0 native columns")
     shown = _value(value, read)
     present = _present(datatype, read)
     if present is None:
@@ -295,14 +325,55 @@ def _value(term: Term, read: Head) -> exp.Expression:
         return (
             inner if to == "VARCHAR" else exp.cast(inner, exp.DataType.build(to, dialect="trino"))
         )
-    if term.name == "COALESCE2" and len(a) == 2:
-        return exp.Coalesce(this=_value(a[0], read), expressions=[_value(a[1], read)])
+    if re.fullmatch(r"COALESCE\d+", term.name) and a:
+        return exp.Coalesce(this=_value(a[0], read), expressions=[_value(x, read) for x in a[1:]])
+    if re.fullmatch(r"\|\|\d+", term.name) and a:
+        joined = reduce(
+            lambda left, right: exp.DPipe(this=left, expression=right), (_text(x, read) for x in a)
+        )
+        return exp.Paren(this=joined)
     if term.name == "IF_THEN_ELSE" and len(a) == 3:
         return exp.Case(
             ifs=[exp.If(this=_condition(a[0], read), true=_value(a[1], read))],
             default=_value(a[2], read),
         )
     return _condition(term, read)
+
+
+# What a cast writes as SPARQL's STR does. A moment is not (the warehouse writes a space
+# where SPARQL writes a T), nor is a truth, which the head names otherwise.
+_WRITTEN_ALIKE = re.compile(
+    r"^(BIGINT|INTEGER|SMALLINT|TINYINT|DOUBLE|DECIMAL|REAL|DATE|VARCHAR|CHAR)"
+)
+
+
+def _text(term: Term, read: Head) -> exp.Expression:
+    """A part of a joined text: its casts to text are written there, a number being no
+    text (`_value` leaves them out, for the value itself)."""
+    a = term.args
+    cast = None if term.leaf else _CAST.match(term.name)
+    if cast and len(a) == 1 and cast.group(2).strip() == "VARCHAR":
+        if not _WRITTEN_ALIKE.match(cast.group(1)):
+            raise Unread(f"a value written as text otherwise than SPARQL does: {term.name}")
+        return exp.cast(_value(a[0], read), exp.DataType.build("VARCHAR", dialect="trino"))
+    if not term.leaf and re.fullmatch(r"COALESCE\d+", term.name) and a:
+        return exp.Coalesce(this=_text(a[0], read), expressions=[_text(x, read) for x in a[1:]])
+    if term.name == "IF_THEN_ELSE" and len(a) == 3:
+        return exp.Case(
+            ifs=[exp.If(this=_condition(a[0], read), true=_text(a[1], read))],
+            default=_text(a[2], read),
+        )
+    return _value(term, read)
+
+
+# Two values compared as numbers, and as texts.
+_COMPARED: dict[str, type[exp.Expression]] = {
+    "NUM_GT": exp.GT,
+    "NUM_GTE": exp.GTE,
+    "NUM_LT": exp.LT,
+    "NUM_LTE": exp.LTE,
+    "STR_NON_STRICT_EQ": exp.EQ,
+}
 
 
 def _condition(term: Term, read: Head) -> exp.Expression:
@@ -327,6 +398,9 @@ def _condition(term: Term, read: Head) -> exp.Expression:
         return exp.Paren(this=exp.or_(*(_condition(x, read) for x in a)))
     if name in ("STRICT_EQ2", "NUM_NON_STRICT_EQ") and len(a) == 2:
         return exp.EQ(this=one_value(_value(a[0], read)), expression=one_value(_value(a[1], read)))
+    if name in _COMPARED and len(a) == 2:
+        left, right = (one_value(_value(x, read)) for x in a)
+        return _COMPARED[name](this=left, expression=right)
     if re.fullmatch(r"BOOL_CASE\d+_UNORDERED", name) and len(a) % 2 == 1:
         return _case(a, read, _condition)
     raise Unread(f"a function not read here: {name}")
@@ -353,6 +427,11 @@ def _present(datatype: Term, read: Head) -> exp.Expression | None:
         )
     if re.fullmatch(r"CASE\d+_UNORDERED", name) and len(a) % 2 == 1:
         return _case(a, read, lambda t, r: _present(t, r) or exp.true())
+    if re.fullmatch(r"COALESCE\d+", name) and a:
+        # The first of them that is a type: bound where any is.
+        bound = [_present(x, read) for x in a]
+        known = [b for b in bound if b is not None]
+        return None if len(known) < len(bound) else exp.Paren(this=exp.or_(*known))
     typed = _TYPED.match(name)
     if typed and len(a) == 1:
         # The type is the one a code names: bound where the code is one of those named.

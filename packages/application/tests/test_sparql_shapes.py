@@ -231,6 +231,13 @@ def test_the_answer_s_columns_are_the_sparql_s_variables_as_ontop_s_head_makes_t
     assert (
         passed.message.startswith("[ontop.projection_unread]") and "n: a constant" in passed.message
     )
+    # One native column may make two variables: the head says how, so none is dropped.
+    one = (
+        "ans1(t, n)\nCONSTRUCT [t, n] [n/RDF(t1,xsd:string), t/RDF(t1,xsd:string)]\n   NATIVE [t1]"
+    )
+    got, [sql] = asked({"sql": 'SELECT r1."t" AS "t1" FROM "dw"."users" r1', "head": one})
+    assert got.status == "answered"
+    assert sql.startswith('SELECT "ontop"."t1" AS "t", "ontop"."t1" AS "n" FROM (')
 
 
 def test_an_average_is_run_without_the_zero_ontop_writes_for_no_value():
