@@ -16,11 +16,18 @@ A number is one the catalog holds as numbers (number_places) or one computed on 
 column of text is compared as text, where 10 comes before 9, and is said in a `none_of`.
 A class nobody can be of, and one whose rows take more conditions than a spec holds, has none
 of its own: the definition divides by it all the same.
+
+That a row is of the first class it fits is what words mean that go down a scale. Of names that
+only tell different things of a row ("a long stay: 10 nights or more; a family's: one with
+children") it is an order nobody said, and the later one is counted without the rows both fit:
+which classes those are is told of a definition before it is held (`of_two`).
 """
 
-from collections.abc import Callable, Container, Hashable, Iterable
+from collections.abc import Callable, Container, Hashable, Iterable, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from decimal import Decimal
+from itertools import combinations
 
 from core.knowledge.concept_inference import numeric_columns
 from core.knowledge.json_columns import field_columns
@@ -118,6 +125,198 @@ def told_by_one(
     return of_one
 
 
+def of_two(labels: Labels, numbers: Container[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The classes a row may be two of, each pair as the definition lists them, where nothing
+    they are told by says which of the two it is. Two bands of one number that share an end do: it
+    is of the one written first. And so does a class whose rows are all of the later one as well
+    ("over 80" before "over 40"), which is then what that one is of the others. A class of which
+    every row is an earlier one's is of no row: it is told as such a pair."""
+    found = []
+    for first, later in combinations(labels.branches, 2):
+        one, other = _ways(first.when), _ways(later.when)
+        if first.label == later.label or not one or not other:
+            continue
+        if all(_never(a, b, numbers) for a in one for b in other):
+            continue
+        none_left = _all_within(other, one, numbers)
+        told = _all_within(one, other, numbers) or all(
+            _never(a, b, numbers) or _share_an_end(a, b, numbers) for a in one for b in other
+        )
+        if none_left or not told:
+            found.append((first.label, later.label))
+    return found
+
+
+# The conditions of one way for a row to be of a class, all of which it holds.
+type _Way = list[Rows]
+# The ways a condition is looked at by, at most: what is told in more is left as it is.
+_MOST_WAYS = 64
+
+
+def _ways(c: Rows) -> list[_Way]:
+    """The ways for a row to hold a condition, one for each part of an OR; none where they are
+    too many to look at."""
+    if isinstance(c, ConditionTree) and c.any_of:
+        each = [_ways(x) for x in c.any_of]
+        found = [way for ways in each for way in ways]
+        return found if all(each) and len(found) <= _MOST_WAYS else []
+    if isinstance(c, ConditionTree) and c.all_of:
+        found = [[]]
+        for ways in map(_ways, c.all_of):
+            found = [[*way, *more] for way in found for more in ways]
+            if len(found) > _MOST_WAYS:
+                return []
+        return found
+    return [[c]]
+
+
+def _all_within(
+    one: Sequence[_Way], other: Sequence[_Way], numbers: Container[tuple[str, str]]
+) -> bool:
+    """Whether every row of the one is one of the other: each way for it is within one of those."""
+    return all(any(_within(a, b, numbers) for b in other) for a in one)
+
+
+def _never(a: _Way, b: _Way, numbers: Container[tuple[str, str]]) -> bool:
+    """Whether no row holds both: by a number, a day or a value it would have two of, or as the
+    one leaves out what the other keeps."""
+    ours, theirs = _kept(a, numbers), _kept(b, numbers)
+    if _never_both(ours, theirs):
+        return True
+    for (ranges, _), values in ((ours, _values(b)), (theirs, _values(a))):
+        both = ranges.keys() & values.keys()
+        if any(not any(_held_in(v, ranges[at]) for v in values[at]) for at in both):
+            return True
+    return _leaves_out(a, b, numbers) or _leaves_out(b, a, numbers)
+
+
+def _leaves_out(a: _Way, b: _Way, numbers: Container[tuple[str, str]]) -> bool:
+    """Whether a condition of `a` keeps none of the rows of `b`."""
+    values, empty = _values(b), _empty(b)
+
+    def leaves(c: Rows) -> bool:
+        if isinstance(c, ConditionTree):
+            return any(_within(b, way, numbers) for x in c.none_of for way in _ways(x))
+        if c.op == "is not null":
+            return _column(c) in empty
+        return _column(c) in values and values[_column(c)] <= _not_kept(c)
+
+    return any(map(leaves, a))
+
+
+def _within(a: _Way, b: _Way, numbers: Container[tuple[str, str]]) -> bool:
+    """Whether every row that holds `a` holds `b`: each condition of it is one of `a`, or says
+    less than those do."""
+    ranges, values = _kept(a, numbers)[0], _values(a)
+    written = {canonical(c) for c in a}
+
+    def held(c: Rows) -> bool:
+        if canonical(c) in written:
+            return True
+        if (limit := _limited(c, numbers) or _dated(c)) is not None:
+            at, one = limit
+            return at in ranges and _inside(ranges[at], one)
+        if isinstance(c, ConditionTree):
+            left = [_ways(x) for x in c.none_of]
+            return bool(left) and all(
+                ways and all(_never(a, w, numbers) for w in ways) for ways in left
+            )
+        at = _column(c)
+        if c.op == "is not null":
+            return at in ranges.keys() | values.keys()
+        if (kept := _values([c]).get(at)) is not None:
+            return at in values and values[at] <= kept
+        return bool(left_out := _not_kept(c)) and values.get(at, left_out).isdisjoint(left_out)
+
+    return all(map(held, b))
+
+
+def _share_an_end(a: _Way, b: _Way, numbers: Container[tuple[str, str]]) -> bool:
+    """Whether two ways are ranges of one number that have an end in common and no more, all else
+    of them being one."""
+    (ours, rest), (theirs, others) = _kept(a, numbers), _kept(b, numbers)
+    alike = {canonical(c) for c in rest} == {canonical(c) for c in others}
+    if not alike or ours.keys() != theirs.keys():
+        return False
+    apart = [(x, theirs[at]) for at, x in ours.items() if not _one_range(x, theirs[at])]
+    if len(apart) != 1:
+        return False
+    [(x, y)] = apart
+    low, high = _inner(x.low, y.low, 1), _inner(x.high, y.high, -1)
+    return low is not None and high is not None and low.number == high.number
+
+
+def _one_range(a: _Range, b: _Range) -> bool:
+    return _inside(a, b) and _inside(b, a)
+
+
+def _kept(parts: Iterable[Rows], numbers: Container[tuple[str, str]]) -> _Limits:
+    """What these conditions limit (_limits), the days and times among it."""
+    ranges, rest = _limits(parts, numbers)
+    left = []
+    for c in rest:
+        if (found := _dated(c)) is None:
+            left.append(c)
+            continue
+        at, one = found
+        held = ranges.get(at, _Range())
+        ranges[at] = _Range(_inner(held.low, one.low, 1), _inner(held.high, one.high, -1))
+    return ranges, left
+
+
+def _dated(c: Rows) -> tuple[Hashable, _Range] | None:
+    """The column of a comparison with days or times, and those of it that it keeps, each as the
+    seconds to it."""
+    if not isinstance(c, Condition) or c.code_set is not None or c.reading is not None:
+        return None
+    written = [c.value] if isinstance(c.value, str) else c.value
+    said = [n for n in map(_seconds, written) if n is not None]
+    if not said or len(said) != len(written):
+        return None
+    return _between(c, _column(c), c.op, said)
+
+
+def _seconds(written: str) -> Decimal | None:
+    """The seconds to a day or a time a value writes; None for any other value."""
+    try:
+        at = datetime.fromisoformat(written.strip()).replace(tzinfo=None)
+    except ValueError:
+        return None
+    since = at - datetime.min
+    return Decimal(since.days * 86400 + since.seconds)
+
+
+def _held_in(value: Hashable, kept: _Range) -> bool:
+    """Whether a value may be one of a range: what is no number may."""
+    if not isinstance(value, Decimal):
+        return True
+    low, high = kept.low, kept.high
+    under = low is not None and (value, low.kept) < (low.number, True)
+    over = high is not None and (-value, high.kept) < (-high.number, True)
+    return not (under or over)
+
+
+def _inside(a: _Range, b: _Range) -> bool:
+    """Whether every number of `a` is one of `b`."""
+    return _end(a.low, b.low, 1) and _end(a.high, b.high, -1)
+
+
+def _end(a: _Limit | None, b: _Limit | None, way: int) -> bool:
+    """Whether the end `a` leaves out at least what `b` does (`way` 1: of the low ends)."""
+    if a is None or b is None:
+        return b is None
+    return (way * a.number, not a.kept) >= (way * b.number, not b.kept)
+
+
+def _not_kept(c: Rows) -> set[Hashable]:
+    """The values a condition leaves out, all else of its column kept."""
+    if not isinstance(c, Condition) or c.op not in ("!=", "not in"):
+        return set()
+    if c.code_set is not None or c.reading is not None:
+        return set()
+    return {_value(v) for v in ([c.value] if isinstance(c.value, str) else c.value)}
+
+
 @dataclass(frozen=True)
 class _Limit:
     """An end of the numbers a condition keeps: the number, whether it is kept too, and the
@@ -201,6 +400,13 @@ def _limited(c: Rows, numbers: Container[tuple[str, str]]) -> tuple[Hashable, _R
         said = [exact(number)]
     else:
         return None
+    return _between(c, at, op, said)
+
+
+def _between(
+    c: Rows, at: Hashable, op: str, said: Sequence[Decimal | None]
+) -> tuple[Hashable, _Range] | None:
+    """The range a comparison with these numbers keeps of what it is of."""
     ends = [_Limit(n, op not in (">", "<"), c) for n in said if n is not None]
     if len(ends) != len(said) or len(ends) != (2 if op == "between" else 1):
         return None

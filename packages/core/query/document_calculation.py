@@ -1875,6 +1875,7 @@ def held_to_words(
         *_off_its_unit(view, reading, known),
         *([] if held is None else _names(view, d, named, reading, held)),
         *_called(reading, whole),
+        *_called_by_two(view, reading, answered),
         *_rest(reading, whole),
         *_values(view, d, named, reading, known, meant, [r.quote or r.says for r in carried]),
         *_dates_unsaid(reading, known, answered),
@@ -3491,6 +3492,47 @@ def _called(reading: Reading, whole: str) -> list[Fault]:
             + "; ".join(repr(name) for name in unsaid),
         )
     ]
+
+
+def _called_by_two(view: KnowledgeSnapshot, reading: Reading, answered: Set[str]) -> list[Fault]:
+    """The classes one row may be two of, by what is written of them (class_rows.of_two). Held as
+    they stand, a row is of the first alone: "a long stay" and "a stay with children" are two
+    things to say of one stay, and those with children are counted without the long ones. Words
+    that call all the other rows by one name more mostly go down their classes in turn: of those
+    it is asked, and a reading that writes them so again is taken at its word."""
+    from core.query.class_rows import number_places, of_two
+
+    if reading.labels is None:
+        return []
+    pairs = of_two(reading.labels, number_places(view))
+    in_turn = reading.labels.otherwise is not None
+    if not pairs or (in_turn and _IN_TURN in answered):
+        return []
+    told = "; ".join(f"{first!r} and {later!r}" for first, later in pairs[:_MOST_PAIRS])
+    as_it_is = (
+        "Where they go down the classes in turn, each of the rows those before it leave, it is "
+        "right as it stands: write the same again. "
+    )
+    return [
+        Fault(
+            "classes_overlap",
+            f"one row may be of both, of these classes: {told}. It is counted under the one that "
+            "stands first and is missing from the other. Where the words say which of the two "
+            "such a row is, write that into the condition of the other (`... AND NOT (...)`). "
+            f"{as_it_is if in_turn else ''}"
+            "Where each of the names is true of such a row by itself (one tells how old a kiln "
+            "is, the other where it stands), these are no classes that part the rows: kind is "
+            "`none`, and nothing is asked of it. Where one of them alone is meant and the words "
+            "do not say which, `missing` asks that. None is made to stand before another here",
+            frozenset({_IN_TURN} if in_turn else ()),
+        )
+    ]
+
+
+# What is asked of classes that end in one of all the other rows.
+_IN_TURN = "classes: in turn"
+# The pairs of classes one row may be of both of, told at most.
+_MOST_PAIRS = 6
 
 
 def _rest(reading: Reading, whole: str) -> list[Fault]:

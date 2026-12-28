@@ -222,8 +222,8 @@ OF_HEAVY = ("heavy wear", "no_numbers_given", "From what heat?")
           typical("cold check", "a cold check has around 5"),
           typical("burnt check", "a burnt check around 90")]),
         # The limits are of two numbers: which of them the value is of is not known.
-        (f"{BESIDE} Noise below 5 is quiet wear.",
-         [LIGHT, limit("quiet wear", "checks.noise < 5"), HEAVY]),
+        (f"{BESIDE} From 30, noise below 5 is quiet wear.",
+         [LIGHT, limit("quiet wear", "checks.heat >= 30 AND checks.noise < 5"), HEAVY]),
         # The clause gives no number to hold against the limits.
         ("Heat below 30 is light wear, and a check of heavy wear smells burnt.",
          [LIGHT, typical("heavy wear", "a check of heavy wear smells burnt")]),
