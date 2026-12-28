@@ -766,6 +766,12 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # date they have. Whose month is asked is not told, and it is not covered, where they have none,
 # where the question reads them by two dates or groups them by a bucket of another than it reads
 # them by, and of the things themselves: the day a machine was bought is no month it was graded in.
+# A question that names no day and tells none apart (D51) says of no month which is asked: refused.
+# Where a definition says no days of the rows it asks of, those are said beside its id as beside a
+# condition held (D51: `within`), beside a breakdown by its classes too, and what another definition
+# is told by it says of none: not covered. The rows of one class it names are those that meet that
+# class's condition and are known to meet none before it: of the rows of no thing, on which nothing
+# asked of one is known, none.
 
 # D70 (definition table agg.median) A median is the middle of the values its rows hold, a row of
 # no value left out and equal values each counted: of an odd count the middle value, of an even
@@ -5758,6 +5764,37 @@ def _names_days(value: Any) -> bool:
     return isinstance(value, str) and re.match(r"\d{4}-?\d{2}-?\d{2}\b", value) is not None
 
 
+def _asked_of_things(part: Any) -> Iterator[dict[str, Any]]:
+    """D65: what each condition in a part of a definition (as JSON) asks of a row's thing."""
+    if isinstance(part, dict):
+        if "thing_rows" in part:
+            yield part["thing_rows"]
+        for x in part.values():
+            yield from _asked_of_things(x)
+    elif isinstance(part, list):
+        for x in part:
+            yield from _asked_of_things(x)
+
+
+def _left_open(r: dict[str, Any]) -> bool:
+    """D51, D65: whether such rows (as JSON) are of no days said, nor told anew of each."""
+    return r.get("within", "question") == "question" and not r.keys() & {"period", "date"}
+
+
+def _days_said(d: Any, rows: Sequence[dict[str, Any]], said: dict[str, Any], days: bool) -> None:
+    """D51, D65: the rows each thing is told by in a definition (`rows`, as JSON), of the days
+    said beside its id (`said`) where it leaves them to a question that names some (`days`)."""
+    left = [r for r in rows if _left_open(r)]
+    if "within" in said and not left:
+        raise Undefined("held.altered", "within")
+    if days and left and "within" not in said:
+        raise Undefined("held.rows_undated", d.term)
+    if not days and any("date" in r and "of" not in r for r in rows):
+        raise Undefined("held.rows_undated", d.term)
+    for r in left:
+        r["within"] = said.get("within", "ever")
+
+
 def _kept_by_rows(level: dict[str, Any], held: Mapping[str, Any], days: bool) -> None:
     """D51: each condition of the question or of a figure (`level`, as JSON) that a definition
     decides by the rows of each thing, written as rows elsewhere of whichever says it."""
@@ -5789,18 +5826,16 @@ def _kept_by_rows(level: dict[str, Any], held: Mapping[str, Any], days: bool) ->
                 continue
             if others and (d.condition is not None or len(d.rows_in) > 1):
                 raise uncovered("held.things_place", "not both of two")
+            theirs = [r.model_dump(mode="json", exclude_defaults=True) for r in d.rows_in]
             if d.condition is not None:
                 kept.append(d.condition.model_dump(mode="json", exclude_defaults=True))
-            open_days = [r for r in d.rows_in if r.within == "question" and r.period is None]
-            if "within" in said and not open_days:
-                raise Undefined("held.altered", "within")
-            if days and open_days and "within" not in said:
-                raise Undefined("held.rows_undated", d.term)
-            for r in d.rows_in:
-                row = r.model_dump(mode="json", exclude_defaults=True)
-                if r in open_days:
-                    row["within"] = said.get("within", "ever")
-                rows.append(row | {"present": r.present != others})
+                _days_said(d, [*theirs, *_asked_of_things(kept[-1])], said, days)
+            else:
+                _days_said(d, theirs, said, days)
+            rows += [
+                row | {"present": r.present != others}
+                for r, row in zip(d.rows_in, theirs, strict=True)
+            ]
         holder |= {"filters": kept, "rows_in": rows}
 
 
@@ -5867,6 +5902,18 @@ def substituted(
         if of is None or of.labels is None:
             return None
         name = found.term.removeprefix(f"{of.term}: ").casefold()
+        if any(True for _ in _thing_rows(of.labels)):
+            # D65: no number is chosen by what is asked of a thing, and of one not known is not 0.
+            whens = [plain(b.when) for b in of.labels.branches]
+            names = [b.label for b in of.labels.branches]
+            ways = [
+                {"all_of": [whens[i], *([{"none_of": whens[:i]}] if i else [])]}
+                for i, label in enumerate(names)
+                if label is not None and label.casefold() == name
+            ]
+            if of.labels.otherwise is not None and of.labels.otherwise.casefold() == name:
+                ways.append({"none_of": whens})
+            return ways[0] if len(ways) == 1 else {"any_of": ways}
 
         def said(label: str | None) -> dict[str, Any]:
             return {"number": float(label is not None and label.casefold() == name)}
@@ -5881,19 +5928,26 @@ def substituted(
             if "definition" in value and (found is None or found.id in seen):
                 raise Undefined("held.unknown", str(value["definition"]))
             if found is not None and found.kind == "classes" and "label" in value:
-                kept = {k: v for k, v in value.items() if k != "definition"}
-                return kept | {"labels": plain(found.labels)}
-            if set(value) == {"definition"}:
+                kept = {k: v for k, v in value.items() if k not in ("definition", "within")}
+                labels = plain(found.labels)
+                _days_said(found, list(_asked_of_things(labels)), value, days)
+                return kept | {"labels": labels}
+            if value.keys() - {"within"} == {"definition"}:
                 inner = found.figure if found.kind == "figure" else found.condition
-                return written(called_so(found) or plain(inner), seen | {found.id})
+                part = called_so(found) or plain(inner)
+                asked = list(_asked_of_things(part))
+                if seen and any(map(_left_open, asked)):
+                    raise uncovered("held.things_place", "what another definition is told by")
+                _days_said(found, asked, value, days)
+                return written(part, seen | {found.id})
             return {k: written(v, seen) for k, v in value.items()}
         if isinstance(value, list):
             return [written(v, seen) for v in value]
         return value
 
+    asked = plain(spec)
+    days = _names_days(asked)
     if any(d.rows_in for d in held.values()):
-        asked = plain(spec)
-        days = _names_days(asked)
         for level in (asked, *([asked["over"]] if "over" in asked else [])):
             _kept_by_rows(level, held, days)
         spec = QuerySpec.model_validate(asked)

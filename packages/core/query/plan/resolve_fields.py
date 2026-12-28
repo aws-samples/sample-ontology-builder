@@ -195,6 +195,10 @@ def set_fields(spec: QuerySpec) -> frozenset[SpecPath]:
                 # Which held definition the code expanded it from (plan/held.py): a tag, the
                 # figure or the condition under it is the plan's.
                 continue
+            if isinstance(model, ConditionTree | Dimension) and name == "within":
+                # Which days the rows of each thing are of, said beside its reference: what it
+                # was placed as says so (RowsIn.within), and that is the plan's.
+                continue
             value = getattr(model, name)
             if value == info.get_default(call_default_factory=True):
                 continue

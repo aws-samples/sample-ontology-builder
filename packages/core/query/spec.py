@@ -1222,7 +1222,7 @@ class ConditionTree(BaseModel):
     definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
     # Beside one decided by the rows of each thing that does not say of which days they are
     # (HeldDefinition.undated): those of the question's period, or all there are. Shown to the
-    # model only while such a one is.
+    # model only while such a one is; kept on the tree the code expands it into (`held`).
     within: SkipJsonSchema[Literal["question", "ever"] | None] = Field(
         default=None, exclude_if=_unset
     )
@@ -1249,7 +1249,7 @@ class ConditionTree(BaseModel):
                 "a condition tree node is one of all_of, any_of, none_of, compared, columns, "
                 "figure, definition",
             )
-        if self.within is not None and self.definition is None:
+        if self.within is not None and self.definition is None and self.held is None:
             raise PydanticCustomError("condition_within", "within is said beside a definition")
         if self.thing_rows is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("thing_rows_server_only", "thing_rows is server-issued")
@@ -1646,13 +1646,20 @@ class Dimension(BaseModel):
     # reads the spec (plan/held.placed), never compiled as written. Its schema is the model's
     # only while one is shown (intent.tool_spec), so a request without one is as before.
     definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+    # Beside one whose classes are told by the rows of each thing, as beside a condition's
+    # (ConditionTree.within).
+    within: SkipJsonSchema[Literal["question", "ever"] | None] = Field(
+        default=None, exclude_if=_unset
+    )
     # "<id>@<digest>" on a breakdown the code expanded from one. Never the model's.
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
-    def _blank_by_the_code(self, info: ValidationInfo) -> Self:
+    def _said_of_it(self, info: ValidationInfo) -> Self:
         if self.blank and (info.context or {}).get("model"):
             raise PydanticCustomError("blank_server_only", "blank is server-issued")
+        if self.within is not None and self.definition is None and self.held is None:
+            raise PydanticCustomError("dimension_within", "within is said beside a definition")
         return self
 
 

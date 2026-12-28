@@ -12,8 +12,9 @@ row lacks. Said as a person reads them where they can be:
   is not said;
 - any other stands in a `none_of`.
 
-A number is one the catalog holds as numbers (number_places) or one computed on the row: a
-column of text is compared as text, where 10 comes before 9, and is said in a `none_of`.
+A number is one the catalog holds as numbers (number_places), one computed on the row, or what
+the rows of its thing come to (ConditionTree.thing_rows): a column of text is compared as text,
+where 10 comes before 9, and is said in a `none_of`.
 A class nobody can be of, and one whose rows take more conditions than a spec holds, has none
 of its own: the definition divides by it all the same.
 
@@ -28,6 +29,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from itertools import combinations
+from typing import Any
 
 from core.knowledge.concept_inference import numeric_columns
 from core.knowledge.json_columns import field_columns
@@ -41,6 +43,7 @@ from core.query.spec import (
     Condition,
     ConditionTree,
     Labels,
+    RowsHaving,
     tree_shape,
 )
 
@@ -410,9 +413,27 @@ def _limited(c: Rows, numbers: Container[tuple[str, str]]) -> tuple[Hashable, _R
     elif c.compared is not None and (number := compared_with(c.compared).number) is not None:
         at, op = canonical(c.compared.expression), c.compared.op
         said = [exact(number)]
+    elif (limit := _of_things(c)) is not None:
+        at, op = canonical(_limited_to(c, "=", 0.0)), limit.op
+        said = [exact(limit.value)]
     else:
         return None
     return _between(c, at, op, said)
+
+
+def _of_things(c: ConditionTree) -> RowsHaving | None:
+    """The limit of what the rows of a row's thing come to, where that is what a condition says of
+    it. One of no such row is within none (a count of fewer is said as having no more:
+    `present` false)."""
+    return c.thing_rows.having if c.thing_rows is not None and c.thing_rows.present else None
+
+
+def _limited_to(c: ConditionTree, op: Any, value: float) -> ConditionTree:
+    """The same number of a row's thing, held to another limit."""
+    assert c.thing_rows is not None and c.thing_rows.having is not None
+    having = c.thing_rows.having.model_copy(update={"op": op, "value": value})
+    rows = c.thing_rows.model_copy(update={"having": having})
+    return c.model_copy(update={"thing_rows": rows})
 
 
 def _between(
@@ -475,6 +496,8 @@ def _said(r: _Range) -> list[Rows]:
         if isinstance(end.said, Condition):
             value = f"{end.number:f}"
             found.append(end.said.model_copy(update={"op": op, "value": value}))
+        elif end.said.thing_rows is not None:
+            found.append(_limited_to(end.said, op, float(end.number)))
         else:
             assert end.said.compared is not None
             found.append(
