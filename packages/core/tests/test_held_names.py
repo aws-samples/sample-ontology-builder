@@ -104,7 +104,8 @@ def test_with_no_such_column_nothing_is_asked():
     "answer",
     [
         RuntimeError("the model is away"),
-        ("another_tool", {"names": []}),
+        # what was asked for, given by the name of another tool
+        ("another_tool", {"names": [{"id": "C0", "table": "T0"}, {"id": "C1", "table": ""}]}),
         {"names": "none"},
         {"names": [{"id": "C9", "table": "T0"}, "C0", {"table": "T0"}]},
         [("C0", "T7"), ("C1", "")],  # a table it was not asked about
