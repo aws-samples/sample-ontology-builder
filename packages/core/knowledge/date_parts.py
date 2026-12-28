@@ -15,7 +15,7 @@ people the row is about (says_zone).
 """
 
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 
@@ -180,6 +180,21 @@ def part_of(table: TableKnowledge, name: str) -> tuple[ColumnKnowledge, DatePart
     if part.of_time and not writes_time(table, column):
         return None
     return column, part
+
+
+def own_name(table: TableKnowledge, name: str) -> str:
+    """The column of `table` that `name` is read from: of a part of a date, the date's own."""
+    found = part_of(table, name)
+    return found[0].name if found is not None else name
+
+
+def own_places(
+    snapshot: KnowledgeSnapshot, places: Iterable[tuple[str, str]]
+) -> set[tuple[str, str]]:
+    """The columns these are read from, each by its table and name (own_name): what is known of
+    a date, and who may see it, is of every part of it."""
+    tables = {t.id: t for t in snapshot.tables}
+    return {(of, own_name(tables[of], name) if of in tables else name) for of, name in places}
 
 
 def part_column(column: ColumnKnowledge, part: DatePart, language: str = "ko") -> PartColumn:

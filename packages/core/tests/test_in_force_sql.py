@@ -363,6 +363,16 @@ def test_a_date_inside_a_json_text_is_told_by_the_field_it_is():
     ]
 
 
+def test_a_part_of_a_date_is_read_where_the_date_is():
+    early = {"filters": [of("began_at.hour_of_day", "<", "12", "kennel.walks")], "label": "early"}
+    total = {"aggregation": "sum", "table": "kennel.walks", "column": "minutes", **early}
+    d = stays("measures", "Early load", table="kennel.walks", measures=[total])
+    by_the_clock = f"SELECT SUM(w.minutes) {WALKED} WHERE HOUR(w.began_at) < 12"
+    assert noted(by_the_clock, d) == [("Early load", "2", "5")]
+    # One that reads no such date computes something else.
+    assert noted(f"SELECT SUM(w.minutes) {WALKED}", d) == []
+
+
 @pytest.mark.parametrize("language", ["en", "ko", "ja"])
 def test_what_is_said_is_said_in_each_language(language):
     token = READER.set(language)

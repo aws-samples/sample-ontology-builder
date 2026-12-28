@@ -32,6 +32,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from typing import Any
 
 from core.documents.model import Document, DocumentAnalysis
+from core.knowledge.date_parts import split
 from core.knowledge.definition_structure import RecordedDefinition, settled
 from core.knowledge.document_definitions import DocumentDefinition, ReadFrom, one_passage
 from core.knowledge.json_columns import with_field_columns
@@ -56,8 +57,7 @@ def with_basis(
     file = file_of(document) if document.sha256 or document.file_version else ""
 
     def based(d: DocumentDefinition) -> DocumentDefinition:
-        read = _read_by(d)
-        facts = {".".join(at): _fact(columns.get(at), values) for at, values in read.items()}
+        facts = _facts(columns, d)
         basis = ReadFrom(file=file, columns=facts) if file and facts else None
         return d if d.read_from == basis else d.model_copy(update={"read_from": basis})
 
@@ -154,16 +154,11 @@ def _flat(words: str) -> str:
 def _as_it_was(d: DocumentDefinition, file: str, columns: dict[Column, ColumnKnowledge]) -> bool:
     """Whether what a definition was read from is there as it was. One of its words alone
     reads no column, and is what its document says."""
-    read = _read_by(d)
-    if not read:
+    facts = _facts(columns, d)
+    if not facts:
         return True
     was = d.read_from
-    return (
-        was is not None
-        and was.file == file
-        and was.columns
-        == {".".join(at): _fact(columns.get(at), values) for at, values in read.items()}
-    )
+    return was is not None and was.file == file and was.columns == facts
 
 
 def _whole(view: KnowledgeSnapshot, d: DocumentDefinition) -> bool:
@@ -202,6 +197,17 @@ def _assumed(view: KnowledgeSnapshot, d: DocumentDefinition) -> bool:
 
 def _columns(snapshot: KnowledgeSnapshot) -> dict[Column, ColumnKnowledge]:
     return {(t.id, c.name): c for t in with_field_columns(snapshot).tables for c in t.columns}
+
+
+def _facts(columns: dict[Column, ColumnKnowledge], d: DocumentDefinition) -> dict[str, str]:
+    """What the reading of a definition rests on, by the columns it is computed by. A part of a
+    date is the date's own column's, whose values it is none of."""
+    held: dict[Column, set[str]] = defaultdict(set)
+    for (table, name), values in _read_by(d).items():
+        if (table, name) not in columns and (part := split(name)) is not None:
+            name, values = part[0], set()
+        held[table, name] |= values
+    return {".".join(at): _fact(columns.get(at), values) for at, values in held.items()}
 
 
 def _fact(column: ColumnKnowledge | None, values: Collection[str]) -> str:

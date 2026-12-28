@@ -648,6 +648,42 @@ def test_what_a_calculation_reads_is_theirs_or_the_definition_is_not():
     assert words(view) == {d.word for d in kept}
 
 
+def test_a_part_of_a_date_is_theirs_who_may_read_the_date_and_nobody_else_s():
+    """The hour, the weekday or the month of a date is what the date says: one kept from the date
+    is not given a definition that tells its rows by any of them."""
+    whole = keyed()
+    moments = [ColumnKnowledge(name=n, type="timestamp", role="time") for n in ("paid_at", "at")]
+    whole.tables[0].columns += moments
+
+    def of(part: str, op: str, value: str) -> dict:
+        return {"table": PAYMENT, "column": part, "op": op, "value": value}
+
+    night = {"any_of": [of("paid_at.hour_of_day", ">=", "22"), of("paid_at.hour_of_day", "<", "6")]}
+    kept = [
+        calculated("밤 결제", kind="condition", condition=night),
+        calculated("주말 결제", kind="condition", condition=of("paid_at.day_of_week", ">=", "6")),
+        calculated("결제한 날 수", {"aggregation": "count_distinct", "table": PAYMENT,
+                                    "column": "paid_at.date"}),
+        calculated("월초 금액", {"aggregation": "sum", "table": PAYMENT, "column": "amount",
+                                 "filters": [of("paid_at.day_of_month", "<=", "5")]}),
+    ]  # fmt: skip
+    left = [
+        calculated("없는 부분", kind="condition", condition=of("paid_at.shift", "=", "1")),
+        calculated("금액의 시", kind="condition", condition=of("amount.hour_of_day", "=", "1")),
+        calculated("없는 시각", kind="condition", condition=of("made_at.hour_of_day", "=", "1")),
+    ]
+
+    def given(*denied: str) -> set[str]:
+        columns = frozenset(f"{PAYMENT}.{name}" for name in ("card_grade", *denied))
+        view = reading([*kept, *left], whole).snapshot(
+            "p", scope=replace(SCOPE, denied_columns=columns)
+        )
+        return words(view)
+
+    assert given() == given("at") == {d.word for d in kept}
+    assert given("paid_at") == set()
+
+
 def test_what_tells_an_answer_is_in_a_documents_words_reads_a_version_once_and_fails_closed():
     """QuestionRunner.relations: what a stored answer is held to its reader by."""
     reads = {"evidence": 0}

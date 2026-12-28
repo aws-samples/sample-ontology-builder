@@ -44,6 +44,7 @@ from core.documents.resolve import normalized
 from core.knowledge.codes_told import places_read, places_told
 from core.knowledge.columns_told import columns_told
 from core.knowledge.concepts import entity_iri
+from core.knowledge.date_parts import own_places
 from core.knowledge.definition_structure import (
     MOST_TABLES,
     CodeLabel,
@@ -2276,7 +2277,8 @@ def counted_with(
 
     def reads(d: DocumentDefinition) -> bool:
         held = d.calculation and d.calculation.held
-        if columns and (held is None or any(at[:2] in columns for at in read_by(held))):
+        read = ((table, column) for table, column, _ in read_by(held) if column)
+        if columns and (held is None or columns & own_places(current, read)):
             return True
         return not codes.isdisjoint(places_read([d.structure, d.partial, held]))
 

@@ -89,6 +89,7 @@ from core.documents.model import Document, DocumentAnalysis
 from core.documents.open_answers import Pool, Said
 from core.knowledge.codes_told import Place, places_read, places_told
 from core.knowledge.columns_told import columns_named, columns_told, with_columns_told
+from core.knowledge.date_parts import own_places
 from core.knowledge.document_definitions import (
     OF_ANOTHER,
     QUOTED,
@@ -551,7 +552,8 @@ class CalculationReader:
             (columns_told), what this one does not say itself: that a value of it means
             nobody measured, where this one says only what the column is."""
             found: set[str] = set()
-            for at in {(table, column) for table, column, _ in read_by(held) if column}:
+            read = ((table, column) for table, column, _ in read_by(held) if column)
+            for at in own_places(snapshot, read):
                 lines = of_columns.get(at, ())
                 own_words = {said.says for said in lines if said.document_id == document}
                 found |= {said.document_id for said in lines if said.says not in own_words}

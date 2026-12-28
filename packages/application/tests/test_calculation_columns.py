@@ -37,6 +37,7 @@ KNOWN = snapshot(
                 column("nz_lv", "bigint", "measure"),
                 column("rn_ct", "bigint", "measure"),
                 column("kd_cd", "string", "code"),
+                column("hd_at", "timestamp", "time"),
             ],
         )
     ]
@@ -165,6 +166,22 @@ def test_one_read_before_its_own_document_s_rules_keeps_whose_words_it_is_taken_
     assert found.calculation.rules_of == {} and found.calculation.taken_from == ["manual"]
     [found] = reader(KNOWN, [d], registered([d]))
     assert found.calculation.taken_from == []
+
+
+@pytest.mark.parametrize("part", ["hour_of_day", "day_of_week", "date"])
+def test_what_a_document_says_of_a_date_is_said_of_every_part_of_it(reader, monkeypatch, part):
+    """An hour is read of the date the manual says the clock of: it is taken from the manual, and
+    is read again where that says something else of the date."""
+    d, told = loudness(), line("`hd_at`: when it was heard, by the belt's own clock.", name="hd_at")
+    reads(monkeypatch, (f"hd_at.{part}", "9"))
+    [found] = reader(KNOWN, [d], registered([d, told]))
+    assert found.calculation.taken_from == ["manual"]
+    [alone] = reader(KNOWN, [d], registered([d, line()]))
+    assert alone.calculation.taken_from == []
+    manual = published("manual")
+    for said_of, starts in ((told, True), (line(), False)):
+        records = registered([found, said_of])
+        assert ("guide" in counted_with(records, manual, KNOWN, unplaced)) is starts
 
 
 @pytest.mark.parametrize("why", ["turned down", "unread", "no document"])

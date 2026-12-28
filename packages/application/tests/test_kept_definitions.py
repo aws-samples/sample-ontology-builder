@@ -67,6 +67,7 @@ def catalog(**columns) -> KnowledgeSnapshot:
         "days": ColumnKnowledge(name="days", type="bigint", source_description="days on loan"),
         "state": ColumnKnowledge(name="state", type="varchar", values=["out", "back", "lost"]),
         "branch": ColumnKnowledge(name="branch", type="varchar", values=["north", "south"]),
+        "taken_at": ColumnKnowledge(name="taken_at", type="timestamp", values=["2031-05-02 09:10"]),
     }
     loan = TableKnowledge(
         id=LOANS,
@@ -275,6 +276,43 @@ def test_it_stands_while_the_columns_it_is_computed_by_are_as_they_were(column, 
     library.publish(catalog(**{column: changed}))
     [after] = library.analysed((word, words, UNREAD), text=words)
     assert bool(after.structure and after.usable) is stands
+
+
+BY_THE_CLOCK = {
+    "en": ("Night loan", "A loan taken from 22 to 6"),
+    "ko": ("밤에 나간 대출", "22시부터 6시까지 나간 대출"),
+    "ja": ("夜間貸出", "22時から6時までに貸し出したもの"),
+}
+
+
+@pytest.mark.parametrize("lang", BY_THE_CLOCK)
+@pytest.mark.parametrize(
+    ("changed", "stands"),
+    [
+        ({}, True),
+        ({"description": "When it was taken", "label": "Taken"}, True),
+        # Which moments there are is nothing its hours are read by.
+        ({"values": []}, True),
+        ({"type": "varchar"}, False),
+        ({"source_description": "When it was last asked for"}, False),
+        (None, False),
+    ],
+)
+def test_what_is_told_by_a_part_of_a_date_stands_while_the_date_is_as_it_was(lang, changed, stands):
+    word, words = BY_THE_CLOCK[lang]
+    library = Library()
+    library.analysed((word, words, UNREAD), text=words)
+    [before] = library.ruled(word, ("taken_at.hour_of_day", ">=", "22"))
+    assert before.calculation.held and [*before.read_from.columns] == [f"{LOANS}.taken_at"]
+    if changed is None:
+        [loan] = catalog().tables
+        rest = [c for c in loan.columns if c.name != "taken_at"]
+        without = loan.model_copy(update={"columns": rest})
+        library.publish(catalog().model_copy(update={"tables": [without]}))
+    else:
+        library.publish(catalog(taken_at=changed))
+    [after] = library.analysed((word, words, UNREAD), text=words)
+    assert bool(after.calculation and after.calculation.held) is stands
 
 
 def test_a_column_gone_takes_what_was_read_by_it():

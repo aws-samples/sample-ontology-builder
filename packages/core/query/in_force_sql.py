@@ -21,6 +21,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope
 
+from core.knowledge.date_parts import own_name
 from core.knowledge.document_definitions import read_by
 from core.knowledge.json_columns import field_of, with_field_columns
 from core.knowledge.model import KnowledgeSnapshot
@@ -102,10 +103,13 @@ def _countings(
 
 
 def _own_column(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
-    """The column of a table that holds `column`: itself, or the JSON text it is a field of."""
+    """The column of a table that holds `column`: itself, the JSON text it is a field of, or the
+    date it is a part of."""
     table = next((t for t in snapshot.tables if t.id == table_id), None)
-    field = field_of(table, column) if table is not None else None
-    return field[0].name if field is not None else column
+    if table is None:
+        return column
+    field = field_of(table, column)
+    return field[0].name if field is not None else own_name(table, column)
 
 
 def _reads(snapshot: KnowledgeSnapshot, d: HeldDefinition) -> set[_Read]:

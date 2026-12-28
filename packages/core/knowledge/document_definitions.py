@@ -1379,6 +1379,7 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
     given to no one kept to part of the data. Nor is one theirs whose words name a column kept
     from them, whatever was read of it: beside its structure stand the words that are no part
     of it ("usually with a fee_amt above 500")."""
+    from core.knowledge.date_parts import own_name
     from core.knowledge.json_columns import field_names
 
     kept: ColumnsKept | None = snapshot._columns_kept
@@ -1393,11 +1394,11 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
     metrics = {m.id for m in snapshot.metrics}
 
     def seen(table: Any, *names: Any) -> bool:
-        """Its columns, a field of a JSON column among them: one of a column they may not
-        read is no field of the view."""
+        """Its columns, a field of a JSON column and a part of a date among them: one of a
+        column they may not read is none of the view."""
         if table not in columns:
             return False
-        others = {n for n in names if n} - columns[table]
+        others = {own_name(tables[table], n) for n in names if n} - columns[table]
         return not others or others <= field_names(tables[table])
 
     if definition.calculation and (pair := definition.calculation.pair):
