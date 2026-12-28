@@ -55,7 +55,7 @@ afterEach(() => {
 test('with none defined, the way to define one comes first, with sentences to write like', async () => {
   const user = userEvent.setup();
   render(shell(<DefinitionsView projectId="p1" snapshot={snapshot} canEdit />));
-  expect(screen.getByText('프리미엄 영화는 대여료가 4.99인 영화')).toBeInTheDocument();
+  expect(screen.getByText('휴면 고객은 최근 90일 동안 주문이 없는 고객')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '개념 정의' }));
   expect(screen.getByRole('dialog', { name: '개념 정의하기' })).toBeInTheDocument();
   expect(screen.getByLabelText('정의 문장')).toBeInTheDocument();
@@ -142,7 +142,7 @@ test('what the engine reads of those kept is offered and a kind confirmed goes i
 test('a new project with no knowledge applied yet offers defining the first concept', async () => {
   const user = userEvent.setup();
   render(shell(<DefinitionsView projectId="p1" snapshot={null} canEdit />));
-  expect(screen.getByText('프리미엄 영화는 대여료가 4.99인 영화')).toBeInTheDocument();
+  expect(screen.getByText('휴면 고객은 최근 90일 동안 주문이 없는 고객')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '개념 정의' }));
   expect(screen.getByLabelText('정의 문장')).toBeInTheDocument();
 });
