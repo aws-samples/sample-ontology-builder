@@ -666,6 +666,9 @@ def test_the_condition_goes_by_the_relation_the_rows_were_written_again_by():
         assert out.kind == "match", (out.kind, out.detail, out.refusal, out.undefined)
         want = differ(CARRIED, spec, once_only)
         assert out.actual == want.actual
+    # A mark tied to its sheet by a pack that only one of two sheets has may be that one's alone.
+    with pytest.raises(Unheld, match="but one of two"):
+        with_once(told, asked(count(), rows_in=[RowsIn(table=MARKS, within="ever")]))
 
 
 def test_rows_whose_tie_to_those_written_twice_is_not_known_are_handed_on():
@@ -695,6 +698,10 @@ def test_what_a_desk_has_is_told_of_it_by_whichever_of_its_sheets():
     assert with_once(known(rule(data)), spec).placed == (rule(data),)
     # Each row that says itself that it repeats is left out with all that is its.
     assert with_once(MARKED, spec).placed == (COPIES,)
+    # Where no sheet is counted, nothing is left out that one of two alone has.
+    for kept in (of_desks, OF_ONE):
+        spec = asked(AREAS, rows_in=[kept])
+        assert with_once(TOLD, spec) == Once(spec)
 
 
 def test_what_names_a_row_of_another_table_names_none_of_these():

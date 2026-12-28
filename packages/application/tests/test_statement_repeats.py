@@ -303,6 +303,34 @@ def test_what_could_not_be_measured_is_measured_with_the_next_registration():
     assert load_repeats(files, "p", "d", 3) == again
 
 
+def test_what_was_measured_of_one_rule_stays_as_it_was_when_another_is():
+    files = filed()
+    found = read_of(files, Client(), Source(ALIKE, NO_MARKS))
+    assert found is not None
+    [one] = found.kept
+    slow = one.model_copy(update={"data": RowsAlike(outcome="failed", reason="SLOW")})
+    two = found.model_copy(update={"kept": [one, slow]})
+    files.put_json(repeats_key("p", "d", 3), two.model_dump_json())
+    # The source answers the queries of one of them.
+    again = read_of(files, None, Source(ALIKE, NO_MARKS))
+    assert again is not None and again.kept == [one, one]
+
+
+def test_what_a_rule_was_given_up_for_is_kept_with_it():
+    """No column is of the name its reading said, and told so the model reads nothing of it."""
+
+    class Told(Client):
+        def converse(self, **request: Any) -> dict[str, Any]:
+            first = len(request["messages"]) == 1
+            said = rows(1, SAME["en"], "sheets.number") if first else other(1)
+            return Client(said, other(2)).converse(**request)
+
+    files = filed()
+    found = read_of(files, Told(), no_query)
+    assert found is not None and not found.kept and found.lost == {"s0": "not_read"}
+    assert load_repeats(files, "p", "d", 3) == found
+
+
 def test_what_one_may_not_scan_is_not_asked_again():
     files = filed()
 
@@ -481,6 +509,19 @@ def test_the_round_after_the_roles_goes_on_until_they_are_read():
     done.clear()
     assert pipeline.bearings_round("p", "d") == {"document": "d", "more": False}
     assert done == ["repeats"] * READINGS + ["calculated"]
+
+
+def test_nothing_is_kept_of_a_document_published_again_while_its_rows_were_measured():
+    pipeline, document = pipeline_of(Model([]))
+
+    class Later(Source):
+        def __call__(self, *of: Any) -> QueryResult:
+            pipeline.documents.put(document.model_copy(update={"analysis_version": 4}))
+            return super().__call__(*of)
+
+    pipeline._measure = lambda _document: Later(ALIKE, NO_MARKS)  # type: ignore[method-assign]
+    pipeline.bearings_round("p", "d")
+    assert load_repeats(pipeline.files, "p", "d", 3) is None
 
 
 def test_a_reading_that_fails_leaves_the_calculations_to_the_words(
