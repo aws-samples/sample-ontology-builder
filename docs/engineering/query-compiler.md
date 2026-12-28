@@ -129,6 +129,18 @@ It leaves the form to another path (`plan.unplanned`) where the rows of the item
 - When the items are values of the counted rows themselves (the kinds of repair) and another column has a condition. A condition on the type of vehicle may leave only the kinds done to that type, one on the fee only decides which repairs are counted, and the spec does not say which is meant.
 - For a figure kept within a group (`overall.within`), which a group without rows does not have. A figure over every row (`overall`) stands beside each item.
 
+How often each of these was asked was counted on 2026-12-28 in 51 recorded specs with `fill`. The plan answers 28 of them, and refuses 13 for something else than `fill` (a date or a value of the spec, or a path that is ambiguous).
+
+| What is asked with `fill` | Result | What an answer would need | Specs |
+| --- | --- | --- | --- |
+| Every item, with a condition that may be about the items or about the counted rows | `plan.unplanned` | A spec that says which of the two is meant | 10 |
+| Every item beside another breakdown, or in a dated snapshot of the items | `plan.unplanned` | A rule for the pairs, or the days, that exist | 0 |
+| Every item in a project with a default filter, whatever the filter is about | `plan.unplanned` | The filter read on the table of the items | 0 |
+| Every bucket of a date the figures are not counted by (a parent's, or another than the period's) | `plan.unplanned` | A calendar of that date | 0 |
+| Items that no table, or more than one, registers, or that are days | `fill.unlisted`, `fill.which_table`, `fill.no_time` | The items named another way, as the refusal says | 0 |
+
+The first form stays with another path because both readings are possible. Nothing was built for the others, because none of these specs asks for one.
+
 `plan.unplanned` for a question that asks a figure of every item is not sent back to the writer, and neither is one for `when_missing`. The writer could only leave out what was asked, so a later path answers the question as it stands.
 
 A part of a date is read as a column of the date's own table, named `<column>.<part>` (`date.part`, D61): `date`, `year_month`, `year`, `quarter_of_year`, `month_of_year`, `day_of_month`, `days_left_in_month` and `day_of_week` (Monday 1 to Sunday 7), and where the column writes a time of day, `hour_of_day` (0 to 23) and `time_of_day` (`HH:MM`). It is filtered, grouped and counted as any column is, and no catalog lists it. A row whose date is empty, or whose text writes a day alone, has no hour. It is never taken for midnight. A range over midnight is two conditions under `any_of` (22 or later, or before 6). Written as one range from 22 to 6 it holds no row and is refused (`filter.between_order`), and the refusal says how to write it. An hour of a time that says its zone (a `Z`, an offset, `TIMESTAMP WITH TIME ZONE`) is not computed here, because the hour written is not the one people there say. It is left to another path (`plan.unplanned`).
