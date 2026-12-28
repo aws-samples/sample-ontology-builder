@@ -1,4 +1,5 @@
-"""A verified day-aligned relationship is used only within the days it measured."""
+"""A verified day-aligned relationship is used only within the days it measured, and on those since
+where the last of them was its parent's newest then (knowledge/join_scope.py)."""
 
 from datetime import UTC, date, datetime
 
@@ -59,7 +60,8 @@ REGIONS = dated(
 )
 
 
-def verified(child, parent, pair, days=(FIRST, LAST)):
+def verified(child, parent, pair, days=(FIRST, LAST), newest_then=None):
+    """`newest_then`: the parent's newest day when it was measured; not known if None."""
     relation = join(child.id, parent.id, pair)
     return relation.model_copy(
         update={
@@ -73,6 +75,9 @@ def verified(child, parent, pair, days=(FIRST, LAST)):
                 signature=signature(relation.pairs, relation.parent_conditions),
                 measured_at=datetime(2026, 7, 4, tzinfo=UTC),
                 aligned_days=[str(day) for day in days],
+                parent_partition=(
+                    {parent.temporal_partition_keys[0]: str(newest_then)} if newest_then else {}
+                ),
             ),
         }
     )
@@ -156,3 +161,129 @@ def test_each_later_hop_must_cover_the_original_rows_days(days):
         compile_plan(known, asked(Period(start=FIRST, end=LAST)), today_is=TODAY)
     assert caught.value.code == "join.unverified_scope"
     assert caught.value.params["join"] == TO_REGION.id
+
+
+def held_until(
+    member_newest, region_newest, *, member_then=LAST, region_then=LAST, sales="2026-07-06"
+):
+    """The sales, their members and the members' regions, both relationships checked to LAST: each
+    parent's newest day now, and what it was when they were measured."""
+
+    def at(source, day):
+        [key] = source.temporal_partition_keys
+        return source.model_copy(update={"latest_partition": {key: str(day)}})
+
+    members, regions = at(MEMBERS, member_newest), at(REGIONS, region_newest)
+    return snapshot(
+        [at(SALES, sales), members, regions],
+        [
+            verified(SALES, members, ("member_id", "member_id"), newest_then=member_then),
+            verified(members, regions, ("region_id", "region_id"), newest_then=region_then),
+        ],
+    )
+
+
+FIFTH = date(2026, 7, 5)
+SINCE = {
+    SALES.id: [(date(2026, 7, day), "m", 10 * day) for day in (1, 2, 3, 4, 5)],
+    MEMBERS.id: [(date(2026, 7, day), "m", "r") for day in (1, 2, 3, 4, 5)],
+    REGIONS.id: [(date(2026, 7, d), "r", at) for d, at in enumerate("ABCDE", start=1)],
+}
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        (FIRST, FIFTH, [("A", 10), ("B", 20), ("C", 30), ("D", 40), ("E", 50)]),
+        (FIFTH, FIFTH, [("E", 50)]),
+        (LAST, date(2026, 7, 4), [("C", 30), ("D", 40)]),
+        (FIRST, LAST, [("A", 10), ("B", 20), ("C", 30)]),
+    ],
+)
+def test_the_days_since_are_read_where_the_last_checked_was_the_newest_then(start, end, expected):
+    """Checked until the newest day there was, a relationship by day has held on each day since: the
+    day after the analysis, a question to its newest day was refused."""
+    known = held_until(FIFTH, FIFTH)
+    planned = compile_plan(known, asked(Period(start=start, end=end)), today_is=date(2026, 7, 6))
+    with loaded(known, SINCE) as db:
+        assert sorted(db.execute(to_duckdb(planned.sql)).fetchall()) == expected
+
+
+def test_a_question_of_no_period_reads_the_newest_day_since():
+    known = held_until(FIFTH, FIFTH, sales=FIFTH)
+    planned = compile_plan(known, asked(None), today_is=date(2026, 7, 6))
+    with loaded(known, SINCE) as db:
+        assert db.execute(to_duckdb(planned.sql)).fetchall() == [("E", 50)]
+
+
+@pytest.mark.parametrize(
+    ("known", "start", "end", "refuses"),
+    [
+        pytest.param(held_until(FIFTH, FIFTH), date(2026, 6, 30), LAST, TO_MEMBER, id="before"),
+        pytest.param(
+            held_until(FIFTH, FIFTH), FIRST, date(2026, 7, 6), TO_MEMBER, id="after the parent's"
+        ),
+        # Of each relationship, its own parent's newest day.
+        pytest.param(
+            held_until(date(2026, 7, 4), FIFTH), FIRST, FIFTH, TO_MEMBER, id="the first's"
+        ),
+        pytest.param(held_until(FIFTH, date(2026, 7, 4)), FIRST, FIFTH, TO_REGION, id="the next's"),
+        # The parent held a later day than the last checked, or its newest is not known.
+        pytest.param(
+            held_until(FIFTH, FIFTH, member_then=date(2026, 7, 4)),
+            FIRST,
+            date(2026, 7, 4),
+            TO_MEMBER,
+            id="not the newest then",
+        ),
+        pytest.param(
+            held_until(FIFTH, FIFTH, region_then=None),
+            FIRST,
+            date(2026, 7, 4),
+            TO_REGION,
+            id="the newest then not known",
+        ),
+    ],
+)
+def test_no_other_day_is_read(known, start, end, refuses):
+    with pytest.raises(ResolveError) as caught:
+        compile_plan(known, asked(Period(start=start, end=end)), today_is=date(2026, 7, 7))
+    assert caught.value.code == "join.unverified_scope"
+    assert caught.value.params["join"] == refuses.id
+
+
+def test_a_question_of_every_day_there_is_is_not_read_by_the_days_checked():
+    """Day by day with no period: every partition is read, those before the first checked too."""
+    of_every_day = asked(None)
+    by_day = Dimension(table=SALES.id, column="sale_day", time_grain="day", label="day")
+    of_every_day.dimensions.append(by_day)
+    with pytest.raises(ResolveError) as caught:
+        compile_plan(held_until(FIFTH, FIFTH), of_every_day, today_is=date(2026, 7, 6))
+    assert caught.value.code == "join.unverified_scope"
+
+
+def test_asked_of_an_earlier_day_the_days_checked_stay_what_they_were():
+    known = held_until(date(2026, 7, 2), date(2026, 7, 2), sales=date(2026, 7, 2))
+    period = Period(start=FIRST, end=LAST)
+    planned = compile_plan(known, asked(period), today_is=date(2026, 7, 2))
+    followed = [r for n in walk(planned.plan) if isinstance(n, JoinN1) for r in n.via]
+    assert {(r.verified_days, r.verified_until) for r in followed} == {((FIRST, LAST), LAST)}
+
+
+@pytest.mark.parametrize("days", [(), ("2026-07-01", "each")])
+def test_a_relationship_of_days_not_known_is_not_followed(days):
+    unknown = TO_MEMBER.model_copy(
+        update={
+            "verification": TO_MEMBER.verification.model_copy(update={"aligned_days": list(days)})
+        }
+    )
+    with pytest.raises(ResolveError) as caught:
+        compile_plan(
+            snapshot([SALES, MEMBERS, REGIONS], [unknown, TO_REGION]),
+            asked(Period(start=FIRST, end=FIRST)),
+            today_is=TODAY,
+        )
+    assert (caught.value.code, caught.value.params["join"]) == (
+        "join.unverified_scope",
+        TO_MEMBER.id,
+    )

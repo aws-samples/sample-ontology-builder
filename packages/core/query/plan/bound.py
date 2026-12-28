@@ -133,7 +133,10 @@ class BoundJoin:
     # An aligned join's parent day as a column (its type, its form): the parent's
     # partitions read are the child row's days, said on it (definition table join.snapshot_day).
     parent_day: BoundColumn | None = field(default=None, compare=False)
+    # The first and the last day an aligned join was checked on, and the day it holds until:
+    # the last, or its parent's newest since (knowledge/join_scope.py).
     verified_days: tuple[date, date] | None = None
+    verified_until: date | None = None
 
     @property
     def on_newest(self) -> bool:

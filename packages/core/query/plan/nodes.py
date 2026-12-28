@@ -250,6 +250,8 @@ class Scan(Part):
     members: tuple[BoundTable, ...] = ()
     # Per-member counterparts of joined parents, proved by the same N:1 contract.
     member_parents: tuple[tuple[BoundTable, tuple[BoundTable, ...]], ...] = ()
+    # Of each join by day read (its id), the day every member's holds until.
+    verified_until: tuple[tuple[str, date], ...] = ()
     # False: the table itself holds none of the question's period (a member of a table
     # cut by time whose range it does not overlap): only its members are read.
     self_read: bool = True

@@ -23,6 +23,7 @@ member otherwise (as the parent of a join, a shape with no scan of it) is not pl
 """
 
 from dataclasses import fields, is_dataclass, replace
+from datetime import date
 from typing import TYPE_CHECKING, Any, cast
 
 from sqlglot import exp
@@ -324,8 +325,10 @@ def _paired_known(plan: Plan, snapshot: KnowledgeSnapshot) -> Plan:
     used = _used_joins(plan)
     direct = {join.id for node in walk(plan) if isinstance(node, JoinN1) for join in node.via}
     paired: dict[str, tuple[tuple[BoundTable, tuple[BoundTable, ...]], ...]] = {}
+    until: dict[str, dict[str, date]] = {}
     for scan in (node for node in walk(plan) if isinstance(node, Scan) and node.members):
         parents: dict[str, tuple[BoundTable, list[BoundTable]]] = {}
+        holds = until.setdefault(scan.table.id, {})
         for member in scan.members:
             mapped = {scan.table.id: member.id}
             pending = dict(used)
@@ -372,6 +375,10 @@ def _paired_known(plan: Plan, snapshot: KnowledgeSnapshot) -> Plan:
                             others=member.id,
                             parent=original.parent.id,
                         )
+                    if (last := counterpart.verified_until) is not None:
+                        holds[original.id] = min(
+                            last, holds.get(original.id, original.verified_until or last)
+                        )
                     if parent.id != original.parent.id:
                         if original.id not in direct:
                             raise Unsupported("plan.unplanned", field="combined")
@@ -403,7 +410,11 @@ def _paired_known(plan: Plan, snapshot: KnowledgeSnapshot) -> Plan:
 
     def attach(node: Any) -> Any:
         if isinstance(node, Scan):
-            return replace(node, member_parents=paired.get(node.table.id, ()))
+            return replace(
+                node,
+                member_parents=paired.get(node.table.id, ()),
+                verified_until=tuple(until.get(node.table.id, {}).items()),
+            )
         if not isinstance(node, Part):
             return node
         changes = {}

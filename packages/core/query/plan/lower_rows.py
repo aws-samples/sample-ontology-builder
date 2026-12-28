@@ -88,6 +88,8 @@ class _Query:
     grouped: bool = False
     # alias -> the days its rows are read on, where known (_Days).
     days: dict[str, _Days] = field(default_factory=dict)
+    # A join by day (its id) -> the day it holds until for every member read (Scan.verified_until).
+    until: dict[str, date] = field(default_factory=dict)
     # InnerRows' actual projected types override its synthetic binding's broad types.
     input_types: dict[str, str] = field(default_factory=dict)
     # A typed relation can project columns of independent scopes under distinct names.
@@ -160,10 +162,10 @@ def _join_on(q: _Query, join: BoundJoin, child: str, parent: str) -> list[exp.Ex
             )
         )
         days = q.days.get(child)
-        if join.verified_days and (
-            days is None or days.start < join.verified_days[0] or days.end > join.verified_days[1]
-        ):
-            raise ResolveError("join.unverified_scope", join=join.id)
+        if join.verified_days:
+            until = q.until.get(join.id, join.verified_until or join.verified_days[1])
+            if days is None or days.start < join.verified_days[0] or days.end > until:
+                raise ResolveError("join.unverified_scope", join=join.id)
         if days is not None and days.column == day_child and join.parent_day is not None:
             # Equal days: a parent row of another day meets no child row read.
             on.append(in_period(join.parent_day, col(parent, day_parent), days.start, days.end))

@@ -2,6 +2,7 @@
 
 import re
 
+from core.knowledge.join_scope import holds_on_newest
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.held import HeldDefinition
 from core.query.join_contract import VERSION, signature
@@ -37,7 +38,7 @@ def verified_reference(
         or proof.child_sampled
         or not proof.all_child_rows_matched
         or not proof.parent_complete
-        or proof.parent_partition != parent.latest_partition
+        or not holds_on_newest(edge, parent)
         or proof.parent_scope
         or proof.child_scope
     ):

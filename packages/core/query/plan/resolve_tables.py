@@ -14,7 +14,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 
-from core.knowledge.days import day_of, earliest_day, newest_day
+from core.knowledge.days import earliest_day, newest_day
+from core.knowledge.join_scope import days_checked, holds_on_newest
 from core.knowledge.json_columns import list_named
 from core.knowledge.labels import a_name
 from core.knowledge.model import (
@@ -210,7 +211,7 @@ def _bound_join(
     parent_table = parent or snapshot.table(join.parent_table)
     child_table = child or snapshot.table(join.child_table)
     verification = join.verification
-    verified_days = None
+    checked = None
     if verification is not None:
         child_types = {c.name: c.type for c in child_table.columns}
         parent_types = {c.name: c.type for c in parent_table.columns}
@@ -227,18 +228,11 @@ def _bound_join(
             )
             or any(child_types.get(c) != kind for c, kind in verification.child_types.items())
             or any(parent_types.get(c) != kind for c, kind in verification.parent_types.items())
-            or (
-                not join.aligned_on
-                and verification.parent_partition != parent_table.latest_partition
-            )
+            or (not join.aligned_on and not holds_on_newest(join, parent_table))
         ):
             raise ResolveError("join.unverified_scope", join=join.id)
-        if join.aligned_on:
-            days = [day_of(value) for value in verification.aligned_days]
-            if not days or any(day is None for day in days):
-                raise ResolveError("join.unverified_scope", join=join.id)
-            known_days = [day for day in days if day is not None]
-            verified_days = (min(known_days), max(known_days))
+        if join.aligned_on and (checked := days_checked(join, parent_table)) is None:
+            raise ResolveError("join.unverified_scope", join=join.id)
     types = {c.name: c.type for c in parent_table.columns}
     parent_day = None
     if join.aligned_on:
@@ -271,7 +265,8 @@ def _bound_join(
             beaten=tuple(beaten),
         ),
         parent_day=parent_day,
-        verified_days=verified_days,
+        verified_days=(checked.first, checked.last) if checked else None,
+        verified_until=checked.until if checked else None,
     )
 
 

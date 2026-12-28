@@ -2,7 +2,7 @@
 
 import sys
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -10,13 +10,14 @@ import pytest
 from core.knowledge.model import ColumnKnowledge
 from core.knowledge.sql import TableRules
 from core.query.firewall import DataScope, visible
+from core.query.join_contract import JoinVerification, signature
 from core.query.plan import compile_plan
 from core.query.plan.bound import BoundPredicate
 from core.query.plan.combined import with_members
-from core.query.plan.errors import PlanBug, Unsupported
+from core.query.plan.errors import PlanBug, ResolveError, Unsupported
 from core.query.plan.nodes import NOT_SNAPSHOT, Filter, JoinN1, Scan
 from core.query.plan.resolve_tables import _bound_join, bound_column, bound_table
-from core.query.spec import Dimension
+from core.query.spec import ColumnRef, Dimension, Period
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_family_partitions import (
@@ -329,3 +330,103 @@ def test_shared_private_parent_policies_still_filter_every_region(hide):
         compile_plan(scoped, spec(amount()))
     assert (error.value.code, error.value.params) == ("plan.unplanned", {"field": "combined"})
     assert "users" not in str(error.value) and "country" not in str(error.value)
+
+
+def regional_by_day(kr_newest, jp_newest, *, kr_then="20260703", jp_then="20260703"):
+    """The orders of two regions, and each region's users as they are on each day, joined by day:
+    checked to 07-03, when each register's newest day was `*_then` (not known if None), the newest
+    it holds now `*_newest`."""
+    known = regional()
+    day = ColumnKnowledge(name="base_dt", type="string", role="time", partition_key=True)
+
+    def users(id_, newest):
+        of = known.table(id_)
+        return of.model_copy(
+            update={
+                "role": "snapshot",
+                "columns": [day, *of.columns],
+                "temporal_partition_keys": ["base_dt"],
+                "latest_partition": {"base_dt": newest},
+                "key_columns": ["base_dt", "user_id"],
+            }
+        )
+
+    def checked(of, then):
+        return of.model_copy(
+            update={
+                "aligned_on": ("base_dt", "base_dt"),
+                "verification": JoinVerification(
+                    project_id=known.project_id,
+                    source_id="s",
+                    signature=signature(of.pairs, []),
+                    measured_at=datetime(2026, 7, 4, tzinfo=UTC),
+                    parent_partition={"base_dt": then} if then else {},
+                    aligned_days=["20260701", "20260702", "20260703"],
+                ),
+            }
+        )
+
+    orders = [
+        known.table(i).model_copy(update={"latest_partition": {"base_dt": "20260705"}})
+        for i in (KR, JP)
+    ]
+    tables = [*orders, users("dw.users_kr", kr_newest), users("dw.users_jp", jp_newest)]
+    joins = [checked(known.joins[0], kr_then), checked(known.joins[1], jp_then)]
+    return known.model_copy(update={"tables": tables, "joins": joins})
+
+
+DAILY_ORDERS = {
+    KR: [(f"2026070{d}", date(2026, 7, d), "u", "OK", 1.0, "web", f"k{d}") for d in range(1, 6)],
+    JP: [(f"2026070{d}", date(2026, 7, d), "u", "OK", 10.0, "web", f"j{d}") for d in range(1, 6)],
+    # Each region's own user of that id: on the last two days, in another country.
+    "dw.users_kr": [
+        (f"2026070{d}", "u", "KR" if d < 4 else "US", date(2026, 1, 1), "a", "b")
+        for d in range(1, 6)
+    ],
+    "dw.users_jp": [
+        (f"2026070{d}", "u", "JP" if d < 4 else "US", date(2026, 1, 1), "a", "b")
+        for d in range(1, 6)
+    ],
+}
+
+
+def by_country(end):
+    ordered = ColumnRef(table=KR, column="base_dt")
+    return spec(
+        amount(),
+        dimensions=[Dimension(table="dw.users_kr", column="country", label="country")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, end), column=ordered),
+    )
+
+
+@pytest.mark.parametrize(
+    ("known", "until"),
+    [
+        pytest.param(regional_by_day("20260705", "20260705"), 5, id="both"),
+        pytest.param(regional_by_day("20260705", "20260704"), 4, id="the other later"),
+        pytest.param(regional_by_day("20260704", "20260705"), 4, id="the one named later"),
+        pytest.param(
+            regional_by_day("20260705", "20260705", jp_then="20260704"), 3, id="the other not known"
+        ),
+        pytest.param(
+            regional_by_day("20260705", "20260705", kr_then=None), 3, id="the one named not known"
+        ),
+    ],
+)
+def test_the_days_since_are_read_as_far_as_every_region_s_relationship_holds(known, until):
+    """Each region's relationship holds until its own register's newest day since: one behind the
+    others takes no day from a question of the days all of them hold."""
+    answers = {
+        3: [("JP", 30.0), ("KR", 3.0)],
+        4: [("JP", 30.0), ("KR", 3.0), ("US", 11.0)],
+        5: [("JP", 30.0), ("KR", 3.0), ("US", 22.0)],
+    }
+    for end, expected in answers.items():
+        if end <= until:
+            plan = compile_plan(known, by_country(end), today_is=date(2026, 7, 6))
+            with loaded(known, DAILY_ORDERS) as database:
+                assert sorted(_ran(database, plan.sql)) == expected, end
+            continue
+        with pytest.raises(ResolveError) as refused:
+            compile_plan(known, by_country(end), today_is=date(2026, 7, 6))
+        assert refused.value.code == "join.unverified_scope", end

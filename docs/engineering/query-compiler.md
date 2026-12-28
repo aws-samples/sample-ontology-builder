@@ -84,6 +84,13 @@ The planner lives in `packages/core/query/plan`. Record listings use their decla
 
 A measure uses its own event or state date. Date partition pruning is a physical optimization and must preserve the meaning of that date. Snapshot measures distinguish a state on one day from events across a period. A related daily snapshot must correspond to the date of the measured row when the plan relies on that relationship.
 
+A relationship is followed only where what is read is what was measured ([join_scope.py](../../packages/core/knowledge/join_scope.py)): the same keys, conditions and types, and the partition of its parent that was the newest then. A table that keeps a partition for each day has a newer one the day after its analysis. What was measured stands for it, as a verified key and a column's values do.
+
+- The partition measured has the same keys as the one read, names a time as finely, and is not later. Otherwise the relationship is refused (`join.unverified_scope`): the keys changed, one that names no time has another value, or the question is of a day before the analysis.
+- A relationship joined day by day holds on the days it was checked on, from the first to the last. Where the last was its parent's newest day then, it holds until its parent's newest day now. Where it was not, or that is not known, it holds on no later day. It never holds before the first.
+- Where the members of a family are read together, a relationship by day holds as far as every member's does.
+- The mapping given to Ontop and the reference of a document's average follow the same rule. The mapping takes no relationship by day.
+
 A period may be named on a date of another table, the one whose row each counted row belongs to (`period.parent`): the lines of the orders paid in June, whatever day a line was shipped. The order's date is then the line's time. A line of no order, or of an order never paid, is in no period. The relationship is the only one from the counted table to that table, or the one the spec writes (`period.column.via`). Two with none written are `path.ambiguous`, unless they were measured to reach one row from every row. With none, the period is refused (`period.column_elsewhere`).
 
 - Every partition of the counted table is read, because the order's date bounds none of them. The note `scan.all_partitions` says so.

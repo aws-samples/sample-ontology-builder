@@ -761,6 +761,7 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
         days = days_read(node.table, [n for n in first if isinstance(n, Filter)])
         if days is not None:
             q.days[q.base] = days
+        q.until = dict(node.verified_until)
     joined: list[JoinN1] = []
     things: list[JoinThings] = []
     for n in reversed(below):

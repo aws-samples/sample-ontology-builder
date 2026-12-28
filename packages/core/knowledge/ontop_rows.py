@@ -33,6 +33,7 @@ from datetime import date, datetime, timedelta
 import sqlglot
 from sqlglot import exp
 
+from core.knowledge.join_scope import holds_on_newest
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.sql import (
     JoinDayMismatch,
@@ -210,7 +211,7 @@ def _verified_mapping(join: JoinKnowledge, child: TableKnowledge, parent: TableK
         join.pairs, join.parent_conditions
     ):
         return False
-    if proof.parent_partition != parent.latest_partition:
+    if not holds_on_newest(join, parent):
         return False
     child_types = {c.name: c.type for c in child.columns}
     parent_types = {c.name: c.type for c in parent.columns}
