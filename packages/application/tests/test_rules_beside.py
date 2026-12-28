@@ -328,7 +328,7 @@ def test_one_that_stands_over_a_later_reading_keeps_the_rules_it_was_not_kept_wi
     monkeypatch.setattr(module.dc, "read", lambda *_a, **_k: summed(d, "C", asked=[1]))
     records = registered([d, sales(lang, document_id="memo", candidate_id="c1")])
     [found] = reader(SHOP, [d], records)
-    before = found.calculation.model_copy(update={"in_it": []})
+    before = found.calculation.model_copy(update={"in_it": [], "made_from": None})
     assert kept(before.not_in_it) == [(first, [], False)]
     reader.files.items.clear()
     whose_again = ruling_again(reader, lang)
