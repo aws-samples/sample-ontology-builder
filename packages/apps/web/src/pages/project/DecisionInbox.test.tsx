@@ -90,6 +90,64 @@ test('lists all decisions, selects a detail, and opens the selected review', asy
   expect(open).toHaveBeenCalledWith('proposals', 'two');
 });
 
+test('a waiting change shows what the knowledge says now beside what it would say', async () => {
+  const { initialKnowledge } = await import('../../lib/knowledge');
+  const snapshot = initialKnowledge('p');
+  const word = (term: string, meaning: string) => ({
+    term,
+    meaning,
+    synonyms: [],
+    refers: [],
+    source: '',
+    added_by: '',
+    added_at: '',
+  });
+  snapshot.terms = [word('단골', '세 번 넘게 산 손님')];
+  const waiting = (id: string, term: string, meaning: string) => ({
+    id,
+    title: `${term}의 뜻`,
+    status: 'pending' as const,
+    author: 'mina',
+    created_at: '2026-12-01T00:00:00Z',
+    base_version: 1,
+    applied_version: null,
+    decided_by: null,
+    changes: [{ kind: 'term.add' as const, term: word(term, meaning) }],
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        items: [
+          { ...decision('change:a'), kind: 'pending' },
+          { ...decision('change:b'), kind: 'pending' },
+        ],
+        total: 2,
+        next: null,
+      }),
+    ),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DecisionInbox
+        projectId="p"
+        snapshot={snapshot}
+        changes={[
+          waiting('a', '단골', '다섯 번 넘게 산 손님'),
+          waiting('b', '새손님', '처음 산 손님'),
+        ]}
+        onClose={() => {}}
+        onOpen={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  const sides = () => screen.getByRole('region', { name: '무엇이 바뀌나요' });
+  await screen.findByRole('article');
+  expect(sides()).toHaveTextContent('단골지금세 번 넘게 산 손님바뀌면다섯 번 넘게 산 손님');
+  await userEvent.click(screen.getByRole('button', { name: /^Decision change:b/ }));
+  expect(sides()).toHaveTextContent('새손님지금아직 정한 내용이 없습니다.바뀌면처음 산 손님');
+});
+
 test('paging does not remove an in-progress reason and a successful save survives refresh failure', async () => {
   let finish: ((response: Response) => void) | undefined;
   let saved = false;

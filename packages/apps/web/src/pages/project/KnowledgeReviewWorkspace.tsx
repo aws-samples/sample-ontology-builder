@@ -216,6 +216,7 @@ function ReviewWorkspace({
           <DecisionInbox
             projectId={projectId}
             snapshot={snapshot}
+            changes={changes}
             canEdit={canEdit}
             embedded
             onClose={stayInWorkspace}

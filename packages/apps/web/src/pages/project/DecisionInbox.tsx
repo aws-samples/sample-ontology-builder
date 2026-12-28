@@ -31,13 +31,19 @@ import { useProjectAccessEpoch } from '../../lib/useRealtime';
 import {
   knowledgeApi,
   describeMetric,
+  proposalChoices,
+  proposalKey,
+  proposalsOf,
   shownLabel,
   tableTitle,
+  type Change,
+  type ChangeSet,
   type KnowledgeSnapshot,
 } from '../../lib/knowledge';
 import './decision-inbox.css';
 import { DecisionGroup, individualDecision } from './DecisionGroup';
 import { DecisionConsequence } from './DecisionConsequence';
+import { ChangeSides } from './ChangeSides';
 
 import { decisionDisplay, type Decision } from '../../lib/decision-display';
 import { pickKept } from '../../lib/display-text';
@@ -67,6 +73,25 @@ function DecisionFrame({
   );
 }
 
+const isPair = (decision: Decision) => decision.id.startsWith('definition_pair:');
+
+/** The changes a decision would take: its own, its waiting set's, or its proposal's. */
+function decisionChanges(
+  decision: Decision,
+  snapshot: KnowledgeSnapshot | undefined,
+  waiting: ChangeSet[],
+): Change[] {
+  if (decision.changes?.length) return decision.changes;
+  if (decision.kind === 'pending')
+    return waiting.find((set) => `change:${set.id}` === decision.id)?.changes ?? [];
+  if (decision.kind !== 'proposals' || !snapshot) return [];
+  // Which of two definitions is the project's has no old and new side: both are shown.
+  const proposal = proposalsOf(snapshot.tables, snapshot.metrics).find((found) =>
+    [decision.id, ...(decision.aliases ?? [])].includes(proposalKey(found)),
+  );
+  return proposal ? [proposalChoices(proposal).accept] : [];
+}
+
 function DecisionInboxSession({
   projectId,
   onClose,
@@ -74,6 +99,7 @@ function DecisionInboxSession({
   target = '',
   canEdit = true,
   snapshot,
+  changes = [],
   embedded = false,
 }: {
   projectId: string;
@@ -82,6 +108,8 @@ function DecisionInboxSession({
   target?: string;
   canEdit?: boolean;
   snapshot?: KnowledgeSnapshot;
+  /** The project's prepared changes: what a waiting one would write is read from them. */
+  changes?: ChangeSet[];
   embedded?: boolean;
 }) {
   const { t } = useTranslation('review');
@@ -226,7 +254,7 @@ function DecisionInboxSession({
   });
   const presentation = (decision: Decision) => {
     const shown = decisionDisplay(decision, snapshot);
-    const pair = decision.id.startsWith('definition_pair:');
+    const pair = isPair(decision);
     const members =
       decision.group?.count && decision.group.count > 1
         ? decision.group.members.flatMap(
@@ -510,6 +538,12 @@ function DecisionInboxSession({
                     <span className="decision-detail-category">{display.category}</span>
                     <h3 aria-label={display.title}>{display.subject}</h3>
                   </header>
+                  {snapshot && (
+                    <ChangeSides
+                      changes={decisionChanges(current, snapshot, changes)}
+                      snapshot={snapshot}
+                    />
+                  )}
                   <section className="decision-reason">
                     <span className="decision-section-label">{t('worklist.reviewReason')}</span>
                     <p>{display.reason}</p>
@@ -538,11 +572,17 @@ function DecisionInboxSession({
                     </details>
                   )}
                   {current.definitions && <DecisionConsequence decision={current} />}
-                  {current.definitions && (
+                  {(current.definitions || isPair(current)) && (
                     <div className="decision-definition-evidence">
                       {display.metrics.length > 0 && (
                         <section>
-                          <h4>{t('decisionText.currentDefinition')}</h4>
+                          <h4>
+                            {t(
+                              isPair(current)
+                                ? 'decisionText.pairDefinitions'
+                                : 'decisionText.currentDefinition',
+                            )}
+                          </h4>
                           {display.metrics.map((metric) => (
                             <div key={metric.id}>
                               <strong>{shownLabel(metric, metric.name)}</strong>
@@ -557,7 +597,7 @@ function DecisionInboxSession({
                           ))}
                         </section>
                       )}
-                      {current.definitions.documents.map((document) => {
+                      {current.definitions?.documents.map((document) => {
                         const said = pickKept(
                           { label: current.definitions?.word, description: document.meaning },
                           document.texts,
