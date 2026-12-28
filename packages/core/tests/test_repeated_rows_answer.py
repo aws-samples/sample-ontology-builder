@@ -15,6 +15,8 @@ from test_query_semantics import on_duck
 from test_repeated_rows import (
     AGAIN_ROWS,
     COPIES,
+    DESK_ROWS,
+    DESKS,
     MARKED,
     MARKS,
     NOTES,
@@ -33,7 +35,9 @@ from test_repeated_rows import (
     rule,
 )
 from test_spec_edit import Edits
+from test_whole_list import Model
 
+from core.documents.evidence import GivenRule
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import answer
 from core.query.engines import ReplayEngine
@@ -41,7 +45,7 @@ from core.query.path import Path as LaterPath
 from core.query.path import PathAnswer
 from core.query.previous_answer import PreviousAnswer, following, payload
 from core.query.shown_values import NO_VALUE
-from core.query.spec import ConditionTree, QuerySpec
+from core.query.spec import ConditionTree, QuerySpec, RelativePeriod
 
 T = date(2031, 7, 1)
 ASKED = {
@@ -65,21 +69,20 @@ def told(
     question: str = "",
     **more: Any,
 ) -> tuple[Any, Any]:
-    """The answer, and the engine that wrote its spec."""
-    engine = engine or Writes([spec.model_dump(mode="json")])
-    found = answer(
-        question or ASKED[language],
-        view,
-        client=NoModel(),
-        model_id="m",
-        engine=engine,
-        run_sql=on_duck(view, rows),
-        today=T,
-        check=False,
-        response_language=language,
-        **{"later": [LaterPath("direct", direct)], **more},
-    )
-    return found, engine
+    """The answer, and the engine that wrote its spec (none: the `client` given writes it)."""
+    if engine is None and "client" not in more:
+        engine = Writes([spec.model_dump(mode="json")])
+    given = {
+        "client": NoModel(),
+        "model_id": "m",
+        "engine": engine,
+        "run_sql": on_duck(view, rows),
+        "today": T,
+        "check": False,
+        "response_language": language,
+        "later": [LaterPath("direct", direct)],
+    }
+    return answer(question or ASKED[language], view, **(given | more)), engine
 
 
 def of_it(found: Any) -> list[str]:
@@ -247,6 +250,82 @@ def test_the_lines_written_again_with_their_sheets_are_counted_once():
         # Said once, in the document's words and never as the condition code wrote for it.
         assert found.rows == rows and of_it(found) == ["document.rows_once"]
         assert not {"filter.tree", "join.selected"} & {n.code for n in found.notes}
+
+
+# ---- answered, and compiled again -------------------------------------------------------------
+
+BY_DESK = [by(SHEETS, "desk_id")]
+WEST = AGAIN_ROWS | {DESKS: [*DESK_ROWS, ("d3", "west")]}
+
+
+def every_desk() -> KnowledgeSnapshot:
+    """The survey, whose document has every desk listed too."""
+    says = "A table by desk lists every desk. One with no sheet is left empty."
+    listed = GivenRule({"document": "book.md", "kind": "rule", "says": says})
+    listed.groups = True
+    view = known(rule())
+    view._document_rules.append(listed)
+    return view
+
+
+def conditions_said(found: Any) -> list[str]:
+    """What an answer says of the conditions its plan held, after what it says of the rule."""
+    assert of_it(found) == ["document.rows_once"]
+    return [n.code for n in found.notes if n.code.startswith("filter.")]
+
+
+def test_a_table_filled_by_a_second_query_says_of_the_rule_what_the_first_did():
+    """The desk with no sheet is found by another plan, whose words of the condition the code
+    wrote are no more the answer's; what it says of the question's own is."""
+    own = ConditionTree(none_of=[held("state", "X")])
+    for filters, first, said in (([], "3", []), ([own], "2", ["filter.tree", "filter.tree_null"])):
+        spec = asked(count(), dimensions=BY_DESK, filters=filters)
+        found, _ = told(spec, every_desk(), WEST, client=Model(spec))
+        assert sorted(found.rows, key=str) == [["d1", first], ["d2", "3"], ["d3", None]]
+        assert "document.whole_list" in [n.code for n in found.notes]
+        assert conditions_said(found) == said
+
+
+def test_a_table_kept_filled_by_the_question_after_it_says_so_too():
+    spec = asked(count(), dimensions=BY_DESK)
+    first, _ = told(spec, every_desk(), WEST, client=Model(spec))
+    before = PreviousAnswer(
+        question=ASKED["en"], engine="queryspec", sql=first.sql, spec=first.spec
+    )
+    listed = [by(SHEETS, "desk_id", fill=True)]
+    with following(before):
+        then, _ = told(asked(count(), dimensions=listed), every_desk(), WEST)
+    assert sorted(then.rows, key=str) == [["d1", "3"], ["d2", "3"], ["d3", None]]
+    assert then.spec.dimensions[0].blank and conditions_said(then) == []
+
+
+def test_days_counted_again_to_the_newest_say_so_too():
+    """No sheet is of the month before the day asked on: of the month to the newest one, three
+    are of a number that has several, and one of them is counted."""
+    ends = {"newest_date": "2031-06-01", "earliest_date": "2031-05-01"}
+    tables = [t.model_copy(update=ends) if t.id == SHEETS else t for t in SURVEY.tables]
+    month = RelativePeriod(relative="last_n_months", n=1)
+    found, _ = told(
+        asked(count(), period_relative=month),
+        known(rule(), view=SURVEY.model_copy(update={"tables": tables})),
+        question="How many sheets were there in the last month?",
+        today=date(2031, 8, 1),
+        count_to_the_data=True,
+    )
+    assert (found.engine, found.rows) == ("queryspec", [["5"]])
+    assert "period.counted_to_data" in [n.code for n in found.notes]
+    assert conditions_said(found) == []
+
+
+def test_an_answer_doubted_and_written_again_says_so_too():
+    """Doubted by the review, and again with the documents' rules in hand."""
+    doubt = {"answers": False, "problem": "the sheets are of all desks", "kind": "figure"}
+    spec = asked(count(), dimensions=BY_DESK)
+    model = Model(asked(count()), spec, reviews=[doubt, doubt])
+    found, _ = told(spec, client=model, check=True)
+    assert len(model.wrote) == 2 and sorted(found.rows) == [["d1", "3"], ["d2", "3"]]
+    # What is sent back is the spec as its writer wrote it.
+    assert "one_row" not in str(model.wrote[1]["messages"]) and conditions_said(found) == []
 
 
 def test_what_a_plan_says_of_the_question_s_own_conditions_is_still_said():

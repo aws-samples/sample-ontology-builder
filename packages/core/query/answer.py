@@ -2660,7 +2660,10 @@ def _spec_path(
                 partial(whole_list.read_listing, client, model_id, question, answered),
             )
             if every is not None:
-                spec, compiled, rows, said = every.spec, every.ready, every.rows, every.said
+                # What this plan says of a rule's condition the rule's own note says, as before.
+                noted = repeated_rows.left_said(every.ready.notes, compiled.notes)
+                compiled = replace(every.ready, notes=noted) if spec.counted_once else every.ready
+                spec, rows, said = every.spec, every.rows, every.said
                 result.spec, result.said = spec, said_before
                 shown = _shown(result, spec, compiled, state.snapshot, period_said, reading, scoped)
                 result.notes.append(every.ruled)

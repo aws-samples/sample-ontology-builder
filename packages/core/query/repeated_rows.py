@@ -282,8 +282,6 @@ class _Places:
         """Whether the rows of `table` read of each thing counted (`of`: what it is, where said)
         may be tied to a row left out here: of two sheets of one number a query is made of one,
         and it is not told of the other."""
-        if table == self.rule.table:
-            return False
         above = _belong_to(self.snapshot, table)
         if of is not None and self.rule.table not in _belong_to(self.snapshot, of) | {of}:
             return False  # of the desk of either
