@@ -1,6 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion, type Variants } from 'motion/react';
 import { Check, ChevronRight, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ThinkingMark } from '../../components/ThinkingIndicator';
 import './current-stage.css';
 
@@ -87,8 +87,17 @@ function Mark({ state }: { state: 'now' | 'done' | 'failed' }) {
  * faster than that are not queued: the view moves on to the latest. A reader who asks for
  * less motion sees a plain cross-fade (MotionConfig reducedMotion="user").
  * `announce` is said politely when the stage changes, at once, whatever is on screen.
+ * `beside` comes with the turn's one line, before it: what can be done with the answer.
  */
-export function CurrentStage({ shown, announce }: { shown: StageItem; announce: string }) {
+export function CurrentStage({
+  shown,
+  announce,
+  beside,
+}: {
+  shown: StageItem;
+  announce: string;
+  beside?: ReactNode;
+}) {
   const still = useReducedMotion();
   const [held, setHeld] = useState(shown);
   const same = shown.key === held.key;
@@ -210,7 +219,10 @@ export function CurrentStage({ shown, announce }: { shown: StageItem; announce: 
                 ))}
               </>
             ) : (
-              <Settled item={view} />
+              <div className="current-stage-row">
+                {beside}
+                <Settled item={view} />
+              </div>
             )}
           </motion.div>
         </AnimatePresence>

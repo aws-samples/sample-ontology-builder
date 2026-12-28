@@ -7,12 +7,15 @@ import type { Question } from '../../lib/questions';
 import type { LiveTurn } from '../../lib/agentProgress';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import type { Exchange } from './agent-thread';
+import { AnswerCopy } from './AnswerCopy';
+import type { AnswerParts } from './answer-copy';
 import { AnswerSlot } from './AnswerSlot';
 import { hasAnswerDetails } from './answer-details';
 import { AgentCalculationContext, AgentTurnPanel } from './AgentTurnPanel';
 import { ClarificationGroup } from './ClarificationGroup';
 import { clarificationOffer, isPendingClarification } from './clarification-batch';
 import { questionLabels } from './question-labels';
+import { repeatedNotice } from './host-reply';
 import { emptyResultItems } from './result-summary';
 import { EmptyResults } from './EmptyResults';
 import type { RequestResultsPlan } from './request-results';
@@ -50,6 +53,7 @@ export function AgentExchange({
   requestChoosing = false,
   requestWork,
   responseHost,
+  groupAnswer,
   consolidated,
   questionOrder,
   ...shared
@@ -76,6 +80,8 @@ export function AgentExchange({
   };
   /** Consolidated requests place each reply after the shared result cards. */
   responseHost?: HTMLElement | null;
+  /** The whole answer of a consolidated request, on the last exchange it was asked in. */
+  groupAnswer?: AnswerParts;
   consolidated?: Pick<RequestResultsPlan, 'resultIds' | 'conditionIds'>;
   questionOrder?: ReadonlyMap<string, number>;
 }) {
@@ -176,35 +182,7 @@ export function AgentExchange({
     !draftIsConsumed(prefaces, draft, draftBefore)
       ? { ...turn, draft }
       : turn;
-  // A direct reply can repeat a child engine's host notice as its final prose.
-  // Keep the original records; only a whole, structured notice is localized.
-  const hostNote =
-    readable && question.status === 'chat' && (!turn || turn.status === 'completed')
-      ? results
-          .filter((result) => !result.withheld && !result.cancel_requested)
-          .flatMap((result) => result.answer?.notes ?? [])
-          .find(
-            (note) =>
-              note.code !== 'text' &&
-              !note.code.startsWith('text.') &&
-              note.text === question.answer?.message,
-          )
-      : undefined;
-  const refusedChild =
-    readable && question.status === 'chat' && (!turn || turn.status === 'completed')
-      ? results.find(
-          (result) =>
-            !result.withheld &&
-            !result.cancel_requested &&
-            result.answer?.refusal &&
-            (result.answer.message === question.answer?.message ||
-              result.error === question.answer?.message),
-        )
-      : undefined;
-  const hostRefusal =
-    refusedChild?.answer?.refusal && question.answer?.message
-      ? { ...refusedChild.answer.refusal, text: question.answer.message }
-      : undefined;
+  const repeated = readable ? repeatedNotice(question, turn, results) : {};
   // Current stored children win over every cached result, including a new pending,
   // clarified or withheld state. Retain the prior arrival order for settled results.
   const early = certifiedResults(question, turn, results, live);
@@ -317,14 +295,29 @@ export function AgentExchange({
       replyFailed={replyFailedFor === result.id}
     />
   );
+  // An answer can be copied once it is whole. A consolidated request's is whole only with
+  // its last reply, after the shared results.
+  const whole: AnswerParts | undefined =
+    groupAnswer ??
+    (responseHost === undefined && settled && !holdResults && !requestWork
+      ? {
+          exchanges: [{ question, turn, results }],
+          results: [question, ...shown],
+          snapshot: shared.snapshot,
+        }
+      : undefined);
+  const copy = whole &&
+    turn?.status !== 'waiting' &&
+    question.status !== 'running' &&
+    !question.withheld &&
+    !turn?.withheld && <AnswerCopy {...whole} />;
   const response = (
     <>
       {responseBelow && !holdReply && (
         <AnswerSlot
           {...shared}
           question={question}
-          hostNote={hostNote}
-          hostRefusal={hostRefusal}
+          {...repeated}
           turn={responseTurn}
           live={turn?.withheld ? undefined : live}
           embedded
@@ -356,13 +349,55 @@ export function AgentExchange({
         )}
     </>
   );
+  // The work comes last, under all it has shown (its words, the results as they arrive, the
+  // reply): read top to bottom, in the order it happened. Settled, its one line stays there,
+  // under the reply, and what can be done with the answer comes with it.
+  const end = (
+    <>
+      {persistentProgress && turn && (
+        <AgentTurnPanel
+          persistent
+          turn={
+            question.cancel_requested
+              ? { ...(requestWork?.turn ?? turn), cancel_requested: true }
+              : requestChoosing && !requestWork && turn.status === 'completed'
+                ? // Said as waiting for the choice, never as loading or done.
+                  { ...turn, status: 'waiting' }
+                : (requestWork?.turn ?? turn)
+          }
+          forceActive={
+            awaitingResults ||
+            Boolean(requestWork) ||
+            (question.status === 'running' && turn.status === 'completed' && !needsChoice)
+          }
+          awaitingResults={awaitingResults}
+          workQuestion={requestWork?.question}
+          previewContent={
+            previews.length > 0 &&
+            previews.map((preview) => (
+              <CalculationPreview
+                key={`${preview.id}:${preview.calculation_preview!.id}`}
+                question={preview}
+                snapshot={shared.snapshot}
+              />
+            ))
+          }
+          live={requestWork ? requestWork.live : live}
+          connection={requestWork ? requestWork.connection : shared.connection}
+          onResume={() => shared.act.resume(requestWork?.turn?.id ?? question.id)}
+          onOpenProgress={openProgress}
+          beside={copy}
+        />
+      )}
+      {!(persistentProgress && turn) && copy}
+    </>
+  );
   return (
     <div ref={timingRef} className="agent-exchange" data-turn={turn ? question.id : undefined}>
       <AnswerSlot
         {...shared}
         question={question}
-        hostNote={hostNote}
-        hostRefusal={hostRefusal}
+        {...repeated}
         showAppliedAnswer={!applied.size && !consolidated?.conditionIds.has(question.id)}
         choiceHost={choiceHost}
         turn={turn}
@@ -495,43 +530,7 @@ export function AgentExchange({
       {responseHost === undefined
         ? response
         : responseHost && createPortal(response, responseHost, question.id)}
-      {/* The work comes last, under all it has shown (its words, the results as they
-          arrive, the reply): read top to bottom, in the order it happened. Settled, its one
-          line stays there, under the reply. */}
-      {persistentProgress && turn && (
-        <AgentTurnPanel
-          persistent
-          turn={
-            question.cancel_requested
-              ? { ...(requestWork?.turn ?? turn), cancel_requested: true }
-              : requestChoosing && !requestWork && turn.status === 'completed'
-                ? // Said as waiting for the choice, never as loading or done.
-                  { ...turn, status: 'waiting' }
-                : (requestWork?.turn ?? turn)
-          }
-          forceActive={
-            awaitingResults ||
-            Boolean(requestWork) ||
-            (question.status === 'running' && turn.status === 'completed' && !needsChoice)
-          }
-          awaitingResults={awaitingResults}
-          workQuestion={requestWork?.question}
-          previewContent={
-            previews.length > 0 &&
-            previews.map((preview) => (
-              <CalculationPreview
-                key={`${preview.id}:${preview.calculation_preview!.id}`}
-                question={preview}
-                snapshot={shared.snapshot}
-              />
-            ))
-          }
-          live={requestWork ? requestWork.live : live}
-          connection={requestWork ? requestWork.connection : shared.connection}
-          onResume={() => shared.act.resume(requestWork?.turn?.id ?? question.id)}
-          onOpenProgress={openProgress}
-        />
-      )}
+      {groupAnswer ? responseHost && createPortal(end, responseHost, `${question.id}:end`) : end}
     </div>
   );
 }

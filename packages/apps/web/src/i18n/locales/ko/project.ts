@@ -231,6 +231,17 @@ export default {
     cannotAnswer: '지금 지식으로는 답할 수 없습니다.',
     internalError: '이 질문을 계산하는 중 내부 오류가 났습니다. 오류는 기록되었습니다.',
     failed: '답을 만들지 못했습니다. {{error}}',
+    copy: {
+      action: '답변 복사',
+      done: '복사했습니다',
+      failed: '복사하지 못했습니다. 글을 선택해 복사해 주세요.',
+      // Lines written into what is copied, read by whoever it is pasted for.
+      line: '{{label}}: {{value}}',
+      counted: '전체 {{total}}행 가운데 {{shown}}행만 담았습니다.',
+      newest: '가장 최근 {{shown}}행만 담았습니다. 그 전의 행이 더 있습니다.',
+      first: '{{shown}}행까지만 담았습니다. 전체는 이보다 많습니다.',
+      sources: '출처: {{documents}}',
+    },
     stopped: '중지됨',
     stoppedNote: '이 질문은 답을 만들기 전에 중지했습니다.',
     // Why an answer is not shown (Question.withheld, application/questions/answer_scope.py).

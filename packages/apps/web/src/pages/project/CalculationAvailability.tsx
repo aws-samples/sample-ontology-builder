@@ -15,13 +15,18 @@ export function recountNote(answer: Answer): Note | undefined {
   );
 }
 
-export function CalculationAvailability({ answer }: { answer: Answer }) {
-  const { t } = useTranslation('notes');
+/** What of the period asked for the data holds, and the period counted instead, if any. */
+export function availabilityNotes(answer: Answer): Note[] {
   const recounted = recountNote(answer);
   const notes = answer.notes.filter((note) =>
     ['period.no_data', 'period.no_data_before', 'period.covered_until'].includes(note.code),
   );
-  if (recounted) notes.push(recounted);
+  return recounted ? [...notes, recounted] : notes;
+}
+
+export function CalculationAvailability({ answer }: { answer: Answer }) {
+  const { t } = useTranslation('notes');
+  const notes = availabilityNotes(answer);
   if (!notes.length) return null;
   return (
     <div className="answer-availability">

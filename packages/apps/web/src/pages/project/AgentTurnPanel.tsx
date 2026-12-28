@@ -29,6 +29,7 @@ export function AgentTurnPanel({
   previewContent,
   workQuestion,
   awaitingResults = false,
+  beside,
 }: {
   turn: AgentTurn;
   onResume: () => void;
@@ -45,6 +46,8 @@ export function AgentTurnPanel({
   workQuestion?: Question;
   /** The model finished, but the conversation is still loading its result records. */
   awaitingResults?: boolean;
+  /** What can be done with the answer, on the row of the settled turn's one line. */
+  beside?: ReactNode;
 }) {
   const { t } = useTranslation('agent');
   const active =
@@ -129,6 +132,7 @@ export function AgentTurnPanel({
         <CurrentStage
           shown={shown}
           announce={shown.kind === 'stage' ? `${name} · ${description}` : settled.text}
+          beside={beside}
         />
         {active && previewContent && <CheckedCalculations>{previewContent}</CheckedCalculations>}
         {recovery}

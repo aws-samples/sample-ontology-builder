@@ -627,6 +627,9 @@ export function Conversation({
                 progressIndex.familyKey(exchange.question) ?? '',
               );
               const ownsFamily = family?.owner.id === exchange.question.id;
+              const endedGroup = resultGroups.find(
+                (group) => group.afterId === exchange.question.id,
+              );
               const selectionFamily =
                 ownsFamily &&
                 !turns.some((turn) => turn.withheld && family.requestIds.includes(turn.id))
@@ -661,6 +664,17 @@ export function Conversation({
                     choicesHidden={clarificationBusy}
                     responseHost={
                       responseGroup ? (responseHosts.get(responseGroup) ?? null) : undefined
+                    }
+                    groupAnswer={
+                      endedGroup && {
+                        exchanges: exchanges.filter(
+                          ({ question }) =>
+                            responseGroups.get(progressIndex.familyKey(question) ?? '') ===
+                            endedGroup.id,
+                        ),
+                        results: endedGroup.plan.questions,
+                        snapshot: knowledge.data?.snapshot,
+                      }
                     }
                     requestHeader={
                       ownsFamily ? (

@@ -239,6 +239,16 @@ export default {
     internalError:
       'An internal error occurred while computing this question. It has been recorded.',
     failed: 'Could not make an answer. {{error}}',
+    copy: {
+      action: 'Copy answer',
+      done: 'Copied',
+      failed: "Couldn't copy. Select the text and copy it.",
+      line: '{{label}}: {{value}}',
+      counted: '{{shown}} of {{total}} rows are included.',
+      newest: 'Only the newest {{shown}} rows are included. There are earlier ones.',
+      first: 'Only {{shown}} rows are included. There are more.',
+      sources: 'Sources: {{documents}}',
+    },
     stopped: 'Stopped',
     stoppedNote: 'This question was stopped before its answer was made.',
     // Why an answer is not shown (Question.withheld, application/questions/answer_scope.py).

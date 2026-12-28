@@ -10,3 +10,10 @@
   font-weight: 600;
   line-height: 1.5;
 }
+
+/* The replies of a grouped request and their last row, spaced as in any exchange. */
+.request-replies {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}

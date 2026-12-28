@@ -234,6 +234,16 @@ export default {
     cannotAnswer: '現在のナレッジでは回答できません。',
     internalError: 'この質問の計算中に内部エラーが発生しました。エラーは記録されています。',
     failed: '回答を作成できませんでした。{{error}}',
+    copy: {
+      action: '回答をコピー',
+      done: 'コピーしました',
+      failed: 'コピーできませんでした。文章を選択してコピーしてください。',
+      line: '{{label}}：{{value}}',
+      counted: '全{{total}}行のうち{{shown}}行だけを含みます。',
+      newest: '最新の{{shown}}行だけを含みます。それより前の行もあります。',
+      first: '{{shown}}行までを含みます。全体はこれより多くあります。',
+      sources: '出典：{{documents}}',
+    },
     stopped: '中止しました',
     stoppedNote: 'この質問は回答の作成前に中止しました。',
     // Why an answer is not shown (Question.withheld, application/questions/answer_scope.py).

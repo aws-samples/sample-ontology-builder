@@ -1,7 +1,6 @@
-import { CalculationAvailability, recountNote } from './CalculationAvailability';
+import { CalculationAvailability } from './CalculationAvailability';
 import { Fallthroughs } from './AnswerFallthroughs';
 import { hasAnswerDetails } from './answer-details';
-import { relatedRecordsPopulation } from '../../lib/answer-population';
 import { AnswerPopulation } from './AnswerPopulation';
 import { AnswerWordingProject, useAnswerWording } from './AnswerWording';
 import {
@@ -61,7 +60,6 @@ import './answer-chat.css';
 import './answer-process.css';
 import '../../components/popup-scroll.css';
 import { useGrownOnce } from '../../lib/grown-once';
-import { jobError } from '../../lib/jobs';
 import { withheldReason } from '../../lib/questions';
 import { DocumentAnswerCard } from './DocumentAnswerCard';
 import {
@@ -69,19 +67,15 @@ import {
   documentReferences,
   type DocumentReferenceSelection,
 } from './document-references';
-import { sayNote, sayNoteText, type Note } from '../../lib/notes';
-import { serverMessage } from '../../lib/server-messages';
-import { sayRefusal, type HostRefusal } from '../../lib/refusals';
+import { answerProblem, unavailableData } from './answer-problem';
+import { hostReply, type RepeatedNotice } from './host-reply';
+import { resultForm } from './result-form';
 import { RefineTimeQuestion } from './RefineTimeQuestion';
 import { currentAnswerDoubt, outcomeOfAnswer } from '../../lib/answer-quality';
 import { questionLabels } from './question-labels';
 import { AnswerFeedback } from './AnswerFeedback';
 import { AnswerFix } from './AnswerFix';
 import { AnswerAssumptions } from './AnswerAssumptions';
-
-/** Rows few enough that the table is the answer even under a chart. */
-// What a period with no rows is said as (the answer's note codes).
-const NO_DATA_NOTES = ['period.no_data', 'period.no_data_before'];
 
 /** The same question asked again (a stopped or failed one). */
 function AskAgain({ onAsk }: { onAsk: () => void }) {
@@ -94,6 +88,7 @@ function AskAgain({ onAsk }: { onAsk: () => void }) {
   );
 }
 
+/** Rows few enough that the table is the answer even under a chart. */
 const SMALL_TABLE_ROWS = 12;
 
 /** A few measures share a row, but that alone establishes neither a scale nor a part–whole relation. */
@@ -131,7 +126,7 @@ function ReviewDetails({ active, children }: { active: boolean; children: ReactN
   );
 }
 
-/** The host's recorded recount period, never inferred from a figure or explanation. */
+/** One result, in the form its answer has (result-form). */
 export function CalculationResult({
   answer,
   snapshot,
@@ -155,27 +150,17 @@ export function CalculationResult({
   );
   // Drawn grown once in this tab: the thread read again does not grow its bars again.
   const grown = useGrownOnce(`card-data:${answer.question}:${answer.sql ?? ''}`);
-  if (outcomeOfAnswer(answer) === 'unconfirmed' && !answer.rows.length)
+  const form = resultForm(answer, formats);
+  if (form === 'unconfirmed')
     return (
       <p className="answer-empty" data-quality="unconfirmed">
         {t('answer.unconfirmedEmpty')}
       </p>
     );
-  // A zero aggregate over unloaded days is not zero activity. The availability notice
-  // carries this result; its SQL and exact stored rows remain available in the desk.
-  if (
-    answer.notes.some((note) => NO_DATA_NOTES.includes(note.code)) &&
-    !recountNote(answer) &&
-    answer.rows.every((row) => row.every((value) => value === null || Number(value) === 0))
-  )
-    return null;
-  if (!answer.rows.length)
-    return relatedRecordsPopulation(answer) ? null : (
-      <p className="answer-empty">{t('answer.empty')}</p>
-    );
-
+  if (form === 'beside') return null;
+  if (form === 'empty') return <p className="answer-empty">{t('answer.empty')}</p>;
   // Add the exact value only when the large figure abbreviates or rounds it.
-  if (answer.rows.length === 1 && answer.columns.length === 1) {
+  if (form === 'figure') {
     const [value] = answer.rows[0];
     const short = cellText(value, formats[0]);
     const full = cellText(value, formats[0], true);
@@ -187,17 +172,7 @@ export function CalculationResult({
       </div>
     );
   }
-
-  // One row of a few measures and nothing else (two user counts, say): figures side by side,
-  // not a table of one row whose every bar is full.
-  if (
-    answer.rows.length === 1 &&
-    answer.columns.length >= 2 &&
-    answer.columns.length <= 4 &&
-    formats.every((f) => f.kind === 'measure' && f.numeric)
-  ) {
-    return <Figures answer={answer} formats={formats} />;
-  }
+  if (form === 'figures') return <Figures answer={answer} formats={formats} />;
 
   return (
     <>
@@ -455,10 +430,6 @@ function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
  * reply, a question asked back, a refusal, a failure), is said in the conversation as
  * prose, as a person would.
  */
-/** The refusal codes of the plan's own mistake on a question (core/query/answer.py). */
-const PLAN_MISTAKES = new Set(['plan.crash', 'plan.render_mismatch']);
-const RECORD_SCOPE_REFUSALS = new Set(['records.source_required', 'records.population_unverified']);
-
 export function inCard(question: Question): boolean {
   return question.status === 'answered' && Boolean(question.answer);
 }
@@ -537,9 +508,7 @@ function AnswerCardContent({
   proseBelow?: string;
   beforeResponse?: ReactNode;
 }) {
-  const { t } = useTranslation('project');
-  const { t: tn } = useTranslation('notes');
-  const { t: tr } = useTranslation('refusals');
+  const { t } = useTranslation(['project', 'notes', 'refusals']);
   const language = locale();
   const snapshot = useMemo(
     () => answerKnowledgeLanguage(recordedSnapshot, language),
@@ -590,29 +559,8 @@ function AnswerCardContent({
     dialogId: documentDialogId,
     onSelect: setSelectedDocumentId,
   };
-  // The plan's own mistake (core/query/answer.py _PLAN_CRASHED) is said as what it is, in
-  // the reader's language: an internal error, kept with the question.
-  const crashed = PLAN_MISTAKES.has(answer?.refusal?.code ?? '');
-  // Days the data holds none of are a notice, not a problem: refused coded as such since
-  // 2026-12-08 (core/query/answer.py), the note alone before.
-  const unavailableData =
-    question.status === 'not_answerable' &&
-    (!answer?.refusal || NO_DATA_NOTES.includes(answer.refusal.code)) &&
-    answer?.notes.find((note) => NO_DATA_NOTES.includes(note.code));
-  const diagnostic = jobError(sayNoteText(tn, question.error, answer?.notes ?? []));
-  const refusal = sayRefusal(tr, answer?.refusal);
-  const problem = RECORD_SCOPE_REFUSALS.has(answer?.refusal?.code ?? '')
-    ? t('answer.recordScopeUnverified')
-    : unconfirmed && question.status === 'not_answerable'
-      ? t('answer.unconfirmedEmpty')
-      : crashed
-        ? t('answer.internalError')
-        : (refusal ??
-          (unavailableData
-            ? sayNote(tn, unavailableData)
-            : question.status === 'not_answerable'
-              ? diagnostic || t('answer.cannotAnswer')
-              : t('answer.failed', { error: diagnostic })));
+  const noData = unavailableData(question);
+  const problem = answerProblem(question);
   // The words a reply in words alone says: what follows them comes in once they have.
   const words = question.withheld
     ? t(`answer.withheld.${withheldReason(question.withheld)}`)
@@ -922,10 +870,8 @@ function AnswerCardContent({
           </div>
         ) : question.status === 'chat' ? null : (
           <>
-            <p
-              className={unavailableData || unconfirmed ? 'answer-availability' : 'answer-problem'}
-            >
-              {unavailableData || unconfirmed ? (
+            <p className={noData || unconfirmed ? 'answer-availability' : 'answer-problem'}>
+              {noData || unconfirmed ? (
                 <Info size={16} aria-hidden="true" />
               ) : (
                 <AlertTriangle size={15} aria-hidden="true" />
@@ -985,11 +931,8 @@ function AnswerCardContent({
   );
 }
 
-type PresentedAnswerProps = Parameters<typeof AnswerCardContent>[0] & {
-  onContentReady?: (ready: boolean) => void;
-  hostNote?: Note;
-  hostRefusal?: HostRefusal;
-};
+type PresentedAnswerProps = Parameters<typeof AnswerCardContent>[0] &
+  RepeatedNotice & { onContentReady?: (ready: boolean) => void };
 
 function ContentReady({ ready, onReady }: { ready: boolean; onReady?: (ready: boolean) => void }) {
   useLayoutEffect(() => {
@@ -1005,33 +948,17 @@ export function AnswerCard({
   ...props
 }: PresentedAnswerProps) {
   const projectId = useContext(AnswerWordingProject);
-  const { t: tn } = useTranslation('notes');
-  const { t: tr } = useTranslation('refusals');
-  const message = props.question.answer?.message ?? '';
-  const terminal =
-    props.question.status === 'chat' &&
-    !props.question.withheld &&
-    !props.question.cancel_requested &&
-    (!props.agent ||
-      (props.agent.turn.status === 'completed' &&
-        !props.agent.turn.withheld &&
-        !props.agent.turn.cancel_requested &&
-        !props.agent.turn.published_sections?.length));
-  const hostReply = terminal
-    ? hostNote && hostNote.text === message
-      ? sayNote(tn, hostNote)
-      : ((hostRefusal?.text === message ? sayRefusal(tr, hostRefusal) : undefined) ??
-        serverMessage(message))
-    : undefined;
+  useTranslation(['notes', 'refusals']);
+  const notice = hostReply(props.question, props.agent?.turn, { hostNote, hostRefusal });
   // Canonical host notices need no model wording pass, even in an older conversation.
   return projectId &&
-    hostReply === undefined &&
+    notice === undefined &&
     !props.hideAnswer &&
     props.agent?.mode !== 'preface' ? (
     <TranslatedAnswerCard {...props} projectId={projectId} onContentReady={onContentReady} />
   ) : (
     <>
-      <AnswerCardContent {...props} hostReply={hostReply} />
+      <AnswerCardContent {...props} hostReply={notice} />
       <ContentReady ready onReady={onContentReady} />
     </>
   );

@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, type ReactNode } from 'react';
+import type { CopyNode } from '../lib/copied-answer';
 import type { TextMark } from './markdown-marks';
 
 const loadMarkdown = () => import('./markdown-render');
@@ -7,6 +8,11 @@ const MarkdownRender = lazy(loadMarkdown);
 /** Start loading the parser while the question is being processed. */
 export function preloadMarkdown() {
   void loadMarkdown().catch(() => {});
+}
+
+/** What reads the same markdown into a plain tree, for what is copied out of the screen. */
+export async function markdownReader(): Promise<(text: string) => CopyNode[]> {
+  return (await loadMarkdown()).markdownTree;
 }
 
 /**

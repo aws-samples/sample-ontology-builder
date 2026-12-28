@@ -57,6 +57,9 @@ export function toNumber(value: string | null | undefined): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
+/** From here a number is written in a short unit. */
+export const SHORT_FROM = 1e5;
+
 /**
  * Large numbers in the screen's own units, three significant digits:
  * 24799765699 -> "248억" / "248億" / "24.8B"; below 100,000 in full: 9300 -> "9,300";
@@ -65,11 +68,19 @@ export function toNumber(value: string | null | undefined): number | null {
 export function compactKo(value: number, reading: Reading = 'number'): string {
   if (reading === 'usd') return usd(value);
   if (reading === 'percent') return percentText(value, 3, 0);
-  if (Math.abs(value) >= 1e5) {
+  if (Math.abs(value) >= SHORT_FROM) {
     return numberFormat({ notation: 'compact', maximumSignificantDigits: 3 }).format(value);
   }
   if (Number.isInteger(value)) return whole().format(value);
   return Math.abs(value) >= 1 ? decimal().format(value) : significant(3).format(value);
+}
+
+/**
+ * A large number in full, for text that leaves the screen: 184203100.5 -> "184,203,100.5".
+ * Two decimals at most, as the screen writes one: 670896.4000000004 -> "670,896.4".
+ */
+export function wholeDigits(value: string): string {
+  return numericText(value) ? decimal().format(value) : value;
 }
 
 /** Full digits with separators, for a tooltip or a table cell. */

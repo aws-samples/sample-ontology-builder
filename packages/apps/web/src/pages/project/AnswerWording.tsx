@@ -1,6 +1,6 @@
 import { keys } from '../../lib/query-keys';
 import { createContext } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { request } from '../../lib/api';
 import { locale, type Language } from '../../i18n';
 import type { Question } from '../../lib/questions';
@@ -55,6 +55,20 @@ export function applyWording(question: Question, fields: Record<string, string>)
       })),
     },
   };
+}
+
+/** A question in the words its card shows it in: translated, once that has come. */
+export function wordedQuestion(
+  client: QueryClient,
+  projectId: string,
+  question: Question,
+): Question {
+  const language = locale();
+  if (!needsWording(question, language)) return question;
+  const read = client.getQueryData<Wording>(
+    keys.answerWording(projectId, question.id, language, answerTexts(question)),
+  );
+  return read ? applyWording(question, read.translated) : question;
 }
 
 export function useAnswerWording(projectId: string, question: Question) {

@@ -138,6 +138,15 @@
   color: var(--warning-ink);
 }
 
+/* What can be done with the answer, then how it was made; one under the other when narrow. */
+.current-stage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 18px;
+  min-width: 0;
+}
+
 .current-stage-settled {
   display: flex;
   align-items: center;
@@ -163,6 +172,8 @@ button.current-stage-settled {
   border-radius: var(--radius-xs);
   background: none;
   font: inherit;
+  /* The same line whether it opens something or not. */
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 

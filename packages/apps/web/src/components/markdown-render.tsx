@@ -2,6 +2,7 @@ import {
   Children,
   cloneElement,
   createContext,
+  Fragment,
   isValidElement,
   useContext,
   useMemo,
@@ -11,6 +12,7 @@ import {
 import Markdown, { type Components } from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
+import { el, type CopyNode } from '../lib/copied-answer';
 import { rehypeMarks, type TextMark } from './markdown-marks';
 import './ui.css';
 import './streaming-text.css';
@@ -221,4 +223,32 @@ export default function MarkdownRender({
       </PassageReveal.Provider>
     </AnimateWords.Provider>
   );
+}
+
+/**
+ * The same reading of the same markdown, as a plain tree for the clipboard: what may be
+ * followed or fetched is decided as above, and an image leaves only its words.
+ */
+export function markdownTree(text: string): CopyNode[] {
+  // Without components of its own the library gives elements of plain HTML names.
+  const read = Markdown({
+    children: text,
+    remarkPlugins: [[remarkGfm, GFM], remarkCjkFriendly],
+    skipHtml: true,
+    urlTransform: followable,
+  });
+  const nodes = (from: ReactNode): CopyNode[] =>
+    Children.toArray(from).flatMap((node): CopyNode[] => {
+      // A lone line break only sets the source's blocks and lines apart.
+      if (typeof node === 'string') return node === '\n' ? [] : [node];
+      if (
+        !isValidElement<{ children?: ReactNode; href?: string; start?: number; alt?: string }>(node)
+      )
+        return [];
+      const { children, href, start, alt } = node.props;
+      if (node.type === Fragment) return nodes(children);
+      if (node.type === 'img') return alt ? [alt] : [];
+      return [el(String(node.type), nodes(children), { href: href || undefined, start })];
+    });
+  return nodes(read);
 }

@@ -1,0 +1,79 @@
+/* The last row under an answer: copy it, and beside it how it was made (CurrentStage). */
+.answer-copy,
+.answer-copy > button {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.answer-copy > button {
+  gap: 7px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: start;
+  cursor: pointer;
+  transition: color 160ms var(--ease-out);
+}
+
+.answer-copy > button > svg {
+  flex: none;
+}
+
+.answer-copy > button:hover {
+  color: var(--ink);
+}
+
+.answer-copy > button:focus-visible {
+  outline: 1px solid var(--brand);
+  outline-offset: 3px;
+}
+
+.answer-copy > button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.answer-copy > button[data-state='done'] {
+  color: var(--success-ink);
+}
+
+.answer-copy > button[data-state='failed'] {
+  color: var(--warning-ink);
+}
+
+.answer-copy-labels {
+  display: inline-grid;
+}
+
+.answer-copy-labels > span {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+.answer-copy-labels > span[aria-hidden='false'] {
+  visibility: visible;
+  animation: answer-copy-said 180ms var(--ease-out);
+}
+
+@keyframes answer-copy-said {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .answer-copy > button {
+    transition: none;
+  }
+
+  .answer-copy-labels > span[aria-hidden='false'] {
+    animation: none;
+  }
+}

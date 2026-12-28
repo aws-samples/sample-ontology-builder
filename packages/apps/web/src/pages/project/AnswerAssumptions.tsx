@@ -1,7 +1,7 @@
 import { CircleAlert, Scale } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Answer } from '../../lib/questions';
-import { sayNote } from '../../lib/notes';
+import { sayNote, type Note } from '../../lib/notes';
 
 // What an answer rests on that the reader must see beside its figures, not only in its
 // notes: a proposal the person agreed to, computed with as this analysis's assumption
@@ -14,10 +14,15 @@ export const READ_AS = 'word.read_as';
 export const READ_BY = 'word.read_by';
 export const LEFT_OUT = 'answer.figure_left_out';
 
+export const assumedNotes = (answer: Answer): Note[] =>
+  answer.notes.filter((note) => [ASSUMED, READ_AS, READ_BY].includes(note.code));
+export const leftOutNotes = (answer: Answer): Note[] =>
+  answer.notes.filter((note) => note.code === LEFT_OUT);
+
 export function AnswerAssumptions({ answer }: { answer: Answer }) {
   const { t } = useTranslation('notes');
-  const assumed = answer.notes.filter((note) => [ASSUMED, READ_AS, READ_BY].includes(note.code));
-  const leftOut = answer.notes.filter((note) => note.code === LEFT_OUT);
+  const assumed = assumedNotes(answer);
+  const leftOut = leftOutNotes(answer);
   if (!assumed.length && !leftOut.length) return null;
   return (
     <>
