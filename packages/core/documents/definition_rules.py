@@ -73,9 +73,18 @@ class Rule(NamedTuple):
     # Whether its document says by it a step of the computing (`of_steps`): the unit values are
     # kept in, what one comes to in another, a limit, which goes before which.
     steps: bool = False
+    # Whether it is so of the definition's word whatever is asked (`always_so`): a reading that
+    # leaves it to whoever asks is asked of that.
+    always: bool = False
 
     def words(self) -> str:
         return f"{self.says}\n{self.quote}" if self.quote else self.says
+
+    def kept_by(self) -> tuple[str | bool, ...]:
+        """What of it a reading is kept by. Not whether it is so whatever is asked: of the readings
+        kept before that was looked at, those that left such a rule to whoever asks are read again
+        (ReadCalculation.left_again), and no other."""
+        return self[:-1]
 
 
 def rules_on(
@@ -171,11 +180,36 @@ def of_its_rows(
     are counted or which of those that repeat. One of everything the document defines is said of
     no figure: how a list of any is cut stands among them ("those level with the last are listed
     too")."""
+    return {rule_of(s).says for s in _on_its_rows(statements, bearings, words)}
+
+
+def _on_its_rows(
+    statements: Sequence[DocumentStatement], bearings: DocumentBearings, words: Collection[str]
+) -> list[DocumentStatement]:
     mine = {plain(w) for w in words}
     defining = {s.id for s in statements if s.term.strip() and plain(s.term) in mine}
     those = [b for b in bearings.bearings if b.role in ("counts", "once")]
     on_it = {b.statement for b in those if not b.every and not defining.isdisjoint(b.on)}
-    return {rule_of(s).says for s in statements if s.id in on_it}
+    return [s for s in statements if s.id in on_it]
+
+
+def always_so(
+    statements: Sequence[DocumentStatement], bearings: DocumentBearings, words: Collection[str]
+) -> set[str]:
+    """What those say that is so of one of `words` whatever is asked of it: the rules of its rows
+    (`of_its_rows`) by which some are not counted, and every sentence that says what it is. Whoever
+    asks names a day and a group, and is told of neither. "A stay called off has no grade" was left
+    to them, and those were graded; so was how the number of several is made of each one's
+    (2026-12-28). A rule that says which rows are counted, and of none that it is not, was so left
+    in ten definitions of sixteen businesses, and the number was theirs all the same."""
+    mine = {plain(w) for w in words}
+    less = [
+        s
+        for s in _on_its_rows(statements, bearings, words)
+        if s.shape is not None and s.shape.negated
+    ]
+    defining = [s for s in statements if s.kind not in BEARING and plain(s.term) in mine]
+    return {rule_of(s).says for s in (*less, *defining)}
 
 
 def _said_as(

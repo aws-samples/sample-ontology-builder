@@ -211,6 +211,10 @@ class ReadCalculation(BaseModel):
     # Of the rules it was read with, the numbers of all that are left so. A reading's alone: which
     # of them are told is `not_in_it`.
     asked: list[int] = Field(default=[], exclude_if=lambda v: not v)
+    # Of those, the ones that are so of its word whatever is asked (definition_rules.always_so) and
+    # that it is held with left so all the same: one kept before that was asked of a reading names
+    # none, and is read again where it left one. A reading's alone.
+    left_again: list[int] = Field(default=[], exclude_if=lambda v: not v)
     # The rules that are part of what its word counts: those it carries out or, where it is not
     # held, those that make the number another whatever is asked. The sentence that defines the
     # word says less by them: who is given that sentence and not what is computed is told them

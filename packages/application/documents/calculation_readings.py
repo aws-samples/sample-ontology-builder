@@ -82,6 +82,7 @@ from core.documents.bearings import BEARING, DocumentBearings, parts_of
 from core.documents.definition_rules import (
     LimitSaid,
     Rule,
+    always_so,
     changing,
     of_days,
     of_its_rows,
@@ -594,8 +595,12 @@ class CalculationReader:
                 if bearings is not None:
                     of_it = of_its_rows(analysis.statements, bearings, itself)
                     steps = of_steps(analysis.statements, bearings)
+                    always = always_so(analysis.statements, bearings, itself)
                     found = [
-                        r._replace(counts=r.says in of_it, steps=r.says in steps) for r in found
+                        r._replace(
+                            counts=r.says in of_it, steps=r.says in steps, always=r.says in always
+                        )
+                        for r in found
                     ]
                 its = there.get(project, at)
                 if at == document:
@@ -697,11 +702,12 @@ class CalculationReader:
         def rules_told(its: _Ruled, read: ReadCalculation) -> dict[str, list[RuleLeft]]:
             """The rules told beside what was read of a definition, each with the other documents
             that say it where this one does not. Of one held: those it carries out, and those that
-            make it another number or say which day a row is of, and that it leaves to what is
-            asked. Of one that is not: those that make the number another whatever is asked are
-            part of what its word counts all the same, and which day a row is of is left so. What
-            code holds of rows written twice (_Ruled.kept) is part of it, whatever a reading says:
-            who is given its sentence alone has nothing else to hold that by."""
+            make it another number, or say which day a row is of or what its word is, and that it
+            leaves to what is asked. Of one that is not: those that make the number another
+            whatever is asked are part of what its word counts all the same, and which day a row
+            is of is left so. What code holds of rows written twice (_Ruled.kept) is part of it,
+            whatever a reading says: who is given its sentence alone has nothing else to hold that
+            by."""
             each_says = [left_in(at) for at in its.looked_for.get("rules_of", ())]
             changes = {says for changing_it, _ in each_says for says in changing_it}
             days = {says for _, its_days in each_says for says in its_days} - changes
@@ -720,7 +726,8 @@ class CalculationReader:
                 inside = {its.rules[n - 1].says for n in carried - {*read.asked}} | {
                     *its.kept.rules
                 }
-                left = (asked & (changes | days)) - {*its.kept.rules}
+                again = {its.rules[n - 1].says for n in read.left_again}
+                left = (asked & (changes | days | again)) - {*its.kept.rules}
 
             def told(those: Collection[str]) -> list[RuleLeft]:
                 found = []
@@ -842,8 +849,9 @@ class CalculationReader:
                 for o in [one.d, *one.named]
             ]
             under = [*([headings()] if len(one.d.parts) > 1 else []), *its.given]
-            looked_for["given"] = fingerprint([words, rules, *under, *every_line])
-            one.key = f"{prefix}/calculations/{fingerprint([basis, words, rules, *under])}.json"
+            by = [rule.kept_by() for rule in rules]
+            looked_for["given"] = fingerprint([words, by, *under, *every_line])
+            one.key = f"{prefix}/calculations/{fingerprint([basis, words, by, *under])}.json"
             return None
 
         def kept_of(one: _Asked) -> ReadCalculation | None:
@@ -857,6 +865,10 @@ class CalculationReader:
                 return None
             if result.held is None:
                 return result
+            # Kept before a reading was asked of what it leaves that is so whatever is asked.
+            left = {n for n, r in enumerate(with_rules[id(one.d)].rules, 1) if r.always}
+            if left & {*result.asked} - {*result.left_again}:
+                return None
             # Of the same rules, in another analysis of the document they are of.
             result = result.model_copy(update=with_rules[id(one.d)].looked_for)
             # What says its codes is looked for next (settled).
@@ -909,7 +921,7 @@ class CalculationReader:
                 of = [at for at in of if at != document]
                 words = sorted(defined_elsewhere(one.named) - {*of})
                 now = {**with_tellers(its.looked_for, result.held), "carried": None, "asked": []}
-                now |= {"taken_from": [*of, *words], "words_from": words}
+                now |= {"taken_from": [*of, *words], "words_from": words, "left_again": []}
                 now |= {**rules_told(its, result), "leans_on": leaning}
                 if of:
                     now["written_with"] = {**result.written_with, OF_ANOTHER: ""}

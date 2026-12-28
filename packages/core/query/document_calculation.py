@@ -46,7 +46,9 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   unless what says so has written a calculation all the same that holds to the words of that
   rule too, and two other readings write one (`_but_for_its_word`).
   So is every statement of a word said in several, and what is below is asked of the words of
-  them all; two against each other are its owner's to settle, both shown (`_apart`);
+  them all; two against each other are its owner's to settle, both shown (`_apart`). Of one that
+  is so of the word whatever is asked (rows never counted, what the word is), said to be the
+  question's all the same, a reading is asked once: a question says no such thing (`_always_left`);
 - every number it writes is one the words write, or a rule it carries out, and every number the
   words write is in it or in a clause it quotes exactly as no part of the calculation
   (`_numbers`); where code reads the written formula itself, both compute one value (`_formula`).
@@ -1335,7 +1337,8 @@ def _ruled_by(of: Sequence[ReadCalculation]) -> dict[str, Any]:
     each = [read.carried for read in of if read.carried is not None]
     carried = sorted({n for those in each for n in those}) if len(each) == len(of) else None
     asked = [n for n in of[0].asked if all(n in x.asked for x in of)]
-    return {"carried": carried, "asked": asked}
+    again = [n for n in asked if n in of[0].left_again]
+    return {"carried": carried, "asked": asked, "left_again": again}
 
 
 def _ever(read: ReadCalculation) -> int:
@@ -1663,13 +1666,13 @@ def _but_for_relations(
     """What a reading holds where all it asks is which relation is meant, of relations that
     every one take each row to one row (core.query.asked_relations): what it computes is told
     then, whichever its owner would say. Else `found`, its questions standing. What it would only
-    be shown (_AS_COUNTED) it was not shown yet, and holds nothing back."""
+    be shown (_SHOWN) it was not shown yet, and holds nothing back."""
     if found.why != "open":
         return found
     asked = _recorded(wrote).missing
     if not asked or not all(lack.ways for lack in asked):
         return found
-    known = {*answered, _AS_COUNTED}
+    known = {*answered, *_SHOWN}
     whole = held_to_words(view, d, named, {**wrote, "missing": []}, rules, headings, known)
     if not isinstance(whole, ReadCalculation) or whole.held is None:
         return found
@@ -1694,7 +1697,7 @@ def _but_for_its_word(
     from which day on each thing's rows are counted so, were that a note. What it says of what
     it wrote and what it wrote are then two answers; and a rule that code finds no part of there
     (`_uncounted`, `_undated`, `_numbers_unread`) is not written, as it says. What it would only
-    be shown (_AS_COUNTED) says nothing of that."""
+    be shown (_SHOWN) says nothing of that."""
     if found.why != "open":
         return ""
     record = _recorded(wrote)
@@ -1706,7 +1709,7 @@ def _but_for_its_word(
     if record.from_day is not None:
         note = LeftOut(quote=record.from_day.quote, why="note")
         done |= {"from_day": None, "left_out": [*record.left_out, note]}
-    whole = held_to_words(view, d, named, {**wrote, **done}, rules, headings, {_AS_COUNTED})
+    whole = held_to_words(view, d, named, {**wrote, **done}, rules, headings, _SHOWN)
     if not isinstance(whole, ReadCalculation) or whole.held is None:
         return ""
     return "rule" if marked else "day"
@@ -1887,11 +1890,13 @@ def held_to_words(
     # Another statement, or a rule, that it carries out may take some rows from the formula.
     more = bool(carried) or list(stated.values()).count("computed") > 1
     same = _formula(d, named, reading, apart=more)
+    by_code = _rows_left(view, rules, use, (d, *named), reading, answered)
     faults = [
         *_how_said(view, d, reading, whole),
         *_unanswered("statement", "`stated`, one against another with its number in `of`", stated),
         *_unanswered("rule", "`rules`", use),
-        *_rows_left(view, rules, use, (d, *named), reading, answered),
+        *by_code,
+        *_always_left(rules, use, told, stated, answered.union(*(f.asks for f in by_code))),
         *_undated("`definition`", [(own_words(p),) * 2 for p in told], reading),
         *_undated("`rules`", [(r.words(), r.quote or r.says) for r in rules], reading),
         *_uncounted(
@@ -1954,6 +1959,7 @@ def held_to_words(
         carried=_of_rules(held, theirs, rules, use, answered),
         checks=CHECKS,
         asked=[n for n, said in use.items() if said == "asked"],
+        left_again=[n for n, r in enumerate(rules, 1) if r.always and use[n] == "asked"],
     )
     if record.pair is not None:
         from core.query.document_pairs import bind_pair
@@ -2592,7 +2598,7 @@ def _rows_left(
     again is taken at its word."""
     named = _codes_unread(view, defined, reading)
     found = {
-        n: [name for name in named((r.says, r.quote)) if f"left {n}: {name}" not in answered]
+        n: [name for name in named((r.says, r.quote)) if f"{_left_of(n)}{name}" not in answered]
         for n, r in enumerate(rules, 1)
         if r.counts and use[n] == "asked"
     }
@@ -2607,9 +2613,68 @@ def _rows_left(
             "Where such a rule takes rows away, whoever asks is not told of them: write it as a "
             "condition on that column, its use `computed`. Where it takes none away from the "
             "number, its use stays as it is",
-            frozenset(f"left {n}: {name}" for n, names in found.items() for name in names),
+            frozenset(f"{_left_of(n)}{name}" for n, names in found.items() for name in names),
         )
     ]
+
+
+def _left_of(n: int) -> str:
+    """What is asked of a rule left to whoever asks by the name of a code begins with this."""
+    return f"left {n}: "
+
+
+def _always_left(
+    rules: Sequence[Rule],
+    use: Mapping[int, str],
+    told: Sequence[DocumentDefinition],
+    stated: Mapping[int, str],
+    answered: Set[str],
+) -> list[Fault]:
+    """The rules that are so of the word whatever is asked (Rule.always), and the statements of
+    the word itself (`told`), that a reading leaves to whoever asks: which rows are not counted,
+    and what the word is. They name the day and the group, and are told of no such rule: "one
+    called off has no grade" names no code (_rows_left), was said to be theirs to say by both
+    readings, and those were graded. A sentence that says what the word is may say no more than
+    by which day it is counted, all the same: a reading is asked once, of all of them together,
+    and one that writes the same again is taken at its word."""
+    if _ALWAYS in answered:
+        return []
+    by_code = {n for n in use if any(asked.startswith(_left_of(n)) for asked in answered)}
+    each = [
+        (use[n], f"rule {n}", r.says)
+        for n, r in enumerate(rules, 1)
+        if r.always and n not in by_code
+    ]
+    each += [(stated[n], f"statement {n}", own_words(p)) for n, p in enumerate(told, 1)]
+    left = [f"{which}: {_start(words)}" for said, which, words in each if said == "asked"]
+    if not left:
+        return []
+    return [
+        Fault(
+            "always_left",
+            "said to be `asked`, and the document says of this very word by it which rows are not "
+            f"counted, or what the word is ({'; '.join(left)}). Whoever asks says a day, a period "
+            "and what to group by, and is told of none of these. Where the number would be another "
+            "by one, the calculation carries it out, its use `computed`: rows are left out by a "
+            "condition, and a number of several is made of each one's as it says. Where all it "
+            "says is by which day or group a row is counted, or how the number is shown, its use "
+            "stays as it is: write the same again",
+            frozenset({_ALWAYS}),
+        )
+    ]
+
+
+# What is asked of the rules, and of the word's own statements, that are so whatever is asked.
+_ALWAYS = "rules: so whatever is asked"
+
+
+def _start(words: str) -> str:
+    """The first of some words, enough to tell them by."""
+    words = " ".join(words.split())
+    return words if len(words) <= _TOLD_BY else f"{words[:_TOLD_BY]}…"
+
+
+_TOLD_BY = 120
 
 
 def _uncounted(
@@ -3471,6 +3536,8 @@ def _dates_unsaid(reading: Reading, words: str, answered: Set[str]) -> list[Faul
 
 # What is asked of the hours and the days of the week rows are kept by.
 _AS_COUNTED = "dates: as SQL counts them"
+# What a reading is only shown, to say whether it means it: nothing the words are at odds with.
+_SHOWN = frozenset({_AS_COUNTED, _ALWAYS})
 
 
 def _left_out(reading: Reading) -> list[str]:
