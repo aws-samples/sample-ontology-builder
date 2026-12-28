@@ -6,6 +6,8 @@
   padding: 6px 6px 6px 12px;
   color: var(--ink);
   font-size: 13px;
+  /* Its words whole in every language: the menu around it takes the room they need. */
+  white-space: nowrap;
 }
 .theme-choices > span {
   flex: 1;

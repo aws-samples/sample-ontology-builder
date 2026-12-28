@@ -96,6 +96,25 @@ test('the account menu stays while its choices are pressed, and closes when left
   await expect(page).toHaveURL(/\/connections/);
 });
 
+for (const language of ['ko', 'en', 'ja'])
+  test(`in ${language} the theme's words in the account menu are not broken`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('knoria.language', value), language);
+    await page.goto('/');
+    await page.locator('.account-menu .avatar').click();
+    const words = page.locator(
+      '.account-popover .theme-choices :is(.theme-choices > span, button)',
+    );
+    await expect(words).toHaveCount(4);
+    const lines = await words.evaluateAll((all) =>
+      all.map((word) => {
+        const range = document.createRange();
+        range.selectNodeContents(word);
+        return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+      }),
+    );
+    expect(lines).toEqual([1, 1, 1, 1]);
+  });
+
 test('the language is changed in the menu of the drawer on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/projects/${id}`);
