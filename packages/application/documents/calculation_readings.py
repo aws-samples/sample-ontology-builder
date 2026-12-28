@@ -886,11 +886,16 @@ class CalculationReader:
             new = [(n, rule) for rule, n in numbers.items() if rule not in its.rules]
             if not nothing_in(new, words_given(one, its.rules), before, after, words_said):
                 return None
-            carried, asked = (
-                sorted(numbers[its.rules[n - 1]] for n in those)
-                for those in (before.carried, before.asked)
-            )
-            return before.model_copy(update={**now.looked_for, "carried": carried, "asked": asked})
+            each = {
+                "carried": before.carried,
+                "asked": before.asked,
+                "left_again": before.left_again,
+            }
+            by_now = {
+                what: sorted(numbers[its.rules[n - 1]] for n in those)
+                for what, those in each.items()
+            }
+            return before.model_copy(update={**now.looked_for, **by_now})
 
         def stands_still(one: _Asked, result: ReadCalculation) -> ReadCalculation:
             """What was read of it now, or what was before where that stands."""

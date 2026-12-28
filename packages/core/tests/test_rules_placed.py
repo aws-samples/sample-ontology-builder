@@ -238,8 +238,9 @@ def test_what_is_taken_from_a_rule_that_was_only_placed_on_another_word_stands(l
         found = dc.read(model, "m", HOTEL, d, [d], "the catalog", [of])
         assert not model.records
         sent = [m[-1]["content"][0] for m in model.asked if "toolResult" in m[-1]["content"][0]]
-        kept = "beds" in str(found.held["condition"]) if found.held else found.why
-        return kept, found.carried or [], len(sent)
+        if not found.held:
+            return found.why, [], len(sent)
+        return "beds" in str(found.held["condition"]), found.carried or [], len(sent)
 
     # The reading is told where the rule was placed, and says itself whether it carries it out.
     [shown] = dc._given(d, [], [given], {})["rules"]
