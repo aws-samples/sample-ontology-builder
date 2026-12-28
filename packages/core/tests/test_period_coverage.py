@@ -1421,8 +1421,9 @@ def test_numbers_no_one_gave_are_told_of_once_and_a_period_no_date_holds_beside_
         "expression": {"mapped": mapped},
     }
     found, given = _asked("3월 회원의 등급 점수는?", _spec([], scored), _spec(["3월"], scored))
-    # Three writings, and after the first the one reading of the texts for the numbers.
-    assert ["'G' → 3" in turn for turn in given] == [False, False, True, False]
+    # Three writings, and a reading of the texts for the numbers after each of the first two:
+    # the second, just before the figure is refused for them.
+    assert ["'G' → 3" in turn for turn in given] == [False, False, True, False, False]
     assert not found.rows
     assert [f.kind for f in found.fallthrough] == ["told.mapping_unsourced"]
 
