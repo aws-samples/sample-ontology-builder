@@ -185,11 +185,13 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # code and its id, follow nobody from one to the next (definition table funnel.subject):
 # refused, unless the two columns were measured to hold the same values.
 # D8 rows_in: the counted row and the other table's rows are tied by the key of their
-# common N:1 parent (the subject). A counted row whose key has a NULL is neither present
+# common N:1 parent (the subject), by a relation of every row: one under a condition on the
+# parent says of none whose it is. A counted row whose key has a NULL is neither present
 # nor absent (decided): `present=false` does not keep it; as a breakdown it is in no
 # group (decided, §2.3, C8: no NULL group; the compiler says so). A rows_in with no
 # period reads the other table's newest partition, the question's own scope (C4).
 # within="ever" reads every row of every day, a snapshot's too (decided).
+# The counted table may be the other one too: whose its own rows are is D66's.
 # D9 (decided, §2.3 coverage and buckets) The calendar of a time bucket dimension, with
 # fill or not: every bucket of the question's period; with no period, every bucket of
 # the range the figures' tables cover (earliest_partition to the newest day; not known:
@@ -742,6 +744,25 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # no period that writes them once with their times (between a day, or its 00:00, and a day, or its
 # 23:59:59; the times with marks and no offset) asks them as its period, as it does a key's day
 # (D4a): days of no data are no value and never 0 (D6).
+
+# D66 (definition table rows_in.own) Rows of the counted table itself (D8) are asked of someone who
+# can have several there, never of the row alone: a column that names one row each names nobody
+# with another, and asked by it whether there is a row a month later, or are two or more, every
+# table answers 0 (decided). Such a column was counted to be one over the whole table: its verified
+# key alone, or one counted unique. Of a table read by its newest partition, where a key is counted
+# in that one alone, it is an event's own number: its key less its day, the one column the analysis
+# says a row is told by. Whose the rows are, in turn:
+# - the table the question states (`subject`), where it is another (D8);
+# - whom the identifiers of the row name that the question counts or breaks down by, but for the
+#   columns above: each by its value, whether or not a table of them is known, and by all the
+#   columns of a relation it is only a part of (a bunk's number in its hut);
+# - where the question names nobody so, the only one the rows are known to be of: the one parent
+#   an identifier of theirs refers to (a code they hold, of a region or a kind, is many rows' and
+#   says of none whose it is), or whom the key of a daily snapshot, less its day, names.
+# Two, or none, are nobody told: refused. The table itself stated is whom that key of a daily
+# snapshot names, else whom an identifier does that a figure counts, else one the answer is broken
+# down by. A relation of the table to itself alone says neither whether the rows meant are those
+# that refer to the counted one or those that refer to the same one as it does: refused as well.
 
 # D70 (definition table agg.median) A median is the middle of the values its rows hold, a row of
 # no value left out and equal values each counted: of an odd count the middle value, of an even
@@ -4027,7 +4048,9 @@ def joins_to(data: Data, table_id: str, subject: str) -> list[JoinKnowledge]:
     """D8: a table's joins to the subject; of several, the one to the subject's own key
     (its verified key less its day) when it is one: another points at an attribute of it
     (a member's highest character), not at who it is."""
-    found = [j for j in data.parents(table_id) if j.parent_table == subject]
+    found = [
+        j for j in data.parents(table_id) if j.parent_table == subject and not j.parent_conditions
+    ]
     if len(found) > 1:
         t = data.table(subject)
         left = [k for k in t.key_columns if k not in t.temporal_partition_keys]
@@ -4035,6 +4058,15 @@ def joins_to(data: Data, table_id: str, subject: str) -> list[JoinKnowledge]:
         keyed = [j for j in found if key is not None and [p for _, p in j.pairs] == [key]]
         found = keyed if len(keyed) == 1 else found
     return found
+
+
+def names_one_row(t: TableKnowledge) -> set[str]:
+    """D66: the columns each value of which names one row of a table."""
+    key = [k for k in t.key_columns if k not in t.temporal_partition_keys] if t.key_verified else []
+    if t.temporal_partition_keys or t.latest_partition:
+        alone = len(key) == 1 and t.role == "event" and [*t.grain_columns] == key
+        return {*key} if alone else set()
+    return {u[0] for u in (key, *t.unique_sets) if len(u) == 1 and u not in t.counted_not_unique}
 
 
 def named_by(join: JoinKnowledge) -> list[str]:
@@ -4149,7 +4181,13 @@ class Presence:
         other = rows_in.table
         self.ends = (counted, other)
         data.table(other)
-        subject = rows_in.subject or self._subject(counted, other)
+        # D66: the columns of a row that say whose it is, and whether by who a row is in them (D22);
+        # None where a relation says so (D8).
+        self.told_by: tuple[list[str], bool] | None = None
+        if counted == other and rows_in.subject in (None, counted):
+            subject = self._whose_own(bool(rows_in.subject))
+        else:
+            subject = rows_in.subject or self._subject(counted, other)
         self.subject = subject
         ranged = rows_in.start_days is not None or rows_in.end_days is not None
         population = rows_in.period is not None or rows_in.having is not None
@@ -4163,7 +4201,7 @@ class Presence:
             self.mine, theirs = self._told_by(by, subject)
         else:
             self.mine, theirs = self._tie(counted, subject), self._tie(other, subject)
-        if by is None and subject not in self.ends:
+        if by is None and self.told_by is None and subject not in self.ends:
             ties = [self._joined(t, subject) for t in self.ends]
             if not one_named(data, *ties):
                 by = [named_by(j) for j in ties]
@@ -4483,22 +4521,14 @@ class Presence:
         other table's rows point at and the counted rows reach, the ones the counted
         columns name, then the nearest; two equally near are no subject (undefined)."""
         data = self.data
-        if counted == other:
-            mine = {j.parent_table for j in data.parents(counted)}
-            if not mine and self._own_key(counted) is not None:
-                return counted  # D8: its subject is itself, its key less its day
-            if not mine and self._counted_identifier(counted) is not None:
-                return counted  # D8: its subject is the one identifier the figures count
-            if len(mine) != 1:
-                raise uncovered("rows_in.subject", f"{counted}: {sorted(mine)}")
-            return next(iter(mine))
         far = self._distances(counted)
         near = [
             (far[j.parent_table], j.parent_table)
             for j in data.parents(other)
             if len(j.pairs) == 1 and not j.parent_conditions and j.parent_table in far
         ]
-        columns = self._counted_columns(counted)
+        figures, breakdowns = self._naming_columns(counted)
+        columns = figures | breakdowns
         named = {
             j.parent_table for j in data.parents(counted) if any(c in columns for c, _ in j.pairs)
         }
@@ -4524,10 +4554,53 @@ class Presence:
                     frontier.append(j.parent_table)
         return found
 
-    def _counted_columns(self, counted: str) -> set[str]:
-        """The counted table's columns the question counts or breaks down by."""
+    def _whose_own(self, stated: bool) -> str:
+        """D66: whose the counted table's own rows are, the table itself `stated` or none; by which
+        columns of a row, where it is not by its one relation with them, kept in `told_by`."""
+        data, t = self.data, self.data.table(self.counted)
+        alone, own = names_one_row(t), self._own_key(t.id)
+        daily = own if own is not None and own not in alone else None
+        if stated and daily is not None:
+            self.told_by = [daily], False
+            return t.id
+        relations = [j for j in data.parents(t.id) if not j.parent_conditions]
+        by_itself = {c for j in relations if len(j.pairs) == 1 for c, _ in j.pairs}
+        identifiers = {c.name for c in t.columns if c.role == "identifier" and not c.partition_key}
+        figures, breakdowns = (x & identifiers - alone for x in self._naming_columns(t.id))
+        whose: dict[tuple[str, ...], str] = {}
+        for c in sorted(figures or breakdowns if stated else figures | breakdowns):
+            refers = [j for j in relations if c in dict(j.pairs)]
+            if c in by_itself:
+                refers = [j for j in refers if len(j.pairs) == 1]
+            for j in refers:
+                whose.setdefault(tuple(sorted(x for x, _ in j.pairs)), j.parent_table)
+            if not refers:
+                whose[c,] = t.id
+        if len(whose) == 1:
+            [(names, subject)] = whose.items()
+            self.told_by = [*names], True  # who each row is by it, as a figure counts it (D22)
+            return t.id if stated else subject
+        if whose or stated:
+            raise Undefined("rows_in.tie", f"{t.id}: whose of {sorted(whose)}")
+        held = {j.id: {c for c, _ in j.pairs} for j in relations}
+        known = [j for j in relations if not identifiers or held[j.id] & identifiers]
+        subjects = {j.parent_table for j in known}
+        if daily is not None and {daily} not in [held[j.id] for j in known]:
+            subjects.add(t.id)
+        if len(subjects) != 1:
+            raise Undefined("rows_in.subject", f"{t.id}: {sorted(subjects)}")
+        [subject] = subjects
+        if subject == t.id:
+            if daily is None:
+                raise Undefined("rows_in.tie", f"{t.id}: whose of itself")
+            self.told_by = [daily], False
+        return subject
+
+    def _naming_columns(self, counted: str) -> tuple[set[str], set[str]]:
+        """The counted table's columns the question's figures count, and those it breaks down by."""
         spec = self.spec
-        found = {d.column for d in spec.dimensions if d.table == counted and d.column}
+        breakdowns = {d.column for d in spec.dimensions if d.table == counted and d.column}
+        found: set[str] = set()
         for m in spec.measures:
             if m.metric:
                 metric = _metric(self.data.snapshot, m.metric)
@@ -4535,7 +4608,7 @@ class Presence:
                     found.add(metric.target_column)
             elif m.table == counted and m.column:
                 found.add(m.column)
-        return found
+        return found, breakdowns
 
     def _own_key(self, table_id: str) -> str | None:
         """A table's own subject: its verified key less its dated partition key, when one
@@ -4543,14 +4616,6 @@ class Presence:
         t = self.data.table(table_id)
         left = [k for k in t.key_columns if k not in t.temporal_partition_keys]
         return left[0] if t.key_verified and len(left) == 1 else None
-
-    def _counted_identifier(self, table_id: str) -> str | None:
-        """Definition table rows_in.own: a table of no own key's subject, the one identifier of it
-        the question counts or breaks down by (those who paid, by the guid counted)."""
-        t = self.data.table(table_id)
-        ids = {c.name for c in t.columns if c.role == "identifier" and not c.partition_key}
-        found = sorted(ids & self._counted_columns(table_id))
-        return found[0] if len(found) == 1 else None
 
     def _tie(self, table_id: str, subject: str) -> Callable[[dict], tuple]:
         names, told = self._tied_by(table_id, subject)
@@ -4562,22 +4627,12 @@ class Presence:
     def _tied_by(self, table_id: str, subject: str) -> tuple[list[str], bool]:
         """The columns a table's rows name their subject by, and whether by who a row is in them
         (D22)."""
-        data = self.data
+        if self.told_by is not None:
+            return self.told_by
         if table_id == subject:
-            joins = [j for j in data.joins if j.parent_table == subject]
-            if (elsewhere := next((t for t in self.ends if t != subject), None)) is not None:
-                # The subject itself, by the columns the other table's rows hold of it.
-                joins = [self._joined(elsewhere, subject)]
-            own = self._own_key(table_id)
-            if not joins and own is not None:
-                return [own], False
-            counted = self._counted_identifier(table_id)
-            if not joins and counted is not None:
-                # Who each row is by it, as the figure counts it (D22).
-                return [counted], True
-            if not joins:
-                raise uncovered("rows_in.tie", subject)
-            return sorted(p for _, p in joins[0].pairs), True
+            # The subject itself, by the columns the other table's rows hold of it.
+            [elsewhere] = [t for t in self.ends if t != subject]
+            return named_by(self._joined(elsewhere, subject)), True
         pairs = sorted(self._joined(table_id, subject).pairs, key=lambda p: p[1])
         return [c for c, _ in pairs], True
 
