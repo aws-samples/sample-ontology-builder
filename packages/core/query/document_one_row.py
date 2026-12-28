@@ -173,12 +173,11 @@ def astray(
     told: Sequence[str],
     words: Words,
     read_: Set[tuple[str, str]],
-    answered: Set[str] | None = None,
+    answered: Set[str],
 ) -> list[tuple[str, str]]:
     """What of the row does not hold to the words, each by its code. `told`: the clause that says
     it, then the statements and rules it stands in; `read_`: the columns the calculation reads;
-    `answered`: what was asked of it before (BY_SIZE), and is written again since. None where
-    nothing is asked, and a size tells no thing whatever stands beside it."""
+    `answered`: what was asked of it before (BY_SIZE), and is written again since."""
     table = view.table(row.table)
     keys = [table.key_columns] if table.key_verified else []
     if any(key and {*key} <= {*row.each} for key in (*keys, *table.unique_sets)):
@@ -190,10 +189,10 @@ def astray(
                 "alike in. Where each row is a thing by itself, `one_row` is omitted",
             )
         ]
-    return _of_no_thing(view, row, asked=answered is not None) or [
+    return _of_no_thing(view, row) or [
         *_of_another(view, row, told, words, read_),
         *_by_another_day(view, row, told[0]),
-        *([] if BY_SIZE in (answered or ()) else _by_size(view, row)),
+        *([] if BY_SIZE in answered else _by_size(view, row)),
     ]
 
 
@@ -202,18 +201,17 @@ def sizes_among(view: KnowledgeSnapshot, row: OneRow) -> list[str]:
     return [n for n in row.each if (c := _column(view, row.table, n)) and c.role == "measure"]
 
 
-def _of_no_thing(view: KnowledgeSnapshot, row: OneRow, *, asked: bool) -> list[tuple[str, str]]:
+def _of_no_thing(view: KnowledgeSnapshot, row: OneRow) -> list[tuple[str, str]]:
     """That what the rows are said to be alike in is no thing: a size alone, or a day of rows that
-    are of some thing, with a size or without. `asked`: a size beside what tells it is asked of."""
+    are of some thing, with a size or without."""
     table = view.table(row.table)
     roles = {c.role for name in row.each if (c := _column(view, row.table, name))}
-    sizes = sizes_among(view, row)
-    if roles - {"measure", "time"} and (asked or not sizes):
+    if roles - {"measure", "time"}:
         return []
     others = [c for c in _refers(view, row.table) if not _one_a_row(view, row.table, c)]
-    # Of rows that are of nothing else, their day tells which are one.
-    if "time" in roles and not others and (asked or not sizes):
+    if "time" in roles and not others:  # of rows that are of nothing else, it tells which are one
         return []
+    sizes = sizes_among(view, row)
     told = f"{', '.join(sizes)} is a size" if sizes else "a day alone is none"
     return [
         (

@@ -566,6 +566,45 @@ def test_what_does_not_hold_is_told_back_once_and_kept_only_where_it_then_holds(
         assert read_by(Says(*once), SAME["en"]).lost == {"s0": code}  # of one reading alone
 
 
+# One that says the sheets are the same in a size too, by a name the catalog has not.
+IN_LENGTH = {
+    "en": "Sheets of one form reference, one answer day and one length are one sheet read twice.",
+    "ko": "서식 참조와 응답일과 매수가 모두 같은 답안지는 두 번 올라와도 한 장으로 센다.",
+    "ja": "用紙参照と回答日と枚数がすべて同じ用紙は、二度入っても一枚と数える。",
+}
+
+
+@EACH_LANGUAGE
+def test_a_size_beside_a_key_is_asked_of_once_and_kept_where_it_is_written_again(language: str):
+    said = IN_LENGTH[language]
+    by_size = [rows(1, said, "sheets.form_ref", "sheets.day", "sheets.pages")]
+    model = Says(*[by_size] * 4)
+    kept = only(read_by(model, said))
+    assert kept.row == OneRow(table=SHEETS, each=["form_ref", "day", "pages"]) and kept.told
+    assert len(model.told) == READINGS and model.answers == []
+    assert "`each` has pages in it, a size" in model.told[0]
+    assert "right as it stands: write the same again" in model.told[0]
+    # Asked, a reading may take it out, and the two have to say one thing of it.
+    less = [rows(1, said, "sheets.form_ref", "sheets.day")]
+    without = only(read_by(Says(by_size, less, by_size, less), said))
+    assert without.row == OneRow(table=SHEETS, each=["form_ref", "day"])
+    for third, each in ((by_size, ["form_ref", "day", "pages"]), (less, ["form_ref", "day"])):
+        last = [third, third] if third is by_size else [third]
+        parted = Says(by_size, by_size, less, *last)
+        row = only(read_by(parted, said)).row
+        assert row is not None and row.each == each and parted.answers == []
+
+
+def test_a_size_that_was_not_asked_of_is_not_taken_as_meant():
+    """What a reading was told of before was another fault: there is no turn left to ask in."""
+    said = IN_LENGTH["en"]
+    by_size = rows(1, said, "sheets.form_ref", "sheets.day", "sheets.pages")
+    unread = rows(1, said, "sheets.number", "sheets.pages")
+    assert read_by(Says(*[[unread], [by_size]] * 3), said).apart == {"s0": "one_row_by_size"}
+    lost = read_by(Says([by_size], [other(1)], [by_size], [other(1)]), said)
+    assert (lost.kept, lost.lost) == ([], {"s0": "one_row_by_size"})
+
+
 def test_only_what_does_not_hold_or_was_not_answered_is_asked_again():
     said = (SAME["en"], "Sheets are blue.", COPIES["en"])
     bad = rows(1, SAME["en"], "sheets.sheet_id")

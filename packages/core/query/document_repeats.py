@@ -27,7 +27,8 @@ What the model writes, code holds (`_held`): the clause that says it stands in t
 columns are of one table of the catalog; what says that two rows are one thing is no key each row
 has its own of, no size and no day alone (core.query.document_one_row.astray); an order is quoted,
 and is by no key that only tells rows apart: a number given in turn says which row came first only
-where the words say so. What does not hold is told back once. Two readings then have to say one
+where the words say so. What does not hold is told back once, and so is a size beside a key: what
+is then written again is what the words say (document_one_row.BY_SIZE). Two readings have to say one
 thing of a rule for it to be kept; where they part, a third says which of them it is with.
 
 And one of two things has to bear it out (`Repeats.upheld`). Where the words put the rows in an
@@ -39,7 +40,7 @@ nothing but the data tells.
 """
 
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from datetime import datetime
 from itertools import combinations, takewhile
 from typing import Any, Literal, NamedTuple
@@ -53,7 +54,14 @@ from core.knowledge.rows_alike import RowsAlike
 from core.prompts import text
 from core.query.context import converse_within
 from core.query.document_names import letters
-from core.query.document_one_row import OneRowSaid, astray, one_pick, thing_said
+from core.query.document_one_row import (
+    BY_SIZE,
+    OneRowSaid,
+    astray,
+    one_pick,
+    sizes_among,
+    thing_said,
+)
 from core.query.document_one_row import read as read_row
 from core.query.document_things import Words
 from core.query.same_figures import conditions_alike, dates_of
@@ -516,7 +524,8 @@ def _once(
             place = said.n - 1
             if place not in part or isinstance(before := found.get(place), RuleRead):
                 continue
-            now = _held(view, statements[place], said)
+            answered = {before.code} if isinstance(before, Fault) else set[str]()
+            now = _held(view, statements[place], said, answered)
             if isinstance(now, RuleRead) and isinstance(before, Fault):
                 now = now._replace(fault=before.code)
             found[place] = now
@@ -561,8 +570,11 @@ def _sent_back(
 # ---- held to the words and to the catalog --------------------------------------------
 
 
-def _held(view: KnowledgeSnapshot, rule: DocumentStatement, said: RuleSaid) -> RuleRead | Fault:
-    """What is held of one rule's answer, or what of it does not hold."""
+def _held(
+    view: KnowledgeSnapshot, rule: DocumentStatement, said: RuleSaid, answered: Set[str]
+) -> RuleRead | Fault:
+    """What is held of one rule's answer, or what of it does not hold. `answered`: what the
+    answer before it was told of."""
     if said.kind not in ("rows", "left_out"):
         return RuleRead(said.kind)
     try:
@@ -572,14 +584,16 @@ def _held(view: KnowledgeSnapshot, rule: DocumentStatement, said: RuleSaid) -> R
             return _of_left_out(view, rule, said.left_out)
         if said.rows is None:
             return Fault("not_said", "a statement of the kind `rows` says its `rows`")
-        return _of_rows(view, rule, said.rows)
+        return _of_rows(view, rule, said.rows, answered)
     except NotRead as unread:
         return Fault("not_read", str(unread).replace("`one_row`", "`rows`"))
     except NotComputed as uncomputed:
         return Fault("not_computed", f"no question keeps rows by {uncomputed}")
 
 
-def _of_rows(view: KnowledgeSnapshot, rule: DocumentStatement, said: RowsSaid) -> RuleRead | Fault:
+def _of_rows(
+    view: KnowledgeSnapshot, rule: DocumentStatement, said: RowsSaid, answered: Set[str]
+) -> RuleRead | Fault:
     quoted = {"quote": said.quote, "which": said.which, "among_said": said.among_said or ""}
     if (fault := _misquoted(rule, quoted)) is not None:
         return fault
@@ -613,7 +627,7 @@ def _of_rows(view: KnowledgeSnapshot, rule: DocumentStatement, said: RowsSaid) -
             "number given in turn says nothing of which row was written first. Where no other "
             "column holds the order the words say, `order` is empty",
         )
-    told = _astray(view, row, rule, said.quote)
+    told = _astray(view, row, rule, said.quote, answered)
     if isinstance(told, Fault):
         return told
     held = Repeats(
@@ -631,14 +645,18 @@ def _own_key(table: TableKnowledge) -> str | None:
 
 
 def _astray(
-    view: KnowledgeSnapshot, row: OneRow, rule: DocumentStatement, quote: str
+    view: KnowledgeSnapshot,
+    row: OneRow,
+    rule: DocumentStatement,
+    quote: str,
+    answered: Set[str],
 ) -> bool | Fault:
     """Whether the statement names what the rows are alike in, or what of the row does not hold
     to it. That it names nothing of it by a name the knowledge has is no fault. That it names
     another thing instead is one only of rows in an order: of others the data tells (`upheld`)."""
     name, each = view.table(row.table).name, ", ".join(row.each)
     words, said = Words("", rule.text, "", rule.text), [quote, rule.text]
-    faults = dict(astray(view, row, said, words, frozenset()))
+    faults = dict(astray(view, row, said, words, frozenset(), answered))
     told = faults.pop("one_row_unsaid", None) is None
     if not told and row.by is not None:
         others = thing_said(view, row, said, words, frozenset()).others
@@ -652,6 +670,10 @@ def _astray(
         "tells it of nothing, and a day alone of all the rows of that day",
         "one_row_by_another": f"`order` is by {name}.{row.by}, and the words name another date "
         "of the rows. A clause that names a date in passing is quoted without it",
+        BY_SIZE: f"`each` has {', '.join(sizes_among(view, row))} in it, a size. Where the "
+        "statement says that rows of one thing are the same in it too, as in the rest of `each`, "
+        "the answer is right as it stands: write the same again. Where it does not, it is left "
+        "out of `each`: rows of one thing that differ in it would each count",
     }
     return next((Fault(code, why[code]) for code in faults), told)
 
