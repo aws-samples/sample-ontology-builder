@@ -1387,8 +1387,9 @@ def test_a_bucket_of_none_of_a_figure_s_rows_answers_as_the_interpreter_counts(k
 def test_rows_outside_the_measured_days_read_the_bucket_before_as_the_interpreter_counts(kind):
     """Definition table spine.beyond (D59): with no period, rows of weeks and months before and
     after the days the data was measured to hold, by the date measured and by another, broken
-    down once more, with days the question leaves out, of figures made of others, of two
-    tables measured to days of their own, and of a daily snapshot taken since."""
+    down once more, with days the question leaves out or asks for (left to another path where the
+    data has none of them: days.said), of figures made of others, of two tables measured to days
+    of their own, and of a daily snapshot taken since."""
     kinds: Counter = Counter()
     wrong = []
     n = max(200, N // 10)
@@ -1396,8 +1397,10 @@ def test_rows_outside_the_measured_days_read_the_bucket_before_as_the_interprete
         ex = beyond_example(RandomChooser(SEED * 1_000_003 + i), kind)
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
-        if out.kind not in ("match", "refused_both"):
+        left = kind == "left_out" and (out.kind, out.detail) == ("uncovered", "days.said_past")
+        if out.kind not in ("match", "refused_both") and not left:
             wrong.append((i, out.kind, out.detail[:200]))
     print(kind, dict(kinds))
     assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert kinds["uncovered"] <= n // 10, dict(kinds)
     assert not wrong, wrong[:5]
