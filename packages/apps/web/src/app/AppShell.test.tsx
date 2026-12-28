@@ -75,3 +75,9 @@ test('the project list has no back link', () => {
 
   expect(screen.queryByRole('link', { name: /모든 프로젝트로 돌아가기/ })).toBeNull();
 });
+
+test('the header draws its line only between the brand and the way back', () => {
+  renderAt('/');
+
+  expect(document.querySelector('.header-divider')).toBeNull();
+});
