@@ -25,7 +25,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from core.analysis.json_text import JSON_SAMPLE_ROWS, JSON_VALUES_PER_COLUMN
+from core.analysis.json_text import JSON_RARE_VALUES, JSON_SAMPLE_ROWS, JSON_VALUES_PER_COLUMN
 from core.analysis.link_relationships import Relationship
 from core.analysis.metric_validity import counted_apart, mixed_operations, quoted
 from core.analysis.profile import MAX_VALUE_LENGTH, ColumnProfile, TableProfile, no_value_marker
@@ -340,7 +340,7 @@ def _value_summary(
             "short_values": summary,
             "json_sample": {
                 "row_limit": JSON_SAMPLE_ROWS,
-                "full_values_limit": JSON_VALUES_PER_COLUMN,
+                "full_values_limit": JSON_VALUES_PER_COLUMN + JSON_RARE_VALUES,
                 "field_counts_within": "full values examined for paths",
                 **(profile.json_sample.model_dump() if profile.json_sample else {}),
             },

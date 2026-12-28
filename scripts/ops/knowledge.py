@@ -418,8 +418,8 @@ def measure_family_partitions(args: argparse.Namespace) -> None:
 # values of MAX_VALUE_LENGTH (100) characters, about 30 KB, so 40 stay near 1.2 MB.
 FIELDS_PER_RESPONSE = 40
 # The JSON columns one read of their objects whole asks: a column's answer holds up to
-# JSON_VALUES_PER_COLUMN (40) values of MAX_JSON_LENGTH (20,000) characters, at most 2.4 MB
-# written in UTF-8 (three bytes a character), so one stays within the response.
+# JSON_VALUES_PER_COLUMN + JSON_RARE_VALUES (60) values of MAX_JSON_LENGTH (20,000) characters,
+# at most 3.6 MB written in UTF-8 (three bytes a character), so one stays within the response.
 OBJECT_COLUMNS_PER_RESPONSE = 1
 
 

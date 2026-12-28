@@ -5,7 +5,9 @@ object per row (`{"autopay": "Yes", "plan": {"tier": "High"}}`). Profiled as tex
 column is one opaque value per row (and a value past profile.MAX_VALUE_LENGTH is not
 even listed). Here a sample of its values is read whole (json_sample_sql) and, when most
 of them are JSON objects, the column is known by its fields (json_fields): each one's
-path from the object's root, the kind of value it holds and a few of its values.
+path from the object's root, the kind of value it holds and a few of its values. A key few
+rows hold (the fee of an extra 3 orders in 100 ask for) is in none of a few values chosen by
+hash: one more value is read for each key these do not show.
 
 A field's path is its identity: the steps from the object's root (Step), each a key of an
 object (its name, a `str`), a position in a list (an `int`, counted from 0 as JSONPath
@@ -55,13 +57,17 @@ from sqlglot import exp
 from core.sources.catalog import Column, Table
 from core.sqltree import column, fragment, render, string
 
-# The rows a sample reads, and the values of each column it returns: enough to see the
-# fields most rows hold and a few of their values.
-JSON_SAMPLE_ROWS = 1000
+# The rows a sample reads, as many as the columns' own does (profile.SAMPLE_ROWS), and the values
+# of each column it returns, chosen by hash: enough to see the fields most rows hold and a few of
+# their values.
+JSON_SAMPLE_ROWS = 5000
 JSON_VALUES_PER_COLUMN = 40
-# Columns asked per query: each returns at most JSON_VALUES_PER_COLUMN rows, within the
-# rows a query returns (run_query's max_rows, 5,000).
-JSON_COLUMNS_PER_QUERY = 100
+# The values returned beside these, for the keys the sample holds and none of these does: those
+# most rows hold first. A key 3 rows in 100 hold is in none of 40 values 3 times in 10.
+JSON_RARE_VALUES = 20
+# Columns asked per query: each returns at most JSON_VALUES_PER_COLUMN + JSON_RARE_VALUES rows,
+# within the rows a query returns (run_query's max_rows, 5,000).
+JSON_COLUMNS_PER_QUERY = 80
 # A value longer than this is not read: a document, not a record's attributes.
 MAX_JSON_LENGTH = 20_000
 # A column is JSON when at least this share of its sampled non-null values parse as
@@ -212,7 +218,7 @@ def json_candidates(table: Table, profiled: dict[str, Any], sample_rows: int) ->
 
 def sampled(rows: Iterable[Sequence[str | None]]) -> dict[str, tuple[int, int, list[str]]]:
     """json_sample_sql's rows by column: its non-null count, its object-opening count and
-    the values returned."""
+    the values returned, in the order they are."""
     found: dict[str, tuple[int, int, list[str]]] = {}
     for name, n, o, value in rows:
         if name is None or value is None:
@@ -259,21 +265,19 @@ def _json_object(text: str) -> dict[str, Any] | None:
 
 def json_fields(non_null: int, opening: int, values: Sequence[str]) -> list[JsonField]:
     """The fields of a column whose sampled non-null values (`non_null` of them,
-    `opening` opening an object) are mostly JSON objects; `values` the ones read whole.
-    Empty when they are not. Those of keys only first, then those beyond (positions,
-    texts read as JSON), each in the order the objects first show them."""
-    objects = []
-    for value in values:
-        try:
-            parsed = json.loads(value)
-        except ValueError:
-            continue
-        if isinstance(parsed, dict):
-            objects.append(parsed)
-    if len(objects) < JSON_MIN_OBJECTS or not values or not non_null:
+    `opening` opening an object) are mostly JSON objects; `values` the ones read whole,
+    those chosen by hash first (json_sample_sql). Empty when they are not. Those of keys
+    only first, then those beyond (positions, texts read as JSON), each in the order the
+    objects first show them."""
+    read = [_json_object(value) for value in values]
+    objects = [parsed for parsed in read if parsed is not None]
+    if len(objects) < JSON_MIN_OBJECTS or not non_null:
         return []
-    # The share of all its values that are objects, as far as the ones read show.
-    if opening / non_null * len(objects) / len(values) < JSON_OBJECT_SHARE:
+    # The share of all its values that are objects, as far as those chosen by hash show: one
+    # read for a key they do not hold is no sample of the others.
+    chosen = read[:JSON_VALUES_PER_COLUMN]
+    parsing = sum(1 for parsed in chosen if parsed is not None) / len(chosen)
+    if opening / non_null * parsing < JSON_OBJECT_SHARE:
         return []
     kinds: dict[tuple[Step, ...], set[FieldKind]] = {}
     seen: dict[tuple[Step, ...], int] = {}
@@ -283,11 +287,11 @@ def json_fields(non_null: int, opening: int, values: Sequence[str]) -> list[Json
     # row is no convention of the column).
     lengths: dict[tuple[Step, ...], list[int]] = {}
 
-    def read(value: Any, here: tuple[Step, ...]) -> None:
+    def walk(value: Any, here: tuple[Step, ...]) -> None:
         if isinstance(value, dict):
             if _depth(here) < MAX_FIELD_DEPTH:
                 for key, held in value.items():
-                    read(held, (*here, str(key)))
+                    walk(held, (*here, str(key)))
             return
         kind = _kind(value)
         if kind is None:
@@ -299,7 +303,7 @@ def json_fields(non_null: int, opening: int, values: Sequence[str]) -> list[Json
                 lengths.setdefault(here, []).append(len(value))
             if len(value) <= MAX_POSITIONS and _depth(here) < MAX_FIELD_DEPTH:
                 for at, held in enumerate(value):
-                    read(held, (*here, at))
+                    walk(held, (*here, at))
             return
         listed = shown.setdefault(here, [])
         text = _scalar(value)
@@ -308,10 +312,10 @@ def json_fields(non_null: int, opening: int, values: Sequence[str]) -> list[Json
             listed.append(text)
         held_json = _json_object(value) if isinstance(value, str) else None
         if held_json is not None and _depth(here) < MAX_FIELD_DEPTH:
-            read(held_json, (*here, AS_JSON))
+            walk(held_json, (*here, AS_JSON))
 
     for parsed in objects:
-        read(parsed, ())
+        walk(parsed, ())
     # A list in some rows and a value in others has no one way to be read, nor its
     # positions; the positions of a list that is no tuple are none.
     mixed = {p for p, held in kinds.items() if "array" in held and len(held) > 1}

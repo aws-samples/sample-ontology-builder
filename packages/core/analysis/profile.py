@@ -28,8 +28,10 @@ from pydantic import (
 
 from core.analysis.json_text import (
     JSON_OBJECT_SHARE,
+    JSON_RARE_VALUES,
     JSON_SAMPLE_ROWS,
     JSON_VALUES_PER_COLUMN,
+    MAX_FIELDS,
     MAX_JSON_LENGTH,
     JsonField,
     Step,
@@ -356,28 +358,51 @@ def reads_profile_sql(
     )
 
 
+# The keys of a JSON object's text, wherever in it they are: a quoted text with a colon after it.
+# Any other quoted text is matched as well, with no key (its group is unset): the search goes on
+# after it, never from a quote it holds escaped, as each of a JSON text held as a value would be.
+_KEYS = r'"((?:[^"\\]|\\.)*)"\s*:|"(?:[^"\\]|\\.)*"'
+
+
 def json_sample_sql(table: Table, where: str, columns: list[str], percent: float) -> str:
     """Per column, its sampled non-null values counted (n), those opening an object (o),
-    and up to JSON_VALUES_PER_COLUMN of these whole, chosen by hash: only of a column at
-    least JSON_OBJECT_SHARE of whose values open one (core.analysis.json_text)."""
+    and up to JSON_VALUES_PER_COLUMN of these whole, chosen by hash, then one for each key
+    the sample holds and none of these does, at most JSON_RARE_VALUES: only of a column at
+    least JSON_OBJECT_SHARE of whose values open one (core.analysis.json_text).
+
+    The sample is read once: a query that names it twice reads it twice, and the rows of a
+    LIMIT or a TABLESAMPLE are other rows each time. So a value chosen by hash is grouped as a
+    key is, by a name of its own no key can be. A column holding more keys than it may keep
+    fields of (MAX_FIELDS) names its keys by its data, and is read for none of the rare ones."""
     keys = ", ".join(literal(c) for c in columns)
     casts = ", ".join(f"CAST({ident(c)} AS VARCHAR)" for c in columns)
     selected = ", ".join(ident(c) for c in columns)
     source = f"{ident(table.database)}.{ident(table.name)}"
     sampling = f" TABLESAMPLE BERNOULLI ({percent:g})" if percent < 100 else ""
     opens = "substr(ltrim(v), 1, 1) = '{'"
+    whole = f"{opens} AND length(v) <= {MAX_JSON_LENGTH}"
+    first = JSON_VALUES_PER_COLUMN
     return (
         f"WITH s AS (SELECT {selected} FROM {source}{sampling}{where} "
         f"LIMIT {JSON_SAMPLE_ROWS}), "
         "u AS (SELECT m.k, m.v FROM s "
         f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
         "WHERE m.v IS NOT NULL AND length(m.v) > 0), "
-        f"c AS (SELECT k, count(*) AS n, count_if({opens}) AS o FROM u GROUP BY k), "
-        "r AS (SELECT k, v, row_number() OVER (PARTITION BY k ORDER BY md5(to_utf8(v))) AS rn "
-        f"FROM u WHERE {opens} AND length(v) <= {MAX_JSON_LENGTH}) "
-        "SELECT c.k, CAST(c.n AS VARCHAR) AS n, CAST(c.o AS VARCHAR) AS o, r.v FROM c "
-        f"JOIN r ON r.k = c.k AND r.rn <= {JSON_VALUES_PER_COLUMN} "
-        f"WHERE c.o >= c.n * {JSON_OBJECT_SHARE}"
+        f"r AS (SELECT k, v, {whole} AS whole, count(*) OVER (PARTITION BY k) AS n, "
+        f"count_if({opens}) OVER (PARTITION BY k) AS o, "
+        f"row_number() OVER (PARTITION BY k, {whole} ORDER BY md5(to_utf8(v))) AS rn FROM u), "
+        "h AS (SELECT r.k, y.name, max(r.n) AS n, max(r.o) AS o, min(r.rn) AS rn, "
+        "min_by(r.v, r.rn) AS v, count(*) AS held FROM r CROSS JOIN UNNEST("
+        f"array_distinct(regexp_extract_all(r.v, {literal(_KEYS)}, 1)) || "
+        f"CASE WHEN r.rn <= {first} THEN ARRAY[chr(1) || CAST(r.rn AS VARCHAR)] ELSE ARRAY[] END"
+        f") AS y(name) WHERE r.whole AND r.o >= r.n * {JSON_OBJECT_SHARE} AND y.name <> '' "
+        "GROUP BY r.k, y.name), "
+        f"w AS (SELECT k, n, o, rn, v, count(*) OVER (PARTITION BY k) - {first} AS names, "
+        f"row_number() OVER (PARTITION BY k, rn <= {first} ORDER BY held DESC, rn, name) AS nth "
+        "FROM h) "
+        "SELECT k, CAST(max(n) AS VARCHAR) AS n, CAST(max(o) AS VARCHAR) AS o, min(v) AS v "
+        f"FROM w WHERE rn <= {first} OR (names <= {MAX_FIELDS} AND nth <= {JSON_RARE_VALUES}) "
+        "GROUP BY k, rn ORDER BY k, rn"
     )
 
 
