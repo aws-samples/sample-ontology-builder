@@ -332,7 +332,9 @@ export function FileUploadDialog({
           >
             {submit.isPending
               ? t('detail.importing')
-              : t('csv.importTables', { count: tableCount })}
+              : tableCount
+                ? t('csv.importTables', { count: tableCount })
+                : t('csv.import')}
           </Button>
         </div>
       </form>

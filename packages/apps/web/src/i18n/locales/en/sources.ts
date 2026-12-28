@@ -503,6 +503,7 @@ export default {
     sourceName: 'Source name',
     sourceNamePlaceholder: 'e.g. Operations team data',
     cancel: 'Cancel',
+    import: 'Import',
     importTables: 'Import {{count}} tables',
     importTables_one: 'Import {{count}} table',
     tableName: 'Table name',

@@ -486,6 +486,7 @@ export default {
     sourceName: 'ソース名',
     sourceNamePlaceholder: '例: 運用チームの補助データ',
     cancel: 'キャンセル',
+    import: '取り込む',
     importTables: 'テーブル {{count}}件を取り込む',
     tableName: 'テーブル名',
     tableNamePattern: '英小文字・数字・アンダースコア',

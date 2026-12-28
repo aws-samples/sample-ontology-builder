@@ -477,6 +477,7 @@ export default {
     sourceName: '소스 이름',
     sourceNamePlaceholder: '예: 운영팀 보조 데이터',
     cancel: '취소',
+    import: '가져오기',
     importTables: '테이블 {{count}}개 가져오기',
     tableName: '테이블 이름',
     tableNamePattern: '영문 소문자, 숫자, 밑줄',

@@ -58,6 +58,8 @@ function show() {
 test('mixed input files show all child tables and submit them to one source', async () => {
   const user = userEvent.setup();
   const { saved } = show();
+  // Nothing chosen yet: the button waits, without counting no tables.
+  expect(screen.getByRole('button', { name: '가져오기' })).toBeDisabled();
   fireEvent.drop(screen.getByText(/CSV, JSON, JSONL 또는 gzip/), {
     dataTransfer: { files: [new File(['[]'], 'orders.json'), new File(['id\n1'], 'accounts.csv')] },
   });

@@ -280,7 +280,9 @@ export function CsvUploadDialog({
           >
             {submit.isPending
               ? t('detail.importing')
-              : t('csv.importTables', { count: ready.length })}
+              : ready.length
+                ? t('csv.importTables', { count: ready.length })
+                : t('csv.import')}
           </Button>
         </div>
       </form>
