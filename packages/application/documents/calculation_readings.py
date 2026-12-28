@@ -538,9 +538,13 @@ class CalculationReader:
                 also_these = rules_limiting(analysis.statements, limits, said) if limits else []
                 if rows and bearings is not None:
                     read_of = tables_read(at)
-                    also_these += rules_of_rows(
+                    of_rows = rules_of_rows(
                         analysis.statements, bearings, read_of, rows, defines(at), said
                     )
+                    # One said to be of other words alone is of these rows as of theirs.
+                    theirs = {r.says for r in of_rows}
+                    found = [r for r in found if not (r.about and r.says in theirs)]
+                    also_these += of_rows
                 placed = {r.says for r in found}
                 found += [r for r in dict.fromkeys(also_these) if r.says not in placed]
                 its = there.get(project, at)

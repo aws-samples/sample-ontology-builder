@@ -2598,12 +2598,15 @@ TWICE = {
 }
 
 
-def drawn_twice(reader: CalculationReader, lang: str, *on: str) -> list[DocumentDefinition]:
-    """The guide states the three and the rule, placed on those `on` names, and each word was
-    first read, in part, of the moves."""
+def drawn_twice(
+    reader: CalculationReader, lang: str, *on: str, document: str = "guide", **says: Any
+) -> list[DocumentDefinition]:
+    """The document states the three (or `words`) and the `rule`, placed on those `on` names,
+    and each word was first read, in part, of the moves."""
     words, rule = TWICE[lang]
-    ruled(reader, "guide", {rule: words[0]}, role="once")
-    page = load_analysis(reader.files, "p", "guide", 1)
+    words, rule = says.get("words", words), says.get("rule", rule)
+    ruled(reader, document, {rule: words[0]}, role="once")
+    page = load_analysis(reader.files, "p", document, 1)
     assert page is not None
     [*_, last] = page.statements
     page.statements = [
@@ -2613,11 +2616,12 @@ def drawn_twice(reader: CalculationReader, lang: str, *on: str) -> list[Document
         for w in words
     ] + [last]
     save_analysis(reader.files, page)
-    key = bearings_key("p", "guide", 1)
+    key = bearings_key("p", document, 1)
     kept = DocumentBearings.model_validate_json(reader.files.get_json(key))
     kept.bearings[0].on = [*on]
     reader.files.put_json(key, kept.model_dump_json())
-    return [said(word, partial=left("condition"), candidate_id=word) for word in words]
+    read = {"partial": left("condition"), "document_id": document}
+    return [said(word, candidate_id=word, **read) for word in words]
 
 
 @pytest.mark.parametrize("lang", TWICE)
@@ -2636,6 +2640,30 @@ def test_how_rows_that_repeat_are_counted_is_told_of_each_figure_of_those_rows(
     each = drawn_twice(reader, lang, far)
     reader(KNOWN, each, registered(each))
     assert rule not in given.get(slow, []) + given.get(steep, [])
+
+
+@pytest.mark.parametrize(("placed", "about"), [(2, ""), (1, "Far")])
+def test_what_a_memo_places_on_figures_of_the_same_rows_is_of_the_word_it_says_in_passing(
+    reader, monkeypatch, placed, about
+):
+    """Said of the memo's own two alone, it would be told of the word as a rule of others: what
+    it says of the computing is then written nowhere."""
+    (far, steep, slow), _ = TWICE["en"]
+    reader.documents.put_new(published("memo"))
+    ruled(reader, "guide", {"A path nobody walked is none.": slow})
+    twice = "One sketch of a Slow path, drawn twice, is one."
+    memo = {"document": "memo", "words": (far, steep), "rule": twice}
+    each = drawn_twice(reader, "en", *(far, steep)[:placed], **memo)
+    mine = said(slow, partial=left("condition"), candidate_id=slow)
+    given: dict[str, list[tuple[str, str]]] = {}
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules):
+        given[d.word] = [(r.says, r.about) for r in rules]
+        return ReadCalculation(why="missing")
+
+    monkeypatch.setattr(module.dc, "read", read)
+    reader(KNOWN, [mine], registered([mine, *each]))
+    assert given == {slow: [("A path nobody walked is none.", ""), (twice, about)]}
 
 
 def test_what_was_first_read_of_nothing_is_read_again_with_what_is_ruled_of_its_rows(
