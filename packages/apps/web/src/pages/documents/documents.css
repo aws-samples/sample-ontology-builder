@@ -1289,6 +1289,20 @@
   scrollbar-width: none;
 }
 
+/* Beside an open document the search has a row to itself: on one with the rest it was left
+   its magnifier. */
+.sources-modal-stage .documents-toolbar {
+  flex-wrap: wrap;
+}
+
+.sources-modal-stage .documents-toolbar .map-search {
+  flex-basis: 100%;
+}
+
+.sources-modal-stage .documents-toolbar > .button {
+  margin-left: auto;
+}
+
 .sources-modal-stage > .dialog-header,
 .sources-modal-stage .sources-modal-back,
 .sources-modal-stage .sources-modal-intro,

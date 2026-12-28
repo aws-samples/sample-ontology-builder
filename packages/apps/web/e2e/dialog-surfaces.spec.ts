@@ -315,6 +315,35 @@ test('the list of documents stands on the left edge of its tools', async ({ page
   }
 });
 
+for (const language of ['ko', 'en', 'ja'])
+  test(`in ${language} the documents are searched beside an open one in words, not at a magnifier`, async ({
+    page,
+    request,
+  }) => {
+    const name = `Document search ${language}`;
+    const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+    try {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.addInitScript((value) => localStorage.setItem('knoria.language', value), language);
+      await documents(page, id);
+      await page.goto(`/projects/${id}?open=documents`);
+      await page
+        .getByRole('button', { name: /policy\.md/ })
+        .first()
+        .click();
+      await expect(page.locator('.documents-detail-panel')).toBeVisible();
+      const search = page.locator('.documents-toolbar').getByRole('searchbox');
+      const room = await search.evaluate((input: HTMLInputElement) => {
+        const pen = document.createElement('canvas').getContext('2d')!;
+        pen.font = getComputedStyle(input).font;
+        return input.clientWidth - pen.measureText(input.placeholder).width;
+      });
+      expect(room).toBeGreaterThan(0);
+    } finally {
+      await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+    }
+  });
+
 test('resizing under a modal keeps an opaque frozen backdrop and resumes on close', async ({
   page,
   request,
