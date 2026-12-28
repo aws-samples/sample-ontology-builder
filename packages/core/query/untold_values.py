@@ -36,6 +36,7 @@ from rdflib.namespace import XSD
 from rdflib.plugins.sparql.parserutils import CompValue
 from sqlglot import exp
 
+from core.knowledge.date_parts import part_column, part_of
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.rdf import column_property
 from core.knowledge.sql import is_time
@@ -516,6 +517,15 @@ def spec_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
             table_id, name = dim.table, dim.column
         table = by_id.get(snapshot.table_aliases.get(table_id, table_id))
         column = next((x for x in table.columns if x.name == name), None) if table else None
+        if table is not None and column is None and (part := part_of(table, name)) is not None:
+            # A part of a date (its day of the week, its hour) stands in no catalog; the date's own
+            # column names it too. Its numbers are the calendar's, days and hours as everyone
+            # counts them, and no text has to write that a Saturday is 6.
+            dated, of = part
+            found.append(
+                Kept(((table, part_column(dated, of)), (table, dated)), True, c.op, (), ())
+            )
+            continue
         if table is None or column is None:
             continue
         values = [str(v) for v in (c.value if isinstance(c.value, list) else [c.value]) if v]
