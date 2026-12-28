@@ -13,6 +13,7 @@ from test_held_ways import (
     CALLED,
     CALLS,
     FOR,
+    GOLD,
     HEARD,
     HEARD_AT,
     NAMED,
@@ -76,6 +77,15 @@ def told(known, spec) -> list[tuple[str, str]]:
         for n in selected_notes(known, spec)
         if n.code == "join.selected"
     ]
+
+
+def ours(*refers: tuple) -> TermKnowledge:
+    """What is the asker's own unless the question says otherwise: a table's column at a value."""
+    return TermKnowledge(
+        term="ours", meaning="What our team handles.", default_filter=True, source="user",
+        added_by="u", added_at=datetime(2026, 7, 1, tzinfo=UTC),
+        refers=[TermRef(table=t.id, column=name, values=[value]) for t, name, value in refers],
+    )  # fmt: skip
 
 
 def refused(known, spec) -> tuple[str, str]:
@@ -271,18 +281,21 @@ def test_what_a_definition_reads_of_its_own_things_is_said_as_it_is_read():
     ]
 
 
+def test_a_definition_that_says_the_asker_s_scope_too_is_read_of_its_own_things():
+    """The gold people are the asker's own, and a regular is one whose office has 20 desks or more:
+    of the parcels, those that p1 sent. By the office each was taken in at they would be k2, k3 and
+    k6."""
+    known = post(SENT, OF_OFFICE, TAKEN_AT, terms=[ours((PEOPLE, "grade", "gold"))])
+    held = regular(known, GOLD, NAMED)
+    spec = asked(PEOPLE_COUNT, SENT_COUNT, filters=[{"definition": held.id}], defaulted=["ours"])
+    assert answered(known, written(known, spec, held), DATA) == [(1, 2)]
+
+
 def test_a_scope_that_rows_hold_on_a_column_of_their_own_is_read_by_no_relationship():
     """What is the asker's own is the parcels gold people sent and the calls the big office heard:
     a call is asked nothing of its caller, and nothing is said of one."""
-    ours = TermKnowledge(
-        term="ours", meaning="What our team handles.", default_filter=True, source="user",
-        added_by="u", added_at=datetime(2026, 7, 1, tzinfo=UTC),
-        refers=[
-            TermRef(table=PEOPLE.id, column="grade", values=["gold"]),
-            TermRef(table=CALLS.id, column="office", values=["big"]),
-        ],
-    )  # fmt: skip
-    known = post(SENT, CALLED, terms=[ours])
+    both = ours((PEOPLE, "grade", "gold"), (CALLS, "office", "big"))
+    known = post(SENT, CALLED, terms=[both])
     gold = {"table": PEOPLE.id, "column": "grade", "op": "=", "value": "gold", "via": ["sent"]}
     big = {"table": CALLS.id, "column": "office", "op": "=", "value": "big"}
     spec = asked(SENT_COUNT, CALL_COUNT, filters=[gold, big], defaulted=["ours"])

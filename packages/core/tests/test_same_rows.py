@@ -836,6 +836,29 @@ def test_a_condition_reads_the_other_table_by_the_one_relationship_and_says_so_o
     assert [n.code for n in planned.notes].count("join.same_rows") == 1
 
 
+def test_a_code_of_another_table_s_rows_is_read_by_the_one_relationship_and_says_so():
+    """The bookings of two customers, and their invoices: an invoice names its customer twice, as
+    who bought and as who pays, and no booking."""
+    known, rows = world()
+    other, more = parcels()
+    known = known.model_copy(
+        update={
+            "tables": [*known.tables, other.table(BOOKING)],
+            "joins": [*known.joins, *(j for j in other.joins if j.child_table == BOOKING)],
+        }
+    )
+    rows[BOOKING] = more[BOOKING]
+    known = measured(known, rows)
+    whose = Condition(table=BOOKING, column="customer", op="in", value=["c1", "c2"])
+    booked = Measure(table=BOOKING, aggregation="count", label="bookings")
+    spec = QuerySpec(answerable=True, measures=[booked, *by().measures], filters=[whose])
+    planned = compile_plan(known, spec)
+    # The bookings 1, 31 and 2, 32, and what the invoices of the same numbers come to.
+    assert _ran(filled(known, rows), planned.sql) == [(4, 66)]
+    [said] = [n for n in planned.notes if n.code == "join.same_rows"]
+    assert said.params["relationship"] == "invoice → customer(buyer)"
+
+
 def carried(known):
     """The relationship that carries the invoice's own identifier of the customer, if one does."""
     path = _identity_path(known, INVOICE, CUSTOMER)

@@ -372,6 +372,16 @@ def test_a_condition_on_the_periods_table_chooses_the_periods():
     assert rows == [(10.0,)]
 
 
+def test_a_condition_on_the_rows_beside_one_on_their_periods_is_the_rows_own():
+    sale = Condition(table="g.events", column="kind", op="=", value="sale")
+    large = Condition(table="g.pay", column="amt", op=">", value="15")
+    for both in ([sale, large], [large, sale]):
+        rows, _ = _during_answer(
+            QuerySpec(answerable=True, measures=[TOTAL], filters=both, during=DURING)
+        )
+        assert rows == [(20.0,)]  # of the 10 and the 20 inside p1's sale
+
+
 D_DATED = D_KNOWN.model_copy(
     update={
         "tables": [

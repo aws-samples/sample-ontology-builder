@@ -25,6 +25,8 @@ from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TermKnowledge
 from core.knowledge.scope_coverage import scope_key
 from core.query.default_filter import with_default_filters
 from core.query.plan import PartUnmet, PlanRefusal, answer_rows, compile_plan
+from core.query.plan.resolve import resolve
+from core.query.plan.resolve_fields import set_fields
 from core.query.spec import (
     Condition,
     ConditionTree,
@@ -406,6 +408,10 @@ def test_a_share_on_a_table_read_only_for_a_condition_is_no_part_s():
     applied = with_default_filters(known, asked, QUESTION)
     assert {c.table for c in applied.filters} == {A, B, D}
     assert _a_and_d(known, asked) == [(1, 2)]
+    # The plan is still held to read every other condition: only b's customer is left out.
+    [whose] = [i for i, c in enumerate(applied.filters) if c.column == CUSTOMER[B]]
+    left = set_fields(applied) - resolve(known, applied, today=T).set_fields
+    assert {f.partition(".")[0] for f in left} == {f"filters[{whose}]"}
     by_state = QuerySpec(answerable=True, measures=COUNTS, dimensions=[STATE])
     assert _a_and_d(known, by_state) == [("ACTIVE", 1, 2), ("IDLE", 1, 0), (None, 1, 1)]
 
@@ -420,14 +426,18 @@ def test_a_share_on_a_table_read_only_for_a_condition_is_no_part_s():
     ],
 )
 def test_a_share_written_among_conditions_that_all_hold_is_the_scope_s_all_the_same(shares, counts):
-    """The asker's own customer said of b beside its state, as one condition that both hold: read
-    as the two of them written apart (D36)."""
+    """The asker's own customer said of b beside its state, or of every table at once, as one
+    condition that both hold: read as each of them written apart (D36)."""
     known = _linked()
     term = known.terms[0].model_copy(update={"refers": [_refer(t) for t in shares]})
     known = known.model_copy(update={"terms": [term]})
-    ours = Condition(table=B, column=CUSTOMER[B], op="=", value="c-001")
+    ours = {t: Condition(table=t, column=CUSTOMER[t], op="=", value="c-001") for t in shares}
     active = Condition(table=B, column="state", op="=", value="ACTIVE")
-    for written in ([ConditionTree(all_of=[ours, active])], [ours, active]):
+    for written in (
+        [ConditionTree(all_of=[ours[B], active])],
+        [ours[B], active],
+        [ConditionTree(all_of=[*ours.values()]), active],
+    ):
         asked = QuerySpec(answerable=True, measures=COUNTS, filters=written)
         assert _a_and_d(known, asked) == [counts]
 
