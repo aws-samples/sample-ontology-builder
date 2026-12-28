@@ -3005,11 +3005,12 @@ def _what_it_asks(
         own, others = own_limits.apart(snapshot, question, spec, uncomputed)
         if own_asked is None or own.keys() <= own_asked:
             uncomputed = others
-        # One that says what a thing is stands once its writer was told.
+        # One that says what a thing is stands once its writer was told, and untold where the
+        # question does not say the word itself.
         uncomputed = [
             u
             for u in uncomputed
-            if not u.once or not (formulas_told is None or u.id in formulas_told)
+            if not u.once or (u.itself and formulas_told is not None and u.id not in formulas_told)
         ]
     if not spec.answerable and uncomputed:
         # A question back about a word a document defines as a formula (CCS = (1 -

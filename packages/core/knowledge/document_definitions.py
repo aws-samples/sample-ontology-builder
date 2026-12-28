@@ -681,6 +681,11 @@ _PARTICLES = (
     "부터|까지|보다|처럼|수|건|건수|개수|s|es"
 )
 _WORD_EDGE = r"[0-9a-z가-힣]"
+# What joins a word to another in a longer one: in a language that puts no space between words,
+# an ideograph or katakana (a particle is in hiragana), and in one that does a hyphen.
+_JOINED = r"[々ァ-ヺー\u3400-\u9fff\uf900-\ufaff]"
+_JOINED_BEFORE = rf"(?<!{_JOINED})(?<![^\W\d_][-\u2010\u2011])"
+_JOINED_AFTER = rf"(?!{_JOINED})(?![-\u2010\u2011][^\W\d_])"
 
 
 def concept_names(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
@@ -826,13 +831,16 @@ def said_at(
     *,
     exact: bool = False,
     names: dict[str, set[str]] | None = None,
+    alone: bool = False,
 ) -> tuple[int, int] | None:
     """Where the question says `word` as a word of its own (its variants, or itself
     alone when `exact`; a particle after it allowed, a letter of another word not;
     spacing and hyphens either way): the longest such span, or None. `names`: the
-    snapshot's concept_names, when read already."""
+    snapshot's concept_names, when read already. `alone`: not where it is a part of a longer
+    word either (飼育 in 飼育員, the one who keeps them; keep in keep-well)."""
     asked = _norm(question)
     squeezed = _JOINT.sub("", asked)
+    before, after = (_JOINED_BEFORE, _JOINED_AFTER) if alone else ("", "")
     best: tuple[int, int] | None = None
     for variant in {_norm(word)} if exact else _variants(snapshot, word, names):
         compact = _JOINT.sub("", variant)
@@ -841,7 +849,7 @@ def said_at(
             continue
         # Spacing either way: a compound written as one or in words (구매금액, 구매 금액).
         spaced = rf"(?:\s|{_HYPHEN})*".join(re.escape(ch) for ch in compact)
-        pattern = rf"(?<!{_WORD_EDGE}){spaced}(?:{_PARTICLES})?(?!{_WORD_EDGE})"
+        pattern = rf"(?<!{_WORD_EDGE}){before}{spaced}(?:{_PARTICLES})?(?!{_WORD_EDGE}){after}"
         for hit in re.finditer(pattern, asked):
             if best is None or hit.end() - hit.start() > best[1] - best[0]:
                 best = (hit.start(), hit.end())

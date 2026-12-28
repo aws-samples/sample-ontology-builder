@@ -1117,12 +1117,14 @@ class Uncomputed:
     its word, which the document defines. One the spec does not say it read that is no figure
     is asked of `once`: it says what a thing or a class is, and nothing of the spec can show
     that it is not followed ("the east hall", where a guide says what a hall is). What its
-    writer, given its words, writes again stands."""
+    writer, given its words, writes again stands; and so does what it wrote first, where the
+    question does not say the word `itself` (_said_itself)."""
 
     definition: DocumentDefinition
     unread: tuple[str, ...] = ()
     asked: bool = False
     once: bool = False
+    itself: bool = True
     # Of a document's rules (DocumentDefinition.rules), the numbers they state that no part
     # of the spec holds: a spec reading their columns may still leave a rule out.
     lacking: tuple[str, ...] = ()
@@ -1191,7 +1193,8 @@ def uncomputed_formulas(
     from core.query.metrics_told import as_documented
     from core.query.told_parts import spec_lacks
 
-    said, built_on = _formula_reading(snapshot, formula_question(snapshot, question, spec))
+    asked_for = formula_question(snapshot, question, spec)
+    said, built_on = _formula_reading(snapshot, asked_for)
     if not said:
         return []
     every = [*said, *built_on]
@@ -1235,8 +1238,20 @@ def uncomputed_formulas(
         if not _says_it_read(used, d, canon):
             words = [p for e in on for p in e.parts]
             limit = any(c.isnumeric() for p in words for c in p.meaning)
-            found.append(Uncomputed(d, once=not (limit or any(map(figured, words)))))
+            once = not (limit or any(map(figured, words)))
+            found.append(Uncomputed(d, once=once, itself=_said_itself(snapshot, d, asked_for)))
     return found
+
+
+def _said_itself(snapshot: KnowledgeSnapshot, d: DocumentDefinition, question: str) -> bool:
+    """Whether a question says a definition's own word, by any of its names: not another name of
+    the concept it is of ("the east gallery", where a guide says what a hall is), nor a longer
+    word it is a part of (飼育員, the one who keeps them, where it says what 飼育 is)."""
+    return any(
+        said_at(snapshot, form, question, names={}, alone=True) is not None
+        for name in called(d)
+        for form in word_forms(name)
+    )
 
 
 def _says_it_read(used: Sequence[str], d: DocumentDefinition, canon: Canon) -> bool:
