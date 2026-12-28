@@ -11,11 +11,15 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from test_plan_elapsed import KNOWN as SHOPS_OF_JOBS
+from test_plan_elapsed import ROWS as JOBS
+from test_plan_elapsed import between, when
 from test_plan_ranks import KNOWN, REP, ROWS, TEAM, T, place, spec, total
 from test_plan_row_pick import NUMBER, VENUE, answered, latest_snapshot, said
 from test_previous_answer import Model
 from test_query_semantics import BY_MONTH, MONTHLY, PAYING, TODAY, _ran, loaded, run
 
+from core.knowledge.model import MetricKnowledge
 from core.query.intent import to_spec
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.nodes import Rank, walk
@@ -200,6 +204,154 @@ def test_rows_after_the_first_n_are_after_the_first_n_of_the_order_shown():
     whole = reps(spec(total(), count, each))
     assert reps(spec(total(), count, each, offset=3)) == whole[3:]
     assert whole[:4] == ["R2", "R3", "R4", "R5"]
+
+
+AMOUNT = {"column": {"table": "crm.deals", "column": "amount"}}
+LEFT = {"op": "-", "left": {"number": 100}, "right": AMOUNT}
+TEAM_S = {
+    "mapped": {
+        "table": "crm.deals",
+        "column": "team",
+        "numbers": [{"value": "A", "number": 1}, {"value": "B", "number": 2}],
+    }
+}
+UNDER_50 = {"table": "crm.deals", "column": "amount", "op": "<", "value": "50"}
+OF_TEAM_A = {"table": "crm.deals", "column": "team", "op": "=", "value": "A"}
+NOT_OF_TEAM_C = {"table": "crm.deals", "column": "team", "op": "!=", "value": "C"}
+
+
+def each(way="max", **made) -> dict:
+    """A figure of one deal: of its amount, or of a number worked out of it."""
+    made = made or {"column": "amount"}
+    return {"table": "crm.deals", "aggregation": way, "label": f"{way} {sorted(made)}", **made}
+
+
+DEALS = deals(("R1", "A", 40), ("R2", "A", 90), ("R3", "B", 60), ("R4", "B", None))
+BY_AMOUNT, BY_LEFT = ["R2", "R3", "R1", "R4"], ["R1", "R3", "R2", "R4"]
+
+
+@pytest.mark.parametrize("way", ["max", "min"])
+@pytest.mark.parametrize(
+    "worked_out",
+    [
+        LEFT,
+        {"sqrt": LEFT},
+        {"rounded": {"of": LEFT, "way": "nearest"}},
+        {"case": {"branches": [{"when": UNDER_50, "then": {"number": 90}}], "otherwise": LEFT}},
+    ],
+)  # fmt: skip
+def test_a_list_is_in_the_order_of_the_number_worked_out_on_its_rows(way, worked_out):
+    beside = each(way, expression=worked_out)
+    assert reps(spec(each(way), beside), DEALS) == BY_LEFT
+    # Whichever of the two is shown first, and not by a second number worked out.
+    assert reps(spec(beside, each(way)), DEALS) == BY_LEFT
+    twice = each(way, expression={"op": "*", "left": AMOUNT, "right": {"number": 2}})
+    assert reps(spec(each(way), beside, twice), DEALS) == BY_LEFT
+
+
+@pytest.mark.parametrize(
+    "measures",
+    [
+        [each()],
+        # A column read by itself, or as a number of its value: nothing is worked out.
+        [each(), each("max", expression=AMOUNT)],
+        [each(), each("max", expression=TEAM_S)],
+        # A figure over the rows of each, not the value of one row.
+        [each(), each("sum", expression=LEFT)],
+        [each(), each("min", expression=LEFT)],
+        [each("sum"), each("sum", expression=LEFT)],
+        # Of some of the rows only.
+        [each(), {**each("max", expression=LEFT), "filters": [OF_TEAM_A]}],
+        [{**each(), "filters": [NOT_OF_TEAM_C]}, each("max", expression=LEFT)],
+    ],
+)
+def test_nor_is_any_other_figure_beside_the_first_one_s_order(measures):
+    assert reps(spec(*measures), DEALS) == BY_AMOUNT
+
+
+# Jobs, each with its fee and how late it was: by the fee, and by the minutes.
+BY_FEE, BY_LATE = ["j4", "j3", "j2", "j1"], ["j4", "j1", "j2", "j3"]
+JOB = {"table": "fix.jobs", "column": "job_id", "label": "job"}
+FEE = {"table": "fix.jobs", "column": "fee", "aggregation": "max", "label": "fee"}
+MINUTES = between(when("promised_at"), when("finished_at"))
+LATE = {"table": "fix.jobs", "expression": MINUTES, "aggregation": "max", "label": "minutes late"}
+OPENED = {"column": {"table": "fix.jobs", "column": "opened_at"}}
+SOON = {
+    **OPENED,
+    "anchor": {"table": "fix.shops", "column": "since"},
+    "start_days": 0,
+    "end_days": 60,
+}
+JOB_1 = {"table": "fix.jobs", "column": "job_id", "op": "=", "value": "j1"}
+OF_THE_FIRST_SHOP = {"rows_in": [{"table": "fix.jobs", "subject": "fix.shops", "filters": [JOB_1]}]}
+OF_ALL = MetricKnowledge(
+    id="fix.jobs.n",
+    name="n",
+    label="jobs",
+    table="fix.jobs",
+    aggregation="count",
+    target_column=None,
+    time_column="opened_at",
+)
+
+
+def jobs(*measures: dict, first=BY_FEE) -> None:
+    known = SHOPS_OF_JOBS.model_copy(update={"metrics": [OF_ALL]})
+    asked = QuerySpec.model_validate(
+        {"answerable": True, "dimensions": [JOB], "measures": list(measures)}
+    )
+    planned = compile_plan(known, asked, today_is=T)
+    got, _ = answer_rows(planned, _ran(loaded(known, JOBS), planned.sql))
+    assert [r[0] for r in got] == first, planned.sql
+    outcome = differ(known, asked, JOBS)
+    assert outcome.kind == "match", outcome
+
+
+def test_a_list_with_a_length_of_time_worked_out_is_in_its_order():
+    jobs(FEE, LATE, first=BY_LATE)
+
+
+@pytest.mark.parametrize(
+    "narrowed",
+    [
+        {"window": SOON},
+        OF_THE_FIRST_SHOP,
+        {"overall": {}},
+    ],
+)
+def test_nor_is_a_number_worked_out_of_some_of_the_rows_or_of_all(narrowed):
+    jobs(FEE, {**LATE, **narrowed})
+
+
+@pytest.mark.parametrize(
+    ("narrowed", "first"),
+    [
+        ({"window": SOON}, ["j4", "j2", "j1", "j3"]),
+        (OF_THE_FIRST_SHOP, ["j2", "j1", "j3", "j4"]),
+        ({"divide_by": OF_ALL.id}, BY_FEE),
+    ],
+)
+def test_a_first_figure_that_is_no_value_of_each_row_keeps_its_own_order(narrowed, first):
+    jobs({**FEE, **narrowed}, LATE, first=first)
+    # Whatever is a value of each row after it.
+    jobs({**FEE, **narrowed}, {**FEE, "label": "whole fee"}, LATE, first=first)
+
+
+def test_the_longest_time_since_the_row_before_is_no_value_of_a_row():
+    since = {"by": "opened_at", "per": "shop_id", "unit": "minute"}
+    longest = {"table": "fix.jobs", "aggregation": "max", "gap": since, "label": "since the last"}
+    jobs(longest, LATE, first=["j4", "j2", "j1", "j3"])
+
+
+def test_an_order_asked_the_first_n_and_a_figure_of_two_come_before_it():
+    beside = each("max", expression=LEFT)
+    assert reps(spec(each(), beside, sort=BY_TOTAL), DEALS) == BY_AMOUNT
+    assert reps(spec(each(), beside, top={"n": 2, "measure": 0}), DEALS) == BY_AMOUNT[:2]
+    half = {"label": "half", "derive": {"op": "ratio", "of": 0, "other": 3}}
+    fixed = {"table": "crm.deals", "aggregation": "count", "label": "n"}
+    assert reps(spec(each(), beside, half, fixed), DEALS) == BY_AMOUNT
+    # The rows after the first n are after the first n of the order shown.
+    assert reps(spec(each(), beside, offset=1), DEALS) == BY_LEFT[1:]
 
 
 @pytest.mark.parametrize(

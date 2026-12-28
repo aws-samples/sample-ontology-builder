@@ -606,8 +606,12 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # (D6) where it is for every one of them. One made of another read along time, of a share or of a
 # place is read along time no more: refused. With no order asked the rows are first by the first
 # figure of two or of a formula that no other such figure is made of (the ratio, not the sums it is
-# made of). A difference, a ratio, a change and a moving average are computed of numbers, as a
-# formula is (D47): of a text, a day or a time each is refused. Refused too: a figure that comes to
+# made of). Where there is none and the first figure is a column's greatest or least value over
+# every row of its group, they are first by the first number worked out on each row, by an
+# operation, a case, a root, a rounding or a time between two moments, and taken over every row
+# the same way (definition table order.computed). A difference, a ratio, a change and a moving
+# average are computed of numbers, as a formula is (D47): of a text, a day or a time each is
+# refused. Refused too: a figure that comes to
 # itself, by however many others, and one made by more than DERIVE_STEPS of them one on another.
 
 # D59 (definition table spine.beyond) With no period the calendar is of the days the figures'
@@ -9016,6 +9020,7 @@ def _made_ranks(spec: QuerySpec) -> int:
     """Definition table order.asked, no order asked: the rows are first by the figure other
     measures make (the first derived one of two, not read along time: a ratio, a
     difference; or of a formula, D47) and no other such one is made of (D58), else by the
+    number a list works out of each row beside a value of it (order.computed), else by the
     first measure."""
     made = {}
     for i, m in enumerate(spec.measures):
@@ -9029,7 +9034,24 @@ def _made_ranks(spec: QuerySpec) -> int:
         if i not in steps:
             return i
     # D35: never by a figure over every row, the same in every group.
-    return next((i for i, m in enumerate(spec.measures) if m.overall is None), 0)
+    first = next((i for i, m in enumerate(spec.measures) if m.overall is None), 0)
+    shown = spec.measures[first] if spec.measures else None
+    if shown is None or not _every_row_s(shown) or shown.column is None:
+        return first
+    if shown.aggregation not in ("max", "min"):
+        return first
+    for i, m in enumerate(spec.measures):
+        e = m.expression
+        if e is None or m.aggregation != shown.aggregation or not _every_row_s(m):
+            continue
+        if any(x is not None for x in (e.op, e.case, e.sqrt, e.elapsed, e.rounded)):
+            return i
+    return first
+
+
+def _every_row_s(m: contract.Measure) -> bool:
+    """order.computed: a figure of a column or of a number of each row, over every row."""
+    return not (m.derive or m.divide_by or m.overall or m.filters or m.rows_in or m.window)
 
 
 def _group_label(values: tuple, labels: contract.Labels, zero: bool) -> str | None:
