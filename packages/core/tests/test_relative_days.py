@@ -30,6 +30,7 @@ from core.query.relative_days import (
     told_lengths,
 )
 from core.query.spec import (
+    Condition,
     Dimension,
     InnerQuery,
     Measure,
@@ -591,7 +592,8 @@ def test_an_edit_that_lists_no_change_of_period_keeps_the_days_its_words_name(qu
 def test_no_other_words_for_a_period_are_taken_for_the_days_before(days, words, edit, refused):
     question = f"{words} 매출을 국가별로 나눠 줘"
     ran, calls, found = _follow_up(question, OF_JUNE, days, "2026년 6월", [words], edit)
-    assert ran == [] and len(calls) == 2
+    # An edit of other days is told first that it drops the answer's.
+    assert ran == [] and len(calls) == (2 if days == JUNE else 3)
     assert [f.kind for f in found.fallthrough] == [refused]
 
 
@@ -890,10 +892,10 @@ def test_a_period_said_to_be_changed_and_left_as_it_was_is_sent_back_once(asked)
     told = json.dumps(calls[1]["messages"], ensure_ascii=False)
     assert found.status == "answered" and len(calls) == 2
     assert "연도 없는 날짜(7월, 7월 3일)는" in told and "[edit.unmoved]" not in told
-    # It was one of the readings a question has: days of no one's are refused after it.
+    # Days of no one's after it are asked of once, and refused.
     may = _sales(period=_of(MAY, None))
     ran, calls, found = _asked_over(asked, SALES_OF_JUNE, (june, MOVED), (may, MOVED))
-    assert ran == [] and len(calls) == 2
+    assert ran == [] and len(calls) == 3
     assert [f.kind for f in found.fallthrough] == ["period.unstated"]
 
 
@@ -909,6 +911,48 @@ def test_a_period_said_to_be_given_to_an_answer_of_every_day_and_not_written_is_
     told = [json.dumps(c["messages"], ensure_ascii=False) for c in calls]
     assert ["[edit.unmoved]" in t for t in told] == [False, True, False]
     assert ["'7월'" in t for t in told] == [False, False, True]
+
+
+TOLD_OF_DAYS = "질문이 연도와 함께 날짜로 말하지 않은 기간의 날짜를 period에 적었습니다"
+
+
+def _june_s(quote: str | None, *words: str, **more) -> QuerySpec:
+    return _sales(
+        period=_of(JUNE, quote), stated=[Stated(kind="period", quote=w) for w in words], **more
+    )
+
+
+# Of a column there is none of: read again for that, and told nothing of its days.
+MISNAMED = _june_s(None, filters=[Condition(table="dw.sales", column="nation", op="=", value="KR")])
+
+
+@pytest.mark.parametrize("edit", [{}, KEPT | {"edits_previous": False}, KEPT], ids=str)
+@pytest.mark.parametrize(("question", "words"), THAT_MONTH)
+def test_days_are_asked_of_once_whichever_reading_writes_them(question, words, edit):
+    """A second reading, the first sent back for something else, was refused for the days of the
+    answer before under the words of the question before: its writer had been told nothing of
+    them (2026-12-28: so had none of the 6 refused for it in 1,080 turns of business questions,
+    2 of them left with no answer)."""
+    quoted, said = _june_s("2026년 6월", words), _june_s(words, words)
+    ran, calls, found = _asked_over(question, OF_JUNE, MISNAMED, (quoted, edit), (said, edit))
+    # An edit that lists no change of period keeps them, and none is asked of.
+    asked = [False, False] if edit == KEPT else [False, False, True]
+    told = [json.dumps(c["messages"][-1], ensure_ascii=False) for c in calls]
+    assert [TOLD_OF_DAYS in t for t in told] == asked
+    assert found.status == "answered" and not found.fallthrough and len(ran) == 1
+    assert "2026-06-01" in ran[0] and "2026-06-30" in ran[0]
+    assert _days_told(found) == [("2026-06-01", "2026-06-30")]
+
+
+@pytest.mark.parametrize(("question", "words"), THAT_MONTH)
+def test_days_written_so_again_once_asked_of_are_not_answered(question, words):
+    quoted = _june_s("2026년 6월", words)
+    others = _june_s(None, words).model_copy(update={"period": _of(MAY, words)})
+    for again in (quoted, others):
+        for before, calls_made in (((MISNAMED,), 3), ((), 2)):
+            ran, calls, found = _asked_over(question, OF_JUNE, *before, quoted, again)
+            assert ran == [] and len(calls) == calls_made
+            assert [f.kind for f in found.fallthrough] == ["period.unstated"]
 
 
 def test_a_period_changed_or_not_said_to_be_is_not_sent_back_for_it():

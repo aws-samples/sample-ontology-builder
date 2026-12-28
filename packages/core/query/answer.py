@@ -1438,6 +1438,9 @@ def _spec_path(
     # Whether one was for a column left on the nearest relationship where the same table is read
     # by a named one (paths_apart): once, whichever reading it was.
     apart_sent = False
+    # Whether one was for days the question does not state (relative_days): once, whichever
+    # reading it was.
+    days_sent = False
     # Whether a reading was sent back for a formula the question says that it does not
     # compute (the formula gate, _what_it_asks): once, in the readings' own turns. And the
     # definitions its writer was asked of, whether it counts one or the person's own limit in
@@ -2085,20 +2088,25 @@ def _spec_path(
             # Days the question does not state (a relative phrase, a date without its
             # year, no quote of its words): code's to find, never the model's
             # (relative_days). Read once more, naming its kind; read so twice, not answered
-            # here: the days would be the model's.
-            if tries:
+            # here: the days would be the model's. A reading sent back for something else was
+            # told nothing of them (2026-12-28: a question of "that month" whose first reading
+            # named no date column wrote the last answer's days in both, the words listed in
+            # the second alone, and was refused with no path after it).
+            if days_sent or (tries and state.via_repair is not None):
                 if state.doubted:
                     return state.doubted
                 unstated = note("period.unstated")
                 return result.model_copy(update={"message": unstated.text}), _fell(
                     "period.unstated", unstated.text
                 )
+            days_sent = True
             state = state.mend(
                 attempt,
                 spec,
                 _RELATIVE_DAYS + (_DAYS_KEPT if carried(spec) else ""),
                 "relative_days",
             )
+            state = replace(state, readings=max(state.readings, attempt + 2))
             continue
         days_said = carried_said(question, spec)
         if not authored.replayed and (
