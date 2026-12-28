@@ -10,7 +10,7 @@ import { OwnWordsField } from './OwnWordsField';
 import { readScopeSelection, ScopeSelectionCard } from './ScopeSelectionCard';
 import { useChoiceSubmission } from './useChoiceSubmission';
 import { useChoiceDrafts } from './ChoiceDrafts';
-import { clarificationOffer } from './clarification-batch';
+import { clarificationAbout, clarificationOffer } from './clarification-batch';
 
 export function ClarifyCard({
   snapshot,
@@ -71,11 +71,7 @@ function SingleClarifyCard({
   const [write, setWrite] = useState(false);
   const { sent, retry, submitted, begin } = useChoiceSubmission(question.status, busy, failed);
   if (!clarification) return null;
-  // A value the question left open is this question's; only an unknown word is kept.
-  const relationship = clarification.options.some((option) => option.join_path);
-  // A number for each value Knoria proposed is this conversation's assumption, never kept.
-  const proposal = clarification.kind !== 'choice' && clarification.reads_as === 'mapping';
-  const keepable = !relationship && !proposal && clarification.kind !== 'choice';
+  const { relationship, proposal, keepable } = clarificationAbout(clarification);
   const answered = question.status === 'clarified' || sent;
   const readonly = !canReply || answered;
   type Choice = number | 'text';

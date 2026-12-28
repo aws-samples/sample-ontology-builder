@@ -1,4 +1,9 @@
-import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
+import type {
+  Clarification,
+  ClarificationBatchItem,
+  ClarifyReply,
+  Question,
+} from '../../lib/questions';
 import { withinQuestionLimit } from '../../lib/question-limit';
 import { readScopeSelection } from './ScopeSelectionCard';
 
@@ -23,6 +28,16 @@ export function isPendingClarification(question: Question): boolean {
     !question.cancel_requested &&
     Boolean(question.answer?.clarification)
   );
+}
+
+/** What a question back is about, and so whether its answer may be kept as a term. */
+export function clarificationAbout(clarification: Clarification) {
+  const relationship = clarification.options.some((option) => option.join_path);
+  // A number for each value Knoria proposed is this conversation's assumption, never kept.
+  const proposal = clarification.kind !== 'choice' && clarification.reads_as === 'mapping';
+  // A value the question left open is this question's; only an unknown word is kept.
+  const keepable = !relationship && !proposal && clarification.kind !== 'choice';
+  return { relationship, proposal, keepable };
 }
 
 export function clarificationOffer(question: Question): ClarificationOffer | undefined {
@@ -70,16 +85,15 @@ export function clarificationReply(
       ? { scope_selection_id: scope.id, selected_parts: selected.map((part) => part.index) }
       : undefined;
   }
-  const relationship = offer.snapshot.clarification?.options.some((option) => option.join_path);
-  const remember =
-    !relationship && offer.snapshot.clarification?.kind !== 'choice' && draft.remember;
+  const asked = offer.snapshot.clarification;
+  const remember = Boolean(asked && clarificationAbout(asked).keepable && draft.remember);
   if (draft.choice === 'text') {
     // Own words past the limit are no reply yet: kept as written, waiting to be shortened.
     return draft.text.trim() && withinQuestionLimit(draft.text)
       ? { text: draft.text.trim(), remember }
       : undefined;
   }
-  return draft.choice !== null && offer.snapshot.clarification?.options[draft.choice]
+  return draft.choice !== null && asked?.options[draft.choice]
     ? { option: draft.choice, remember }
     : undefined;
 }

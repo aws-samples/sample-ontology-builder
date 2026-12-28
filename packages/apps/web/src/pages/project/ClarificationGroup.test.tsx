@@ -117,6 +117,31 @@ test('scope selection is an independent checklist, and term learning remains opt
   );
 });
 
+test("a number for each value Knoria proposed is this analysis's assumption: never kept", async () => {
+  const proposing = question('등급');
+  proposing.answer!.clarification = {
+    kind: 'term',
+    reads_as: 'mapping',
+    term: '평균 등급 점수',
+    question: '등급마다 몇 점으로 셀까요?',
+    options: [{ label: "'A' → 4, 'B' → 3", description: '', meaning: '', refers: [] }],
+  };
+  const { user, props } = setup([proposing, north]);
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.getByRole('tabpanel')).toHaveTextContent('이번 분석의 가정');
+  await user.click(screen.getByRole('radio', { name: /^'A' → 4/ }));
+  await user.click(screen.getByRole('tab', { name: north.question }));
+  await user.click(screen.getByRole('radio', { name: /^업무용 장비/ }));
+  await user.click(screen.getByRole('tab', { name: '검토' }));
+  await user.click(screen.getByRole('button', { name: '답변 제출하고 계속' }));
+  expect(props.onReplyBatch.mock.calls[0][0].map((item: { reply: unknown }) => item.reply)).toEqual(
+    [
+      { option: 0, remember: false },
+      { option: 1, remember: false },
+    ],
+  );
+});
+
 test('new questions and changed offers preserve unrelated drafts but invalidate review', async () => {
   const { user, props, rerender } = setup();
   await chooseBoth(user);

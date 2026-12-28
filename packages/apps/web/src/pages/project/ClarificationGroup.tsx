@@ -12,6 +12,7 @@ import { questionLabels } from './question-labels';
 import { ChoiceLocation } from './ChoiceLocation';
 import { HistoryRecord } from './ConversationActivity';
 import {
+  clarificationAbout,
   clarificationOffer,
   clarificationReply,
   isPendingClarification,
@@ -154,6 +155,7 @@ export function ClarificationGroup({
   const at = tabs.indexOf(active);
   const offer = offers.find((item) => item.question.id === active);
   const draft = offer ? current.drafts[offer.question.id] : undefined;
+  const about = offer?.snapshot.clarification && clarificationAbout(offer.snapshot.clarification);
   // Reuse a choice only after an explicit action, for identical questions about
   // the same value. Existing drafts and different meanings remain independent.
   const sameChoiceOffers =
@@ -507,10 +509,7 @@ export function ClarificationGroup({
                             onChange={(text) => update({ text })}
                           />
                         )}
-                        {offer.snapshot.clarification?.kind !== 'choice' &&
-                        !offer.snapshot.clarification?.options.some(
-                          (option) => option.join_path,
-                        ) ? (
+                        {about?.keepable ? (
                           <label className="clarify-remember clarification-group-remember">
                             <input
                               type="checkbox"
@@ -527,7 +526,13 @@ export function ClarificationGroup({
                             </span>
                           </label>
                         ) : (
-                          <p className="clarification-group-note">{t('clarify.forThisQuestion')}</p>
+                          <p className="clarification-group-note">
+                            {t(
+                              about?.proposal
+                                ? 'clarify.assumptionHint'
+                                : 'clarify.forThisQuestion',
+                            )}
+                          </p>
                         )}
                       </>
                     )}
