@@ -984,10 +984,7 @@ class Reader:
         if isinstance(e, exp.Like | exp.ILike):
             return self._like(e, "not like" if said_not(e) else "like")
         if isinstance(e, exp.NullSafeEQ | exp.NullSafeNEQ):
-            if _open(e.expression).is_string or isinstance(_open(e.expression), exp.Literal):
-                op = "=" if isinstance(e, exp.NullSafeEQ) else "!="
-                return self._compared(e.this, op, e.expression)
-            raise NotComputed(self._written(e))
+            return self._same(e, so=isinstance(e, exp.NullSafeEQ))
         if (column := self._column(e)) is not None:
             if not yes_or_no(self.known(column)):
                 raise NotRead(f"{self._written(e)} is no condition: say what it is compared with")
@@ -1165,6 +1162,21 @@ class Reader:
             one = self._is(column, bool(what.this))
             return one if so else one.model_copy(update={"op": "!="})
         raise NotComputed(self._written(e))
+
+    def _same(self, e: exp.Expr, *, so: bool) -> Rows:
+        """The rows of `x IS NOT DISTINCT FROM 3` (`so`), or of `x IS DISTINCT FROM 3`: those of
+        another value and those of none, whatever the value (a plain `<> 0` leaves these out)."""
+        said = _open(e.expression)
+        if isinstance(said, exp.Boolean | exp.Null):
+            return self._is_what(exp.Is(this=e.this.copy(), expression=said.copy()), so=so)
+        if not isinstance(said, exp.Literal):
+            raise NotComputed(self._written(e))
+        same = self._compared(e.this, "=", said)
+        if so:
+            return same
+        if isinstance(same, Condition) and same.op == "=":
+            return same.model_copy(update={"op": "!="})
+        return ConditionTree(none_of=[same])
 
     def _like(self, e: exp.Expr, op: Literal["like", "not like"]) -> Rows:
         of, pattern = _open(e.this), _open(e.expression)
