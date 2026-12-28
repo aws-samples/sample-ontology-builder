@@ -239,6 +239,9 @@ export default {
     failed: '검토함을 읽지 못했습니다.',
     alternatives: '대안 {{count}}개',
     empty: '새로 판단할 항목이 없습니다.',
+    emptyHint: '이미 쓰는 정의와 다르게 설명한 문서가 있으면 여기에 모입니다.',
+    emptyHintResolved:
+      '이미 쓰는 정의와 다르게 설명한 문서가 있으면 여기에 모입니다. 지난 판단은 ‘처리한 판단도 보기’를 켜면 볼 수 있습니다.',
     first: '처음으로',
     next: '다음 판단',
     detail: '판단 상세',

@@ -252,6 +252,10 @@ export default {
     failed: 'Could not load the review inbox.',
     alternatives: '{{count}} alternatives',
     empty: 'There are no new decisions to review.',
+    emptyHint:
+      'A document that describes something differently from the definition in use is gathered here.',
+    emptyHintResolved:
+      'A document that describes something differently from the definition in use is gathered here. Turn on “Include resolved decisions” to see earlier ones.',
     first: 'First page',
     next: 'Next cases',
     detail: 'Review details',

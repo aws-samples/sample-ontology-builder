@@ -13,7 +13,7 @@ import type { Change, ReviewedImpact } from '../../lib/knowledge';
 import { reviewReading } from '../../lib/knowledge';
 import './knowledge-review-inbox.css';
 import { ReviewLoading } from './ReviewLoading';
-import { ChevronRight } from 'lucide-react';
+import { BookOpen, ChevronRight } from 'lucide-react';
 import { PreparingMark } from '../../components/PreparingMark';
 import { pickKept, type KeptTexts, type Picked } from '../../lib/display-text';
 import { isAccessError } from '../../lib/query-access';
@@ -164,6 +164,8 @@ function ReviewInbox({
   });
   if (isAccessError(list.error))
     return <LoadError error={list.error} onRetry={() => void list.refetch()} />;
+  /** Read, and there is nothing to choose from: no page before this one, no case on it. */
+  const nothing = !after && list.data?.items.length === 0;
   return (
     <section className="knowledge-review-inbox" aria-label={t('registry.title')}>
       {!embedded && (
@@ -207,12 +209,24 @@ function ReviewInbox({
       <div className="knowledge-review-workspace">
         {list.isPending && !selected ? (
           <ReviewLoading label={t('workspace.loading.definitions')} />
+        ) : nothing && !selected ? (
+          <div className="knowledge-review-empty">
+            <BookOpen size={22} strokeWidth={1.6} aria-hidden="true" />
+            <h3>{t('registry.empty')}</h3>
+            <p>{t(showResolved ? 'registry.emptyHint' : 'registry.emptyHintResolved')}</p>
+          </div>
         ) : (
           <>
             <div className="knowledge-review-list-panel">
               {list.isPending && <ReviewLoading label={t('workspace.loading.definitions')} />}
-              {list.isError && <p role="alert">{t('registry.failed')}</p>}
-              {list.data?.items.length === 0 && <p>{t('registry.empty')}</p>}
+              {list.isError && (
+                <p role="alert" className="knowledge-review-list-note">
+                  {t('registry.failed')}
+                </p>
+              )}
+              {list.data?.items.length === 0 && (
+                <p className="knowledge-review-list-note">{t('registry.empty')}</p>
+              )}
               <ul className="knowledge-review-cases" aria-label={t('registry.caseList')}>
                 {list.data?.items.map((item) => (
                   <li key={item.id}>
@@ -234,18 +248,20 @@ function ReviewInbox({
                   </li>
                 ))}
               </ul>
-              <nav className="knowledge-review-pagination" aria-label={t('registry.caseList')}>
-                <Button variant="secondary" disabled={!after} onClick={() => setAfter('')}>
-                  {t('registry.first')}
-                </Button>
-                <Button
-                  variant="secondary"
-                  disabled={!list.data?.next}
-                  onClick={() => setAfter(list.data?.next ?? '')}
-                >
-                  {t('registry.next')}
-                </Button>
-              </nav>
+              {(after || list.data?.next) && (
+                <nav className="knowledge-review-pagination" aria-label={t('registry.caseList')}>
+                  <Button variant="secondary" disabled={!after} onClick={() => setAfter('')}>
+                    {t('registry.first')}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={!list.data?.next}
+                    onClick={() => setAfter(list.data?.next ?? '')}
+                  >
+                    {t('registry.next')}
+                  </Button>
+                </nav>
+              )}
             </div>
             <div className="knowledge-review-detail">
               {selected ? (

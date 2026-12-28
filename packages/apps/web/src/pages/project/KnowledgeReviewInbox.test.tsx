@@ -32,9 +32,39 @@ test('the definitions tab shows loading before it asks the reader to select a ca
   );
   expect(screen.getByRole('status')).toHaveTextContent('정의와 근거를 불러오고 있습니다');
   expect(screen.queryByText('검토할 항목을 선택하세요')).toBeNull();
-  await act(async () => finish(Response.json({ items: [], next: null })));
+  const item = { id: 'root', target: '매출', question: '매출', revision: 1, state: 'open' };
+  await act(async () => finish(Response.json({ items: [{ ...item, candidates: 2 }], next: null })));
   expect(await screen.findByText('검토할 항목을 선택하세요')).toBeVisible();
   expect(screen.queryByRole('status')).toBeNull();
+  // Everything is on this page: there are no pages to turn.
+  expect(screen.queryByRole('navigation')).toBeNull();
+});
+
+test('with nothing to judge, the definitions tab says what comes here and asks for no choice', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ items: [], next: null })),
+  );
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <KnowledgeReviewInbox projectId="p" canEdit embedded />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByRole('heading', { name: '새로 판단할 항목이 없습니다.' }),
+  ).toBeVisible();
+  expect(screen.getByText(/다르게 설명한 문서가 있으면 여기에 모입니다/)).toHaveTextContent(
+    '처리한 판단도 보기',
+  );
+  expect(screen.queryByText('검토할 항목을 선택하세요')).toBeNull();
+  expect(screen.queryByRole('button')).toBeNull();
+  // Once past decisions are shown as well, the note no longer points at the box already ticked.
+  await userEvent.click(screen.getByRole('checkbox', { name: '처리한 판단도 보기' }));
+  await waitFor(() =>
+    expect(screen.getByText(/여기에 모입니다/)).not.toHaveTextContent('처리한 판단도 보기'),
+  );
 });
 
 test('unavailable candidates remain readable in English and become applicable after a refresh', async () => {
