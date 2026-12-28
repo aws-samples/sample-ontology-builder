@@ -736,10 +736,14 @@ export async function agentChatOn(page: Page, projectId: string) {
   await page.route('**/config.json', (route) =>
     route.fulfill({ json: { auth: 'dev', agentChat: true, answererRuntimeArn: 'test-runtime' } }),
   );
-  await page.route(`**/api/projects/${projectId}/chat/question-options`, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), agent_chat: true } });
-  });
+  // Read once, before the page asks: a read begun as a test ends would outlive it and fail it.
+  const path = `/api/projects/${projectId}/chat/question-options`;
+  const response = await page.request.get(path);
+  if (!response.ok()) throw new Error(`No question options: ${response.status()}`);
+  const options = await response.json();
+  await page.route(`**${path}`, (route) =>
+    route.fulfill({ json: { ...options, agent_chat: true } }),
+  );
 }
 
 /** Every read of one project answered from the made-up shop, so its page draws in full. */
