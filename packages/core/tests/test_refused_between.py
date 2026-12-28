@@ -4,13 +4,16 @@ had asked of (2026-12-28). They are given both, and which of the two the questio
 theirs to say; what the refused one said is said (previous_answer, relative_days, untold_values)."""
 
 import sys
-from datetime import date
+from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from core.knowledge.model import TermKnowledge, TermRef
 from core.query.answer import Answer, answer
+from core.query.linking import link
 from core.query.previous_answer import (
     _NO_RESULT,
     _NO_RESULT_SINCE,
@@ -192,3 +195,45 @@ def test_each_reader_is_given_the_answer_and_the_request_since(reader):
         assert list(payload(reader)) == ["previous_request"]
         assert unanswered_question() == "Only ward N1?"
     assert payload(reader) == {}
+
+
+SUPPLIES = "clinic.supplies"
+# What is asked now, what the refused request asked, and one that names nothing the clinic holds.
+FOUND_BY = {
+    "ko": ("진료 건수를 병동별 말고 전체로.", "산소를 쓴 것만 보면?", "내일은?"),
+    "en": ("Visits in total, not by ward.", "Only the ones on oxygen?", "And tomorrow?"),
+    "ja": ("診療件数を病棟別ではなく合計で。", "酸素を使った分だけだと?", "明日は?"),
+}
+
+
+@IN_THREE
+def test_the_tables_of_a_refused_request_are_found_by_its_own_words(language):
+    """No answer says which tables it reads: a model told to keep what it asked was sent none that
+    holds it. They are added to the question's own, and a word that names none adds none."""
+    asked, refused, nothing = FOUND_BY[language]
+
+    def names(word: str, held: str) -> TermKnowledge:
+        return TermKnowledge(
+            term=word, meaning=word, refers=[TermRef(table=held)], source="approved",
+            added_by="owner", added_at=datetime(2026, 11, 2, tzinfo=UTC),
+        )  # fmt: skip
+
+    letters = [column("note", "string", "attribute")]
+    others = [table(f"clinic.log{i}", letters, label="log") for i in range(20)]
+    clinic = snapshot(
+        [
+            *others,
+            table(VISITS, CLINIC.tables[0].columns, label="진료 visits"),
+            table(SUPPLIES, letters, label="산소 oxygen"),
+        ],
+        # Words of Japanese are found by the names the knowledge gives them.
+        terms=[names("診療", VISITS), names("酸素", SUPPLIES)] if language == "ja" else [],
+    )
+    find = partial(link, asked, clinic, None, "m", most=1, pick=False)
+    own = find()
+    assert VISITS in own.tables and SUPPLIES not in own.tables
+    both = find(since=[refused])
+    assert both.tables == own.tables | {SUPPLIES}
+    # What the prompt keeps of a table is chosen by the words of both.
+    assert own.question == asked and both.question == f"{asked}\n{refused}"
+    assert find(since=[nothing]).tables == own.tables

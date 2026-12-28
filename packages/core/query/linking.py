@@ -505,6 +505,7 @@ def link(
     pick: bool = True,
     taught: Iterable[str] = (),
     replies: Iterable[str] = (),
+    since: Iterable[str] = (),
 ) -> Linked:
     """The question's tables: BM25's top `most` and the model's pick of as many (R1 + R2,
     the one that found every answer's tables at every size measured), with what they need
@@ -533,18 +534,24 @@ def link(
 
     `taught`: the terms the person taught this question by replying to its questions
     back, seeds as the names it says are (seeds.taught). `replies`: what they replied, whose
-    names of the knowledge's figures and terms are seeds too (seeds.replied)."""
+    names of the knowledge's figures and terms are seeds too (seeds.replied). `since`: what they
+    said in the request right before this one, where it got no answer (previous_answer): no
+    answer says which tables it reads, so its own words find them, after the question's."""
     from core.query.follow_up import TEST_LABEL
     from core.query.knowledge_use import found as knowledge_found
     from core.query.seeds import named, named_widely, replied
     from core.query.seeds import taught as taught_seeds
 
     question = TEST_LABEL.sub(" ", question).strip() or question
-    seeds = named(snapshot, question) | taught_seeds(snapshot, taught) | replied(snapshot, replies)
+    before = TEST_LABEL.sub(" ", "\n".join(since)).strip()
+    seeds = named(snapshot, question) | taught_seeds(snapshot, taught)
+    seeds |= replied(snapshot, [*replies, before])
     # A name many items share is kept as the search's are: where their tables are linked.
     searched = (found or Seeds()).within(snapshot) | named_widely(snapshot, question)
     seeded = sorted(seeds.table_ids(snapshot) | searched.tables)
-    ranked = [i for i, _ in index_for(snapshot).rank(question)]
+    index = index_for(snapshot)
+    ranked = [i for i, _ in index.rank(question)[:most]]
+    ranked += [i for i, score in index.rank(before)[:most] if score > 0]
     picked: list[str] = []
     tokens: dict[str, int] = {}
     try:
@@ -558,7 +565,7 @@ def link(
         log.warning("linking.pick_failed error=%s", type(error).__name__)
     from core.query.prompt_knowledge import needed_tables
 
-    roots = [*seeded, *picked] if lean and picked else [*seeded, *ranked[:most], *picked]
+    roots = [*seeded, *picked] if lean and picked else [*seeded, *ranked, *picked]
     tables = needed_tables(snapshot, roots, question)
     if lean and picked:
         from core.query.service_choice import region_copies, service_twins
@@ -568,7 +575,7 @@ def link(
         twins = service_twins(snapshot, frozenset(seeded) | frozenset(picked))
         # BM25's tables as they are, not connected through more: the words of the question
         # they hold (a role, a permission) let it be seen what it may mean.
-        tables = tables | twins | region_copies(snapshot, twins) | frozenset(ranked[:most])
+        tables = tables | twins | region_copies(snapshot, twins) | frozenset(ranked)
     tables = _one_member(snapshot, tables, set(seeded) | set(picked))
     log.info(
         "linking.chosen %s",
@@ -586,14 +593,14 @@ def link(
         ),
     )
     knowledge_found(snapshot, seeds, searched, len(tables))
-    order = tuple(dict.fromkeys([*seeded, *picked, *ranked[:most]]))
+    order = tuple(dict.fromkeys([*seeded, *picked, *ranked]))
     whole = frozenset(seeded) | frozenset(picked) if lean and picked else frozenset()
     return Linked(
         frozenset(tables),
         tier0(snapshot, described=False) if whole else tier0(snapshot),
         most,
         tokens,
-        question,
+        f"{question}\n{before}" if before else question,
         ranked=order,
         seeds=seeds,
         found=searched,

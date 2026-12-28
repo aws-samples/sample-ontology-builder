@@ -135,7 +135,12 @@ from core.query.lean import Lean
 from core.query.metric_choice import metric_reply
 from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
-from core.query.previous_answer import following, preferred, previous_answer
+from core.query.previous_answer import (
+    following,
+    preferred,
+    previous_answer,
+    unanswered_words,
+)
 from core.query.repeated_rows import computed_whole
 from core.query.requested_entity import entity_reply_words
 from core.query.row_scope import unheld
@@ -2056,9 +2061,10 @@ class QuestionRunner(TermLearning, NewestData):
         # and what the knowledge defines of those their replies say.
         replies = _own_words(given["meaning"] for given in answered or ())
         # What the documents say of a reply's words is of what is asked too. And a follow-up is
-        # about what the answer before it was: "and by region?" says nothing of its figure.
-        before = previous_answer()
-        about = [text, *replies, *([] if before is None else [before.question])]
+        # about what the answer before it was: "and by region?" says nothing of its figure; and
+        # about the request since then that got none.
+        before, since = previous_answer(), unanswered_words()
+        about = [text, *replies, *([] if before is None else [before.question]), *since]
         # A question back or a refusal the knowledge alone decides is said before any
         # model call, the tables' linking too (answer.early_choice, answer.early_missing).
         # Past the target the model also picks the tables (linking.link `pick`).
@@ -2114,6 +2120,7 @@ class QuestionRunner(TermLearning, NewestData):
                 pick=past_target,
                 taught=taught,
                 replies=replies,
+                since=since,
             )
         if before is not None and before.tables - tables.tables:
             # A follow-up edits the answer before it: the tables that answer read are its
@@ -2183,6 +2190,7 @@ class QuestionRunner(TermLearning, NewestData):
                         found=found_items,
                         taught=taught,
                         replies=replies,
+                        since=since,
                     )
                     if repair.codes or repair.tables:
                         # A name the tables shown lack (MISSING) lives on a table not

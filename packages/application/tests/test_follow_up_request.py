@@ -416,3 +416,47 @@ def test_the_runner_reads_a_question_with_the_answer_and_the_request_since(langu
         assert list(sent) == ["previous_answer", "previous_request"], reader
         assert sent["previous_answer"]["question"] == asked
         assert sent["previous_request"]["question"] == refused
+
+
+@pytest.mark.parametrize("shown", [True, False], ids=["after an answer", "with none before"])
+def test_its_tables_and_what_the_documents_say_of_it_are_looked_for_too(shown, monkeypatch):
+    """By what it said, as no answer says which tables it reads; by the wider look too."""
+    import sys
+    from pathlib import Path
+
+    from core.query import linking
+
+    sys.path.append(str(Path(__file__).parent))
+    from test_spend_on_any_exit import world
+
+    class Reader:
+        def converse(self, **request):
+            name = request["toolConfig"]["tools"][0]["toolSpec"]["name"]
+            said = {"answerable": False, "reason": "no table holds it"}
+            content = [{"toolUse": {"name": name, "toolUseId": "t", "input": said}}]
+            return {
+                "output": {"message": {"role": "assistant", "content": content}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    heard, about, link = [], [], linking.link
+
+    def hearing(*args, **options):
+        heard.append((options.get("most"), options["since"]))
+        return link(*args, **options)
+
+    monkeypatch.setattr(linking, "link", hearing)
+    runner, questions, first = world(lambda *_, **__: lambda sql: None)
+    runner.model_client = lambda: Reader()
+    runner.select_always = True
+    runner.graph_rules = lambda _project, _view, _tables, texts: about.append(list(texts)) or []
+    asked, refused, follow = SOLD["en"][0], SOLD["en"][1], "Now add the publisher to that list."
+    before = answered(1, asked) if shown else None
+    own = {"project_id": first.project_id, "conversation_id": first.conversation_id}
+    own |= {"asked_by": first.asked_by}
+    for item in (before, turn(2, "not_answerable", refused), turn(3, "running", follow)):
+        if item is not None:
+            questions.put(item.model_copy(update=own))
+    runner.run({"project_id": first.project_id, "question_id": "3"})
+    assert heard == [(None, [refused]), (2 * linking.MOST, [refused])]
+    assert about and all(texts == [follow, *([asked] if shown else []), refused] for texts in about)
