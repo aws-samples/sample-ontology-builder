@@ -1354,6 +1354,34 @@ def test_a_running_total_of_exact_amounts_is_exact():
     ]
 
 
+def test_what_is_made_of_the_month_before_the_first_is_one_of_two_values():
+    """D6, D58: with no first day measured, the month before the first letter is 0 or no value, and
+    so is a figure made of two there. What is made of that in turn has those two readings and no
+    more, whichever way it was read when it was made."""
+    unmeasured = LETTERS.model_copy(update={"earliest_date": None, "newest_date": None})
+    month = Dimension(
+        table="post.letters", column="posted_on", label="월", time_grain="month", fill=True
+    )
+    asked = q(
+        measures=[
+            Measure(table="post.letters", column="weight", aggregation="sum", label="무게"),
+            _letters(),
+            Measure(label="합", derive=Derived(op="sum", of=0, other=1)),
+            Measure(label="전월", derive=Derived(op="previous", of=2)),
+            Measure(label="두 달", derive=Derived(op="sum", of=2, other=3)),
+        ],
+        dimensions=[month],
+    )
+    known = S.snapshot([BOXES, unmeasured], POSTED.joins)
+    first, *later = sorted(values(known, asked, POSTED_ROWS), key=lambda row: row[0])
+    assert first[:4] == (date(2025, 12, 1), Decimal("1.10"), 1, 2.1)
+    assert (first[4].options, first[5].options) == ((0.0, None), (2.1, None))
+    assert later == [
+        (date(2026, 1, 1), Decimal("5.50"), 2, 7.5, 2.1, 9.6),
+        (date(2026, 2, 1), Decimal("4.40"), 1, 5.4, 7.5, 12.9),
+    ]
+
+
 def interpreted(spec):
     return values(POSTED, spec, POSTED_ROWS)
 

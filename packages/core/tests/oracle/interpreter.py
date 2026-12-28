@@ -7913,13 +7913,16 @@ def _loosened(value: Any, raw: list) -> Any:
 
 
 def _either(a: Any, b: Any) -> Any:
-    """One value of two readings; Loose when they differ (flattened)."""
+    """One value of two readings; Loose when they differ (flattened, each value once: a cell of 0
+    or NULL that both readings find so is one of those two, not of four)."""
     if _same_reading(a, b):
         return a
-    options = []
+    options: list[Any] = []
     for x in (a, b):
-        options += list(x.options) if isinstance(x, Loose) else [x]
-    return Loose(tuple(options))
+        for value in x.options if isinstance(x, Loose) else [x]:
+            if not any(_same_reading(value, held) for held in options):
+                options.append(value)
+    return options[0] if len(options) == 1 else Loose(tuple(options))
 
 
 def _same_reading(a: Any, b: Any) -> bool:
