@@ -9,6 +9,10 @@ const NEAR_PX = 48;
 // after the last of it the end is still followed, unless the reader does something there.
 const SETTLES_MS = 3000;
 
+/** Whether its reader is at the end of a thread, with this much of it shown. */
+const follows = (thread: HTMLElement, shown = thread.clientHeight) =>
+  thread.scrollHeight - shown - thread.scrollTop < NEAR_PX;
+
 /**
  * A conversation that follows what arrives only while its reader is at the end: scrolled
  * up to read, it stays where they are, streaming or not, until they come back down.
@@ -45,7 +49,7 @@ export function useStickToBottom<T extends HTMLElement>(grown: DependencyList) {
     const element = box.current;
     if (!element) return;
     const read = () => {
-      const near = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_PX;
+      const near = follows(element);
       // Going to the end is told a frame late, when more may have come below it: while
       // what came is laid out, only going up leaves the end.
       const up = element.scrollTop < top.current - 2;
@@ -66,8 +70,13 @@ export function useStickToBottom<T extends HTMLElement>(grown: DependencyList) {
   useEffect(() => {
     const element = shown;
     if (!element) return;
+    let tall = element.clientHeight;
     const settle = () => {
-      if (stuck.current && performance.now() < settled.current) follow();
+      // The box under the thread grows with what is written in it: who was at the end still
+      // sees the last lines, however long after they came.
+      const pushed = element.clientHeight !== tall && follows(element, tall);
+      tall = element.clientHeight;
+      if (stuck.current && (pushed || performance.now() < settled.current)) follow();
     };
     const size = new ResizeObserver(settle);
     const watch = () => {

@@ -55,9 +55,14 @@ function grows(thread: HTMLElement, height: number, sized: (() => void)[]) {
   for (const tell of sized) tell();
 }
 
-afterEach(() => void vi.unstubAllGlobals());
+/** The box below takes room from the thread, or gives it back: this much of it is shown. */
+function shows(thread: HTMLElement, height: number, sized: (() => void)[]) {
+  Object.defineProperty(thread, 'clientHeight', { configurable: true, value: height });
+  for (const tell of sized) tell();
+}
 
-test('what came is followed while it is laid out, and not what the reader opens', () => {
+/** What waits to be told that something was laid out. */
+function layouts() {
   const sized: (() => void)[] = [];
   vi.stubGlobal(
     'ResizeObserver',
@@ -69,6 +74,13 @@ test('what came is followed while it is laid out, and not what the reader opens'
       disconnect() {}
     },
   );
+  return sized;
+}
+
+afterEach(() => void vi.unstubAllGlobals());
+
+test('what came is followed while it is laid out, and not what the reader opens', () => {
+  const sized = layouts();
   const now = vi.spyOn(performance, 'now').mockReturnValue(0);
   render(<Growing />);
   const thread = screen.getByTestId('thread');
@@ -106,5 +118,35 @@ test('what came is followed while it is laid out, and not what the reader opens'
   now.mockReturnValue(9000);
   grows(thread, 1700, sized);
   expect(thread.scrollTop).toBe(1400);
+  now.mockRestore();
+});
+
+test('the last lines stay over a box that grows, unless the reader is elsewhere', () => {
+  const sized = layouts();
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  render(<Growing />);
+  const thread = screen.getByTestId('thread');
+  shows(thread, 200, []);
+  grows(thread, 1000, sized);
+  // A browser stops at the end; jsdom takes any number.
+  thread.scrollTop = 800;
+  fireEvent.scroll(thread);
+
+  // Long after the last of it came, a longer message is written under it.
+  now.mockReturnValue(9000);
+  shows(thread, 120, sized);
+  expect(thread.scrollTop).toBe(1000);
+
+  // What the reader opened grew downwards from there: they are not at the end of it.
+  thread.scrollTop = 880;
+  fireEvent.scroll(thread);
+  grows(thread, 1400, sized);
+  shows(thread, 90, sized);
+  expect(thread.scrollTop).toBe(880);
+
+  thread.scrollTop = 300;
+  fireEvent.scroll(thread);
+  shows(thread, 60, sized);
+  expect(thread.scrollTop).toBe(300);
   now.mockRestore();
 });
