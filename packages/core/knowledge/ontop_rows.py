@@ -674,5 +674,5 @@ def expand(
     _decimals_kept(tree, snapshot)
     here = {id(node) for node in tree.walk()}
     if any(id(node) not in here for node in written):
-        raise ExpandError("Ontop의 SQL이 쓴 조인이나 조건이 실행할 SQL에 남아 있지 않습니다.")
+        raise ExpandError("Ontop의 SQL에 있던 조인이나 조건이 실행할 SQL에서 빠졌습니다.")
     return Expanded(render(tree), tuple(read_tables.values()), tuple(said))

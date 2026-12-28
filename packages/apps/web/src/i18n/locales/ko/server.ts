@@ -938,6 +938,8 @@ export default {
     'Ontop의 SQL이 매핑에 없는 {{value0}}을(를) 읽습니다.',
   'Ontop의 SQL이 {{value0}}에 없는 컬럼을 읽습니다: {{value1}}':
     'Ontop의 SQL이 {{value0}}에 없는 컬럼을 읽습니다: {{value1}}',
+  'Ontop의 SQL에 있던 조인이나 조건이 실행할 SQL에서 빠졌습니다.':
+    'Ontop의 SQL에 있던 조인이나 조건이 실행할 SQL에서 빠졌습니다.',
   '질문이 고르지 않은 {{value0}}을(를) 읽었습니다.':
     '질문이 고르지 않은 {{value0}}을(를) 읽었습니다.',
   '{{value0}}에 정해진 수가 없어 그 행들이 계산에서 빠졌습니다.':
