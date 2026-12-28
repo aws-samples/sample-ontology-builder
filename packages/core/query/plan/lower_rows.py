@@ -393,6 +393,8 @@ def _last_day(q: _Query, pick: LastPer) -> exp.Expr:
 
 
 GAP = "gap_value"
+# Whether a figure of gaps' own conditions keep the row (Gaps.among): 1, else 0.
+GAP_OWN = "gap_own"
 # What each row is of its thing (told_apart): 1 the one kept, 0 another, NULL not known.
 ONE_ROW = "one_row"
 # Whether it can be the one, told before its place where that takes a subquery to tell.
@@ -559,15 +561,24 @@ def _only(rows: exp.Subquery, names: set[str]) -> None:
     rows.this.set("expressions", kept or [number(1)])
 
 
-def _with_gaps(q: _Query, source: exp.Expr, n: Gaps, joined: list[JoinN1]) -> exp.Expr:
+def _with_gaps(
+    q: _Query, source: exp.Expr, n: Gaps, joined: list[JoinN1], own: exp.Expr | None
+) -> exp.Expr:
     """The rows so far, each with its gap (D13), as a subquery the rest reads: every
-    column of the counted table and the gap; the joins made again after it."""
+    column of the counted table and the gap; the joins made again after it. `own` (n.among):
+    told of each row first, as a window is over columns; the rows it holds of are rows before
+    of one another alone."""
     gap = n.gap
+    found: dict[str, exp.Expr] = {}
+    if own is not None:
+        told = exp.Case(ifs=[exp.If(this=own, true=number(1))], default=number(0))
+        source = _beside_rows(q, gap.by.table, source, {GAP_OWN: told}, "o")
+        found = {GAP_OWN: col(q.base, GAP_OWN)}
     by, per = q.ref(gap.by), q.ref(gap.per)
     moment = _moment(gap.by, by)
     before = exp.Window(
         this=fragment("lag(:m)", m=moment),
-        partition_by=[per.copy()],
+        partition_by=[per.copy(), *(x.copy() for x in found.values())],
         order=exp.Order(expressions=[exp.Ordered(this=moment.copy(), nulls_first=False)]),
     )
     seconds = fragment(
@@ -588,7 +599,7 @@ def _with_gaps(q: _Query, source: exp.Expr, n: Gaps, joined: list[JoinN1]) -> ex
         ],
         default=seconds,
     )
-    rows = _beside_rows(q, n.gap.by.table, source, {GAP: value}, "g")
+    rows = _beside_rows(q, gap.by.table, source, {GAP: value, **found}, "g")
     for j in joined:
         join_parent(q, j)
     return rows

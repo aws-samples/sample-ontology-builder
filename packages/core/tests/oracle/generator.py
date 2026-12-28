@@ -7083,6 +7083,69 @@ def across_example(c: Chooser, kind: str | None = None) -> Example:
     return Example(w, QuerySpec(answerable=True, **_of_several(c, w, kind)), feats)
 
 
+# The time since the row before (D13) of the rows a figure's own conditions keep: by conditions
+# and trees, by rows elsewhere, by a window, beside other figures of the table, and by a time
+# bucket, its empty ones filled or not.
+GAP_OWN_KINDS = ("conditions", "elsewhere", "window", "beside", "calendar")
+
+
+def gap_own_example(c: Chooser, kind: str | None = None) -> Example:
+    """The gaps of some of a table's rows, each row of the others in a group all the same."""
+    w = expression_world(c)
+    kind = kind or c.pick(GAP_OWN_KINDS)
+    feats = set(w.features) | {f"gap_own.{kind}"}
+    table = c.pick([PAY, PAY, LOGINS, DAILY]) if kind != "window" else c.pick([PAY, LOGINS])
+    by = _time_column(w, table)
+    own: dict[str, Any] = {}
+    if kind == "elsewhere":
+        own["rows_in"] = [_rows_in(c, w, table, feats)]
+    elif kind == "window":
+        anchor: dict[str, Any] = {"anchor": ColumnRef(table=PLAYERS, column="signup_on")}
+        if c.chance(0.5):
+            other = LOGINS if table == PAY else PAY
+            anchor = {
+                "anchor": ColumnRef(table=other, column=_time_column(w, other)),
+                "anchor_pick": c.pick(["earliest", "latest"]),
+            }
+        days = {"start_days": c.pick([0, -7]), "end_days": c.pick([1, 7, 30])}
+        own["window"] = Window(column=ColumnRef(table=table, column=by), **anchor, **days)
+    if kind not in ("elsewhere", "window") or c.chance(0.3):
+        own["filters"] = [_own_of(c, w, table) for _ in range(c.int(1, 2))]
+    unit = c.pick(["day", "day", "hour"])
+    since = Measure(
+        table=table,
+        aggregation=c.pick(["avg", "min", "max", "count", "sum", "median"]),
+        label="간격",
+        gap=Gap(by=by, per="player_id", unit=unit),
+        **own,
+    )
+    spec: dict[str, Any] = {"measures": [since]}
+    if kind == "beside":
+        for _ in range(c.int(1, 2)):
+            m = _measure(c, w, table, feats).model_copy(update={"label": f"곁{c.int(0, 999)}"})
+            spec["measures"].insert(c.int(0, len(spec["measures"])), m)
+    if kind == "calendar":
+        grain = c.pick(["month", "week", "day"])
+        on = Dimension(table=table, column=by, label="때", time_grain=grain, fill=c.chance(0.5))
+        spec["dimensions"] = [on]
+    elif c.chance(0.85):
+        spec["dimensions"] = [_dimension(c, w, table, feats, across=False)]
+    if c.chance(0.2) and table == PAY:
+        spec["dimensions"] = [
+            *spec.get("dimensions", []),
+            Dimension(table=PAY, column="tier", label="등급"),
+        ]
+    if c.chance(0.3):
+        spec["filters"] = [_own_of(c, w, table)]
+    if c.chance(0.5):
+        spec["period"] = _period(c, w, table, feats)
+        ref = spec["period"].column
+        if kind == "calendar" and ref is not None and ref != ColumnRef(table=table, column=by):
+            # Every bucket of one date, in a period of another, is not planned yet.
+            spec["dimensions"][0] = on.model_copy(update={"fill": False})
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
 # Definition table measure.when_missing (D46): a figure with no value where a row it counts
 # has none; its own conditions within it, a number of each row, figures of two made of it
 # (empty with it), a count of rows it is said of too (the count it is), and its refusals, by

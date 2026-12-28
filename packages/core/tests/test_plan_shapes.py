@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from core.query.plan import PlanRefusal, compile_plan
+from core.query.plan import compile_plan
 from core.query.plan.nodes import EveryPartition, Filter, Gaps, Meet, Pick, walk
 from core.query.spec import (
     Between,
@@ -20,10 +20,12 @@ from core.query.spec import (
     Measure,
     Period,
     QuerySpec,
+    RowsIn,
     Window,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
+from oracle.engine import differ
 from test_plan_resolve import SHOP, T
 from test_query_semantics import _plain, _ran, loaded
 
@@ -71,13 +73,152 @@ def test_the_time_since_the_row_before_reads_every_partition_and_reports_the_per
     both = QuerySpec(answerable=True, measures=[count, gap], period=july)
     c = compile_plan(SHOP, both, today_is=T)
     assert [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, ROWS), c.sql)] == [(2, 20.0)]
-    # Its own condition comes before its gaps (a row it leaves out is no row before), so
-    # beside a figure whose rows those are not, it is not planned.
+    # Its own condition comes before its gaps: a row it leaves out is no row before, and is
+    # still one of the figure's beside it.
     ok = Condition(table="dw.orders", column="status", op="=", value="OK")
     own = both.model_copy(update={"measures": [count, gap.model_copy(update={"filters": [ok]})]})
-    with pytest.raises(PlanRefusal) as refused:
-        compile_plan(SHOP, own, today_is=T)
-    assert refused.value.code == "plan.unplanned"
+    c = compile_plan(SHOP, own, today_is=T)
+    assert [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, ROWS), c.sql)] == [(2, 20.0)]
+
+
+# Two guilds' orders, those of u2 none of them paid ("OK") and u2 never logged in.
+THREE = {
+    "dw.orders": [
+        ("20260620", date(2026, 6, 20), date(2026, 6, 21), "u1", "OK", 1.0),
+        ("20260701", date(2026, 7, 1), date(2026, 7, 2), "u1", "WAIT", 1.0),
+        ("20260710", date(2026, 7, 10), date(2026, 7, 11), "u1", "OK", 1.0),
+        ("20260702", date(2026, 7, 2), date(2026, 7, 3), "u2", "WAIT", 1.0),
+        ("20260708", date(2026, 7, 8), date(2026, 7, 9), "u2", "WAIT", 1.0),
+        ("20260703", date(2026, 7, 3), date(2026, 7, 4), "u3", "OK", 1.0),
+        ("20260709", date(2026, 7, 9), date(2026, 7, 10), "u3", "OK", 1.0),
+    ],
+    "dw.users": [
+        ("u1", "g1", date(2026, 6, 15)),
+        ("u2", "g2", date(2026, 1, 1)),
+        ("u3", "g1", date(2026, 7, 5)),
+    ],
+    "dw.guilds": [("g1", "N"), ("g2", "N")],
+    "dw.logs": [("2026-07-01", "2026-07-01", "u1"), ("2026-07-02", "2026-07-02", "u1")],
+    "dw.daily": [],
+}
+JULY = Period(
+    start=date(2026, 7, 1),
+    end=date(2026, 7, 31),
+    column=ColumnRef(table="dw.orders", column="ordered_on"),
+)
+PAID = {"filters": [Condition(table="dw.orders", column="status", op="=", value="OK")]}
+LOGGED = {"rows_in": [RowsIn(table="dw.logs", within="ever")]}
+FIRST_MONTH = {
+    "window": Window(
+        column=ColumnRef(table="dw.orders", column="ordered_on"),
+        anchor=ColumnRef(table="dw.users", column="signup_on"),
+        start_days=0,
+        end_days=30,
+    )
+}
+
+
+def since(aggregation: str, **own) -> Measure:
+    gap = Gap(by="ordered_on", per="user_id")
+    return Measure(
+        table="dw.orders", aggregation=aggregation, label=f"간격 {aggregation}", gap=gap, **own
+    )
+
+
+def by_user_and_guild(*measures: Measure) -> tuple[dict, dict]:
+    """The figures in July by user and by guild, once the interpreter agrees with both."""
+    found = []
+    for t, c in (("dw.orders", "user_id"), ("dw.users", "guild_id")):
+        spec = QuerySpec(
+            answerable=True,
+            measures=[*measures],
+            dimensions=[Dimension(table=t, column=c, label=c)],
+            period=JULY,
+        )
+        out = differ(SHOP, spec, THREE)
+        assert out.kind == "match", (out.kind, out.detail)
+        found.append({r[0]: r[1:] for r in out.actual})
+    return found[0], found[1]
+
+
+NONE = (None, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("own", "users", "guilds"),
+    [
+        # From one paid order to the next: u1's of July 10 is 20 days after June's, the one that
+        # waits between them no row before.
+        (
+            PAID,
+            {"u1": (20, 1, 20), "u2": NONE, "u3": (6, 1, 6)},
+            {"g1": (13, 2, 26), "g2": NONE},
+        ),
+        # Of those who logged in, and of the orders of each one's first month: u3 has one of
+        # those, whose gap is not known, and so is their sum.
+        (LOGGED, {"u1": (10, 2, 20), "u2": NONE, "u3": NONE}, {"g1": (10, 2, 20), "g2": NONE}),
+        (
+            FIRST_MONTH,
+            {"u1": (10, 2, 20), "u2": NONE, "u3": (None, 0, None)},
+            {"g1": (10, 2, 20), "g2": NONE},
+        ),
+        (
+            {**LOGGED, **PAID},
+            {"u1": (20, 1, 20), "u2": NONE, "u3": NONE},
+            {"g1": (20, 1, 20), "g2": NONE},
+        ),
+    ],
+)
+def test_a_group_of_no_row_the_gaps_are_between_is_a_group_still(own, users, guilds):
+    """The rows a figure's own conditions keep are rows before of one another alone, and take no
+    group away: an average of no gap is empty, a count and a sum of none 0 (fig.own)."""
+    for at, aggregation in enumerate(("avg", "count", "sum")):
+        by_user, by_guild = by_user_and_guild(since(aggregation, **own))
+        assert by_user == {k: (v[at],) for k, v in users.items()}
+        assert by_guild == {k: (v[at],) for k, v in guilds.items()}
+
+
+def test_a_figure_beside_the_gaps_of_some_rows_counts_them_all():
+    orders = Measure(table="dw.orders", aggregation="count", label="건수")
+    by_user, by_guild = by_user_and_guild(orders, since("avg", **PAID))
+    assert by_user == {"u1": (2, 20), "u2": (2, None), "u3": (2, 6)}
+    assert by_guild == {"g1": (4, 13), "g2": (2, None)}
+    waits = orders.model_copy(
+        update={
+            "label": "대기",
+            "filters": [Condition(table="dw.orders", column="status", op="=", value="WAIT")],
+        }
+    )
+    by_user, _ = by_user_and_guild(since("max", **PAID), waits)
+    assert by_user == {"u1": (20, 1), "u2": (None, 2), "u3": (6, 0)}
+    # With no breakdown too, where one figure's rows alone would keep every group there is.
+    whole = QuerySpec(answerable=True, measures=[orders, since("avg", **PAID)], period=JULY)
+    out = differ(SHOP, whole, THREE)
+    assert out.kind == "match", (out.kind, out.detail)
+    assert out.actual == [(6, 13)]
+
+
+def test_the_rows_the_gaps_are_between_are_looked_for_once():
+    """Whose rows elsewhere a figure asks of is told of each row before its gap, and read there."""
+    count = Measure(table="dw.orders", aggregation="count", label="건수")
+    spec = QuerySpec(answerable=True, measures=[count, since("avg", **LOGGED)], period=JULY)
+    planned = compile_plan(SHOP, spec, today_is=T)
+    assert planned.sql.count("logs") == 1
+
+
+def test_the_gaps_of_no_group_are_read_of_the_figure_s_rows_alone():
+    """With no breakdown there is no group to keep: the rows are cut before their gaps."""
+    spec = QuerySpec(
+        answerable=True,
+        measures=[since("avg", **PAID)],
+        period=JULY,
+    )
+    planned = compile_plan(SHOP, spec, today_is=T)
+    [gaps] = [n for n in walk(planned.plan) if isinstance(n, Gaps)]
+    assert not gaps.among
+    out = differ(SHOP, spec, THREE)
+    assert out.kind == "match", (out.kind, out.detail)
+    assert out.actual == [(13,)]
 
 
 def test_the_first_value_is_the_one_on_the_earliest_row_even_when_it_is_empty():

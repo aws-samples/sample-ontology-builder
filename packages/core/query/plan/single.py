@@ -529,7 +529,7 @@ def _agg(
         own = m.filters if _alone(own_figures(spec)) else (*m.metric_filters, *m.filters)
     window = in_window(spec, m.window) if m.window is not None else None
     elapsed = _elapsed(spec, m.between, m.source) if m.between is not None else None
-    if m.gap is not None:
+    if m.gap is not None and not _gap_apart(spec):
         presence, own, window = (), (), None  # read before its gaps, on the rows (_gaps)
     if not isinstance(m, TimedMeasure):
         return TimelessAgg(
@@ -770,17 +770,20 @@ def _during(spec: BoundSpec, rows: Plan, keys: list[GrainKey]) -> Plan:
 
 
 def _gap_of(spec: BoundSpec) -> BoundMeasure | None:
-    """The figure of gaps, when there is one, nothing made after it yet. Its own
-    conditions come before its gaps (a row they leave out is no row before), so it is
-    alone, or beside other figures only where it has none: then its rows are theirs."""
+    """The figure of gaps, when there is one, nothing made after it yet."""
     gaps = [m for m in spec.measures if m.gap is not None]
     if not gaps:
         return None
     [m, *more] = gaps
-    own = m.metric_filters or m.filters or m.rows_in or m.window is not None
-    if more or spec.derived or spec.parts or (len(spec.measures) > 1 and own):
+    if more or spec.derived or spec.parts:
         raise Unsupported("plan.unplanned", field=f"{m.source}.gap")
     return m
+
+
+def _gap_apart(spec: BoundSpec) -> bool:
+    """Whether a row that a figure of gaps' own conditions leave out is still one of the
+    question's: another figure's, or its group's, which stays a group (fig.own)."""
+    return len(spec.measures) > 1 or not _prefilter_keeps_groups(spec)
 
 
 def _gaps(
@@ -791,14 +794,13 @@ def _gaps(
     partitions (the newest, or those of its period)."""
     assert m.gap is not None
     source = frozenset({m.source})
-    for predicate in (*m.metric_filters, *m.filters):
+    found = tuple(semi_join(spec, r, "measure", m.label, keys) for r in m.rows_in)
+    within = (in_window(spec, m.window),) if m.window is not None else ()
+    own = (*m.metric_filters, *m.filters, *found, *within)
+    apart = _gap_apart(spec)
+    for predicate in () if apart else own:
         rows = Filter(input=rows, predicate=predicate, scope="row", source=source)
-    for r in m.rows_in:
-        found = semi_join(spec, r, "measure", m.label, keys)
-        rows = Filter(input=rows, predicate=found, scope="row", source=source)
-    if m.window is not None:
-        rows = Filter(input=rows, predicate=in_window(spec, m.window), scope="row", source=source)
-    rows = Gaps(input=rows, gap=m.gap, source=source)
+    rows = Gaps(input=rows, gap=m.gap, among=own if apart else (), source=source)
     days = _days(spec, times, keys)
     return _partition(spec, rows, days, times, keys)
 

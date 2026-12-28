@@ -898,8 +898,7 @@ def _gap_case(c: Chooser, w: World, feats: set[str]) -> dict[str, Any]:
         gap=Gap(by=by, per="guest_id", unit=c.pick(["day", "hour"]) if timed else "day"),
     )
     own, dimensions = c.chance(0.4), []
-    if not own and c.chance(0.4):
-        # Beside a condition of its own a breakdown is read two ways already, without any part.
+    if c.chance(0.4):
         part = _part(c, timed)
         dimensions = [Dimension(table=table, column=f"{by}.{part}", label=part)]
         feats.add("date.gap.by")

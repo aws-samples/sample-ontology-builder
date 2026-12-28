@@ -516,10 +516,13 @@ class Gaps(Part):
     """Each row's time since its subject's row before among the rows below (D13): the
     rules, the question's conditions and the figure's own come first, every partition is
     read (the row before may be in an earlier one); the rows reported are cut after. A
-    row of no subject or no time has no gap and is no row before."""
+    row of no subject or no time has no gap and is no row before. `among`: the figure's own
+    conditions where a row they leave out is still one of the question's (its group's, or
+    another figure's beside this one): it is told apart, no row before and of no gap."""
 
     input: Plan
     gap: BoundGap
+    among: tuple[BoundCondition | SemiJoin | InWindow, ...] = ()
     name: str = "gap"
 
 

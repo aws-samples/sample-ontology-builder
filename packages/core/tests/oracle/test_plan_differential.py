@@ -34,6 +34,7 @@ from oracle.generator import (
     EXPRESSION_KINDS,
     FORMULA_KINDS,
     FOUND_KINDS,
+    GAP_OWN_KINDS,
     INNER_KINDS,
     JOIN_DAY_KINDS,
     LAST_ROW_KINDS,
@@ -76,6 +77,7 @@ from oracle.generator import (
     first_value_over_example,
     formula_example,
     found_example,
+    gap_own_example,
     identity_example,
     inner_example,
     joined_day_example,
@@ -1057,6 +1059,25 @@ def test_conditions_and_labels_of_several_tables_answer_as_the_interpreter_count
         assert kinds["refused_both"] >= n // 3, dict(kinds)
     else:
         assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", GAP_OWN_KINDS)
+def test_the_gaps_of_a_figure_s_own_rows_answer_as_the_interpreter_counts(kind):
+    """D13 with fig.own: the rows a figure's own conditions keep are rows before of one another
+    alone, and a group none of whose rows they keep is a group still, as beside it is a figure of
+    every row."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = gap_own_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]
 
 

@@ -17,6 +17,7 @@ from core.query.plan.bound import (
     BoundColumn,
     BoundComing,
     BoundCompared,
+    BoundCondition,
     BoundFigure,
     BoundHaving,
     BoundOnce,
@@ -62,6 +63,7 @@ from core.query.plan.lower_relations import (
 )
 from core.query.plan.lower_rows import (
     GAP,
+    GAP_OWN,
     _inside,
     _last_day,
     _Query,
@@ -159,6 +161,13 @@ from core.sqltree import (
 )
 from core.sqltree import column as col
 from core.sqltree import table as table_ref
+
+
+def _own(q: _Query, p: BoundCondition | SemiJoin | InWindow) -> exp.Expr:
+    """What a figure counts its own rows by, one of its conditions."""
+    if isinstance(p, SemiJoin):
+        return _presence(q, p)
+    return _in_window(q, p) if isinstance(p, InWindow) else condition(q, p)
 
 
 def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
@@ -477,10 +486,12 @@ class _OfRow(NamedTuple):
 
 def _of_row(q: _Query, m: AggMeasure) -> _OfRow:
     measure = m.measure
-    own = [condition(q, p) for p in m.own]
-    own += [_presence(q, s) for s in m.presence]
-    if m.window is not None:
-        own.append(_in_window(q, m.window))
+    asked = [*m.own, *m.presence, *([m.window] if m.window is not None else [])]
+    if measure.gap is not None and asked:
+        # Told of each row before its gap (Gaps.among).
+        own: list[exp.Expr] = [exp.EQ(this=col(q.base, GAP_OWN), expression=number(1))]
+    else:
+        own = [_own(q, p) for p in asked]
     if isinstance(m, TimedAgg):
         if m.period is not None:
             own.append(in_period(m.time_dim, q.ref(m.time_dim), m.period.start, m.period.end))
@@ -718,7 +729,8 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
     joined: list[JoinN1] = []
     for n in reversed(below):
         if isinstance(n, Gaps):
-            source = _with_gaps(q, source, n, joined)
+            own = all_of([_own(q, p) for p in n.among])
+            source = _with_gaps(q, source, n, joined, own)
             continue
         if isinstance(n, RowMarks):
             assert isinstance(node, Scan)

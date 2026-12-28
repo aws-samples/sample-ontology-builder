@@ -231,6 +231,9 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # the subject's previous
 # row among the rows the rules and conditions keep, before the period (lookback) and
 # before the breakdown. A row of NULL subject has no previous row. count counts the gaps.
+# A figure's own conditions are among those: a row they leave out is no row before and has no
+# gap. It is still a row of the question, so its group is a group (an average of no gap is NULL,
+# their count and sum 0) and a figure beside this one counts it.
 # D14 = P1 (decided) Period.column must name a time column of a measured table, or of one
 # whose row the counted rows belong to (D54; a date only a rows_in reads is refused), and
 # some figure must take its time from it (a metric of its own date does not); otherwise the

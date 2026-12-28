@@ -986,6 +986,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             for f in walk(n.input):
                 if isinstance(f, Filter) and isinstance(f.predicate, EveryPartition):
                     said.noted.add(id(f))  # every partition, for the row before each
+            for own in n.among:
+                if isinstance(own, Part):  # said by the figure, of its own conditions
+                    said.noted |= {id(x) for x in walk(own)}
             continue
         if isinstance(n, InnerRows) and spec.inner is not None:
             inner = spec.inner
