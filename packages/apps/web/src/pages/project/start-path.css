@@ -164,6 +164,12 @@
   font-size: var(--text-xs);
 }
 
+/* Most projects begin with a database: that way in leads, the other two stay on glass. */
+.start-actions .button-primary {
+  border: 1px solid transparent;
+  color: var(--on-primary);
+}
+
 .start-actions em {
   display: inline-flex;
   align-items: center;

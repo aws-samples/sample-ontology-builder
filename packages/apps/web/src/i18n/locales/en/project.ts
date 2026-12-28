@@ -672,13 +672,17 @@ export default {
   },
   start: {
     title: 'Join your data first',
+    viewerTitle: 'No data is joined yet',
+    lead: 'Three steps from here, you can ask in the words your business uses.',
     growing: 'The knowledge is growing',
+    growingLead: 'Once the analysis is done, you can ask here.',
+    runningLead: 'The analysis goes on if you close this page. Once it is done, you can ask here.',
     connect: {
       title: 'Join data',
       caption: 'Connect a database, a CSV or documents, and Knoria starts reading.',
       database: 'Connect a database',
       csv: 'Upload a CSV',
-      files: 'Upload files',
+      files: 'Upload CSV or JSON',
       documents: 'Upload documents',
       viewer: 'It starts when an editor of the project joins data to it.',
     },

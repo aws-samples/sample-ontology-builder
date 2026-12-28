@@ -143,7 +143,7 @@ test('CSV and JSON child tables are confirmed together in the file upload dialog
   );
 
   await page.goto(`/projects/${id}`);
-  await page.getByRole('button', { name: '파일 올리기', exact: true }).click();
+  await page.getByRole('button', { name: 'CSV·JSON 올리기', exact: true }).click();
   const dialog = page.getByRole('dialog');
   // The data files' input, not the description materials' beside it.
   await dialog.locator('input[type=file][accept*=".csv"]').setInputFiles([

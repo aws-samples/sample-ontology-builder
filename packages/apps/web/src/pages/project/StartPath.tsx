@@ -28,10 +28,13 @@ export function StartPath({
 }) {
   const { t } = useTranslation('project');
   const at = sources === 0 ? 0 : 1;
+  // Nobody can ask yet: the lines say what is missing and what comes after, not how asking goes.
+  const title = at === 1 ? 'growing' : canEdit ? 'title' : 'viewerTitle';
+  const lead = at === 0 ? 'lead' : running ? 'runningLead' : 'growingLead';
   return (
     <section className="start-path" aria-labelledby="start-path-title">
-      <h1 id="start-path-title">{t(at === 0 ? 'start.title' : 'start.growing')}</h1>
-      <p className="start-path-caption">{t('page.welcomeCaption')}</p>
+      <h1 id="start-path-title">{t(`start.${title}`)}</h1>
+      <p className="start-path-caption">{t(`start.${lead}`)}</p>
       <ol style={{ ['--at' as string]: at }}>
         {STEPS.map((step, i) => {
           const state = i < at ? 'done' : i === at ? 'now' : 'next';
@@ -48,7 +51,11 @@ export function StartPath({
                 <span className="start-actions">
                   {canEdit ? (
                     <>
-                      <button type="button" className="glass" onClick={() => onStart('database')}>
+                      <button
+                        type="button"
+                        className="button-primary"
+                        onClick={() => onStart('database')}
+                      >
                         <Database size={14} aria-hidden="true" />
                         {t('start.connect.database')}
                       </button>

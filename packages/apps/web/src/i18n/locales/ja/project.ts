@@ -646,13 +646,17 @@ export default {
   },
   start: {
     title: 'まずデータをつないでください',
+    viewerTitle: 'まだつながれたデータがありません',
+    lead: '下の3つの段階を終えると、業務で使う言葉で質問できます。',
     growing: 'ナレッジが育っています',
+    growingLead: '分析が終わると、ここで質問できます。',
+    runningLead: '画面を閉じても分析は続きます。終わると、ここで質問できます。',
     connect: {
       title: 'データをつなぐ',
       caption: 'データベース、CSV、文書をつなぐと Knoria が読み始めます。',
       database: 'データベースを接続',
       csv: 'CSV をアップロード',
-      files: 'ファイルをアップロード',
+      files: 'CSV・JSON をアップロード',
       documents: '文書をアップロード',
       viewer: 'プロジェクトの編集者がデータをつなぐと始まります。',
     },

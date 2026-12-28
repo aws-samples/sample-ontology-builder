@@ -643,13 +643,17 @@ export default {
   },
   start: {
     title: '먼저 데이터를 이어 주세요',
+    viewerTitle: '아직 이어진 데이터가 없습니다',
+    lead: '아래 세 단계를 거치면 업무에서 쓰는 말로 질문할 수 있습니다.',
     growing: '지식이 자라는 중입니다',
+    growingLead: '분석이 끝나면 여기에서 질문할 수 있습니다.',
+    runningLead: '화면을 닫아도 분석은 계속됩니다. 끝나면 여기에서 질문할 수 있습니다.',
     connect: {
       title: '데이터 잇기',
       caption: '데이터베이스나 CSV, 문서를 이으면 Knoria가 읽기 시작합니다.',
       database: '데이터베이스 연결',
       csv: 'CSV 올리기',
-      files: '파일 올리기',
+      files: 'CSV·JSON 올리기',
       documents: '문서 올리기',
       viewer: '프로젝트 편집자가 데이터를 이으면 시작됩니다.',
     },
