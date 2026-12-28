@@ -63,7 +63,9 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   which are not the name of another code of the column (`_quoted_of_another`);
   and a rule said to be carried out that names a code is one it reads that code's column for
   (`_uncounted`), and so is what the definition's own sentence says of one (`_own_uncounted`).
-  That is asked of a reading once: a code's name may be a common word, said in passing;
+  That is asked of a reading once: a code's name may be a common word, said in passing. So is
+  a rule that tells a step of the computing, a unit among them, and is said to be carried out
+  where none of the numbers it writes is in the calculation (`_numbers_unread`);
 - a day from which on the words say rows are counted so, with nothing said of those before it,
   is one they write, told by a date the catalog holds of those rows, and no condition of the
   calculation is on it (`_from_day`): it stands beside what is computed (HeldDefinition.since).
@@ -1686,7 +1688,7 @@ def _but_for_its_word(
     rule (or a statement) that it changes the number and is not written, were it carried out, or
     from which day on each thing's rows are counted so, were that a note. What it says of what
     it wrote and what it wrote are then two answers; and a rule that code finds no part of there
-    (`_uncounted`, `_undated`) is not written, as it says."""
+    (`_uncounted`, `_undated`, `_numbers_unread`) is not written, as it says."""
     if found.why != "open":
         return ""
     record = _recorded(wrote)
@@ -1899,6 +1901,7 @@ def held_to_words(
             view, "`rules`", [(r.says, r.quote) for r in rules], use, (d, *named), reading, answered
         ),
         *([] if told else _own_uncounted(view, d, named, reading, answered)),
+        *_numbers_unread(view, rules, use, (d, *named), reading, answered),
         *([] if same is not False else [_FORMULA_APART]),
         *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
         *_filled(reading),
@@ -2656,6 +2659,74 @@ def _own_uncounted(
     ]
 
 
+def _numbers_unread(
+    view: KnowledgeSnapshot,
+    rules: Sequence[Rule],
+    use: Mapping[int, str],
+    defined: Sequence[DocumentDefinition],
+    reading: Reading,
+    answered: Set[str],
+) -> list[Fault]:
+    """The rules that tell a step of the computing (Rule.steps) and are said to be carried out,
+    where the calculation has none of the numbers they write: "the fees are kept in small units:
+    100 are one crown" was said to be computed and the fees were added up as they stand, a hundred
+    times what they are. A number of the rule is one that both ways to say it write: what else the
+    document's sentence says is another rule's. A 1 and a 0 are carried out by a calculation's
+    shape as well ("counted as 1"), and a day is looked for by itself (_undated).
+
+    Such a number may be said in passing ("see part 4.2", "graded from 0 to 50"), which no code
+    can tell: a reading is asked once, of all of them together, and one that writes the same again
+    is taken at its word."""
+    from core.query.definition_choice import word_forms
+
+    if _STEPS_NUMBERS in answered:
+        return []
+    names = {f for o in defined for f in word_forms(o.word)}
+    counted = _counted_by(reading)
+    left: list[str] = []
+    for n, r in enumerate(rules, 1):
+        if not r.steps or use[n] != "computed":
+            continue
+        said, unused = [], []
+        for words in filter(None, (r.says, r.quote)):
+            asked = _but_for_days(words, counted)
+            asked = _unquoted(words, asked, reading, names, reading.record.aside)
+            said.append(written_numbers(_off_units(_in_digits(_powers(asked)))))
+            unused.append({*_unused(view, words, asked, reading)[0]})
+        numbers = set.intersection(*said) - {_ZERO, _ONE}
+        if numbers and numbers <= set.intersection(*unused):
+            told = ", ".join(f"{x:f} (in {_beside(x, r.says)})" for x in sorted(numbers))
+            left.append(f"{n}: {told}")
+    if not left:
+        return []
+    return [
+        Fault(
+            "rule_number_unused",
+            "rules said to be `computed` write numbers, and the calculation has none of them: "
+            f"{'; '.join(left)}. Where one says how this word is computed (how many of what a "
+            "column holds are one, a share, a limit), write it into the SQL. Where it is said in "
+            "passing, or what the rule says is done without it, the record is right as it stands: "
+            "write the same again",
+            frozenset({_STEPS_NUMBERS}),
+        )
+    ]
+
+
+# What is asked of the numbers of the rules that tell a step of the computing.
+_STEPS_NUMBERS = "rules: the numbers of their steps"
+
+
+def _but_for_days(words: str, counted: Set[date]) -> str:
+    """`words` without the days and the months they write with their year, and without those of
+    no year that a condition is on."""
+    for (start, end), _ in sorted(day_places(words), reverse=True):
+        words = f"{words[:start]} {words[end:]}"
+    within = {(day.month, day.day) for day in counted}
+    for of_no_year in [day for day, at in _dated_in_a_year(words) if at in within]:
+        words = words.replace(of_no_year, " ")
+    return words
+
+
 def _codes_unread(
     view: KnowledgeSnapshot,
     defined: Sequence[DocumentDefinition],
@@ -3031,15 +3102,12 @@ def _numbers(
     a clause quoted that is not theirs. `formula_same`: the arithmetic's own are held by the
     value it computes. `done`: the words of the rules carried out and those of the columns it
     reads, whose numbers it may write (one it leaves unsaid is not told: a rule may be carried
-    out with fewer, and a column's line tells more than is read of it). `meant`: the
-    codes the words mean, a number itself said by them where rows are kept by it."""
+    out with fewer (_numbers_unread), and a column's line tells more than is read of it).
+    `meant`: the codes the words mean, a number itself said by them where rows are kept by it."""
     from core.query.definition_choice import word_forms
 
     own = own_words(d)
     theirs = [own_words(o) for o in named]
-    written = {n for p in reading.parts() for n in literals(p)} | reading.numbers
-    if any(any_or_none(x) for x in reading.limits):
-        written |= {_ZERO, _ONE}  # "at least 1" is "more than 0"
     faults = []
     if invented := sorted(
         _needed(reading, meant) - _says(reading, "\n".join([own, *theirs, *done]))
@@ -3067,17 +3135,38 @@ def _numbers(
         for side in (x for f in formulas_written(d.parts) for x in arithmetic_of(f)):
             asked = asked.replace(side, " ")
     names = {f for o in (d, *named) for f in word_forms(o.word)}
+    said_in = (own, *theirs, *(r.words() for r in rules))
+    quoted = []
     for clause in reading.record.aside:
-        its_name = clause.quote in names
-        said_in = (own, *theirs, *(r.words() for r in rules))
-        if not its_name and not any(clause.quote in t for t in said_in):
-            dated = "from_day" if clause in reading.record.dated else "typical"
-            where = "left_out" if clause in reading.record.left_out else dated
-            faults.append(
-                Fault("misquoted", f"{where} quotes what the words do not say: {clause.quote!r}")
-            )
+        if clause.quote in names or any(clause.quote in t for t in said_in):
+            quoted.append(clause)
             continue
+        dated = "from_day" if clause in reading.record.dated else "typical"
+        where = "left_out" if clause in reading.record.left_out else dated
+        faults.append(
+            Fault("misquoted", f"{where} quotes what the words do not say: {clause.quote!r}")
+        )
+    unused, asked = _unused(view, own, _unquoted(own, asked, reading, names, quoted), reading)
+    if unused:
+        faults.append(
+            Fault(
+                "number_unused",
+                "numbers of the words neither computed with nor quoted in left_out: "
+                + "; ".join(f"{n:f} (in {_beside(n, asked)})" for n in unused),
+            )
+        )
+    return faults
+
+
+def _unquoted(
+    own: str, asked: str, reading: Reading, names: Set[str], quoted: Sequence[LeftOut]
+) -> str:
+    """`asked`, what is left to say of the words `own`, without the clauses a reading quotes as no
+    part of the calculation and without what is called by a name (`names`, and its classes), whose
+    number is the name's."""
+    for clause in quoted:
         asked = asked.replace(clause.quote, " ")
+        its_name = clause.quote in names
         if its_name or clause.why == "part_of_a_name":
             # The number of a name is the name's wherever the words write it after the same
             # word. Of a clause that says more than the name, one joined to its word alone
@@ -3087,16 +3176,26 @@ def _numbers(
                     said_so = rf"(?<!\w){re.escape(m[1])}[\s-]*{re.escape(m[3])}(?!\w|\.\d)"
                     asked = re.sub(said_so, " ", asked, flags=re.IGNORECASE)
     # A class is shown by its name, and a number of the name with it ("5+ saved games").
-    names |= {
+    classes = {
         c.name
         for c in reading.record.classes
         if written_numbers(c.name) and any(map(str.isalpha, c.name))
     }
-    for name in sorted(names, key=len, reverse=True):
+    for name in sorted(names | classes, key=len, reverse=True):
         asked = asked.replace(name, " ")
     if (row := reading.record.one_row) is not None:  # "the last 1 counts": it is one row
         asked = asked.replace(row.quote, _BY_ITSELF.sub(" ", row.quote))
-    asked = _unlisted(asked, own)
+    return _unlisted(asked, own)
+
+
+def _unused(
+    view: KnowledgeSnapshot, own: str, asked: str, reading: Reading
+) -> tuple[list[Decimal], str]:
+    """The numbers of `asked`, what is left to say of the words `own`, that a calculation writes
+    in no way a number may be written; and those words as they were looked through."""
+    written = {n for p in reading.parts() for n in literals(p)} | reading.numbers
+    if any(any_or_none(x) for x in reading.limits):
+        written |= {_ZERO, _ONE}  # "at least 1" is "more than 0"
     asked = _off_units(_without_written(view, _in_digits(_powers(asked)), reading, written))
     percent = {Decimal(n): Decimal(n) / 100 for n in _SHARE.findall(asked)}
     put_on = _signed_shares(asked)
@@ -3111,15 +3210,7 @@ def _numbers(
         and not (n / 100 in put_on and 1 + n / 100 in written)
         and written.isdisjoint(units.get(n, ()))
     )
-    if unused:
-        faults.append(
-            Fault(
-                "number_unused",
-                "numbers of the words neither computed with nor quoted in left_out: "
-                + "; ".join(f"{n:f} (in {_beside(n, asked)})" for n in unused),
-            )
-        )
-    return faults
+    return unused, asked
 
 
 def _says(reading: Reading, words: str) -> set[Decimal]:

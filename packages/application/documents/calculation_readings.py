@@ -85,6 +85,7 @@ from core.documents.definition_rules import (
     changing,
     of_days,
     of_its_rows,
+    of_steps,
     rule_of,
     rules_limiting,
     rules_of_rows,
@@ -592,7 +593,10 @@ class CalculationReader:
                 found += [r for r in dict.fromkeys(also_these) if r.says not in placed]
                 if bearings is not None:
                     of_it = of_its_rows(analysis.statements, bearings, itself)
-                    found = [r._replace(counts=True) if r.says in of_it else r for r in found]
+                    steps = of_steps(analysis.statements, bearings)
+                    found = [
+                        r._replace(counts=r.says in of_it, steps=r.says in steps) for r in found
+                    ]
                 its = there.get(project, at)
                 if at == document:
                     its_own = {r.words() for r in found}

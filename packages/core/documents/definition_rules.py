@@ -70,6 +70,9 @@ class Rule(NamedTuple):
     # Whether its document says by it which rows the definition counts, or which of those that
     # repeat (`of_its_rows`): whoever asks is told of no row that it takes away.
     counts: bool = False
+    # Whether its document says by it a step of the computing (`of_steps`): the unit values are
+    # kept in, what one comes to in another, a limit, which goes before which.
+    steps: bool = False
 
     def words(self) -> str:
         return f"{self.says}\n{self.quote}" if self.quote else self.says
@@ -153,6 +156,12 @@ def of_days(statements: Sequence[DocumentStatement], bearings: DocumentBearings)
     """What those say that put a row in a period: the day it is of, a calendar, a time zone. The
     number is the same by them until a question names a period."""
     return _said_as(statements, bearings, frozenset({"date"}))
+
+
+def of_steps(statements: Sequence[DocumentStatement], bearings: DocumentBearings) -> set[str]:
+    """What those say that tell a step of the computing, whichever of the document's words they
+    were placed on: the unit its amounts are kept in is of every one that reads them."""
+    return _said_as(statements, bearings, frozenset({"computes"}))
 
 
 def of_its_rows(
