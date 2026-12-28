@@ -7,7 +7,8 @@ are of, and the seeds it holds, counted each day it was counted on.
 """
 
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,10 @@ from core.knowledge.date_parts import PARTS, part_of, split, with_parts
 from core.knowledge.json_columns import own_columns
 from core.query.asked_words import READER
 from core.query.plan import PlanRefusal, answer_rows
+from core.query.plan.date_parts import asks_a_day_of, days_kept_by, with_parts_of
+from core.query.plan.errors import ResolveError
+from core.query.plan.periods import EVERY_DAY
+from core.query.plan.resolve import resolve
 from core.query.refusals import KO, to_person
 from core.query.spec import (
     Case,
@@ -34,12 +39,23 @@ from core.query.spec import (
     Measure,
     Period,
     QuerySpec,
+    RowsFigure,
     RowsHaving,
     RowsIn,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import _ran, column, compiled, join, loaded, run, snapshot, table
+from test_query_semantics import (
+    TODAY,
+    _ran,
+    column,
+    compiled,
+    join,
+    loaded,
+    run,
+    snapshot,
+    table,
+)
 
 POURS, BEDS, SEEDS = "g.waterings", "g.beds", "g.seeds"
 
@@ -281,6 +297,12 @@ def test_a_text_is_of_a_time_of_day_only_where_it_writes_one(form):
     assert {r.values for r in interpret(known, spec, rows).rows} == want
 
 
+def test_a_text_s_time_is_read_with_a_space_before_it():
+    """What the engine reads as a time has none of the T a text may write between the two."""
+    spec = asked(count(), filters=[on("hour_of_day", "=", "9")])
+    assert "'T', ' '" in compiled(snapshot([waterings("iso_t")]), spec).sql
+
+
 def test_a_fraction_of_a_second_never_turns_the_minute_or_the_day():
     known = snapshot([waterings("iso")])
     rows = pours(["2026-03-31 23:59:59.9996"], "iso")
@@ -478,6 +500,24 @@ def test_a_range_turned_round_is_mended_when_it_is_told():
     assert "filter.between_order" not in told[0] and "[filter.between_order]" in told[1]
 
 
+def test_two_values_of_a_list_are_in_any_order():
+    """Only a range has a first and a last."""
+    rows = pours([datetime(2026, 3, 1, h, 0) for h in (6, 9, 22)])
+    spec = asked(count(), filters=[on("hour_of_day", "in", ["22", "6"])])
+    assert run(snapshot([waterings()]), spec, rows) == [(2,)]
+
+
+def test_knowledge_that_holds_the_part_already_is_asked_of_it_no_less():
+    known = snapshot([waterings()])
+    six = asked(count(), filters=[on("hour_of_day", "=", "6")])
+    view = with_parts_of(known, six)
+    assert with_parts_of(view, six) is view
+    never = asked(count(), filters=[on("hour_of_day", "=", "24")])
+    with pytest.raises(ResolveError) as told:
+        with_parts_of(view, never)
+    assert told.value.code == "filter.value_type"
+
+
 def test_numbers_of_a_part_are_compared_as_numbers():
     """The ninth is before the tenth, as a text it would be after."""
     known = snapshot([waterings()])
@@ -537,6 +577,31 @@ def dated_pours(**extra):
     )
 
 
+WEEKEND = on("day_of_week", "in", ["6", "7"])
+EARLY = on("hour_of_day", "<", "8")
+IN_THE_WEEK = [("in the week", 1), ("weekend", 3)]
+BEFORE_EIGHT = [("before eight", 1), ("later", 1)]  # an hour asks no day: the newest partition
+
+
+def named_by(when: Condition, label: str, otherwise: str) -> Dimension:
+    labels = Labels(branches=[LabelBranch(when=when, label=label)], otherwise=otherwise)
+    return Dimension(table=POURS, label="kind", labels=labels)
+
+
+def litres() -> Expression:
+    return Expression(column=ColumnRef(table=POURS, column="litres"))
+
+
+def of_a_weekend(then: Expression, otherwise: Expression) -> Expression:
+    return Expression(
+        case=Case(branches=[CaseBranch(when=WEEKEND, then=then)], otherwise=otherwise)
+    )
+
+
+def made(each: Expression) -> Measure:
+    return Measure(table=POURS, aggregation="sum", expression=each, label="made")
+
+
 DATED = {
     POURS: [
         ("2026-02-28", datetime(2026, 2, 28, 23, 0), "b1", 1.0),
@@ -586,16 +651,63 @@ DATED = {
         ),
         (
             asked(
+                count(),
+                filters=[
+                    ConditionTree(
+                        columns=ColumnsCompared(
+                            column=ColumnRef(table=POURS, column="poured_at.date"),
+                            op="=",
+                            other=ColumnRef(table=POURS, column="dt.date"),
+                        )
+                    )
+                ],
+            ),
+            [(1,)],
+        ),
+        (
+            asked(
                 Measure(
                     table=POURS, aggregation="sum", column="poured_at.day_of_month", label="days"
                 )
             ),
             [(3,)],
         ),
+        # Groups named by the day, and a number made by it, alone or in another.
+        (asked(count(), dimensions=[named_by(WEEKEND, "weekend", "in the week")]), IN_THE_WEEK),
+        (asked(count(), dimensions=[named_by(EARLY, "before eight", "later")]), BEFORE_EIGHT),
+        (asked(made(of_a_weekend(litres(), Expression(number=0)))), [(11.0,)]),
+        (
+            asked(
+                made(
+                    Expression(
+                        op="*",
+                        left=litres(),
+                        right=of_a_weekend(Expression(number=2), Expression(number=1)),
+                    )
+                )
+            ),
+            [(26.0,)],
+        ),
     ],
 )
 def test_what_is_asked_of_the_days_is_asked_of_every_partition(spec, counted):
     assert sorted(run(snapshot([dated_pours()]), spec, DATED)) == counted
+
+
+def test_a_group_of_rows_elsewhere_asks_no_day():
+    """Whether anything was picked of a watering's bed is no part of the watering's day."""
+    picked = table(
+        "g.pickings",
+        [column("bed_id", "string", "identifier"), column("picked_on", "date", "time")],
+    )
+    of_a_bed = join("g.pickings", BEDS, ("bed_id", "bed_id"))
+    known = snapshot([dated_pours(), BED, picked], [OF_A_BED, of_a_bed])
+    on_a_first = [on("day_of_month", "=", "1", "picked_on", "g.pickings")]
+    of = RowsIn(table="g.pickings", subject=BEDS, filters=on_a_first)
+    kinds = Dimension(table=POURS, label="kind", rows_in=of)
+    rows = DATED | {BEDS: BEDS_OF[BEDS], "g.pickings": [("b2", date(2026, 3, 1))]}
+    [(_, counted)] = run(known, asked(count(), dimensions=[kinds]), rows)
+    assert counted == 2, "the newest partition's"
 
 
 def test_a_period_reads_its_days_whatever_part_is_asked():
@@ -683,6 +795,46 @@ def test_a_snapshot_asked_of_its_days_in_part_is_left_to_another_path():
         assert (code, said["field"]) == ("plan.unplanned", field)
 
 
+def test_two_figures_of_the_same_days_are_of_one_day_wherever_each_says_them():
+    """The first or the last of a month, said of each figure of its own."""
+    known = snapshot([seeds()])
+    ends = ConditionTree(
+        any_of=[on_day("day_of_month", "=", "1"), on_day("days_left_in_month", "=", "0")]
+    )
+    on_b = Condition(table=SEEDS, column="shelf", op="=", value="b")
+    both = [held(filters=[ends]), held(label="on b", filters=[on_b, ends])]
+    found = run(known, asked(*both, dimensions=[in_each("month")], period=SPRING), STOCK)
+    assert found == [(date(2026, 1, 1), 2, 1), (date(2026, 2, 1), 1, 0), (date(2026, 3, 1), 1, 1)]
+
+
+def test_a_count_along_another_date_is_of_one_of_the_days_asked():
+    """The seeds first held in the spring, on the newest day of those a condition asks."""
+    first = column("first_on", "date", "time", label="들어온 날")
+    known = snapshot([seeds().model_copy(update={"columns": [*seeds().columns, first]})])
+    rows = {
+        SEEDS: [
+            (*row, date(2026, 1, 31) if row[1] == "basil" else date(2026, 3, 1))
+            for row in STOCK[SEEDS]
+        ]
+    }
+    on_first = ColumnRef(table=SEEDS, column="first_on")
+    spring = SPRING.model_copy(update={"column": on_first})
+    by_first = Dimension(table=SEEDS, column="first_on", time_grain="month", label="first")
+    saturday = on_day("day_of_week", "=", "6")
+    assert run(known, asked(held(), period=spring), rows) == [(1,)]
+    assert run(known, asked(held(), filters=[saturday], period=spring), rows) == [(2,)]
+    of_each = asked(held(), filters=[saturday], dimensions=[by_first], period=spring)
+    assert run(known, of_each, rows) == [(date(2026, 1, 1), 1), (date(2026, 3, 1), 1)]
+    # Of no one day is what asks the day or something else of the row, or stands by its weekday.
+    on_a = Condition(table=SEEDS, column="shelf", op="=", value="a")
+    for more, field in (
+        ({"filters": [ConditionTree(any_of=[saturday, on_a])]}, "measures[0].filters"),
+        ({"dimensions": [by("day_of_week", "base_dt", SEEDS)]}, "dimensions[0]"),
+    ):
+        code, said = refused(known, asked(held(), period=spring, **more))
+        assert (code, said["field"]) == ("plan.unplanned", field)
+
+
 def test_a_snapshots_total_of_the_days_asked_is_each_days_again():
     """Bags are added up over the days asked, as over the days of a period."""
     known = snapshot([seeds()])
@@ -763,6 +915,11 @@ def test_different_days_of_each_thing_are_counted_once_a_day():
         assert run(known, spec, BEDS_OF) == [(kept,)], (op, value)
 
 
+def come_to(value: int, **figure) -> RowsHaving:
+    figures = [RowsFigure(aggregation="count", **figure)]
+    return RowsHaving(aggregation="made", figures=figures, op=">=", value=value)
+
+
 def test_rows_elsewhere_of_the_days_asked_are_of_every_partition():
     known = snapshot([dated_pours(), BED], [OF_A_BED])
     rows = DATED | {BEDS: BEDS_OF[BEDS]}
@@ -777,8 +934,22 @@ def test_rows_elsewhere_of_the_days_asked_are_of_every_partition():
             ),
             1,
         ),
-        # Of the hours alone, the newest partition's.
+        # What they come to may be of the days asked, too.
+        (RowsIn(table=POURS, subject=BEDS, having=come_to(1, filters=[WEEKEND])), 2),
+        (RowsIn(table=POURS, subject=BEDS, having=come_to(2, filters=[WEEKEND])), 1),
+        # Of the hours alone, the newest partition's; and so is what is read of a day as a number.
         (RowsIn(table=POURS, subject=BEDS, filters=[on("hour_of_day", "=", "7")]), 1),
+        (RowsIn(table=POURS, subject=BEDS, having=come_to(1, filters=[EARLY])), 1),
+        (
+            RowsIn(
+                table=POURS,
+                subject=BEDS,
+                having=RowsHaving(
+                    aggregation="max", column="poured_at.day_of_month", op=">=", value=28
+                ),
+            ),
+            0,
+        ),
     ):
         spec = asked(count("beds", BEDS), rows_in=[elsewhere])
         assert run(known, spec, rows) == [(beds,)], elsewhere
@@ -797,7 +968,6 @@ def each(grain: str, of: str = "poured_at", **extra) -> Dimension:
     return Dimension(table=POURS, column=of, time_grain=grain, label=grain, **extra)
 
 
-WEEKEND = on("day_of_week", "in", ["6", "7"])
 EARLY_MARCH = Period(
     start=date(2026, 2, 27),
     end=date(2026, 3, 8),
@@ -844,6 +1014,109 @@ def test_the_days_of_a_calendar_are_asked_and_never_written_out(conditions):
     found = run(known, spec, rows)
     assert found[-2:] == [(date(2025, 12, 27), 0), (date(2025, 12, 28), 1)]
     assert {row[0].isoweekday() for row in found} == {6, 7}
+
+
+def test_a_day_of_the_calendar_is_asked_a_condition_in_another():
+    """The Fridays that end a month or open one, and one day besides: by day, of three months."""
+    known = snapshot([measured("2026-01-26", "2026-05-03")])
+    friday = on("day_of_week", "=", "5")
+    ends = ConditionTree(all_of=[friday, on("days_left_in_month", "<=", "1")])
+    opens = ConditionTree(all_of=[friday, on("day_of_month", "=", "1")])
+    either = ConditionTree(any_of=[ends, opens, on("date", "=", "2026-03-04")])
+    spec = asked(count(), filters=[either], dimensions=[each("day", fill=True)])
+    rows = pours([datetime(2026, 5, 1, 8), datetime(2026, 5, 2, 8)])
+    assert run(known, spec, rows) == [
+        (date(2026, 1, 30), 0),
+        (date(2026, 2, 27), 0),
+        (date(2026, 3, 4), 0),
+        (date(2026, 5, 1), 1),
+    ]
+
+
+# A leap year with the days about it, and what each part of a day is by the calendar on the wall.
+A_YEAR = [date(2027, 12, 25) + timedelta(days=n) for n in range(380)]
+OF_A_DAY = {
+    "date": lambda d: f"{d:%Y-%m-%d}",
+    "year_month": lambda d: f"{d:%Y-%m}",
+    "year": lambda d: d.year,
+    "quarter_of_year": lambda d: [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4][d.month - 1],
+    "month_of_year": lambda d: d.month,
+    "day_of_month": lambda d: d.day,
+    "days_left_in_month": lambda d: sum(
+        (d + timedelta(days=n)).month == d.month for n in range(1, 31)
+    ),
+    "day_of_week": lambda d: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].index(f"{d:%a}") + 1,
+}
+# Three values of each there are days of, the least first.
+OF_THREE = {
+    "date": ("2028-02-28", "2028-02-29", "2028-12-31"),
+    "year_month": ("2027-12", "2028-02", "2028-11"),
+    "year": (2027, 2028, 2029),
+    "quarter_of_year": (1, 2, 4),
+    "month_of_year": (2, 3, 11),
+    "day_of_month": (1, 9, 30),
+    "days_left_in_month": (0, 9, 29),
+    "day_of_week": (1, 4, 6),
+}
+KEEPS = {
+    "=": lambda x, low, mid, high: x == mid,
+    "!=": lambda x, low, mid, high: x != mid,
+    "in": lambda x, low, mid, high: x in (low, mid, high),
+    "not in": lambda x, low, mid, high: x not in (low, mid, high),
+    "between": lambda x, low, mid, high: low <= x <= high,
+    ">": lambda x, low, mid, high: x > mid,
+    ">=": lambda x, low, mid, high: x >= mid,
+    "<": lambda x, low, mid, high: x < mid,
+    "<=": lambda x, low, mid, high: x <= mid,
+    "is null": lambda x, *_: False,
+    "is not null": lambda x, *_: True,
+}
+
+
+def read_of(known, *conditions: Condition):
+    """What the plan reads of a question's conditions."""
+    spec = asked(count(), filters=list(conditions))
+    return [c for _, c in resolve(with_parts_of(known, spec), spec, today=TODAY).filters]
+
+
+def days_in(runs) -> list[date]:
+    return [d for first, last in runs for d in A_YEAR if first <= d <= last]
+
+
+@pytest.mark.parametrize("op", KEEPS)
+@pytest.mark.parametrize("part", OF_A_DAY)
+def test_a_condition_on_a_part_keeps_the_days_the_calendar_says(part, op):
+    three = OF_THREE[part]
+    low, mid, high = map(str, three)
+    written = {"in": [low, mid, high], "not in": [low, mid, high], "between": [low, high]}
+    value = "" if "null" in op else written.get(op, mid)
+    [condition] = read_of(snapshot([waterings()]), on(part, op, value))
+    kept = days_kept_by(condition, {(POURS, "poured_at")}, A_YEAR[0], A_YEAR[-1])
+    assert days_in(kept) == [d for d in A_YEAR if KEEPS[op](OF_A_DAY[part](d), *three)]
+    # Each run is whole: between two of them is a day that is kept by neither.
+    assert all(after[0] - before[1] > timedelta(days=1) for before, after in pairwise(kept))
+
+
+def test_a_condition_that_says_no_days_may_keep_any():
+    known, on_it = snapshot([waterings(), BED], [OF_A_BED]), {(POURS, "poured_at")}
+    ends = (A_YEAR[0], A_YEAR[-1])
+    for op in ("like", "not like"):
+        [condition] = read_of(known, on("date", op, "2028-02-%"))
+        assert days_in(days_kept_by(condition, on_it, *ends)) == A_YEAR
+    [sunday] = read_of(known, on("day_of_week", "=", "7"))
+    for between in ((None, None), (ends[0], None), (None, ends[1])):
+        assert days_kept_by(sunday, on_it, *between) == EVERY_DAY
+    # One on another date of the row, or on one of the row it belongs to, is on no such part.
+    for condition in read_of(
+        known,
+        on("day_of_week", "=", "7", "planned_on"),
+        on("day_of_week", "=", "7", "sown_on", BEDS),
+    ):
+        of = {(condition.column.table.id, condition.column.name.partition(".")[0])}
+        assert days_kept_by(condition, on_it, *ends) is None
+        assert asks_a_day_of([condition], of) is (condition.column.table.id == POURS)
+        assert (days_kept_by(condition, of, *ends) is None) is bool(condition.column.via)
+    assert asks_a_day_of([sunday], on_it)
 
 
 def test_two_days_named_are_the_two_days_of_the_calendar():
