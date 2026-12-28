@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from itertools import product
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from core.analysis.interpret import Filter
 from core.knowledge.model import (
@@ -40,6 +40,7 @@ from core.query.plan.same_rows import reads
 from core.query.spec import (
     CONDITION_DEPTH,
     CONDITION_NODES,
+    Applied,
     Between,
     Case,
     CaseBranch,
@@ -3298,6 +3299,103 @@ def rounded_example(c: Chooser, kind: str | None = None) -> Example:
         spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
     if spec.get("dimensions") and c.chance(0.4):
         spec["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<=", "!="]), value=57)]
+    if spec.get("dimensions") and c.chance(0.4):
+        spec["sort"] = Sort(measure=0, lowest=c.chance(0.5))
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+# ======================================================================================
+# A function of a number of a row (definition table expression.applied, D71)
+# ======================================================================================
+
+# The kinds drawn: a logarithm, a power and e to a number, a number without its sign, one of
+# another, one of a parent's number, by conditions, the rows kept by one, and one of an inner
+# query's figure for each of its groups.
+APPLIED_KINDS = ("log", "power", "exp", "abs", "nested", "parent", "case", "rows", "over")
+_LOGARITHMS = ("ln", "log10", "log2")
+
+
+def _applied(c: Chooser, name: str, of: Expression, by: Expression | None = None) -> Expression:
+    if name == "power" and by is None:
+        by = Expression(number=c.pick([2, 3, 0.5, 0.3, -1, -2, -0.5, 0, 1, 40]))
+    return Expression(applied=Applied(name=cast(Any, name), of=of, by=by))
+
+
+def applied_example(c: Chooser, kind: str | None = None) -> Example:
+    """A function of a number of each purchase (D71), its amounts above 0, at it, below it and
+    missing, aggregated, broken down, compared and ordered as any figure is."""
+    w = rounded_world(c)
+    kind = kind or c.pick(APPLIED_KINDS)
+    feats = (set(w.features) - {"rounded"}) | {"applied", f"applied.{kind}"}
+
+    def own(*columns: str) -> Expression:
+        return Expression(column=ColumnRef(table=PAY, column=c.pick(columns)))
+
+    of = own("paid", "amt", "price", "qty", "rate")
+    if c.chance(0.5):
+        of = _combined(c, of, c.pick([own("qty", "rate"), _number(c)]), "+-*/")
+    log = _applied(c, c.pick(_LOGARITHMS), of)
+    if kind in ("log", "rows", "over"):
+        e = log
+    elif kind == "power":
+        e = _applied(c, "power", of, c.pick([None, None, own("qty", "price", "rate")]))
+    elif kind == "exp":
+        e = _applied(c, "exp", _combined(c, of, Expression(number=c.pick([-0.01, 0.5, 1])), "*"))
+    elif kind == "abs":
+        e = _applied(c, "abs", of)
+        e = _applied(c, c.pick(_LOGARITHMS), e) if c.chance(0.5) else e
+    elif kind == "nested":
+        inner = c.pick([log, _applied(c, "power", of), Expression(sqrt=of), _rounded(c, of)])
+        inner = _combined(c, inner, _number(c), "*+") if c.chance(0.5) else inner
+        e = c.pick(
+            [
+                _applied(c, c.pick(_LOGARITHMS), inner),
+                _applied(c, "power", inner, c.pick([None, _applied(c, "abs", log)])),
+                _applied(c, "exp", _combined(c, inner, Expression(number=0.01), "*")),
+                Expression(sqrt=_applied(c, "exp", inner)),
+                _rounded(c, _applied(c, "ln", _applied(c, "abs", inner))),
+            ]
+        )
+    elif kind == "parent":
+        score = Expression(column=ColumnRef(table=PLAYERS, column="score"))
+        e = _applied(c, c.pick([*_LOGARITHMS, "power"]), _combined(c, score, of, "*+"))
+    else:  # case: put through where a condition on it holds, or the choice put through
+        above = NumbersCompared(expression=log, op=c.pick([">", "<="]), value=c.pick([0, 1, 2]))
+        chosen = Case(
+            branches=[CaseBranch(when=ConditionTree(compared=above), then=log)],
+            otherwise=c.pick([None, of, Expression(number=1)]),
+        )
+        e = Expression(case=chosen)
+        e = _applied(c, c.pick([*_LOGARITHMS, "abs"]), e) if c.chance(0.5) else e
+    aggregation = c.pick(["sum", "avg", "avg", "min", "max"])
+    figure = Measure(table=PAY, aggregation=aggregation, label="값", expression=e)
+    count = Measure(table=PAY, aggregation="count", label="건수")
+    by = c.pick([(PAY, "platform"), (PLAYERS, "country"), (PAY, "player_id")])
+    spec: dict[str, Any] = {"measures": [figure]}
+    if c.chance(0.6):
+        spec["dimensions"] = [Dimension(table=by[0], column=by[1], label="기준")]
+    if kind == "rows":
+        limit = NumbersCompared(expression=e, op=c.pick([">", ">=", "<", "<=", "!="]), value=0.75)
+        spec |= {"measures": [count], "filters": [ConditionTree(compared=limit)]}
+    if kind == "over":
+        total = Measure(table=PAY, aggregation=c.pick(["sum", "avg"]), column="paid", label="합")
+        each = Dimension(table=PAY, column="player_id", label="대상")
+        made = Expression(column=ColumnRef(table="over", column="m0"))
+        spec = {
+            "over": InnerQuery(measures=[total], dimensions=[each]),
+            "measures": [
+                Measure(
+                    table="over",
+                    aggregation=c.pick(["sum", "avg", "max"]),
+                    label="값",
+                    expression=_applied(c, c.pick([*_LOGARITHMS, "abs", "power"]), made),
+                )
+            ],
+        }
+    elif c.chance(0.3):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if spec.get("dimensions") and c.chance(0.4):
+        spec["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<=", "!="]), value=1.75)]
     if spec.get("dimensions") and c.chance(0.4):
         spec["sort"] = Sort(measure=0, lowest=c.chance(0.5))
     return Example(w, QuerySpec(answerable=True, **spec), feats)

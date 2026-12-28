@@ -20,6 +20,7 @@ from core.knowledge.sql import coverage
 from core.query.notes import Note, note
 from core.query.plan.any_row import told_by_thing
 from core.query.plan.bound import (
+    BoundApplied,
     BoundArithmetic,
     BoundCase,
     BoundChosen,
@@ -66,6 +67,7 @@ from core.query.plan.expression import (
     condition_columns,
     divides,
     expression_one_rows,
+    functions_of,
     mapped_of,
     one_rows_in,
     predicates_in,
@@ -452,6 +454,8 @@ def formula_text(e: BoundExpression, top: bool = True, cases: list[Apart] | None
         return f"case({'; '.join([*branches, f'else {otherwise}'])})"
     if isinstance(e, BoundSquareRoot):
         return f"sqrt({formula_text(e.value, True, cases)})"
+    if isinstance(e, BoundApplied):
+        return f"{e.name}({', '.join(formula_text(x, True, cases) for x in e.numbers())})"
     if isinstance(e, BoundRounded):
         return f"round_{e.way}({formula_text(e.value)}, {format(e.unit, 'f')})"
     assert isinstance(e, BoundArithmetic)
@@ -794,6 +798,8 @@ def _expression_notes(said: Said, n: TimedAgg | TimelessAgg, e: BoundExpression)
             )
     if divides(e):
         said.add(n, note("expression.divided", measure=label))
+    for f in functions_of(e):
+        said.add(n, note("expression.undefined", measure=label, function=f.name))
 
 
 def _things_phrase(once: BoundOnce, column: BoundColumn | None) -> Note:

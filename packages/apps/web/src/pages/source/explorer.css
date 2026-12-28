@@ -226,6 +226,12 @@
   font-size: var(--text-xs);
 }
 
+@media (max-width: 480px) {
+  .explorer-tabs button {
+    padding: 0 8px;
+  }
+}
+
 .explorer-tab-count {
   color: var(--muted);
   font-size: var(--text-2xs);

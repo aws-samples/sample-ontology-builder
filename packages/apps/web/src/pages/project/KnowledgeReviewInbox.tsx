@@ -13,7 +13,7 @@ import type { Change, ReviewedImpact } from '../../lib/knowledge';
 import { reviewReading } from '../../lib/knowledge';
 import './knowledge-review-inbox.css';
 import { ReviewLoading } from './ReviewLoading';
-import { ChevronRight } from 'lucide-react';
+import { BookOpen, ChevronRight } from 'lucide-react';
 import { PreparingMark } from '../../components/PreparingMark';
 import { pickKept, type KeptTexts, type Picked } from '../../lib/display-text';
 import { isAccessError } from '../../lib/query-access';
@@ -164,6 +164,8 @@ function ReviewInbox({
   });
   if (isAccessError(list.error))
     return <LoadError error={list.error} onRetry={() => void list.refetch()} />;
+  /** Read, and there is nothing to choose from: no page before this one, no case on it. */
+  const nothing = !after && list.data?.items.length === 0;
   return (
     <section className="knowledge-review-inbox" aria-label={t('registry.title')}>
       {!embedded && (
@@ -207,12 +209,24 @@ function ReviewInbox({
       <div className="knowledge-review-workspace">
         {list.isPending && !selected ? (
           <ReviewLoading label={t('workspace.loading.definitions')} />
+        ) : nothing && !selected ? (
+          <div className="knowledge-review-empty">
+            <BookOpen size={22} strokeWidth={1.6} aria-hidden="true" />
+            <h3>{t('registry.empty')}</h3>
+            <p>{t(showResolved ? 'registry.emptyHint' : 'registry.emptyHintResolved')}</p>
+          </div>
         ) : (
           <>
             <div className="knowledge-review-list-panel">
               {list.isPending && <ReviewLoading label={t('workspace.loading.definitions')} />}
-              {list.isError && <p role="alert">{t('registry.failed')}</p>}
-              {list.data?.items.length === 0 && <p>{t('registry.empty')}</p>}
+              {list.isError && (
+                <p role="alert" className="knowledge-review-list-note">
+                  {t('registry.failed')}
+                </p>
+              )}
+              {list.data?.items.length === 0 && (
+                <p className="knowledge-review-list-note">{t('registry.empty')}</p>
+              )}
               <ul className="knowledge-review-cases" aria-label={t('registry.caseList')}>
                 {list.data?.items.map((item) => (
                   <li key={item.id}>
@@ -234,14 +248,20 @@ function ReviewInbox({
                   </li>
                 ))}
               </ul>
-              <nav className="knowledge-review-pagination" aria-label={t('registry.caseList')}>
-                <Button disabled={!after} onClick={() => setAfter('')}>
-                  {t('registry.first')}
-                </Button>
-                <Button disabled={!list.data?.next} onClick={() => setAfter(list.data?.next ?? '')}>
-                  {t('registry.next')}
-                </Button>
-              </nav>
+              {(after || list.data?.next) && (
+                <nav className="knowledge-review-pagination" aria-label={t('registry.caseList')}>
+                  <Button variant="secondary" disabled={!after} onClick={() => setAfter('')}>
+                    {t('registry.first')}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={!list.data?.next}
+                    onClick={() => setAfter(list.data?.next ?? '')}
+                  >
+                    {t('registry.next')}
+                  </Button>
+                </nav>
+              )}
             </div>
             <div className="knowledge-review-detail">
               {selected ? (
@@ -301,6 +321,9 @@ function ReviewCasePanel({
     (need) => !need.case_id || !dependencies[need.case_id],
   );
   const stale = chosenRevision != null && chosenRevision !== item.data?.case.revision;
+  /** Decided, and waiting to be applied: applying it is the step that is left. */
+  const applying =
+    canEdit && item.data?.case.state === 'prepared' && activeDecision?.state === 'prepared';
   const prepare = useMutation({
     mutationFn: async (action: string) => {
       const candidates = [
@@ -391,20 +414,28 @@ function ReviewCasePanel({
           </label>
           <CandidateFields value={candidate.value} />
           <CandidateApplicability candidate={candidate} />
-          <p>
-            {t('registry.sourcesCount', { count: candidate.supports })} ·{' '}
-            {t('registry.contradictionsCount', { count: candidate.contradictions })} ·{' '}
-            {t(`registry.state.${candidate.status}`)}
-          </p>
-          <Button onClick={() => setSourceCandidate(candidate)}>{t('registry.sources')}</Button>
+          <div className="knowledge-review-evidence">
+            <p>
+              {t('registry.sourcesCount', { count: candidate.supports })} ·{' '}
+              {t('registry.contradictionsCount', { count: candidate.contradictions })} ·{' '}
+              {t(`registry.state.${candidate.status}`)}
+            </p>
+            <Button variant="secondary" onClick={() => setSourceCandidate(candidate)}>
+              {t('registry.sources')}
+            </Button>
+          </div>
         </div>
       ))}
       {item.data?.next && (
-        <Button onClick={() => setAfter(item.data?.next ?? '')}>
+        <Button variant="secondary" onClick={() => setAfter(item.data?.next ?? '')}>
           {t('registry.moreAlternatives')}
         </Button>
       )}
-      {after && <Button onClick={() => setAfter('')}>{t('registry.first')}</Button>}
+      {after && (
+        <Button variant="secondary" onClick={() => setAfter('')}>
+          {t('registry.first')}
+        </Button>
+      )}
       {selected && (
         <p>
           {t('registry.selected')}: <CandidateText candidate={selected} />
@@ -445,6 +476,7 @@ function ReviewCasePanel({
       {canEdit && (
         <div className="knowledge-review-decisions">
           <Button
+            variant={applying ? 'secondary' : 'primary'}
             disabled={
               stale ||
               !choice ||
@@ -464,24 +496,28 @@ function ReviewCasePanel({
             {t('registry.adopt')}
           </Button>
           <Button
+            variant="secondary"
             disabled={stale || !choice || !reason.trim() || prepare.isPending}
             onClick={() => prepare.mutate('reject')}
           >
             {t('registry.reject')}
           </Button>
           <Button
+            variant="secondary"
             disabled={stale || !choice || !reason.trim() || prepare.isPending}
             onClick={() => prepare.mutate('separate')}
           >
             {t('registry.separate')}
           </Button>
           <Button
+            variant="ghost"
             disabled={stale || !reason.trim() || prepare.isPending}
             onClick={() => prepare.mutate('defer')}
           >
             {t('registry.defer')}
           </Button>
           <Button
+            variant="ghost"
             disabled={stale || !reason.trim() || prepare.isPending}
             onClick={() => prepare.mutate('reopen')}
           >
@@ -490,9 +526,7 @@ function ReviewCasePanel({
         </div>
       )}
       {prepare.isError && <p role="alert">{String(prepare.error)}</p>}
-      {canEdit && item.data?.case.state === 'prepared' && activeDecision?.state === 'prepared' && (
-        <DecisionApply projectId={projectId} decision={activeDecision} />
-      )}
+      {applying && <DecisionApply projectId={projectId} decision={activeDecision} />}
       {decision?.state === 'applied' && <p role="status">{t('registry.recorded')}</p>}
       {sourceCandidate && (
         <CandidateSources
@@ -667,12 +701,14 @@ function CandidateSuggestions({
             {canEdit && (
               <>
                 <Button
+                  variant="secondary"
                   disabled={compare.isPending}
                   onClick={() => compare.mutate(item.other_candidate_id)}
                 >
                   {t('registry.compare')}
                 </Button>
                 <Button
+                  variant="secondary"
                   disabled={save.isPending || !reason.trim()}
                   onClick={() => save.mutate(item)}
                 >
@@ -820,7 +856,10 @@ function CandidateSources({
                   {reference.analysis_version != null &&
                     ` · ${evidenceText('evidence.analysis', { version: reference.analysis_version })}`}
                   {reference.state === 'available' && (
-                    <Button onClick={() => setDocumentId(reference.document_id)}>
+                    <Button
+                      variant="secondary"
+                      onClick={() => setDocumentId(reference.document_id)}
+                    >
                       {t('registry.sources')}
                     </Button>
                   )}
@@ -846,10 +885,14 @@ function CandidateSources({
           />
         )}
       </Dialog>
-      <Button disabled={!after} onClick={() => setAfter('')}>
+      <Button variant="secondary" disabled={!after} onClick={() => setAfter('')}>
         {t('registry.first')}
       </Button>
-      <Button disabled={!sources.data?.next} onClick={() => setAfter(sources.data?.next ?? '')}>
+      <Button
+        variant="secondary"
+        disabled={!sources.data?.next}
+        onClick={() => setAfter(sources.data?.next ?? '')}
+      >
         {t('registry.moreSources')}
       </Button>
     </aside>
@@ -899,11 +942,15 @@ function DependencyChoice({
         </label>
       ))}
       {choices.data?.next && (
-        <Button onClick={() => setAfter(choices.data?.next ?? '')}>
+        <Button variant="secondary" onClick={() => setAfter(choices.data?.next ?? '')}>
           {t('registry.moreAlternatives')}
         </Button>
       )}
-      {after && <Button onClick={() => setAfter('')}>{t('registry.first')}</Button>}
+      {after && (
+        <Button variant="secondary" onClick={() => setAfter('')}>
+          {t('registry.first')}
+        </Button>
+      )}
     </fieldset>
   );
 }
@@ -931,10 +978,18 @@ function DecisionHistory({ projectId, id }: { projectId: string; id: string }) {
         ))}
       </ul>
       {history.isError && <p role="alert">{String(history.error)}</p>}
-      <Button disabled={!history.data?.next} onClick={() => setAfter(history.data?.next ?? '')}>
+      <Button
+        variant="secondary"
+        disabled={!history.data?.next}
+        onClick={() => setAfter(history.data?.next ?? '')}
+      >
         {t('registry.next')}
       </Button>
-      {after && <Button onClick={() => setAfter('')}>{t('registry.first')}</Button>}
+      {after && (
+        <Button variant="secondary" onClick={() => setAfter('')}>
+          {t('registry.first')}
+        </Button>
+      )}
     </details>
   );
 }

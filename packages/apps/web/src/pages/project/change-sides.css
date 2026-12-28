@@ -1,0 +1,94 @@
+/* What a prepared change replaces, beside what it puts there. */
+.change-sides {
+  container-type: inline-size;
+}
+
+.change-sides ul {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.change-sides .change-sides-about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.change-sides-about > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.change-sides-about > strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.change-sides dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.change-sides dl > div {
+  min-width: 0;
+  padding: 12px 14px;
+}
+
+.change-sides dl > div + div {
+  border-left: 1px solid var(--line);
+}
+
+.change-sides dl > [data-then] {
+  background: rgb(var(--teal-rgb) / 6%);
+}
+
+.change-sides dt {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.change-sides [data-then] > dt {
+  color: var(--brand);
+}
+
+.change-sides dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.change-sides dl > :not([data-then]) > dd,
+.change-sides dd[data-nothing] {
+  color: var(--muted);
+}
+
+.change-sides .change-sides-more {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@container (max-width: 480px) {
+  .change-sides dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .change-sides dl > div + div {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}

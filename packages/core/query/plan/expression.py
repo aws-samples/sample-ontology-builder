@@ -2,8 +2,9 @@
 reached from the counted row (its own, or N:1), each a number; a mapped column's values each
 one the column was measured to hold; a number chosen by conditions on the row
 (expression.case); the time from one of its moments to another (expression.elapsed); a number
-brought to a multiple of a unit (expression.rounded); and the SQL type the computation has, as
-Trino types it (exact but for a division, whose quotient is a DOUBLE).
+brought to a multiple of a unit (expression.rounded); a function of one (expression.applied);
+and the SQL type the computation has, as Trino types it (exact but for a division, whose
+quotient is a DOUBLE, and a function's result).
 
 A condition on the row (definition table cond.tree) is bound here too, the two reading each
 other: a case chooses by conditions, and a condition compares numbers computed on the row.
@@ -13,7 +14,7 @@ shortest decimal: 0.2 is 0.2, never the binary double nearest it).
 """
 
 import math
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import replace
 from decimal import (
     ROUND_DOWN,
@@ -29,6 +30,7 @@ from core.knowledge.assemble import MAX_DOMAIN_VALUES
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import is_number
 from core.query.plan.bound import (
+    BoundApplied,
     BoundArithmetic,
     BoundCase,
     BoundChosen,
@@ -71,6 +73,7 @@ from core.query.spec import (
     Moment,
     OneRow,
     RoundWay,
+    RowFunction,
     RowsIn,
     tree_shape,
 )
@@ -84,6 +87,8 @@ MOST_SCALE = 38
 # What a number rounded on its row is read as first: the digits a DECIMAL holds, this many of
 # them after the point (definition table expression.rounded).
 ROUNDED_DIGITS, ROUNDED_PLACES = 38, 12
+# The most times a number is multiplied by itself where a formula writes a whole power of it.
+MOST_POWER = 4
 # The held values said in a refusal, at most.
 _HELD_SAID = 20
 
@@ -123,6 +128,15 @@ def bound_expression(
     if e.sqrt is not None:
         return BoundSquareRoot(
             bound_expression(snapshot, counted, e.sqrt, measure, f"{field}.sqrt")
+        )
+    if e.applied is not None:
+        a, at = e.applied, f"{field}.applied"
+        return BoundApplied(
+            a.name,
+            bound_expression(snapshot, counted, a.of, measure, f"{at}.of"),
+            bound_expression(snapshot, counted, a.by, measure, f"{at}.by")
+            if a.by is not None
+            else None,
         )
     if e.rounded is not None:
         value = bound_expression(snapshot, counted, e.rounded.of, measure, f"{field}.rounded.of")
@@ -593,6 +607,9 @@ def columns_of(e: BoundExpression) -> Iterator[BoundColumn]:
         yield from moment_columns(e.end)
     elif isinstance(e, BoundSquareRoot | BoundRounded):
         yield from columns_of(e.value)
+    elif isinstance(e, BoundApplied):
+        for number in e.numbers():
+            yield from columns_of(number)
     elif isinstance(e, BoundArithmetic):
         yield from columns_of(e.left)
         yield from columns_of(e.right)
@@ -605,10 +622,12 @@ def columns_of(e: BoundExpression) -> Iterator[BoundColumn]:
 
 
 def _inside(e: BoundExpression) -> Iterator[BoundExpression]:
-    """The expressions directly inside one: an operation's two; a case's numbers and those
-    its conditions compare."""
+    """The expressions directly inside one: an operation's two; a function's; a case's numbers
+    and those its conditions compare."""
     if isinstance(e, BoundSquareRoot | BoundRounded):
         yield e.value
+    elif isinstance(e, BoundApplied):
+        yield from e.numbers()
     elif isinstance(e, BoundArithmetic):
         yield from (e.left, e.right)
     elif isinstance(e, BoundCase):
@@ -625,6 +644,13 @@ def mapped_of(e: BoundExpression) -> Iterator[BoundMapped]:
         yield e
     for inner in _inside(e):
         yield from mapped_of(inner)
+
+
+def functions_of(e: BoundExpression) -> list[BoundApplied]:
+    """The functions a number of the row is put through that may come to no number, those of
+    its cases' conditions too: all but the one that drops its sign (abs)."""
+    own = [e] if isinstance(e, BoundApplied) and e.name != "abs" else []
+    return own + [f for inner in _inside(e) for f in functions_of(inner)]
 
 
 def divides(e: BoundExpression) -> bool:
@@ -666,6 +692,26 @@ def as_written(value: float) -> Decimal | None:
             return None
 
 
+_FUNCTIONS: dict[RowFunction, Callable[..., float]] = {
+    "ln": math.log,
+    "log10": math.log10,
+    "log2": math.log2,
+    "exp": math.exp,
+    "abs": abs,
+    "power": math.pow,
+}
+
+
+def function_of(name: RowFunction, of: Sequence[float | None]) -> float | None:
+    """A function of a row's numbers (definition table expression.applied): none where one of
+    them is none, or it comes to no finite number."""
+    try:
+        made = _FUNCTIONS[name](*of)
+    except TypeError, ValueError, OverflowError:
+        return None
+    return made if math.isfinite(made) else None
+
+
 def column_kind(type_: str) -> tuple[Kind, int]:
     kind = type_.lower().replace(" ", "")
     if kind.startswith("decimal"):
@@ -701,6 +747,9 @@ def kind_of(e: BoundExpression, measure: str) -> tuple[Kind, int]:
     if isinstance(e, BoundSquareRoot):
         kind_of(e.value, measure)
         return "double", 0
+    if isinstance(e, BoundApplied):
+        kinds = [kind_of(number, measure) for number in e.numbers()]
+        return kinds[0] if e.name == "abs" else ("double", 0)
     if isinstance(e, BoundRounded):
         kind_of(e.value, measure)
         return "decimal", scale_of(e.unit)

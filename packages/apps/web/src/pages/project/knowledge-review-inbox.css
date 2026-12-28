@@ -175,9 +175,38 @@
 }
 
 .knowledge-review-empty p {
+  margin: 0;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.8;
+}
+
+/* Nothing to choose from: one calm note over the width of the list and the detail. */
+.knowledge-review-workspace > .knowledge-review-empty {
+  grid-column: 1 / -1;
+  justify-items: center;
+  max-width: 420px;
+  padding: 24px;
+  text-align: center;
+}
+
+.knowledge-review-workspace > .knowledge-review-empty > svg {
+  margin-bottom: 14px;
+  color: var(--muted);
+}
+
+.knowledge-review-workspace > .knowledge-review-empty > h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.knowledge-review-list-note {
+  margin: 0;
+  padding: 18px 16px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
 }
 
 .knowledge-review-detail .button {
@@ -309,6 +338,35 @@
   display: grid;
   gap: 6px;
   margin: 10px 0;
+}
+
+.knowledge-review-fields:empty {
+  display: none;
+}
+
+/* What an alternative rests on, and the way to read it: one line under its meaning. */
+.knowledge-review-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+
+.knowledge-review-evidence p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.knowledge-review-inbox .button-secondary,
+.knowledge-review-inbox .button-ghost,
+.knowledge-review-decisions .button {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 12px;
 }
 
 .knowledge-review-fields > div {

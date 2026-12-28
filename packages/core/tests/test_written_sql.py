@@ -2,6 +2,7 @@
 computes what the same SQL gives where the engine runs it, and what it cannot be read from is
 told apart, what is no SQL over the catalog from what no spec computes. Synthetic tables."""
 
+import math
 from decimal import Decimal
 
 import pytest
@@ -123,6 +124,13 @@ def raw(sql: str) -> list[tuple]:
         "POWER(checks.heat, 2) + POW(checks.noise, 3)",
         "POWER(checks.noise, 0.5)",
         "checks.heat / POWER(10, 3)",
+        "LN(checks.noise) + LOG10(checks.noise) * LOG2(checks.noise)",
+        "LOG(10, ABS(checks.heat) + 1) - LOG(2, checks.noise)",
+        "LOG(3, checks.noise)",
+        "EXP(-checks.heat / 100)",
+        "POWER(checks.noise, 0.3) + POWER(checks.noise, -2) + POW(checks.heat, 5)",
+        "POWER(ABS(checks.heat), checks.noise / 100)",
+        "POWER(1.5, checks.turns)",
         "LEAST(checks.heat, 20)",
         "GREATEST(checks.heat / 100, 0.1)",
         "LEAST(GREATEST(checks.heat, 0), 25)",
@@ -147,6 +155,45 @@ def test_a_number_of_a_row_is_what_the_sql_gives(sql):
     figure = Reader(PLANT).number(sql)
     expected = dict(raw(f"SELECT checks.check_id, CAST({sql} AS DOUBLE) {FROM_ALL}"))
     assert each({"aggregation": "avg", "expression": figure}) == pytest.approx(expected)
+
+
+def test_a_function_that_has_no_number_of_a_row_leaves_it_none():
+    """Of 30, -80, 0, none and 12.5: no row's is an infinity, whatever an engine gives."""
+    log = {"c1": math.log(30), "c5": math.log(12.5)}
+    none = dict.fromkeys(["c1", "c2", "c3", "c4", "c5"])
+    for sql, are in (
+        ("LN(checks.heat)", log),
+        ("POWER(checks.heat, 0.3)", {"c1": 30**0.3, "c3": 0, "c5": 12.5**0.3}),
+        ("POWER(checks.heat, -3)", {"c1": 30**-3, "c2": -(80**-3), "c5": 12.5**-3}),
+        ("EXP(checks.heat * 100)", {"c2": 0, "c3": 1}),
+        ("LOG(3, checks.heat)", {check: n / math.log(3) for check, n in log.items()}),
+        # Taken for another where there is none: a row of no number, and one the logarithm has
+        # none of.
+        ("COALESCE(LN(checks.heat), 0)", dict.fromkeys(none, 0) | log),
+        ("COALESCE(LOG10(checks.heat) + 1, checks.noise)", {
+            "c1": math.log10(30) + 1, "c2": 60, "c4": 5.5, "c5": math.log10(12.5) + 1,
+        }),
+    ):  # fmt: skip
+        figure = Reader(PLANT).number(sql)
+        assert each({"aggregation": "avg", "expression": figure}) == none | {
+            check: pytest.approx(n, abs=1e-6) for check, n in are.items()
+        }, sql
+
+
+def test_a_logarithm_is_read_by_the_base_it_is_written_with():
+    def name(sql: str) -> str:
+        applied = Reader(PLANT).number(sql).applied
+        assert applied is not None
+        return applied.name
+
+    assert [name(f"{f}(checks.noise)") for f in ("LN", "LOG10", "LOG2", "EXP")] == [
+        "ln", "log10", "log2", "exp",
+    ]  # fmt: skip
+    assert (name("LOG(10, checks.noise)"), name("LOG(2, checks.noise)")) == ("log10", "log2")
+    # Of its own numbers, a base is none: the words' 10 is told by the logarithm (log_base).
+    read = Reader(PLANT)
+    read.number("LOG10(checks.noise) + POWER(checks.heat, 0.3)")
+    assert {float(n) for n in read.numbers} == {0.3}
 
 
 def test_whether_a_thing_is_so_is_1_or_0_where_a_number_is_computed():
@@ -617,6 +664,7 @@ def test_a_table_the_words_choose_a_relation_to_is_named_for_it():
         ("number", "NULL", "NULL stands only"),
         ("number", "ROUND(checks.heat, 2)", "unrounded"),
         ("number", "checks.heat ^ 2", "POWER"),
+        ("number", "LOG(checks.heat)", "takes its base before the number"),
         ("number", "SUM(checks.heat)", "of many rows"),
         ("number", "CASE WHEN checks.heat > 1 THEN NULL END", "no row a number"),
         ("rows", "checks.heat", "no condition"),
@@ -639,11 +687,10 @@ def read(kind: str, sql: str):
 @pytest.mark.parametrize(
     ("kind", "sql"),
     [
-        ("number", "LN(checks.heat)"),
-        ("number", "LOG(10, checks.heat + 1)"),
-        ("number", "EXP(checks.heat)"),
-        ("number", "POWER(checks.heat, 0.3)"),
-        ("number", "POWER(checks.heat, checks.noise)"),
+        ("number", "LN(LN(LN(LN(LN(checks.heat)))))"),  # one within another so many times
+        ("number", "COALESCE(EXP(checks.heat), 0)"),  # which rows have none is no condition
+        ("number", "COALESCE(POWER(checks.heat, 0.3), 0)"),
+        ("number", "SIN(checks.heat)"),
         ("number", "FLOOR(checks.heat)"),
         ("number", "CAST(checks.heat AS INTEGER)"),
         ("number", "checks.turns % 2"),

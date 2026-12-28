@@ -58,7 +58,6 @@ export default {
     view: 'View {{title}}',
     comingSoon: 'Coming soon',
     connectToStart: 'Connect a database to get started',
-    summary: 'View summary',
   },
   analysis: {
     flow: {

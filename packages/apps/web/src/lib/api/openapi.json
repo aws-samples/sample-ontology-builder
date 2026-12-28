@@ -15009,6 +15009,45 @@
     ],
     "title": "Application"
    },
+   "Applied": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "enum": [
+       "ln",
+       "log10",
+       "log2",
+       "exp",
+       "abs",
+       "power"
+      ],
+      "title": "Name",
+      "description": "로그의 밑은 문서나 질문이 말한 것이다"
+     },
+     "of": {
+      "$ref": "#/components/schemas/Expression"
+     },
+     "by": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Expression"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "power의 지수. 다른 함수에는 없다"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "name",
+     "of"
+    ],
+    "title": "Applied",
+    "description": "A function of a number of the row (definition table expression.applied); no number where\nit comes to none (a logarithm of 0 or below)."
+   },
    "ApplyInput": {
     "properties": {
      "evaluation_id": {
@@ -24790,6 +24829,17 @@
        }
       ],
       "description": "행마다 이 식의 제곱근. 음수이거나 값이 없으면 NULL."
+     },
+     "applied": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Applied"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "행마다 이 식에 함수를 건 수: 로그, 지수, 절댓값, 거듭제곱"
      },
      "case": {
       "anyOf": [

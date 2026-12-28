@@ -23,6 +23,7 @@ from oracle.engine import differ
 from oracle.generator import (
     ACROSS_KINDS,
     APART_KINDS,
+    APPLIED_KINDS,
     BESIDE_STATE_KINDS,
     BEYOND_KINDS,
     CHAIN_KINDS,
@@ -67,6 +68,7 @@ from oracle.generator import (
     RandomChooser,
     _time_column,
     across_example,
+    applied_example,
     beside_state_example,
     beyond_example,
     chain_example,
@@ -882,6 +884,25 @@ def test_a_number_of_a_row_brought_to_a_unit_answers_as_the_interpreter_counts(k
     n = max(200, N // 10)
     for i in range(n):
         ex = rounded_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", APPLIED_KINDS)
+def test_a_function_of_a_number_of_a_row_answers_as_the_interpreter_counts(kind):
+    """Definition table expression.applied (D71): a logarithm, a power, e to a number and one
+    without its sign, of columns above 0, at it, below it and missing, of one another, of a
+    parent's number, chosen by conditions, choosing the rows, over an inner query's groups."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = applied_example(RandomChooser(SEED * 1_000_003 + i), kind)
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):

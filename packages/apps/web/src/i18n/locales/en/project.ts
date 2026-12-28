@@ -521,19 +521,20 @@ export default {
     },
   },
   passedOn: {
-    shapes: 'What the QuerySpec could not say (most met first)',
-    next: 'Learn next',
+    shapes: 'What the definitions could not calculate (most frequent first)',
+    next: 'Look here first',
     path: {
-      queryspec: 'Answered by QuerySpec',
-      ontop: 'Answered by Ontop',
-      direct: 'Answered by SQL the model wrote',
+      queryspec: 'Calculated from the definitions',
+      ontop: 'Looked up in the knowledge graph',
+      direct: 'Calculated with SQL the AI wrote',
       none: 'Not answered',
     },
-    title: 'Questions the QuerySpec could not do',
-    loading: 'Gathering the questions passed on by shape',
+    title: 'Questions the definitions could not calculate',
+    loading: 'Gathering the questions by type',
     summary:
-      'Of the last {{asked}} questions, the QuerySpec passed {{passed}} on to a later path. The shapes gathered most are what to add to the QuerySpec first.',
-    empty: 'The QuerySpec has passed no question on yet.',
+      'Of the last {{asked}} questions, {{passed}} could not be calculated from the definitions in the knowledge alone, so another way was tried.',
+    empty:
+      'Nothing here yet. Questions that the definitions alone cannot calculate are gathered here by type.',
     count: '{{count}}',
   },
   steward: {
@@ -607,7 +608,7 @@ export default {
       metrics: 'Checked metrics',
       terms: 'Defined concepts',
     },
-    passedOn: 'Questions the QuerySpec could not do',
+    passedOn: 'Questions the definitions could not calculate',
     growth: 'How the knowledge grew',
     growthLast: 'v{{version}} · {{count}} checked metrics',
     growthPoint: 'v{{version}} · {{count}} checked metrics · see what changed',

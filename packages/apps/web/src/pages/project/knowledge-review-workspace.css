@@ -9,7 +9,7 @@
 
 .project-review-dialog > .dialog-header {
   flex: none;
-  padding: 20px 64px 12px 24px;
+  padding: 20px 64px 12px 20px;
 }
 
 .review-workspace {
@@ -101,12 +101,18 @@
   text-align: left;
 }
 
-/* Every entry of the menu is one row alike, a primary button among them too. */
-.review-workspace-tools-menu > .button-primary {
-  border-color: transparent;
+/* Every entry of the menu is one row alike: its words start where the others' do, whatever
+ * button it is elsewhere. */
+.review-workspace-tools-menu > .button,
+.review-workspace-tools-menu > .knowledge-version-changes {
+  border: 0;
   background: transparent;
   box-shadow: none;
   font-weight: inherit;
+}
+
+.review-workspace-tools-menu > button > svg {
+  display: none;
 }
 .review-workspace-tools-menu > button:hover,
 .review-workspace-tools summary:hover {
@@ -216,25 +222,45 @@
     height: calc(100dvh - 16px);
   }
 
+  .project-review-dialog > .dialog-header {
+    padding-left: 12px;
+  }
+
   .review-workspace {
     padding: 0 12px 12px;
   }
 
   .review-workspace-nav {
-    flex-wrap: wrap;
-    gap: 0;
+    align-items: flex-start;
+    gap: 4px;
   }
 
+  /* The words name the work; without their pictures the four fit on one row. */
   .review-workspace-tabs {
-    gap: 10px;
+    gap: 0 14px;
   }
 
   .review-workspace-tabs button {
     font-size: 12px;
   }
 
-  .review-workspace-tools {
-    margin-left: auto;
+  .review-workspace-tabs button > svg {
+    display: none;
+  }
+
+  .review-workspace-tools summary {
+    justify-content: center;
+    width: 36px;
+    min-height: 44px;
+  }
+
+  .review-workspace-tools summary > span {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .review-workspace-panel:has(> .knowledge-review-inbox) {

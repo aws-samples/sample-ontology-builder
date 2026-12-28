@@ -51,7 +51,6 @@ export default {
     view: '{{title}} 보기',
     comingSoon: '준비 중',
     connectToStart: '데이터베이스를 연결해 시작하세요',
-    summary: '요약 보기',
   },
   analysis: {
     flow: {

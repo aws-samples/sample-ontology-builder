@@ -46,6 +46,8 @@ export function ConceptDetail({
   const { concept } = info;
   const shownTab = info.tables.length || (tab === 'tables' && tables.size > 0) ? tab : 'overview';
   const identityScopes = [...new Set(info.bindings.map((b) => b.identity_scope).filter(Boolean))];
+  /** The columns that tell one from another: in the table whose row is one of them, if any. */
+  const own = info.bindings.find((b) => b.identity && b.aligned) ?? info.bindings.at(0);
   const label = (name: string) =>
     shownLabel(graph.concepts.find((c) => c.concept.name === name)?.concept ?? {}, name);
   const outgoing = graph.links.filter((l) => l.from === concept.name);
@@ -118,15 +120,13 @@ export function ConceptDetail({
                 </small>
               ))}
           </div>
-        ) : info.bindings.length > 0 ? (
+        ) : own ? (
           <p className="concept-key">
-            <span>{t('concept.key', { count: concept.key_size, label: shownLabel(concept) })}</span>
-            <code>
-              entity/{concept.name}/
-              {(info.bindings.find((b) => b.identity && b.aligned) ?? info.bindings[0])?.columns
-                .map((c) => `{${c}}`)
-                .join('/')}
-            </code>
+            <span>{t('concept.keyColumns')}</span>
+            <strong title={`entity/${concept.name}/${own.columns.map((c) => `{${c}}`).join('/')}`}>
+              {title(own.table)} · <code>{own.columns.join(' + ')}</code>
+            </strong>
+            <small>{t('concept.key', { label: shownLabel(concept, concept.name) })}</small>
           </p>
         ) : null}
         {shown(concept).synonyms.length > 0 && (

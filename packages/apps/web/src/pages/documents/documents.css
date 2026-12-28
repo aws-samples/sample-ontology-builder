@@ -167,6 +167,30 @@
   height: 17px;
 }
 
+/* On a phone, and beside an open document, a row is as wide as its name needs: how far it
+   has come stands under it. */
+.document-list > li {
+  container-type: inline-size;
+}
+
+@container (max-width: 400px) {
+  .document-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 10px;
+  }
+
+  .document-row > svg {
+    align-self: start;
+    margin-top: 2px;
+  }
+
+  .document-row > .document-row-state {
+    grid-column: 2;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+  }
+}
+
 .document-row-name {
   display: grid;
   gap: 2px;
@@ -272,13 +296,15 @@
   color: var(--danger-ink);
 }
 
-.document-failed pre {
+.document-failed p {
   max-height: 160px;
   margin: 0;
   overflow: auto;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: 13px;
+  line-height: 1.65;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .document-body {
@@ -596,10 +622,6 @@
 
 .segment-read[open] summary {
   margin-bottom: 6px;
-}
-
-.document-analysis .inspector-tabs {
-  top: -16px;
 }
 
 .document-link {
@@ -1066,6 +1088,8 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Room for a focus ring, outside the edge the list shares with its tools. */
+  margin-inline: -3px;
   padding: 3px;
   scrollbar-gutter: stable;
 }
@@ -1088,6 +1112,10 @@
 
 .dialog.document-add-dialog {
   width: min(820px, calc(100vw - 40px));
+}
+
+.document-add-dialog > .dialog-header {
+  padding-left: 24px;
 }
 
 .document-add-body {
@@ -1250,11 +1278,29 @@
   margin: 0 28px 12px;
 }
 
+.sources-modal-stage .sources-modal-back {
+  margin-left: 20px;
+}
+
 .sources-modal-stage .documents-view {
   min-height: 0;
   padding: 0 20px 22px 28px;
   overflow: hidden;
   scrollbar-width: none;
+}
+
+/* Beside an open document the search has a row to itself: on one with the rest it was left
+   its magnifier. */
+.sources-modal-stage .documents-toolbar {
+  flex-wrap: wrap;
+}
+
+.sources-modal-stage .documents-toolbar .map-search {
+  flex-basis: 100%;
+}
+
+.sources-modal-stage .documents-toolbar > .button {
+  margin-left: auto;
 }
 
 .sources-modal-stage > .dialog-header,
@@ -1339,12 +1385,24 @@
   overflow-y: auto;
 }
 
+/* Seven tabs over a column of 400px: set close they fit on one row in Korean, with
+   two-figure counts too; English and Japanese take a second. The bar begins at the panel's
+   own top. */
 .document-analysis .inspector-tabs {
   flex-wrap: wrap;
+  gap: 0;
+  margin-top: -16px;
+  padding: 10px 12px 0;
 }
 
 .document-analysis .inspector-tabs button {
+  padding-inline: 6px;
   white-space: nowrap;
+}
+
+.document-analysis .inspector-tabs button[aria-selected='true']::after {
+  right: 6px;
+  left: 6px;
 }
 
 .documents-detail-panel .document-head {
@@ -1389,18 +1447,66 @@
   }
 }
 
-@media (max-width: 900px) {
-  .dialog.sources-modal.sources-modal-stage {
+/* No room for a document beside its list: it takes the list's place, whole, and its close
+   gives the list back. Beside the list its pages had 50px at 1024px. */
+@media (max-width: 1240px) {
+  .dialog.sources-modal.sources-modal-stage[open] {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .dialog.sources-modal-stage::before,
+  .sources-modal-stage > .dialog-header,
+  .sources-modal-stage .sources-modal-back,
+  .sources-modal-stage .sources-modal-intro,
+  .sources-modal-stage .documents-view {
+    display: none;
   }
 
   .documents-detail-panel {
     grid-column: 1;
-    grid-row: auto;
+  }
+}
+
+/* Narrower still, the pages and what was read from them stand in one column: one scroll,
+   the page first. The close is the panel's and not the scroll's, so it is in reach however
+   far down one has read. */
+@media (max-width: 900px) {
+  .documents-detail-panel {
+    padding: 0;
   }
 
-  .sources-modal-stage .documents-view {
-    display: none;
+  .documents-detail-panel .document-detail {
+    padding: 22px 20px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .documents-detail-panel .document-detail > * {
+    flex: none;
+  }
+
+  .documents-detail-panel .document-head {
+    position: static;
+  }
+
+  .document-panel-close {
+    z-index: 3;
+    top: 16px;
+    right: 12px;
+    background: rgb(var(--surface-rgb) / 82%);
+  }
+
+  .documents-detail-panel .viewer-canvas {
+    max-height: 60dvh;
+  }
+
+  .documents-detail-panel .document-analysis {
+    overflow: visible;
+  }
+
+  .document-analysis .inspector-tabs {
+    position: static;
   }
 }
 

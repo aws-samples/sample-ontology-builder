@@ -105,6 +105,7 @@ from core.query.knowledge_use import used as knowledge_used
 from core.query.lean import askable
 from core.query.left_out import left_out_notes
 from core.query.like_named import spec_misread
+from core.query.log_base import base_notes
 from core.query.meant_definitions import meant_asked
 from core.query.metric_choice import (
     answered_namesake,
@@ -3464,6 +3465,8 @@ def _shown(
         *document_definition_notes(snapshot, spec, result.question),
         *scoped,
         *compiled.notes,
+        # The base its logarithms used where a definition in hand writes none.
+        *base_notes(told_parts.in_hand(snapshot), compiled.sql),
     ]
     return shown
 

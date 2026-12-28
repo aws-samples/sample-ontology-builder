@@ -281,6 +281,22 @@ test('two definitions of one figure, measured apart, are decided in one card: ei
   expect(screen.getByText('이 프로젝트의 정의: 활동 플레이어 수 (Orders)')).toBeInTheDocument();
 });
 
+test('a proposal is read as what the knowledge says now beside what it would say', async () => {
+  serve([]);
+  inClient(<PendingReview projectId="p1" snapshot={snapshot} canApply open onClose={() => {}} />);
+  await userEvent.click(await screen.findByRole('button', { name: /^VIP includes silver/ }));
+  const vip = snapshot.terms!.find((term) => term.term === 'VIP')!;
+  const sides = screen.getAllByRole('term').map((side) => side.textContent);
+  expect(sides).toEqual(['지금', '바뀌면', '지금', '바뀌면']);
+  const said = screen.getAllByRole('definition').map((side) => side.textContent);
+  expect(said.slice(0, 2)).toEqual([vip.meaning, 'silver and gold']);
+  expect(said[2]).toBe('모든 행을 셉니다.');
+  expect(said[3]).toMatch(/'test'인 행을 모든 집계에서 뺍니다/);
+  // Its title is read once, above: the button says only what it does.
+  const include = screen.getByRole('button', { name: 'VIP includes silver 적용에 포함' });
+  expect(include).toHaveTextContent(/^적용에 포함$/);
+});
+
 test('withdrawing an overlap shows every other change before withdrawing a whole set', async () => {
   const sent: { url: string; body: unknown }[] = [];
   serve(sent);

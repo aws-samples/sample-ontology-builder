@@ -23,6 +23,8 @@ export function AccountMenu() {
   return (
     <div
       className="account-menu"
+      // Safari gives a pressed button no focus: without this it leaves the menu, which closes.
+      tabIndex={-1}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}

@@ -293,7 +293,9 @@ def test_a_parent_s_number_brought_to_a_unit_is_still_the_parent_s():
         ({"op": "*", "left": glare, "right": _of(SIGNALS.id, "power")}, False),
     ):
         cut = {"rounded": {"of": of, "way": "down"}}
-        for expression in (cut, {"op": "+", "left": cut, "right": {"number": 1}}):
+        log = {"applied": {"name": "ln", "of": of}}
+        by = {"applied": {"name": "power", "of": {"number": 2}, "by": of}}
+        for expression in (cut, log, by, {"op": "+", "left": cut, "right": {"number": 1}}):
             assert (_refused(_spec([region], expression=expression)) is not None) == refused
 
 

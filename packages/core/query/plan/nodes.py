@@ -24,6 +24,7 @@ from typing import Any, Literal, NoReturn
 
 from core.knowledge.model import PartitionLag
 from core.query.plan.bound import (
+    BoundApplied,
     BoundArithmetic,
     BoundCase,
     BoundColumn,
@@ -1660,6 +1661,9 @@ def expression_paths(e: BoundExpression, at: SpecPath) -> Iterator[SpecPath]:
             yield from expression_paths(e.otherwise, f"{at}.case.otherwise")
     elif isinstance(e, BoundSquareRoot):
         yield from expression_paths(e.value, f"{at}.sqrt")
+    elif isinstance(e, BoundApplied):
+        for number, place in zip(e.numbers(), ("of", "by"), strict=False):
+            yield from expression_paths(number, f"{at}.applied.{place}")
     elif isinstance(e, BoundRounded):
         yield from expression_paths(e.value, f"{at}.rounded.of")
     elif isinstance(e, BoundArithmetic):

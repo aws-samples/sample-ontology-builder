@@ -105,8 +105,12 @@ export function AppShell() {
                   <KnowledgeMark drawing={false} />
                   <span>Knoria</span>
                 </Link>
-                <span className="header-divider" aria-hidden="true" />
-                {projectId && <HeaderProject key={projectId} projectId={projectId} />}
+                {projectId && (
+                  <>
+                    <span className="header-divider" aria-hidden="true" />
+                    <HeaderProject key={projectId} projectId={projectId} />
+                  </>
+                )}
               </div>
               <div className="global-header-right">
                 {/* A page puts its own controls here (the conversations of a project). */}

@@ -32,9 +32,39 @@ test('the definitions tab shows loading before it asks the reader to select a ca
   );
   expect(screen.getByRole('status')).toHaveTextContent('정의와 근거를 불러오고 있습니다');
   expect(screen.queryByText('검토할 항목을 선택하세요')).toBeNull();
-  await act(async () => finish(Response.json({ items: [], next: null })));
+  const item = { id: 'root', target: '매출', question: '매출', revision: 1, state: 'open' };
+  await act(async () => finish(Response.json({ items: [{ ...item, candidates: 2 }], next: null })));
   expect(await screen.findByText('검토할 항목을 선택하세요')).toBeVisible();
   expect(screen.queryByRole('status')).toBeNull();
+  // Everything is on this page: there are no pages to turn.
+  expect(screen.queryByRole('navigation')).toBeNull();
+});
+
+test('with nothing to judge, the definitions tab says what comes here and asks for no choice', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ items: [], next: null })),
+  );
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <KnowledgeReviewInbox projectId="p" canEdit embedded />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByRole('heading', { name: '새로 판단할 항목이 없습니다.' }),
+  ).toBeVisible();
+  expect(screen.getByText(/다르게 설명한 문서가 있으면 여기에 모입니다/)).toHaveTextContent(
+    '처리한 판단도 보기',
+  );
+  expect(screen.queryByText('검토할 항목을 선택하세요')).toBeNull();
+  expect(screen.queryByRole('button')).toBeNull();
+  // Once past decisions are shown as well, the note no longer points at the box already ticked.
+  await userEvent.click(screen.getByRole('checkbox', { name: '처리한 판단도 보기' }));
+  await waitFor(() =>
+    expect(screen.getByText(/여기에 모입니다/)).not.toHaveTextContent('처리한 판단도 보기'),
+  );
 });
 
 test('unavailable candidates remain readable in English and become applicable after a refresh', async () => {
@@ -473,6 +503,28 @@ test('excludes selected prerequisites when rejecting the root alternative', asyn
   ]);
 });
 
+test('one filled button leads a definition case, and every other action stays within reach', async () => {
+  setup();
+  await userEvent.click(await screen.findByRole('button', { name: /Employment definition/ }));
+  const detail = await screen.findByRole('article', { name: '판단 상세' });
+  await within(detail).findByRole('radio', { name: /Person works/ });
+  const buttons = within(detail).getAllByRole('button');
+  expect(
+    buttons
+      .filter((button) => button.classList.contains('button-primary'))
+      .map((button) => button.textContent),
+  ).toEqual(['선택한 정의 검토']);
+  expect(buttons.map((button) => button.textContent)).toEqual(
+    expect.arrayContaining([
+      '원문 근거',
+      '프로젝트 공통 기준으로 채택하지 않음',
+      '별개로 유지',
+      '보류',
+      '다시 검토',
+    ]),
+  );
+});
+
 test('blocks stale choices when another alternative arrives', async () => {
   const { change, client } = setup();
   await userEvent.click(await screen.findByRole('button', { name: /Employment definition/ }));
@@ -593,6 +645,11 @@ test('real impact view sends only publication and evaluation receipt fields', as
   await userEvent.type(screen.getByLabelText('판단 이유'), '확인했습니다');
   await userEvent.click(screen.getByRole('button', { name: '선택한 정의 검토' }));
   const confirm = await screen.findByRole('button', { name: '확인한 변경 반영' });
+  // Decided: applying it is now the step that leads.
+  expect(confirm).toHaveClass('button-primary');
+  expect(screen.getByRole('button', { name: '선택한 정의 검토' })).not.toHaveClass(
+    'button-primary',
+  );
   await waitUntil(() => !(confirm as HTMLButtonElement).disabled);
   await userEvent.click(confirm);
   await waitUntil(() => sent.length === 1);

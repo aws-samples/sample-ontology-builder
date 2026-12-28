@@ -70,7 +70,8 @@
 .decision-inbox-workspace {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(260px, 0.36fr) minmax(0, 0.64fr);
+  /* Whole numbers: with the list at its 260px, a lone 0.64fr is only that part of what is left. */
+  grid-template-columns: minmax(260px, 36fr) minmax(0, 64fr);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   border: 1px solid var(--line);
@@ -115,6 +116,11 @@
 .decision-inbox-list:focus-visible {
   outline: 1px solid var(--brand);
   outline-offset: -2px;
+}
+.decision-inbox-list > .decision-list-guide {
+  padding: 10px 14px 4px;
+  font-size: 11px;
+  line-height: 1.6;
 }
 .decision-inbox-list ul {
   list-style: none;
@@ -414,7 +420,7 @@
   }
   .decision-inbox-workspace {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(110px, 0.34fr) minmax(0, 0.66fr);
+    grid-template-rows: minmax(110px, 34fr) minmax(0, 66fr);
   }
   .decision-inbox-sidebar {
     border-right: 0;
@@ -423,6 +429,9 @@
   .decision-list-heading {
     min-height: 34px;
     padding: 7px 10px;
+  }
+  .decision-inbox-list > .decision-list-guide {
+    display: none;
   }
   .decision-inbox-list button {
     padding: 9px 8px;

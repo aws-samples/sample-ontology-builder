@@ -236,6 +236,8 @@ BY_AMOUNT, BY_LEFT = ["R2", "R3", "R1", "R4"], ["R1", "R3", "R2", "R4"]
     [
         LEFT,
         {"sqrt": LEFT},
+        {"applied": {"name": "ln", "of": LEFT}},
+        {"applied": {"name": "abs", "of": LEFT}},
         {"rounded": {"of": LEFT, "way": "nearest"}},
         {"case": {"branches": [{"when": UNDER_50, "then": {"number": 90}}], "otherwise": LEFT}},
     ],

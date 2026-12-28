@@ -147,6 +147,8 @@ def _hundredfold(
         if e.column is not None:
             one = _taken(e.column, inner)
             return 0 if one is None or inner is None else _hundredfold(one, inner.measures)
+        if _of_its_own_scale(e):
+            return 0
         parts = [*_under(e), *(Expression(number=n) for n in _read_as(e))]
         return _of_parts(_hundreds(x, of_a_row) for x in parts)
 
@@ -458,6 +460,8 @@ def _in_percent(
     if e.op == "/" and e.left is not None and e.right is not None:
         above, below = (_in_percent(snapshot, x, inner) for x in (e.left, e.right))
         return above and not below
+    if _of_its_own_scale(e):
+        return False
     if e.column is not None and e.column.table == "over":
         side = _below(snapshot, e.column, inner)
         return None if side is None else side.percent
@@ -473,10 +477,17 @@ def _in_percent(
     return True if True in read else False if False in read else None
 
 
+def _of_its_own_scale(e: Expression) -> bool:
+    """Whether a number is a function of what it is written of, and so in no unit of it: the
+    logarithm of a percentage is none. One without its sign is what it was."""
+    return e.applied is not None and e.applied.name != "abs"
+
+
 def _under(e: Expression) -> list[Expression]:
-    """The numbers one is written of: its operands, what is rounded, what its root is of, its
-    cases'."""
+    """The numbers one is written of: its operands, what is rounded, what its root or function
+    is of, its cases'."""
     under = [e.left, e.right, e.sqrt, e.rounded.of if e.rounded is not None else None]
+    under += e.applied_to()
     if e.case is not None:
         under += [*(b.then for b in e.case.branches), e.case.otherwise]
     return [x for x in under if x is not None]
@@ -508,7 +519,9 @@ def _alone(snapshot: KnowledgeSnapshot, e: Expression, inner: InnerQuery | None 
         read = all(any(n.column is not None for n in _nodes(x)) for x in (e.left, e.right))
         above, below = (_in_percent(snapshot, x, inner) for x in (e.left, e.right))
         return read and bool(above) == bool(below)
-    if e.case is not None or e.rounded is not None or e.op is not None:
+    if _of_its_own_scale(e):
+        return False
+    if e.case is not None or e.rounded is not None or e.applied is not None or e.op is not None:
         return all(_alone(snapshot, x, inner) for x in _under(e))
     return False
 

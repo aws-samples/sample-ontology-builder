@@ -1060,6 +1060,18 @@ export const knowledgeApi = {
     ),
 };
 
+/** A metric's other names as the reader reads them, when `aliases` are to be all of them. The
+ * localized names describe the set, not a one-to-one translation: while that whole set is
+ * retained its form is shown, and any new name verbatim. */
+export function shownAliases(metric: MetricKnowledge | undefined, aliases: string[]): string[] {
+  const translated = metric?.i18n?.[locale()]?.synonyms;
+  return metric?.synonyms.length &&
+    translated?.length &&
+    metric.synonyms.every((name) => aliases.includes(name))
+    ? [...new Set([...translated, ...aliases.filter((name) => !metric.synonyms.includes(name))])]
+    : aliases;
+}
+
 /** A change in words, for the review before it is applied. */
 export function describeChange(change: Change, snapshot: KnowledgeSnapshot): string {
   const t = i18n.t.bind(i18n);
@@ -1127,22 +1139,7 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
       // What it changes, in the metric's own terms: a proposal is read before it is accepted.
       const found = snapshot.metrics.find((m) => m.id === change.metric);
       const on = snapshot.tables.find((t) => t.id === found?.table);
-      // The localized aliases describe the set, not a one-to-one translation.
-      // When that whole set is retained, show its form and any new names verbatim.
-      const aliases = change.synonyms;
-      const translatedAliases = found?.i18n?.[locale()]?.synonyms;
-      const displayAliases =
-        aliases &&
-        found?.synonyms.length &&
-        translatedAliases?.length &&
-        found.synonyms.every((s) => aliases.includes(s))
-          ? [
-              ...new Set([
-                ...translatedAliases,
-                ...aliases.filter((s) => !found.synonyms.includes(s)),
-              ]),
-            ]
-          : aliases;
+      const displayAliases = change.synonyms && shownAliases(found, change.synonyms);
       const parts = [
         change.label &&
           t('knowledge:change.nameTo', {

@@ -366,7 +366,7 @@ export function DocumentDetail({
           <strong>
             {d.stage ? t('detail.failedAt', { stage: stageLabel(d.stage) }) : t('detail.failed')}
           </strong>
-          <pre>{jobError(d.error)}</pre>
+          <p>{jobError(d.error)}</p>
         </div>
       )}
 

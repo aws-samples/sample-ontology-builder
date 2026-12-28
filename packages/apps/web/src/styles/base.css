@@ -13,6 +13,19 @@ html {
   background: var(--bg);
 }
 
+/* Korean is read by its spaces: a line ends between words, never inside one, and only a
+   word longer than its whole line (a table's name, an address) is broken. Words of a
+   language written without spaces, marked as such inside, break as they always do. */
+html:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+html:lang(ko) :lang(ja),
+html:lang(ko) :lang(zh) {
+  word-break: normal;
+}
+
 body {
   margin: 0;
   min-width: 360px;

@@ -181,6 +181,75 @@ def test_a_power_is_the_number_it_is_and_a_root_or_an_index_is_said_by_structure
     assert held(root, figure({"sqrt": col("noise")})).figure.sqrt is not None
 
 
+def put_through(name: str, of: dict, **by) -> dict:
+    return {"applied": {"name": name, "of": of, **by}}
+
+
+LN_NOISE = put_through("ln", col("noise"))
+DECIBELS = op("*", num(10), put_through("log10", op("/", col("noise"), num(2))))
+
+
+@pytest.mark.parametrize(
+    ("formula", "made"),
+    [
+        ("\\ln(noise)", LN_NOISE),
+        ("ln noise + heat", op("+", LN_NOISE, col("heat"))),
+        ("10 \\log_{10}(noise / 2)", DECIBELS),
+        ("log10(noise)", put_through("log10", col("noise"))),
+        ("log₂(noise)", put_through("log2", col("noise"))),
+        ("noise^{0.3}", put_through("power", col("noise"), by=num(0.3))),
+        ("2^{noise} - 1", op("-", put_through("power", num(2), by=col("noise")), num(1))),
+        ("exp(noise)", put_through("exp", col("noise"))),
+        # Its exponent written below zero, which opens its brackets.
+        ("exp(-0.5 * noise)", put_through("exp", op("*", num(-0.5), col("noise")))),
+        ("e^{-0.5 noise}", put_through("exp", op("*", num(-0.5), col("noise")))),
+        ("noise^{-0.3}", put_through("power", col("noise"), by=num(-0.3))),
+        # One logarithm divided by another is the same to any base.
+        ("\\log(noise) / \\log(heat)", op("/", LN_NOISE, put_through("ln", col("heat")))),
+    ],
+)
+def test_a_function_the_words_write_is_the_calculation(formula, made):
+    read = held(definition("Index", formula=f"Index = {formula}"), figure(made)).figure
+    assert read is not None and read == type(read).model_validate(made)
+
+
+def test_a_number_the_words_write_above_zero_is_not_said_below_it():
+    root = definition("Index", formula="Index = noise^{0.3} (heat - 0.2)")
+    below = put_through("power", col("noise"), by=num(-0.3))
+    assert faults(root, figure(op("*", below, op("-", col("heat"), num(0.2))))) == [
+        "number_invented"
+    ]
+
+
+def test_a_logarithm_is_to_the_base_the_words_write():
+    """Written with its base, to that one and no other."""
+    index = definition("Index", formula="Index = \\log_{10}(noise)")
+    assert faults(index, figure(LN_NOISE)) == ["log_base"]
+    assert faults(index, figure(put_through("log2", col("noise")))) == ["log_base"]
+    natural = definition("Index", formula="Index = \\ln(noise)")
+    assert faults(natural, figure(put_through("log10", col("noise")))) == ["log_base"]
+    # Written so again it is no more theirs: only a base they leave open is anyone's to say.
+    asked = frozenset({"log_base"})
+    [fault] = held_to_words(PLANT, index, (), as_written(figure(LN_NOISE)), (), None, asked)
+    assert fault.code == "log_base" and not fault.asks
+
+
+def test_a_base_the_words_leave_open_is_asked_of_once():
+    """Which it is, is no one's to choose but its owner's; other words may name it, which a
+    reading told of it once has looked for (Fault.asks)."""
+    index = definition("Index", formula="Index = \\log(noise)")
+    wrote = as_written(figure(LN_NOISE))
+    [fault] = held_to_words(PLANT, index, (), wrote)
+    assert (fault.code, fault.asks) == ("log_base", frozenset({"log_base"}))
+    assert "missing" in fault.said and "base e" in fault.said
+    again = held_to_words(PLANT, index, (), wrote, (), None, fault.asks)
+    assert isinstance(again, ReadCalculation) and again.held
+    # What is asked back is kept as the owner's question.
+    asks = {"name": "log", "why": "other", "asks": "Is the logarithm to base ten or natural?"}
+    found = held_to_words(PLANT, index, (), {"kind": "none", "missing": [asks]})
+    assert isinstance(found, ReadCalculation) and not found.held and found.lacks[0].asks
+
+
 @pytest.mark.parametrize(
     ("said", "value"),
     [

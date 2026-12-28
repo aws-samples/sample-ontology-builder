@@ -47,11 +47,12 @@ from core.knowledge.model import ColumnKnowledge, JoinKnowledge, KnowledgeSnapsh
 from core.knowledge.sql import date_form
 from core.literals import exact_literal
 from core.query.exact_numbers import SPREAD_FUNCTIONS
-from core.query.plan.expression import EXPRESSION_AGGREGATIONS, exact, value_kind
+from core.query.plan.expression import EXPRESSION_AGGREGATIONS, MOST_POWER, exact, value_kind
 from core.query.plan.held import case_mapping
 from core.query.spec import (
     ROWS_FIGURES,
     SPREADS,
+    Applied,
     Between,
     Case,
     CaseBranch,
@@ -121,8 +122,6 @@ _YES = frozenset({"y", "yes", "t", "true"})
 _NO = frozenset({"n", "no", "f", "false"})
 # The longest expression read: past it nothing a document says of one figure is.
 _MOST_WRITTEN = 12_000
-# The most times a number is multiplied by itself in the place of a whole power.
-_MOST_POWER = 4
 
 # A column or a table as SQL writes it, of two parts at least: "orders.amount",
 # plant."Unit".readings.heat, checks.payload.items[0].noise, visits.*.
@@ -382,7 +381,7 @@ class Reader:
             return read()
         except ValidationError as error:
             kinds = {e["type"] for e in error.errors()}
-            if kinds & {"expression_size", "too_long"}:
+            if kinds & {"expression_size", "applied_nested", "too_long"}:
                 raise NotComputed("a formula of so many operations") from error
             raise NotRead(f"it is of no form a figure has ({error.errors()[0]['msg']})") from error
         except RecursionError as error:
@@ -530,6 +529,12 @@ class Reader:
             return Expression(sqrt=self._number(e.this))
         if isinstance(e, exp.Pow):
             return self._power(e)
+        if isinstance(e, exp.Ln):
+            return self._function("ln", e.this)
+        if isinstance(e, exp.Log):
+            return self._logarithm(e)
+        if isinstance(e, exp.Exp):
+            return self._function("exp", e.this)
         if isinstance(e, exp.Abs):
             return self._unsigned(self._number(e.this))
         if isinstance(e, exp.Least | exp.Greatest):
@@ -861,12 +866,27 @@ class Reader:
         if power == -1:
             self.free.add(Decimal(1))
             return _op("/", Expression(number=1), of)
-        if power is None or not power.is_integer() or not 1 <= power <= _MOST_POWER:
-            raise NotComputed(self._written(e))
+        if power is None or not power.is_integer() or not 1 <= power <= MOST_POWER:
+            by = self._number(e.expression) if power is None else Expression(number=power)
+            return Expression(applied=Applied(name="power", of=of, by=by))
         raised = of
         for _ in range(int(power) - 1):
             raised = _op("*", raised, of)
         return raised
+
+    def _function(self, name: Literal["ln", "log10", "log2", "exp"], of: exp.Expr) -> Expression:
+        return Expression(applied=Applied(name=name, of=self._number(of)))
+
+    def _logarithm(self, e: exp.Log) -> Expression:
+        base, of = _open(e.this), e.args.get("expression")
+        if of is None:
+            raise NotRead(
+                "LOG takes its base before the number, LOG(base, x), and the natural one is "
+                "LN(x): which of them it is, the words say, or missing asks"
+            )
+        if isinstance(base, exp.Literal) and base.name in ("2", "10"):
+            return self._function("log2" if base.name == "2" else "log10", of)
+        return _op("/", self._function("ln", of), self._function("ln", base))
 
     def _unsigned(self, x: Expression) -> Expression:
         self.free.add(Decimal(0))
@@ -959,6 +979,12 @@ class Reader:
         elif x.sqrt is not None:
             yield from self._needs(x.sqrt)
             yield compared(x.sqrt, ">=", Expression(number=0))
+        elif x.applied is not None:
+            if x.applied.name in ("exp", "power"):  # no number past every DOUBLE
+                raise NotComputed("COALESCE of a power")
+            yield from self._needs(x.applied.of)
+            if x.applied.name != "abs":
+                yield compared(x.applied.of, ">", Expression(number=0))
         elif x.case is not None and x.case.otherwise is None:
             for b in x.case.branches:
                 if b.then.number is None:

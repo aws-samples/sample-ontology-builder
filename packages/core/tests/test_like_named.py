@@ -533,6 +533,30 @@ def test_a_formula_brought_to_a_unit_over_inner_columns_is_the_formula_brought_s
     assert misread(cut(written, "up")) and misread(outer.expression)
 
 
+def test_a_formula_put_through_a_function_over_inner_columns_is_the_formula_so():
+    """The document's grade in logarithms, computed so of the groups' own inputs; to another
+    base, to a power, or left as it is, it is another."""
+    known, spec = _over_grade()
+    [term], outer = known.terms, spec.measures[0]
+    assert term.held is not None and outer.expression is not None
+
+    def through(name: str, e: dict, **by) -> Expression:
+        return Expression.model_validate({"applied": {"name": name, "of": e, **by}})
+
+    figure = through("ln", term.held["figure"])
+    held = term.held | {"figure": figure.model_dump(mode="json")}
+    known = known.model_copy(update={"terms": [term.model_copy(update={"held": held})]})
+
+    def misread(e: Expression) -> bool:
+        measure = outer.model_copy(update={"expression": e})
+        return bool(spec_misread(known, QUESTION, spec.model_copy(update={"measures": [measure]})))
+
+    written = outer.expression.model_dump(mode="json")
+    assert not misread(through("ln", written))
+    assert misread(through("log10", written)) and misread(outer.expression)
+    assert misread(through("power", written, by={"number": 0.3}))
+
+
 def test_a_group_key_named_beside_a_tagged_formula_is_not_an_arithmetic_input():
     from core.query.document_held import minted
     from core.query.plan.held import placed

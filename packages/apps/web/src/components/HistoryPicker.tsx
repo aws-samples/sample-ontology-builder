@@ -166,7 +166,9 @@ export function HistoryPicker({
     stops[to]?.focus();
   };
   return (
-    <div className={`history-picker ${className}`} ref={box}>
+    // Safari gives a pressed button no focus: it goes to the nearest thing around it that
+    // takes it. That is this box, not the window behind it, which would read as leaving.
+    <div className={`history-picker ${className}`} ref={box} tabIndex={-1}>
       <div className="history-switch combo-control">
         <button
           ref={trigger}

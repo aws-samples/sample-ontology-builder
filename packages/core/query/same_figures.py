@@ -50,7 +50,7 @@ from typing import Any, Protocol, Self
 from core.knowledge.date_parts import PARTS, DatePart, part_of
 from core.knowledge.days import day_of
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.plan.expression import as_written, brought_to, exact
+from core.query.plan.expression import as_written, brought_to, exact, function_of
 from core.query.plan.held import _rewritten, _walk, canonical
 from core.query.spec import (
     COUNTED_BY_DATE,
@@ -1214,7 +1214,7 @@ def _groups_of(read: Any, around: _So, within: set[str]) -> Iterator[tuple[_So, 
         yield from _group((_stated(read, True),), around, within)
     elif isinstance(read, Expression):
         rounded = None if read.rounded is None else read.rounded.of
-        for x in (read.left, read.right, read.sqrt, rounded, read.case):
+        for x in (read.left, read.right, read.sqrt, rounded, *read.applied_to(), read.case):
             if x is not None:
                 yield from _groups_of(x, around, within)
 
@@ -1345,6 +1345,8 @@ def _number(e: Expression, row: Row) -> float | None:
     if e.sqrt is not None:
         x = _number(e.sqrt, row)
         return math.sqrt(x) if x is not None and x >= 0 else None
+    if e.applied is not None:
+        return function_of(e.applied.name, [_number(x, row) for x in e.applied_to()])
     if (r := e.rounded) is not None:
         x = _number(r.of, row)
         read = None if x is None else as_written(x)

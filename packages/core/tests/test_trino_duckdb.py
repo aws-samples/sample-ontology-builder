@@ -1,6 +1,8 @@
 """The tests' executor (trino_duckdb.py) translates each construct one way, whatever
 surrounds it: a rewrite of a node keeps the rewrites of the nodes under it."""
 
+import math
+
 import duckdb
 import pytest
 from trino_duckdb import TypeMismatch, to_duckdb
@@ -163,3 +165,46 @@ def test_a_group_duckdb_has_no_name_for_is_said_and_not_read_as_another():
 def test_a_pattern_or_a_text_put_in_that_is_no_text_of_the_query_is_left_to_the_engine():
     assert "p, '$1'" in to_duckdb("SELECT REGEXP_REPLACE(x, p, '$1') FROM t")
     assert "|| '$1'" in to_duckdb("SELECT REGEXP_REPLACE(x, '(a)', y || '$1') FROM t")
+
+
+INF, NAN = math.inf, math.nan
+# (a function of x and y, x, y, what Trino 478 gives)
+FUNCTIONS = [
+    ("LN(x)", 0, None, -INF),
+    ("LN(x)", -1, None, NAN),
+    ("LN(x)", 1, None, 0),
+    ("LN(x)", INF, None, INF),
+    ("LN(x)", None, None, None),
+    ("LOG10(x)", 0, None, -INF),
+    ("LOG10(x)", -1, None, NAN),
+    ("LOG10(x)", 1000, None, 3),
+    ("LOG2(x)", 0, None, -INF),
+    ("LOG2(x)", -8, None, NAN),
+    ("LOG(3, x)", 0, None, -INF),
+    ("LOG(3, x)", 1, None, 0),
+    ("EXP(x)", 1000, None, INF),
+    ("EXP(x)", -1000, None, 0),
+    ("POWER(x, y)", -8, 1 / 3, NAN),
+    ("POWER(x, y)", 0, -1, INF),
+    ("POWER(x, y)", -0.0, -1, -INF),
+    ("POWER(x, y)", 10, 400, INF),
+    ("POWER(x, y)", -10, 401, -INF),
+    ("POWER(x, y)", NAN, 0, 1),
+    ("POWER(x, y)", 1, NAN, NAN),
+    ("POWER(x, y)", 1, INF, NAN),
+    ("POWER(x, y)", -1, -INF, NAN),
+    ("POWER(x, y)", -8, 3, -512),
+    ("POWER(x, 2)", -8, None, 64),
+    ("IS_FINITE(x)", 2, None, True),
+    ("IS_FINITE(x)", INF, None, False),
+    ("IS_FINITE(x)", NAN, None, False),
+]
+
+
+@pytest.mark.parametrize(("written", "x", "y", "given"), FUNCTIONS)
+def test_a_function_of_a_number_it_has_none_of_gives_what_trino_gives(written, x, y, given):
+    db = duckdb.connect()
+    db.execute("CREATE TABLE t (x DOUBLE, y DOUBLE)")
+    db.execute("INSERT INTO t VALUES (?, ?)", [x, y])
+    [(got,)] = db.execute(to_duckdb(f"SELECT {written} FROM t")).fetchall()
+    assert got == given or (math.isnan(got) and math.isnan(given))

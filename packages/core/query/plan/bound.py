@@ -17,6 +17,7 @@ from core.query.spec import (
     RelativeKind,
     RelativePeriod,
     RoundWay,
+    RowFunction,
 )
 
 # A spec field's path: measures[1].filters[0], period, top.
@@ -259,6 +260,20 @@ class BoundSquareRoot:
 
 
 @dataclass(frozen=True)
+class BoundApplied:
+    """A function of a number of the row (definition table expression.applied), of two for a
+    power, `by` its exponent: a DOUBLE, none where it comes to no finite one, but for a number
+    without its sign (abs), which stays of its own kind."""
+
+    name: RowFunction
+    value: BoundExpression
+    by: BoundExpression | None
+
+    def numbers(self) -> tuple[BoundExpression, ...]:
+        return (self.value,) if self.by is None else (self.value, self.by)
+
+
+@dataclass(frozen=True)
 class BoundRounded:
     """A number of the row brought to a multiple of `unit` (definition table
     expression.rounded): toward zero, away from it, or to the nearer (half away from it)."""
@@ -312,9 +327,9 @@ class BoundCase:
 
 
 # A number on each row (definition table measure.expression): a numeric column (its own, or
-# one it reaches N:1), a number, a mapped column, two of them combined, one of several
-# chosen by conditions on the row (expression.case), or the time from one of its moments to
-# another (expression.elapsed).
+# one it reaches N:1), a number, a mapped column, two of them combined, a function of one
+# (expression.applied), one of several chosen by conditions on the row (expression.case), or
+# the time from one of its moments to another (expression.elapsed).
 BoundExpression = (
     BoundColumn
     | BoundNumber
@@ -322,6 +337,7 @@ BoundExpression = (
     | BoundArithmetic
     | BoundCase
     | BoundSquareRoot
+    | BoundApplied
     | BoundElapsed
     | BoundRounded
 )

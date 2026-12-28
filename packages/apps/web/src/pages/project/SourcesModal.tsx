@@ -302,12 +302,12 @@ export function SourcesModal({
                   <span className="sources-category-text">
                     <strong>{item.title}</strong>
                     <span className="sources-category-caption">
-                      {item.caption} ·{' '}
+                      {item.caption}
                       {item.value === null
-                        ? t('modal.comingSoon')
+                        ? ` · ${t('modal.comingSoon')}`
                         : item.kind === 'databases' && item.value === 0
-                          ? t('modal.connectToStart')
-                          : t('modal.summary')}
+                          ? ` · ${t('modal.connectToStart')}`
+                          : ''}
                     </span>
                   </span>
                   <span className="sources-category-value">{displayValue(item.value)}</span>

@@ -24,7 +24,7 @@ export default {
       definitions:
         'Compare registered definitions with their source evidence and alternatives, and inspect earlier decisions.',
       questions:
-        'See how questions handled through other paths were answered, and find recurring patterns to improve.',
+        'See how each question was answered, and start with the types that get stuck most often.',
     },
     tools: 'Review tools',
     back: 'Back to decisions',
@@ -58,11 +58,27 @@ export default {
       "These tables have a column of the same concept as the one '{{term}}' is set on, but the default filter does not cover them, so answers reading them count without it: {{columns}}",
     pendingReason: 'These changes are prepared for inclusion in the project knowledge.',
     currentDefinition: 'Current project definition',
+    pairDefinitions: 'Two definitions that count differently',
     originalEvidence: 'View original decision and evidence',
     documentOriginal: 'Document definition · original text',
     originalWord: 'Term in the document · original text',
     metric: 'Metric',
     column: 'Column',
+  },
+  sides: {
+    label: 'What changes',
+    now: 'Now',
+    then: 'After',
+    nothing: 'Nothing is set yet.',
+    removed: 'Taken out of the knowledge.',
+    period: 'Time basis: {{column}}',
+    name: 'Name: {{label}}',
+    names: 'Other names: {{list}}',
+    leftOut: "Rows whose {{column}} is '{{value}}' are left out of every figure.",
+    allCounted: 'Every row is counted.',
+    identity: "Rows whose {{column}} is '{{marker}}' are told apart by {{instead}}.",
+    more_one: 'There is {{count}} more change. The review shows all of them.',
+    more: 'There are {{count}} more changes. The review shows all of them.',
   },
   worklist: {
     preparingList: 'Preparing review items.',
@@ -97,6 +113,7 @@ export default {
     sectionsSummary: 'Review {{now}} · When asked {{in_flow}} · Answers unchanged {{quiet}}',
     sectionsLabel: 'Where reviews came from',
     unchangedGroup: '{{count}} items that change no answer',
+    unchangedGroup_one: '{{count}} item that changes no answer',
     noInFlow: 'Nothing waits to be asked in a question.',
     noQuiet: 'No items leave answers unchanged.',
     consequence: {
@@ -110,8 +127,9 @@ export default {
       inFlow: 'A question using this term asks it then. You can also decide now.',
       quiet: 'An approved data description defines this term, so answers stay the same either way.',
     },
-    groupGuide: 'Expand a group and select an item to review it on the right.',
+    groupGuide: 'Expand a group and pick an item to review it.',
     relatedCount: '{{count}} related items',
+    relatedCount_one: '{{count}} related item',
     definition: 'Definition review',
     change: 'Proposed change',
     check: 'Criteria review',
@@ -127,11 +145,13 @@ export default {
     empty: 'There are no decisions to review.',
     title: 'All decisions',
     count: '{{count}} independent decisions',
+    count_one: '{{count}} independent decision',
     budget:
       'Several important decisions remain. Unaffected sources and questions are still usable.',
     unknown: 'The effect on results has not been measured yet.',
     measured: 'Results were compared on the same basis.',
     scope: 'View {{count}} affected members',
+    scope_one: 'View {{count}} affected member',
     assignee: 'Assignee',
     open: 'Needs a decision',
     deferred: 'Deferred for the team',
@@ -151,6 +171,7 @@ export default {
     title: 'Missing-value markers: review by evidence',
     group: 'Evidence group',
     columns: '{{count}} columns',
+    columns_one: '{{count}} column',
     note: 'Groups follow an approved convention and its explicit scope. Review each column’s source evidence and select only the columns to include.',
     source: 'Source column description',
     noSource: 'No source description: this column is reviewed separately.',
@@ -160,12 +181,14 @@ export default {
     clear: 'Clear selection',
     selected: '{{count}} selected',
     metrics: 'Referenced by {{count}} current metrics',
+    metrics_one: 'Referenced by {{count}} current metric',
     queued: 'In draft',
     sampleNote: 'Shares refer to non-NULL sampled values, not the entire dataset.',
     impactNote:
       'Zero current metric references does not mean future questions or joins are unaffected.',
     accept: 'Confirm {{count}} selected as missing',
     reject: 'Reject {{count}} selected proposals',
+    reject_one: 'Reject {{count}} selected proposal',
     draftNote:
       'Only selected columns enter the draft. Close this window and review the combined impact before applying. Decisions are reused while the column’s source evidence remains unchanged.',
     sameScope:
@@ -192,6 +215,7 @@ export default {
     selectCaseHint: 'Compare definitions and source evidence, then decide what to apply.',
     reconcile: 'Compare with current knowledge',
     reconciled: 'Confirmed {{count}} definitions already in the knowledge.',
+    reconciled_one: 'Confirmed {{count}} definition already in the knowledge.',
     observeNote:
       'This inbox is read-only during observation. Apply changes through the existing review.',
     fields: {
@@ -215,6 +239,7 @@ export default {
     importAsset: 'Choose an asset file',
     sendAsset: 'Add imported definitions to review',
     imported: 'Registered {{count}} candidates for review.',
+    imported_one: 'Registered {{count}} candidate for review.',
     fileTooLarge: 'Choose an asset smaller than 5 MB.',
     evaluate: 'Recommendation evaluation',
     evaluationNote:
@@ -251,12 +276,19 @@ export default {
     loading: 'Loading review cases.',
     failed: 'Could not load the review inbox.',
     alternatives: '{{count}} alternatives',
+    alternatives_one: '{{count}} alternative',
     empty: 'There are no new decisions to review.',
+    emptyHint:
+      'A document that describes something differently from the definition in use is gathered here.',
+    emptyHintResolved:
+      'A document that describes something differently from the definition in use is gathered here. Turn on “Include resolved decisions” to see earlier ones.',
     first: 'First page',
     next: 'Next cases',
     detail: 'Review details',
     sourcesCount: '{{count}} supporting observations',
+    sourcesCount_one: '{{count}} supporting observation',
     contradictionsCount: '{{count}} counterexamples',
+    contradictionsCount_one: '{{count}} counterexample',
     sources: 'Source evidence',
     requires: 'Required definition: {{name}}',
     missingDependency: 'Propose the required concept definition first.',
@@ -303,6 +335,7 @@ export default {
   forgetExclusionHint:
     'Allowing again makes the proposal available in the collection or the next document analysis. It does not apply knowledge, and the past withdrawal remains recorded.',
   moreInGroup: 'Show {{count}} more remaining items',
+  moreInGroup_one: 'Show {{count}} more remaining item',
   autoNext: 'Next item after choosing',
   nextWaiting: 'Next unreviewed item',
   knowledgeDetail: 'Knowledge details',
@@ -311,6 +344,8 @@ export default {
   needImpact: 'Read the impact before applying.',
   selectionChanged:
     '{{count}} selected proposals changed and were unselected. Review their current contents.',
+  selectionChanged_one:
+    '{{count}} selected proposal changed and was unselected. Review its current contents.',
   filters: 'Decision status filters',
   pagination: 'Review pages',
   choice: { accept: 'Use proposal', reject: 'Keep current', modified: 'Edited definition' },
@@ -377,6 +412,7 @@ export default {
   selected: '{{count}} selected · not applied yet',
   decisions: '{{count}} items to review',
   groupOnPage: '{{count}} items on this page',
+  groupOnPage_one: '{{count}} item on this page',
   page: '{{from}}–{{to}} of {{count}}',
   previous: 'Previous',
   next: 'Next',
@@ -412,8 +448,7 @@ export default {
   keep: 'Keep the current definition',
   conflicts:
     'These proposals write different values to the same knowledge. Resolve them to one definition.',
-  current: 'Current knowledge',
-  incoming: 'Proposed changes',
+  includeChange: 'Include when applying',
   newKnowledge: 'New knowledge',
   evidenceLinks: 'Evidence locations',
   documentEvidence: 'Source document',

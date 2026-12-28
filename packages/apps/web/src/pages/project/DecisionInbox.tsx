@@ -31,13 +31,19 @@ import { useProjectAccessEpoch } from '../../lib/useRealtime';
 import {
   knowledgeApi,
   describeMetric,
+  proposalChoices,
+  proposalKey,
+  proposalsOf,
   shownLabel,
   tableTitle,
+  type Change,
+  type ChangeSet,
   type KnowledgeSnapshot,
 } from '../../lib/knowledge';
 import './decision-inbox.css';
 import { DecisionGroup, individualDecision } from './DecisionGroup';
 import { DecisionConsequence } from './DecisionConsequence';
+import { ChangeSides } from './ChangeSides';
 
 import { decisionDisplay, type Decision } from '../../lib/decision-display';
 import { pickKept } from '../../lib/display-text';
@@ -67,6 +73,25 @@ function DecisionFrame({
   );
 }
 
+const isPair = (decision: Decision) => decision.id.startsWith('definition_pair:');
+
+/** The changes a decision would take: its own, its waiting set's, or its proposal's. */
+function decisionChanges(
+  decision: Decision,
+  snapshot: KnowledgeSnapshot | undefined,
+  waiting: ChangeSet[],
+): Change[] {
+  if (decision.changes?.length) return decision.changes;
+  if (decision.kind === 'pending')
+    return waiting.find((set) => `change:${set.id}` === decision.id)?.changes ?? [];
+  if (decision.kind !== 'proposals' || !snapshot) return [];
+  // Which of two definitions is the project's has no old and new side: both are shown.
+  const proposal = proposalsOf(snapshot.tables, snapshot.metrics).find((found) =>
+    [decision.id, ...(decision.aliases ?? [])].includes(proposalKey(found)),
+  );
+  return proposal ? [proposalChoices(proposal).accept] : [];
+}
+
 function DecisionInboxSession({
   projectId,
   onClose,
@@ -74,6 +99,7 @@ function DecisionInboxSession({
   target = '',
   canEdit = true,
   snapshot,
+  changes = [],
   embedded = false,
 }: {
   projectId: string;
@@ -82,6 +108,8 @@ function DecisionInboxSession({
   target?: string;
   canEdit?: boolean;
   snapshot?: KnowledgeSnapshot;
+  /** The project's prepared changes: what a waiting one would write is read from them. */
+  changes?: ChangeSet[];
   embedded?: boolean;
 }) {
   const { t } = useTranslation('review');
@@ -226,7 +254,7 @@ function DecisionInboxSession({
   });
   const presentation = (decision: Decision) => {
     const shown = decisionDisplay(decision, snapshot);
-    const pair = decision.id.startsWith('definition_pair:');
+    const pair = isPair(decision);
     const members =
       decision.group?.count && decision.group.count > 1
         ? decision.group.members.flatMap(
@@ -389,10 +417,12 @@ function DecisionInboxSession({
         )}
 
         {list.isError && <LoadError error={list.error} onRetry={() => void list.refetch()} />}
-        <div className="decision-inbox-notice">
-          <Info size={15} aria-hidden="true" />
-          <p>{t(filterTarget ? 'worklist.budget' : 'worklist.groupGuide')}</p>
-        </div>
+        {filterTarget && (
+          <div className="decision-inbox-notice">
+            <Info size={15} aria-hidden="true" />
+            <p>{t('worklist.budget')}</p>
+          </div>
+        )}
         {!data && !list.isError && <DecisionInboxSkeleton />}
         {data?.items.length === 0 && !current && (
           <p>
@@ -433,6 +463,9 @@ function DecisionInboxSession({
                 tabIndex={0}
                 aria-busy={list.isFetching || undefined}
               >
+                {data?.items.some((item) => (item.group?.count ?? 1) > 1) && (
+                  <p className="decision-list-guide">{t('worklist.groupGuide')}</p>
+                )}
                 <ul>
                   {data?.items.map((decision, row) => {
                     const item = presentation(decision);
@@ -510,6 +543,12 @@ function DecisionInboxSession({
                     <span className="decision-detail-category">{display.category}</span>
                     <h3 aria-label={display.title}>{display.subject}</h3>
                   </header>
+                  {snapshot && (
+                    <ChangeSides
+                      changes={decisionChanges(current, snapshot, changes)}
+                      snapshot={snapshot}
+                    />
+                  )}
                   <section className="decision-reason">
                     <span className="decision-section-label">{t('worklist.reviewReason')}</span>
                     <p>{display.reason}</p>
@@ -538,11 +577,17 @@ function DecisionInboxSession({
                     </details>
                   )}
                   {current.definitions && <DecisionConsequence decision={current} />}
-                  {current.definitions && (
+                  {(current.definitions || isPair(current)) && (
                     <div className="decision-definition-evidence">
                       {display.metrics.length > 0 && (
                         <section>
-                          <h4>{t('decisionText.currentDefinition')}</h4>
+                          <h4>
+                            {t(
+                              isPair(current)
+                                ? 'decisionText.pairDefinitions'
+                                : 'decisionText.currentDefinition',
+                            )}
+                          </h4>
                           {display.metrics.map((metric) => (
                             <div key={metric.id}>
                               <strong>{shownLabel(metric, metric.name)}</strong>
@@ -557,7 +602,7 @@ function DecisionInboxSession({
                           ))}
                         </section>
                       )}
-                      {current.definitions.documents.map((document) => {
+                      {current.definitions?.documents.map((document) => {
                         const said = pickKept(
                           { label: current.definitions?.word, description: document.meaning },
                           document.texts,
@@ -624,6 +669,7 @@ function DecisionInboxSession({
                           {t('worklist.defer')}
                         </Button>
                         <Button
+                          variant="secondary"
                           disabled={!reason.trim() || save.isPending}
                           onClick={() => save.mutate('open')}
                         >
@@ -648,6 +694,7 @@ function DecisionInboxSession({
                 </div>
                 <footer className="decision-inbox-actions decision-inbox-actionbar">
                   <Button
+                    variant={managing ? 'secondary' : 'primary'}
                     disabled={prepare.isPending || save.isPending || searchInput.trim() !== search}
                     onClick={() => {
                       if (current.changes?.length) prepare.mutate(current);
@@ -682,42 +729,36 @@ function DecisionInboxSession({
             )}
           </div>
         )}
-        {!data && !list.isError && (
-          <div className="decision-inbox-pagination" aria-hidden="true">
-            <span className="decision-skeleton-line short" />
-          </div>
-        )}
-        {data && (
+        {data && (offset > 0 || data.next != null) && (
           <nav className="decision-inbox-pagination" aria-label={t('worklist.pagination')}>
             <span>{range}</span>
-            {(offset > 0 || data.next != null) && (
-              <div className="decision-pagination-controls">
-                <Button
-                  variant="secondary"
-                  aria-label={t('registry.first')}
-                  disabled={!offset || list.isFetching}
-                  onClick={() => setOffset(0)}
-                >
-                  <ChevronsLeft size={15} aria-hidden="true" />
-                  <span className="decision-first-label">{t('registry.first')}</span>
-                </Button>
-                <Button
-                  variant="secondary"
-                  aria-label={t('previous')}
-                  disabled={!offset || list.isFetching}
-                  onClick={() => setOffset(Math.max(0, offset - 20))}
-                >
-                  <ChevronLeft size={15} aria-hidden="true" />
-                </Button>
-                <Button
-                  disabled={data.next == null || list.isFetching}
-                  onClick={() => setOffset(data!.next!)}
-                >
-                  {t('registry.next')}
-                  <ChevronRight size={15} aria-hidden="true" />
-                </Button>
-              </div>
-            )}
+            <div className="decision-pagination-controls">
+              <Button
+                variant="secondary"
+                aria-label={t('registry.first')}
+                disabled={!offset || list.isFetching}
+                onClick={() => setOffset(0)}
+              >
+                <ChevronsLeft size={15} aria-hidden="true" />
+                <span className="decision-first-label">{t('registry.first')}</span>
+              </Button>
+              <Button
+                variant="secondary"
+                aria-label={t('previous')}
+                disabled={!offset || list.isFetching}
+                onClick={() => setOffset(Math.max(0, offset - 20))}
+              >
+                <ChevronLeft size={15} aria-hidden="true" />
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={data.next == null || list.isFetching}
+                onClick={() => setOffset(data!.next!)}
+              >
+                {t('registry.next')}
+                <ChevronRight size={15} aria-hidden="true" />
+              </Button>
+            </div>
           </nav>
         )}
       </div>

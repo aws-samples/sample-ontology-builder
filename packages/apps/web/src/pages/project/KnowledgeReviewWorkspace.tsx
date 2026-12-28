@@ -163,9 +163,9 @@ function ReviewWorkspace({
               }
             }}
           >
-            <summary>
+            <summary title={t('workspace.tools')}>
               <SlidersHorizontal size={15} aria-hidden="true" />
-              {t('workspace.tools')}
+              <span>{t('workspace.tools')}</span>
             </summary>
             <div className="review-workspace-tools-menu">
               {pending.length > 0 && (
@@ -216,6 +216,7 @@ function ReviewWorkspace({
           <DecisionInbox
             projectId={projectId}
             snapshot={snapshot}
+            changes={changes}
             canEdit={canEdit}
             embedded
             onClose={stayInWorkspace}

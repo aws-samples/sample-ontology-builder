@@ -142,6 +142,208 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const width of [768, 390]) {
+  test(`a document opened at ${width}px takes the window, its close always in reach`, async ({
+    page,
+    request,
+  }) => {
+    const name = `Narrow document ${width}`;
+    const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+    try {
+      await page.setViewportSize({ width, height: 844 });
+      await documents(page, id);
+      await page.goto(`/projects/${id}?open=documents`);
+      const row = page.getByRole('button', { name: /policy\.md/ }).first();
+      await row.click();
+      await expect(page.getByRole('heading', { name: 'policy.md', exact: true })).toBeVisible();
+      const panel = page.locator('.documents-detail-panel');
+      const close = panel.getByRole('button', { name: '문서 닫기', exact: true });
+      await expect(row).toBeHidden();
+      const inside = async () => {
+        const [box, at] = [(await panel.boundingBox())!, (await close.boundingBox())!];
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width);
+        expect(at.y).toBeGreaterThanOrEqual(box.y);
+        expect(at.y + at.height).toBeLessThanOrEqual(box.y + 80);
+      };
+      await inside();
+      // Nothing of it runs past the panel's right edge, and what was read is below the page.
+      const detail = panel.locator('.document-detail');
+      expect(await detail.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      await expect(panel.getByText('A policy from the original document.')).toBeInViewport();
+      await detail.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      await expect(panel.getByRole('tab', { name: '연결', exact: true })).toBeInViewport();
+      await inside();
+      await close.click();
+      await expect(row).toBeVisible();
+    } finally {
+      await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+    }
+  });
+}
+
+test('the tabs of what was read from a document stand on one row, from the top of their panel', async ({
+  page,
+  request,
+}) => {
+  const name = 'Document tabs';
+  const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await documents(page, id);
+    const evidence = { segment: 0, quote: 'policy', start: 0, end: 6, box: null };
+    const link = { iri: null, by: 'none', reason: '', model_read: false, candidates: [] };
+    const many = (count: number, item: (id: string) => object) =>
+      Array.from({ length: count }, (_, i) => ({ id: `i${i}`, ...item(`i${i}`) }));
+    await page.route(`**/api/projects/${id}/documents/d1/analysis*`, (route) =>
+      route.fulfill({
+        json: {
+          document_id: 'd1',
+          version: 1,
+          created_at: '',
+          model: 'test',
+          prompt_version: 'test',
+          summary: 'A source policy',
+          entities: many(12, (own) => ({
+            name: `Order ${own}`,
+            aliases: [],
+            concept: 'Order',
+            proposed_concept: false,
+            attributes: [],
+            mentions: [evidence],
+            link,
+          })),
+          relations: many(24, () => ({
+            subject: 'i0',
+            predicate: 'follows',
+            proposed_predicate: false,
+            label: 'follows',
+            object: 'i1',
+            evidence,
+          })),
+          statements: many(38, (own) => ({
+            kind: 'rule',
+            term: `Rule ${own}`,
+            text: 'Only paid orders count.',
+            entities: [],
+            evidence,
+          })),
+          class_proposals: [],
+          relation_proposals: [],
+          rejected: [],
+        },
+      }),
+    );
+    await page.goto(`/projects/${id}?open=documents`);
+    await page
+      .getByRole('button', { name: /policy\.md/ })
+      .first()
+      .click();
+    const panel = page.locator('.document-analysis');
+    const tabs = panel.getByRole('tab');
+    await expect(tabs).toHaveCount(7);
+    await expect(tabs.filter({ hasText: '개체' })).toContainText('12');
+    const tops = await tabs.evaluateAll((all) => all.map((tab) => tab.getBoundingClientRect().top));
+    expect(new Set(tops).size).toBe(1);
+    // No strip of another shade between the panel's edge and its tabs, at rest or scrolled.
+    const gap = () =>
+      panel.evaluate(
+        (el) =>
+          el.querySelector('[role=tablist]')!.getBoundingClientRect().top -
+          el.getBoundingClientRect().top,
+      );
+    expect(Math.abs(await gap())).toBeLessThanOrEqual(1);
+    await tabs.filter({ hasText: '정의' }).click();
+    await panel.evaluate((el) => el.scrollTo(0, 500));
+    await expect.poll(() => panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(400);
+    expect(Math.abs(await gap())).toBeLessThanOrEqual(1);
+  } finally {
+    await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+  }
+});
+
+test('at 1024px a document takes the place of its list, its pages as readable as what was read', async ({
+  page,
+  request,
+}) => {
+  const name = 'Tablet document';
+  const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+  try {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await documents(page, id);
+    await page.goto(`/projects/${id}?open=documents`);
+    const row = page.getByRole('button', { name: /policy\.md/ }).first();
+    await row.click();
+    const panel = page.locator('.documents-detail-panel');
+    await expect(panel.getByText('A policy from the original document.')).toBeVisible();
+    await expect(row).toBeHidden();
+    // Side by side, neither squeezed: beside the list, the pages were 50px wide here.
+    const pages = (await panel.locator('.document-viewer').boundingBox())!;
+    const read = (await panel.locator('.document-analysis').boundingBox())!;
+    expect(pages.width).toBeGreaterThan(400);
+    expect(read.width).toBeGreaterThanOrEqual(380);
+    expect(read.x).toBeGreaterThan(pages.x + pages.width);
+    expect(Math.abs(read.y - pages.y)).toBeLessThanOrEqual(1);
+    const cut = await panel
+      .locator('.viewer-tools button')
+      .evaluateAll((all) => all.filter((button) => button.scrollWidth > button.clientWidth).length);
+    expect(cut).toBe(0);
+    await panel.getByRole('button', { name: '문서 닫기', exact: true }).click();
+    await expect(row).toBeVisible();
+    // With room for both (from 1241px), the list stays beside the document.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await row.click();
+    await expect(panel).toBeVisible();
+    await expect(row).toBeVisible();
+  } finally {
+    await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+  }
+});
+
+test('the list of documents stands on the left edge of its tools', async ({ page, request }) => {
+  const name = 'Document list edge';
+  const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+  try {
+    await documents(page, id);
+    await page.goto(`/projects/${id}?open=documents`);
+    const list = (await page.locator('.document-list').first().boundingBox())!;
+    const tools = (await page.locator('.documents-toolbar').boundingBox())!;
+    expect(Math.abs(list.x - tools.x)).toBeLessThanOrEqual(1);
+  } finally {
+    await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+  }
+});
+
+for (const language of ['ko', 'en', 'ja'])
+  test(`in ${language} the documents are searched beside an open one in words, not at a magnifier`, async ({
+    page,
+    request,
+  }) => {
+    const name = `Document search ${language}`;
+    const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+    try {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.addInitScript((value) => localStorage.setItem('knoria.language', value), language);
+      await documents(page, id);
+      await page.goto(`/projects/${id}?open=documents`);
+      await page
+        .getByRole('button', { name: /policy\.md/ })
+        .first()
+        .click();
+      await expect(page.locator('.documents-detail-panel')).toBeVisible();
+      const search = page.locator('.documents-toolbar').getByRole('searchbox');
+      const room = await search.evaluate((input: HTMLInputElement) => {
+        const pen = document.createElement('canvas').getContext('2d')!;
+        pen.font = getComputedStyle(input).font;
+        return input.clientWidth - pen.measureText(input.placeholder).width;
+      });
+      expect(room).toBeGreaterThan(0);
+    } finally {
+      await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+    }
+  });
+
 test('resizing under a modal keeps an opaque frozen backdrop and resumes on close', async ({
   page,
   request,

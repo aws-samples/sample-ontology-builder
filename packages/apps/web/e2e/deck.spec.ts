@@ -231,7 +231,7 @@ test('what the QuerySpec passed on opens as where the questions went and what it
   await expect(dialog.getByText('34%')).toBeVisible();
   const shapes = dialog.getByRole('button', { expanded: true });
   await expect(shapes).toHaveCount(1);
-  await expect(shapes).toContainText('다음에 배울 것');
+  await expect(shapes).toContainText('먼저 볼 유형');
   const running = dialog.getByRole('button', { name: /running total over days/ });
   await running.focus();
   await page.keyboard.press('Enter');

@@ -24,6 +24,7 @@ from core.knowledge.model import RowIdentity
 from core.knowledge.row_identity import row_identity_of
 from core.knowledge.sql import partition_pin
 from core.query.plan.bound import (
+    BoundApplied,
     BoundArithmetic,
     BoundBetween,
     BoundCase,
@@ -1508,7 +1509,14 @@ def _computed(spec: BoundSpec) -> int | None:
 
 
 # A number worked out on a row; a column, a number and a column's values read as numbers are not.
-_WORKED_OUT = (BoundArithmetic, BoundCase, BoundElapsed, BoundRounded, BoundSquareRoot)
+_WORKED_OUT = (
+    BoundApplied,
+    BoundArithmetic,
+    BoundCase,
+    BoundElapsed,
+    BoundRounded,
+    BoundSquareRoot,
+)
 
 
 def _of_every_row(m: BoundMeasure) -> bool:

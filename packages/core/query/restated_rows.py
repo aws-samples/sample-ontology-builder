@@ -1228,6 +1228,11 @@ class _Reader:
             return f"({left} {e.op} {right})" if inside else f"{left} {e.op} {right}"
         if e.sqrt is not None:
             return f"√({self._number_words(e.sqrt)})"
+        if e.applied is not None:
+            of = [self._number_words(x) for x in e.applied_to()]
+            if e.applied.name == "abs":
+                return f"|{of[0]}|"
+            return f"({') ^ ('.join(of)})" if of[1:] else f"{e.applied.name}({of[0]})"
         if (r := e.rounded) is not None:
             start, end = _ROUNDED_SIGNS[r.way]
             to = "" if r.unit == 1 else f" [{r.unit:g}]"

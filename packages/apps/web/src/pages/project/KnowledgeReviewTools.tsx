@@ -179,7 +179,7 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
   };
   return (
     <>
-      <Button aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <Button variant="secondary" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         {t('registry.tools')}
       </Button>
       <Dialog
@@ -203,7 +203,11 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
               </label>
               <h3>{t('registry.assets')}</h3>
               <p>{t('registry.assetNote')}</p>
-              <Button disabled={reconcile.isPending} onClick={() => reconcile.mutate()}>
+              <Button
+                variant="secondary"
+                disabled={reconcile.isPending}
+                onClick={() => reconcile.mutate()}
+              >
                 {t('registry.reconcile')}
               </Button>
               {reconcile.data != null && (
@@ -234,6 +238,7 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
                 </fieldset>
               ))}
               <Button
+                variant="secondary"
                 disabled={!title.trim() || exportAsset.isPending}
                 onClick={() => exportAsset.mutate()}
               >
@@ -265,6 +270,7 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
               </label>
               {fileError && <p role="alert">{fileError}</p>}
               <Button
+                variant="secondary"
                 disabled={!assetText || importAsset.isPending}
                 onClick={() => importAsset.mutate()}
               >
@@ -294,18 +300,24 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
                 {t('registry.synthetic')}
               </label>
               <Button
+                variant="secondary"
                 disabled={!title.trim() || !context.data?.labels.length || evaluate.isPending}
                 onClick={() => evaluate.mutate()}
               >
                 {t('registry.runEvaluation')}
               </Button>
               <Button
+                variant="secondary"
                 disabled={!context.data?.next}
                 onClick={() => setAfter(context.data?.next ?? '')}
               >
                 {t('registry.nextLabels')}
               </Button>
-              {after && <Button onClick={() => setAfter('')}>{t('registry.first')}</Button>}
+              {after && (
+                <Button variant="secondary" onClick={() => setAfter('')}>
+                  {t('registry.first')}
+                </Button>
+              )}
               {evaluate.data && (
                 <p role="status">{t('registry.evaluationResult', evaluate.data.report)}</p>
               )}
@@ -322,6 +334,7 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
                 />
               </label>
               <Button
+                variant="secondary"
                 disabled={
                   !policy.data ||
                   automation.isPending ||
@@ -336,12 +349,14 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
                 )}
               </Button>
               <Button
+                variant="secondary"
                 disabled={!policy.data?.policy?.enabled || run.isPending}
                 onClick={() => run.mutate(true)}
               >
                 {t('registry.previewAutomation')}
               </Button>
               <Button
+                variant="secondary"
                 disabled={!policy.data?.policy?.enabled || run.isPending}
                 onClick={() => run.mutate(false)}
               >

@@ -336,6 +336,8 @@ def _computed_over(
         }
         if e.rounded is not None:
             made["rounded"] = e.rounded.model_copy(update={"of": original(e.rounded.of)})
+        if e.applied is not None:
+            made["applied"] = e.applied.of_each(original)
         return e.model_copy(update=made)
 
     return any(

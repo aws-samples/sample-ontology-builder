@@ -12,10 +12,8 @@ import {
   changeFamily,
   definitionParent,
   describeChange,
-  describeMetric,
   overlapping,
   initialKnowledge,
-  type Change,
   type ChangeFamily,
   type KnowledgeSnapshot,
 } from '../../lib/knowledge';
@@ -24,6 +22,7 @@ import { ImpactView } from '../source/ImpactView';
 import { cameFrom, waitedSince } from '../source/pending-changes';
 import { usePendingReview } from '../source/usePendingReview';
 import { WithdrawChange } from '../source/WithdrawChange';
+import { ChangeBeside } from './ChangeSides';
 import '../source/proposal-workspace.css';
 import './review.css';
 
@@ -69,42 +68,6 @@ export function PendingReview({
       )}
     </Dialog>
   );
-}
-
-function currentMeaning(change: Change, snapshot: KnowledgeSnapshot): string {
-  if (
-    change.kind === 'term.add' ||
-    change.kind === 'term.update' ||
-    change.kind === 'term.remove'
-  ) {
-    const term = change.kind === 'term.add' ? change.term.term : change.term;
-    return (
-      (snapshot.terms ?? []).find((t) => t.term.toLowerCase() === term.toLowerCase())?.meaning ?? ''
-    );
-  }
-  if ('metric' in change) {
-    const metric = snapshot.metrics.find((m) => m.id === change.metric);
-    return metric
-      ? describeMetric(
-          metric,
-          snapshot.tables.find((t) => t.id === metric.table),
-          snapshot.metrics,
-        )
-      : '';
-  }
-  if ('column' in change && 'table' in change) {
-    const column = snapshot.tables
-      .find((t) => t.id === change.table)
-      ?.columns.find((c) => c.name === change.column);
-    return column
-      ? [column.label, column.description, column.excludes_rows_when].filter(Boolean).join(' · ')
-      : '';
-  }
-  if ('table' in change) {
-    const table = snapshot.tables.find((t) => t.id === change.table);
-    return table ? [table.label, table.description].filter(Boolean).join(' · ') : '';
-  }
-  return '';
 }
 
 export function PendingReviewContent({
@@ -294,16 +257,8 @@ export function PendingReviewContent({
                 </p>
                 <ul className="pending-definition-list">
                   {focused.changes.map((c, i) => (
-                    <li key={i}>
-                      <small>{t(`review.family.${changeFamily(c)}`)}</small>
-                      {currentMeaning(c, snapshot) && (
-                        <div className="decision-current">
-                          <strong>{tr('current')}</strong>
-                          <p>{currentMeaning(c, snapshot)}</p>
-                        </div>
-                      )}
-                      <strong>{tr('incoming')}</strong>
-                      <p>{describeChange(c, snapshot)}</p>
+                    <li key={i} className="change-sides">
+                      <ChangeBeside change={c} snapshot={snapshot} />
                       {c.kind === 'term.add' && c.term.structure && snapshot && (
                         <DefinitionTree
                           name={c.term.term}
@@ -330,11 +285,14 @@ export function PendingReviewContent({
                     <button
                       type="button"
                       className="pending-review-include"
+                      aria-label={
+                        review.isChosen(focused.id)
+                          ? undefined
+                          : tk('pending.include', { title: focused.title })
+                      }
                       onClick={() => review.toggle(focused.id)}
                     >
-                      {review.isChosen(focused.id)
-                        ? tr('undo')
-                        : tk('pending.include', { title: focused.title })}
+                      {review.isChosen(focused.id) ? tr('undo') : tr('includeChange')}
                     </button>
                     <WithdrawChange
                       title={focused.title}

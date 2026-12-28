@@ -29,14 +29,14 @@ export default {
       'Say what you want to learn, so colleagues see what this project is for. You can change it later.',
     languages: 'Knowledge languages',
     languagesHint:
-      'The languages the analysis writes names, descriptions and synonyms in. The meaning is analyzed once; the other languages are translations of the same knowledge. Each person picks their own screen language.',
+      'The names and descriptions of metrics and concepts are prepared in the languages chosen here. Each person picks their own screen language.',
     languageRequired: 'Select at least one language.',
     languageAll: 'All (Korean, English, Japanese)',
     languageKo: 'Korean',
     languageEn: 'English',
     languageJa: 'Japanese',
     baseLocked:
-      'Analyses keep writing in the base language first set ({{language}}). The languages chosen are made from that knowledge and shown in each reader’s language.',
+      'The analysis stays in the base language set at the start ({{language}}); its texts are also prepared in the languages chosen here.',
     nextTitle: 'Once it is made',
     next: {
       connect: {

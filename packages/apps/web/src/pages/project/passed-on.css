@@ -121,6 +121,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.passed-on-legend small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.passed-on-empty {
+  max-width: 440px;
+  margin: 72px auto;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.8;
+  text-align: center;
+}
+
 /* What it could not say, the most met first */
 .passed-on-shapes {
   display: grid;
