@@ -351,6 +351,8 @@
   display: none;
 }
 .result-row-select {
+  /* Where its column's name starts: a button's own padding is each browser's. */
+  padding: 0;
   text-align: inherit;
   color: inherit;
   text-decoration: underline;

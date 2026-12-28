@@ -42,6 +42,8 @@
 
 .result-table th {
   min-width: 144px;
+  /* Its name is spaced as a cell is, from the edge a cell starts at. */
+  padding: 0;
   position: sticky;
   z-index: 2;
   top: 0;

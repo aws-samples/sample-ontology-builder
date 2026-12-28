@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { oneAnswer } from './one-answer';
 
-// An answer on a phone: its card is no wider than the conversation, whatever its table is,
-// and the first figure is in sight beside a long name.
+// How an answer's table is laid out. On a phone its card is no wider than the conversation,
+// whatever the table is, and the first figure is in sight beside a long name.
 
-const NAME = 'e2e answer narrow';
+const NAME = 'e2e answer table';
 let id = '';
 test.beforeEach(async ({ request }) => {
   const made = await request.post('/api/projects', { data: { name: NAME, description: '' } });
@@ -55,3 +55,37 @@ for (const width of [390, 320]) {
     await expect(page.getByRole('cell', { name: '2,214' })).toBeInViewport({ ratio: 0.95 });
   });
 }
+
+test('each column of a table lines up with its name, on the left and on the right', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await oneAnswer(page, id, {
+    question: '8월 매장별 매출',
+    message: '**성수 본점**의 매출이 가장 높습니다.',
+    columns: ['매장', '매출(원)', '주문 수'],
+    types: ['varchar', 'bigint', 'bigint'],
+    readings: ['', 'number', 'number'],
+    figures: 2,
+    rows: [
+      ['성수 본점', '184200000', '3120'],
+      ['제주 애월점', '41200000', '702'],
+    ],
+  });
+  await expect(page.getByRole('region', { name: '결과 표' })).toBeVisible();
+  const edges = await page.locator('.result-table').evaluate((table) => {
+    const text = (cell: Element) => {
+      const words = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode()!;
+      const range = document.createRange();
+      range.selectNodeContents(words);
+      return range.getBoundingClientRect();
+    };
+    const [head, first] = [...table.querySelectorAll('tr')].map((row) =>
+      [...row.children].map(text),
+    );
+    return head.map((name, column) =>
+      column ? first[column].right - name.right : first[column].left - name.left,
+    );
+  });
+  for (const apart of edges) expect(Math.abs(apart)).toBeLessThan(0.6);
+});
