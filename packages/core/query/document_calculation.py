@@ -1891,7 +1891,8 @@ def held_to_words(
     # Of rows gathered as the words do not say there is no calculation: all that is wrong with
     # what was written is told at once.
     astray = [] if things is None else [Fault(*told) for told in things.told]
-    astray += _one_row_astray(view, reading, words, [*map(own_words, (d, *named)), *done])
+    given = [*map(own_words, (d, *named)), *done]
+    astray += _one_row_astray(view, reading, words, given, answered)
     since, undated = _from_day(view, reading)
     held = None if astray else _held(view, d, named, reading, things, since)
     if held is not None and reading.one_row is not None:
@@ -2108,10 +2109,15 @@ def _with_one_row(reading: Reading) -> CalculationLack | None:
 
 
 def _one_row_astray(
-    view: KnowledgeSnapshot, reading: Reading, words: Words, given: Sequence[str]
+    view: KnowledgeSnapshot,
+    reading: Reading,
+    words: Words,
+    given: Sequence[str],
+    answered: Set[str],
 ) -> list[Fault]:
     """What of the one row told of each thing does not hold to the words (core.query.
-    document_one_row), each statement and rule of them by itself (`given`)."""
+    document_one_row), each statement and rule of them by itself (`given`), and what is asked of
+    it once."""
     row, said = reading.one_row, reading.record.one_row
     if row is None or said is None:
         return []
@@ -2134,9 +2140,11 @@ def _one_row_astray(
     if row.among and among not in _letters(words.whole):
         told = f"`among_said` quotes what the words do not say: {said.among_said!r}"
         return [Fault("misquoted", told)]
-    found = document_one_row.astray(view, row, [said.quote, *holding], words, {*reading.columns()})
+    read_ = {*reading.columns()}
+    found = document_one_row.astray(view, row, [said.quote, *holding], words, read_, answered)
     found = found or document_one_row.undecided(view, row, reading.parts())
-    return [Fault(*told) for told in found]
+    asked = {document_one_row.BY_SIZE}
+    return [Fault(code, told, frozenset(asked & {code})) for code, told in found]
 
 
 _ONE_ROW_UNREAD = Fault(
@@ -3555,7 +3563,7 @@ def _dates_unsaid(reading: Reading, words: str, answered: Set[str]) -> list[Faul
 # What is asked of the hours and the days of the week rows are kept by.
 _AS_COUNTED = "dates: as SQL counts them"
 # What a reading is only shown, to say whether it means it: nothing the words are at odds with.
-_SHOWN = frozenset({_AS_COUNTED, _ALWAYS})
+_SHOWN = frozenset({_AS_COUNTED, _ALWAYS, document_one_row.BY_SIZE})
 
 
 def _left_out(reading: Reading) -> list[str]:

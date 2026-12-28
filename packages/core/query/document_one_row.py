@@ -12,6 +12,12 @@ writes it into the calculation:
   (core.query.document_things): each key or code the rows are alike in is of a thing they name,
   the clause and what it stands in before the rest of them, or of the one thing the rows are of
   at all. Where every row is a thing by itself there is nothing to pick (`astray`);
+- a size tells no thing by itself, and may all the same be among what the rows of one thing are
+  alike in: "notes of one tower, one day and one number of strokes are one ringing noted twice".
+  Left out, two ringings that differ in it would be one; put in where the words say no such
+  thing, one ringing would be two. That they name it tells neither, for they may name it for what
+  is added up once ("its strokes are added once"): a reading that has one beside what tells the
+  thing is asked of it, and means what it then writes again (`BY_SIZE`);
 - a date the clause names is what the rows are put in order by, where it names one. Which column
   says the order the clause seldom names otherwise ("the last one"), nor by which day two rows
   are of one day: two readings agree on that, as on the rest;
@@ -157,15 +163,22 @@ def _ordered(reader: Reader, said: str) -> tuple[ColumnRef | None, bool]:
 # ---- held to the words ---------------------------------------------------------------
 
 
+# What is asked once of a size the rows of one thing are said to be alike in, and the code of it.
+BY_SIZE = "one_row_by_size"
+
+
 def astray(
     view: KnowledgeSnapshot,
     row: OneRow,
     told: Sequence[str],
     words: Words,
     read_: Set[tuple[str, str]],
+    answered: Set[str] | None = None,
 ) -> list[tuple[str, str]]:
     """What of the row does not hold to the words, each by its code. `told`: the clause that says
-    it, then the statements and rules it stands in; `read_`: the columns the calculation reads."""
+    it, then the statements and rules it stands in; `read_`: the columns the calculation reads;
+    `answered`: what was asked of it before (BY_SIZE), and is written again since. None where
+    nothing is asked, and a size tells no thing whatever stands beside it."""
     table = view.table(row.table)
     keys = [table.key_columns] if table.key_verified else []
     if any(key and {*key} <= {*row.each} for key in (*keys, *table.unique_sets)):
@@ -177,20 +190,29 @@ def astray(
                 "alike in. Where each row is a thing by itself, `one_row` is omitted",
             )
         ]
-    return _of_no_thing(view, row) or [
+    return _of_no_thing(view, row, asked=answered is not None) or [
         *_of_another(view, row, told, words, read_),
         *_by_another_day(view, row, told[0]),
+        *([] if BY_SIZE in (answered or ()) else _by_size(view, row)),
     ]
 
 
-def _of_no_thing(view: KnowledgeSnapshot, row: OneRow) -> list[tuple[str, str]]:
-    """That what the rows are said to be alike in is no thing: a size, or no more than a day of
-    rows that are of some thing."""
+def sizes_among(view: KnowledgeSnapshot, row: OneRow) -> list[str]:
+    """The sizes among what the rows are said to be alike in."""
+    return [n for n in row.each if (c := _column(view, row.table, n)) and c.role == "measure"]
+
+
+def _of_no_thing(view: KnowledgeSnapshot, row: OneRow, *, asked: bool) -> list[tuple[str, str]]:
+    """That what the rows are said to be alike in is no thing: a size alone, or a day of rows that
+    are of some thing, with a size or without. `asked`: a size beside what tells it is asked of."""
     table = view.table(row.table)
-    roles = {name: c.role for name in row.each if (c := _column(view, row.table, name))}
-    sizes = [name for name in row.each if roles.get(name) == "measure"]
+    roles = {c.role for name in row.each if (c := _column(view, row.table, name))}
+    sizes = sizes_among(view, row)
+    if roles - {"measure", "time"} and (asked or not sizes):
+        return []
     others = [c for c in _refers(view, row.table) if not _one_a_row(view, row.table, c)]
-    if not sizes and (not others or any(role != "time" for role in roles.values())):
+    # Of rows that are of nothing else, their day tells which are one.
+    if "time" in roles and not others and (asked or not sizes):
         return []
     told = f"{', '.join(sizes)} is a size" if sizes else "a day alone is none"
     return [
@@ -200,6 +222,23 @@ def _of_no_thing(view: KnowledgeSnapshot, row: OneRow) -> list[tuple[str, str]]:
             f"{told}: the rows of one thing are alike in a key or a code, and with it in a day "
             "where the words say so. Where they do not say which rows are of one thing, that "
             "goes to `missing`",
+        )
+    ]
+
+
+def _by_size(view: KnowledgeSnapshot, row: OneRow) -> list[tuple[str, str]]:
+    """That a size is among what says that rows are of one thing, for the reading to say whether
+    the words do (module doc)."""
+    if not (sizes := sizes_among(view, row)):
+        return []
+    name = view.table(row.table).name
+    return [
+        (
+            BY_SIZE,
+            f"`each` of `one_row` has {', '.join(f'{name}.{n}' for n in sizes)} in it, a size. "
+            "Where the words say that rows of one thing are the same in it too, as in the rest "
+            "of `each`, the record is right as it stands: write the same again. Where they do "
+            "not, it is left out of `each`: rows of one thing that differ in it would each count",
         )
     ]
 
@@ -223,7 +262,9 @@ def thing_said(
     """Which thing the words say the rows are of. The clause itself is asked first, then what it
     stands in, then the definition, then all that is said (`astray`, for the arguments)."""
     of = row.table
-    each = [n for n in row.each if (c := _column(view, of, n)) and c.role != "time"]
+    each = [
+        n for n in row.each if (c := _column(view, of, n)) and c.role not in ("time", "measure")
+    ]
     names = {n: _called_by(view, of, ColumnRef(table=of, column=n)) for n in each}
     others = {
         c: _names(view, of, c)

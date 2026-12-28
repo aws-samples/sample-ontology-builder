@@ -924,7 +924,8 @@ def test_a_key_nothing_has_counted_may_be_what_the_rows_are_alike_in():
         (["notes.ringing_no", "notes.note_id"], "one_row_of_one"),
         (["notes.day"], "one_row_of_no_thing"),
         (["notes.strokes"], "one_row_of_no_thing"),
-        (["notes.ringing_no", "notes.strokes"], "one_row_of_no_thing"),
+        (["notes.day", "notes.strokes"], "one_row_of_no_thing"),
+        (["notes.ringing_no", "notes.strokes"], "one_row_by_size"),
     ],
 )
 def test_rows_alike_in_nothing_or_in_no_thing_are_told_so(each, code):
