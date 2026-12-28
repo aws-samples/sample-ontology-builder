@@ -77,7 +77,7 @@ def test_a_step_carried_out_without_its_number_is_asked_of_once(language):
         return [row[-1], len(sent)]
 
     [fault] = held_to_words(HOTEL, d, [], whole, [step(rule)])
-    assert fault.code == "rule_number_unused" and len(fault.asks) == 1
+    assert fault.code == "rule_number_unused" and fault.asks
     assert "1: 100 (in " in fault.said and rule[:40] in fault.said
     # Mended, it is a hundredth; one that writes the same again is taken at its word.
     assert read(whole, parts, whole, parts, of=step(rule)) == [90.0, 2]
@@ -227,6 +227,31 @@ def test_every_step_without_its_number_is_asked_of_together_and_no_more():
     # Asked of the one, it says the same of the other: it was told what is asked of each.
     one, both = ("computed", "asked"), ("computed", "computed")
     assert read(one, both, one, both).held is not None
+
+
+@pytest.mark.parametrize("since", ["computed", "unchanged", "asked"])
+@pytest.mark.parametrize("language", UNITS)
+def test_a_step_asked_of_is_one_carried_out_whatever_it_is_called_since(language, since):
+    """Told that the calculation has none of its numbers, a model writes the same SQL and calls the
+    rule that chose its column one that changes nothing (57 of 76 conversations, 2026-12-28): what
+    another document's rule computes was then of no document but the definition's own."""
+    word, says, rule = UNITS[language]
+    d = definition(word, says, kind="metric")
+    rules = [step(says), step(rule), step("A cot is 15 more.")]
+
+    def read(*records: dict) -> list[int] | None:
+        model = Reads(*records, *records)
+        found = dc.read(model, "m", HOTEL, d, [d], "the catalog", rules)
+        assert not model.records and found.held is not None, found
+        return found.carried
+
+    def uses(second: str, sql: str = AS_IT_STANDS) -> dict:
+        return wrote(word, sql, "unchanged", second, "unchanged")
+
+    assert read(uses("computed"), uses(since)) == [2]
+    # One that was never asked of is what it is said to be.
+    assert read(uses("unchanged")) == []
+    assert read(uses("computed", DIVIDED)) == [2]
 
 
 @pytest.mark.parametrize("language", UNITS)

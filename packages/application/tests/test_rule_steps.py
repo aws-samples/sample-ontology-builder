@@ -90,10 +90,10 @@ def test_a_step_of_the_computing_is_given_as_one_whatever_word_it_is_placed_on(
 
 class Reads:
     """A model that says it carries every rule out, and adds the fees up as they stand until it is
-    asked; then as it `answers`."""
+    asked; then as it `answers`, each rule what it is called `since`."""
 
-    def __init__(self, word: str, says: str, answers: str):
-        self.word, self.says, self.answers = word, says, answers
+    def __init__(self, word: str, says: str, answers: str, since: str = "computed"):
+        self.word, self.says, self.answers, self.since = word, says, answers, since
         self.told: list[str] = []
 
     def converse(self, **asked: Any) -> dict[str, Any]:
@@ -101,16 +101,35 @@ class Reads:
         given = json.loads(first["content"][0]["text"])
         sent = [c["toolResult"]["content"][0]["text"] for c in more[-1]["content"]] if more else []
         self.told += sent
-        sql = self.answers if sent else "SUM(jobs.fee)"
+        sql, use = (self.answers, self.since) if sent else ("SUM(jobs.fee)", "computed")
         record = {
             "kind": "measures",
             "says_how": self.says,
             "measures": [{"label": self.word, "sql": sql}],
-            "rules": [{"n": r["n"], "use": "computed"} for r in given["rules"]],
+            "rules": [{"n": r["n"], "use": use} for r in given["rules"]],
         }
         call = {"toolUseId": "1", "name": module.dc.TOOL, "input": record}
         message = {"role": "assistant", "content": [{"toolUse": call}]}
         return {"output": {"message": message}, "stopReason": "tool_use", "usage": {}}
+
+
+def read_with(
+    reader: Any, language: str, model: Reads, role: str = "computes"
+) -> tuple[float, ReadCalculation]:
+    """What the takings come to as `model` reads them, and what is kept of that: the guide says
+    what they are, and the manual the unit of their fees."""
+    (word, says), _, _, unit = TAKINGS[language]
+    reader.files.items.clear()
+    ruled(reader, "guide", {}, says)
+    ruled(reader, "manual", {unit: word}, role=role)
+    reader.client = lambda: model
+    [d, _] = takings(language)
+    [found] = reader(KNOWN, [d], registered([d]))
+    read = found.calculation
+    assert read is not None and read.held is not None, read
+    spec = module.dc.alone(HeldDefinition.model_validate(read.held))
+    [row] = run(KNOWN, spec, {"dw.jobs": [(7000.0,), (2000.0,)]})
+    return row[-1], read
 
 
 @pytest.mark.parametrize("language", TAKINGS)
@@ -118,22 +137,13 @@ def test_a_unit_said_to_be_carried_out_is_asked_of_once_as_a_document_is_registe
     reader, language
 ):
     """Its number was in no part of what was held, a hundred times too big, and nothing told."""
-    (word, says), _, _, unit = TAKINGS[language]
+    word, says = TAKINGS[language][0]
 
     def held(answers: str, role: str = "computes") -> tuple[float, list[str], list[str]]:
         """What the takings come to, whose that is and what the readings were told."""
-        reader.files.items.clear()
-        ruled(reader, "guide", {}, says)
-        ruled(reader, "manual", {unit: word}, role=role)
         model = Reads(word, says, answers)
-        reader.client = lambda: model
-        [d, _] = takings(language)
-        [found] = reader(KNOWN, [d], registered([d]))
-        read = found.calculation
-        assert read is not None and read.held is not None, read
-        spec = module.dc.alone(HeldDefinition.model_validate(read.held))
-        [row] = run(KNOWN, spec, {"dw.jobs": [(7000.0,), (2000.0,)]})
-        return row[-1], read.taken_from, model.told
+        comes_to, read = read_with(reader, language, model, role)
+        return comes_to, read.taken_from, model.told
 
     comes_to, of, told = held("SUM(jobs.fee) / 100")
     assert (comes_to, of) == (90.0, ["manual"])
@@ -141,3 +151,19 @@ def test_a_unit_said_to_be_carried_out_is_asked_of_once_as_a_document_is_registe
     # One that writes the same again is taken at its word; what is no step is not asked of.
     assert held("SUM(jobs.fee)") == (9000.0, ["manual"], told)
     assert held("SUM(jobs.fee)", role="shown") == (9000.0, ["manual"], [])
+
+
+@pytest.mark.parametrize("since", ["computed", "unchanged", "asked"])
+@pytest.mark.parametrize("language", TAKINGS)
+def test_what_a_unit_was_carried_out_in_is_of_its_document_whatever_it_is_called_since(
+    reader, language, since
+):
+    """Asked of its number, a model wrote the same SQL and called the rule one that changes
+    nothing: who may not read the manual was given what its rule computes, and who is given the
+    guide's sentence alone was not told of the rule."""
+    (word, says), _, _, unit = TAKINGS[language]
+    model = Reads(word, says, "SUM(jobs.fee)", since)
+    comes_to, read = read_with(reader, language, model)
+    assert model.told and (comes_to, read.taken_from) == (9000.0, ["manual"])
+    beside = read.not_in_it if since == "asked" else read.in_it
+    assert [(left.says, left.of) for left in beside] == [(unit, ["manual"])]

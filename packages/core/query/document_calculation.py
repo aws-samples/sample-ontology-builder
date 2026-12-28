@@ -1945,7 +1945,7 @@ def held_to_words(
         grounds=_grounds(view, d, named, reading, shortened, whole),
         in_letters=_in_letters(reading, whole, _needed(reading, meant) | _of_dates(reading)),
         written_with=written_with,
-        carried=_of_rules(held, theirs, rules, use),
+        carried=_of_rules(held, theirs, rules, use, answered),
         checks=CHECKS,
         asked=[n for n, said in use.items() if said == "asked"],
     )
@@ -1960,13 +1960,22 @@ def held_to_words(
 
 
 def _of_rules(
-    held: HeldDefinition, theirs: str, rules: Sequence[Rule], use: Mapping[int, str]
+    held: HeldDefinition,
+    theirs: str,
+    rules: Sequence[Rule],
+    use: Mapping[int, str],
+    answered: Set[str] = frozenset(),
 ) -> list[int]:
     """The rules something of a calculation is of, by their numbers: each it carries out, and each
     that writes what it says beside its numbers, the clause of the day it is counted from and the
     names of its figures, where neither the words of the definition (`theirs`) nor a rule of its
     own document do. What it asks of a class without a limit is in the reading's own words, and
-    may be of any."""
+    may be of any.
+
+    One said to be carried out until its numbers were asked of (_numbers_unread) is among them
+    whatever its use is said to be since: told that the calculation has none of them, a reading
+    writes the same SQL and calls the rule that chose its column one that changes nothing. Who
+    may see what is computed, and what is told beside it, are of these rules."""
     if held.open_classes:
         return [*range(1, len(rules) + 1)]
     own = _flat("\n".join([held.term, theirs, *(r.words() for r in rules if not r.of)]))
@@ -1977,7 +1986,11 @@ def _of_rules(
         words = _flat(rule.words())
         return any(_written_in(said, words) for said in others)
 
-    return [n for n, rule in enumerate(rules, 1) if use[n] == "computed" or writes_one(rule)]
+    return [
+        n
+        for n, rule in enumerate(rules, 1)
+        if use[n] == "computed" or _numbers_of(n) in answered or writes_one(rule)
+    ]
 
 
 def _with_no_zero_unsaid(reading: Reading, words: str) -> Reading:
@@ -2683,7 +2696,7 @@ def _numbers_unread(
         return []
     names = {f for o in defined for f in word_forms(o.word)}
     counted = _counted_by(reading)
-    left: list[str] = []
+    left: dict[int, str] = {}
     for n, r in enumerate(rules, 1):
         if not r.steps or use[n] != "computed":
             continue
@@ -2696,24 +2709,29 @@ def _numbers_unread(
         numbers = set.intersection(*said) - {_ZERO, _ONE}
         if numbers and numbers <= set.intersection(*unused):
             told = ", ".join(f"{x:f} (in {_beside(x, r.says)})" for x in sorted(numbers))
-            left.append(f"{n}: {told}")
+            left[n] = f"{n}: {told}"
     if not left:
         return []
     return [
         Fault(
             "rule_number_unused",
             "rules said to be `computed` write numbers, and the calculation has none of them: "
-            f"{'; '.join(left)}. Where one says how this word is computed (how many of what a "
-            "column holds are one, a share, a limit), write it into the SQL. Where it is said in "
-            "passing, or what the rule says is done without it, the record is right as it stands: "
-            "write the same again",
-            frozenset({_STEPS_NUMBERS}),
+            f"{'; '.join(left.values())}. Where one says how this word is computed (how many of "
+            "what a column holds are one, a share, a limit), write it into the SQL. Where it is "
+            "said in passing, or what the rule says is done without it, the record is right as it "
+            "stands: write the same again",
+            frozenset({_STEPS_NUMBERS, *map(_numbers_of, left)}),
         )
     ]
 
 
 # What is asked of the numbers of the rules that tell a step of the computing.
 _STEPS_NUMBERS = "rules: the numbers of their steps"
+
+
+def _numbers_of(n: int) -> str:
+    """That, of the one rule."""
+    return f"{_STEPS_NUMBERS}: {n}"
 
 
 def _but_for_days(words: str, counted: Set[date]) -> str:
