@@ -543,6 +543,14 @@ def fitted_catalog(
     )
 
 
+def _asks_back(answer: object) -> bool:
+    """Whether a writer's call asks the person something in place of an answer."""
+    if not isinstance(answer, dict) or answer.get("answerable") is True:
+        return False
+    asking = answer.get("clarify")
+    return isinstance(asking, dict) and bool(asking.get("question"))
+
+
 def tool_spec(
     snapshot: KnowledgeSnapshot | None = None,
     *,
@@ -1080,10 +1088,11 @@ def written(
     edit = (
         edit_of({"edits_previous": edits, "changed": changed}) if edit_fields is not None else None
     )
-    if (elsewhere := edits_elsewhere(edits)) is not None:
+    if (elsewhere := edits_elsewhere(edits)) is not None and not _asks_back(answer):
         from core.query.previous_answer import FOLLOWS_ELSEWHERE, FOLLOWS_ELSEWHERE_REASON
 
-        # SQL another path wrote is no spec to edit: that path edits it (no retry: no raw).
+        # SQL another path wrote is no spec to edit: that path edits it (no retry: no raw),
+        # once the person has said what the question leaves open. It can ask them nothing.
         raise IntentError(
             FOLLOWS_ELSEWHERE_REASON.format(engine=elsewhere.engine), code=FOLLOWS_ELSEWHERE
         )

@@ -26,7 +26,9 @@ fails to run is.
 The path that wrote the previous answer is asked first to edit it (`preferred`); the
 QuerySpec path, shown SQL another path wrote, steps aside (FOLLOWS_ELSEWHERE) when its
 model says the question edits that answer: it cannot hold SQL as its base, and read from
-the question's words alone it answers another question.
+the question's words alone it answers another question. The path it leaves the question to
+can ask the person nothing, so its model asks first what the edit leaves open (BIRD-Interact
+lite, 2026-12-28: 48 follow-ups were left so with nothing asked, and 30 of them were wrong).
 """
 
 import re

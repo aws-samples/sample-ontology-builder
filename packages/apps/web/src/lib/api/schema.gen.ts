@@ -11960,12 +11960,12 @@ export interface components {
             lowest: boolean;
             /**
              * Dimension
-             * @description 측정값이 아니라 기준으로 정렬할 때 dimensions의 순서(0부터). 이른 날짜, 작은 값, 가나다순부터이고, 거꾸로면 descending
+             * @description 측정값이 아니라 기준으로 정렬할 때 dimensions의 순서(0부터). 이른 날짜, 작은 값, 가나다순부터이고, labels는 적은 차례대로다. 거꾸로면 descending
              */
             dimension?: number | null;
             /**
              * Descending
-             * @description dimension을 거꾸로: 늦은 날짜, 큰 값부터
+             * @description dimension을 거꾸로: 늦은 날짜, 큰 값부터, labels는 마지막에 적은 것부터
              * @default false
              */
             descending: boolean;
@@ -15194,12 +15194,12 @@ export interface components {
             lowest: boolean;
             /**
              * Dimension
-             * @description 측정값이 아니라 기준으로 정렬할 때 dimensions의 순서(0부터). 이른 날짜, 작은 값, 가나다순부터이고, 거꾸로면 descending
+             * @description 측정값이 아니라 기준으로 정렬할 때 dimensions의 순서(0부터). 이른 날짜, 작은 값, 가나다순부터이고, labels는 적은 차례대로다. 거꾸로면 descending
              */
             dimension?: number | null;
             /**
              * Descending
-             * @description dimension을 거꾸로: 늦은 날짜, 큰 값부터
+             * @description dimension을 거꾸로: 늦은 날짜, 큰 값부터, labels는 마지막에 적은 것부터
              * @default false
              */
             descending: boolean;

@@ -122,8 +122,8 @@ missing: a confident guess becomes a wrong number a person trusts.
   finds them from the question's calendar reference day, except that last_month is the
   calendar month before the latest measured month of the requested data. An explicitly
   stated reference day takes precedence. A length said (최근 2주, 최근 일주일) is `n` with its
-  words as asked in `length`; 최근 said with no length leaves both null, and the code reads
-  its one length. A month's last week (9월 마지막 주) is `month_last_week` with `month`, its
+  words as asked in `length`; 최근 said with no length leaves both null, and the person is
+  asked how long it is. A month's last week (9월 마지막 주) is `month_last_week` with `month`, its
   year as the question says it (`year` for a number, `years_back` for 올해 or 작년), and
   `week_before` when the question also asks the week before it. A range of days without
   its year (7월 1일~15일) is `named_range` with both ends' month and day. `period` is for
@@ -514,7 +514,10 @@ asked back costs the person a turn; a wrong reading costs them a wrong number.
   names something the catalog holds, goes to another path.
 - When the data is there but these fields cannot say the calculation, name its shape in
   `unsupported` in a few general words, without the data's own words: another path
-  answers it, and the shapes named most are the ones the spec learns next.
+  answers it, and the shapes named most are the ones the spec learns next. That path
+  cannot ask the person anything: where the question leaves something open (section 9),
+  ask it back first, as if the fields could say the rest, and name the shape once it is
+  answered.
 - Never force a question into fields that do not mean it. Do not guess tables or
   columns.
 {{> query/semantics/mappings}}
