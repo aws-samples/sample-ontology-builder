@@ -132,6 +132,29 @@ test('a document is read by its whole name on a phone, its state under it', asyn
   expect(await reason.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
+for (const language of ['ko', 'en', 'ja'])
+  test(`in ${language} the languages the documents miss leave the list inside the window`, async ({
+    page,
+  }) => {
+    await page.addInitScript((value) => localStorage.setItem('knoria.language', value), language);
+    await page.route(`**/api/projects/${id}/documents/translations`, (route) =>
+      route.fulfill({
+        json: {
+          languages: ['ko', 'en', 'ja'],
+          base_language: 'ko',
+          counts: { en: { done: 3, missing: 2 }, ja: { done: 5, missing: 0 } },
+          last: null,
+        },
+      }),
+    );
+    await page.goto(`/projects/${id}?open=documents`);
+    const dialog = page.locator('.sources-modal[open]');
+    const fill = dialog.locator('.translation-status').getByRole('button');
+    await expect(fill).toBeVisible();
+    expect(await askew(dialog.locator('.documents-toolbar .button'))).toEqual([]);
+    expect(await askew(fill)).toEqual([]);
+  });
+
 test('what each source holds is said in one line of the list of sources', async ({ page }) => {
   await page.goto(`/projects/${id}`);
   await page.getByRole('button', { name: '사이드바 열기' }).click();
