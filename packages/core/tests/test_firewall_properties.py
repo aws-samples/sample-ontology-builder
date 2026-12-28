@@ -5,8 +5,12 @@ Queries are generated to read one column of dw.users in every place a column can
 function, a subquery, a CTE, a derived table, an UNNEST) and by every way of naming it
 (bare, by alias, by table name, by database and table, quoted in another case, a field
 of it). A denied column is refused in all of them; an allowed one is read in all.
+
+Nor does it depend on where a WITH stands: a name with no database is let through where an
+engine reads a WITH's query by it, and nowhere else.
 """
 
+import duckdb
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -128,3 +132,37 @@ def test_a_denied_column_read_by_correlation_is_refused_whatever_is_named_deeper
     )
     with pytest.raises(Refused):
         guard_sql(sql, TABLES, SCOPE)
+
+
+@st.composite
+def nested(draw, depth: int = 3) -> str:
+    """A query of queries whose WITHs, at any level, take names two tables have as well."""
+    name = st.sampled_from(["users", "sales", "a", '"USERS"'])
+    inner = nested(depth - 1).map("({})".format) if depth else name
+    made = draw(st.lists(name, max_size=2, unique_by=lambda n: n.strip('"').lower()))
+    with_ = [f"{n} AS ({draw(nested(depth - 1))})" for n in made] if depth else []
+    # The engine of the test looks at no query that nothing reads.
+    read = [f"{n} AS w{i}" for i, n in enumerate(made)] if depth else []
+    read += [f"{draw(st.one_of(name, inner))} AS r{i}" for i in range(draw(st.integers(0, 2)))]
+    query = "SELECT 1 AS q" + (" FROM " + " CROSS JOIN ".join(read) if read else "")
+    if depth and draw(st.booleans()):
+        query += f" WHERE EXISTS ({draw(nested(depth - 1))})"
+    if draw(st.booleans()):
+        query += f" UNION ALL SELECT 2 AS q FROM {draw(name)}"
+    return (f"WITH {', '.join(with_)} " if with_ else "") + query
+
+
+@settings(max_examples=600, deadline=None)
+@given(nested())
+def test_a_name_of_no_database_passes_only_where_an_engine_reads_a_query_by_it(sql):
+    with duckdb.connect() as engine:  # It holds no table, so what binds reads only queries.
+        try:
+            engine.execute(f"EXPLAIN {sql}")
+            bound = True
+        except duckdb.CatalogException, duckdb.BinderException:
+            bound = False
+    if bound:
+        assert guard_sql(sql, TABLES) == set()
+    else:
+        with pytest.raises(Refused, match="데이터베이스가 없습니다"):
+            guard_sql(sql, TABLES)

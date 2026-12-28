@@ -8,6 +8,7 @@ means. Queries are rendered for Trino (Athena) once, at the end.
 them; the pieces are ours, the nodes carry every value.
 """
 
+from collections.abc import Iterable
 from functools import cache
 
 import sqlglot
@@ -45,6 +46,34 @@ def read_instead(rows: exp.Query, relation: exp.Table) -> None:
     )
     read.set("joins", relation.args.get("joins"))
     relation.replace(read)
+
+
+def made_by_with(relation: exp.Table) -> bool:
+    """Whether `relation`, named without a database, is a query that a WITH makes and that
+    can be read where it stands: one of a WITH around it, listed before the query it is read
+    in, or that query itself in a recursive WITH. The engine takes any other such name for a
+    table of its own default database, even where a WITH elsewhere in the statement makes a
+    query of that name. A recursive query with a WITH in it that makes its name again is no
+    longer one the engine is sure to read by its name anywhere in it (Trino 478)."""
+    wanted = relation.name.lower()
+
+    def makes(queries: Iterable[exp.Expr]) -> bool:
+        return any(query.alias.lower() == wanted for query in queries)
+
+    at: exp.Expr = relation
+    while (around := at.parent) is not None:
+        if isinstance(around, exp.With):
+            place = next(i for i, query in enumerate(around.expressions) if query is at)
+            itself = around.args.get("recursive") and makes([at])
+            if makes(around.expressions[:place]) or (
+                itself and not makes(at.this.find_all(exp.CTE))
+            ):
+                return True
+        elif (made := around.args.get("with_")) is not None and made is not at:
+            if makes(made.expressions):
+                return True
+        at = around
+    return False
 
 
 def string(value: str) -> exp.Literal:

@@ -49,6 +49,7 @@ from core.query.execution_trace import fingerprint
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
 from core.query.row_scope import rows_stored
+from core.sqltree import made_by_with
 
 # Why an answer is not shown: its reader's scope no longer covers what it read.
 NARROWED = "access.narrowed"
@@ -150,10 +151,9 @@ def _read_by(sql: str) -> tuple[set[str], set[str]] | None:
     if len(statements) != 1:
         return None
     [statement] = statements
-    ctes = {cte.alias_or_name.lower() for cte in statement.find_all(exp.CTE)}
     tables: set[str] = set()
     for table in statement.find_all(exp.Table):
-        if table.name.lower() in ctes and not table.db:
+        if not table.db and made_by_with(table):
             continue
         if not table.db:
             return None  # every table the firewall lets run is named with its database

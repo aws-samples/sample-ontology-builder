@@ -42,6 +42,59 @@ def test_anything_but_one_read_of_known_tables_is_refused(sql, reason):
         guard_sql(sql, TABLES)
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Made after the query that reads the name.
+        "WITH a AS (SELECT * FROM users), users AS (SELECT 1 AS q) SELECT a.* FROM a",
+        # Its own name, in a WITH whose queries do not read themselves.
+        "WITH users AS (SELECT * FROM users) SELECT * FROM users",
+        # Made inside another part of the statement.
+        "SELECT u.* FROM users u CROSS JOIN (WITH users AS (SELECT 1 AS q) SELECT q FROM users) x",
+        "SELECT (WITH users AS (SELECT 1 AS q) SELECT max(q) FROM users) AS q FROM users",
+        "WITH a AS (WITH users AS (SELECT 1 AS q) SELECT q FROM users) SELECT u.* FROM a, users u",
+        # A recursive WITH lets a query read itself, and none made after it.
+        "WITH RECURSIVE a(q) AS (SELECT amt FROM users), users(q) AS (SELECT 1) SELECT q FROM a",
+        # Nor one with a query in it that takes its name: Trino 478 looks for a table there.
+        "WITH RECURSIVE users(q) AS (SELECT q FROM (WITH users AS (SELECT amt AS q FROM users) "
+        "SELECT q FROM users) x) SELECT q FROM users",
+        "WITH RECURSIVE users(q) AS (SELECT 1 UNION ALL SELECT x.q FROM (SELECT q FROM users) x "
+        "CROSS JOIN (WITH users AS (SELECT 1 AS q) SELECT q FROM users) y) SELECT q FROM users",
+    ],
+)
+def test_a_table_is_not_taken_for_a_query_the_engine_would_not_read_there(sql):
+    # The engine reads such a name in its own default database, past every rule of a scope.
+    with pytest.raises(Refused, match="users에 데이터베이스가 없습니다"):
+        guard_sql(sql, TABLES)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH a AS (SELECT amt AS q FROM dw.users), b AS (SELECT q FROM a) SELECT q FROM b",
+        "WITH a AS (SELECT amt AS q FROM dw.users) SELECT q FROM a UNION ALL SELECT q FROM a",
+        "WITH a AS (SELECT amt AS q FROM dw.users) SELECT 1 AS n WHERE EXISTS (SELECT q FROM a)",
+        "WITH a AS (SELECT amt AS q FROM dw.users) "
+        "SELECT x.q FROM (WITH b AS (SELECT q FROM a) SELECT q FROM b) x",
+        # The inner query of a name reads the outer one of that name.
+        "WITH a AS (SELECT amt AS q FROM dw.users) "
+        "SELECT x.q FROM (WITH a AS (SELECT q FROM a) SELECT q FROM a) x",
+        "WITH RECURSIVE a(q) AS "
+        "(SELECT amt AS q FROM dw.users UNION ALL SELECT q - 1 AS q FROM a WHERE q > 0) "
+        "SELECT q FROM a",
+    ],
+)
+def test_a_query_of_a_with_is_read_wherever_the_engine_reads_it(sql):
+    assert guard_sql(sql, TABLES) == {"dw.users"}
+
+
+def test_a_table_named_with_its_database_is_read_whatever_a_with_makes():
+    both = "WITH users AS (SELECT 1 AS q) SELECT u.amt FROM dw.users u CROSS JOIN users"
+    assert guard_sql(both, TABLES) == {"dw.users"}
+    with pytest.raises(Refused, match=re.escape("dw.users을(를) 볼 권한")):
+        guard_sql(both, TABLES, DataScope(tables=frozenset({"dw.sales"})))
+
+
 def test_a_query_reads_only_the_source_it_runs_on():
     with pytest.raises(Refused, match=re.escape("meta.country")):
         guard_sql(COMPILED, {t: TABLES[t] for t in ("dw.sales", "dw.users")})

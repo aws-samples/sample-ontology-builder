@@ -42,6 +42,7 @@ from core.query.recursive_with import named_by_list
 from core.query.row_scope import RowScope, row_view
 from core.query.row_values import individual_kept, knowing, metric_kept, rows_kept, terms_kept
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
+from core.sqltree import made_by_with
 
 # Statements that change something, wherever they appear in the tree.
 _WRITES = (
@@ -271,12 +272,11 @@ def reads(
     # An unqualified source cannot guess between two physical public.users tables.
     known = {physical: ids[0] for physical, ids in alternatives.items() if len(ids) == 1}
     columns = {t: {c.lower() for c in cs} for t, cs in source_tables.items()}
-    ctes = {cte.alias_or_name.lower() for cte in statement.find_all(exp.CTE)}
-    read: set[str] = set()
-    for table in statement.find_all(exp.Table):
-        if table.name.lower() in ctes and not table.db:
-            continue
-        read.add(_base(table, known, scope))
+    read = {
+        _base(table, known, scope)
+        for table in statement.find_all(exp.Table)
+        if table.db or not made_by_with(table)
+    }
     _check_columns(statement, known, columns, scope)
     levels = _check_bound(statement, known, columns, scope)
     _check_shadowing(statement)
