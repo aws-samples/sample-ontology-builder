@@ -87,7 +87,7 @@ export function ScopeSelectionCard({
   const picked = selection.parts.filter((item) => selected.has(item.index));
   const reviewing = current === 'review';
   const answered = question.status === 'clarified' || sent;
-  const choiceLayout = useChoiceLayout(current, !answered, {
+  const { attach: choiceLayout } = useChoiceLayout(current, !answered, {
     preferredHeight: 380,
   });
   const locked = busy || !canReply || answered;

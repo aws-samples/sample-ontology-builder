@@ -174,3 +174,64 @@ for (const width of [1440, 390])
     await field.press('Enter');
     await expect.poll(() => sent).toEqual([reply, reply]);
   });
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 760],
+])
+  test(`several questions back show all of each, the buttons in one place, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await askedBack(page, id, '지난 분기 요약', [
+      {
+        question: '지난 분기 매출',
+        kind: 'choice',
+        term: '기간',
+        words: '어느 기간의 매출을 볼까요?',
+        options: ['2026년 8월', '최근 30일'],
+      },
+      { question: '이탈 위험이 높은 매장', term: '이탈 위험 지수', words: POINTS.ko },
+    ]);
+    const card = page.locator('.conversation-choices .clarification-group');
+    const panel = card.getByRole('tabpanel');
+    const next = card.locator('.scope-selection-footer').getByRole('button').last();
+    const hidden = () => panel.evaluate((node) => node.scrollHeight - node.clientHeight);
+    const at = async () => Math.round((await next.boundingBox())!.y);
+    await expect(card).toHaveAttribute('data-choice-layout', '');
+    // Drawn for their heights alone, and gone before anything can read them.
+    await expect(card.locator('[data-choice-size]')).toHaveCount(0);
+    await expect(next).toBeInViewport({ ratio: 1 });
+    const place = await at();
+    await next.click();
+    await expect(panel.getByRole('listitem')).toHaveCount(3);
+    expect(await at()).toBe(place);
+    const field = panel.getByRole('textbox', { name: '이탈 위험 지수의 뜻' });
+    if (width > 600) {
+      // It stands whole: nothing of the question or of its answer is past an edge.
+      expect(await hidden()).toBeLessThanOrEqual(1);
+      await expect(field).toBeInViewport({ ratio: 1 });
+    } else {
+      // As tall as the conversation is, the rest of it one scroll away, the buttons still there.
+      await panel.hover();
+      await page.mouse.wheel(0, 2000);
+      await expect(field).toBeInViewport({ ratio: 1 });
+      await expect(next).toBeInViewport({ ratio: 1 });
+    }
+    await field.click();
+    await field.pressSequentially('연체일 합계로 계산해 주세요.');
+    for (const line of ['1번은 매장 코드로', '2번은 맞아요', '3번은 20줄로', '나머지는 맞아요']) {
+      await field.press('Enter');
+      await field.pressSequentially(line);
+    }
+    // The line being written stays in sight, and so do the buttons.
+    const end = await field.evaluate((node) => node.getBoundingClientRect().bottom);
+    const edge = await panel.evaluate((node) => node.getBoundingClientRect().bottom);
+    expect(end).toBeLessThanOrEqual(edge + 1);
+    await expect(next).toBeInViewport({ ratio: 1 });
+    // One's own words in place of a choice open their field in sight too.
+    await card.getByRole('tab').first().click();
+    await panel.getByText('직접 입력').click();
+    await expect(panel.getByRole('textbox')).toBeInViewport({ ratio: 1 });
+    await expect(next).toBeInViewport({ ratio: 1 });
+  });

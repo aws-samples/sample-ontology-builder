@@ -1,9 +1,24 @@
 .clarification-group {
+  position: relative;
   display: flex;
   flex-direction: column;
   margin-bottom: 18px;
   padding: 12px;
   container-type: inline-size;
+}
+/* Its questions drawn once for their heights, as wide as they are in its panel. */
+.clarification-group-sizes {
+  position: absolute;
+  inset-inline: 12px;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.clarification-group-sizes > .scope-selection-panel {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  animation: none;
 }
 .clarification-group > .scope-selection-heading {
   display: grid;

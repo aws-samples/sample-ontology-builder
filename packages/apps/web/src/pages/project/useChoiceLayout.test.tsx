@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useChoiceLayout } from './useChoiceLayout';
 
 function Choice({ active, enabled = true }: { active: string; enabled?: boolean }) {
-  const attach = useChoiceLayout(active, enabled);
+  const { attach } = useChoiceLayout(active, enabled);
   return (
     <div className="question-thread" style={{ scrollPaddingTop: 16, scrollPaddingBottom: 16 }}>
       <section ref={attach} className="scope-selection">
@@ -98,4 +98,58 @@ test('content growth and shrinkage update wheel containment without changing the
   await waitFor(() => expect(panel).toHaveAttribute('data-choice-scrollable'));
   rerender(<Choice active="one" enabled={false} />);
   expect(panel).not.toHaveAttribute('data-choice-scrollable');
+});
+
+test('the card is as tall as its longest question from the start; what opens in one adds to it, a review never does', () => {
+  let content = 100;
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+    return this.classList.contains('question-thread') ? 900 : 0;
+  });
+  // The card is 150 taller than its panel; the panel holds the active question or the review.
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const tall = this.getAttribute('data-choice-size');
+    if (tall) return new DOMRect(0, 0, 390, Number(tall));
+    if (this.classList.contains('question-thread')) return new DOMRect(0, 0, 390, 900);
+    if (this.classList.contains('scope-selection')) return new DOMRect(0, 0, 390, 350);
+    if (this.classList.contains('scope-selection-panel')) return new DOMRect(0, 100, 390, 200);
+    if (this.classList.contains('content')) return new DOMRect(0, 100, 390, content);
+    return new DOMRect();
+  });
+  function Questions({ active }: { active: string }) {
+    const { attach, sizing } = useChoiceLayout(active, true, {
+      items: 'short|long',
+      reviewing: active === 'review',
+    });
+    return (
+      <div className="question-thread">
+        <section ref={attach} className="scope-selection">
+          <div className="scope-selection-panel">
+            <div className="content">{active}</div>
+          </div>
+          {sizing && (
+            <>
+              <div className="scope-selection-panel" data-choice-size="100" />
+              <div className="scope-selection-panel" data-choice-size="260" />
+            </>
+          )}
+          <footer className="scope-selection-footer" />
+        </section>
+      </div>
+    );
+  }
+  const { container, rerender } = render(<Questions active="short" />);
+  const card = container.querySelector<HTMLElement>('.scope-selection')!;
+  const height = () => card.style.getPropertyValue('--choice-layout-height');
+  expect(height()).toBe('410px');
+  expect(container.querySelector('[data-choice-size]')).toBeNull();
+  content = 700;
+  rerender(<Questions active="review" />);
+  expect(height()).toBe('410px');
+  content = 300;
+  rerender(<Questions active="long" />);
+  expect(height()).toBe('450px');
+  // The field closed again: the buttons under it stay where they are.
+  content = 260;
+  rerender(<Questions active="short" />);
+  expect(height()).toBe('450px');
 });

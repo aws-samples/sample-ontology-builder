@@ -1,22 +1,18 @@
-import { ArrowLeft, ArrowRight, Check, HelpCircle, PenLine } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, HelpCircle } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import { askedLead } from '../../lib/asked-points';
-import { AskedWords } from './AskedWords';
-import { OwnWordsField } from './OwnWordsField';
+import { ClarificationItem } from './ClarificationItem';
 import { questionLabels } from './question-labels';
 import { ChoiceLocation } from './ChoiceLocation';
 import { HistoryRecord } from './ConversationActivity';
 import {
-  clarificationAbout,
   clarificationOffer,
   clarificationReply,
   isPendingClarification,
-  ownWordsHint,
   type ClarificationDraft,
   type ClarificationOffer,
 } from './clarification-batch';
@@ -36,6 +32,16 @@ type GroupState = {
   wasFailed: boolean;
   retry: boolean;
 };
+
+/** Two questions about the same value, in the same words with the same choices. */
+const asksTheSame = (one: ClarificationOffer, other: ClarificationOffer) =>
+  one.question.id !== other.question.id &&
+  one.question.conversation_id === other.question.conversation_id &&
+  one.snapshot.knowledge_version === other.snapshot.knowledge_version &&
+  !one.snapshot.scope_selection &&
+  !other.snapshot.scope_selection &&
+  one.snapshot.clarification?.kind === 'choice' &&
+  JSON.stringify(one.snapshot.clarification) === JSON.stringify(other.snapshot.clarification);
 
 /** Independent answers, reviewed once. No tool call or learning occurs while choosing. */
 export function ClarificationGroup({
@@ -147,37 +153,22 @@ export function ClarificationGroup({
   );
   const tabs = [...offers.map((offer) => offer.question.id), 'review'];
   const active = tabs.includes(current.active) ? current.active : tabs[0];
-  // A card sized to its initial content up to this (useChoiceLayout), never past the
-  // conversation's height; past it the options scroll, so the footer never moves.
-  const choiceLayout = useChoiceLayout(active, !allSubmitted, {
-    preferredHeight: 340,
-    fitContent: true,
+  // As tall from the start as the longest of its questions, never past the conversation's
+  // height, so the footer stays where it is from one to the next (useChoiceLayout).
+  const { attach: choiceLayout, sizing } = useChoiceLayout(active, !allSubmitted, {
+    items: offerKey,
+    reviewing: active === 'review',
   });
   const at = tabs.indexOf(active);
   const offer = offers.find((item) => item.question.id === active);
   const draft = offer ? current.drafts[offer.question.id] : undefined;
-  const asked = offer?.snapshot.clarification;
-  const about = asked && clarificationAbout(asked);
   // Reuse a choice only after an explicit action, for identical questions about
   // the same value. Existing drafts and different meanings remain independent.
   const sameChoiceOffers =
-    offer &&
-    draft &&
-    typeof draft.choice === 'number' &&
-    !offer.snapshot.scope_selection &&
-    offer.snapshot.clarification?.kind === 'choice'
+    offer && draft && typeof draft.choice === 'number'
       ? candidates.filter((item) => {
           const target = current.drafts[item.question.id];
-          return (
-            item.question.id !== offer.question.id &&
-            item.question.conversation_id === offer.question.conversation_id &&
-            item.snapshot.knowledge_version === offer.snapshot.knowledge_version &&
-            !item.snapshot.scope_selection &&
-            target.choice === null &&
-            target.text === '' &&
-            JSON.stringify(item.snapshot.clarification) ===
-              JSON.stringify(offer.snapshot.clarification)
-          );
+          return asksTheSame(offer, item) && target.choice === null && target.text === '';
         })
       : [];
   const applySameChoice = () => {
@@ -255,6 +246,19 @@ export function ClarificationGroup({
         : clarificationReply(item, current.drafts[item.question.id])
           ? t('clarificationGroup.ready')
           : t('clarificationGroup.choose');
+  const sharedChoice = (items: ClarificationOffer[]) =>
+    items.length > 0 && (
+      <div className="clarification-group-shared">
+        <button type="button" onClick={applySameChoice}>
+          {t('clarificationGroup.applySame', { count: items.length })}
+        </button>
+        <span>
+          {items
+            .map((item) => t('clarificationGroup.item', { number: offers.indexOf(item) + 1 }))
+            .join(' · ')}
+        </span>
+      </div>
+    );
   if (!offers.length) return null;
   const content = (
     <section
@@ -389,162 +393,43 @@ export function ClarificationGroup({
                 </ul>
               </>
             ) : offer && draft ? (
-              <>
-                <h4>{label(offer.question.question)}</h4>
-                {offer.question.status === 'clarified' || draft.sent ? (
-                  <p className="clarification-group-status">
-                    <Check size={15} aria-hidden="true" />
-                    {status(offer)}
-                  </p>
-                ) : (
-                  <fieldset className="scope-selection-controls" disabled={locked}>
-                    <legend className="visually-hidden">{label(offer.question.question)}</legend>
-                    {offer.snapshot.scope_selection ? (
-                      <>
-                        <p className="clarification-group-prompt">
-                          {t('clarificationGroup.scopePrompt', {
-                            max: offer.snapshot.scope_selection.max_selected,
-                          })}
-                        </p>
-                        <div className="clarification-group-options">
-                          {offer.snapshot.scope_selection.parts.map((part) => (
-                            <label className="clarification-group-option" key={part.index}>
-                              <input
-                                type="checkbox"
-                                checked={draft.selected.includes(part.index)}
-                                disabled={
-                                  !draft.selected.includes(part.index) &&
-                                  draft.selected.length >=
-                                    offer.snapshot.scope_selection!.max_selected
-                                }
-                                onChange={(event) =>
-                                  update({
-                                    selected: event.target.checked
-                                      ? [...draft.selected, part.index]
-                                      : draft.selected.filter((index) => index !== part.index),
-                                  })
-                                }
-                              />
-                              <span>{label(part.question, offer.question.question)}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="clarification-group-prompt">
-                          <AskedWords
-                            text={label(
-                              offer.snapshot.clarification?.question ?? '',
-                              offer.question.question,
-                            )}
-                          />
-                        </div>
-                        {asked && asked.options.length > 0 && (
-                          <div
-                            className="clarification-group-options"
-                            role="radiogroup"
-                            aria-label={askedLead(
-                              label(
-                                offer.snapshot.clarification?.question ?? '',
-                                offer.question.question,
-                              ),
-                            )}
-                          >
-                            {asked.options.map((option, index) => (
-                              <label className="clarification-group-option" key={index}>
-                                <input
-                                  type="radio"
-                                  name={`${id}-${offer.question.id}`}
-                                  checked={draft.choice === index}
-                                  onChange={() => update({ choice: index })}
-                                />
-                                <span>
-                                  <strong>{option.label}</strong>
-                                  {option.description && <small>{option.description}</small>}
-                                  {option.refers.some((ref) => ref.values?.length) && (
-                                    <small>
-                                      {option.refers.flatMap((ref) => ref.values ?? []).join(', ')}
-                                    </small>
-                                  )}
-                                </span>
-                              </label>
-                            ))}
-                            <label className="clarification-group-option">
-                              <input
-                                type="radio"
-                                name={`${id}-${offer.question.id}`}
-                                checked={draft.choice === 'text'}
-                                onChange={() => update({ choice: 'text' })}
-                              />
-                              <span>
-                                <strong>
-                                  <PenLine size={13} aria-hidden="true" /> {t('clarify.ownWords')}
-                                </strong>
-                              </span>
-                            </label>
-                          </div>
-                        )}
-                        {sameChoiceOffers.length > 0 && (
-                          <div className="clarification-group-shared">
-                            <button type="button" onClick={applySameChoice}>
-                              {t('clarificationGroup.applySame', {
-                                count: sameChoiceOffers.length,
-                              })}
-                            </button>
-                            <span>
-                              {sameChoiceOffers
-                                .map((item) =>
-                                  t('clarificationGroup.item', {
-                                    number: offers.indexOf(item) + 1,
-                                  }),
-                                )
-                                .join(' · ')}
-                            </span>
-                          </div>
-                        )}
-                        {asked && draft.choice === 'text' && (
-                          <OwnWordsField
-                            rows={3}
-                            label={t('clarify.meaningOf', { term: asked.term })}
-                            // With nothing to choose there is only the answer to write.
-                            hint={asked.options.length ? undefined : t(ownWordsHint(asked))}
-                            text={draft.text}
-                            onChange={(text) => update({ text })}
-                          />
-                        )}
-                        {about?.keepable ? (
-                          <label className="clarify-remember clarification-group-remember">
-                            <input
-                              type="checkbox"
-                              checked={draft.remember}
-                              onChange={(event) => update({ remember: event.target.checked })}
-                            />
-                            <span>
-                              <strong>
-                                {t('clarify.remember', {
-                                  term: offer.snapshot.clarification?.term ?? '',
-                                })}
-                              </strong>
-                              <small>{t('clarify.rememberHint')}</small>
-                            </span>
-                          </label>
-                        ) : (
-                          <p className="clarification-group-note">
-                            {t(
-                              about?.proposal
-                                ? 'clarify.assumptionHint'
-                                : 'clarify.forThisQuestion',
-                            )}
-                          </p>
-                        )}
-                      </>
-                    )}
-                  </fieldset>
-                )}
-              </>
+              <ClarificationItem
+                offer={offer}
+                draft={draft}
+                name={`${id}-${offer.question.id}`}
+                label={label}
+                locked={locked}
+                settled={
+                  offer.question.status === 'clarified' || draft.sent ? status(offer) : undefined
+                }
+                shared={sharedChoice(sameChoiceOffers)}
+                onChange={update}
+              />
             ) : null}
           </div>
+          {sizing && (
+            // Each question drawn once, unseen, for how tall it is.
+            <div className="clarification-group-sizes" aria-hidden="true" inert>
+              {offers.map((item) => (
+                <div
+                  key={item.question.id}
+                  className="scope-selection-panel clarification-group-panel"
+                  data-choice-size
+                >
+                  <ClarificationItem
+                    offer={item}
+                    draft={current.drafts[item.question.id]}
+                    name={`${id}-${item.question.id}-size`}
+                    label={label}
+                    locked
+                    // Room for the offer to share a choice, which comes once one is made.
+                    shared={sharedChoice(candidates.filter((other) => asksTheSame(item, other)))}
+                    onChange={update}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
           <footer className="scope-selection-footer">
             <span className="clarification-group-note">
               {!ready && t('clarificationGroup.completeAll')}
