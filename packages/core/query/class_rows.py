@@ -170,6 +170,11 @@ def _ways(c: Rows) -> list[_Way]:
             if len(found) > _MOST_WAYS:
                 return []
         return found
+    if isinstance(c, ConditionTree) and c.thing_rows is not None and not c.thing_rows.present:
+        # Of a thing whose rows do not come to it ("fewer than ten"): what is left of those whose
+        # rows do.
+        do = c.thing_rows.model_copy(update={"present": True})
+        return [[ConditionTree(none_of=[c.model_copy(update={"thing_rows": do})])]]
     return [[c]]
 
 

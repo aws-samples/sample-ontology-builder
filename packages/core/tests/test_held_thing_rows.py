@@ -370,6 +370,39 @@ def test_two_classes_by_one_number_never_meet_and_by_two_numbers_may():
     assert of_two(classes("d", "mixed", *may).labels, NUMBERS)
 
 
+def fewer(limit: int) -> dict:
+    """The huts of fewer stays, those of none among them."""
+    return each_told(of_hut(">=", limit), lambda r: r | {"present": False})
+
+
+@pytest.mark.parametrize(
+    ("first", "later", "told"),
+    [
+        (fewer(4), of_hut(">=", 4), True),
+        (of_hut(">=", 4), fewer(4), True),
+        (fewer(4), {"all_of": [of_hut(">=", 4), of_hut(">=", 5, BEDS)]}, True),
+        # Down a scale, a class is what the ones before it leave.
+        (fewer(2), fewer(4), True),
+        # Of three stays both are so.
+        (fewer(4), of_hut(">=", 3), False),
+        (fewer(4), of_hut(">=", 5, BEDS), False),
+        # None is left for the later one.
+        (fewer(4), fewer(2), False),
+    ],
+)
+def test_a_thing_of_fewer_rows_is_never_one_of_as_many(first, later, told):
+    """Those of no row at all among it."""
+
+    def many(*said: dict) -> int:
+        [(n,)] = answered(asked(HUTS, *said))
+        return n
+
+    both = many(first, later)
+    assert (both in (0, many(first)) and both < many(later)) is told
+    d = classes("d", "told", ("one", first), ("other", later))
+    assert bool(of_two(d.labels, NUMBERS)) is not told
+
+
 def test_the_writer_is_told_whose_rows_tell_it():
     assert reference(LIVELY) == {
         "definition": LIVELY.id,
