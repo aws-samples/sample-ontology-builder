@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { ToEndButton, useStickToBottom } from './StickToBottom';
 
 function Thread({ lines }: { lines: number }) {
@@ -47,4 +47,48 @@ test('the thread follows new lines at its end, and stays where its reader scroll
   await userEvent.click(screen.getByRole('button', { name: '맨 아래로' }));
   expect(thread.scrollTop).toBe(1000);
   expect(screen.queryByRole('button', { name: '맨 아래로' })).toBeNull();
+});
+
+/** Its content grows by itself, as jsdom never tells: what came is laid out only now. */
+function grows(thread: HTMLElement, height: number, sized: (() => void)[]) {
+  Object.defineProperty(thread, 'scrollHeight', { configurable: true, value: height });
+  for (const tell of sized) tell();
+}
+
+afterEach(() => void vi.unstubAllGlobals());
+
+test('what came is followed while it is laid out, and not what the reader opens', () => {
+  const sized: (() => void)[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(tell: () => void) {
+        sized.push(tell);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  render(<Growing />);
+  const thread = screen.getByTestId('thread');
+  Object.defineProperty(thread, 'clientHeight', { configurable: true, value: 200 });
+  now.mockReturnValue(900);
+  grows(thread, 1000, sized);
+  expect(thread.scrollTop).toBe(1000);
+
+  // A table opened under a press grows from where it was pressed.
+  fireEvent.pointerDown(screen.getByText('2'));
+  grows(thread, 1400, sized);
+  expect(thread.scrollTop).toBe(1000);
+
+  // The next lines are followed again, for a while.
+  fireEvent.click(screen.getByRole('button', { name: 'more' }));
+  expect(thread.scrollTop).toBe(1400);
+  grows(thread, 1500, sized);
+  expect(thread.scrollTop).toBe(1500);
+  now.mockReturnValue(9000);
+  grows(thread, 1600, sized);
+  expect(thread.scrollTop).toBe(1500);
+  now.mockRestore();
 });
