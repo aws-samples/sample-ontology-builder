@@ -207,7 +207,7 @@ test('the card, completed filters and source diagram follow language changes', a
   );
   await userEvent.click(screen.getByText('Calculation basis'));
   expect(container.querySelector('.current-calculation')).toHaveTextContent(
-    'Invoice Date >= 2013-11-01',
+    'Invoice Date ≥ 2013-11-01',
   );
   expect(container.querySelector('.answer-availability')).toHaveTextContent('Invoice Date');
   const explorer = screen.getByRole('complementary');
@@ -217,6 +217,6 @@ test('the card, completed filters and source diagram follow language changes', a
   await act(() => i18n.changeLanguage('ja'));
   expect(explorer).toHaveTextContent('請求書ID');
   expect(explorer).not.toHaveTextContent('청구');
-  expect(container.querySelector('.current-calculation')).toHaveTextContent('請求日 >= 2013-11-01');
+  expect(container.querySelector('.current-calculation')).toHaveTextContent('請求日 ≥ 2013-11-01');
   expect(container.querySelector('.answer-availability')).toHaveTextContent('請求日');
 });
