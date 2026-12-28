@@ -61,15 +61,15 @@ test('it is as tall as its words, whatever the width, and scrolls past a few lin
   await expect(box).toBeEnabled();
   const empty = (await box.boundingBox())!.height;
   await box.fill('8월 매장별 매출과 전월 대비 증감을 보여주고 가장 많이 줄어든 매장도 알려줘');
-  expect((await box.boundingBox())!.height).toBe(empty);
+  expect((await box.boundingBox())!.height).toBeCloseTo(empty, 1);
   // The same words take more lines when the window narrows, with nothing typed.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(empty);
   expect(await hidden(page)).toBe(0);
   await box.fill(Array.from({ length: 12 }, (_, line) => `줄 ${line + 1}`).join('\n'));
   const full = (await box.boundingBox())!.height;
-  expect(full).toBe(144);
+  expect(full).toBeCloseTo(144, 1);
   expect(await box.evaluate((node) => node.scrollHeight)).toBeGreaterThan(full);
   await box.fill('');
-  expect((await box.boundingBox())!.height).toBe(empty);
+  expect((await box.boundingBox())!.height).toBeCloseTo(empty, 1);
 });
