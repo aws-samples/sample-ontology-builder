@@ -90,6 +90,35 @@ test('lists all decisions, selects a detail, and opens the selected review', asy
   expect(open).toHaveBeenCalledWith('proposals', 'two');
 });
 
+test('the hint to open a group and the row of pages appear only where there is one', async () => {
+  let page: object = { items: [decision('one'), decision('two')], total: 2, next: null };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (raw: string) =>
+      Response.json(
+        new URL(raw, 'http://localhost').searchParams.has('group')
+          ? { items: [decision('one'), decision('two')], total: 2, next: null }
+          : page,
+      ),
+    ),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <DecisionInbox projectId="p" onClose={() => {}} onOpen={() => {}} />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole('article');
+  const hint = '묶음을 펼쳐 항목을 고르면 바로 검토할 수 있습니다.';
+  expect(screen.queryByText(hint)).toBeNull();
+  expect(screen.queryByRole('navigation', { name: '결정 목록 페이지' })).toBeNull();
+  const group = { id: 'g', count: 2, members: [] };
+  page = { items: [{ ...decision('one'), group }], total: 21, next: 20, grouped: true };
+  await act(() => client.invalidateQueries({ queryKey: keys.decisions('p') }));
+  expect(await screen.findByText(hint)).toBeVisible();
+  expect(screen.getByRole('navigation', { name: '결정 목록 페이지' })).toBeVisible();
+});
+
 test('a waiting change shows what the knowledge says now beside what it would say', async () => {
   const { initialKnowledge } = await import('../../lib/knowledge');
   const snapshot = initialKnowledge('p');

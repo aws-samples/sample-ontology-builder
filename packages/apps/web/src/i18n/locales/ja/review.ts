@@ -120,7 +120,7 @@ export default {
       quiet:
         '承認済みのデータ説明がこの用語を定義しているため、どちらを選んでも回答は変わりません。',
     },
-    groupGuide: 'グループを展開して項目を選ぶと、右側で確認できます。',
+    groupGuide: 'グループを開いて項目を選ぶと、すぐに確認できます。',
     relatedCount: '関連項目{{count}}件',
     definition: '定義の確認',
     change: '変更提案',

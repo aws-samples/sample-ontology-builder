@@ -114,7 +114,7 @@ export default {
       inFlow: '질문이 이 말을 쓰면 그때 묻습니다. 미리 정해 두어도 됩니다.',
       quiet: '승인된 데이터 설명이 이 말을 정의하고 있어 어느 쪽이든 답은 그대로입니다.',
     },
-    groupGuide: '묶음을 펼쳐 항목을 선택하세요. 오른쪽에서 바로 검토할 수 있습니다.',
+    groupGuide: '묶음을 펼쳐 항목을 고르면 바로 검토할 수 있습니다.',
     relatedCount: '관련 항목 {{count}}건',
     definition: '정의 확인',
     change: '변경 제안',

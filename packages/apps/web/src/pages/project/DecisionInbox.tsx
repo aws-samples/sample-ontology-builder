@@ -417,10 +417,12 @@ function DecisionInboxSession({
         )}
 
         {list.isError && <LoadError error={list.error} onRetry={() => void list.refetch()} />}
-        <div className="decision-inbox-notice">
-          <Info size={15} aria-hidden="true" />
-          <p>{t(filterTarget ? 'worklist.budget' : 'worklist.groupGuide')}</p>
-        </div>
+        {filterTarget && (
+          <div className="decision-inbox-notice">
+            <Info size={15} aria-hidden="true" />
+            <p>{t('worklist.budget')}</p>
+          </div>
+        )}
         {!data && !list.isError && <DecisionInboxSkeleton />}
         {data?.items.length === 0 && !current && (
           <p>
@@ -461,6 +463,9 @@ function DecisionInboxSession({
                 tabIndex={0}
                 aria-busy={list.isFetching || undefined}
               >
+                {data?.items.some((item) => (item.group?.count ?? 1) > 1) && (
+                  <p className="decision-list-guide">{t('worklist.groupGuide')}</p>
+                )}
                 <ul>
                   {data?.items.map((decision, row) => {
                     const item = presentation(decision);
@@ -722,42 +727,35 @@ function DecisionInboxSession({
             )}
           </div>
         )}
-        {!data && !list.isError && (
-          <div className="decision-inbox-pagination" aria-hidden="true">
-            <span className="decision-skeleton-line short" />
-          </div>
-        )}
-        {data && (
+        {data && (offset > 0 || data.next != null) && (
           <nav className="decision-inbox-pagination" aria-label={t('worklist.pagination')}>
             <span>{range}</span>
-            {(offset > 0 || data.next != null) && (
-              <div className="decision-pagination-controls">
-                <Button
-                  variant="secondary"
-                  aria-label={t('registry.first')}
-                  disabled={!offset || list.isFetching}
-                  onClick={() => setOffset(0)}
-                >
-                  <ChevronsLeft size={15} aria-hidden="true" />
-                  <span className="decision-first-label">{t('registry.first')}</span>
-                </Button>
-                <Button
-                  variant="secondary"
-                  aria-label={t('previous')}
-                  disabled={!offset || list.isFetching}
-                  onClick={() => setOffset(Math.max(0, offset - 20))}
-                >
-                  <ChevronLeft size={15} aria-hidden="true" />
-                </Button>
-                <Button
-                  disabled={data.next == null || list.isFetching}
-                  onClick={() => setOffset(data!.next!)}
-                >
-                  {t('registry.next')}
-                  <ChevronRight size={15} aria-hidden="true" />
-                </Button>
-              </div>
-            )}
+            <div className="decision-pagination-controls">
+              <Button
+                variant="secondary"
+                aria-label={t('registry.first')}
+                disabled={!offset || list.isFetching}
+                onClick={() => setOffset(0)}
+              >
+                <ChevronsLeft size={15} aria-hidden="true" />
+                <span className="decision-first-label">{t('registry.first')}</span>
+              </Button>
+              <Button
+                variant="secondary"
+                aria-label={t('previous')}
+                disabled={!offset || list.isFetching}
+                onClick={() => setOffset(Math.max(0, offset - 20))}
+              >
+                <ChevronLeft size={15} aria-hidden="true" />
+              </Button>
+              <Button
+                disabled={data.next == null || list.isFetching}
+                onClick={() => setOffset(data!.next!)}
+              >
+                {t('registry.next')}
+                <ChevronRight size={15} aria-hidden="true" />
+              </Button>
+            </div>
           </nav>
         )}
       </div>

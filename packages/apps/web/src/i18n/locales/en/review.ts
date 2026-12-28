@@ -126,7 +126,7 @@ export default {
       inFlow: 'A question using this term asks it then. You can also decide now.',
       quiet: 'An approved data description defines this term, so answers stay the same either way.',
     },
-    groupGuide: 'Expand a group and select an item to review it on the right.',
+    groupGuide: 'Expand a group and pick an item to review it.',
     relatedCount: '{{count}} related items',
     definition: 'Definition review',
     change: 'Proposed change',

@@ -116,6 +116,11 @@
   outline: 1px solid var(--brand);
   outline-offset: -2px;
 }
+.decision-inbox-list > .decision-list-guide {
+  padding: 10px 14px 4px;
+  font-size: 11px;
+  line-height: 1.6;
+}
 .decision-inbox-list ul {
   list-style: none;
   margin: 0;
@@ -423,6 +428,9 @@
   .decision-list-heading {
     min-height: 34px;
     padding: 7px 10px;
+  }
+  .decision-inbox-list > .decision-list-guide {
+    display: none;
   }
   .decision-inbox-list button {
     padding: 9px 8px;
