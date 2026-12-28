@@ -999,6 +999,8 @@ export default {
     "Ontop's SQL reads {{value0}}, which is not in the mapping.",
   'Ontop의 SQL이 {{value0}}에 없는 컬럼을 읽습니다: {{value1}}':
     "Ontop's SQL reads columns not in {{value0}}: {{value1}}",
+  '질문에서 읽은 조건 가운데 이 경로의 SQL에 없는 것이 있어 이 답을 쓰지 않았습니다.':
+    "This path's SQL leaves out a condition read from the question, so its answer was not used.",
   'Ontop의 SQL에 있던 조인이나 조건이 실행할 SQL에서 빠졌습니다.':
     "A join or condition in Ontop's SQL is missing from the SQL to run.",
   '질문이 고르지 않은 {{value0}}을(를) 읽었습니다.':

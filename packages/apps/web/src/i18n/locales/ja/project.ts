@@ -498,7 +498,10 @@ export default {
         no_simpler_way: 'より単純な計算方法が見つからない',
       },
       sparql: { construct_missing: '行どうしを比べる計算がSPARQLにない' },
-      answer: { asked_unshown: '質問が求めた表示を結果が示していない' },
+      answer: {
+        asked_unshown: '質問が求めた表示を結果が示していない',
+        condition_unread: '質問から読み取った条件がSQLにない',
+      },
     },
   },
   passedOn: {

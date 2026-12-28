@@ -514,7 +514,10 @@ export default {
         no_simpler_way: 'No simpler calculation found',
       },
       sparql: { construct_missing: 'The SPARQL lacks the row-to-row calculation asked' },
-      answer: { asked_unshown: 'The result does not show what the question asked for' },
+      answer: {
+        asked_unshown: 'The result does not show what the question asked for',
+        condition_unread: 'A condition read from the question is not in the SQL',
+      },
     },
   },
   passedOn: {

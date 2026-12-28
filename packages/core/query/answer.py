@@ -249,6 +249,7 @@ from core.query.spec_result import says_nothing as _says_nothing
 from core.query.spec_result import zero as _zero
 from core.query.spec_running import plans, spec_runs
 from core.query.terms import grounded_options
+from core.query.unread_conditions import CONDITION_UNREAD, UNREAD_SAID, unread
 from core.query.untold_values import Given
 from core.query.value_gaps import unnumbered, with_said
 from core.query.value_probe import (
@@ -5654,6 +5655,7 @@ def _cascade(
 
     # A later path reads the newest data as measured (fresh), as the QuerySpec compiled.
     seen = fresh(snapshot) if fresh is not None else snapshot
+    was_given = partial(_was_given, seen, question, today, history, answered, chosen)
     used = first.spec.used_terms if first.spec else []
     periods, stated = _periods_on(snapshot, first, question, today)
     from core.query.fallback_columns import clarified_outputs
@@ -5761,6 +5763,26 @@ def _cascade(
                 passed.append(
                     Fallthrough(
                         engine=path.engine, kind=CONSTRUCT_MISSING, reason=missed, sql=got.sql
+                    )
+                )
+                continue
+            # An SQL reading nowhere a condition the QuerySpec path read in the question counts
+            # the rows the question leaves out: never the answer, whether or not a path after it
+            # answers.
+            if (
+                got.status == "answered"
+                and path.engine == "ontop"
+                and first.spec is not None
+                and (left_out := unread(seen, first.spec, fell, was_given, got.sql, got.source))
+            ):
+                log.info("answer.condition_unread conditions=%s", len(left_out))
+                passed.append(
+                    Fallthrough(
+                        engine=path.engine,
+                        kind=CONDITION_UNREAD,
+                        code=CONDITION_UNREAD,
+                        reason=UNREAD_SAID,
+                        sql=got.sql,
                     )
                 )
                 continue

@@ -494,7 +494,10 @@ export default {
         no_simpler_way: '더 단순한 계산 방법을 찾지 못함',
       },
       sparql: { construct_missing: '행끼리 비교하는 계산이 SPARQL에 없음' },
-      answer: { asked_unshown: '질문이 보여 달라고 한 것을 결과가 보이지 않음' },
+      answer: {
+        asked_unshown: '질문이 보여 달라고 한 것을 결과가 보이지 않음',
+        condition_unread: '질문에서 읽은 조건이 SQL에 없음',
+      },
     },
   },
   passedOn: {
