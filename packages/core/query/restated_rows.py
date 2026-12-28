@@ -817,6 +817,8 @@ class _Reader:
         if c.items:
             kind = "all" if c.all_of else "any" if c.any_of else "none"
             return Group(kind, tuple(self._condition(x, start) for x in c.items))
+        if c.thing_rows is not None:
+            return self._required(c.thing_rows, start)
         d = self.held.get(c.definition or "")
         if d is not None and d.kind == "condition":
             if d.rows_in:  # decided by the rows of each thing: those, and its own condition

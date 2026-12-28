@@ -304,7 +304,7 @@ def _of_held(held: HeldDefinition) -> Form:
 
 
 def _computed_as(held: HeldDefinition) -> Form:
-    if held.kind == "condition" and held.condition is not None and not held.rows_in:
+    if held.kind == "condition" and held.condition is not None and not held.of_things():
         return Form("rows", held.table, condition=held.condition)
     if held.figure is not None and (column := held.figure.column) is not None and not column.via:
         return Form("column", column.table, column=column.column)

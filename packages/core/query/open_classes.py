@@ -67,7 +67,7 @@ def with_told(d: HeldDefinition, terms: Iterable[TermKnowledge]) -> HeldDefiniti
         for c in d.open_classes
         if (held := given.get(name := _called(c.name))) is not None
         and (held.whole and held.table == d.table)
-        and (held.condition is not None and not held.rows_in)
+        and (held.condition is not None and not held.of_things())
     }
     if not told:
         return d

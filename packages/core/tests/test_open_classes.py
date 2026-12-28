@@ -584,6 +584,7 @@ def test_a_class_is_told_by_the_condition_a_person_gave_its_name():
         person("Lower", limit_),
         # Decided by the rows of another table: no condition of one row, as a class is.
         person("Low", limit_, rows_in=[{"table": "care.visit", "filters": []}]),
+        person("Low", {"any_of": [limit_, {"thing_rows": {"table": "care.visit"}}]}),
         person("Low", limit_, source="glossary"),
         person("Low", None, source="document:guide").model_copy(update={"held": documents}),
     ):

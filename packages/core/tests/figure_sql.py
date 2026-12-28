@@ -3,7 +3,7 @@
 spec's JSON, said as the model says it now."""
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from typing import Any
 
 from pydantic import TypeAdapter
@@ -45,12 +45,24 @@ def as_written(wrote: Mapping[str, Any], names: Mapping[str, str] | None = None)
     return said | ({"through": sql.roles()} if sql.through else {})
 
 
+# What a reading that holds a thing to a number of its rows is asked once, of which month they are:
+# one that writes the same again has answered that they are of none alone.
+OF_NO_MONTH = frozenset({"anew: of each"})
+
+
 def held_to_words(
-    view: Any, d: DocumentDefinition, named: Sequence[DocumentDefinition], wrote: Any, *more: Any
+    view: Any,
+    d: DocumentDefinition,
+    named: Sequence[DocumentDefinition],
+    wrote: Any,
+    rules: Sequence[Any] = (),
+    headings: Mapping[str, str] | None = None,
+    answered: Set[str] = OF_NO_MONTH,
 ) -> Any:
     """`dc.held_to_words` of a reading that quotes the definition's own first words as the clause
     that says how it is computed (`says_how`), where it names none itself."""
-    return dc.held_to_words(view, d, named, _saying(wrote, d.word, dc.own_words(d)), *more)
+    said = _saying(wrote, d.word, dc.own_words(d))
+    return dc.held_to_words(view, d, named, said, rules, headings, answered)
 
 
 def answered(request: Mapping[str, Any], wrote: Mapping[str, Any]) -> dict[str, Any]:

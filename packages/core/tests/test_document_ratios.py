@@ -5,6 +5,7 @@ its ovens, in the three languages; what is held is computed on rows and compared
 counted by hand."""
 
 import pytest
+from figure_sql import OF_NO_MONTH
 from test_calculation_reading import (
     TO_LEFT,
     TO_MET,
@@ -378,7 +379,7 @@ ALL_HOURS = "COUNT(hours.*)"
 def told_over_itself(d: DocumentDefinition, wrote: dict, view=BAKERY) -> bool:
     """Whether a reading is told that a number of it is one over itself, and nothing else."""
     said = {"says_how": d.quotes[0], "left_out": [left_out(q) for q in d.quotes[1:]]}
-    found = dc.held_to_words(view, d, [], wrote | said)
+    found = dc.held_to_words(view, d, [], wrote | said, answered=OF_NO_MONTH)
     told = [f.code for f in found] if isinstance(found, list) else []
     assert told in ([], ["over_itself"]), found
     return bool(told)

@@ -159,6 +159,7 @@ def told(form: dict | None, *metrics: MetricKnowledge) -> tuple[list[str], list[
 
 EITHER = {"any_of": [of("mark", "=", "bad"), of("seal", "=", "broken")]}
 MANY = {"table": LINE, "aggregation": "count", "op": ">=", "value": 2, "within": "ever"}
+OF_LINES = {"thing_rows": {**MANY, "subject": CRATE}}
 BAD = metric("bad", "count_distinct", "crate_no", ("mark", "=", "bad"))
 COUNT = {"aggregation": "count", "table": CRATE}
 KILOS = {"column": {"table": CRATE, "column": "kilos"}}
@@ -269,6 +270,11 @@ def test_a_word_decided_by_the_rows_of_each_thing_too():
         assert told(rows_of(condition, rows_in=[MANY]), BAD) == ([], [], ["bad"])
     worn = rows_of(of("mark", "=", "worn"), rows_in=[MANY])
     assert told(worn, BAD) == ([], ["bad"], [])
+    # As one condition among those of the crate it is told so too.
+    for beside_, found in (("bad", ([], [], ["bad"])), ("worn", ([], ["bad"], []))):
+        both = {"all_of": [of("mark", "=", beside_), OF_LINES]}
+        assert told(rows_of(both), BAD) == found
+    assert told(rows_of({"any_of": [of("mark", "=", "worn"), OF_LINES]}), BAD) == ([], [], ["bad"])
 
 
 BAD_KILOS = metric("heavy", "sum", "kilos", ("mark", "=", "bad"))
@@ -981,6 +987,8 @@ def test_one_figure_taken_in_one_place_is_computed_as_the_word_is_defined():
         (rows_of(of("late_h", ">", "1")), True),
         (rows_of(of("mark", "=", "bad"), rows_in=[MANY]), True),
         (rows_of(None, rows_in=[MANY]), True),
+        (rows_of({"any_of": [of("mark", "=", "bad"), OF_LINES]}), True),
+        (rows_of({"all_of": [of("mark", "=", "bad"), OF_LINES]}), True),
         (figure_of(late(of("late_h", ">", "1"))), True),
         (rows_of(of("mark", "in", ["bad"])), False),
         (figure_of(late(of("mark", "in", ["bad"]))), False),

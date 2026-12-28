@@ -278,8 +278,7 @@ def test_the_one_class_a_word_is_the_name_of_is_the_rows_it_means(language):
     # Called otherwise, or beside another, it is a class, and one of every row is none.
     named = [{"name": word.word, "condition": limit}, {"name": "x", "condition": limit}]
     for classes in (named[1:], named, named[::-1]):
-        [(_, why)] = open_for(word, one | {"classes": classes})
-        assert why == "operation"
+        assert "miscalled" in faults(word, one | {"classes": classes})
     for every_row in ({}, {"condition": "TRUE"}):
         [fault] = read_as(word, one | {"classes": [{"name": word.word} | every_row]})
         assert "a class of every row tells no row from another" in fault.said

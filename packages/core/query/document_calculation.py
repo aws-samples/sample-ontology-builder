@@ -79,7 +79,12 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   beside it (`_but_for_relations`), and stands while they do;
 - a number of each thing by itself, made of its many rows ("hot when its average heat is over
   80"), is gathered by the column of the thing the words give it to, and by no other that the
-  same rows are of (core.query.document_things);
+  same rows are of (core.query.document_things). Where the words tell the thing anew each month,
+  it is by the rows of that month alone, told by the date of theirs that the words name, and which
+  month is meant is the question's to say (`_told_anew`): a reading that holds a thing to a number
+  and says nothing of it is asked once;
+- how a thing stood on a day ("boarded up on the first night of winter") is read of no table that
+  keeps only how each stands now (`_on_a_day`): the definition stays its words;
 - a second reading, made with no sight of the first, computes the same (core.query.
   same_figures). Two readings can be wrong alike, so this is asked last, never alone. A share
   of its whole that one of them tells in hundreds is one thing (`_one_share`). Where one of the
@@ -163,12 +168,18 @@ from core.query.document_ratios import (
 )
 from core.query.document_statements import folded, written
 from core.query.document_things import (
+    Anew,
     Gathered,
     Words,
+    by_all,
     come_to,
     gathered,
+    in_place,
+    of_the_row,
     one_thing,
     rows_alike,
+    told_by_name,
+    told_by_numbers,
 )
 from core.query.held import HeldDefinition, OpenClass, Since
 from core.query.in_force import only_from
@@ -188,6 +199,7 @@ from core.query.spec import (
     CASE_BRANCHES,
     SPREADS,
     Case,
+    ColumnRef,
     ColumnsCompared,
     Condition,
     ConditionTree,
@@ -217,7 +229,6 @@ from core.query.written_sql import (
     Reader,
     Through,
     any_or_none,
-    limit_of,
     of_their_parts,
     told_as,
     yes_or_no,
@@ -435,7 +446,7 @@ def takes_as_held(snapshot: KnowledgeSnapshot, read: ReadCalculation, of: ReadCa
     if other.figure is not None:
         made = (x for part in held.each_part() for _, x in _walk(part))
         return any(isinstance(x, Expression) and figures_alike(x, other.figure, days) for x in made)
-    if other.rows_in or other.over is not None:
+    if other.of_things() or other.over is not None:
         return alike(snapshot, held, other)
     whens = [b.when for b in other.labels.branches] if other.labels is not None else []
     kept = [other.condition] if other.condition is not None else whens
@@ -456,7 +467,7 @@ def _own_rows(held: HeldDefinition, other: HeldDefinition) -> list[Condition | C
 def _of_many_rows(held: HeldDefinition) -> Iterator[list[Measure]]:
     """The numbers of many rows a calculation is made of, each the last of its measures: its own
     and what their formulas put together, those of each thing, and what the rows its things are
-    kept by come to."""
+    held to come to."""
     for made in (held.measures, held.over.measures if held.over is not None else []):
         for n, m in enumerate(made):
             yield made[: n + 1]
@@ -464,7 +475,7 @@ def _of_many_rows(held: HeldDefinition) -> Iterator[list[Measure]]:
                 if isinstance(part, FigureFormula) and part.op is not None and part.reads():
                     of = Derived(op="formula", of=part.reads()[0], formula=part)
                     yield [*made[:n], m.model_copy(update={"derive": of})]
-    for rows in held.rows_in:
+    for rows in held.of_things():
         if rows.having is not None:
             made = come_to(rows.table, rows.having)
             yield [
@@ -482,7 +493,7 @@ def _keeps(held: HeldDefinition, c: Condition | ConditionTree, days: Set[tuple[s
     beside: list[Sequence[Condition | ConditionTree]] = [
         m.filters for part in held.each_part() for _, m in _walk(part) if isinstance(m, Measure)
     ]
-    beside += [rows.filters for rows in held.rows_in]
+    beside += [rows.filters for rows in held.of_things()]
     whens = [b.when for b in held.labels.branches] if held.labels is not None else []
     beside += [
         x.all_of if isinstance(x, ConditionTree) and x.all_of else [x]
@@ -551,13 +562,19 @@ def _of_each_or_of_one(
 def alone(held: HeldDefinition) -> QuerySpec:
     """A spec of `held` and nothing else: its measures (over the query of each thing they are
     made of), or a figure averaged, a condition's rows counted and the rows of each class
-    counted on its table."""
+    counted on its table. Of one told anew of each month the rows it is told by, month by month:
+    none of them says which it is of the thing's own row."""
     dimensions = []
+    table = held.table
+    if held.anew is not None:
+        of_one = next(r for r in held.of_things() if r.date is not None)
+        table, day = of_one.table, of_one.date or ""
+        dimensions = [Dimension(table=table, column=day, time_grain=held.anew, label=held.anew)]
     if held.kind == "measures":
         measures = held.measures
     elif held.labels is not None:
-        dimensions = [Dimension(table=held.table, label=held.term, labels=held.labels)]
-        measures = [Measure(aggregation="count", table=held.table, label="n")]
+        dimensions.append(Dimension(table=table, label=held.term, labels=held.labels))
+        measures = [Measure(aggregation="count", table=table, label="n")]
     elif held.kind == "figure":
         measures = [
             Measure(aggregation="avg", table=held.table, expression=held.figure, label=held.term)
@@ -567,7 +584,7 @@ def alone(held: HeldDefinition) -> QuerySpec:
         measures = [
             Measure(
                 aggregation="count",
-                table=held.table,
+                table=table,
                 filters=kept,
                 rows_in=held.rows_in,
                 label=held.term,
@@ -695,6 +712,19 @@ class Class(BaseModel):
         return bool((self.typical or "").strip())
 
 
+class ToldAnew(BaseModel):
+    """That the words tell what EACH tells of a thing anew, by its rows of one month alone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    quote: str = Field(description="the clause that says so, copied exactly from the words")
+    each: Literal["day", "week", "month", "quarter", "year"]
+    dates: list[str] = Field(
+        description="for each table whose rows EACH gathers, its date that says which month (or "
+        "day, week) a row is of, table.column"
+    )
+
+
 class Record(BaseModel):
     """One reading of a definition as the model writes it (`record_calculation`)."""
 
@@ -715,6 +745,21 @@ class Record(BaseModel):
         description="only where the words say that of the several rows of one thing one counts, "
         "the last or the first of them or one of those written twice: which. All else is written "
         "as if the table held that row alone",
+    )
+    # So with these: what is written is of the rows of one month, or of now.
+    anew: ToldAnew | None = Field(
+        default=None,
+        description="only of a condition or of classes told by EACH, where the words tell them of "
+        "a thing anew for each month (or day, week, quarter, year), by its rows of that one alone: "
+        "`a hut is lively each month by that month's stays`. All else is written as if the tables "
+        "held one such month; which one is the question's to say",
+    )
+    on_a_day: str | None = Field(
+        default=None,
+        description="only where the words tell which rows are meant as they stood on a day "
+        "(`huts boarded up on the first night of winter`), and the table keeps what is so of each "
+        "now, with no row for each day: the clause that says the day, copied exactly. A condition "
+        "on what is so now does not say what was so on that day",
     )
     figure: str | None = Field(
         default=None, description="of a figure: the number of one row, one SQL expression"
@@ -834,8 +879,9 @@ class Reading:
     free: frozenset[Decimal] = frozenset()
     # The numbers of its lengths of time as it wrote them (the 24 of INTERVAL '24' HOUR).
     lengths: frozenset[Decimal] = frozenset()
-    # Of a condition, what a number of each thing by itself is held against; and the number of
-    # each that the measures are made of.
+    # What a condition, or those of its classes, hold a number of each thing by itself to, by the
+    # places they leave for them (written_sql.limit_of); and the number of each that the measures
+    # are made of.
     limits: tuple[Limit, ...] = ()
     over: Each | None = None
     # The one row of each thing that all of it is of.
@@ -844,6 +890,8 @@ class Reading:
     kept_in: frozenset[str] = frozenset()
     # The columns it names for parts of dates, each with the date it is of.
     dates: document_dates.Dates = field(default_factory=dict)
+    # The dates that say of which month the rows of each thing are, of one told anew.
+    dated_by: tuple[ColumnRef, ...] = ()
 
     def columns(self) -> list[tuple[str, str]]:
         """Each column it reads, by its table, once and in order: of a part of a date the date's
@@ -858,7 +906,8 @@ class Reading:
     def parts(self) -> list[BaseModel]:
         """What it computes, to be walked."""
         one = (self.figure, self.condition, self.labels, self.over, self.one_row)
-        return [x for x in (*one, *self.limits, *self.measures) if x is not None]
+        every = (*one, *self.limits, *self.measures, *self.dated_by)
+        return [x for x in every if x is not None]
 
     def of_many(self) -> list[Sequence[Measure]]:
         """The numbers of many rows it computes, with those they are made of: its own, those of
@@ -876,14 +925,11 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
     if record.one_row is not None:
         reader.one_row = document_one_row.read(reader, record.one_row)
     figure = condition = labels = None
-    limits: list[Limit] = []
     measures: list[Measure] = []
     if record.kind == "figure" and record.figure:
         figure = reader.number(record.figure)
     elif record.kind == "condition" and record.condition:
-        condition, limits = reader.things(record.condition)
-        if (leaf := next(things_asked(condition), None)) is not None:
-            raise NotComputed(limits[limit_of(leaf)].of.sql)
+        condition, _ = reader.things(record.condition)
     elif record.kind == "condition" and reader.one_row is not None:
         pass  # the rows it means are the one of each thing
     elif record.kind == "classes" and record.classes:
@@ -901,7 +947,7 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
         frozenset(reader.numbers),
         frozenset(reader.free),
         frozenset(reader.lengths),
-        tuple(limits),
+        tuple(reader.limits),
         reader.over,
         reader.one_row,
         dates=dict(reader.dates),
@@ -925,7 +971,7 @@ def _labels(reader: Reader, classes: Sequence[Class]) -> Labels:
     if len(classes) - (rest is not None) > CASE_BRANCHES:
         raise NotComputed(f"more than {CASE_BRANCHES} classes")
     return Labels(
-        branches=[LabelBranch(label=c.name, when=reader.rows(c.condition or "")) for c in told],
+        branches=[LabelBranch(label=c.name, when=reader.among(c.condition or "")) for c in told],
         otherwise=rest,
     )
 
@@ -1135,7 +1181,8 @@ _READINGS = 3
 # say, whoever reads them, and a repeated subject's weight is never taken from a majority. Any
 # other is of the writing (a number no words write, SQL that does not read), told once and not
 # mended: another reading may write it. One that says the words tell no rows, and writes some
-# all the same, has said what they are. And a word that lists two others has no number of its own.
+# all the same, has said what they are. A word that lists two others has no number of its own; and
+# what stood so on a day is read of no table that keeps what is so now.
 _SETTLED = frozenset(
     {
         "open",
@@ -1145,6 +1192,7 @@ _SETTLED = frozenset(
         "pair_weight_unconfirmed",
         "only_filled",
         "words_listed",
+        "on_a_day",
     }
 )
 
@@ -1341,8 +1389,9 @@ def _ruled_by(of: Sequence[ReadCalculation]) -> dict[str, Any]:
 def _ever(read: ReadCalculation) -> int:
     """How many of the rows a reading keeps things by it says count whenever they are of: of
     two alike, the one that takes less for the words' own is held."""
-    rows = (read.held or {}).get("rows_in", [])
-    return sum(r["within"] == "ever" for r in rows)
+    if read.held is None:
+        return 0
+    return sum(r.within == "ever" for r in HeldDefinition.model_validate(read.held).of_things())
 
 
 def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool:
@@ -1361,7 +1410,14 @@ def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool
             return False
         each, theirs = ([_rows_counted(view, m) for m in x.measures] for x in (a.over, b.over))
         return measures_alike(one, other, days, (each, theirs))
-    if a.table != b.table or not rows_alike(a.rows_in, b.rows_in, days):
+    if a.table != b.table or a.anew != b.anew:
+        return False
+    if any(any(True for _ in things_asked([x.condition, x.labels])) for x in (a, b)):
+        by_numbers = told_by_numbers(_as_conditions(a), _as_conditions(b), days)
+        if by_numbers is None:
+            return False
+        a, b = by_numbers
+    if not rows_alike(a.rows_in, b.rows_in, days):
         return False
     if a.rows_in and (a.condition is None or b.condition is None):
         return a.condition is b.condition
@@ -1372,6 +1428,16 @@ def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool
         return figures_alike(a.figure, b.figure, days)
     assert a.condition is not None and b.condition is not None
     return conditions_alike(a.condition, b.condition, days)
+
+
+def _as_conditions(d: HeldDefinition) -> HeldDefinition:
+    """A definition with the rows elsewhere it keeps every thing by among the conditions of the
+    thing: the same, as a reading that writes them there has it."""
+    if not d.rows_in:
+        return d
+    own = [] if d.condition is None else [d.condition]
+    every = [*own, *(ConditionTree(thing_rows=rows) for rows in d.rows_in)]
+    return d.model_copy(update={"condition": ConditionTree(all_of=every), "rows_in": []})
 
 
 def _from_one_day(a: HeldDefinition, b: HeldDefinition) -> bool:
@@ -1702,7 +1768,8 @@ def _but_for_its_word(
     if record.from_day is not None:
         note = LeftOut(quote=record.from_day.quote, why="note")
         done |= {"from_day": None, "left_out": [*record.left_out, note]}
-    whole = held_to_words(view, d, named, {**wrote, **done}, rules, headings)
+    # (Of which rows a number of each thing is, one that holds it is asked itself.)
+    whole = held_to_words(view, d, named, {**wrote, **done}, rules, headings, {_ANEW})
     if not isinstance(whole, ReadCalculation) or whole.held is None:
         return ""
     return "rule" if marked else "day"
@@ -1768,7 +1835,7 @@ def _sent_back(wrote: dict[str, Any], faults: Sequence[Fault], n: int) -> list[d
 # Which checks these are, kept with what they hold (ReadCalculation.checks). One more with every
 # change to them: what was held by the ones before is then read again, and stands over no reading
 # made since (core.query.read_again, application.knowledge.kept_definitions).
-CHECKS = 3
+CHECKS = 4
 
 
 def held_to_words(
@@ -1840,12 +1907,36 @@ def held_to_words(
         return of_several
     if (lack := _with_one_row(reading)) is not None:
         return ReadCalculation(why="open", lacks=[lack, *limits], written_with=written_with)
+    # (Which month or which day is meant a rule left to the question may tell as well.)
+    everything = "\n".join([theirs, *(r.words() for r in rules)])
+    stood, off_its_day = _on_a_day(view, reading, everything, answered)
+    if stood:
+        lacks = [CalculationLack(name=stood, why="operation"), *limits]
+        return ReadCalculation(why="on_a_day", lacks=lacks, written_with=written_with)
+    anew, unsaid_of = _told_anew(view, reading, everything, answered)
+    if isinstance(anew, str):
+        lacks = [CalculationLack(name=anew, why="operation"), *limits]
+        return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
+    if anew is not None:
+        by = tuple(ColumnRef(table=table, column=day) for table, day in anew.dates.items())
+        reading = replace(reading, dated_by=by)
     view = with_parts(view, {name for _, name in reading.dates})
     words = Words(d.word, own_words(d), theirs, whole)
     things = None
     if reading.limits or reading.over is not None:
+        labels = reading.labels
+        own = reading.condition
+        if labels is not None:
+            own = ConditionTree(all_of=[b.when for b in labels.branches])
         things = gathered(
-            view, reading.limits, reading.condition, reading.over, reading.measures, words
+            view,
+            reading.limits,
+            own,
+            reading.over,
+            reading.measures,
+            words,
+            classes=labels is not None,
+            anew=anew,
         )
         if things.lacks is None and record.from_day is not None:
             # Whether the day is the thing's or each of its rows' own is not told by its date.
@@ -1866,6 +1957,8 @@ def held_to_words(
     # Of rows gathered as the words do not say there is no calculation: all that is wrong with
     # what was written is told at once.
     astray = [] if things is None else [Fault(*told) for told in things.told]
+    if things is not None and not astray:
+        reading, things = _with_rows(reading, things, anew)
     astray += _one_row_astray(view, reading, words, [*map(own_words, (d, *named)), *done])
     since, undated = _from_day(view, reading)
     held = None if astray else _held(view, d, named, reading, things, since)
@@ -1912,7 +2005,8 @@ def held_to_words(
         *_off_its_unit(view, reading, known),
         *([] if held is None else _names(view, d, named, reading, held)),
         *_called(reading, whole),
-        *_called_by_two(view, reading, answered),
+        # (A limit whose rows are gathered by no thing is told from no other.)
+        *([] if astray else _called_by_two(view, reading, answered)),
         *_rest(reading, whole),
         *_values(view, d, named, reading, known, meant, [r.quote or r.says for r in carried]),
         *_dates_unsaid(reading, known, answered),
@@ -1920,6 +2014,8 @@ def held_to_words(
         *_of_another(view, (d, *named), reading, rules, use, named_codes),
         *_unheld(view, reading),
         *undated,
+        *unsaid_of,
+        *off_its_day,
         *astray,
         *_ever_unsaid(reading, whole),
         # (Of rows gathered by no thing, what they come to is not told.)
@@ -1958,6 +2054,150 @@ def held_to_words(
             return ReadCalculation(why="pair_unverified", written_with=written_with)
         result.pair = pair
     return result
+
+
+def _with_rows(reading: Reading, things: Gathered, anew: Anew | None) -> tuple[Reading, Gathered]:
+    """A reading with the rows elsewhere that its limits keep things by, each where the limit
+    stands among other conditions, and beside it those that every thing is kept by. Of one told
+    anew of each month there are none of these: which month is said of a condition of the row."""
+    condition, labels = reading.condition, reading.labels
+    every = by_all(labels if labels is not None else condition, things.rows_in)
+    if condition is not None:
+        condition = in_place(condition, things.rows_in)
+    if labels is not None:
+        labels = in_place(labels, things.rows_in)
+    if anew is not None and every:
+        rows = [ConditionTree(thing_rows=x) for x in every]
+        own = [condition] if condition is not None else []
+        if isinstance(condition, ConditionTree) and condition.all_of:
+            own = condition.all_of
+        condition, every = ConditionTree(all_of=[*own, *rows]), []
+    reading = replace(reading, condition=condition, labels=labels)
+    return reading, replace(things, rows_in=tuple(every))
+
+
+# What is asked of what EACH tells of a thing: of which of its rows it is.
+_ANEW = "anew: of each"
+
+
+def _told_anew(
+    view: KnowledgeSnapshot, reading: Reading, words: str, answered: Set[str]
+) -> tuple[Anew | str | None, list[Fault]]:
+    """Of each of which the words tell anew what EACH tells of a thing (Record.anew), by the dates
+    of its rows, with what of it does not hold; the clause itself, where no spec has it: a quarter
+    or a year of a thing's rows, and rows of no date of their own. Where a thing is held to a
+    number and the reading does not say that it is told anew, it is asked once: "three stays or
+    more" of a month is not so of a year."""
+    said, limits = reading.record.anew, reading.limits
+    if said is None:
+        told = dict.fromkeys(x.of.sql for x in limits if not (any_or_none(x) or x.of.ever))
+        if not told or _ANEW in answered:
+            return None, []
+        asked = (
+            f"a thing is told by a number of its rows, {'; '.join(told)}, and nothing says of "
+            "which rows. Where the words, or a rule, tell it of a thing anew for each month (or "
+            "day, or week) by the rows of that one alone, say so in `anew`. Where they do not, "
+            "write the same again"
+        )
+        return None, [Fault("anew_unsaid", asked, frozenset({_ANEW}))]
+    if not limits:
+        told_of_none = (
+            "`anew` is of what EACH tells of a thing, in a condition or in classes, and there is "
+            "none here. Which month or day the rows of a number are of is the question's to say: "
+            "omit it"
+        )
+        return None, [Fault("anew_of_none", told_of_none)]
+    clause = said.quote.strip()
+    if not clause or not _written_in(clause, _flat(words)):
+        return None, [Fault("misquoted", f"`anew` quotes what the words do not say: {clause!r}")]
+    if any(x.of.ever for x in limits):
+        both = (
+            "what stands third in EACH says that every row counts, whenever it is of, and `anew` "
+            f"that those of one {said.each} alone do: it is one or the other"
+        )
+        return None, [Fault("anew_ever", both)]
+    if said.each == "quarter" or said.each == "year":
+        return clause, []
+    dates, faults = _dates_of_each(view, reading, said, words, answered)
+    if dates is None:
+        return clause, []
+    return (None, faults) if faults else (Anew(said.each, dates), [])
+
+
+def _dates_of_each(
+    view: KnowledgeSnapshot,
+    reading: Reading,
+    said: ToldAnew,
+    words: str,
+    answered: Set[str],
+) -> tuple[dict[str, str] | None, list[Fault]]:
+    """By each table whose rows EACH gathers the date that says which month a row of it is of, as
+    `anew` names it or as the only one it has; None where one has none. Of several that the words
+    do not name the one meant is asked."""
+    reader = Reader(view, reading.record.through)
+    rows = dict.fromkeys(m.table for x in reading.limits for m in x.of.figures() if m.table)
+    names = {t.id: t.name for t in view.tables}
+    dates: dict[str, str] = {}
+    for one in said.dates:
+        try:
+            at = reader.column(one)
+        except (NotRead, NotComputed) as unread:
+            return {}, [Fault("anew_undated", f"a date in `anew` is not read: {unread}")]
+        no_date = at.table not in rows or told_as(view, at.table, at.column) is None
+        if no_date or dates.setdefault(at.table, at.column) != at.column:
+            of = ", ".join(names[t] for t in rows)
+            told = f"`dates` of `anew` holds one date of each table EACH gathers the rows of ({of})"
+            return {}, [Fault("anew_undated", f"{told}, and {one} is none of those")]
+    faults = []
+    for table in rows:
+        columns = [c.name for c in view.table(table).columns]
+        those = [c for c in columns if told_as(view, table, c) is not None]
+        if not those:
+            return None, []
+        if len(those) > 1 and table not in dates:
+            told = f"`dates` of `anew` names no date of {names[table]}, which has several: "
+            faults.append(Fault("anew_undated", told + ", ".join(those)))
+            continue
+        day = dates.setdefault(table, those[0])
+        others = [c for c in those if c != day]
+        asked = f"anew: {table}.{day}"
+        if others and asked not in answered and not told_by_name(view, table, day, others, [words]):
+            told = (
+                f"{names[table]} has more dates than {day} ({', '.join(others)}), and the words do "
+                f"not name the one that says which {said.each} a row is of. Where they do not say, "
+                "ask it in `missing`. Where they do, in other words, write the same again"
+            )
+            faults.append(Fault("anew_date", told, frozenset({asked})))
+    return dates, faults
+
+
+# What is asked of rows told as they stood on a day, of a table with a row for each day.
+_STOOD = "on a day: of which table"
+
+
+def _on_a_day(
+    view: KnowledgeSnapshot, reading: Reading, words: str, answered: Set[str]
+) -> tuple[str, list[Fault]]:
+    """The clause by which the words tell rows as they stood on a day, of a table that keeps what
+    is so now (Record.on_a_day), and what of it does not hold to them. "Those in use at the end of
+    the month" are not those in use today, and nothing the table holds says who they were."""
+    said = (reading.record.on_a_day or "").strip()
+    if not said:
+        return "", []
+    if not _written_in(said, _flat(words)):
+        return "", [Fault("misquoted", f"`on_a_day` quotes what the words do not say: {said!r}")]
+    read_ = {table for table, _ in reading.columns()}
+    read_ |= {m.table for made in reading.of_many() for m in made if m.table is not None}
+    daily = [f"{t.name}.{min(days_of(t))}" for t in view.tables if t.id in read_ and days_of(t)]
+    if not daily or _STOOD in answered:
+        return said, []
+    told = (
+        f"a row of each thing for each day is held by {', '.join(daily)}: how it stood on a day is "
+        "told by the rows of that day, and `on_a_day` is omitted. Which day is meant is the "
+        "question's to say, or a condition on that date where the words name it. Where what stood "
+        "so is of another table, write the same again"
+    )
+    return "", [Fault("day_by_day", told, frozenset({_STOOD}))]
 
 
 def _of_rules(
@@ -2149,8 +2389,9 @@ def _rooted(held: HeldDefinition) -> Iterator[tuple[str, BaseModel]]:
     else:
         found = held.figure if held.figure is not None else held.condition or held.labels
         if found is not None:
-            yield held.table, found
-        yield from ((r.table, r) for r in held.rows_in)
+            # (What it asks of the thing's rows elsewhere is read on those.)
+            yield held.table, of_the_row(found, held.table)
+        yield from ((r.table, r) for r in held.of_things())
     if held.since is not None:
         roots = [m.table for m in held.measures if m.table is not None] or [held.table]
         yield from ((root, held.since.rows) for root in dict.fromkeys(roots))

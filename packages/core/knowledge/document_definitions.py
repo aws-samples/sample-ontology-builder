@@ -1392,7 +1392,7 @@ def read_by(part: Any, table: str = "") -> Iterator[tuple[str, str | None, bool]
         table = part["table"]
         yield table, None, False
     counted = part.get("aggregation") in _COUNTED
-    for key in ("column", "other", "by", "time_column"):
+    for key in ("column", "other", "by", "time_column", "date"):
         if isinstance(part.get(key), str) and part[key]:
             yield table, part[key], counted and key == "column"
     if isinstance(alike := part.get("each"), list):  # what one row of each is kept by

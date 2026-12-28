@@ -119,7 +119,7 @@ def found_sheets(found: Iterable[DocumentEvidence]) -> list[Sheet]:
 
 def tables_read(definition: DocumentDefinition) -> set[str]:
     """The tables a definition's reading reads: its structure's, each column its words name,
-    its calculation's and those whose rows it keeps that one's by."""
+    its calculation's and those whose rows it keeps or tells that one's by."""
     read = {table for table, _ in definition.named}
     structure = definition.said_whole
     read.add(structure.get("table") or "")
@@ -127,8 +127,21 @@ def tables_read(definition: DocumentDefinition) -> set[str]:
         for one in structure.get(part) or []:
             read |= {one.get("table") or "", one.get("rows") or ""}
     if definition.calculation is not None and (held := definition.calculation.held):
-        read |= {of.get("table") or "" for of in (held, *held.get("rows_in", []))}
+        elsewhere = [*held.get("rows_in", []), *_asked_of_things(held)]
+        read |= {of.get("table") or "" for of in (held, *elsewhere)}
     return read - {""}
+
+
+def _asked_of_things(part: Any) -> Iterator[dict[str, Any]]:
+    """What the conditions of a calculation, held as JSON, ask of the rows a row's thing has
+    elsewhere (spec.ConditionTree.thing_rows)."""
+    if isinstance(part, dict):
+        if isinstance(rows := part.get("thing_rows"), dict):
+            yield rows
+        part = list(part.values())
+    if isinstance(part, list):
+        for each in part:
+            yield from _asked_of_things(each)
 
 
 def documents_defining(snapshot: KnowledgeSnapshot, tables: Iterable[str]) -> list[str]:

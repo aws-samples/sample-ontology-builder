@@ -913,6 +913,24 @@ def test_the_definitions_own_term_and_rows_said_again():
     assert told(world(share), spec(ref(share, rows_in=[none])), "?") == CONSTANT
 
 
+def test_the_rows_a_condition_asks_of_its_thing_are_those_required_by_themselves():
+    """A repair of a machine of so many kWh, told by a condition of the repair: said again it is
+    the share's own, and of fewer kWh, or of none, another rule of the same rows."""
+
+    def powerful(kwh, **more):
+        return {"thing_rows": {**powered(">=", kwh), "subject": "plant.machines", **more}}
+
+    share = definition("16", "고전력비율", count("p", powerful("50")), count("n"))
+    assert figure(world(share), spec(ref(share)), "?") == 0.625
+    for said, found in (
+        (powerful("50"), 0.625),
+        (powerful("10"), UNSETTLED),
+        (powerful("50", present=False), CONSTANT),
+    ):
+        view = world(share, terms=[*CONCEPTS, urgent(said)])
+        assert figure(view, spec(ref(share, filters=[{"definition": "d1"}])), "?") == found
+
+
 REWORKED_ONCE = {"table": "plant.repairs", "filters": [REWORK], "subject": "plant.machines"}
 ON_L1 = {"table": "plant.machines", "filters": [L1], "subject": "plant.machines"}
 REWORKED_MACHINE = concept("재작업 장비", on="plant.machines")
