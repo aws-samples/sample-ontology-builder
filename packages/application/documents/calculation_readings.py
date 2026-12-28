@@ -655,24 +655,39 @@ class CalculationReader:
             page, bearings = held[0].statements, held[1]
             return changing(page, bearings), of_days(page, bearings)
 
-        def left_by(its: _Ruled, read: ReadCalculation) -> list[RuleLeft]:
-            """The rules of the word that make a calculation another number, or say which day a
-            row is of, and that it leaves to what is asked, each with the other documents that say
-            it where this one does not."""
-            numbers: dict[str, list[int]] = defaultdict(list)
-            for n, rule in enumerate(its.rules, 1):
-                if not rule.about:
-                    numbers[rule.says].append(n)
+        def rules_told(its: _Ruled, read: ReadCalculation) -> dict[str, list[RuleLeft]]:
+            """The rules told beside what was read of a definition, each with the other documents
+            that say it where this one does not. Of one held: those it carries out, and those that
+            make it another number or say which day a row is of, and that it leaves to what is
+            asked. Of one that is not: those that make the number another whatever is asked are
+            part of what its word counts all the same, and which day a row is of is left so."""
             each_says = [left_in(at) for at in its.looked_for.get("rules_of", ())]
             changes = {says for changing_it, _ in each_says for says in changing_it}
             days = {says for _, its_days in each_says for says in its_days} - changes
-            found = []
-            for says, those in numbers.items():  # two documents may say one rule
-                if says in changes | days and {*those} <= {*read.asked}:
-                    by = [its.said_by[n - 1] for n in those]
+            numbers: dict[str, list[int]] = defaultdict(list)  # two documents may say one rule
+            of_it: dict[str, list[int]] = defaultdict(list)
+            for n, rule in enumerate(its.rules, 1):
+                numbers[rule.says].append(n)
+                if not rule.about:
+                    of_it[rule.says].append(n)
+            asked = {says for says, those in of_it.items() if {*those} <= {*read.asked}}
+            every = {*range(1, len(its.rules) + 1)}
+            if read.held is None:
+                inside, left = of_it.keys() & changes, of_it.keys() & days
+            else:
+                carried = every if read.carried is None else {*read.carried}
+                inside = {its.rules[n - 1].says for n in carried - {*read.asked}}
+                left = asked & (changes | days)
+
+            def told(those: Collection[str]) -> list[RuleLeft]:
+                found = []
+                for says in (says for says in numbers if says in those):
+                    by = [its.said_by[n - 1] for n in numbers[says]]
                     of = [] if [] in by else [*dict.fromkeys(at for each in by for at in each)]
                     found.append(RuleLeft(says=says, of=of, of_day=says in days))
-            return found
+                return found
+
+            return {"in_it": told(inside), "not_in_it": told(left)}
 
         @cache
         def labelled_itself() -> set[Place]:
@@ -704,9 +719,12 @@ class CalculationReader:
         def keep(d: DocumentDefinition, result: ReadCalculation) -> None:
             """Every statement of a word keeps what was read of it: one calculation, of the
             one id they have. What is still open its owner is asked once, by the first."""
+            also = ReadCalculation(
+                why="read_together", in_it=result.in_it, not_in_it=result.not_in_it
+            )
             for part in d.parts:
                 once = part is d.parts[0] or result.held is not None
-                readings[id(part)] = result if once else ReadCalculation(why="read_together")
+                readings[id(part)] = result if once else also
 
         def stands_still(one: _Asked, result: ReadCalculation) -> ReadCalculation:
             """What was read of it now, or what was before where that stands."""
@@ -714,7 +732,14 @@ class CalculationReader:
             before = [p.calculation.held for p in one.d.parts if p.calculation is not None]
             now = result.model_copy(update=with_tellers(looked_for, result.held, *before))
             stood = standing(snapshot, one.d, now, one.related)
-            return result if stood is now else stood
+            if stood is now:
+                return result
+            if not stood.in_it:  # kept before those were: by what the rules say of the number
+                left = {rule.says for rule in stood.not_in_it}
+                told = rules_told(with_rules[id(one.d)], ReadCalculation())["in_it"]
+                inside = [rule for rule in told if rule.says not in left]
+                stood = stood.model_copy(update={"in_it": inside})
+            return stood
 
         def otherwise(held: ReadCalculation, o: DocumentDefinition) -> bool:
             """Whether what was read takes `o`, which its words name, for something else than
@@ -821,12 +846,13 @@ class CalculationReader:
                 words = sorted(defined_elsewhere(one.named) - {*of})
                 now = {**with_tellers(its.looked_for, result.held), "carried": None, "asked": []}
                 now |= {"taken_from": [*of, *words], "words_from": words}
-                now |= {"not_in_it": left_by(its, result)}
+                now |= rules_told(its, result)
                 if of:
                     now["written_with"] = {**result.written_with, OF_ANOTHER: ""}
                 result = result.model_copy(update=now)
-            elif unruled(one):
-                result = result.model_copy(update={"unruled": True})
+            else:
+                now = {**rules_told(with_rules[id(one.d)], result), "unruled": unruled(one)}
+                result = result.model_copy(update=now)
             keep(one.d, stands_still(one, result))
             return True
 

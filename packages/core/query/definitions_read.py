@@ -28,8 +28,10 @@ Read with (`read_with`), from what the answer carried, never a model's reading:
 - each its spec computes by id: a question changing an answer says no word of the
   definition that answer was computed with (definition_choice.referred);
 - each document that what is computed of one of these is taken from, though it may define no
-  word (ReadCalculation.told_by): the SQL carries out its rule, or says its value. Kept as the
-  last is, for whose words they are, and no confirmed case is held to it (`changes`);
+  word (ReadCalculation.told_by): the SQL carries out its rule, or says its value; and each
+  whose rule of the word its writers were given beside the definition's sentence
+  (rules_beside). Kept as the last is, for whose words they are, and no confirmed case is
+  held to it (`changes`);
 - each whose word their words say, as deep as a formula's reader is given them
   (definition_choice.FORMULA_DEPTH): a formula built on another, a list's figures, the
   rest of another word;
@@ -66,6 +68,7 @@ from core.knowledge.semantics import _norm
 from core.query.definition_choice import FORMULA_DEPTH, said_by_name
 from core.query.document_held import composed_of, document_id, document_ids
 from core.query.evaluate import read_only_tables
+from core.query.rules_beside import rules_given
 
 # What says where a definition was said and how it is shown, never what it says: read
 # again (another analysis's citation, its words prepared in another language, another name its
@@ -271,6 +274,9 @@ def read_with(
         digests[definition_key(d)].add(definition_digest(d))
         for document in d.calculation.told_by if d.calculation is not None else ():
             digests[f"{document}{_TAKEN}"].add(definition_digest(d))
+    for rule in rules_given(snapshot):
+        for document in rule.documents:
+            digests[f"{document}{_TAKEN}"].add(_digest(rule["says"]))
     for d in held:
         if d._of_column is not None and d._of_column[0] in tables:
             digests[_line_key(d)].add(definition_digest(d))

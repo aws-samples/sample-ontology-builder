@@ -126,8 +126,9 @@ OF_ANOTHER = "document:"
 
 
 class RuleLeft(BaseModel):
-    """A rule that a calculation was read with and does not carry out: its document leaves it to
-    what is asked ("those still open on the day asked of")."""
+    """A rule that a calculation was read with, told in its document's words: one that is left to
+    what is asked ("those still open on the day asked of"), or one that is part of what its word
+    counts (ReadCalculation.not_in_it, in_it)."""
 
     says: str
     # The other documents that say it, where the definition's own does not: who may not read them
@@ -206,6 +207,11 @@ class ReadCalculation(BaseModel):
     # Of the rules it was read with, the numbers of all that are left so. A reading's alone: which
     # of them are told is `not_in_it`.
     asked: list[int] = Field(default=[], exclude_if=lambda v: not v)
+    # The rules that are part of what its word counts: those it carries out or, where it is not
+    # held, those that make the number another whatever is asked. The sentence that defines the
+    # word says less by them: who is given that sentence and not what is computed is told them
+    # beside it (rules_beside). Additive: absent, none, or read before they were kept.
+    in_it: list[RuleLeft] = Field(default=[], exclude_if=lambda v: not v)
 
     # Of the rules it was read with, the numbers of those something of it is of, by any of the
     # readings it was held by (document_calculation.held_to_words). A reading's alone: which
@@ -252,6 +258,22 @@ class ReadCalculation(BaseModel):
         beside = self.left_out or self.grounds or self.read_anew or asked
         rules = [at for rule in self.not_in_it for at in rule.of]
         return [*dict.fromkeys([*self.stands_on, *rules, *(self.rules_of if beside else [])])]
+
+
+class RulesBeside(NamedTuple):
+    """The rules of a definition's word that are told beside its sentence, as its calculation was
+    read with them (ReadCalculation): those that are part of what it counts, and those left to
+    what is asked."""
+
+    in_it: list[RuleLeft]
+    not_in_it: list[RuleLeft]
+
+    @classmethod
+    def of(cls, read: ReadCalculation) -> RulesBeside:
+        return cls(read.in_it, read.not_in_it)
+
+    def only(self, told: Callable[[RuleLeft], bool]) -> RulesBeside:
+        return RulesBeside(*([rule for rule in rules if told(rule)] for rules in self))
 
 
 class WeightRoute(BaseModel, frozen=True):
@@ -331,6 +353,11 @@ class DocumentDefinition(BaseModel):
     # documents.passages): what its calculation is read from, its quotes a sentence of it.
     # Never stored: looked for while one is read (None: not yet).
     _passage: str | None = PrivateAttr(default=None)
+    # The rules of its word, where what was read of its calculation does not stand on it: of one
+    # not held whose words alone a question is given (application/knowledge/
+    # document_definitions.pending), and of each that a person kept to part of the data is given,
+    # those that are theirs to be told (scoped). Never stored.
+    _beside: RulesBeside = PrivateAttr(default_factory=lambda: RulesBeside([], []))
     word: str = Field(description="The word as the document writes it")
     meaning: str = Field(description="What the document says it means, its own words")
     kind: Literal["definition", "metric"] = "definition"
@@ -511,6 +538,7 @@ def together(stated: Sequence[DocumentDefinition]) -> DocumentDefinition:
             "calculation": next((p.calculation for p in parts if p.calculation), None),
         }
     )
+    whole._beside = next((p._beside for p in parts if any(p._beside)), first._beside)
     whole._parts = parts
     return whole
 
@@ -1485,28 +1513,30 @@ def scoped(
     from core.query.row_values import definitions_kept, with_documents_names
 
     told = _may_be_told(snapshot, held)
+    ruled = {(d.document_id, d.word): _rules_as_theirs(d, reads, told) for d in adopted(snapshot)}
     snapshot = _adopted_as_theirs(snapshot, reads, told)
     asked = for_questions(
-        snapshot, [_as_theirs(d, reads, told) for d in held if reads(d.document_id)]
+        snapshot, [_told_as_theirs(d, reads, told) for d in held if reads(d.document_id)]
     )
-    adopted = {
+    for d in asked:  # A term's, as its document's definition was when it was adopted.
+        if not any(d._beside):
+            d._beside = ruled.get((d.document_id, d.word), d._beside)
+    taken = {
         i: DocumentDefinition.model_validate(t.document_definition)
         for i, t in enumerate(snapshot.terms)
         if t.document_definition is not None
     }
     read = [
-        d for d in (*asked, *adopted.values()) if reads(d.document_id) and within_view(snapshot, d)
+        d for d in (*asked, *taken.values()) if reads(d.document_id) and within_view(snapshot, d)
     ]
     if (view := snapshot._row_view) is not None:
-        written = [t for i, t in enumerate(snapshot.terms) if i not in adopted]
+        written = [t for i, t in enumerate(snapshot.terms) if i not in taken]
         # The rows not theirs are named by every document, one they may not read too: a
         # name left out here would be shown as nobody's.
         read = definitions_kept(with_documents_names(view.names, held), read, written)
     theirs = {id(d) for d in read}
     kept = [d for d in asked if id(d) in theirs]
-    terms = [
-        t for i, t in enumerate(snapshot.terms) if i not in adopted or id(adopted[i]) in theirs
-    ]
+    terms = [t for i, t in enumerate(snapshot.terms) if i not in taken or id(taken[i]) in theirs]
     if len(terms) != len(snapshot.terms):
         snapshot = snapshot.model_copy(update={"terms": terms})
     return snapshot, kept
@@ -1547,14 +1577,42 @@ def _as_theirs(
         return d
     if not all(map(reads, read.stands_on)):
         return d.model_copy(update={"calculation": None})
-    left = [r for r in read.not_in_it if all(map(reads, r.of)) and told(r.says)]
-    beside: dict[str, Any] = {"not_in_it": left}
+    rules = _rules_as_theirs(d, reads, told)
+    beside: dict[str, Any] = rules._asdict()
     if not all(map(reads, read.told_by)):
         asked = [q.model_copy(update={"name": "", "asks": ""}) for q in read.settled]
         beside |= {"left_out": [], "grounds": [], "read_anew": None, "settled": asked}
-    elif len(left) == len(read.not_in_it):
+    elif rules == RulesBeside.of(read):
         return d
     return d.model_copy(update={"calculation": read.model_copy(update=beside)})
+
+
+def rules_beside(d: DocumentDefinition) -> RulesBeside:
+    """The rules that what was read of a definition's calculation is told with, held or not."""
+    return d._beside if d.calculation is None else RulesBeside.of(d.calculation)
+
+
+def _rules_as_theirs(
+    d: DocumentDefinition, reads: Callable[[str], bool], told: Callable[[str], bool]
+) -> RulesBeside:
+    """Of the rules of a definition's word, those that a person may read and be told: said by its
+    own document, or by others that are all theirs."""
+    return rules_beside(d).only(lambda rule: all(map(reads, rule.of)) and told(rule.says))
+
+
+def _told_as_theirs(
+    d: DocumentDefinition, reads: Callable[[str], bool], told: Callable[[str], bool]
+) -> DocumentDefinition:
+    """`d` as _as_theirs gives it, with the rules of its word that are theirs beside it. What is
+    computed goes with a rule of a document kept from them, and its own document's rules went with
+    it: they were given its sentence alone, and an answer that counted the rows its document leaves
+    out was said to be by its definition (2026-12-28 review). Nobody tells them that anything else
+    was in it."""
+    beside, now = _rules_as_theirs(d, reads, told), _as_theirs(d, reads, told)
+    if any(beside) or any(now._beside):
+        now = now.model_copy() if now is d else now
+        now._beside = beside
+    return now
 
 
 def _adopted_as_theirs(

@@ -127,11 +127,12 @@ def apart(
 def said_once(notes: Sequence[Note], documented: Sequence[Note]) -> tuple[list[Note], list[Note]]:
     """An answer's notes and those of the documents' definitions it was read with, those left out
     that say otherwise of a word counted by another calculation than its definition's
-    (held.otherwise): that it is the document's, and that a number of it is missing."""
+    (held.otherwise): that it is the document's, that a number of it is missing, and which of its
+    rules were not confirmed."""
     other = {n.params["term"] for n in [*notes, *documented] if n.code == "held.otherwise"}
 
     def stands(n: Note) -> bool:
-        if n.code == "figure.document_definition_used":
+        if n.code in ("figure.document_definition_used", "figure.document_rules_unfound"):
             return n.params["word"] not in other
         return n.code not in _MISSING or n.params["term"] not in other
 

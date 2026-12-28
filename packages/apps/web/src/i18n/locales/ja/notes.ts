@@ -511,6 +511,8 @@ export default {
   figure: {
     document_definition_used:
       "'{{word}}' は文書 '{{document}}' の定義(資料基準、未承認)で数えました: {{definition}}",
+    document_rules_unfound:
+      "'{{word}}' について文書が定める次の規則が、この回答に適用されているか確認できませんでした: {{rules}}",
     definition_value_unseen:
       "'{{word}}' の定義は {{column}} が {{values}} の行を見ます。分析したデータにそのような行がないため、この条件に合うものはありません。",
     values_unnumbered:

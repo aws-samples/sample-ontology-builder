@@ -23,6 +23,7 @@ from core.knowledge.document_definitions import (
     CalculationLack,
     DocumentDefinition,
     ReadCalculation,
+    RuleLeft,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -81,6 +82,11 @@ def asking(*asks: str, why: str = "other") -> ReadCalculation:
 def unruled(asked: ReadCalculation) -> ReadCalculation:
     """What is kept of it where the one sentence it was read from has no rule."""
     return asked.model_copy(update={"unruled": True})
+
+
+def with_rules(asked: ReadCalculation, *says: str) -> ReadCalculation:
+    """What is kept of it with the rules of its word, which its sentence is told with."""
+    return asked.model_copy(update={"in_it": [RuleLeft(says=x) for x in says]})
 
 
 class Model:
@@ -256,7 +262,7 @@ def test_a_document_nobody_uses_answers_nothing(reader, monkeypatch):
 def test_a_rule_it_was_read_with_is_no_answer(reader, monkeypatch):
     ruled(reader, "guide", {TOLD: WORD, "Belts are looked at in May.": "Another"})
     model = Model(monkeypatch, asking(), held(worn()), picks=[[TOLD]])
-    assert of(reader, model, worn()) == asking() and len(model.given) == 1
+    assert of(reader, model, worn()) == with_rules(asking(), TOLD) and len(model.given) == 1
     assert TOLD in [r.says for r in model.given[0]["rules"]]
     [asked] = model.asked
     [own] = asked["documents"]
@@ -269,7 +275,7 @@ def test_a_document_that_says_no_more_than_it_was_read_with_is_not_asked(reader,
     """Each of its statements is of the definition's words or a rule of it: none is left."""
     ruled(reader, "guide", {TOLD: WORD})
     model = Model(monkeypatch, asking(), held(worn()), picks=[[TOLD]])
-    assert of(reader, model, worn()) == asking() and len(model.given) == 1
+    assert of(reader, model, worn()) == with_rules(asking(), TOLD) and len(model.given) == 1
     assert TOLD in [r.says for r in model.given[0]["rules"]] and model.asked == []
 
 

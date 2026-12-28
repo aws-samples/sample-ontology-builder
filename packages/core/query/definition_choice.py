@@ -894,10 +894,51 @@ def formula_words(d: DocumentDefinition, most: int | None = None) -> str:
     return _AS_WRITTEN.format(meaning=meaning, formula=formula_said(d.formula))
 
 
+def definitions_given(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    also: Sequence[DocumentDefinition] = (),
+    *,
+    prior: BaseModel | None = None,
+    replies: Sequence[str] = (),
+) -> list[tuple[DocumentDefinition, bool]]:
+    """The documents' definitions a question is given (document_terms, `also` among them), and
+    those of the terms adopted from one that it says (_adopted_said), each with whether its own
+    word is said: a list's figures and the parts of a formula are found in what another says."""
+    from core.query.document_held import document_ids
+
+    listed = [*_listings(snapshot, question), *(d for d in also if d.members)]
+    formulas, built_on = _formula_reading(snapshot, question)
+    prior_ids, texts = {*document_ids(prior)}, (question, *replies)
+    adopted = {
+        (d.document_id, d.word)
+        for t in snapshot.terms
+        if t.document_definition is not None
+        and (d := _adopted_said(snapshot, t, texts, prior_ids)) is not None
+    }
+    theirs = [
+        d for d in snapshot._document_definitions if (d.document_id, d.word) in adopted and d.usable
+    ]
+    said = [*also, *listed, *_usable(snapshot, question), *formulas, *theirs]
+    found = [x for d in listed for x in _listed(snapshot, d)]
+    return [*((d, True) for d in said), *((d, False) for d in [*found, *built_on])]
+
+
 def _adopted_calculation(
     snapshot: KnowledgeSnapshot, term: TermKnowledge, texts: Sequence[str], prior_ids: set[str]
 ) -> DocumentDefinition | None:
     """Only the adopted copy may supply the calculation, never a namesake candidate."""
+    stored = term.document_definition or {}
+    if not (stored.get("formula") or (stored.get("calculation") or {}).get("held")):
+        return None
+    return _adopted_said(snapshot, term, texts, prior_ids)
+
+
+def _adopted_said(
+    snapshot: KnowledgeSnapshot, term: TermKnowledge, texts: Sequence[str], prior_ids: set[str]
+) -> DocumentDefinition | None:
+    """The document's definition a term was adopted from, where one of `texts` says it or the
+    answer before was computed by it, and while the term is what that definition says still."""
     from core.query.document_held import document_id
 
     try:
@@ -907,8 +948,7 @@ def _adopted_calculation(
     # The names its document gives it stand among the term's (document_definitions.with_names).
     d._names = [*term.synonyms]
     if (
-        not (d.formula or (d.calculation and d.calculation.held))
-        or term.term != d.word
+        term.term != d.word
         or term.source != f"document:{d.document_id}"
         or not any(
             other.document_id == d.document_id and other.word == d.word

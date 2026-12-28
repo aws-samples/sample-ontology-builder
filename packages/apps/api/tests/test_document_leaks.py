@@ -31,7 +31,11 @@ from application.documents.collections import prefix
 from application.documents.document_store import outline_key, save_analysis, save_segment
 from application.knowledge import evidence
 from application.knowledge.chat_store import InMemoryChatRepository
-from application.knowledge.document_definitions import Comparer
+from application.knowledge.document_definitions import (
+    Comparer,
+    adopted_term,
+    with_calculations,
+)
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.knowledge_store import load_snapshot, publish_version
 from application.projects.access import Role
@@ -48,6 +52,7 @@ from core.documents.model import (
 )
 from core.knowledge import wording
 from core.knowledge.definition_structure import RelatedRows, StructuredDefinition
+from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
 from core.knowledge.model import (
     Individual,
     Meaning,
@@ -80,10 +85,12 @@ BAND = "zqx: the amount a role may approve"
 OF_THE_GUIDE = (
     "zqx tier", "zqx adopted", "zqx vendor", "zqx supplies", "zqx_supplies", "zqx rule",
     "zqx lapse rate", "zqx: orders over 5,000", "zqx purchasing policy", "zqx: as the policy",
+    "zqx: on trial", "zqx: of the day", "zqx size", "zqx spread",
 )  # fmt: skip
 OF_THE_MANUAL = (
     "zqx manual", "zqx/manual", "zqx: of a manual", "zqx held", "zqx: of a collection",
     "zqx: found in all of them", "zqx: a word to define", BAND, "zqx struck", "zqx: it strikes",
+    "zqx: suspended", "zqx: of the hour",
 )  # fmt: skip
 OF_BOTH = ("zqx several", "zqx: of several documents")
 LANGUAGES = ("en", "ja")
@@ -118,19 +125,60 @@ COMPUTED = {
     "written_with": {"Approval band": "0" * 16},
 }
 
-COMPARER = Comparer(
-    structure=lambda _snapshot, _tables, _word, meaning: (
-        StructuredDefinition(
-            mapped=True,
-            table="shop.vendor",
-            aggregation="count_distinct",
-            column="vendor_id",
-            related_rows=[RelatedRows(table="shop.purchase")],
-        )
-        if meaning == COUNTED
-        else None
-    )
+# Two figures the policy defines, each with rules of its own and of the manual told beside it
+# (ReadCalculation.in_it, not_in_it): one waits for its owner and was read to nothing held, and
+# one is adopted, with a calculation the manual has a part in.
+SIZE, SIZED = "Order size", "zqx size: the average amount of an order"
+SPREAD, SPANNED = "Order spread", "zqx spread: the largest amount of an order"
+RULED = ("What is the order size?", "What is the order spread?")
+ON_TRIAL, SUSPENDED = "zqx: on trial, an order is left out", "zqx: suspended, it is left out"
+RULES = {
+    "in_it": [{"says": ON_TRIAL}, {"says": SUSPENDED, "of": [BUNDLED]}],
+    "not_in_it": [
+        {"says": "zqx: of the day of approval", "of_day": True},
+        {"says": "zqx: of the hour of approval", "of": [BUNDLED], "of_day": True},
+    ],
+}
+
+
+def _amounts(aggregation: str) -> dict:
+    """How a figure of the orders is read: as a structure, and as the measure of a calculation."""
+    return {"table": "shop.purchase", "aggregation": aggregation, "column": "subtotal"}
+
+
+ADOPTED = DocumentDefinition(
+    word=SPREAD,
+    meaning=SPANNED,
+    kind="metric",
+    document_id=GUIDE,
+    document_name="Zqx purchasing policy.pdf",
+    structure={"mapped": True, **_amounts("max")},
+    calculation={
+        "held": {
+            "id": document_id(GUIDE, SPREAD),
+            "term": SPREAD,
+            "kind": "measures",
+            "table": "shop.purchase",
+            "whole": True,
+            "words": SPANNED,
+            "measures": [{**_amounts("max"), "label": SPREAD}],
+        },
+        "taken_from": [BUNDLED],
+        **RULES,
+    },
 )
+
+STRUCTURES = {
+    COUNTED: StructuredDefinition(
+        mapped=True,
+        table="shop.vendor",
+        aggregation="count_distinct",
+        column="vendor_id",
+        related_rows=[RelatedRows(table="shop.purchase")],
+    ),
+    SIZED: StructuredDefinition(mapped=True, **_amounts("avg")),
+}
+COMPARER = Comparer(structure=lambda _snapshot, _tables, _word, meaning: STRUCTURES.get(meaning))
 
 
 def _forms(text: str) -> dict[str, TextForm]:
@@ -183,6 +231,7 @@ def _said(known):
                     },
                 ),
                 term("Liked vendor", OWN, "alice", refers=flagged),
+                adopted_term(known, ADOPTED, term(SPREAD, SPANNED, f"document:{GUIDE}")),
             ],
             "concepts": [
                 # Of a table of theirs, and in the document's words.
@@ -351,13 +400,22 @@ class World:
         intake = ExpansionIntake(
             state.expansion_registry, "observe", state.identifiers, state.knowledge
         )
+        rules = [rule for told in RULES.values() for rule in told]
+        of_policy = [rule for rule in rules if "of" not in rule]
+        of_manual = [rule for rule in rules if "of" in rule]
         guide = analysis(
             GUIDE,
             ("definition", "Active vendor", COUNTED),
             ("metric", "Zqx lapse rate", "zqx: vendors without an order over all vendors"),
             ("rule", "", "zqx: orders over 5,000 need a director"),
+            ("metric", SIZE, SIZED),
+            *(("rule", "", rule["says"]) for rule in of_policy),
         )
-        manual = analysis(BUNDLED, ("definition", "Approval band", BAND))
+        manual = analysis(
+            BUNDLED,
+            ("definition", "Approval band", BAND),
+            *(("rule", "", rule["says"]) for rule in of_manual),
+        )
         bundled = DocumentSource(
             collection_id=COLLECTION, import_id=IMPORT, path="zqx/manual.md", title="Zqx manual"
         )
@@ -412,6 +470,15 @@ class World:
                 ).model_dump_json(),
             )
             intake.document(held, read, comparer=COMPARER)
+        known = load_snapshot(state.artifacts, state.knowledge.active(self.project))
+        policy = state.documents.get(self.project, GUIDE)
+        assert with_calculations(state.expansion_records, policy, known, self._ruled) == 1
+
+    @staticmethod
+    def _ruled(_catalog, definitions, _related):
+        """The definitions of the policy, with what was read of the one that waits."""
+        read = {"calculation": ReadCalculation(why="open", **RULES)}
+        return [d.model_copy(update=read) if d.word == SIZE else d for d in definitions]
 
     def grant(self, kind: str, target: str, readers: list[str]) -> None:
         held = self.app.state.document_access.records.get(
@@ -718,7 +785,7 @@ def test_each_text_a_document_can_have_put_in_the_knowledge_is_its_readers_alone
     world = World(app, client, as_user, model, said=_worded)
     model.spec = SPENT
     told = every_get(world, "vera") | every_tool(world, "vera")
-    for text in (ASKED, BANDED, "How many sales by status?"):
+    for text in (ASKED, BANDED, *RULED, "How many sales by status?"):
         asked, sent = world.ask("vera", text)
         told[text] = json.dumps([asked, world.read("vera", asked["id"])]) + sent
     leaked = {place: _around(text) for place, text in told.items() if says(text)}
@@ -816,7 +883,7 @@ def test_a_member_granted_one_of_the_documents_is_told_what_that_one_says(
     def told(reader: str) -> dict[str, str]:
         found = every_get(world, reader) | every_tool(world, reader)
         found |= every_resource(world, reader) | every_look_up(world, reader)
-        for text in (ASKED, BANDED):
+        for text in (ASKED, BANDED, *RULED):
             asked, sent = world.ask(reader, text)
             found[text] = json.dumps([asked, world.read(reader, asked["id"])]) + sent
         return {place: text.casefold() for place, text in found.items()}
@@ -842,7 +909,7 @@ def test_a_member_granted_one_of_the_documents_is_told_what_that_one_says(
 )
 def test_no_model_is_sent_what_a_document_says_for_a_member_not_granted_it(world, written):
     world.model.spec = written
-    for text in (ASKED, BANDED):
+    for text in (ASKED, BANDED, *RULED):
         asked, sent = world.ask("vera", text)
         assert not says(sent), _around(sent)
         assert GUIDE not in sent and BUNDLED not in sent
@@ -856,6 +923,10 @@ def test_no_model_is_sent_what_a_document_says_for_a_member_not_granted_it(world
     assert BAND in sent and "Zqx manual.md" in sent and "Zqx tier" in sent
     _, sent = world.ask("ivan", BANDED)
     assert "Zqx tier" in sent and "Zqx manual word" in sent
+    # So with the rules told beside a figure of theirs, to who reads part of the data.
+    for text in RULED:
+        _, sent = world.ask("ivan", text)
+        assert ON_TRIAL in sent and SUSPENDED in sent, text
 
 
 def test_a_document_taken_back_is_gone_from_the_answers_made_with_it(world):

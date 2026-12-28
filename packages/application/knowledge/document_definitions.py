@@ -82,6 +82,7 @@ from core.knowledge.document_definitions import (
     metrics_named,
     read_by,
     rebased,
+    rules_beside,
     shares_head,
     still_held,
     terms_against,
@@ -1684,6 +1685,8 @@ def pending(
         # A structure is less than what its document says where no calculation of all of it
         # could be held (definition_meaning.short_of_rules); one of words alone is its words.
         [read] = _of_row(row.key, row.data)
+        if not d.structure:
+            d._beside = rules_beside(read)
         stated.append((read if d.structure else d, read.calculation))
     for row in every(records, project, CONTEXT):
         if not (alternatives := _held(row.data)):
@@ -1693,8 +1696,9 @@ def pending(
             continue
         stated += [(d, d.calculation) for d in alternatives if d.candidate_id in undecided]
     found = with_names_read(stated)
-    asked = dict.fromkeys(at for d in found for at in (d.document_id, *_stands_on(d)))
-    there = usable(project, asked.keys())
+    ruling = {id(d): [at for of in rules_beside(d) for rule in of for at in rule.of] for d in found}
+    each = ((d.document_id, *_stands_on(d), *ruling[id(d)]) for d in found)
+    there = usable(project, dict.fromkeys(at for of in each for at in of).keys())
     found = [_while_there(d, there) for d in found if d.document_id in there]
     found.sort(key=as_written)
     return [*(decided(records, project) if with_decisions else []), *found]
@@ -1708,15 +1712,24 @@ def _stands_on(d: DocumentDefinition) -> list[str]:
 def _while_there(d: DocumentDefinition, there: Container[str]) -> DocumentDefinition:
     """`d`, what is computed of it kept only while all it is taken from is `there`. What that was
     stays: who may not read one of them is given it as before any rule was read (scoped), whether
-    that one is there or gone."""
-    read = d.calculation
-    if read is None or all(at in there for at in _stands_on(d)):
+    that one is there or gone. So are the rules told beside it that one still there says."""
+    read, said = d.calculation, rules_beside(d)
+    still = said.only(lambda rule: all(at in there for at in rule.of))
+    if read is None:
+        if still != said:
+            d = d.model_copy()
+            d._beside = still
         return d
+    if all(at in there for at in _stands_on(d)):
+        if still == said:
+            return d
+        return d.model_copy(update={"calculation": read.model_copy(update=still._asdict())})
     of_none = ReadCalculation(
         why="rules_unread",
         rules_of=read.rules_of,
         taken_from=read.taken_from,
         words_from=read.words_from,
+        **still._asdict(),
     )
     return d.model_copy(update={"calculation": of_none})
 

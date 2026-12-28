@@ -23,7 +23,7 @@ restricting_words holds a question's restricting words to.
 
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -397,21 +397,14 @@ def _sql_compared(part: exp.Expr) -> tuple[exp.Expr, str, list[exp.Literal]] | N
     return exp.Tuple(expressions=[left.copy(), right.copy()]), op, []
 
 
-def sql_conditions(snapshot: KnowledgeSnapshot, sql: str) -> list[Kept]:
-    """The conditions of the SQL: each comparison in a WHERE, a HAVING or a join's ON (of
-    any level: a CTE's, a subquery's), read by the catalog columns its side of the rows
-    reads; a column named through an alias of a table it reads is that table's, one named
-    otherwise (a CTE's, a subquery's output) any table it reads holding that name. A field
-    of a column's JSON text read as itself (json_extract_scalar(c, '$.a.b')) is that
-    field's, compared as a column is. [] when it does not parse (its run says why)."""
+def columns_read(
+    snapshot: KnowledgeSnapshot, tree: exp.Expr
+) -> Callable[[exp.Column], list[tuple[TableKnowledge, ColumnKnowledge]]]:
+    """The catalog columns each column of an SQL may be: one named through an alias of a table it
+    reads is that table's, one named otherwise (a CTE's, a subquery's output) any table it reads
+    holding that name."""
     from core.knowledge.identifiers import physical_ids
 
-    try:
-        tree = sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.SqlglotError:
-        return []
-    if tree is None:
-        return []
     known = physical_ids(snapshot)
     by_id = {t.id: t for t in snapshot.tables}
     by_name: dict[str, list[TableKnowledge]] = {}
@@ -435,6 +428,23 @@ def sql_conditions(snapshot: KnowledgeSnapshot, sql: str) -> list[Kept]:
         tables = [owner] if owner is not None else read
         return [(t, c) for t in tables for c in t.columns if c.name.casefold() == name]
 
+    return resolved
+
+
+def sql_conditions(snapshot: KnowledgeSnapshot, sql: str) -> list[Kept]:
+    """The conditions of the SQL: each comparison in a WHERE, a HAVING or a join's ON (of
+    any level: a CTE's, a subquery's), read by the catalog columns its side of the rows
+    reads; a column named through an alias of a table it reads is that table's, one named
+    otherwise (a CTE's, a subquery's output) any table it reads holding that name. A field
+    of a column's JSON text read as itself (json_extract_scalar(c, '$.a.b')) is that
+    field's, compared as a column is. [] when it does not parse (its run says why)."""
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.SqlglotError:
+        return []
+    if tree is None:
+        return []
+    resolved = columns_read(snapshot, tree)
     clauses = [w.this for w in tree.find_all(exp.Where, exp.Having)]
     clauses += [j.args["on"] for j in tree.find_all(exp.Join) if j.args.get("on") is not None]
     seen: set[int] = set()

@@ -650,6 +650,11 @@ KO = {
     "figure.document_definition_used": (
         "'{word}'은(는) 문서 '{document}'의 정의(자료 기준, 미승인)로 셌습니다: {definition}"
     ),
+    # What that document says of the word too, where nothing in the SQL is it (query/
+    # rules_beside.unfound_notes).
+    "figure.document_rules_unfound": (
+        "'{word}'에 대해 문서가 정한 다음 규칙이 이 답에 적용됐는지 확인하지 못했습니다: {rules}"
+    ),
     # A value it keeps rows by that the column's source lists and no row held when the data was
     # analysed (query/definition_notes.unseen_notes).
     "figure.definition_value_unseen": (

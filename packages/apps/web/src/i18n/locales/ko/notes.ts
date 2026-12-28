@@ -518,6 +518,8 @@ export default {
   figure: {
     document_definition_used:
       "'{{word}}'은(는) 문서 '{{document}}'의 정의(자료 기준, 미승인)로 셌습니다: {{definition}}",
+    document_rules_unfound:
+      "'{{word}}'에 대해 문서가 정한 다음 규칙이 이 답에 적용됐는지 확인하지 못했습니다: {{rules}}",
     definition_value_unseen:
       "'{{word}}'의 정의는 {{column}}이(가) {{values}}인 행을 봅니다. 분석한 데이터에는 그런 행이 없어서, 이 조건에 맞는 것이 없습니다.",
     values_unnumbered:

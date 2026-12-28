@@ -450,7 +450,8 @@ def with_document_terms(
     metric's (definition_choice.document_terms), as terms of this question: read as the
     document defines them, source-based and not approved, said in the answer. Beside
     them, those `prior` refers to by id (definition_choice.referred) and those the
-    person's `replies` say by name (definition_choice.said_in_replies)."""
+    person's `replies` say by name (definition_choice.said_in_replies). A person kept to
+    part of the data is given the rules of each that are theirs beside it (rules_beside)."""
     from core.query.calculation_review import published_copy, suggested_average
     from core.query.definition_choice import (
         document_terms,
@@ -458,6 +459,7 @@ def with_document_terms(
         said_in_replies,
         with_document_held,
     )
+    from core.query.rules_beside import with_rules_beside
 
     if not getattr(snapshot, "_document_definitions", None):
         return snapshot
@@ -468,16 +470,15 @@ def with_document_terms(
     # An adopted term is already in the snapshot. Never add a second,
     # unapproved term to make its calculation available by a short code.
     extras = [d for d in also if not d._weight or not published_copy(snapshot, d)]
-    found = document_terms(snapshot, question, extras)
-    if not found:
-        return with_document_held(snapshot, question, also, prior=prior, replies=replies)
-    held = snapshot._document_definitions
-    try:
-        kept = apply_changes(snapshot, [TermAdd(term=t) for t in found])
-    except EditError:
-        log.exception("question.document_terms_unapplied")
-        return snapshot
-    kept._document_definitions = held
+    kept = snapshot
+    if found := document_terms(snapshot, question, extras):
+        try:
+            kept = apply_changes(snapshot, [TermAdd(term=t) for t in found])
+        except EditError:
+            log.exception("question.document_terms_unapplied")
+            return snapshot
+        kept._document_definitions = snapshot._document_definitions
     # A formula among them held as the definition it is minted into (document_held): after
     # the edit, which takes no held definition of any term that is not a session's.
-    return with_document_held(kept, question, also, prior=prior, replies=replies)
+    kept = with_document_held(kept, question, also, prior=prior, replies=replies)
+    return with_rules_beside(kept, question, also, prior=prior, replies=replies)

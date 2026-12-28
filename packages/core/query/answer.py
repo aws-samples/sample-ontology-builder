@@ -183,6 +183,7 @@ from core.query.review import (
 )
 from core.query.row_cap import at_most, count_of, counting, limit_of
 from core.query.row_keys import with_row_keys
+from core.query.rules_beside import unfound_notes
 from core.query.rules_unheld import RULE_SHAPE, RULE_UNHELD
 from core.query.said import Said, without_sentences
 from core.query.said import quoted as quoted_in
@@ -4960,13 +4961,11 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
         else unapplied_notes(snapshot, question, tables, given.sql, used)
     )
     # A document's definition the question was read with: whose, source-based.
-    documented = (
-        used_definition_notes(
-            snapshot, question, given.spec if given.engine == "queryspec" else None
-        )
-        if given.sql
-        else []
-    )
+    by_spec = given.spec if given.engine == "queryspec" else None
+    documented = used_definition_notes(snapshot, question, by_spec) if given.sql else []
+    # Of the rules its document says of the word, those a person given its sentence alone was told
+    # of and nothing in the SQL is what they say (query/rules_beside.py).
+    documented += unfound_notes(snapshot, by_spec, given.sql) if given.sql else []
     notes, documented = own_limits.said_once(notes, documented)
     # Its calculation, counted on the rows the question says beside it.
     if given.engine == "queryspec":

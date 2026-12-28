@@ -532,6 +532,8 @@ export default {
   figure: {
     document_definition_used:
       "'{{word}}' was counted by the definition in the document '{{document}}' (source-based, not approved): {{definition}}",
+    document_rules_unfound:
+      "It could not be confirmed that this answer follows these rules the document states for '{{word}}': {{rules}}",
     definition_value_unseen:
       "The definition of '{{word}}' looks at rows whose {{column}} is {{values}}. The analysed data has no such row, so nothing meets this condition.",
     values_unnumbered:

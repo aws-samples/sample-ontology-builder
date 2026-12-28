@@ -188,6 +188,8 @@ Knowledge repeats what documents say: an approved term holds a policy's definiti
 
 Some of what a document says is kept for members who read all of the data, whatever is granted: the quotes shown beside an answer, the rules that documents state about the tables of a question, the names of codes that a document's field dictionary gives, what the analysis of a document lists (its summary, findings and statements) when the analysis was made after the project had knowledge, and the list, contents and report of a collection. A link of the graph that a model judged is shown to a member kept to part of the data without the reason that the model gave for it.
 
+A definition's sentence often says less than its document does: which rows a figure leaves out may be ruled a page on. So a question that is given a definition is given the rules of its word too, for a member kept to part of the data. They are those that a document the member may read states, and that name nothing kept from the member. Where the SQL that answers shows nothing of such a rule, the answer says that following it could not be confirmed.
+
 Nothing tells the member that something was left out. A question that names a term the member may not see is read as if the project did not define it.
 
 ### Whose Words a Text Is

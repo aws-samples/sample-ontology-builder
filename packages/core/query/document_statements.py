@@ -187,6 +187,12 @@ def _called(names: Sequence[str], statement: Statement) -> bool:
     return any(said(n, [statement.whole]) or spoken(n, [statement.whole]) for n in names)
 
 
+def names_column(statement: Statement, column: ColumnKnowledge) -> bool:
+    """Whether the statement says the column, by any name it is called or as its source writes
+    it."""
+    return said(column.name, [statement.says]) or _called(_names(column), statement)
+
+
 def _heads(names: Sequence[str]) -> list[str]:
     """The word each name of several ends in: what the column is ("status" of "check
     status")."""
