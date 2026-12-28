@@ -724,9 +724,9 @@ def said(
     """The days each figure is of, where the question's periods are the figures' own: those its
     conditions keep of each date, and that a figure beside one of a period is of every date. Of a
     metric over another whose own conditions are of the periods, the days of each of the two.
-    `apart`: the figures of a question whose sense of time is not that of all of them
-    (settle.SenseReading): the days of each are said whether or not it lists a period, and
-    beside one of all of them too."""
+    `apart`: the figures of a question of a day's state whose days nothing else says
+    (settle.SenseReading): those are said whether or not it lists a period, and beside one of all
+    of them too."""
     asked = periods_said(None, spec)
     if apart:
         spec = spec.model_copy(update={"time_sense": "unstated"})
@@ -750,7 +750,6 @@ def said(
     for part, place, figure, dates in parts:
         for days in _own_days(snapshot, spec, figure):
             of_days[part, *days].append(figure.label)
-        # (A figure the state asked is of is of its day, which the plan says.)
         if not (whole.bounded or dates.of(asked)) and (place in apart or not apart):
             of_all[part].append(figure.label)
 
@@ -765,7 +764,7 @@ def said(
         *(
             note("sense.undated", measure=named(part, labels))
             for part, labels in of_all.items()
-            if sum(map(len, of_all.values())) < len(parts)
+            if apart or sum(map(len, of_all.values())) < len(parts)
         ),
     ]
 

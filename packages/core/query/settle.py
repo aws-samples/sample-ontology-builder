@@ -231,8 +231,8 @@ class SenseReading:
     # The measures time_sense was read for (each naming a valid metric, among namesakes
     # or not): what a compiler counts it consumed by (the plan's I1).
     read: tuple[int, ...] = ()
-    # Where a figure of what happened is read beside the state asked for, those whose days nothing
-    # else in the answer says (period_coverage.said does).
+    # Of a question of a day's state, the figures whose days nothing else in the answer says
+    # (period_coverage.said does): those read beside what happened, and those of no sense of time.
     apart: tuple[int, ...] = ()
 
 
@@ -268,18 +268,40 @@ def _calculated(snapshot: KnowledgeSnapshot, measure: Measure) -> Measure | Metr
     return next((m for m in snapshot.metrics if m.id == measure.metric), measure)
 
 
+def _counted(snapshot: KnowledgeSnapshot, measure: Measure) -> TableKnowledge | None:
+    """The table a figure's rows are counted from."""
+    of = _calculated(snapshot, measure).table
+    return next((t for t in snapshot.tables if t.id == of), None)
+
+
+def _parted(snapshot: KnowledgeSnapshot, measure: Measure) -> bool:
+    """Whether a figure's table has a partition for each day: the plan reads one of them, the
+    newest where none is asked, and says which."""
+    table = _counted(snapshot, measure)
+    return table is not None and bool(table.temporal_partition_keys)
+
+
+def _by_date(snapshot: KnowledgeSnapshot, measure: Measure) -> bool:
+    """Whether the rows of a figure's table are each of a date (what stood in each tank on a day,
+    what was let out on one), and not of its things as they are now: by its time character
+    (analysis/time_character.py), or, in knowledge from before it was decided, a date in its key."""
+    table = _counted(snapshot, measure)
+    if table is None:
+        return False
+    keyed = any(_dated(c) and c.name in table.grain_columns for c in table.columns)
+    return keyed or table.time_character in ("periodic", "event") or _parted(snapshot, measure)
+
+
 def _state_of_a_day(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool | None:
     """Whether a figure of a snapshot's rows is the state its things are in on one day, by what the
     table keeps and the day of those rows, whatever the writer of the question calls it: one row
     of each thing as it is now, or as it was each day, and then those of one day alone. Over
     several days it is no state: the water of a tank is counted again for every day it stood
     there. None of any other figure."""
-    of = _calculated(snapshot, measure)
-    table = next((t for t in snapshot.tables if t.id == of.table), None)
+    table = _counted(snapshot, measure)
     if table is None or table.role != "snapshot" or _reads_entries(spec, measure):
         return None
-    # (parted: a partition for each day, read one at a time.)
-    period, parted = spec.period, bool(table.temporal_partition_keys)
+    period, parted = spec.period, _parted(snapshot, measure)
     days = days_of(table) | {*table.temporal_partition_keys[:1]}
     if not days:
         return table.time_character == "current_state" and period is None
@@ -307,7 +329,7 @@ def _state_of_a_day(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measu
         return bool(said) and not (first and last and first > last)
     # How many rows such a table has in a period is counted on one day of it (the plan's day
     # selection).
-    return parted and of.aggregation == "count"
+    return parted and _calculated(snapshot, measure).aggregation == "count"
 
 
 def _of_its_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool:
@@ -1063,11 +1085,20 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     if spec.time_sense == "day_state" and spec.measures and not read:
         # A day's state asked of figures of no time (the subjects themselves): their rows as they
         # are now, the current state, said; not a refusal. Over a period or to date it stays one:
-        # all of it would be answered as what happened then.
-        named = [m.label for m in spec.measures if not m.derive] or [spec.measures[0].label]
+        # all of it would be answered as what happened then. Of a table kept by date (a row for
+        # each tank and day) those are the rows of every day: which days are counted is said.
+        figures = [i for i, m in enumerate(measures) if not m.derive] or [0]
+        by_date = {i for i in figures if _by_date(snapshot, measures[i])}
+        if as_now := [measures[i].label for i in figures if i not in by_date]:
+            notes.append(note("sense.current_rows", measure=", ".join(as_now)))
+        apart = [
+            i
+            for i in figures
+            if any(days and any(days) for days in _days_kept(snapshot, spec, measures[i]).values())
+            or (i in by_date and not _parted(snapshot, measures[i]))
+        ]
         current = spec.model_copy(update={"time_sense": "unstated", "measures": measures})
-        said = note("sense.current_rows", measure=", ".join(named))
-        return SenseReading(current, (*notes, said), read=tuple(read))
+        return SenseReading(current, tuple(notes), read=tuple(read), apart=tuple(apart))
     # A measure naming a metric the knowledge does not hold is no figure of no time: the
     # plan says the metric is unknown (a repair reads the question again), never refused
     # here for a sense of time.
@@ -1081,11 +1112,10 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         # not plan a sense of time there yet (plan.unplanned time_sense), a later path tries.
         named = [m.label for m in spec.measures if not m.derive] or [spec.measures[0].label]
         return _refused(spec, NO_TIME, measure=", ".join(named))
-    # (A daily snapshot's own figure is of the day the plan reads it on, and says.)
     apart = [
         i
         for i, m in enumerate(measures)
-        if happened and _own_sense(snapshot, _calculated(snapshot, m).table) != "day_state"
+        if happened and (i in happened or not _parted(snapshot, m))
     ]
     return SenseReading(
         spec.model_copy(update={"measures": measures}),
