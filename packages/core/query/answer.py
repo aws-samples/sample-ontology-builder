@@ -443,6 +443,9 @@ class Answer(BaseModel):
     # query counted without it (outside_default), run only when the answer kept says
     # nothing or looks one entity up (_outside_asked), never on a reading set aside.
     _count_outside: Outside | None = PrivateAttr(default=None)
+    # The specifications it was stored with that this release cannot read, by field
+    # (application/questions/later_specs.py): not the answer's here, written back with it.
+    _unread: dict[str, Any] = PrivateAttr(default_factory=dict)
 
     @field_validator("column_schema", mode="before")
     @classmethod

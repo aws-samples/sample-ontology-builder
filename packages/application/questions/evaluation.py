@@ -22,13 +22,14 @@ from pydantic import (
     model_validator,
 )
 
+from application.questions import later_specs
 from application.questions.local_time import today_here
 from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
 from application.questions.result_judging import result_judge
 from application.questions.scoped_sql import Billed
 from core.analysis.athena import QueryFailed, QueryResult
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.query.answer import Answer, Refusal, failure_of, goes_on
 from core.query.column_schema import ColumnSchema, read_schema
 from core.query.evaluate import (
@@ -629,6 +630,17 @@ def clarified(case: EvalCase, tables: list[str] | None) -> bool:
         and bool(tables)
         and set(tables or []) <= set(case.clarify_acceptable)
     )
+
+
+def _as_kept(body: str) -> EvaluationReport:
+    return EvaluationReport.model_validate_json(body, context=STORED)
+
+
+def read_stored(body: str) -> EvaluationReport:
+    """The report as it is stored, one a later release wrote too: its cases without the
+    specifications this one cannot read (later_specs). What a run is compared by, how each
+    case ended and what it answered, is whole."""
+    return later_specs.read(_as_kept, body)[0]
 
 
 def clarify_rescored(report: EvaluationReport, cases: Sequence[EvalCase]) -> EvaluationReport:

@@ -23,12 +23,12 @@ from application.questions.question_store import (
     Question,
     QuestionChanged,
     log,
+    read_stored,
     settle_if_unchanged,
     stored_json,
     unwithheld,
 )
 from application.refusals import Refused
-from core.knowledge.model import STORED
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
@@ -266,7 +266,7 @@ class DynamoQuestionRepository:
 
     def _body(self, item: dict[str, Any]) -> Question:
         if "body_key" not in item:
-            return Question.model_validate_json(item["question"], context=STORED)
+            return read_stored(item["question"])
         started = time.monotonic()
         body = self._bodies.get_json(item["body_key"])
         # One line per body read from S3, for what polling a conversation with one costs:
@@ -277,7 +277,7 @@ class DynamoQuestionRepository:
             "ms": int((time.monotonic() - started) * 1000),
         }
         log.info("question.body_read %s", json.dumps(line, sort_keys=True))
-        return Question.model_validate_json(body, context=STORED)
+        return read_stored(body)
 
     def get(self, project_id: str, question_id: str) -> Question | None:
         item = self._table.get_item(

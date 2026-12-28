@@ -7,8 +7,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from application.questions.verified_store import VerifiedQuery, stored_json, written
-from core.knowledge.model import STORED
+from application.questions.verified_store import VerifiedQuery, read_stored, stored_json, written
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
@@ -75,7 +74,7 @@ class DynamoVerifiedRepository:
             Key={"PK": f"PROJECT#{project_id}", "SK": f"VERIFIED#{verified_id}"},
             ConsistentRead=True,
         ).get("Item")
-        return VerifiedQuery.model_validate_json(item["verified"], context=STORED) if item else None
+        return read_stored(item["verified"]) if item else None
 
     def get_many(self, project_id: str, ids: tuple[str, ...]) -> dict[str, VerifiedQuery]:
         """Strongly read the search hits in batches. Skip keys still throttled after a retry."""
@@ -90,7 +89,7 @@ class DynamoVerifiedRepository:
             for _ in range(2):
                 page = self._table.meta.client.batch_get_item(RequestItems=pending)
                 for item in page.get("Responses", {}).get(self._table.name, []):
-                    case = VerifiedQuery.model_validate_json(item["verified"], context=STORED)
+                    case = read_stored(item["verified"])
                     result[case.id] = case
                 pending = page.get("UnprocessedKeys", {})
                 if not pending:
@@ -111,10 +110,7 @@ class DynamoVerifiedRepository:
         found: builtins.list[VerifiedQuery] = []
         while True:
             page = self._table.query(**query)
-            found += [
-                VerifiedQuery.model_validate_json(i["verified"], context=STORED)
-                for i in page["Items"]
-            ]
+            found += [read_stored(i["verified"]) for i in page["Items"]]
             if "LastEvaluatedKey" not in page:
                 return sorted(found, key=lambda v: v.confirmed_at, reverse=True)
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]

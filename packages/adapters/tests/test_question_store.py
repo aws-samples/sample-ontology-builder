@@ -7,23 +7,33 @@ from datetime import UTC, datetime, timedelta
 import boto3
 import pytest
 from moto import mock_aws
+from pydantic import ValidationError
 
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.question_store import (
     DynamoConversationRepository,
     DynamoQuestionRepository,
 )
+from adapters.persistence.verified_store import DynamoVerifiedRepository
+from application.questions.conversation_state import previous_of
+from application.questions.evaluation import CaseResult, EvaluationReport
+from application.questions.evaluation import read_stored as read_stored_report
 from application.questions.question_store import (
     INLINE_MOST,
     Conversation,
     OntopRun,
     Question,
     QuestionChanged,
+    read_stored,
     stored_json,
     with_progress,
 )
+from application.questions.verified_store import InMemoryVerifiedRepository, VerifiedQuery
+from application.questions.verified_store import stored_json as stored_case
 from core.query.answer import Answer
 from core.query.column_schema import ColumnRole, ColumnSchema
+from core.query.previous_answer import following, payload
+from core.query.spec import QuerySpec
 
 TABLE = "knoria-test"
 BUCKET = "knoria-artifacts"
@@ -634,3 +644,197 @@ def test_expected_revision_conflict_does_not_log_transaction_failure(repo, monke
     with pytest.raises(ClientError):
         repo._transaction([])
     assert "question.transaction_failed" not in caplog.text
+
+
+# What a later release stored, read by this one after a rollback: an answer whose
+# specification has a shape this release has no words for is read without it, every list it
+# is in with it, and is written back as it was (application/questions/later_specs.py).
+FIGURE = {"label": "Sales", "expression": {"column": {"table": "dw.sales", "column": "amount"}}}
+KNOWN = {"answerable": True, "reason": "r", "measures": [{**FIGURE, "aggregation": "sum"}]}
+# Shapes of a later release: a part of a condition, of an expression, a kind of figure. Their
+# names are made up: this release learns a real one some day.
+LATER = {
+    "a condition": {
+        **KNOWN,
+        "filters": [{"any_of": [{"a_later_part": {"table": "dw.sales", "each": ["id"]}}]}],
+    },
+    "an expression": {
+        **KNOWN,
+        "measures": [{**FIGURE, "aggregation": "sum", "expression": {"a_later_part": {"of": 1}}}],
+    },
+    "a kind of figure": {**KNOWN, "measures": [{**FIGURE, "aggregation": "a_later_kind"}]},
+}
+SQL = "SELECT SUM(amount) FROM dw.sales"
+
+
+def later(spec: dict, question_id: str = "question-1", **more) -> str:
+    """The stored body of an answer a later release computed by `spec`."""
+    whole = answered([["1"], ["2"]], question_id=question_id)
+    assert whole.answer is not None
+    whole.answer.sql, whole.answer.engine = SQL, "queryspec"
+    body = json.loads(stored_json(whole))
+    body["answer"] |= {"spec": spec, "written": spec} | more
+    return json.dumps(body)
+
+
+def put(body: str) -> None:
+    kept = json.loads(body)
+    boto3.resource("dynamodb").Table(TABLE).put_item(
+        Item={
+            "PK": f"PROJECT#{kept['project_id']}",
+            "SK": f"QUESTION#{kept['id']}",
+            "conversation_id": kept["conversation_id"],
+            "question": body,
+            "rev": 1,
+        }
+    )
+
+
+@pytest.mark.parametrize("shape", LATER)
+def test_an_answer_of_a_later_shape_is_read_without_its_specification(repo, shape):
+    assert QuerySpec.model_validate(KNOWN).measures[0].label == "Sales"
+    with pytest.raises(ValidationError):
+        QuerySpec.model_validate(LATER[shape], context={"stored": True})
+    put(later(LATER[shape]))
+    repo.put(answered([["3"]], question_id="question-2", minutes=1))
+
+    found = repo.get("p", "question-1")
+
+    assert found is not None and found.answer is not None
+    assert (found.answer.spec, found.answer.written) == (None, None)
+    assert (found.answer.sql, found.answer.rows) == (SQL, [["1"], ["2"]])
+    assert [q.id for q in repo.list("p", 10)] == ["question-2", "question-1"]
+
+
+def test_the_conversation_it_is_in_is_read_and_a_follow_up_is_answered_from_its_sql(repo):
+    put(later(LATER["a condition"]))
+    held = DynamoConversationRepository(TABLE)
+    boto3.resource("dynamodb").Table(TABLE).update_item(
+        Key={"PK": "PROJECT#p", "SK": "CONVERSATION#c"},
+        UpdateExpression="ADD question_ids :q",
+        ExpressionAttributeValues={":q": {"question-1"}},
+    )
+    assert held.get("p", "c") is not None
+
+    turns = repo.in_conversation("p", "c")
+
+    assert [q.id for q in turns] == ["question-1"]
+    after = answered([], question_id="question-2", minutes=1)
+    previous = previous_of(turns, after)
+    assert previous is not None and previous.spec is None
+    with following(previous):
+        said = payload("spec")["previous_answer"]
+    assert "spec" not in said and "SUM" in said["sql"]
+
+
+def test_it_is_written_back_as_it_was(repo):
+    body = later(LATER["a condition"])
+    put(body)
+    found = repo.get("p", "question-1")
+    assert found is not None
+
+    repo.put(found.model_copy(update={"feedback": "down"}))
+
+    kept = json.loads(item("question-1")["question"])
+    assert kept["feedback"] == "down"
+    assert kept["answer"]["spec"] == kept["answer"]["written"] == LATER["a condition"]
+    again = repo.get("p", "question-1")
+    assert again is not None and again.answer is not None and again.answer.spec is None
+    # An answer given since is that answer's: nothing of the one before it is written.
+    repo.put(again.model_copy(update={"answer": answered([["9"]]).answer}))
+    assert json.loads(item("question-1")["question"])["answer"]["spec"] is None
+
+
+def test_a_specification_it_reads_stays_whole_and_only_the_other_is_left_out(repo):
+    put(later(KNOWN, written=LATER["a condition"]))
+    found = repo.get("p", "question-1")
+    assert found is not None and found.answer is not None
+    assert found.answer.spec == QuerySpec.model_validate(KNOWN)
+    assert found.answer.written is None
+    assert json.loads(stored_json(found))["answer"]["written"] == LATER["a condition"]
+
+
+def test_the_writers_own_words_go_with_the_specification_the_code_settled(repo):
+    # The code added to `spec` what `written` does not hold (a rule of the documents'): read
+    # alone, the writer's would be an example of what was never computed.
+    put(later(LATER["a condition"], written=KNOWN))
+    found = repo.get("p", "question-1")
+    assert found is not None and found.answer is not None
+    assert (found.answer.spec, found.answer.written) == (None, None)
+    kept = json.loads(stored_json(found))["answer"]
+    assert (kept["spec"], kept["written"]) == (LATER["a condition"], KNOWN)
+
+
+def test_an_evaluation_a_later_release_ran_is_read_to_be_compared():
+    ran = EvaluationReport(
+        project_id="p",
+        knowledge_version=3,
+        started_at=ASKED,
+        cases=[
+            CaseResult(id="one", question="Sales?", tags=[], status="answered", match=True, sql=SQL)
+        ],
+    )
+    body = json.loads(ran.model_dump_json())
+    body["cases"][0]["spec"] = LATER["a kind of figure"]
+    with pytest.raises(ValidationError):
+        EvaluationReport.model_validate_json(json.dumps(body), context={"stored": True})
+    assert read_stored_report(json.dumps(body)) == ran
+
+
+def test_a_record_that_cannot_be_read_for_anything_else_is_refused():
+    body = json.loads(later(LATER["a condition"]))
+    body["asked_at"] = "not a time"
+    with pytest.raises(ValidationError):
+        read_stored(json.dumps(body))
+    body = json.loads(later(KNOWN))
+    body["answer"]["rows"] = "no rows"
+    with pytest.raises(ValidationError):
+        read_stored(json.dumps(body))
+
+
+@pytest.mark.parametrize("kind", ["memory", "dynamo"])
+def test_a_confirmed_answer_is_listed_as_an_sql_example_and_kept_whole(aws, kind):
+    case = VerifiedQuery(
+        id="case-1",
+        project_id="p",
+        question="How much was sold?",
+        sql=SQL,
+        tables=["dw.sales"],
+        engine="queryspec",
+        question_id="question-1",
+        confirmed_by="alice",
+        confirmed_at=datetime(2026, 9, 28, tzinfo=UTC),
+        knowledge_version=3,
+        revision="first",
+    )
+    body = json.dumps(json.loads(stored_case(case)) | {"spec": LATER["a condition"]})
+    cases = InMemoryVerifiedRepository() if kind == "memory" else DynamoVerifiedRepository(TABLE)
+    plain = cases.create(case.model_copy(update={"id": "case-2"}))
+
+    def kept() -> dict:
+        if isinstance(cases, InMemoryVerifiedRepository):
+            return json.loads(cases._items["p", "case-1"])
+        key = {"PK": "PROJECT#p", "SK": "VERIFIED#case-1"}
+        return json.loads(
+            boto3.resource("dynamodb").Table(TABLE).get_item(Key=key)["Item"]["verified"]
+        )
+
+    if isinstance(cases, InMemoryVerifiedRepository):
+        cases._items["p", "case-1"] = body
+    else:
+        boto3.resource("dynamodb").Table(TABLE).put_item(
+            Item={
+                "PK": "PROJECT#p",
+                "SK": "VERIFIED#case-1",
+                "verified": body,
+                "revision": "first",
+            }
+        )
+
+    assert {c.id for c in cases.list("p")} == {"case-1", "case-2"}
+    found = cases.get("p", "case-1")
+    assert found is not None and found.spec is None and found.sql == SQL
+    assert cases.get_many("p", ("case-1", "case-2"))["case-1"].spec is None
+    assert cases.replace(found.model_copy(update={"status": "suspended"}))
+    assert (kept()["status"], kept()["spec"]) == ("suspended", LATER["a condition"])
+    assert plain.spec is None and "spec" not in plain._unread

@@ -13,11 +13,13 @@ import json
 import threading
 import uuid
 from datetime import date, datetime
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter
 
+from application.questions import later_specs
 from application.questions.question_store import AnsweredScope
+from core.knowledge.model import STORED
 from core.query.explored import Premise
 from core.query.spec import QuerySpec
 
@@ -89,6 +91,9 @@ class VerifiedQuery(BaseModel):
     texts: dict[str, CaseTexts] = Field(default={}, exclude=True)
     indexed: list[str] = Field(default=[], exclude=True)
     revision: str = Field(default="", exclude=True)
+    # The specifications it was stored with that this release cannot read, by field
+    # (later_specs.py): the case is an SQL example here, and they are written back with it.
+    _unread: dict[str, Any] = PrivateAttr(default_factory=dict)
 
 
 STORED_ONLY = tuple(name for name, f in VerifiedQuery.model_fields.items() if f.exclude)
@@ -99,12 +104,28 @@ def written(verified: VerifiedQuery) -> VerifiedQuery:
     return verified.model_copy(update={"revision": uuid.uuid4().hex})
 
 
+def _as_kept(body: str) -> VerifiedQuery:
+    return VerifiedQuery.model_validate_json(body, context=STORED)
+
+
+def read_stored(body: str) -> VerifiedQuery:
+    """The case as it is stored, one a later release wrote too: without the specifications
+    this one cannot read (later_specs), which `stored_json` writes back."""
+    found, unread = later_specs.read(_as_kept, body)
+    found._unread = {str(at[0]): value for at, value in unread.items()}
+    return found
+
+
 def stored_json(verified: VerifiedQuery) -> str:
-    """The case as it is stored: as served, and what is never served (STORED_ONLY)."""
+    """The case as it is stored: as served, what is never served (STORED_ONLY), and what it
+    was read without (read_stored)."""
     data = verified.model_dump(mode="json")
     for name in STORED_ONLY:
         kind = VerifiedQuery.model_fields[name].annotation
         data[name] = TypeAdapter(kind).dump_python(getattr(verified, name), mode="json")
+    for name, value in verified._unread.items():
+        if data.get(name) is None:
+            data[name] = value
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -178,6 +199,4 @@ class InMemoryVerifiedRepository:
 
     @staticmethod
     def _read(raw: str) -> VerifiedQuery:
-        from core.knowledge.model import STORED
-
-        return VerifiedQuery.model_validate_json(raw, context=STORED)
+        return read_stored(raw)

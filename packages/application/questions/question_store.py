@@ -22,7 +22,8 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from core.knowledge.model import Assumption, TermKnowledge
+from application.questions import later_specs
+from core.knowledge.model import STORED, Assumption, TermKnowledge
 from core.query.answer import Answer
 from core.query.column_schema import ColumnSchema, read_schema
 from core.query.firewall import EVERYTHING, DataScope
@@ -685,6 +686,21 @@ def unwithheld(question: Question) -> None:
         raise ValueError(f"question {question.id} as served to one reader is not written")
 
 
+def _as_kept(body: str) -> Question:
+    return Question.model_validate_json(body, context=STORED)
+
+
+def read_stored(body: str) -> Question:
+    """The question as it is stored, one a later release wrote too: its answer without the
+    specifications this one cannot read (later_specs), which `stored_json` writes back."""
+    found, unread = later_specs.read(_as_kept, body)
+    if found.answer is not None:
+        found.answer._unread = {
+            str(at[1]): value for at, value in unread.items() if at[0] == "answer"
+        }
+    return found
+
+
 def stored_json(question: Question) -> str:
     """The question as it is stored: as served to a reader of all of its data, and what
     its served body leaves out: its run's lease, its progress (read by a route of its
@@ -694,13 +710,15 @@ def stored_json(question: Question) -> str:
     hand and the documents' it was read with (a confirmed answer's reuse,
     verified_examples). A question as one reader is
     served it (answer_scope.within_scope: withheld, or with some of it left out) is never
-    written (unwithheld): it is not the question, only what that reader may see of it."""
+    written (unwithheld): it is not the question, only what that reader may see of it.
+    What its answer was read without (read_stored) is written as it was."""
     unwithheld(question)
     body = question.model_dump_json(exclude={"revision", "calculation_preview"})
     crash = question.answer.plan_crash if question.answer is not None else None
     written = question.answer.written if question.answer is not None else None
     defined = question.answer.conversation_definitions if question.answer is not None else {}
     documented = question.answer.document_definitions if question.answer is not None else None
+    unread = question.answer._unread if question.answer is not None else {}
     compared = question.ontop.compared_within if question.ontop is not None else None
     taught = {
         name: added.held
@@ -713,6 +731,7 @@ def stored_json(question: Question) -> str:
     if (
         crash is None
         and written is None
+        and not unread
         and not defined
         and documented is None
         and question.lease is None
@@ -730,6 +749,9 @@ def stored_json(question: Question) -> str:
         data["answer"]["plan_crash"] = json.loads(crash.model_dump_json())
     if written is not None:
         data["answer"]["written"] = json.loads(written.model_dump_json())
+    for name, value in unread.items():
+        if data["answer"].get(name) is None:
+            data["answer"][name] = value
     if defined:
         data["answer"]["conversation_definitions"] = dict(defined)
     if documented is not None:

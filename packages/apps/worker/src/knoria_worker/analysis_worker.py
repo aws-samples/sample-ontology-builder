@@ -121,7 +121,8 @@ from application.projects.source_access import target_for
 from application.projects.source_context import ContextService
 from application.projects.source_context_jobs import ContextJobs
 from application.questions.comparison import compare_reports
-from application.questions.evaluation import EvalCase, EvaluationReport, evaluate, metered_engine
+from application.questions.evaluation import EvalCase, evaluate, metered_engine
+from application.questions.evaluation import read_stored as read_stored_report
 from application.questions.local_time import LOCAL_ZONE, today_here
 from application.questions.paths import sparql_path
 from application.questions.probe import probe
@@ -1268,8 +1269,7 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
         # [the active version's report, the candidate's]: scored under one condition.
         active_key, candidate_key = event["compare"]
         stored = [
-            EvaluationReport.model_validate_json(runner.artifacts.get_json(k), context=STORED)
-            for k in (active_key, candidate_key)
+            read_stored_report(runner.artifacts.get_json(k)) for k in (active_key, candidate_key)
         ]
         try:
             comparison = compare_reports(
