@@ -21,6 +21,7 @@ from itertools import product
 from typing import Any, TypeVar, cast
 
 from core.analysis.interpret import Filter
+from core.knowledge.days import clock_column
 from core.knowledge.model import (
     CodeSet,
     ColumnKnowledge,
@@ -5876,6 +5877,168 @@ def days_said_example(c: Chooser, kind: str) -> Example:
         figures_ = [_happened(c, table, "m0", said), _happened(c, table, "m1", also)]
     spec = QuerySpec(answerable=True, measures=figures_, filters=filters, dimensions=dimensions)
     return Example(w, spec, feats)
+
+
+# Questions of a period asked without one, their conditions saying its days of the date they count
+# by (definition table days.period): the figures as the grammar draws them, in the other shapes,
+# over an inner question, of what happened kept in a partition for each day it arrived, and of a
+# daily snapshot by its key.
+SPANNED_KINDS = ("plain", "shaped", "inner", "arrived", "snapshot")
+# Days conditions say that stay conditions: no first or no last of them, days apart, an alternative,
+# one figure's own, those of another date than the table's data is of, and those a daily snapshot's
+# members joined on.
+UNSPANNED_KINDS = ("one_end", "apart", "either", "figure", "another", "members")
+
+
+def _every_condition(items: Sequence[Any]) -> Iterator[Condition]:
+    for x in items:
+        if isinstance(x, Condition):
+            yield x
+        elif isinstance(x, ConditionTree):
+            yield from _every_condition([*(x.all_of or []), *(x.any_of or []), *(x.none_of or [])])
+
+
+def _counted_by(w: World, asked: Any) -> tuple[str, str] | None:
+    """The date of its own rows a question's period is on. None: it counts two tables' rows or by
+    two of their dates, a parent's row has the date, or it says days of that date otherwise too."""
+    metrics = {m.id: m for m in w.snapshot.metrics}
+    figures = [m for m in asked.measures if m.derive is None and m.labels is None]
+    read = [metrics[m.metric] if m.metric else m for m in figures]
+    read += [metrics[m.divide_by] for m in [*figures, *read] if m.divide_by]
+    dates = {(m.table, getattr(m, "time_column", None) or _time_column(w, m.table)) for m in read}
+    if (on := asked.period.column) is not None:
+        dates = {(on.table, on.column), *((m.table, on.column) for m in read)}
+    elsewhere = [getattr(asked, name, None) for name in ("windows", "during", "funnel")]
+    if len(dates) != 1 or any(elsewhere) or any(m.window for m in figures) or (on and on.via):
+        return None
+    [(table, column)] = dates
+    held = [*asked.filters, *(f for m in figures for f in m.filters)]
+    times = {
+        c_.name for t in w.snapshot.tables if t.id == table for c_ in t.columns if c_.role == "time"
+    }
+    said = any(x.table == table and x.column in times for x in _every_condition(held))
+    [of] = [t for t in w.snapshot.tables if t.id == table]
+    told_by = {*of.temporal_partition_keys[:1], clock_column(w.snapshot.metrics, of)}
+    return None if said or column not in told_by else (table, column)
+
+
+def _from_to_written(c: Chooser, w: World, table: str, column: str, start: date, end: date) -> Any:
+    """The days from one to another as conditions on a date, in one of the ways they are written."""
+    [t] = [t for t in w.snapshot.tables if t.id == table]
+    [(at, of)] = [(n, x) for n, x in enumerate(t.columns) if x.name == column]
+    stored = {len(str(r[at])) for r in w.rows[table] if r[at]}
+    form = "compact" if of.type == "string" and stored == {8} else "iso"
+
+    def on(op: str, *days: date) -> Condition:
+        written = [_text_day(d, form) for d in days]
+        value = written if op in ("in", "between") else written[0]
+        return Condition(table=table, column=column, op=op, value=value)
+
+    day = timedelta(days=1)
+    ways = [
+        [on("between", start, end)],
+        [on(">=", start), on("<=", end)],
+        [on(">=", start), on("<", end + day)],
+        [on(">", start - day), on("<=", end)],
+        [ConditionTree(all_of=[on(">=", start), on("<", end + day)])],
+        [on("between", start - day, end), on("between", start, end + day)],
+    ]
+    if of.type == "timestamp":
+        first, after = f"{start.isoformat()}T00:00:00", f"{(end + day).isoformat()} 00:00:00"
+        on_it = Condition(table=table, column=column, op=">=", value=first)
+        ways.append([on_it, on_it.model_copy(update={"op": "<", "value": after})])
+    if start == end:
+        ways += [[on("=", start)], [on("in", start)]]
+    return c.pick(ways)
+
+
+def _spanned_base(c: Chooser, kind: str) -> Example:
+    if kind == "shaped":
+        return shaped_example(c, c.pick(SHAPES))
+    if kind == "inner":
+        return over_example(c)
+    if kind == "arrived":
+        return example(c, _arrived_by_day(c, world(c)))
+    return sense_example(c) if kind == "snapshot" else example(c)
+
+
+def spanned_example(c: Chooser, kind: str) -> tuple[Example, QuerySpec]:
+    """A question whose conditions say the days of a period (SPANNED_KINDS), and the same asked of
+    the period on that date; of a daily snapshot, its days said by one `between` on its key."""
+    for _ in range(200):
+        drawn = _spanned_base(c, kind)
+        asked = drawn.spec.over if drawn.spec.over is not None else drawn.spec
+        if asked.period is None or (by := _counted_by(drawn.world, asked)) is None:
+            continue
+        [table] = [t for t in drawn.world.snapshot.tables if t.id == by[0]]
+        if table.role == "snapshot" and by[1] not in table.temporal_partition_keys:
+            continue
+        start, end = asked.period.start, asked.period.end
+        days = _from_to_written(c, drawn.world, *by, start, end)
+        said = asked.model_copy(update={"period": None, "filters": [*asked.filters, *days]})
+        on = ColumnRef(table=by[0], column=by[1])
+        meant: dict[str, Any] = {"period": Period(start=start, end=end, column=on)}
+        if table.role == "snapshot":
+            span = [start.isoformat(), end.isoformat()]
+            once = Condition(table=by[0], column=by[1], op="between", value=span)
+            meant = {"period": None, "filters": [*asked.filters, once]}
+        pair = [said, asked.model_copy(update=meant)]
+        if drawn.spec.over is not None:
+            pair = [drawn.spec.model_copy(update={"over": x}) for x in pair]
+        return replace(drawn, spec=pair[0]), pair[1]
+    raise AssertionError(f"no question of a period among the draws: {kind}")
+
+
+def _of_another_date(c: Chooser, w: World, table: str, name: str) -> World:
+    """A world whose table has another date of each row beside the one its data is of (the day a
+    member joined on, or a purchase is due on), some of them outside the days its data is of."""
+    [of] = [t for t in w.snapshot.tables if t.id == table]
+    known: dict[str, Any] = {"columns": [*of.columns, _col(name, "date", "time")]}
+    if not of.temporal_partition_keys:
+        known |= {"earliest_date": DAYS[0].isoformat(), "newest_date": DAYS[-1].isoformat()}
+    tables = [t.model_copy(update=known) if t.id == table else t for t in w.snapshot.tables]
+    days = [*DAYS, date(2025, 1, 5), date(2027, 1, 5), None]
+    rows = {**w.rows, table: [(*r, c.pick(days)) for r in w.rows[table]]}
+    return replace(w, snapshot=w.snapshot.model_copy(update={"tables": tables}), rows=rows)
+
+
+def unspanned_example(c: Chooser, kind: str) -> Example:
+    """A question whose conditions say days that are read as conditions (UNSPANNED_KINDS)."""
+    w, table = world(c), c.pick([PAY, LOGINS])
+    if kind == "members" or (kind == "figure" and c.chance(0.5)):
+        table = DAILY
+    column = _time_column(w, table)
+    if kind in ("members", "another"):
+        table, column = (DAILY, "joined_on") if kind == "members" else (PAY, "due_on")
+        w = _of_another_date(c, w, table, column)
+    form = "compact" if column == "paid_on" and w.pay_time == "compact" else "iso"
+    outside = [(date(y, 1, 1), date(y, 1, 31)) for y in (2025, 2027)]
+    start, end = c.pick([*PERIODS, *outside] if kind == "another" else PERIODS)
+    said = _from_to_written(c, w, table, column, start, end)
+    if kind == "one_end":
+        op, last = c.pick([(">=", start), (">", start), ("<=", end), ("<", end)])
+        said = [Condition(table=table, column=column, op=op, value=_text_day(last, form))]
+    elif kind == "apart":
+        there = [_text_day(d, form) for d in c.subset(DAYS[::3], 2, 3)]
+        said = [Condition(table=table, column=column, op="in", value=there)]
+    elif kind == "either":
+        other = Condition(table=table, column="player_id", op="=", value=c.pick(PLAYER_IDS))
+        said = [ConditionTree(any_of=[ConditionTree(all_of=[*said, *said]), other])]
+
+    def counted(label: str) -> Measure:
+        if table != DAILY:
+            return _happened(c, table, label)
+        agg, of = c.pick([("count", None), ("count_distinct", "player_id"), ("sum", "level")])
+        return Measure(table=DAILY, aggregation=agg, column=of, label=label)  # type: ignore[arg-type]
+
+    figures, dimensions = [counted("m0")], []
+    if kind == "figure":
+        figures, said = [figures[0].model_copy(update={"filters": said}), counted("m1")], []
+    elif c.chance(0.5):
+        on = "grade" if table == DAILY else "player_id"
+        dimensions = [Dimension(table=table, column=on, label="by")]
+    spec = QuerySpec(answerable=True, measures=figures, filters=said, dimensions=dimensions)
+    return Example(w, spec, set(w.features) | {f"unspanned.{kind}"})
 
 
 # The kinds of a daily snapshot's state read through a join (definition table join.snapshot_day):

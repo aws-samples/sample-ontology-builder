@@ -928,7 +928,7 @@ def test_days_on_an_iso_day_text_column_stay_a_text_comparison_that_prunes():
         filters=[Condition(table=TEXT_SEEN, column="created", op="=", value="2026-07-31")],
     )
     assert answer(asked, known, data) == [(1,)]
-    assert "\"created\" = '2026-07-31'" in compiled(asked, known).sql
+    assert "\"created\" BETWEEN '2026-07-31' AND '2026-07-31'" in compiled(asked, known).sql
 
 
 # A text's containment (like) is read whatever its letters' case (Synthea: '%Diabetes%'

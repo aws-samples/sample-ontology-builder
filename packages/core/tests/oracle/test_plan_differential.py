@@ -61,10 +61,12 @@ from oracle.generator import (
     SAME_ROWS_KINDS,
     SENSE_KINDS,
     SHAPES,
+    SPANNED_KINDS,
     SPREAD_KINDS,
     STEP_KINDS,
     TIED_ROWS_KINDS,
     TOP_SHARE_KINDS,
+    UNSPANNED_KINDS,
     WHEN_MISSING_KINDS,
     RandomChooser,
     _time_column,
@@ -112,11 +114,13 @@ from oracle.generator import (
     same_rows_example,
     sense_example,
     shaped_example,
+    spanned_example,
     spread_example,
     step_example,
     tied_rows_example,
     top_share_example,
     typed_world,
+    unspanned_example,
     unsupported_ratio_example,
     when_missing_example,
 )
@@ -783,6 +787,52 @@ def test_what_happened_on_days_conditions_say_answers_as_the_interpreter_counts(
         assert kinds["uncovered"] == n, dict(kinds)
     else:
         assert kinds["match"] >= n // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", SPANNED_KINDS)
+def test_days_conditions_say_from_one_to_another_are_the_period_of_them(kind):
+    """Definition table days.period (D4b), on the plan compiler: a question whose conditions say
+    the days of a period, however they write them, is the question of that period: as the
+    interpreter counts it, and answered or refused as the period is, with the same said of it."""
+
+    def told(out) -> tuple:
+        rows = sorted(map(repr, out.actual)) if out.actual is not None else None
+        return out.kind, out.refusal, rows, sorted(map(str, out.notes))
+
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex, asked = spanned_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        of_period = differ(ex.world.snapshot, asked, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind not in ("match", "refused_both", "uncovered", "unsupported"):
+            wrong.append((i, out.kind, out.undefined, out.detail[:200]))
+        elif told(out) != told(of_period):
+            wrong.append((i, "not as the period", told(out), told(of_period)))
+    print("days as a period", kind, dict(kinds))
+    assert kinds["match"] >= n // 2 and kinds["unsupported"] <= n // 20, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", UNSPANNED_KINDS)
+def test_days_a_period_would_say_otherwise_are_conditions_as_the_interpreter_has_it(kind):
+    """Definition table days.period (D4b), on the plan compiler: days with no first or no last, days
+    named one by one, those of an alternative, of one figure, of a date the table's data is not of
+    and of a daily snapshot's members keep the rows they say, and no more is said of them."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = unspanned_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind not in ("match", "refused_both", "uncovered"):
+            wrong.append((i, out.kind, out.undefined, out.detail[:200]))
+    print("days as conditions", kind, dict(kinds))
+    assert kinds["match"] >= n // 2, dict(kinds)
     assert not wrong, wrong[:5]
 
 

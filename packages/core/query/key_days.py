@@ -13,22 +13,38 @@ condition with no period (a list of days, a day for some figures) cannot be said
 period. Of what happened it is left to the plan, which reads each figure on the days its
 conditions say (plan/days_said.py); a snapshot's would meet the newest pin: refused, with
 what to write.
+
+So are the days from one to another that the question's conditions keep of one date of the rows
+it counts, however they are written (`>= 1 June` and `< 1 July`). A period says more than which
+rows are kept, and all of it was lost, silently: the month before the first is read for its
+change, a day the data does not hold is no 0, a calendar runs to the days' end, a snapshot is
+read on its days, and the rows of another table asked of the question's days are read on them
+(_spanned).
 """
 
 import re
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import date
+from typing import TYPE_CHECKING
 
-from core.knowledge.days import day_of
+from pydantic import BaseModel
+
+from core.knowledge.days import clock_column, day_of
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.sql import date_form
 from core.query.spec import (
     ColumnRef,
     Condition,
     ConditionTree,
     InnerQuery,
     Measure,
+    OneRow,
     Period,
     QuerySpec,
 )
+
+if TYPE_CHECKING:
+    from core.query.plan.periods import Days
 
 CODE = "period.key_condition"
 
@@ -82,14 +98,30 @@ def as_period(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     """The spec with a dated partition key's day written as a condition read as its
     period (the question asks no period); so too of the inner query it is over, which
     reads its own rows by its own period. And the days written as a condition on a
-    time column stored as text (_text_days)."""
-    if spec.over is not None:
-        spec = spec.model_copy(update={"over": _dated(snapshot, spec.over)})
-    return _dated(snapshot, spec)
+    time column stored as text (_text_days), or by any of its conditions, from one to
+    another (_spanned)."""
+    if spec.over is None:
+        return _spanned(snapshot, _dated(snapshot, spec))
+    inner = _dated(snapshot, spec.over)
+    if not _asks_days(spec):  # its period is that of the rows it is over too
+        inner = _spanned(snapshot, inner)
+    return _dated(snapshot, spec.model_copy(update={"over": inner}))
+
+
+def days_read(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    """The spec as the plan reads its days (as_period); as it is written where the plan refuses
+    them, which is the plan's to say."""
+    try:
+        return as_period(snapshot, spec)
+    except KeyConditionRefused:
+        return spec
 
 
 def _dated[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) -> Q:
     """One question, asked itself or asked over, with the days its conditions fix as its period."""
+    fixed = [c for c in _own(_flat(spec).filters) if _on_key(snapshot, c) and _fixing(c)]
+    if fixed and all(c in _asked(spec.filters) for c in fixed):
+        spec = _spanned(snapshot, spec)  # all it says of the key, where several conditions do
     flat = _flat(spec)
     read = _text_days(snapshot, _lifted(snapshot, flat))
     return spec if read is flat else read  # written as it was, where nothing was read so
@@ -304,3 +336,191 @@ def _lifted[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) ->
             ),
         }
     )
+
+
+# ======================================================================================
+# The days from one to another a question's conditions keep of one date (definition table
+# days.period)
+# ======================================================================================
+
+# Whether each value of a condition is its day's first moment, or its last, where it keeps whole
+# days: from 1 June 00:00 on is all of the 1st, and before 1 July 00:00 all of 30 June.
+_FROM_FIRST = {">=": (True,), "<": (True,), "between": (True, False), "<=": (False,), ">": (False,)}
+
+
+def _spanned[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) -> Q:
+    """A question that says its days by its conditions alone, from one to another of one date of
+    the rows it counts, as of the period of those days on that date.
+
+    The date is the rows' own, the only one a condition of the question says a day of, and the one
+    their table's data is of (clock_column): no member was born in 1950, and that the data begins
+    in 2026 makes the 0 no less one. Of a daily snapshot it is its day alone: those who joined in
+    June, of the members there are now, are no members of June (D4). So it is of any table kept
+    whole in each partition, but what happened. A figure of another table is no part of it, whose
+    own date the period would be laid on too; nor is one of a metric of another date. What one
+    figure alone is held to is its own (§2.3 rule 1), and so are days with no first or no last.
+    One row of each thing, the last by that date, is of the days once it is picked: a period of
+    them has another reading beside (cond.one_row). And the days a definition placed says are no
+    days of the question: they tell whose rows are counted, before the first of its days too."""
+    if _asks_days(spec) or (counted := _rows_of(snapshot, spec)) is None:
+        return spec
+    table, of_metrics = counted
+    dates = {c.name: c for c in table.columns if _is_date(c)}
+    asked = _asked(spec.filters)
+    said = [c for c in _each(asked, placed=False) if _says_a_day(c, table, dates)]
+    names = {c.column for c in said}
+    alone = [c for c in _own(asked) if c in said]
+    if len(names) != 1 or not of_metrics <= names or len(alone) != len(said):
+        return spec  # another date, or a day inside an any_of
+    column = dates[said[0].column]
+    keys = table.temporal_partition_keys
+    if column.name not in (*keys[:1], clock_column(snapshot.metrics, table)):
+        return spec
+    if (table.id, column.name) in _picked_by(spec):
+        return spec
+    if keys and column.name != keys[0] and table.role != "event":
+        return spec
+    if (
+        keys
+        and table.role != "event"
+        and any(_says_a_day(c, table, dates) for m in spec.measures for c in _each(m.filters))
+    ):
+        return spec  # one figure's day beside the question's: neither is the other's
+    calendars = {(d.table, d.column) for d in spec.dimensions if d.time_grain and d.fill}
+    if isinstance(spec, InnerQuery) and calendars - {(table.id, column.name)}:
+        return spec  # a calendar of another date is not laid out in an inner question of a period
+    if (days := _from_to(_kept(table, column, c) for c in said)) is None:
+        return spec
+    on = ColumnRef(table=table.id, column=column.name)
+    return spec.model_copy(
+        update={
+            "filters": [f for f in asked if f not in said],
+            "period": Period(start=days[0], end=days[1], column=on),
+        }
+    )
+
+
+def _asked(items: Iterable[Condition | ConditionTree]) -> list[Condition | ConditionTree]:
+    """The conditions every row is held to, those of an all_of each its own (_flat), but the ones a
+    definition was placed as: they stay together, as the definition's."""
+    found: list[Condition | ConditionTree] = []
+    for c in items:
+        if isinstance(c, ConditionTree) and c.all_of and c.held is None:
+            found += _asked(c.all_of)
+        else:
+            found.append(c)
+    return found
+
+
+def _asks_days(spec: QuerySpec | InnerQuery) -> bool:
+    """Whether a question says its days otherwise than by conditions: a period, one found later,
+    or days that stand to each row's, to another table's rows or to a step before."""
+    said = ("period", "period_relative", "windows", "during", "funnel")
+    return any(getattr(spec, name, None) for name in said) or any(m.window for m in spec.measures)
+
+
+def _rows_of(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec | InnerQuery
+) -> tuple[TableKnowledge, set[str]] | None:
+    """The one table whose rows a question counts, what each figure is divided by too, and the
+    dates its metrics are of; of no figure, the one whose rows it lists. None: several, or one the
+    knowledge does not hold."""
+    metrics = {m.id: m for m in snapshot.metrics}
+    figures = [m for m in spec.measures if m.derive is None and m.labels is None]
+    tables, dates = {m.table for m in figures if not m.metric}, set[str]()
+    named = {i for m in figures for i in (m.metric, m.divide_by) if i}
+    named |= {d for i in named if i in metrics and (d := metrics[i].divide_by)}
+    for name in named:
+        if (metric := metrics.get(name)) is None:
+            return None
+        tables.add(metric.table)
+        dates |= {metric.time_column} if metric.time_column else set()
+    if not spec.measures:
+        source = getattr(spec, "records_from", None)
+        tables = {source.table} if source is not None else {d.table for d in spec.dimensions}
+    found = [t for t in snapshot.tables if t.id in tables]
+    return (found[0], dates) if len(tables) == len(found) == 1 else None
+
+
+def _picked_by(node: object) -> Iterator[tuple[str, str]]:
+    """The dates (table and name) a question keeps the last row of each thing by, wherever it does,
+    but those of its state at the end of the period."""
+    if isinstance(node, OneRow) and node.by is not None and not node.as_of:
+        yield from ((node.table, name) for name in (node.by, *(o.column for o in node.then)))
+    if isinstance(node, BaseModel):
+        for name in type(node).model_fields:
+            yield from _picked_by(getattr(node, name))
+    elif isinstance(node, list):
+        for one in node:
+            yield from _picked_by(one)
+
+
+def _is_date(column: ColumnKnowledge) -> bool:
+    """Whether a column holds days or times: a DATE, a TIMESTAMP, or a text the knowledge says is
+    one."""
+    kind = column.type.lower()
+    if kind.startswith(("date", "timestamp")):
+        return True
+    return column.role == "time" and kind.startswith(("string", "varchar", "char"))
+
+
+def _each(
+    items: Iterable[Condition | ConditionTree], *, placed: bool = True
+) -> Iterator[Condition]:
+    """The conditions on a column, those inside a tree too; and those a definition was placed as,
+    where `placed`."""
+    for c in items:
+        if isinstance(c, Condition):
+            yield c
+        elif placed or c.held is None:
+            yield from _each([*c.all_of, *c.any_of, *c.none_of], placed=placed)
+
+
+def _says_a_day(c: Condition, table: TableKnowledge, dates: Mapping[str, ColumnKnowledge]) -> bool:
+    """Whether a condition compares a date of the table's own with a day that is written."""
+    own = c.table == table.id and c.column in dates and not c.via
+    return own and any(day_of(v) is not None for v in _values(c))
+
+
+def _kept(table: TableKnowledge, column: ColumnKnowledge, c: Condition) -> Days | None:
+    """The days a condition keeps every row of; None: it keeps some of a day (one from 9 o'clock
+    on; one through 23:59:59 of times that say less than a second), days named one by one, or no
+    days that can be told (a pattern, a text whose form is not known, another zone's day)."""
+    from core.query.plan.periods import days_kept
+
+    values = _values(c)
+    days = [d for v in values if (d := day_of(v)) is not None]
+    if len(days) != len(values) or any(map(_offset, values)):
+        return None
+    if c.op not in (*_FROM_FIRST, "=", "in") or (c.op == "in" and len(set(days)) > 1):
+        return None
+    dated = column.type.lower().startswith(("date", "timestamp"))
+    form = None if dated else date_form(table, column)
+    if not dated and (form is None or (form == "iso_or_compact" and any(column.values))):
+        return None
+    times = [_TIME.match(v) for v in values]
+    alone = [m is None and len(v) in (8, 10) for m, v in zip(times, values, strict=True)]
+    if not all(alone):
+        ends = _FROM_FIRST.get(c.op, ())
+        if len(ends) != len(values):
+            return None
+        for day_alone, m, first in zip(alone, times, ends, strict=True):
+            through = not column.type.lower().startswith("timestamp") and m and _last_moment(m)
+            if not (day_alone or (m and _first_moment(m) if first else through)):
+                return None
+    return days_kept(c.op, days)
+
+
+def _from_to(kept: Iterable[Days | None]) -> tuple[date, date] | None:
+    """The first and the last of the days each of them keeps, where those are all the days from
+    one to the other."""
+    from core.query.plan.periods import EVERY_DAY, meet_days
+
+    days = EVERY_DAY
+    for one in kept:
+        if one is None:
+            return None
+        days = meet_days(days, one)
+    if len(days) != 1 or days[0][0] == date.min or days[0][1] == date.max:
+        return None
+    return days[0]

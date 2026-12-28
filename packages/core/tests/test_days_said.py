@@ -752,28 +752,43 @@ def _by_month_label() -> dict:
     return {"table": "dam.releases", "label": "month", "labels": {"branches": [branch]}}
 
 
+OF_THE_QUESTION = _spec(_sum("releases"), filters=[IN_MAY], **OF_TWICE)
+OF_ITS_THING = _spec(_sum("releases"), filters=[{"all_of": [IN_MAY, IN_ITS_THINGS]}])
+
+
 @pytest.mark.parametrize(
     "spec",
     [
-        _spec(_sum("releases"), filters=[IN_MAY], **OF_TWICE),
         _spec(LET_OUT, **OF_TWICE),
         _spec(_sum("releases", IN_MAY, rows_in=[TWICE])),
         _spec(_sum("releases", {"any_of": [IN_MAY, OF_B]}), **OF_TWICE),
         _spec(_sum("releases"), dimensions=[_by_month_label()], **OF_TWICE),
         _spec(LET_OUT, _sum("releases", label="all"), **OF_TWICE),
-        _spec(_sum("releases"), filters=[{"all_of": [IN_MAY, IN_ITS_THINGS]}]),
         _spec(
             _count("releases", _part("releases.let_out_on", "year_month", "=", "2026-05")),
             **OF_TWICE,
         ),
     ],
-    ids=["question", "figure", "its own", "either", "label", "one of two", "of its thing", "part"],
+    ids=["figure", "its own", "either", "label", "one of two", "part"],
 )
 @pytest.mark.parametrize("known", [DAM, KEPT], ids=["one table", "a partition each day"])
 def test_rows_elsewhere_are_not_read_of_every_day_for_a_question_of_some(spec, known):
     """What was let out in May of the tanks let out of twice in it, May written as a condition:
     their releases were counted over every day, and tank a's 30 litres were the answer. The rows
     elsewhere are of the question's days, which only a period lays on them: another path's."""
+    _left_to_another(known, spec)
+
+
+@pytest.mark.parametrize("spec", [OF_THE_QUESTION, OF_ITS_THING], ids=["question", "of its thing"])
+def test_the_days_all_the_rows_are_of_are_those_of_the_rows_elsewhere(spec):
+    """No tank was let out of twice in May. Of a table kept by the day its rows arrived, no metric
+    says that the day they were let out is the one its data is of."""
+    found = differ(DAM, spec, {t.id: ROWS_UNPARTED.get(t.id, []) for t in DAM.tables})
+    assert (found.kind, found.actual) == ("match", [(0,)])
+    _left_to_another(KEPT, spec)
+
+
+def _left_to_another(known: KnowledgeSnapshot, spec: QuerySpec) -> None:
     assert _refused(known, spec) == "plan.unplanned"
     rows = ROWS if known is KEPT else ROWS_UNPARTED
     found = differ(known, spec, {t.id: rows.get(t.id, []) for t in known.tables})

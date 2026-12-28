@@ -86,10 +86,8 @@ def test_a_day_written_on_a_text_time_column_is_the_period():
     assert (read.period.start, read.period.end) == (date(2026, 7, 31), date(2026, 7, 31))
     sql = compile_plan(KNOWN, spec, today_is=date(2026, 8, 1)).sql
     assert "2026-07-31 00:00:00" not in sql and "2026-07-31 23:59:59" not in sql
-    # A day by its date alone is left to the plan, which reads each row's day
-    # (test_plan_compile: a text time column's days).
-    dated = listed(created("=", "2026-07-31"))
-    assert as_period(KNOWN, dated) == dated
+    # And by its date alone.
+    assert as_period(KNOWN, listed(created("=", "2026-07-31"))) == read
 
 
 UTC = [

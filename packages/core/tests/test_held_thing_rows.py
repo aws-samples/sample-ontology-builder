@@ -6,6 +6,7 @@ counted by hand (test_plan_thing_rows). Synthetic data."""
 
 import json
 from collections.abc import Callable
+from datetime import date
 from typing import Any
 
 import pytest
@@ -27,6 +28,7 @@ from test_plan_thing_rows import (
     ROWS,
     STAYS,
     asked,
+    counted,
     day,
     of_hut,
     paid_share,
@@ -193,25 +195,14 @@ def of_march(*filters: dict, **said) -> Measure:
 @pytest.mark.parametrize(
     "spec",
     [
-        lambda w: asked(STAYS, w, IN_ITS_NIGHTS),
         lambda w: asked(STAYS, {"any_of": [w, MARCH_NIGHTS]}),
         lambda w: asked(STAYS, measures=[of_march(w, IN_ITS_NIGHTS)]),
         lambda w: asked(STAYS, w, measures=[of_march(), of_march(IN_ITS_NIGHTS)]),
         lambda w: asked(STAYS, w, windows=[SOON]),
         lambda w: asked(STAYS, w, measures=[of_march(window=SOON)]),
         lambda w: asked(STAYS, w, rows_in=[{"table": STAYS, "filters": [MARCH_NIGHTS]}]),
-        lambda w: asked(STAYS, w, IN_ITS_NIGHTS, dimensions=[MONTHS]),
     ],
-    ids=[
-        "question",
-        "either",
-        "figure",
-        "one figure",
-        "window",
-        "its window",
-        "rows elsewhere",
-        "each month",
-    ],
+    ids=["either", "figure", "one figure", "window", "its window", "rows elsewhere"],
 )
 def test_the_question_s_days_are_its_period_s_and_no_condition_s(spec):
     """'Huts lively in March, among March's stays', its days written as a condition: the stays that
@@ -219,19 +210,79 @@ def test_the_question_s_days_are_its_period_s_and_no_condition_s(spec):
     path's to read; what is told by every day whatever the question asks stands."""
     lively = of(LIVELY, within="question")
     with pytest.raises(Unsupported) as refused:
-        placed(spec(lively), HELD)
+        placed(spec(lively), HELD, snapshot=KNOWN)
     assert refused.value.code == "plan.unplanned"
     out = differ(KNOWN, spec(lively), ROWS, held=HELD)
     assert (out.kind, out.undefined) == ("uncovered", "days.said_elsewhere")
     assert not placed(spec(of(LIVELY, within="ever")), HELD).sent_back()
 
 
-def test_a_class_told_by_the_question_s_days_is_none_of_days_a_condition_says():
-    split = asked(STAYS, IN_ITS_NIGHTS, dimensions=[by(MOOD, STAYS, within="question")])
+def test_days_the_question_s_conditions_say_as_a_period_does_are_its_days():
+    """March's stays of the huts lively in March: hut 1's word is that of its stays of the month."""
+    lively = of(LIVELY, within="question")
+    for more in ({}, {"dimensions": [MONTHS]}):
+        by_conditions = answered(asked(STAYS, lively, IN_ITS_NIGHTS, **more))
+        assert by_conditions == answered(asked(STAYS, lively, period=IN_MARCH, **more))
+    assert answered(asked(STAYS, lively, IN_ITS_NIGHTS)) == [(3,)]
+    # Which days are the plan's to say, by what it knows of the dates.
     with pytest.raises(Unsupported):
-        placed(split, HELD)
+        placed(asked(STAYS, lively, IN_ITS_NIGHTS), HELD)
+
+
+def test_a_class_told_by_the_question_s_days_is_of_the_days_its_conditions_say():
+    split = asked(STAYS, IN_ITS_NIGHTS, dimensions=[by(MOOD, STAYS, within="question")])
+    in_march = asked(STAYS, dimensions=[by(MOOD, STAYS, within="question")], period=IN_MARCH)
+    assert answered(split) == answered(in_march)
+    # Of days of no first, a condition's alone.
+    until = {"all_of": [MARCH_NIGHTS | {"op": "<=", "value": "2026-03-31"}]}
+    with pytest.raises(Unsupported):
+        placed(asked(STAYS, until, dimensions=split.dimensions), HELD, snapshot=KNOWN)
     ever = asked(STAYS, IN_ITS_NIGHTS, dimensions=[by(MOOD, STAYS, within="ever")])
     assert answered(ever) == {"good": 3, "poor": 1, None: 1}
+
+
+NIGHT = {"table": STAYS, "column": "slept_on"}
+# "Late: slept from 10 March on." "The thaw: the nights of 2 to 30 April." "The last stay of a hut."
+LATE, THAW, LAST = (
+    held(id_, term, kind="condition", condition=when).model_copy(update={"table": STAYS})
+    for id_, term, when in (
+        ("e", "late", {"all_of": [NIGHT | {"op": ">=", "value": "2026-03-10"}]}),
+        (
+            "f",
+            "the thaw",
+            {"all_of": [NIGHT | {"op": "between", "value": ["2026-04-02", "2026-04-30"]}]},
+        ),
+        ("9", "last stay", {"one_row": {"table": STAYS, "each": ["hut_id"], "by": "slept_on"}}),
+    )
+)
+OF_DAYS = HELD | {d.id: d for d in (LATE, THAW, LAST)}
+BEFORE = Measure(label="before", derive={"op": "previous", "of": 0})
+
+
+def test_the_days_a_definition_says_are_its_own_and_none_of_the_question_s():
+    """They say which stays are meant, of the month before too: of March's five, two were late."""
+    by_month = {"dimensions": [MONTHS], "measures": [counted(STAYS), BEFORE]}
+    april = {"start": "2026-04-01", "end": "2026-04-30"}
+    in_april = {"all_of": [NIGHT | {"op": "between", "value": list(april.values())}]}
+    late = answered(asked(STAYS, of(LATE), in_april, **by_month), OF_DAYS)
+    assert late == [(date(2026, 4, 1), 3, 2)]
+    assert late == answered(asked(STAYS, of(LATE), period=april, **by_month), OF_DAYS)
+    # The thaw began in April: there is none of the month before to tell.
+    thaw = answered(asked(STAYS, of(THAW), **by_month), OF_DAYS)
+    assert thaw == [(date(2026, 4, 1), 2, None)]
+
+
+def test_a_definition_is_not_told_by_days_another_beside_it_leaves_conditions():
+    """The last stay of each hut is picked before its days are asked: no period says March so, and
+    the stays that tell a hut would be those of every day."""
+    spec = asked(STAYS, of(LIVELY, within="question"), of(LAST), IN_ITS_NIGHTS)
+    with pytest.raises(Unsupported) as refused:
+        placed(spec, OF_DAYS, snapshot=KNOWN)
+    assert refused.value.code == "plan.unplanned"
+    out = differ(KNOWN, spec, ROWS, held=OF_DAYS)
+    assert (out.kind, out.undefined) == ("uncovered", "days.said_elsewhere")
+    ever = asked(STAYS, of(LIVELY, within="ever"), of(LAST), IN_ITS_NIGHTS)
+    assert answered(ever, OF_DAYS) == [(0,)]  # hut 1's was in April
 
 
 def test_a_period_beside_a_condition_of_days_is_the_question_s_still():

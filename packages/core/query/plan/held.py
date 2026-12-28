@@ -95,6 +95,7 @@ from core.query.held import (
     tag_of,
     word_key,
 )
+from core.query.key_days import days_read
 from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal, Unsupported
 from core.query.plan.expression import MOST_POWER, bound_condition, bound_expression, exact
@@ -652,8 +653,8 @@ def _days_told(
         found.altered.append(Altered(d.id, at, ("within",)))
     elif (d.undated and within is None and found.dated) or (d.anew and not found.dated):
         found.undated.append(d.id)
-    if within == "question" and d.undated and found.otherwise:
-        found.of_other_days.append(at)
+    if within == "question" and d.undated:
+        (found.of_other_days if found.otherwise else found.of_its_days).append(at)
     return within or ("question" if found.dated else "ever")
 
 
@@ -976,6 +977,7 @@ class _Expanding:
     altered: list[Altered] = field(default_factory=list)
     undated: list[str] = field(default_factory=list)
     of_other_days: list[str] = field(default_factory=list)
+    of_its_days: list[str] = field(default_factory=list)
     used: list[str] = field(default_factory=list)
 
 
@@ -1118,7 +1120,8 @@ def placed(
     rows beside each reference to a calculation over many rows, once every node to be placed
     is its reference (query/restated_rows.py); none: each figure is counted on them as written.
     `snapshot`: the knowledge whose relationships a definition is read from its own table by,
-    where another's rows are counted (_from_its_own); none: as its columns are written.
+    where another's rows are counted (_from_its_own), and whose dates tell the days a question's
+    conditions say as a period does (days_read); none: as they are written.
     Raises HeldRefused for a tag whose definition is gone while the conversation holds
     others, a cycle, or a spec past its sizes; Unsupported for days a definition counts and
     others said beside it, and for rows told by the question's days where no period says them."""
@@ -1203,7 +1206,9 @@ def placed(
         raise HeldRefused("held.gone", definition=gone[0])
     if beside is not None:
         spec = beside(spec)
-    found.dated, found.otherwise = _days_said(spec)
+    # Days that conditions say as a period does are the question's, as the plan reads them.
+    read = spec if snapshot is None else days_read(snapshot, spec)
+    found.dated, found.otherwise = _days_said(read)
     out = _of_each_thing(_with_rows(spec, held, found), held)
     # An outer aggregation can only read the inner result, never a source table.
     rows = out.over or out
@@ -1248,7 +1253,19 @@ def placed(
     ]
     if snapshot is not None:
         out = _from_its_own(out, held, snapshot)
+        if (
+            found.of_its_days
+            and read is not spec
+            and _days(days_read(snapshot, out)) != _days(read)
+        ):
+            # Another definition beside keeps them conditions: its days would be every day.
+            raise Unsupported("plan.unplanned", field=found.of_its_days[0])
     return Placed(_validated(out), tuple(said))
+
+
+def _days(spec: QuerySpec) -> tuple[Period | None, Period | None]:
+    """The period a question asks, and that of the rows it is over."""
+    return spec.period, spec.over.period if spec.over is not None else None
 
 
 # Canonical structure.

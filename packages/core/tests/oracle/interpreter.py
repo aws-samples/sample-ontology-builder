@@ -96,6 +96,26 @@ EMPTY_LIST_OPS = frozenset({"=", "!=", "in", "not in"})
 # what happened (D61, D71). A snapshot bucketed by another
 # date (a signup month) describes its newest day (phase 1). A table of a partition key and
 # one event date is counted by the event date; the key only prunes (§2.1, decided C3b).
+# D4b (definition table days.period) With no period, and no days said that stand to those of each
+# row, of another table's rows or of a step (a window, during, a funnel), the conditions every row
+# of a question holds may say all the days from one to another of one date of its rows: a day, those
+# between two, from one on and up to one or before one, each end a day or its midnight (or, asked of
+# a text, its last second, D64). They are then the question's period on that date, and all that is
+# said here of a period is said of them: what a figure looks back at comes before the first (D9),
+# days of no data are no value (D6), a calendar runs from the first to the last, and rows elsewhere
+# of the question's days are of those. The rows are of one table, what a figure is divided by
+# among them, and a metric of them is of that date or of none.
+# They stay conditions where a period says otherwise of them. Of any date but the one the first and
+# the last day of the table's data are told of (its partition's, or the time of its metrics, or with
+# none its first), as no data of June is no reason that nobody was born in 1950. Of a day said of
+# another date of the rows, or inside a tree, and of days of no first or no last, or named one by
+# one. Of one figure's own conditions, which leave a group it counts nothing of (§2.3 rule 1). Of
+# rows of which one of each thing is kept in the order of that date: a span of it has two readings
+# (D60). Of the days a definition the question refers to is made of: they say whose rows are
+# counted, before the first of its days too. And of the rows of an inner question laid out along
+# another date (`fill`). Of a daily
+# snapshot, and of any table but events that is cut by day, the date is that day alone: another is
+# of the things it holds now (D4: those who joined in June, of the members there are).
 # D5 (§2.2 DaySelection, I8, §3) A snapshot measure whose time is the snapshot's day:
 #   count reads ONE day per bucket (the newest day the table has rows in bucket ∩ period,
 #   the same day for every group): a count is not added over days (I8). sum, avg, min,
@@ -2276,6 +2296,165 @@ def _with_period_of_times(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Query
             "period": Period(start=days[0], end=days[1], column=of),
         }
     )
+
+
+def _with_days_said(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    """The days a question's conditions say as its period: of a partition's key (D4a), of a text
+    with their times (D64), from one to another (D4b). An inner question's are its own rows'."""
+    if spec.over is None:
+        return _with_period_of_days(
+            snapshot, _with_period_of_times(snapshot, _key_day(snapshot, spec))
+        )
+    over = _with_period_of_times(snapshot, _key_day(snapshot, spec.over))
+    if not (spec.period or spec.period_relative or spec.windows):
+        read = _with_period_of_days(snapshot, over)
+        on = read.period.column if read.period else None
+        if not any(
+            d.fill and d.column != on.column for d in over.dimensions if on and d.time_grain
+        ):
+            over = read
+    spec = spec.model_copy(update={"over": over})
+    return _with_period_of_times(snapshot, _key_day(snapshot, spec))
+
+
+_TIMES = ("date", "timestamp")
+
+
+def _with_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    """D4b: the days from one to another that the conditions of a question keep of one date of the
+    rows it counts, as its period."""
+    otherwise = ("period", "period_relative", "windows", "during", "funnel")
+    if any(getattr(spec, x, None) for x in otherwise) or any(m.window for m in spec.measures):
+        return spec
+    counted, dates_of = set(), set()
+    for m in spec.measures:
+        if m.derive is not None or m.labels is not None:
+            continue
+        metric = _metric(snapshot, m.metric) if m.metric else None
+        below = m.divide_by or (metric.divide_by if metric else None)
+        if metric is None:
+            counted.add(m.table)
+        for one in (metric, _metric(snapshot, below) if below else None):
+            if one is not None:
+                counted.add(one.table)
+                dates_of |= {one.time_column} - {None}
+    if not spec.measures:
+        source = getattr(spec, "records_from", None)
+        counted = {source.table} if source else {d.table for d in spec.dimensions}
+    t = next((t for t in snapshot.tables if {t.id} == counted), None)
+    if t is None:
+        return spec
+    timed = {
+        c.name: c for c in t.columns if _text_time(c) or c.type.lower()[:4] in ("date", "time")
+    }
+
+    def says(c: Any) -> bool:
+        ours = isinstance(c, Condition) and c.table == t.id and not c.via and c.column in timed
+        return ours and any(day(v) is not None for v in _texts(c.value))
+
+    every = list(_every_held(spec.filters))
+    held = [c for c in every if says(c) and not _of_a_definition(c)]
+    if len({c.column for c in held}) != 1 or len(list(filter(says, _own_leaves(every)))) > len(
+        held
+    ):
+        return spec
+    on = timed[held[0].column]
+    if not dates_of <= {on.name} or on.name not in _dates_of_its_data(snapshot, t):
+        return spec
+    if any(
+        x.table == t.id and on.name in (x.by, *(n.column for n in x.then))
+        for x in _one_rows(spec)
+        if not x.as_of
+    ):
+        return spec  # D60: a span of the order has two readings, a condition on the row one
+    if t.temporal_partition_keys and t.role != "event":
+        own = [c for m in spec.measures for c in _column_leaves(m.filters) if says(c)]
+        if own or on.name != t.temporal_partition_keys[0]:
+            return spec
+    ends = [_first_and_last(t, on, c) for c in held]
+    if None in ends:
+        return spec
+    first, last = max(a for a, _ in ends), min(b for _, b in ends)
+    if first == date.min or last == date.max or first > last:
+        return spec
+    return spec.model_copy(
+        update={
+            "filters": [c for c in every if not says(c) or _of_a_definition(c)],
+            "period": Period(start=first, end=last, column=ColumnRef(table=t.id, column=on.name)),
+        }
+    )
+
+
+def _dates_of_its_data(snapshot: KnowledgeSnapshot, t: TableKnowledge) -> set[str]:
+    """D4b: the dates the first and the last day of a table's data are of: its partitions', and
+    the one its valid metrics count by (the last of them), or with none its first date."""
+    own = {c.name for c in t.columns if c.role == "time" and c.time_sense != "record_keeping"}
+    kept = {c.name for c in t.columns if c.time_sense == "record_keeping"}
+    by = [
+        m.time_column
+        for m in snapshot.metrics
+        if m.table == t.id and m.status == "valid" and m.time_column and m.time_column not in kept
+    ]
+    first = [c.name for c in t.columns if c.name in own]
+    return {*t.temporal_partition_keys[:1], *(by[-1:] or first[:1])}
+
+
+def _of_a_definition(c: Written) -> bool:
+    """D4b: whether a condition is one a definition the question refers to is made of."""
+    return getattr(c, "held", None) is not None
+
+
+def _every_held(items: Iterable[Written]) -> Iterator[Written]:
+    """D36: a list's conditions, those of an all_of in it each its own, but a definition's."""
+    for c in items:
+        if isinstance(c, contract.ConditionTree) and c.all_of and not _of_a_definition(c):
+            yield from _every_held(c.all_of)
+        else:
+            yield c
+
+
+def _own_leaves(items: Iterable[Written]) -> Iterator[Written]:
+    """D4b: the conditions on a column in a list and in its trees, but those of a definition."""
+    for c in items:
+        if _of_a_definition(c):
+            continue
+        if isinstance(c, Condition):
+            yield c
+        else:
+            yield from _own_leaves([*c.all_of, *c.any_of, *c.none_of])
+
+
+def _first_and_last(
+    t: TableKnowledge, of: ColumnKnowledge, c: Condition
+) -> tuple[date, date] | None:
+    """D4b: the first and the last day a condition keeps every row of (date.min, date.max: none);
+    None where it keeps part of a day, or days that are not one after another."""
+    values = [_COMPACT_DAY.sub(_with_marks, v) for v in _texts(c.value)]
+    said = [_SAID.match(v) for v in values]
+    if any(m is None or m[8] or day(m[0]) is None for m in said):
+        return None
+    if _text_time(of) and _seen_writing(t, of)[0] == "another":
+        return None
+    days, one = [day(v) for v in values], timedelta(days=1)
+    alone = [m[4] is None for m in said]
+    opens = [
+        m[4] is None or ({m[4], m[5], m[6] or "00"} == {"00"} and not (m[7] or "").strip("0"))
+        for m in said
+    ]
+    closes = [m[4] is None or (_text_time(of) and _last(m.groups())) for m in said]
+    if c.op in ("=", "in"):
+        return (days[0], days[0]) if all(alone) and len(set(days)) == 1 else None
+    if c.op == "between" and len(days) == 2:
+        return (days[0], days[1]) if opens[0] and closes[1] else None
+    if len(days) != 1:
+        return None
+    if c.op in (">=", "<"):
+        found = (days[0], date.max) if c.op == ">=" else (date.min, days[0] - one)
+        return found if opens[0] else None
+    if c.op in (">", "<="):
+        found = (days[0] + one, date.max) if c.op == ">" else (date.min, days[0])
+        return found if closes[0] else None
+    return None
 
 
 def _of_its_day(t: TableKnowledge, c: ColumnKnowledge, literal: Any) -> bool:
@@ -6234,6 +6413,21 @@ def _whose_days(
         r["within"] = said.get("within", "ever")
 
 
+def _of_its_days(asked: dict[str, Any]) -> bool:
+    """D51: whether a question (as JSON) asks of a thing by its rows of the question's days."""
+    levels = (asked, asked.get("over") or {})
+    rows = [r for q in levels for x in (q, *q.get("measures", [])) for r in x.get("rows_in", [])]
+    return any(r.get("within") == "question" for r in (*rows, *_asked_of_things(asked)))
+
+
+def _each_level(
+    a: dict[str, Any], b: dict[str, Any]
+) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """Two questions (as JSON) each with the other, and what each is over with the other's."""
+    yield a, b
+    yield a.get("over") or {}, b.get("over") or {}
+
+
 def _kept_by_rows(
     level: dict[str, Any], held: Mapping[str, Any], days: bool, otherwise: bool
 ) -> None:
@@ -6269,8 +6463,9 @@ def _kept_by_rows(
                 raise uncovered("held.things_place", "not both of two")
             theirs = [r.model_dump(mode="json", exclude_defaults=True) for r in d.rows_in]
             if d.condition is not None:
-                kept.append(d.condition.model_dump(mode="json", exclude_defaults=True))
-                _whose_days(d, [*theirs, *_asked_of_things(kept[-1])], said, days, otherwise)
+                its = d.condition.model_dump(mode="json", exclude_defaults=True)
+                kept.append({"all_of": [its], "held": d.id})  # the definition's own (D4b)
+                _whose_days(d, [*theirs, *_asked_of_things(its)], said, days, otherwise)
             else:
                 _whose_days(d, theirs, said, days, otherwise)
             rows += [
@@ -6380,14 +6575,18 @@ def substituted(
                 if seen and any(map(_left_open, asked)):
                     raise uncovered("held.things_place", "what another definition is told by")
                 _whose_days(found, asked, value, days, otherwise)
-                return written(part, seen | {found.id})
+                whole = written(part, seen | {found.id})
+                # The definition's own condition of the rows, and none the question says (D4b, D57).
+                return whole if found.kind == "figure" else {"all_of": [whole], "held": found.id}
             return {k: written(v, seen) for k, v in value.items()}
         if isinstance(value, list):
             return [written(v, seen) for v in value]
         return value
 
     asked = plain(spec)
-    days, otherwise = _names_days(asked), _names_days_otherwise(asked)
+    # Days its conditions say as a period does (D4b) are a period's to a definition too.
+    of_days = plain(_with_days_said(snapshot, spec)) if _names_days_otherwise(asked) else asked
+    days, otherwise = _names_days(asked), _names_days_otherwise(of_days)
     if any(d.rows_in for d in held.values()):
         for level in (asked, *([asked["over"]] if "over" in asked else [])):
             _kept_by_rows(level, held, days, otherwise)
@@ -6405,6 +6604,11 @@ def substituted(
         spec = QuerySpec.model_validate(written(dumped, frozenset()))
     except ValueError as error:
         raise Undefined("held.unknown", str(error)[:200]) from error
+    if of_days is not asked and not otherwise and _of_its_days(plain(spec)):
+        # D4b: a definition beside may leave conditions the days another is told by.
+        found = plain(_with_days_said(snapshot, spec))
+        if any(q.get("period") != p.get("period") for q, p in _each_level(found, of_days)):
+            raise uncovered("days.said_elsewhere", "beside another definition")
     if calculated and twice_asked((spec.over or spec).measures):
         # A calculation narrowed by its own condition is the same number: refused or shown.
         raise uncovered("measures.twice", "one figure by two references")
@@ -6442,6 +6646,7 @@ def interpret(
     snapshot, rows = _combined(snapshot, spec, rows)
     if any(x.as_of for x in _one_rows(spec)) and not any(r.startswith(STATE_OF) for r in readings):
         _read_sense(snapshot, spec)  # D29: of the period as written, before the state takes it
+        spec = _with_days_said(snapshot, spec)
         spec, last = _state_asked(spec.model_copy(update={"time_sense": "unstated"}))
         readings |= {f"{STATE_OF}{last}"}
     if any(True for _ in _one_rows(spec)) and not any(
@@ -6568,6 +6773,10 @@ def _key_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
         if next(t for t in snapshot.tables if t.id == first.table).role == "snapshot":
             raise Undefined("period.key_condition", "a snapshot's day beside a period")
         return spec
+    ours = bool(asked) and not any(map(_of_a_definition, asked))
+    met = _with_period_of_days(snapshot, spec) if ours else spec
+    if met is not spec:
+        return met  # D4b: the days all the conditions on the key keep, however many say them
     left = all(happened(c) for c in [*asked, *(c for o in own for c in o)])
     if any(own):
         if not all(own) or len({repr(sorted(c.model_dump_json() for c in o)) for o in own}) > 1:
@@ -6616,10 +6825,7 @@ def _interpret(
     _refuse_derived_fields(spec)
     _refuse_windows_of_no_rows(spec)
     _read_sense(snapshot, spec)
-    if spec.over is not None:
-        over = _with_period_of_times(snapshot, _key_day(snapshot, spec.over))
-        spec = spec.model_copy(update={"over": over})
-    spec = _with_period_of_times(snapshot, _key_day(snapshot, spec))
+    spec = _with_days_said(snapshot, spec)
     spec = _with_days_asked(snapshot, spec)
     _refuse_contradictions(snapshot, spec)
     data = Data(snapshot, rows, readings)

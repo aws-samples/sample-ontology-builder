@@ -189,7 +189,7 @@ def as_placed(
             raise Refused(f"{found.unsettled[0].code}: {found.unsettled[0].said}")
         return found.spec
 
-    put = placed(spec, held, beside).spec
+    put = placed(spec, held, beside, snapshot=snapshot).spec
     if not snapshot.terms:
         return put
     defined = with_definitions(snapshot, put, question, TODAY)

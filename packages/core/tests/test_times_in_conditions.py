@@ -364,8 +364,9 @@ def test_a_range_from_a_day_s_first_moment_to_a_day_s_last_is_one_of_days_to_a_t
 
 
 def test_the_days_a_question_writes_once_with_their_times_are_its_period():
-    """As a partition key's day is: a count of days after the table's newest is no value, where one
-    by a condition alone, of days without their times, said twice or in a tree, is 0."""
+    """As a partition key's day is: a count of days after the table's newest is no value, however
+    the days are written. One of none, of part of a day, of days with no last or of an alternative
+    is of its rows alone, and 0."""
     first_and_newest = {"earliest_date": "2026-07-30", "newest_date": "2026-08-01"}
     known, rows = snapshot([watch("iso", **first_and_newest)]), rows_of("iso")
     later = ["2026-09-01 00:00:00", "2026-09-02 23:59:59"]
@@ -373,8 +374,8 @@ def test_the_days_a_question_writes_once_with_their_times_are_its_period():
         ([seen("between", later)], None),
         ([seen("between", ["2026-09-01", "2026-09-02T23:59:59.999Z"])], None),
         ([ConditionTree(all_of=[seen("between", later)])], None),
-        ([seen("between", ["2026-09-01", "2026-09-02"])], 0),
-        ([seen("between", later), seen("between", later)], 0),
+        ([seen("between", ["2026-09-01", "2026-09-02"])], None),
+        ([seen("between", later), seen("between", later)], None),
         ([seen("between", ["2026-09-02 00:00:00", "2026-09-01 23:59:59"])], 0),
         ([seen("between", ["2026-09-01 00:00:00", "2026-09-02 23:59:00"])], 0),
         ([seen(">=", later[0])], 0),
