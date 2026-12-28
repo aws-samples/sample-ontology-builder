@@ -35,9 +35,12 @@ export function ConversationActions({
     };
   }, [at]);
   return (
+    // Safari gives a pressed button no focus: it goes to the nearest thing around it that
+    // takes it. On a phone that was the drawer, which read as leaving this menu.
     <div
       ref={root}
       className="sidebar-row-actions"
+      tabIndex={-1}
       onBlur={(event) => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setAt(null);
       }}
