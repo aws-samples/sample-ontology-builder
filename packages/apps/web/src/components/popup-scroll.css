@@ -24,6 +24,11 @@
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
+/* The table list's search row is a band over the whole panel: a lane is kept beside it
+   only while the list scrolls, or the band would stop short of the panel's right edge. */
+.sources-modal-wide .analysis-flow > .analysis-table-browser {
+  scrollbar-gutter: auto;
+}
 :is(
   .conversation-history-dialog .conversation-history-list,
   .evidence-dialog .pipeline,

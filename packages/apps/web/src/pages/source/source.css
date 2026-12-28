@@ -512,13 +512,13 @@
   padding-right: 44px;
 }
 
+/* The end of the line: its name under its mark, from the mark's left as in every step. */
 .analysis-pipeline .pipeline-complete {
   position: absolute;
   top: 0;
   right: 0;
-  width: 40px;
   padding: 0;
-  justify-items: center;
+  justify-items: start;
 }
 
 .analysis-pipeline li[data-state='done']::after {
@@ -609,8 +609,6 @@
 
   .analysis-pipeline .pipeline-complete {
     position: static;
-    width: auto;
-    justify-items: start;
   }
 
   .analysis-pipeline li::after {
