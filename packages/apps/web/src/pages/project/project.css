@@ -1417,8 +1417,10 @@
   padding: 18px 4px 0;
 }
 
+/* One column no wider than the conversation: a wide table scrolls in its own frame. */
 .qa {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   animation: qa-appear 220ms ease-out both;
 }
@@ -1455,6 +1457,7 @@
   position: relative;
   isolation: isolate;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 2px 2px 0;
 }
@@ -1505,6 +1508,12 @@
 }
 .answer-result-open .result-table tbody tr:hover {
   background: rgb(var(--teal-rgb) / 10%);
+}
+
+@media (max-width: 600px) {
+  .qa-card:not([data-compact]) {
+    padding: 14px;
+  }
 }
 
 .qa-card::before {

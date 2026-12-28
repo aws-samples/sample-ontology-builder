@@ -136,6 +136,22 @@
   background: rgb(var(--teal-rgb) / 9%);
 }
 
+/* A narrow screen: a long name goes on to a second line, so its figure stands beside it. */
+@media (max-width: 600px) {
+  .result-table th {
+    min-width: 92px;
+  }
+
+  .result-table :is(th, td):first-child[data-kind='label'] {
+    max-width: 42vw;
+  }
+
+  .result-table td:first-child[data-kind='label'] {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
 /* A figure's share of its column's largest, a thin line under its digits. */
 .result-bar {
   position: absolute;
