@@ -473,6 +473,28 @@ test('excludes selected prerequisites when rejecting the root alternative', asyn
   ]);
 });
 
+test('one filled button leads a definition case, and every other action stays within reach', async () => {
+  setup();
+  await userEvent.click(await screen.findByRole('button', { name: /Employment definition/ }));
+  const detail = await screen.findByRole('article', { name: '판단 상세' });
+  await within(detail).findByRole('radio', { name: /Person works/ });
+  const buttons = within(detail).getAllByRole('button');
+  expect(
+    buttons
+      .filter((button) => button.classList.contains('button-primary'))
+      .map((button) => button.textContent),
+  ).toEqual(['선택한 정의 검토']);
+  expect(buttons.map((button) => button.textContent)).toEqual(
+    expect.arrayContaining([
+      '원문 근거',
+      '프로젝트 공통 기준으로 채택하지 않음',
+      '별개로 유지',
+      '보류',
+      '다시 검토',
+    ]),
+  );
+});
+
 test('blocks stale choices when another alternative arrives', async () => {
   const { change, client } = setup();
   await userEvent.click(await screen.findByRole('button', { name: /Employment definition/ }));
@@ -593,6 +615,11 @@ test('real impact view sends only publication and evaluation receipt fields', as
   await userEvent.type(screen.getByLabelText('판단 이유'), '확인했습니다');
   await userEvent.click(screen.getByRole('button', { name: '선택한 정의 검토' }));
   const confirm = await screen.findByRole('button', { name: '확인한 변경 반영' });
+  // Decided: applying it is now the step that leads.
+  expect(confirm).toHaveClass('button-primary');
+  expect(screen.getByRole('button', { name: '선택한 정의 검토' })).not.toHaveClass(
+    'button-primary',
+  );
   await waitUntil(() => !(confirm as HTMLButtonElement).disabled);
   await userEvent.click(confirm);
   await waitUntil(() => sent.length === 1);

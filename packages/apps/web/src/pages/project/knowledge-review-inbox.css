@@ -311,6 +311,35 @@
   margin: 10px 0;
 }
 
+.knowledge-review-fields:empty {
+  display: none;
+}
+
+/* What an alternative rests on, and the way to read it: one line under its meaning. */
+.knowledge-review-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+
+.knowledge-review-evidence p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.knowledge-review-inbox .button-secondary,
+.knowledge-review-inbox .button-ghost,
+.knowledge-review-decisions .button {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
 .knowledge-review-fields > div {
   display: grid;
   grid-template-columns: minmax(5rem, 1fr) minmax(0, 3fr);
