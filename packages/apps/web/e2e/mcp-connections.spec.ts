@@ -43,6 +43,10 @@ for (const width of [1440, 390]) {
     });
     await page.goto('/connections');
     await expect(page.getByRole('heading', { name: '내 앱 연결 관리' })).toBeVisible();
+    // The card keeps its distance from both edges of the window.
+    const card = (await page.locator('.mcp-connections-page').boundingBox())!;
+    expect(card.x).toBeGreaterThanOrEqual(16);
+    expect(card.x + card.width).toBeLessThanOrEqual(width - 16);
     await expect(page.getByText('2/50')).toBeVisible();
     await expect(page.getByText('확인되지 않은 앱', { exact: true })).toHaveCount(2);
     await expect(page.getByText('전체 프로젝트', { exact: true })).toBeVisible();
