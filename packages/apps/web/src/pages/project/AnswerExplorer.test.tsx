@@ -539,7 +539,7 @@ test('how the turn went heads the process tab, folded, above how the calculation
   const progress = screen.getByRole('region', { name: '진행 흐름' });
   const toggle = within(progress).getByRole('button', { name: /진행 흐름/ });
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(toggle).toHaveTextContent('2단계 · 6.0초');
+  expect(toggle).toHaveTextContent('2단계 · 6초');
   expect(within(progress).queryByRole('list', { name: '확인한 과정' })).toBeNull();
   expect(
     progress.compareDocumentPosition(document.querySelector('.pipeline-step')!) &

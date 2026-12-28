@@ -53,14 +53,15 @@ export default {
   thinkingLabel: '考え中',
   title: '確認した内容',
   seconds: '{{count}}秒',
+  minutes: '{{minutes}}分{{seconds}}秒',
   disconnected: '処理は続いています。再接続すると続きが表示されます。',
   moreParts: '確認中の部分がまだあります',
   trace: {
     open: '進行の流れを見る',
-    meta: '{{count}}ステップ · {{seconds}}秒',
+    meta: '{{count}}ステップ · {{time}}',
     at: '+{{ms}} ms',
     unfinished: '{{name}} · 完了せず',
-    summary: '{{status}} · {{count}}ステップ · {{seconds}}秒',
+    summary: '{{status}} · {{count}}ステップ · {{time}}',
     read: {
       metric: '指標「{{label}}」',
       table: 'テーブル「{{label}}」',

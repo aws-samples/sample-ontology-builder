@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { useNow } from '../../components/useNow';
 import type { Question } from '../../lib/questions';
 import { ThinkingIndicator } from '../../components/ThinkingIndicator';
+import { timeText } from './progress-trace';
 
 /** Initial/legacy questions use the same fixed indicator as an agent turn. */
 export function QuestionProgress({
@@ -31,7 +32,7 @@ export function QuestionProgress({
       <ThinkingIndicator
         label={label}
         activity={activity}
-        elapsed={seconds >= 8 ? t('seconds', { count: seconds }) : undefined}
+        elapsed={seconds >= 8 ? timeText(t, seconds) : undefined}
       />
     </div>
   );

@@ -497,10 +497,10 @@ test('a turn that never started reads as failed history, its time stopped where 
     expect(container.querySelector('[data-active]')).toBeNull();
     expect(container.querySelector('.thinking-elapsed')).toBeNull();
     expect(screen.queryByRole('button', { name: '이어서 보기' })).toBeNull();
-    expect(container).toHaveTextContent('91.0초');
+    expect(container).toHaveTextContent('1분 31초');
     act(() => vi.advanceTimersByTime(5000));
-    expect(container).toHaveTextContent('91.0초');
-    expect(container).not.toHaveTextContent('69574초');
+    expect(container).toHaveTextContent('1분 31초');
+    expect(container).not.toHaveTextContent('1159분');
   } finally {
     vi.useRealTimers();
   }

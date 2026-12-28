@@ -6,7 +6,7 @@ import { useNow } from '../../components/useNow';
 import { locale } from '../../i18n';
 import type { AgentTurn } from '../../lib/agentChat';
 import type { LiveTurn } from '../../lib/agentProgress';
-import { turnSeconds, turnTrace, type TraceStep } from './progress-trace';
+import { turnTime, turnTrace, type TraceStep } from './progress-trace';
 import './progress-timeline.css';
 
 const rows: Variants = {
@@ -115,7 +115,7 @@ export function ProgressSection({
           <small>
             {t('trace.meta', {
               count: steps.length,
-              seconds: turnSeconds(turn, now, locale()),
+              time: turnTime(t, turn, now),
             })}
           </small>
         </span>

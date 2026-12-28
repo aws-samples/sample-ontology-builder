@@ -20,15 +20,16 @@ export default {
   thinkingLabel: '생각 중',
   title: '확인한 과정',
   seconds: '{{count}}초',
+  minutes: '{{minutes}}분 {{seconds}}초',
   disconnected: '실행은 계속됩니다. 연결을 복구하면 이어서 볼 수 있습니다.',
   moreParts: '확인 중인 부분이 더 있습니다',
   readyResults: '계산이 끝난 결과부터 보여 드립니다. 나머지 확인과 설명을 준비하고 있습니다.',
   trace: {
     open: '진행 흐름 보기',
-    meta: '{{count}}단계 · {{seconds}}초',
+    meta: '{{count}}단계 · {{time}}',
     at: '+{{ms}} ms',
     unfinished: '{{name}} · 끝나지 않음',
-    summary: '{{status}} · {{count}}단계 · {{seconds}}초',
+    summary: '{{status}} · {{count}}단계 · {{time}}',
     read: {
       metric: "지표 '{{label}}'",
       table: "테이블 '{{label}}'",

@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import type { AgentTurn } from '../../lib/agentChat';
-import type { LiveTurn, ProgressStep } from '../../lib/agentProgress';
+import { durationSeconds, type LiveTurn, type ProgressStep } from '../../lib/agentProgress';
 import type { Step } from '../../lib/questions';
 
 /**
@@ -264,12 +264,16 @@ export function turnMs(turn: AgentTurn, now: number): number {
   return Math.max(0, end - Date.parse(turn.created_at));
 }
 
-/** The turn's time in seconds, to a tenth, as the reader's language writes numbers. */
-export function turnSeconds(turn: AgentTurn, now: number, language: string): string {
-  return new Intl.NumberFormat(language, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(turnMs(turn, now) / 1000);
+/** How long work took, or has taken so far: 4.8초, 24초, and from a minute up 2분 12초. */
+export function timeText(t: TFunction<'agent'>, seconds: number): string {
+  return seconds < 60
+    ? t('seconds', { count: seconds })
+    : t('minutes', { minutes: Math.floor(seconds / 60), seconds: Math.floor(seconds % 60) });
+}
+
+/** The turn's time, as exact as its steps say theirs. */
+export function turnTime(t: TFunction<'agent'>, turn: AgentTurn, now: number): string {
+  return timeText(t, durationSeconds(turnMs(turn, now)));
 }
 
 export const phaseActivity = {

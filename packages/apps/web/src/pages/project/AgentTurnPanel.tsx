@@ -9,7 +9,7 @@ import type { LiveTurn } from '../../lib/agentProgress';
 import { ThinkingIndicator } from '../../components/ThinkingIndicator';
 import { CurrentCalculation, completedCalculationPlans } from './CurrentCalculation';
 import { CurrentStage, type StageItem } from './CurrentStage';
-import { activityKeys, phaseActivity, turnSeconds, turnTrace } from './progress-trace';
+import { activityKeys, phaseActivity, timeText, turnTime, turnTrace } from './progress-trace';
 import type { Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import './agent-turn.css';
@@ -82,7 +82,7 @@ export function AgentTurnPanel({
     text: t('trace.summary', {
       status: t(status),
       count: steps.length,
-      seconds: turnSeconds(turn, now, locale()),
+      time: turnTime(t, turn, now),
     }),
     onOpen: onOpenProgress,
     openLabel: t('trace.open'),
@@ -118,7 +118,7 @@ export function AgentTurnPanel({
             { text: description, tone: 'lead' as const },
             ...(read ? [{ text: read.text }] : []),
           ],
-          elapsed: t('seconds', { count: seconds }),
+          elapsed: timeText(t, seconds),
         }
       : settled;
     return (
@@ -152,7 +152,7 @@ export function AgentTurnPanel({
           <ThinkingIndicator
             activity={current?.name}
             detail={current?.details.find((line) => line.source === 'read')?.text}
-            elapsed={seconds >= 8 ? t('seconds', { count: seconds }) : undefined}
+            elapsed={seconds >= 8 ? timeText(t, seconds) : undefined}
           />
           {currentStep && currentStep in activityKeys && (
             <p className="agent-work-note" aria-live="polite" aria-atomic="true">
