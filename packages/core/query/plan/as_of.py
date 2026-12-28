@@ -22,6 +22,7 @@ from core.query.spec import (
     QuerySpec,
     one_rows,
     states_among,
+    things_asked,
 )
 
 # What else of a question, of its inner query, of a figure and of a breakdown is read in time.
@@ -54,6 +55,7 @@ def as_of_its_end(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
         or (inner is not None and any(getattr(inner, name) for name in _INNER_IN_TIME))
         or any(getattr(m, name) for m in level.measures for name in _FIGURE_IN_TIME)
         or any(getattr(d, name) for d in grouped for name in _GROUP_IN_TIME)
+        or any(True for _ in things_asked(spec))
     ):
         raise Unsupported("plan.unplanned", field="one_row.as_of")
     for x in states:

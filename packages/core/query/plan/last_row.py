@@ -22,6 +22,8 @@ from core.query.plan.bound import (
     BoundDimension,
     BoundMeasure,
     BoundPredicate,
+    BoundThingRows,
+    BoundTree,
 )
 from core.query.plan.conditions import required
 from core.query.plan.errors import ResolveError
@@ -79,13 +81,23 @@ def _several(
 
 def _grouped(shown: Iterable[BoundDimension]) -> Iterator[BoundColumn]:
     """The columns the rows of a group are alike in: a breakdown's own, or those a label of
-    each row is chosen by. No range of a number or a day, nor having rows elsewhere, is one."""
+    each row is chosen by. No range of a number or a day, nor having rows elsewhere, is one, nor
+    the class a thing is in: several are in one."""
     for d in shown:
         if d.labels is not None:
             for condition, _ in d.labels.branches:
-                yield from condition_columns(condition)
+                yield from _own_columns(condition)
         elif d.grain is None and not d.bins and d.rows_in is None:
             yield d.column
+
+
+def _own_columns(c: BoundCondition) -> Iterator[BoundColumn]:
+    """The columns a condition reads of the row itself, none of what its thing has elsewhere."""
+    if isinstance(c, BoundTree):
+        for x in c.items:
+            yield from _own_columns(x)
+    elif not isinstance(c, BoundThingRows):
+        yield from condition_columns(c)
 
 
 def _picked(held: Iterable[BoundCondition]) -> Iterator[BoundColumn]:

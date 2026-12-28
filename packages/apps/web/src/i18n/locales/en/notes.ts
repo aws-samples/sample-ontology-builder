@@ -48,6 +48,17 @@ export default {
     month: ' {{n}} months later',
     span: ' from {{start}} up to {{end}} days after {{anchor}}',
   },
+  thing: {
+    comes_to: '{{figure}} {{op}} {{value}} in {{other}} of the same {{subject}}{{when}}',
+    same_day: ' on the same day',
+    same_week: ' in the same week',
+    same_month: ' in the same month',
+    later_day: ' {{n}} days later',
+    later_week: ' {{n}} weeks later',
+    later_month: ' {{n}} months later',
+    unknown:
+      'For rows without a {{column}}, if any, what they have in {{other}} is unknown: they were counted neither as meeting a condition on it nor as not meeting it.',
+  },
   one_row: {
     once: '{{measure}}: rows with the same {{each}} were counted once.',
     once_per_group:

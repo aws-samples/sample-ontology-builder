@@ -1017,6 +1017,19 @@ def one_rows(value: object) -> Iterator[OneRow]:
             yield from one_rows(x)
 
 
+def things_asked(value: object) -> Iterator[RowsIn]:
+    """What each condition on the thing a row is of asks (thing_rows) that a spec, or a part of one,
+    writes, wherever it does."""
+    if isinstance(value, ConditionTree) and value.thing_rows is not None:
+        yield value.thing_rows
+    if isinstance(value, BaseModel):
+        for name in type(value).model_fields:
+            yield from things_asked(getattr(value, name))
+    elif isinstance(value, list):
+        for x in value:
+            yield from things_asked(x)
+
+
 def with_columns[T](
     value: T,
     read: Callable[[str, str, list[str]], tuple[str, str, Sequence[str]]],
@@ -1024,8 +1037,9 @@ def with_columns[T](
 ) -> T:
     """A condition, a tree of them, a number computed on the row or labels, with each column of
     the row they read (its table, its name and the joins named to it) as `read` has it. The one
-    row kept of each thing is found as its table is: what it is picked by is that table's own.
-    `told`: how those of a definition placed in it are read, where that is otherwise."""
+    row kept of each thing is found as its table is: what it is picked by is that table's own. Of
+    what is asked of the thing a row is of only the date of the row its days are counted from is
+    the row's. `told`: how those of a definition placed in it are read, where that is otherwise."""
 
     def found(x: BaseModel) -> BaseModel | None:
         if told is not None and getattr(x, "held", None) is not None:
@@ -1033,6 +1047,9 @@ def with_columns[T](
         if isinstance(x, OneRow):
             table, _, via = read(x.table, x.each[0], x.via)
             return x.model_copy(update={"table": table, "via": list(via)})
+        if isinstance(x, ConditionTree) and x.thing_rows is not None:
+            own = with_columns(x.thing_rows.of, read)
+            return x.model_copy(update={"thing_rows": x.thing_rows.model_copy(update={"of": own})})
         if not isinstance(x, Condition | ColumnRef | Mapped):
             return None
         table, column, via = read(x.table, x.column, x.via)

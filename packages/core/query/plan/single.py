@@ -103,6 +103,7 @@ from core.query.plan.nodes import (
 )
 from core.query.plan.periods import bucket_start
 from core.query.plan.resolve_tables import bound_column, other_identifier
+from core.query.plan.thing_rows import asked_of_things, with_things
 from core.query.spec import ROWS_SHOWN, SPREADS
 
 _ADDING = frozenset({"sum", "count", "count_distinct"})
@@ -739,6 +740,8 @@ def rows_of(
     else:
         plan, partition_period = _partition(spec, plan, days, times, keys)
     plan = _ruled(plan, rules)
+    asked = asked_of_things([c for _, c in spec.filters], spec.dimensions, spec.measures)
+    plan = with_things(plan, asked, lambda r: semi_join(spec, r, "condition", "", keys))
     for path, predicate in spec.filters:
         plan = Filter(input=plan, predicate=predicate, scope="row", source=frozenset({path}))
     if spec.during is not None:
@@ -839,7 +842,7 @@ def _inner_part(inner: BoundSpec) -> Project | Limit:
 def semi_join(
     spec: BoundSpec,
     r: BoundRowsIn,
-    use: Literal["rows", "measure", "breakdown"],
+    use: Literal["rows", "measure", "breakdown", "condition"],
     label: str,
     keys: list[GrainKey],
 ) -> SemiJoin:
@@ -849,7 +852,12 @@ def semi_join(
     counted table's reading when it is that table)."""
     other = elsewhere_rows(spec, r)
     added = [a for a in _comes_by(r.having) if a not in _ANY_DAY]
-    if added and _several_days(other, r.other):
+    # Of one day of the subject's at a time (thing_rows.bucket) however many are read.
+    each_day = r.later is not None and (r.later.grain, r.later.date.name) == (
+        "day",
+        r.other.day_key,
+    )
+    if added and not each_day and _several_days(other, r.other):
         raise ResolveError(
             "rows_in.having_days",
             table=r.other.id,

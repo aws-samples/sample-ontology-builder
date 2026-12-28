@@ -67,6 +67,7 @@ from core.query.plan.bound import (
     BoundRule,
     BoundSpan,
     BoundSpec,
+    BoundThingRows,
     BoundTopPerGroup,
     BoundWindow,
     FigureOperand,
@@ -89,6 +90,7 @@ from core.query.plan.conditions import (
 from core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
 from core.query.plan.expression import (
     EXPRESSION_AGGREGATIONS,
+    Things,
     apart_from_time,
     bound_expression,
     columns_of,
@@ -132,6 +134,7 @@ from core.query.plan.resolve_tables import (
 from core.query.plan.roster import bound_roster
 from core.query.plan.row_pick import picked_rows
 from core.query.plan.same_rows import standing_for, together, told_of
+from core.query.plan.thing_rows import asked_of_things, of_figures
 from core.query.requested_entity import document_name_permitted, requested_in_words
 from core.query.spec import (
     DERIVE_STEPS,
@@ -428,9 +431,11 @@ def _measure(
     name: str = "",
     divide: bool = True,
     reading: Reading | None = None,
+    things: Things | None = None,
 ) -> BoundMeasure:
     """`name`: its output's, when not m{index}; `divide`: False, its metric's denominator
-    is another part's (read apart and divided after they meet)."""
+    is another part's (read apart and divided after they meet); `things`: what binds a condition
+    of its own on the thing a row is of."""
     source = source or f"measures[{index}]"
     if m.repeats is not None and m.repeats.count == "once":
         # Two aggregations, of a question's own figures alone (plan/repeats.py).
@@ -539,7 +544,13 @@ def _measure(
         (j, c, bound)
         for j, w in enumerate(conditions)
         for c, bound, _ in row_conditions(
-            snapshot, table.id, w, m.label, f"{source}.filters.{j}", f"{source}.filters[{j}]"
+            snapshot,
+            table.id,
+            w,
+            m.label,
+            f"{source}.filters.{j}",
+            f"{source}.filters[{j}]",
+            things,
         )
     ]
     filters = tuple(bound for _, _, bound in written)
@@ -852,6 +863,7 @@ def _dimension(
     d: Dimension,
     reading: Reading | None = None,
     question: str | None = None,
+    things: Things | None = None,
 ) -> BoundDimension:
     if d.rows_in is not None:
         if d.via:
@@ -872,7 +884,7 @@ def _dimension(
         )
     if d.labels is not None:
         # A label of each row its conditions choose (definition table dim.labels).
-        labels = row_labels(snapshot, counted, i, d)
+        labels = row_labels(snapshot, counted, i, d, things)
         read = [x for c, _ in labels.branches for x in condition_columns(c)]
         if not read:
             raise Unsupported("plan.unplanned", field=f"dimensions[{i}].labels")
@@ -1182,6 +1194,8 @@ def _one(
             for i, m in enumerate(spec.measures)
             if m.derive is None and m.labels is None
         ]
+    base = counted_ids[0]
+    things = _things_of(snapshot, spec, base, reading)
     measures = tuple(
         _measure(
             snapshot,
@@ -1192,6 +1206,7 @@ def _one(
             name=f.name,
             divide=f.divide,
             reading=reading,
+            things=things,
         )
         for f in figures
     )
@@ -1199,7 +1214,6 @@ def _one(
     derived = _derived(spec, kinds)
     _decimals_of_numbers(spec, {f.index: f.measure for f in figures}, kinds)
     counted = [_table(snapshot, t) for t in counted_ids]
-    base = counted_ids[0]
     paths = filter_paths
     if paths is None:
         paths = [f"filters[{i}]" for i in range(len(spec.filters))]
@@ -1207,7 +1221,7 @@ def _one(
     dimensions = tuple(
         _period_dimension(snapshot, during, i, d)
         if during is not None and d.table == during.rows.other.id
-        else _dimension(snapshot, spec, base, i, d, reading, question)
+        else _dimension(snapshot, spec, base, i, d, reading, question, things)
         for i, d in enumerate(spec.dimensions)
     )
     dimensions = tuple(
@@ -1240,7 +1254,7 @@ def _one(
         (path, c, bound)
         for at, w in kept
         for c, bound, path in row_conditions(
-            snapshot, base, w, "-", at.replace("[", ".").replace("]", ""), at
+            snapshot, base, w, "-", at.replace("[", ".").replace("]", ""), at, things
         )
     ]
     filters = tuple(
@@ -1263,7 +1277,9 @@ def _one(
         _window(snapshot, base, w, f"windows[{i}]", named) for i, w in enumerate(spec.windows)
     )
     near = tuple(bound_near(snapshot, base, n, f"near[{i}]") for i, n in enumerate(spec.near))
-    rules = dict(_rules_read(snapshot, counted, presences, measures, dimensions, windows))
+    of_things = asked_of_things([bound for _, bound in filters], dimensions, measures)
+    elsewhere = [*presences, *(x.rows for x in of_things)]
+    rules = dict(_rules_read(snapshot, counted, elsewhere, measures, dimensions, windows))
     for n in near:
         rules.setdefault(n.other.id, n.rules)
     asked = [
@@ -1282,7 +1298,7 @@ def _one(
     ]
     if any((*a[:-1], not a[-1]) in asked for a in asked):
         raise ResolveError("rows_in.opposite")
-    for p in [*presences, *(r for m in measures for r in m.rows_in)]:
+    for p in [*elsewhere, *(r for m in measures for r in m.rows_in)]:
         _next_period_held(p, period)
     if period is not None:
         _period_column_used(period, measures)
@@ -1305,6 +1321,8 @@ def _one(
     one_row_each(measures, dimensions, [bound for _, bound in filters])
     # Of a question over an inner query, read through it (resolve._over).
     roster = None
+    if of_things and any(d.fill and not d.time_grain for d in spec.dimensions):
+        raise Unsupported("plan.unplanned", field="fill")  # what is asked of a thing of no row
     if counted_ids != ["over"]:
         roster = bound_roster(snapshot, spec, dimensions, filters, presences)
     if roster is not None:
@@ -1569,18 +1587,40 @@ def _entered(
 
 def _next_period_held(p: BoundRowsIn, period: BoundPeriod | None) -> None:
     """A period later the data does not hold yet (its first day after the other table's
-    newest) could return nothing: refused, not answered as no one."""
+    newest) could return nothing: refused, not answered as no one. A row is itself one of its own
+    table's in its own period."""
     if p.later is None or period is None or p.other.newest is None:
+        return
+    if p.later.after == 0 and p.later.date == p.later.of:
         return
     start = shifted_bucket(bucket_start(period.start, p.later.grain), p.later.grain, p.later.after)
     if start > p.other.newest:
+        hint = " 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요."
         raise ResolveError(
             "rows_in.not_yet",
             table=p.other.id,
             table_label=p.other.label or p.other.id,
             newest=str(p.other.newest),
-            hint=" 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요.",
+            hint=hint if p.later.after else "",
         )
+
+
+def _things_of(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: str, reading: Reading | None
+) -> Things | None:
+    """What binds a condition on the thing a row of `counted` is of (definition table
+    cond.thing_rows), as a rows_in is bound: of its rows elsewhere those it reads by itself. Not
+    planned of an inner query's rows, or by a range of days (thing_rows.bucket)."""
+    if counted == "over":
+        return None
+
+    def bound(r: RowsIn, at: SpecPath) -> BoundThingRows:
+        if r.start_days is not None or r.end_days is not None:
+            raise Unsupported("plan.unplanned", field=at)
+        asked = of_figures(r)
+        return BoundThingRows(rows_in(snapshot, spec, counted, asked, at, reading, of_a_thing=True))
+
+    return bound
 
 
 def _joins_n1(snapshot: KnowledgeSnapshot, child: str) -> list[JoinKnowledge]:
@@ -1741,9 +1781,12 @@ def rows_in(
     r: RowsIn,
     source: SpecPath,
     reading: Reading | None = None,
+    *,
+    of_a_thing: bool = False,
 ) -> BoundRowsIn:
     """`reading`: the whole question and the tables its figures count, when `spec` is a
-    part of a drill-across (else `spec` and its own table)."""
+    part of a drill-across (else `spec` and its own table). `of_a_thing`: asked by a condition on a
+    row (cond.thing_rows), what its thing's rows come to may be of one bucket of days."""
     other = _table(snapshot, r.table)
     for c in r.filters:
         if c.table != other.id:
@@ -1808,7 +1851,8 @@ def rows_in(
             span = BoundSpan(date_column, of, r.start_days, r.end_days)
         else:
             later = BoundLater(date_column, of, r.grain, r.after)
-    own_period, having = _population(snapshot, other, r, later is not None or span is not None)
+    dated = later is not None or span is not None
+    own_period, having = _population(snapshot, other, r, dated, of_a_thing)
     time = own_period.column if own_period is not None else None
     if (
         own_period is None
@@ -1832,7 +1876,7 @@ def rows_in(
             one_each += expression_one_rows(m.expression) if m.expression is not None else ()
     dates = [time, later.date if later is not None else None, span.date if span else None]
     apart_from_time(one_each, [c for c in dates if c is not None])
-    if isinstance(having, BoundComing) and time is not None:
+    if isinstance(having, BoundComing) and (time is not None or later is not None):
         # Rows of days of their own, as the counted ones are over a period (join.snapshot_day).
         _of_the_rows_days([*whose, *_figure_columns(having.figures)])
     bound = BoundRowsIn(
@@ -1890,14 +1934,16 @@ _HAVING_NUMBERS = frozenset({"sum", "avg", "min", "max"})
 
 
 def _population(
-    snapshot: KnowledgeSnapshot, other: TableKnowledge, r: RowsIn, dated: bool
+    snapshot: KnowledgeSnapshot, other: TableKnowledge, r: RowsIn, dated: bool, of_a_thing: bool
 ) -> tuple[BoundPeriod | None, BoundHaving | BoundComing | None]:
     """Definition table rows_in.period and rows_in.having: the other rows read in days of their own
     (on their own date, whatever the question's period), and what each subject's rows
     there come to. Neither with a period later or a range of days (each subject's own
-    days), nor its own period with every row (ever)."""
+    days), nor its own period with every row (ever). What a thing's rows come to may be of those
+    of one bucket of days (`of_a_thing`: thing_rows.bucket)."""
     named = other.label or other.id
-    if (r.period is not None and (dated or r.within == "ever")) or (r.having and dated):
+    of_its_days = r.having is not None and dated and not of_a_thing
+    if (r.period is not None and (dated or r.within == "ever")) or of_its_days:
         raise ResolveError("rows_in.period_with", table=other.id, table_label=named)
     period = None
     if r.period is not None:

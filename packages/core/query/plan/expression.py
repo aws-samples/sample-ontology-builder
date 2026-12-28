@@ -13,7 +13,7 @@ shortest decimal: 0.2 is 0.2, never the binary double nearest it).
 """
 
 import math
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from decimal import (
     ROUND_DOWN,
@@ -45,6 +45,7 @@ from core.query.plan.bound import (
     BoundPredicate,
     BoundRounded,
     BoundSquareRoot,
+    BoundThingRows,
     BoundTree,
 )
 from core.query.plan.errors import ResolveError, Unsupported
@@ -69,6 +70,7 @@ from core.query.spec import (
     Moment,
     OneRow,
     RoundWay,
+    RowsIn,
     tree_shape,
 )
 from core.query.stored_values import stored_forms
@@ -85,6 +87,10 @@ ROUNDED_DIGITS, ROUNDED_PLACES = 38, 12
 _HELD_SAID = 20
 
 Kind = Literal["integer", "decimal", "double"]
+
+# What binds a condition that asks of the thing a row is of (definition table cond.thing_rows),
+# where one is planned: the rows it asks, and the field they are written in.
+type Things = Callable[[RowsIn, str], BoundThingRows]
 
 
 def exact(number: float) -> Decimal:
@@ -153,17 +159,19 @@ def bound_condition(
     c: Condition | ConditionTree,
     measure: str,
     field: str,
+    things: Things | None = None,
 ) -> BoundCondition:
     """A condition on each row of `counted` (definition table cond.tree): a column's, as a
     filter reads it; a number computed on the row compared; or a group of them. Refused past
     CONDITION_DEPTH groups nested or CONDITION_NODES nodes, and where it compares a group's
-    figure (a group's labels only: plan/conditions.py)."""
+    figure (a group's labels only: plan/conditions.py). What it asks of the thing the row is of
+    is bound by `things`: not planned where there is none (another table's rows, a case)."""
     nodes, depth = tree_shape(c)
     if depth > CONDITION_DEPTH:
         raise ResolveError("condition.too_deep", field=field, depth=CONDITION_DEPTH)
     if nodes > CONDITION_NODES:
         raise ResolveError("condition.too_many", field=field, nodes=CONDITION_NODES)
-    return _bound_condition(snapshot, counted, c, measure, field)
+    return _bound_condition(snapshot, counted, c, measure, field, things)
 
 
 def _bound_condition(
@@ -172,6 +180,7 @@ def _bound_condition(
     c: Condition | ConditionTree,
     measure: str,
     field: str,
+    things: Things | None,
 ) -> BoundCondition:
     if isinstance(c, Condition):
         return _condition(snapshot, counted, c, field=field)
@@ -194,13 +203,17 @@ def _bound_condition(
         return columns_compared(snapshot, counted, c.columns, f"{field}.columns")
     if c.one_row is not None:
         return _one_row(snapshot, counted, c.one_row, measure, f"{field}.one_row")
+    if c.thing_rows is not None:
+        if things is None:
+            raise Unsupported("plan.unplanned", field=f"{field}.thing_rows")
+        return things(c.thing_rows, f"{field}.thing_rows")
     kind: Literal["all_of", "any_of", "none_of"] = (
         "all_of" if c.all_of else "any_of" if c.any_of else "none_of"
     )
     return BoundTree(
         kind,
         tuple(
-            _bound_condition(snapshot, counted, inner, measure, f"{field}.{kind}.{i}")
+            _bound_condition(snapshot, counted, inner, measure, f"{field}.{kind}.{i}", things)
             for i, inner in enumerate(c.items)
         ),
     )
@@ -260,6 +273,15 @@ def one_rows_in(c: BoundCondition) -> Iterator[BoundOneRow]:
     elif isinstance(c, BoundTree):
         for inner in c.items:
             yield from one_rows_in(inner)
+
+
+def things_in(c: BoundCondition) -> Iterator[BoundThingRows]:
+    """What a condition asks of the thing the row is of (in no case it compares: not planned)."""
+    if isinstance(c, BoundThingRows):
+        yield c
+    elif isinstance(c, BoundTree):
+        for inner in c.items:
+            yield from things_in(inner)
 
 
 def expression_one_rows(e: BoundExpression) -> Iterator[BoundOneRow]:
@@ -385,7 +407,8 @@ def _other(e: Expression | None) -> Expression:
 
 
 def condition_columns(c: BoundCondition) -> Iterator[BoundColumn]:
-    """The columns a condition on the row reads, its numbers' too, in order."""
+    """The columns a condition on the row reads, its numbers' too, in order: of what is asked of
+    the thing it is of, those that say which thing, and the row's own date."""
     if isinstance(c, BoundPredicate):
         yield c.column
     elif isinstance(c, BoundCompared):
@@ -397,6 +420,10 @@ def condition_columns(c: BoundCondition) -> Iterator[BoundColumn]:
         for inner in c.among:
             for column in condition_columns(inner):
                 yield replace(column, via=c.via, via_selected=c.each[0].via_selected)
+    elif isinstance(c, BoundThingRows):
+        yield from c.rows.mine
+        if c.rows.later is not None:
+            yield c.rows.later.of
     elif isinstance(c, BoundTree):
         for inner in c.items:
             yield from condition_columns(inner)
