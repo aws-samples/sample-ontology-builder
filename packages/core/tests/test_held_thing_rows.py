@@ -4,12 +4,15 @@ is placed as the same question written by hand, by the rows of the days the ques
 id, and one told anew of each month by those of the month a row is read by. Every number here was
 counted by hand (test_plan_thing_rows). Synthetic data."""
 
+import json
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 from oracle.engine import differ
 from pydantic import ValidationError
+from test_held_mint import mint
+from test_held_things import term
 from test_plan_thing_rows import (
     APRIL,
     BEDS,
@@ -42,7 +45,9 @@ from core.query.plan.held import (
     rows_kept,
     tagged,
 )
+from core.query.refusals import KO, to_person
 from core.query.spec import Dimension, Measure, Period, QuerySpec
+from core.query.spec_attempt import read_held
 
 
 def each_told(node: Any, told: Callable[[dict], dict]) -> Any:
@@ -61,10 +66,10 @@ def of_days_unsaid(node: dict) -> dict:
     return each_told(node, lambda r: {k: v for k, v in r.items() if k != "within"})
 
 
-def of_each_month(node: dict) -> dict:
+def of_each_month(node: dict, grain: str = "month") -> dict:
     """Its document tells it anew each month."""
-    monthly = {"date": "slept_on", "grain": "month", "after": 0}
-    return each_told(of_days_unsaid(node), lambda r: r | monthly)
+    anew = {"date": "slept_on", "grain": grain, "after": 0}
+    return each_told(of_days_unsaid(node), lambda r: r | anew)
 
 
 def held(id_: str, term: str, **parts) -> HeldDefinition:
@@ -217,6 +222,52 @@ def test_one_told_anew_asks_which_month(told):
     assert "[held.rows_undated]" in said and "time_grain" in said and '"within"' not in said
     out = differ(KNOWN, spec, ROWS, held=HELD)
     assert (out.kind, out.undefined) == ("refused_both", "held.rows_undated")
+
+
+def shown(*definitions: HeldDefinition):
+    return KNOWN.model_copy(update={"terms": [term(d) for d in definitions]})
+
+
+def left_to_say(d: HeldDefinition, spec: QuerySpec) -> tuple[str, list[str]]:
+    """What a person is told of a question that leaves unsaid which days `d` is told by, sent back
+    to its writer once: the code, and its words in each language."""
+    first = read_held(shown(d), spec, "how many stays", may_send_back=True)
+    assert "[held.rows_undated]" in first.correction and first.refused is None
+    code, params = read_held(shown(d), spec, "how many stays", may_send_back=False).refused
+    said = [KO[code].format(**params), *(to_person(code, params, x) for x in ("en", "ja"))]
+    assert params == {"term": d.term} and all(d.term in x for x in said)
+    assert not any(name in x for x in said for name in ("stays", "slept_on", "\u2014"))
+    return code, said
+
+
+def test_a_person_is_asked_which_days_by_the_word_and_by_no_table_s_name():
+    code, _ = left_to_say(LIVELY, asked(STAYS, of(LIVELY), period=IN_MARCH))
+    assert code == "held.rows_undated"
+
+
+@pytest.mark.parametrize(
+    "grain, each, which",
+    [
+        ("day", ("날마다", "each day", "日ごと"), ("어느 날인지", "which day", "どの日か")),
+        ("week", ("주마다", "each week", "週ごと"), ("어느 주인지", "which week", "どの週か")),
+        ("month", ("달마다", "each month", "月ごと"), ("어느 달인지", "which month", "どの月か")),
+    ],
+)
+def test_a_person_is_asked_which_day_week_or_month_of_a_word_told_anew_of_each(grain, each, which):
+    told = classes("e", "mood", *((n, of_each_month(w, grain)) for n, w in (FEW, GOOD)), rest="x")
+    code, said = left_to_say(told, asked(STAYS, dimensions=[by(told, STAYS)]))
+    assert code == f"held.anew_{grain}"
+    for text, anew, asks in zip(said, each, which, strict=True):
+        assert anew in text and asks in text
+
+
+def test_a_person_s_own_word_is_not_offered_one_told_by_the_rows_of_each_among_others():
+    roomy = held("e", "roomy", kind="condition", condition=IN_THE_SOUTH)
+    _, request = mint(
+        "lively, with over 60 beds", {"meaning": "m"}, snap=shown(LIVELY, FILLED, roomy)
+    )
+    offered = json.loads(request["messages"][0]["content"][0]["text"])["held"]
+    assert [x["id"] for x in offered] == [roomy.id]
 
 
 def test_the_day_a_hut_was_built_is_no_month_it_was_told_of():

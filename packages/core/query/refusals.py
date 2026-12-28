@@ -647,7 +647,20 @@ SPEC = {
         "0보다 큰지로 labels를 나누세요."
     ),
     # A definition the person gave in this conversation, held (core.query.held): placed by
-    # the code (plan/held.py), never left to the model's writing.
+    # the code (plan/held.py), never left to the model's writing. One told anew of each day, week
+    # or month (HeldDefinition.anew), in a question that names none.
+    "held.anew_day": (
+        "'{term}'은(는) 날마다 새로 정해지는 말이라, 어느 날을 묻는지에 따라 답이 달라집니다. 어느 "
+        "날인지 알려 주세요."
+    ),
+    "held.anew_month": (
+        "'{term}'은(는) 달마다 새로 정해지는 말이라, 어느 달을 묻는지에 따라 답이 달라집니다. 어느 "
+        "달인지 알려 주세요."
+    ),
+    "held.anew_week": (
+        "'{term}'은(는) 주마다 새로 정해지는 말이라, 어느 주를 묻는지에 따라 답이 달라집니다. 어느 "
+        "주인지 알려 주세요."
+    ),
     "held.beside_unsettled": (
         "'{said}'은(는) '{term}'의 정의에 이미 든 말이라, 함께 물은 {measures}도 '{said}'인 것만 "
         "세는지 정하지 못했습니다. {measures}을(를) 전체로 셀지, '{said}'인 것만 셀지 알려 주세요."
@@ -667,8 +680,8 @@ SPEC = {
     # A definition decided by the many rows of each thing, in a question of a period
     # (HeldDefinition.undated).
     "held.rows_undated": (
-        "'{term}'은(는) {rows}의 행을 대상마다 모아 정하는 말인데, 질문 기간 안의 행만 볼지 기간과 "
-        "상관없이 모든 행을 볼지 정해지지 않았습니다. 어느 쪽인지 알려 주세요."
+        "'{term}'은(는) 대상마다 그 기록을 보고 정하는 말인데, 질문한 기간의 기록만 볼지 기간과 "
+        "상관없이 모든 기록을 볼지 정해지지 않았습니다. 어느 쪽인지 알려 주세요."
     ),
     "held.rows_unsettled": (
         "'{term}'을(를) 정의 그대로 셀지, 정의의 모든 수를 {conditions}인 행만으로 셀지 정하지 "

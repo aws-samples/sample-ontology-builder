@@ -257,7 +257,7 @@ def term_from_text(
                     for d in others.values()
                     # Its classes and the rows of each are a question's to write, not a word's,
                     # as is what the many rows of one thing come to.
-                    if d.kind != "classes" and d.id == definition_of(d.id) and not d.rows_in
+                    if d.kind != "classes" and d.id == definition_of(d.id) and not d.of_things()
                 ]
             }
             if structured and others
