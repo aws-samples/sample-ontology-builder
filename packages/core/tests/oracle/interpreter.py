@@ -128,7 +128,8 @@ AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
 #   refused, sense.state_newest). Beside a figure that is such a state, what happened from a
 #   first day to a last is read over those days, as with no sense: the days of the question's
 #   period, or those conditions of its own keep of one date of its rows, or of an event they
-#   are parts of. Such a state is a snapshot's own figure of one day: the day a condition
+#   are parts of (neither of them of dated partitions: with no period, D4 reads the newest).
+#   Such a state is a snapshot's own figure of one day: the day a condition
 #   holds it to, or the period; the newest with no period (a dated partition); the one a count
 #   of a period is of (D5); the first or the last row's by the day, of a period or of days said
 #   to begin or to end; or of a snapshot of one row a thing, as it is now. Days a figure's own
@@ -6391,7 +6392,8 @@ def _from_day_to_day(
 ) -> bool:
     """D29: whether what happened is of the days from a first to a last: those of the question's
     period, unless it is of a date of what its rows belong to that is no event; or those its
-    conditions keep of a date of its table, or of an event its rows are parts of."""
+    conditions keep of a date of its table, or of an event its rows are parts of, where neither
+    is read on its newest partition alone (D4)."""
     said = _days_said(snapshot, tables, t, spec, m)
     if spec.period is not None:
         on = spec.period.column
@@ -6399,6 +6401,9 @@ def _from_day_to_day(
         if not of_it and _leads(snapshot, t.id, on.table):
             return False
         return all(_of_the_period(spec.period, ends) for ends in said)
+    parted = [x.id for x in tables.values() if x.temporal_partition_keys]
+    if any(_of_the_event(snapshot, tables, t, table) for table in parted):
+        return False
     return any(e is not None and None not in e and e[0] <= e[1] for e in said)
 
 

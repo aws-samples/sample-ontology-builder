@@ -414,6 +414,46 @@ def test_a_period_named_on_one_figure_s_date_is_of_the_other_s_too():
         assert bool(by_sense(DAM, _spec(state, _sum("releases"), **asked)).refused) is refused
 
 
+# What was let out, a partition for each day it was, beside that day as a column like any other.
+BY_PARTITION = {
+    "columns": [column("dt", "string", "time", partition_key=True), *RELEASES.columns],
+    "temporal_partition_keys": ["dt"],
+    "latest_partition": {"dt": "2026-06-01"},
+}
+ROWS_BY_PARTITION = ROWS | {"dam.releases": [(str(r[2]), *r) for r in ROWS["dam.releases"]]}
+
+
+@pytest.mark.parametrize("state", [LEFT, _sum("gauges"), _sum("pumps", name="litres_a_day")])
+@pytest.mark.parametrize(("question", "period"), ASKED, ids=["ko", "en", "ja"])
+def test_what_happened_is_not_counted_on_the_newest_partition_alone(question, period, state):
+    """With no period of the question the plan reads such a table on its newest partition, whatever
+    days a figure's conditions keep: what was let out in May came to 0."""
+    known = _with("dam.releases", **BY_PARTITION)
+    from_to = [_on("releases.dt", ">=", MAY[0]), _on("releases.dt", "<=", MAY[1])]
+    for in_may in ([IN_MAY], from_to):
+        written = _spec(state, _sum("releases", *in_may)).model_dump(mode="json")
+        model = FakeModel(written | {"stated": [{"kind": "period", "quote": period}]})
+        run = on_duck(known, ROWS_BY_PARTITION)
+        found = answer(question, known, client=model, model_id="m", run_sql=run, today=TODAY)
+        assert found.status == "not_answerable" and found.refusal is not None
+        assert found.refusal.code == "sense.event_period"
+        assert found.refusal.params["measure"] == "releases"
+
+
+def test_the_newest_partition_of_an_event_is_not_the_days_of_its_parts_either():
+    known = _with("dam.releases", **BY_PARTITION)
+    parts = by_sense(known, _spec(LEFT, _sum("gates", IN_MAY)))
+    assert parts.code == "sense.event_period" and parts.params["measure"] == "gates"
+    # With a period of the question, the partitions of its days are read.
+    for asked in ({}, {"column": {"table": "dam.releases", "column": "dt"}}):
+        spec = _spec(LEFT, _sum("releases"), period=PERIOD["period"] | asked)
+        reading = by_sense(known, spec)
+        assert not reading.refused
+        made = _compiled(known, reading.spec, "?", TODAY, sense_read=reading.read)
+        assert made.ready is not None, made.said
+        assert on_duck(known, ROWS_BY_PARTITION)("", made.ready.sql).rows == [["100", "40"]]
+
+
 def test_a_partition_s_day_of_one_figure_is_left_to_the_plan_beside_a_state():
     """The plan says how such a day is written (period.key_condition), and counts nothing; what
     happened alone is refused here all the same."""
