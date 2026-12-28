@@ -33,3 +33,15 @@ test('a connected database keeps its buttons inside the window', async ({ page }
     (await name.boundingBox())!.y,
   );
 });
+
+test('what a source is reads in lines, not in a column of words beside its tabs', async ({
+  page,
+}) => {
+  await page.goto(`/projects/${id}?open=databases`);
+  await page.locator('.database-row-actions .button').first().click();
+  const said = page.locator('.source-header .source-meta');
+  await expect(said).toBeVisible();
+  const box = (await said.boundingBox())!;
+  expect(box.width).toBeGreaterThan(260);
+  expect(box.height).toBeLessThan(60);
+});

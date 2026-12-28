@@ -36,6 +36,13 @@
   margin: 0;
 }
 
+/* Beside the tabs on a phone it had 60px, a word a line: there it takes a line of its own. */
+@media (max-width: 700px) {
+  .source-header .source-meta {
+    flex-basis: 100%;
+  }
+}
+
 .source-kind {
   color: var(--link);
   font-size: 11px;
