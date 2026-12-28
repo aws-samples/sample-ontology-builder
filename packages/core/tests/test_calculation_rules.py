@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from figure_sql import as_written, held_to_words
 from test_calculation_reading import Writes, col, num, op
+from test_open_classes import Reads
 from test_query_semantics import column, run, snapshot, table
 
 from core.analysis.json_text import JsonField
@@ -1114,6 +1115,143 @@ def test_what_was_not_asked_of_a_name_is_not_answered():
     assert read(said, said, said, said).held is not None
     found = read(said, ("computed", "unwritten"))
     assert (found.held, found.why, [x.name for x in found.lacks]) == (None, "open", [OFF.says])
+
+
+# A word that is two others of its document side by side, those, and what it says of them.
+BESIDE = {
+    "en": (
+        "Guests / Beds",
+        ("Guests", "Beds"),
+        "Guests are those who stayed. Beds are those they slept in.",
+    ),
+    "ko": ("손님·이불", ("손님", "이불"), "손님은 묵은 사람이다. 이불은 그들이 덮은 것이다."),
+    "ja": (
+        "宿泊客・寝台",
+        ("宿泊客", "寝台"),
+        "宿泊客は泊まった人である。寝台はその人たちが寝たものである。",
+    ),
+}
+
+
+@pytest.mark.parametrize("language", BESIDE)
+def test_a_word_that_lists_two_others_has_no_number_of_its_own(language):
+    """The numbers of both were written, and the last was held for the two of them (2026-12-28)."""
+    word, (first, second), says = BESIDE[language]
+    d, *named = (definition(w, says, kind="metric") for w in (word, first, second))
+    guests, beds = over("sum", first, column="guests"), over("sum", second, column="beds")
+    share = {"label": word, "derive": {"op": "ratio", "of": 0, "other": 1}}
+    asks = {"missing": [{"name": first, "why": "other", "asks": f"{first}?"}]}
+    for wrote in (
+        measures(guests, beds),
+        measures(beds),
+        measures(guests, beds, share),
+        measures(guests, beds, **asks),
+    ):
+        model = Writes(wrote)
+        found = dc.read(model, "m", HOTEL, d, [d, *named], "the catalog")
+        # One reading tells, and nobody is asked what makes no number of it.
+        assert (found.held, found.why, found.lacks) == (None, "words_listed", [])
+        assert found.detail == [first.casefold(), second.casefold()] and not model.records
+    # Each by itself has its own; and rows may be of either of two.
+    alone = held_to_words(HOTEL, named[1], [named[0]], as_written(measures(beds)), [])
+    assert isinstance(alone, ReadCalculation) and alone.held
+    either = {"kind": "condition", "condition": where("in", ["B", "D"])}
+    found = held_to_words(HOTEL, d, named, as_written(either), [])
+    assert isinstance(found, list) or found.why != "words_listed"
+
+
+@pytest.mark.parametrize(
+    ("word", "others", "beside"),
+    [
+        ("Births / Deaths", ("Deaths", "Births"), ["births", "deaths"]),
+        ("deaths&BIRTHS", ("Births", "Deaths", "Deaths & births"), ["deaths", "births"]),
+        ("출생·사망", ("사망", "출생"), ["출생", "사망"]),
+        ("出生・婚姻", ("婚姻", "出生"), ["出生", "婚姻"]),
+        ("Births, deaths, moves", ("Moves", "Births", "Deaths"), ["births", "deaths", "moves"]),
+        # The longer of two words is the one that stands there.
+        ("Late births / births", ("Births", "Late births"), ["late births", "births"]),
+        # A name and its short form, a word of two, one of what is made of them, one said more of.
+        ("Births (B)", ("Births", "B"), []),
+        ("Births - deaths", ("Births", "Deaths"), []),
+        ("Births + deaths", ("Births", "Deaths"), []),
+        ("Births deaths", ("Births", "Deaths"), []),
+        ("Births / deaths a year", ("Births", "Deaths"), []),
+        ("Births / Deaths", ("Births", "Rebirths"), []),
+        ("Births /", ("Births",), []),
+        ("Births / Deaths", ("Births / Deaths",), []),
+        ("Births / Deaths", (), []),
+    ],
+)
+def test_words_side_by_side_are_told_by_the_mark_between_them(word, others, beside):
+    assert dc._side_by_side(word, others) == beside
+
+
+# A word its document tells two numbers of, what each is called, and the word with a short form.
+TWO_NUMBERS = {
+    "en": (
+        "Night guests",
+        "The number of the stays and of the guests they were for.",
+        ("stays", "guests"),
+        "Night guests (NG)",
+    ),
+    "ko": ("야간 손님", "숙박의 수와 손님의 수다.", ("숙박의 수", "손님의 수"), "야간 손님(야손)"),
+    "ja": ("夜の客", "宿泊の数と客の数である。", ("宿泊の数", "客の数"), "夜の客(夜客)"),
+}
+
+
+@pytest.mark.parametrize("language", TWO_NUMBERS)
+def test_of_two_numbers_the_words_tell_none_is_dropped_in_silence(language):
+    word, says, (stays, guests), short = TWO_NUMBERS[language]
+    d = definition(word, says, kind="metric")
+    count, total = over("count", stays), over("sum", guests, column="guests")
+    rows = {"hotel.stays": [stay("a", "D", guests=3), stay("b", "D", guests=1)]}
+
+    def read(*records: dict, d: DocumentDefinition = d) -> Any:
+        """What the readings hold, by what it comes to; else why they hold nothing."""
+        model = Writes(*records)
+        found = dc.read(model, "m", HOTEL, d, [d], "the catalog")
+        assert not model.records
+        if found.held is None:
+            return found.why, found.detail
+        return run(HOTEL, dc.alone(HeldDefinition.model_validate(found.held)), rows)
+
+    both, turned = measures(count, total), measures(total, count)
+    assert read(both, turned) == ("several_numbers", [stays, guests])
+    asks = {"missing": [{"name": stays, "why": "other", "asks": "?"}]}
+    assert read(measures(count, total, **asks), both)[0] == "several_numbers"
+    # Two readings that hold one number stand over one that wrote two.
+    assert read(both, measures(total), measures(total)) == [(4,)]
+    # What of it does not read is told first: a number may be all that it left out.
+    one = as_written(measures(total))
+    unread = {**one, "measures": [{"label": stays, "sql": "COUNT(stays.a)"}, *one["measures"]]}
+    model = Reads(unread, one, one)
+    assert dc.read(model, "m", HOTEL, d, [d], "the catalog").held and not model.records
+    # Called by the word itself, or a form of it, the last is its number: the other is a part.
+    named = over("sum", word, column="guests")
+    assert read(measures(count, named), measures(named)) == [(4,)]
+    for form in (short, short.partition("(")[0].strip(), short.partition("(")[2].rstrip(")")):
+        last = over("sum", form, column="guests")
+        of_short = definition(short, says, kind="metric")
+        assert read(measures(count, last), measures(last), d=of_short) == [(4,)]
+
+
+@pytest.mark.parametrize(
+    ("written", "several"),
+    [
+        ([("Fee", "SUM(a)")], []),
+        ([("Fees", "SUM(a)"), ("Stays", "COUNT(b)"), ("Rate", '"Fees" / "stays "')], []),
+        ([("Fees", "SUM(a)"), ("Net", '"Fees" - 1'), ("Rate", '"Net" / COUNT(b)')], []),
+        ([("Fees", "SUM(a)"), ("Stays", "COUNT(b)"), ("Rate", '"Fees" / 2')], ["Stays", "Rate"]),
+        ([("Fees", "SUM(a)"), ("Stays", "COUNT(b)")], ["Fees", "Stays"]),
+        ([("Fees", "SUM(a)"), ("FEE", "SUM(a) / COUNT(b)")], []),
+        # One label twice: named by it is the first, and the last is the last.
+        ([("Net", "SUM(a)"), ("Net", '"Net" * 0.97')], []),
+        ([("Net", "SUM(a)"), ("Net", "SUM(b)")], ["Net", "Net"]),
+    ],
+)
+def test_a_measure_is_a_part_of_the_last_by_the_labels_that_lead_to_it(written, several):
+    made = [dc.Written(label=label, sql=sql) for label, sql in written]
+    assert dc._several_numbers("Fee", made) == several
 
 
 # Words that call a code by its name, as each language says it of a thing, that name, and what

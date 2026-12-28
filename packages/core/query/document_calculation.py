@@ -1116,7 +1116,7 @@ _READINGS = 3
 # say, whoever reads them, and a repeated subject's weight is never taken from a majority. Any
 # other is of the writing (a number no words write, SQL that does not read), told once and not
 # mended: another reading may write it. One that says the words tell no rows, and writes some
-# all the same, has said what they are.
+# all the same, has said what they are. And a word that lists two others has no number of its own.
 _SETTLED = frozenset(
     {
         "open",
@@ -1125,6 +1125,7 @@ _SETTLED = frozenset(
         "pair_unverified",
         "pair_weight_unconfirmed",
         "only_filled",
+        "words_listed",
     }
 )
 
@@ -1774,9 +1775,16 @@ def held_to_words(
     told = told if len(told) > 1 else []
     if apart := _apart(d, told, record, headings or {}):
         return ReadCalculation(why="statements_apart", lacks=apart, written_with=written_with)
+    numbers = [] if record.kind != "measures" else record.measures
+    if numbers and (beside := _side_by_side(d.word, [o.word for o in named])):
+        return ReadCalculation(why="words_listed", detail=beside, written_with=written_with)
+    several = _several_numbers(d.word, numbers)
+    of_several = ReadCalculation(why="several_numbers", detail=several, written_with=written_with)
     about = record.open_classes
     limits = _asks(about)
     if record.kind == "none" or record.missing or (about and not _told_beside(record.classes)):
+        if several:  # whatever its owner answers makes no one number of them
+            return of_several
         lacks = [*record.missing, *limits]
         return ReadCalculation(why="open", lacks=lacks, written_with=written_with)
     stated = _uses(len(told), record.stated)
@@ -1802,6 +1810,8 @@ def held_to_words(
         return [Fault("sql", f"the SQL is not read: {_as_told(unread, named)}")]
     if reading is None:
         return [Fault("form", f"kind is {record.kind}, but its field is not written")]
+    if several:
+        return of_several
     if (lack := _with_one_row(reading)) is not None:
         return ReadCalculation(why="open", lacks=[lack, *limits], written_with=written_with)
     view = with_parts(view, {name for _, name in reading.dates})
@@ -2320,6 +2330,48 @@ def _held_by_what_is_filled(read: ReadCalculation) -> bool:
 
 
 # ---- the rules -----------------------------------------------------------------------
+
+
+def _side_by_side(word: str, others: Iterable[str]) -> list[str]:
+    """The words of `others` that a word is, one beside another with a mark between them ("births
+    / deaths"): each has a number of its own, by its own definition, and this one has none. None
+    where anything else stands there, a sum's sign among it: a short form in brackets is a name of
+    the same thing, and a word of two words is one. (Of a share that is called by its two words
+    alone, no more is known than of these: it is left its words as well.)"""
+    rest, found = _flat(word), dict[int, str]()
+    for other in sorted({_flat(o) for o in others} - {rest, ""}, key=len, reverse=True):
+        if (at := rest.find(other)) >= 0:
+            found[at] = other
+            rest = f"{rest[:at]}{chr(0) * len(other)}{rest[at + len(other) :]}"
+    marks = {unicodedata.category(c) for c in rest if c != chr(0) and not c.isspace()}
+    return [found[at] for at in sorted(found)] if marks == {"Po"} and len(found) > 1 else []
+
+
+def _several_numbers(word: str, measures: Sequence[Written]) -> list[str]:
+    """What each number of a definition is called, where its words tell several ("the guests who
+    came and how often they did"). A reading writes them one after another; the definition's is
+    the last, and what that is made of nothing of was dropped without a word. Not where the last
+    is called by the word itself: what stands beside it then is a part, written and not used."""
+    from core.query.definition_choice import word_forms
+
+    if len(measures) < 2:
+        return []
+    first: dict[str, int] = {}
+    for n, m in enumerate(measures):
+        first.setdefault(m.label.strip().casefold(), n)
+    used = [len(measures) - 1]
+    for n in used:
+        named = (first.get(name.strip().casefold()) for name in _LABEL.findall(measures[n].sql))
+        used += [at for at in dict.fromkeys(named) if at is not None and at not in used]
+    beside = [m.label for n, m in enumerate(measures) if n not in used]
+    of_it = {_letters(form) for form in (word, *word_forms(word))}
+    if not beside or _letters(measures[-1].label) in of_it:
+        return []
+    return [*beside, measures[-1].label]
+
+
+# A measure named in the SQL of another, by its label.
+_LABEL = re.compile(r'"([^"]+)"')
 
 
 def _uses(given: int, answers: Sequence[RuleUse | StatementUse]) -> dict[int, str]:
