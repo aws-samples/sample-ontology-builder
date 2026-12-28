@@ -439,12 +439,14 @@
   animation: source-content-open 160ms ease-out;
 }
 
+/* Its arrow stands on the title's left edge; the room to press it is outside of that. */
 .sources-modal-back {
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
   gap: 6px;
   justify-self: start;
+  margin-left: -8px;
   padding: 4px 6px;
   border-radius: 5px;
   color: var(--muted);
