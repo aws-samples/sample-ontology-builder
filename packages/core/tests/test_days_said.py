@@ -551,6 +551,27 @@ def test_rows_elsewhere_are_of_the_days_their_own_conditions_say():
     assert _asked(KEPT, spec, ROWS | rows)[0] == [["2"]]
 
 
+@pytest.mark.parametrize(
+    "days",
+    [
+        {"filters": [_on("releases.let_out_on", "between", APRIL)]},
+        {"period": {"start": APRIL[0], "end": APRIL[1]}},
+    ],
+    ids=["their own conditions", "a period of their own"],
+)
+def test_what_a_thing_has_elsewhere_is_read_by_the_distance_measured(days):
+    """One of several conditions on a tank: that something was let out of it in April, of a table
+    whose days were measured from its partitions. (Only of tank a; tank b is of 2020.)"""
+    known = _lagged(KEPT, 0, 0)
+    let_out = {"thing_rows": {"table": "dam.releases"} | days}
+    old = _on("tanks.built_on", "<", "2021-01-01")
+    for either, tanks in (({"any_of": [old, let_out]}, "2"), ({"none_of": [let_out]}, "1")):
+        made = _made(known, _spec(_count("tanks"), filters=[either]))
+        assert made.ready is not None, made.said
+        assert "\"dt\" BETWEEN '2026-04-01' AND '2026-04-30'" in made.ready.sql
+        assert on_duck(known, ROWS)("", made.ready.sql).rows == [[tanks]]
+
+
 def test_rows_of_the_newest_day_alone_do_not_stand_beside_rows_of_days_said():
     """Of what was let out in May, that of the tanks checked: on 1 June alone, or in May."""
     checked = {"table": "dam.checks"}

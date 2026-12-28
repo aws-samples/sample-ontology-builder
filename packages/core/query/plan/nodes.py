@@ -18,7 +18,7 @@ the fields used by hand.
 
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from datetime import date
 from typing import Any, Literal, NoReturn
 
@@ -194,7 +194,9 @@ class Lagged:
     not measured, read as if they were the same day)."""
 
     column: BoundColumn
-    lag: PartitionLag | None
+    # Compared with the rest and no part of its hash: a plan's rows are told apart by one
+    # (thing_rows.join_things), and what was measured has none.
+    lag: PartitionLag | None = field(hash=False)
 
 
 @dataclass(frozen=True)
