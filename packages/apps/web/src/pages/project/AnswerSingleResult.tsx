@@ -1,13 +1,14 @@
 import { ArrowDown, CalendarRange, ChevronRight, Database, Filter, Table2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { answerBasis } from '../../lib/answer-basis';
+import { besidePeriod } from '../../lib/condition-words';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Answer } from '../../lib/questions';
 import type { BoardValue } from './answer-board';
 import type { AnswerMapNode } from './answer-map';
 import type { MapSelection } from './AnswerMap';
 import { CalculationAvailability, recountNote } from './CalculationAvailability';
-import { AnswerMeasureCalculation } from './AnswerMeasureCalculation';
+import { AnswerMeasureCalculation, KeptValues } from './AnswerMeasureCalculation';
 import './answer-single-result.css';
 import { AnswerAssumptions } from './AnswerAssumptions';
 
@@ -47,7 +48,11 @@ export function AnswerSingleResult({
     : (answer.read?.periods.filter((period) => period.start || period.end) ?? []);
   const measure = answer.spec?.measures.find((item) => item.label === answer.columns[value.column]);
   const sources = nodes.filter((node) => !node.field);
-  const conditions = basis.read?.conditions ?? [];
+  // The dates above the conditions are not said again as one of them.
+  const conditions = periods.reduce(
+    (left, { start, end }) => besidePeriod(left, start && end ? { start, end } : null),
+    answer.read?.filters ?? [],
+  );
   const rules = basis.read?.rules ?? [];
   const hasScope = periods.length > 0 || conditions.length > 0 || rules.length > 0;
   return (
@@ -120,11 +125,10 @@ export function AnswerSingleResult({
               ))}
               {conditions.length > 0 && (
                 <div className="answer-single-conditions">
-                  {answer.read?.filters.map((filter, index) => (
+                  {conditions.map((filter, index) => (
                     <div className="measure-filter" key={index}>
                       <span>{filter.column_label || filter.column}</span>
-                      <b>{filter.op}</b>
-                      <strong>{filter.values.join(', ')}</strong>
+                      <KeptValues op={filter.op} values={filter.values} />
                     </div>
                   ))}
                 </div>

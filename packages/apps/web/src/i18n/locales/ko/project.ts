@@ -1074,6 +1074,13 @@ export default {
     ratio: '{{column}}: 무엇을 무엇으로 나눴나',
     ratioPlain: '무엇을 무엇으로 나눴나',
     only: '{{condition}}인 것만',
+    kept: {
+      empty: '값 없음',
+      filled: '값 있음',
+      with: "'{{value}}' 포함",
+      oneOf: '{{values}} 중 하나',
+      noneOf: '{{values}} 제외',
+    },
     aggregation: {
       count: '행 수',
       count_distinct: '고유 수',

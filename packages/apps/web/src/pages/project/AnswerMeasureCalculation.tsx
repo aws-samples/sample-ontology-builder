@@ -1,5 +1,6 @@
 import { ArrowRight, Check, Fingerprint, ListFilter, Sigma } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { conditionParts } from '../../lib/condition-words';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { isCondition, measuresOf, type Measure } from '../../lib/questions';
 import './answer-measure-calculation.css';
@@ -20,6 +21,18 @@ export function measureDefinition(measure: Measure | undefined, snapshot?: Knowl
       ...(measure?.filters ?? []).filter(isCondition),
     ],
   };
+}
+
+/** How a condition keeps its column's values: a sign where one says it, then the words. */
+export function KeptValues({ op, values }: { op: string; values: readonly unknown[] }) {
+  useTranslation('project');
+  const { sign, words } = conditionParts(op, values);
+  return (
+    <>
+      {sign && <b>{sign}</b>}
+      <strong>{words}</strong>
+    </>
+  );
 }
 
 /** Symbols illustrate an operation, never a sample or a proportion of the answer's rows. */
@@ -65,10 +78,7 @@ export function AnswerMeasureCalculation({
             return (
               <div className="measure-filter" key={index}>
                 <span>{label}</span>
-                <b>{filter.op === 'eq' ? '=' : filter.op}</b>
-                <strong>
-                  {Array.isArray(filter.value) ? filter.value.join(', ') : String(filter.value)}
-                </strong>
+                <KeptValues op={filter.op} values={[filter.value].flat()} />
                 <Check size={13} aria-hidden="true" />
               </div>
             );

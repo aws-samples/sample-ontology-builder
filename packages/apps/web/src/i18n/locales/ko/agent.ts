@@ -84,6 +84,7 @@ export default {
     filters: '기본 조건',
     relationships: '관계',
     period: '기간',
+    conditions: '조건 {{count}}개',
   },
   activity: {
     understanding: '질문의 지표와 기간을 확인합니다.',

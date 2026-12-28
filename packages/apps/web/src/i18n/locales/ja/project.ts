@@ -1080,6 +1080,13 @@ export default {
     ratio: '{{column}}: 何を何で割ったか',
     ratioPlain: '何を何で割ったか',
     only: '{{condition}} のものだけ',
+    kept: {
+      empty: '値なし',
+      filled: '値あり',
+      with: '「{{value}}」を含む',
+      oneOf: '{{values}}のいずれか',
+      noneOf: '{{values}}を除く',
+    },
     aggregation: {
       count: '行数',
       count_distinct: 'ユニーク数',

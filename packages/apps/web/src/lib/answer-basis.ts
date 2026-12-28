@@ -1,4 +1,5 @@
 import i18n from '../i18n';
+import { conditionWords } from './condition-words';
 import { internalColumn } from './identifier-reference';
 import type { components } from './api/schema.gen';
 import { denominatorName, type KnowledgeSnapshot, type MetricKnowledge } from './knowledge';
@@ -117,8 +118,8 @@ export function answerBasis(answer: Answer, snapshot: KnowledgeSnapshot | undefi
             on: `${named(j.child)} = ${named(j.parent)}`,
           })),
           joinsComplete: read.joins_complete,
-          conditions: (read.filters ?? []).map(
-            (f) => `${f.column_label || f.column} ${f.op} ${f.values.join(', ')}`,
+          conditions: (read.filters ?? []).map((f) =>
+            conditionWords(f.column_label || f.column, f.op, f.values),
           ),
           rules:
             read.rules == null

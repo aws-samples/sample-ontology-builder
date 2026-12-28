@@ -1116,6 +1116,13 @@ export default {
     ratio: '{{column}}: what was divided by what',
     ratioPlain: 'What was divided by what',
     only: 'only where {{condition}}',
+    kept: {
+      empty: 'no value',
+      filled: 'has a value',
+      with: "contains '{{value}}'",
+      oneOf: 'one of {{values}}',
+      noneOf: 'none of {{values}}',
+    },
     aggregation: {
       count: 'rows',
       count_distinct: 'distinct',

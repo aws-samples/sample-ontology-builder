@@ -24,6 +24,7 @@ export default {
     filters: '既定の条件',
     relationships: '関係',
     period: '期間',
+    conditions: '条件{{count}}件',
   },
   activity: {
     understanding: '質問の指標と期間を確認しています。',

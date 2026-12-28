@@ -5,6 +5,7 @@ import { isCondition, type Answer } from '../../lib/questions';
 import type { BoardValue } from './answer-board';
 import type { AnswerMapNode } from './answer-map';
 import type { MapSelection } from './AnswerMap';
+import { KeptValues } from './AnswerMeasureCalculation';
 import './answer-measure-origins.css';
 
 /** Independent measures explain their own recorded origins, without inventing a shared whole. */
@@ -77,7 +78,7 @@ export function AnswerMeasureOrigins({
           return {
             label,
             op: filter.op,
-            value: Array.isArray(filter.value) ? filter.value.join(', ') : String(filter.value),
+            values: [filter.value].flat(),
           };
         });
         return (
@@ -137,8 +138,7 @@ export function AnswerMeasureOrigins({
                 {filters.map((filter, index) => (
                   <div className="measure-filter" key={index}>
                     <span>{filter.label}</span>
-                    <b>{filter.op}</b>
-                    <strong>{filter.value}</strong>
+                    <KeptValues op={filter.op} values={filter.values} />
                   </div>
                 ))}
               </div>

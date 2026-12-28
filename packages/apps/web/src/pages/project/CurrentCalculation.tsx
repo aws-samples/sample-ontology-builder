@@ -5,6 +5,7 @@ import type { CurrentCalculation as Calculation } from '../../lib/agentChat';
 import type { Question } from '../../lib/questions';
 import { locale } from '../../i18n';
 import { answerLanguage } from '../../lib/answer-language';
+import { besidePeriod, conditionWords } from '../../lib/condition-words';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { recountNote } from './CalculationAvailability';
 
@@ -47,6 +48,13 @@ export function CurrentCalculation({
     return () => observer.disconnect();
   }, [visible]);
   if (!visible) return null;
+  // Folded, it still says when and under how many conditions: what a figure is read with.
+  const periods = [...new Set(plans.map((plan) => plan.period).filter(Boolean))];
+  const conditions = new Set(plans.flatMap((plan) => plan.filters)).size;
+  const folded = [
+    periods.length === 1 ? periods[0] : '',
+    conditions ? t('calculation.conditions', { count: conditions }) : '',
+  ].filter(Boolean);
   const fields = ['measures', 'groups', 'filters', 'relationships'] as const;
   const content = plans.map((plan) => (
     <dl
@@ -81,6 +89,9 @@ export function CurrentCalculation({
         <summary>
           {t('calculation.completedTitle')}
           <ChevronDown size={14} aria-hidden="true" />
+          {!open && folded.length > 0 && (
+            <span className="current-calculation-folded">{folded.join(' · ')}</span>
+          )}
         </summary>
         <div className="current-calculation-content" style={{ minHeight: height || undefined }}>
           <div ref={contentRef}>
@@ -117,6 +128,10 @@ export function completedCalculationPlans(
       return [];
     const recounted = recountNote(answer);
     const period = recounted?.params ?? answer.spec.period;
+    const span =
+      period && typeof period.start === 'string' && typeof period.end === 'string'
+        ? { start: period.start, end: period.end }
+        : null;
     const plan: CalculationFields = {
       question_id: question.id,
       measures: answer.spec.measures
@@ -125,14 +140,11 @@ export function completedCalculationPlans(
       groups: answer.spec.dimensions
         .filter((dimension) => readable(dimension.label, dimension.column))
         .map((dimension) => dimension.label),
-      filters: (answer.read?.filters ?? [])
+      filters: besidePeriod(answer.read?.filters ?? [], span)
         .filter((filter) => readable(filter.column_label, filter.column))
-        .map((filter) => `${filter.column_label} ${filter.op} ${filter.values.join(', ')}`),
+        .map((filter) => conditionWords(filter.column_label, filter.op, filter.values)),
       relationships: [],
-      period:
-        period && typeof period.start === 'string' && typeof period.end === 'string'
-          ? `${period.start} ~ ${period.end}`
-          : '',
+      period: !span ? '' : span.start === span.end ? span.start : `${span.start} ~ ${span.end}`,
     };
     return plan.measures.length || plan.groups.length || plan.filters.length || plan.period
       ? [plan]

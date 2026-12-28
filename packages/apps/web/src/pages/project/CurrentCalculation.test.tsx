@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { AnswerRead } from '../../lib/answer-basis';
 import { sending, type Question } from '../../lib/questions';
 import { CompletedCalculation, CurrentCalculation } from './CurrentCalculation';
 
@@ -83,6 +84,43 @@ test('the completed basis is folded and follows stored values, including a recou
   );
   expect(screen.getByText('2013-12-16 ~ 2013-12-22')).toBeVisible();
   expect(screen.queryByText('2026-11-06 ~ 2026-11-12')).toBeNull();
+});
+
+test('folded it says when and how many conditions, opened what they are, in plain words', async () => {
+  const kept = (column: string, column_label: string, op: string, ...values: string[]) => ({
+    table: 'invoices',
+    column,
+    column_label,
+    op,
+    values,
+  });
+  const read: AnswerRead = {
+    tables: [{ id: 'invoices', label: '청구' }],
+    joins: [],
+    joins_complete: true,
+    filters: [
+      // The period's own dates, two conditions of the metric, and one no person can read.
+      kept('invoice_date', '청구일', '>=', '2026-11-06 00:00:00'),
+      kept('invoice_date', '청구일', '<', '2026-11-13 00:00:00'),
+      kept('status', '상태', '<>', '취소'),
+      kept('customer', '고객', 'is not null'),
+      kept('src_flag', 'src_flag', '=', 'X'),
+    ],
+    rules: [],
+    periods: [],
+    ratios: [],
+    knowledge_version: 1,
+  };
+  const { container } = render(
+    <CompletedCalculation questions={[{ ...question, answer: { ...question.answer!, read } }]} />,
+  );
+  const summary = container.querySelector('summary')!;
+  expect(summary).toHaveTextContent('계산 기준2026-11-06 ~ 2026-11-12 · 조건 2개');
+  await userEvent.click(screen.getByText('계산 기준'));
+  expect(summary).toHaveTextContent(/^계산 기준$/);
+  expect(screen.getByText('상태 ≠ 취소 · 고객: 값 있음')).toBeVisible();
+  expect(screen.getByText('2026-11-06 ~ 2026-11-12')).toBeVisible();
+  expect(container).not.toHaveTextContent('00:00');
 });
 
 test.each([

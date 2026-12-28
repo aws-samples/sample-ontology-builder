@@ -25,6 +25,8 @@ export default {
     filters: 'Default filters',
     relationships: 'Relations',
     period: 'Period',
+    conditions_one: '{{count}} condition',
+    conditions: '{{count}} conditions',
   },
   activity: {
     understanding: 'Checking the measures and time period in your question.',

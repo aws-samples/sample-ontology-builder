@@ -243,10 +243,19 @@
 .current-calculation > summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 0 6px;
   width: fit-content;
+  max-width: 100%;
   cursor: pointer;
   list-style: none;
+  white-space: nowrap;
+}
+/* When and under how many conditions; on a phone, a line of its own under the name. */
+.current-calculation-folded {
+  margin-right: 6px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .current-calculation > summary::-webkit-details-marker {
   display: none;
@@ -262,6 +271,17 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
   }
+}
+/* Read at leisure, one line for each, their names in a column as wide as the longest. */
+.agent-workspace-context .current-calculation-completed dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+}
+.agent-workspace-context .current-calculation-completed dl > div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
 }
 @media (max-width: 420px) {
   .agent-workspace {
