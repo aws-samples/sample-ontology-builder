@@ -174,6 +174,34 @@ def test_the_sql_reads_only_the_kept_rows_whatever_names_them():
     assert restricted_sql("SELECT 1 FROM dvd.store", LOCATIONS, {}) == "SELECT 1 FROM dvd.store"
 
 
+@pytest.mark.parametrize(
+    "joined",
+    ["dvd.inventory i JOIN {} ON {} ON {}", "(dvd.inventory i JOIN {} ON {}) ON {}"],
+    ids=["as a join's right side", "in brackets"],
+)
+def test_a_join_written_inside_another_keeps_its_table_its_conditions_and_its_rules(joined):
+    """Against SQL written by hand with no join inside a join. The first of the two tables,
+    read as its kept rows, had taken the join written with it out of the SQL: store 1 counted
+    both its copies, whatever the join asked of them."""
+    store = "i.store_id = s.store_id"
+    of_beta = joined.format("dvd.film f", "f.film_id = i.film_id AND f.title = 'Beta'", store)
+    assert _run(
+        """SELECT s.store_id, count(d.inventory_id) FROM (SELECT * FROM dvd.store) s LEFT JOIN (
+        SELECT i.* FROM dvd.inventory i, dvd.film f WHERE f.film_id = i.film_id
+        AND f.title = 'Beta') d ON d.store_id = s.store_id GROUP BY 1"""
+    ) == [(1, 1)]
+    assert _run(
+        f"SELECT s.store_id, count(i.inventory_id) FROM dvd.store s LEFT JOIN {of_beta} GROUP BY 1"
+    ) == [(1, 1)]
+    # The table of the inner join is read as its kept rows too: 1001 is of store 2's staff.
+    film = "i.film_id = f.film_id"
+    rented = joined.format("dvd.rental r", "r.inventory_id = i.inventory_id", film)
+    assert _run(
+        f"SELECT f.title, count(i.inventory_id) FROM dvd.film f LEFT JOIN {rented} "
+        "GROUP BY 1 ORDER BY 1"
+    ) == [("Alpha", 1), ("Beta", 0)]
+
+
 def test_rules_over_one_table_keep_the_rows_both_keep():
     both = (
         RowScope(values=frozenset({"1"}), concept="store"),

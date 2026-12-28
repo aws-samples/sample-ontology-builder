@@ -31,6 +31,7 @@ from sqlglot import exp
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.names_said import Names, names_said
+from core.sqltree import read_instead
 
 
 @dataclass(frozen=True)
@@ -455,20 +456,15 @@ def restricted_sql(
             inner = inner.where(exp.In(this=exp.column(column, quoted=True), query=keys.subquery()))
         return inner
 
-    def fence(node: exp.Expression) -> exp.Expression:
-        if not isinstance(node, exp.Table) or not node.name:
-            return node
+    # Every table the SQL names, one joined inside another's join too; what a rule's own
+    # subquery reads is put in after they are found, and is not one of them.
+    for node in list(tree.find_all(exp.Table)):
         if not node.db and node.name.lower() in ctes:
-            return node
+            continue
         table = by_name.get((node.db.lower(), node.name.lower()))
-        if table is None:
-            return node
-        alias = node.alias or node.name
-        return exp.Subquery(
-            this=kept_rows(table), alias=exp.TableAlias(this=exp.to_identifier(alias))
-        )
-
-    return tree.transform(fence).sql(dialect="trino")
+        if table is not None:
+            read_instead(kept_rows(table), node)
+    return tree.sql(dialect="trino")
 
 
 def rows_stored(rows: Sequence[RowScope]) -> list[dict[str, object]]:
