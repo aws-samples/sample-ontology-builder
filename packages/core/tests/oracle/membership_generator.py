@@ -291,6 +291,10 @@ def membership_example(chooser: Chooser) -> Example:
         example.features.add("membership.top")
     if base:
         example.features.add("membership.wide_key")
+    if len(example.spec.filters) > 1 and chooser.chance(0.5):
+        # Drawn last, so that the rest of each draw is what it was.
+        example.spec.filters = example.spec.filters[::-1]
+        example.features.add("membership.category_first")
     return example
 
 

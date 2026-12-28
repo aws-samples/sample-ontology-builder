@@ -768,6 +768,22 @@ def test_kept_categories_count_each_and_say_both_totals(names, groups, totals):
     assert planned.reads == frozenset({F, ITEMS, E, B, C})
 
 
+def test_a_condition_on_the_facts_stands_anywhere_among_those_on_the_category():
+    """The question's one list is bound in two, the facts' and the category's: each condition is
+    read by its place in the question's."""
+    early = Condition(table=F, column="occurred", op="<=", value="2026-07-02")
+    second = Condition(table=F, column="fact_id", op="!=", value="f1")
+    both = kept("Alpha", "Beta")
+    for asked_of, groups in (
+        ([early, *both], {"a": 2, "b": 2}),
+        ([*both, early], {"a": 2, "b": 2}),
+        ([*kept("Alpha"), early, second], {"a": 1}),
+        ([second, *both, early], {"a": 1, "b": 1}),
+        ([*kept("Alpha", "Beta"), second, *kept("Alpha")], {"a": 2}),
+    ):
+        assert counts(ran(spec=asked(filters=asked_of))[1]) == groups
+
+
 def test_kept_categories_totals_read_the_measures_own_period():
     """The once-each total is the figure the groups are of: a fact outside the period is
     in no group and not in the total."""

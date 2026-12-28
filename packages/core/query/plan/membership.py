@@ -262,6 +262,11 @@ def bind(
     )
     if len(base.measures) != 1 or base.parts or base.inner:
         _unsupported("combined measure")
+    # The conditions on the facts were bound as a list of their own, without the category's. The
+    # plan reads each by its place in the question's (I1).
+    facts_at = [f"filters[{i}]" for i, c in enumerate(filters) if c.table != dim.table]
+    places = {f"filters[{n}]": place for n, place in enumerate(facts_at)}
+    base = replace(base, filters=tuple((places[path], p) for path, p in base.filters))
     counted = base.measures[0]
     if (
         counted.agg == "count"
