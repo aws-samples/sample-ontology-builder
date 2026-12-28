@@ -177,12 +177,14 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # fill or not: every bucket of the question's period; with no period, every bucket of
 # the range the figures' tables cover (earliest_partition to the newest day; not known:
 # from the first to the last bucket with rows of the question, whichever of them a figure's own
-# conditions keep). A bucket the data covers holds 0 for sum, count and count_distinct and NULL
-# otherwise (D6); a bucket of the period the data does not cover is NULL (and a note). With other
-# dimensions, each of their groups (those with rows in the period) has every bucket. A figure
-# read along time reads that calendar. Its answer rows (empty.zero, 2026-12-08 user ruling,
-# news_7) are the buckets each group has rows in, as GROUP BY keeps them, cut after the figures
-# read along time; with fill, every bucket of it. A calendar walked because a derived figure
+# conditions keep). The days a snapshot was taken on are no range of its other dates, such as the
+# day each subject signed up: by one of those the calendar is of the rows as well. A bucket the
+# data covers holds 0 for sum, count and count_distinct and NULL otherwise (D6); a bucket of the
+# period the data does not cover is NULL (and a note). With other dimensions, each of their
+# groups (those with rows in the period) has every bucket. A figure read along time reads that
+# calendar. Its answer rows (empty.zero, 2026-12-08 user ruling, news_7) are the
+# buckets each group has rows in, as GROUP BY keeps them, cut after the figures read
+# along time; with fill, every bucket of it. A calendar walked because a derived figure
 # reads back (previous, moving_average, change_rate with no other) adds no row before
 # the period. A group only the lookback holds is no answer row (the compiler names it in
 # a note). A bucket none of whose days the question's conditions on that date keep is no
@@ -7213,6 +7215,8 @@ def aggregated_answer(ctx: Context) -> Answer:
         starts, ends = [coverage_start(t) for t in held], [coverage_end(t) for t in held]
         if ctx.period is not None or t_i is None or None in (*starts, *ends):
             return None
+        if not all(map(dated, groups_of)):
+            return None  # D9: a snapshot's days bound none of its other dates
         return min(starts), max(ends)
 
     def outside(b: date) -> bool:

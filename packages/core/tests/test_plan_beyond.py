@@ -495,3 +495,53 @@ def test_the_weeks_of_a_table_of_no_first_day_are_of_all_its_rows():
     counted = {("2026-07-20", "a"), ("2026-08-10", "b")}
     held = {(f"2026-{week}", shop) for week in weeks for shop in "ab"}
     assert filled == {key: (int(key in counted),) for key in held}
+
+
+@pytest.mark.parametrize("measured", [True, False])
+def test_the_days_a_shelf_was_counted_on_bound_none_of_its_other_dates(measured):
+    """By the day each item was put there, every day filled: from the first of the items' days to
+    their last, never to the day the shelf was last counted, whether or not the first day it was
+    counted on is known."""
+    known = SHELVES.model_copy(deep=True)
+    if not measured:
+        known.tables[1].earliest_partition = {}
+    held = {
+        **ON_SHELVES,
+        STOCK: [
+            (date(2026, 7, 8), "x", date(2026, 6, 29)),
+            (date(2026, 7, 8), "y", date(2026, 7, 2)),
+            (date(2026, 7, 8), "z", date(2026, 7, 2)),
+        ],
+    }
+    first = Condition(table=STOCK, column="item", op="=", value="x")
+    items = Measure(table=STOCK, aggregation="count", label="items")
+    of_x = items.model_copy(update={"label": "x", "filters": [first]})
+    put_on = Dimension(table=STOCK, column="put_on", time_grain="day", label="day", fill=True)
+    spec = QuerySpec(answerable=True, measures=[items, of_x], dimensions=[put_on])
+    assert answered(spec, held, known) == {
+        "2026-06-29": (1, 1),
+        "2026-06-30": (0, 0),
+        "2026-07-01": (0, 0),
+        "2026-07-02": (2, 0),
+    }
+    assert spine(spec, known).start is None
+    # Nothing is said of it as not measured yet: measuring the shelf's days would not bound it.
+    planned = compile_plan(known, spec, today_is=T)
+    assert "period.spine_from_rows" not in [n.code for n in planned.notes]
+
+
+def test_a_shelf_by_the_day_it_was_counted_is_laid_on_the_days_measured():
+    """Every day it was counted from the first to the last, whichever item is asked of: 0 of one
+    that was not there yet, and nothing known of the day between, when no count was taken."""
+    of_z = Condition(table=STOCK, column="item", op="=", value="z")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=STOCK, aggregation="count", label="items")],
+        dimensions=[Dimension(table=STOCK, column="day", time_grain="day", label="day", fill=True)],
+        filters=[of_z],
+    )
+    assert answered(spec, ON_SHELVES, SHELVES) == {
+        "2026-07-06": (0,),
+        "2026-07-07": (None,),
+        "2026-07-08": (1,),
+    }

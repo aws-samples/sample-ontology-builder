@@ -695,6 +695,15 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         if k.name == axis.name
     }
     dated = {(c.table.id, c.name) for c in _period_columns(base.rows)}
+    # The days a snapshot was taken on say nothing of its other dates, such as when each of its
+    # subjects first came: with no period of that date the calendar is of the rows (D9).
+    undated = {
+        m.table.id
+        for bound, keys in base.parts
+        for m in bound.measures
+        for k in keys
+        if k.name == axis.name and m.table.day_key not in (None, k.column.name)
+    }
     bounded = spine_range(
         [t.knowledge for t in spec.tables if t.id in counted],
         (period.start, period.end) if period is not None and dated <= axes else None,
@@ -704,10 +713,10 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
     unmeasured = (
         ()
         if bounded.measured or spec.inner is not None
-        else tuple(sorted(t.label or t.name for t in spec.tables if t.id in counted))
+        else tuple(sorted(t.label or t.name for t in spec.tables if t.id in counted - undated))
     )
     on_period = period is not None and dated <= axes
-    if not on_period and bounded.start is not None and bounded.end is not None:
+    if not (on_period or undated) and bounded.start is not None and bounded.end is not None:
         start, end = bucket_start(bounded.start, grain), bucket_start(bounded.end, grain)
     if period is not None and on_period:
         assert bounded.start is not None and bounded.end is not None
