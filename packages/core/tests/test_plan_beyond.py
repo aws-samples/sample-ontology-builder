@@ -490,6 +490,7 @@ OF_A = MetricKnowledge(
     filters=[Filter(column="shop", op="=", value="a")],
 )
 PLACED = ColumnRef(table=ORDERS, column="placed")
+AUTUMN = Period(start=date(2026, 7, 1), end=date(2026, 9, 30), column=PLACED)
 
 
 def two_shops() -> dict:
@@ -533,6 +534,47 @@ def test_the_weeks_of_a_table_of_no_first_day_are_of_all_its_rows():
     counted = {("2026-07-20", "a"), ("2026-08-10", "b")}
     held = {(f"2026-{week}", shop) for week in weeks for shop in "ab"}
     assert filled == {key: (int(key in counted),) for key in held}
+
+
+@pytest.mark.parametrize(
+    ("day", "period", "none"),
+    [
+        # Whose rows are of the week, whichever day it goes by and however far it was measured.
+        ("placed", None, 0),
+        ("sent", None, 0),
+        # Of the orders placed in the period, however far past it they were sent.
+        ("sent", AUTUMN, 0),
+        # Of days asked about that the data was not measured to hold, there may be more to come.
+        ("placed", AUTUMN, None),
+    ],
+)
+def test_a_week_of_rows_past_the_measured_days_is_0_where_its_rows_are_all_there(day, period, none):
+    """How many of the orders of August 10's week are under 5: none of the one there is."""
+    under_5 = [Condition(table=ORDERS, column="amount", op="<", value="5")]
+    few = total("count").model_copy(update={"label": "few", "filters": under_5})
+    figures = [total("count"), few, total(filters=under_5)]
+    got = answered(asked(*figures, dimensions=by("week", day), period=period), two_shops(), KNOWN)
+    assert {week: held for week, held in got.items() if held[0]} == {
+        "2026-07-06": (1, 1, 1.0),
+        "2026-07-13": (1, 1, 2.0),
+        "2026-07-20": (1, 1, 4.0),
+        "2026-08-10": (1, none, none),
+    }
+
+
+def test_a_week_before_the_measured_days_is_read_by_the_period_of_another_date():
+    """Orders placed in July by the week they were sent, one dated before the first day measured:
+    the period begins before that day too, and the week is 0 all the same."""
+    held = [
+        (d, date(2026, m, s), shop, 1.0)
+        for d, m, s, shop in ((date(2026, 7, 7), 6, 24, "b"), (date(2026, 7, 8), 7, 9, "a"))
+    ]
+    of_a = [Condition(table=ORDERS, column="shop", op="=", value="a")]
+    figures = [total("count"), total("count").model_copy(update={"label": "a", "filters": of_a})]
+    for first in (date(2026, 7, 1), date(2026, 7, 7)):
+        july = Period(start=first, end=date(2026, 7, 25), column=PLACED)
+        got = answered(asked(*figures, period=july), {ORDERS: held}, KNOWN)
+        assert got == {"2026-06-22": (1, 0), "2026-07-06": (1, 1)}
 
 
 @pytest.mark.parametrize("measured", [True, False])

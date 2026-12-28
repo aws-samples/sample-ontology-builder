@@ -423,7 +423,16 @@ def _empty(
     if m.agg not in _ADDING:
         # Empty in a group of none of its rows whatever covers it: only its notes.
         return Empty(past_data=past, before_data=before, of=of)
-    if axis is not None:
+    # By another date of its rows than the one the period is on, a bucket is a group like any
+    # other: the period's rows are all there, whichever bucket they are of (D6).
+    of_the_period = (
+        period is not None
+        and not period.on_parent
+        and isinstance(m, TimedMeasure)
+        and axis is not None
+        and axis.column.name != m.time.name
+    )
+    if axis is not None and not of_the_period:
         snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
         assert axis.grain is not None
         first = bucket_start(since, axis.grain) if since is not None and before else None

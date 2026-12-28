@@ -43,6 +43,7 @@ from oracle.generator import (
     ONE_ROW_KINDS,
     OVER_CONDITION_KINDS,
     OVERALL_KINDS,
+    OWN_BUCKET_KINDS,
     PARENT_DATE_KINDS,
     PAY,
     PAY_COPY,
@@ -86,6 +87,7 @@ from oracle.generator import (
     over_condition_example,
     over_example,
     overall_example,
+    own_bucket_example,
     parent_date_example,
     partitioned_example,
     population_example,
@@ -1263,6 +1265,24 @@ def _averaged_twice(ex) -> str | None:
     out = differ(ex.world.snapshot, spec, ex.world.rows)
     alike = out.kind == "match" and all(row[-1] == row[-2] for row in out.actual)
     return None if alike else f"{out.kind}: a player counted twice, {out.actual}"
+
+
+@pytest.mark.parametrize("kind", OWN_BUCKET_KINDS)
+def test_a_bucket_of_none_of_a_figure_s_rows_answers_as_the_interpreter_counts(kind):
+    """fig.own along a calendar (D59): a week or a month the question's rows are of is an answer
+    row whatever figure counts none of them, and one of a count or a sum that is 0."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = own_bucket_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind not in ("match", "refused_both"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
 
 
 @pytest.mark.parametrize("kind", BEYOND_KINDS)

@@ -145,7 +145,11 @@ AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
 # only be for a first day not known, and it is known). A group of no time bucket (a
 # country beside another table's figure, a figure's own filter, a total) is read by the
 # same rule, the question's period its bucket (no period: covered), decided (§2.3, empty
-# values and zero). A sum over rows whose values are all NULL is NULL on every path
+# values and zero). So is a bucket of another date of the counted rows than the one the
+# period is on (the visits of March by the month they were booked in): the rows of the
+# period are all there, whichever bucket they are of. Under a period of another table's
+# date (D54) a bucket of their own is read by the bucket: how far their own data goes is
+# said of that date. A sum over rows whose values are all NULL is NULL on every path
 # (decided, C5). Open, and the only loose cells: with no period, a bucket before the
 # first bucket with rows (outside the calendar) is BEFORE (0 or NULL). A derived figure
 # over a loose cell is computed both ways and either is accepted.
@@ -7243,6 +7247,10 @@ def aggregated_answer(ctx: Context) -> Answer:
             and _bucket_column(dims[t_i], f, data.readings) is not None
         )
 
+    def of_the_period(f: Figure) -> bool:
+        """D6: the bucket is of another date of the figure's rows than the one the period is on."""
+        return ctx.period is not None and not on_time(f) and not isinstance(f.time, ParentDate)
+
     def _sql_empty(is_timed: bool) -> bool:
         """Diagnosis: the compiler's reading of a cell of no rows off its calendar."""
         if calendar_walked or (shape == "across" and t_i is not None):
@@ -7267,7 +7275,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             if not dims:
                 return 0 if f.agg != "sum" else None
             return 0 if f.agg != "sum" and chosen(f, key, own=False, pick=False) else None
-        if not timed(f, key):
+        if not timed(f, key) or of_the_period(f):
             # A group of no date (a NULL bucket) is in no period the data covers.
             if any(dr.grain and key[i] is None for i, dr in enumerate(dims)):
                 return None

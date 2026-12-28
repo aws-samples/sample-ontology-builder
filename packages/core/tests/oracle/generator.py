@@ -8271,6 +8271,96 @@ def beyond_example(c: Chooser, kind: str | None = None) -> Example:
     return Example(_world_of(tables, rows, feats), spec, feats)
 
 
+# A bucket of rows none of which a figure's own conditions keep (fig.own, D59): a definition's
+# alone, by the date measured and by another; by another date than the period's, either way
+# round; of a daily snapshot by the day it was taken and by another; of a table whose first day
+# was never measured, broken down once more.
+OWN_BUCKET_KINDS = ("defined", "apart", "snapshot", "unmeasured")
+
+
+def own_bucket_example(c: Chooser, kind: str | None = None) -> Example:
+    """Figures of some of a table's rows, by the weeks and months of them all."""
+    kind = kind or c.pick(OWN_BUCKET_KINDS)
+    pay, held = _event_table(c, PAY, 9)
+    table, days, code, amount = PAY, ["paid_on", "shipped_on"], "platform", "amt"
+    period = Period(start=date(2026, 5, 1), end=c.pick([date(2026, 7, 31), date(2026, 9, 30)]))
+    spec: dict[str, Any] = {}
+    if kind == "snapshot":
+        table, days, code, amount = DAILY, ["base_dt", "made_on"], "state", "level"
+        taken = sorted({*_some_days(c, 4)})
+        first, last = _measured(c, taken)
+        pay = _table(
+            DAILY,
+            [
+                _col("base_dt", "date", "time", partition_key=True),
+                _col("player_id", "string", "identifier"),
+                _col("state", "string", "code"),
+                _col("level", "bigint", "measure"),
+                _col("made_on", "date", "time"),
+            ],
+            role="snapshot",
+            temporal_partition_keys=["base_dt"],
+            earliest_partition={"base_dt": first.isoformat()} if c.chance(0.7) else {},
+            latest_partition={"base_dt": last.isoformat()},
+            key_columns=["base_dt", "player_id"],
+            key_verified=True,
+        )
+        states, made = c.pick([["aos", "ios"], ["aos", "ios", None]]), _some_days(c, 5)
+        held = [
+            (day, who, c.pick(states), c.pick([1, 2, 5]), c.pick([*made, None]))
+            for day in taken
+            for who in c.subset(PLAYER_IDS, 0, 4)
+        ]
+    elif kind == "unmeasured":
+        pay = pay.model_copy(update={"earliest_date": None, "earliest_partition": {}})
+    if kind in ("apart", "snapshot") and c.chance(0.4):
+        days.reverse()
+    by = days[1] if kind in ("apart", "snapshot") or c.chance(0.4) else days[0]
+    own = {"filters": [Condition(table=table, column=code, op="=", value="aos")]}
+    feats = {f"own_bucket.{kind}"}
+    world = _world_of([pay], {table: held}, feats)
+    aggregation = c.pick(["sum", "count", "avg"])
+    target = {"column": amount} if aggregation != "count" else {}
+    figures = [Measure(table=table, aggregation=aggregation, label="일부", **target, **own)]
+    if kind == "defined":
+        metric = MetricKnowledge(
+            id=f"{PAY}.some",
+            name="some",
+            label="일부",
+            table=PAY,
+            aggregation=aggregation,
+            target_column=target.get("column"),
+            time_column=by,
+            filters=[Filter(column=code, op="=", value="aos")],
+        )
+        world.snapshot.metrics.append(metric)
+        figures = [Measure(metric=metric.id, label="일부")]
+    if c.chance(0.3):
+        figures.append(Measure(table=table, aggregation="count", label="모두"))
+    if kind in ("defined", "unmeasured") and c.chance(0.3):
+        derive = Derived(op=c.pick(["previous", "change_rate"]), of=0)
+        figures.append(Measure(label="앞과", derive=derive))
+    fill = kind != "apart" and c.chance(0.5)
+    grain = c.pick(["day", "week", "month"])
+    dims = [Dimension(table=table, column=by, label="때", time_grain=grain, fill=fill)]
+    if kind == "unmeasured" or c.chance(0.15):
+        dims.append(Dimension(table=table, column=code, label="플랫폼"))
+        own_amount = Condition(table=table, column=amount, op=">", value="2")
+        if kind != "defined":
+            figures[0] = figures[0].model_copy(update={"filters": [own_amount]})
+    if kind == "apart" or (kind == "snapshot" and not fill and c.chance(0.4)):
+        spec["period"] = period.model_copy(
+            update={"column": ColumnRef(table=table, column=days[0])}
+        )
+    elif kind in ("defined", "unmeasured") and c.chance(0.3):
+        spec["period"] = period.model_copy(update={"column": ColumnRef(table=table, column=by)})
+    if c.chance(0.2):
+        spec["filters"] = [Condition(table=table, column=amount, op="<", value="10")]
+    return Example(
+        world, QuerySpec(answerable=True, measures=figures, dimensions=dims, **spec), feats
+    )
+
+
 # ======================================================================================
 # One row kept of each thing (D60): a condition the code places, no word of the model's
 # ======================================================================================
