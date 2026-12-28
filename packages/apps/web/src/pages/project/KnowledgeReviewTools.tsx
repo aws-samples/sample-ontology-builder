@@ -1,5 +1,5 @@
 import { keys } from '../../lib/query-keys';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -24,6 +24,7 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
   const { t } = useTranslation('review');
   const client = useQueryClient();
   const root = `/projects/${encodeURIComponent(projectId)}/knowledge/review`;
+  const nameHint = useId();
   const [open, setOpen] = useState(false);
   const [after, setAfter] = useState('');
   const [title, setTitle] = useState('');
@@ -146,6 +147,10 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
     },
     onSuccess: () => client.invalidateQueries({ queryKey: keys.review.cases(projectId) }),
   });
+  // Only the kinds that hold something: an empty box with a heading says nothing to choose.
+  const definitions = Object.entries(context.data?.definitions ?? {}).filter(
+    ([, values]) => values.length > 0,
+  );
   const denied = context.error instanceof ApiError && context.error.status === 403;
   const error =
     context.error ??
@@ -197,12 +202,8 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
           ) : (
             <>
               {error && <p role="alert">{String(error)}</p>}
-              <label>
-                {t('registry.packageTitle')}
-                <input value={title} onChange={(event) => setTitle(event.target.value)} />
-              </label>
-              <h3>{t('registry.assets')}</h3>
-              <p>{t('registry.assetNote')}</p>
+              <h3>{t('registry.tidy')}</h3>
+              <p>{t('registry.tidyNote')}</p>
               <Button
                 variant="secondary"
                 disabled={reconcile.isPending}
@@ -213,7 +214,19 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
               {reconcile.data != null && (
                 <p role="status">{t('registry.reconciled', { count: reconcile.data })}</p>
               )}
-              {Object.entries(context.data?.definitions ?? {}).map(([kind, values]) => (
+              <h3>{t('registry.assets')}</h3>
+              <p>{t('registry.assetNote')}</p>
+              <label>
+                {t('registry.packageTitle')}
+                <input
+                  value={title}
+                  aria-describedby={nameHint}
+                  onChange={(event) => setTitle(event.target.value)}
+                />
+              </label>
+              <p id={nameHint}>{t('registry.nameHint')}</p>
+              {context.data && definitions.length === 0 && <p>{t('registry.noDefinitions')}</p>}
+              {definitions.map(([kind, values]) => (
                 <fieldset key={kind}>
                   <legend>
                     {t(`registry.assetKinds.${kind as 'concepts' | 'relations' | 'terms'}`)}
@@ -286,6 +299,7 @@ export function KnowledgeReviewTools({ projectId }: { projectId: string }) {
               )}
               <h3>{t('registry.evaluate')}</h3>
               <p>{t('registry.evaluationNote')}</p>
+              {context.data?.labels.length === 0 && <p>{t('registry.noLabels')}</p>}
               <ul>
                 {context.data?.labels.slice(0, 3).map((label) => (
                   <li key={`${label.left}:${label.right}`}>{label.reason}</li>

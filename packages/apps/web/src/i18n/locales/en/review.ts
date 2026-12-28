@@ -231,7 +231,13 @@ export default {
     },
     tools: 'Evaluation, automation and assets',
     ownerOnly: 'Only the project owner can manage these settings.',
+    tidy: 'Tidy the inbox',
+    tidyNote:
+      'Finds the proposals left in the inbox that the knowledge already holds, and clears them from the list.',
     packageTitle: 'Name',
+    nameHint: 'The name of the downloaded file and of the evaluation below. Both need one.',
+    noDefinitions: 'There are no concepts, relationships or terms to export yet.',
+    noLabels: 'No pair has been compared by a person yet, so there is nothing to evaluate.',
     assets: 'Reusable assets',
     assetNote:
       'Export shared definitions. Include both concepts for a relationship. Validate physical data bindings in the destination project.',
