@@ -13,7 +13,7 @@ export default {
   sort: 'プロジェクトの並べ替え',
   sortRecent: '最近の更新',
   sortName: '名前順',
-  errorTitle: '確認が必要です',
+  errorTitle: 'プロジェクト一覧を読み込めませんでした',
   retry: '再試行',
   noMatch: '一致するプロジェクトがありません',
   noMatchHint: '別のキーワードを入力してください。',

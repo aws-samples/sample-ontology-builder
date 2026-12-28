@@ -13,7 +13,7 @@ export default {
   sort: 'Sort projects',
   sortRecent: 'Recently updated',
   sortName: 'By name',
-  errorTitle: 'Something needs attention',
+  errorTitle: 'Could not load your projects',
   retry: 'Try again',
   noMatch: 'No projects match',
   noMatchHint: 'Try another search.',

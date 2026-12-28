@@ -10,7 +10,7 @@ export default {
   sort: '프로젝트 정렬',
   sortRecent: '최근 업데이트',
   sortName: '이름순',
-  errorTitle: '확인이 필요합니다',
+  errorTitle: '프로젝트 목록을 불러오지 못했습니다',
   retry: '다시 시도',
   noMatch: '일치하는 프로젝트가 없습니다',
   noMatchHint: '다른 검색어를 입력해 주세요.',

@@ -59,7 +59,9 @@ test('shows a retryable error when the API fails', async () => {
   respond({ detail: '서버 오류' }, 500);
   renderPage();
 
-  expect(await screen.findByRole('alert')).toHaveTextContent('서버 오류');
+  const alert = await screen.findByRole('alert');
+  // What failed first, then what the server said about it.
+  expect(alert).toHaveTextContent(/^프로젝트 목록을 불러오지 못했습니다서버 오류/);
   expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
 });
 
