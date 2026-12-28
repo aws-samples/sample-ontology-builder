@@ -236,3 +236,17 @@ def test_a_ratio_s_place_among_the_outputs_is_where_the_reader_s_label_is():
     assert ratio.column == "m0" and planned.labels[ratio.position] == "방문자당 요금"
     read = answer_read(known, planned.sql, None)
     assert read is not None and read.ratios[0].position == ratio.position
+
+
+def test_a_condition_of_a_plan_s_sql_is_said_with_the_number_asked():
+    """A plan compares a number worked out in doubles at its digits (exact_numbers.told)."""
+    # (A limit on one column alone is said where the answer's read says it: _said.)
+    fees = "TRY_CAST(FORMAT('%.14e', SUM(fee)) AS DOUBLE)"
+    kept = f"HAVING {fees} < COUNT(*) AND SUM(fee) > 0.7 + 5E-16"
+    [found] = ratios(OVER_MEMBERS.replace("HAVING COUNT(*) >= 2", kept))
+    assert found.numerator.condition == "SUM(fee) < COUNT(*)"
+    each = "(SELECT member_id, SUM(fee) AS fees FROM club.visits GROUP BY member_id) v"
+    counted = "COUNT(CASE WHEN fees > 0.3 + 5E-16 THEN 1 END)"
+    listed = "COUNT(DISTINCT IF(fees <= 0.3 + 5E-16, member_id))"
+    [found] = ratios(f"SELECT CAST({counted} AS DOUBLE) / {listed} AS share FROM {each}")
+    assert (found.numerator.condition, found.denominator.condition) == ("fees > 0.3", "fees <= 0.3")

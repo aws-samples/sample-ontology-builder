@@ -6,7 +6,7 @@ import json
 from datetime import date
 
 import pytest
-from test_found_none import AVERAGE, COUNTED, JOINED, NO, QUESTION, SNAPSHOT, UNSAID, YES
+from test_found_none import AVERAGE, COUNTED, JOINED, NO, ORDERS, QUESTION, SNAPSHOT, UNSAID, YES
 from test_found_none import Model as Verdicts
 
 from core.analysis.athena import QueryResult
@@ -14,6 +14,7 @@ from core.query.answer import answer
 from core.query.path import Path, PathAnswer
 from core.query.read import answer_read
 from core.query.review import review, system
+from core.query.spec import Measure, QuerySpec
 
 RULE = {
     "document": "Order desk",
@@ -157,3 +158,18 @@ def test_nothing_found_is_confirmed_by_what_a_document_states(empty):
     # Not confirmed with them either: said so, never as none.
     found = asked(Verdicts(UNSAID, NO, NO), given(RULE), empty)
     assert found.status == "not_answerable" and found.refusal is not None
+
+
+def test_the_review_reads_the_sql_with_the_numbers_as_they_were_asked():
+    """A plan compares a number worked out in doubles at its digits (exact_numbers.told)."""
+    spent = Measure(table=ORDERS, column="amount", aggregation="sum", label="orders")
+    past = [{"measure": 0, "op": ">", "value": 500.5}]
+    large = QuerySpec.model_validate(
+        COUNTED.model_dump() | {"measures": [spent.model_dump()], "compare": past, "filters": []}
+    )
+    model = Verdicts(large, YES)
+    found = asked(model, given(), direct(JOINED, [["9"]]))
+    assert (found.status, found.engine) == ("answered", "queryspec")
+    [read_] = model.reviewed
+    said = sent(read_)["sql"]
+    assert "E-13" in found.sql and "> 500.5" in said and "E-13" not in said

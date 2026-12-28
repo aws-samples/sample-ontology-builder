@@ -22,7 +22,7 @@ from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.exact_numbers import decimal_rounded
+from core.query.exact_numbers import decimal_rounded, unmoved
 from core.query.text_match import said_not
 
 # What a column is read as: the expression an inner step computes it by, and how that one's
@@ -59,6 +59,10 @@ def normal(node: exp.Expr, read: Read | None = None) -> str:
     if isinstance(node, _EITHER_SIDE):
         sides = sorted((normal(node.this, read), normal(node.expression, read)))
         return f"({node.key} {' '.join(sides)})"
+    if isinstance(node, exp.Between):
+        low, high = (normal(node.args[side], read) for side in ("low", "high"))
+        if low == high:  # from a number to itself
+            return f"({exp.EQ.key} {' '.join(sorted((normal(node.this, read), low)))})"
     if type(node) in _COMPARED:
         by, turned = _COMPARED[type(node)]
         low, high = normal(node.this, read), normal(node.expression, read)
@@ -91,8 +95,9 @@ def _argument(value: object, read: Read | None) -> str:
 def plain(node: exp.Expr) -> exp.Expr:
     """`node` without what is written around the value it computes: parentheses, a name, a
     cast (a number written as a text and cast to one, the number), the host's own reading
-    of a number at the digits a double holds (exact_numbers.double_digits), and its rounding as
-    a decimal, the ROUND it stands for (exact_numbers.decimal_round)."""
+    of a number at the digits a double holds (exact_numbers.double_digits, or of the one it is
+    compared with: moved), and its rounding as a decimal, the ROUND it stands for
+    (exact_numbers.decimal_round)."""
     while True:
         if isinstance(node, exp.Cast):
             to, inner = node.to, node.this
@@ -103,6 +108,8 @@ def plain(node: exp.Expr) -> exp.Expr:
             node = node.this
         elif _at_digits(node):
             node = node.expressions[0]
+        elif (written := unmoved(node)) is not None:
+            node = written
         elif decimal_rounded(node) is not None:
             node = node.args["default"]
         else:

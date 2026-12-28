@@ -378,12 +378,13 @@ def _out_of_place(expected: Answer, before: tuple, after: tuple) -> bool:
     """D55: whether one row shown before another belongs after it."""
     for asked in expected.asked:
         a, b = before[asked.column], after[asked.column]
-        floats = isinstance(a, float) and isinstance(b, float)
-        if floats and a != b and math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9):
-            return False  # one value but for its last bits: either may be first
         first, second = asked_place(asked, a), asked_place(asked, b)
-        if first != second:
-            return second < first
+        if first == second:
+            continue  # one value, at its digits where it is worked out in doubles (D72)
+        floats = isinstance(a, float) and isinstance(b, float)
+        if floats and math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9):
+            return False  # one value but for its last bits: either may be first
+        return second < first
     return False
 
 

@@ -23,6 +23,7 @@ from core.query.plan.bound import (
     BoundCondition,
     BoundInside,
     BoundJoin,
+    BoundNumber,
     BoundOneRow,
     BoundPredicate,
     BoundRule,
@@ -33,6 +34,14 @@ from core.query.plan.bound import (
     ParentRule,
 )
 from core.query.plan.date_parts import part_expr, read_as
+from core.query.plan.digits import (
+    WORKED_OUT,
+    Made,
+    at_digits,
+    column_made,
+    compared,
+    number_made,
+)
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
 from core.query.plan.expression import IN_ORDER, compared_by_day, value_kind
 from core.query.plan.lower_values import (
@@ -92,6 +101,8 @@ class _Query:
     until: dict[str, date] = field(default_factory=dict)
     # InnerRows' actual projected types override its synthetic binding's broad types.
     input_types: dict[str, str] = field(default_factory=dict)
+    # How each figure of InnerRows is made (digits.figures_made), by its column.
+    input_made: dict[str, Made] = field(default_factory=dict)
     # A typed relation can project columns of independent scopes under distinct names.
     projected: dict[BoundColumn, str] = field(default_factory=dict)
     # The column that says of each row whether it is the one kept of its thing (told_apart), of
@@ -248,7 +259,7 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
     cond.thing_rows): in a complement each is what it is, NULL where a row is of no thing, and only
     the others COALESCEd. Where the one is picked last, that a row can be it."""
     if isinstance(c, BoundPredicate):
-        return in_code_set(q, c) if c.code_set is not None else compare(c, q.ref(c.column))
+        return in_code_set(q, c) if c.code_set is not None else compare(c, _compared_ref(q, c))
     if isinstance(c, BoundCompared):
 
         def inner(x: BoundCondition) -> exp.Expr:
@@ -259,6 +270,10 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
         if compared_by_day(c):
             assert isinstance(c.left, BoundColumn) and isinstance(c.right, BoundColumn)
             left, right = as_day(c.left, left), as_day(c.right, right)
+        else:
+            made = (number_made(c.left, q.input_made), number_made(c.right, q.input_made))
+            written = c.right.value if isinstance(c.right, BoundNumber) else None
+            return compared(c.op, left, right, made, written)
         return _COMPARED[c.op](this=left, expression=right)
     if isinstance(c, BoundOneRow) and c.every:
         its = [exp.not_(exp.Is(this=q.ref(x), expression=exp.Null())) for x in c.each]
@@ -285,6 +300,15 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
             return either
         return exp.not_(either if told_of else exp.func("coalesce", either, exp.false()))
     raise PlanBug("bug.node", node="condition", detail=f"a {type(c).__name__} on a row")
+
+
+def _compared_ref(q: _Query, p: BoundPredicate) -> exp.Expr:
+    """The column a condition compares: an inner query's figure worked out in doubles at its digits
+    (definition table compare.digits), but for whether it has a value."""
+    ref = q.ref(p.column)
+    if not p.values or column_made(p.column, q.input_made) != WORKED_OUT:
+        return ref
+    return at_digits(ref, WORKED_OUT)
 
 
 def on_own_rows(names: Names, conditions: Iterable[BoundCondition]) -> list[exp.Expr]:

@@ -94,6 +94,7 @@ from core.query.definition_notes import definition_notes
 from core.query.definitions_read import read_with
 from core.query.engines import Authored, ModelSpecEngine, ReplayEngine, SpecEngine
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.exact_numbers import as_told
 from core.query.execution_trace import mark, span
 from core.query.explored import Explored
 from core.query.grounding import MissingEvidence
@@ -4108,7 +4109,7 @@ def _reviewed(
     verdict, used = review(
         question,
         read_of(spec, snapshot, found.read, spec_scope(snapshot, spec)),
-        display_sql if display_sql is not None else result.sql,
+        as_told(display_sql if display_sql is not None else result.sql),
         # (A reading its writer said is its own is the reader's to judge, as read_of leaves it.)
         texts([n for n in result.notes if n.code not in (READ_AS, READ_BY)]),
         found.columns,

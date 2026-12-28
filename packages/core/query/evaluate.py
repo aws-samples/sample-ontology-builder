@@ -20,6 +20,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from core.analysis.athena import QueryResult
+from core.query.exact_numbers import at_double_digits, double_digits
 
 # Hyphenated only: an 8-digit number is more often an amount than a date.
 _DAY = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:[ T]00:00:00(?:\.0+)?)?")
@@ -653,7 +654,7 @@ def tie_query(gold_sql: str) -> str | None:
         inner.expressions[i] = exp.alias_(projection.unalias(), f"c{i}", quoted=True)
     keys = []
     for ordered in order.expressions:
-        key = ordered.this
+        key = at_double_digits(ordered.this) or ordered.this
         at = None
         if isinstance(key, exp.Literal) and key.is_int:
             at = int(key.name) - 1
@@ -666,9 +667,9 @@ def tie_query(gold_sql: str) -> str | None:
                     break
         if at is None or not 0 <= at < len(names):
             return None
-        keys.append(
-            exp.Ordered(this=exp.column(f"c{at}", quoted=True), desc=ordered.args.get("desc"))
-        )
+        by: exp.Expr = exp.column(f"c{at}", quoted=True)
+        by = by if key is ordered.this else double_digits(by)
+        keys.append(exp.Ordered(this=by, desc=ordered.args.get("desc")))
     columns = [exp.column(f"c{i}", quoted=True) for i in range(len(names))]
 
     def window(name: str) -> exp.Expression:

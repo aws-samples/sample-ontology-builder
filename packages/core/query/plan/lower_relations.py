@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from sqlglot import exp
 
+from core.query.plan.digits import Made
 from core.sqltree import Names, aliased, subquery
 from core.sqltree import column as col
 
@@ -31,6 +32,8 @@ class _Lowering:
     names: Names
     drop_hidden: bool
     reads: set[str] = field(default_factory=set)
+    # How each figure of the rows is made (digits.figures_made), by its name.
+    made: dict[str, Made] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

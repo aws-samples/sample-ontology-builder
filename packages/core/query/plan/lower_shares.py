@@ -15,17 +15,22 @@ its place is within ceil(n * p / 100), said without a division: place - 1 < n * 
 exact on an exact p. Each scope reads one source, its columns not qualified.
 """
 
+from collections.abc import Mapping
+
 from sqlglot import exp
 
+from core.query.plan.digits import Made, ordered_by
 from core.query.plan.lower_values import compare
 from core.query.plan.nodes import InnerRows
 from core.sqltree import Names, aliased, all_of, fragment, name, number, subquery
 from core.sqltree import column as col
 
 
-def ranked_rows(names: Names, inner: exp.Select, rows: InnerRows) -> exp.Select:
-    """The inner query's rows (`inner`, its outputs the inner positions) as the top share
-    reads them: once for each percent, each ranking's share column beside."""
+def ranked_rows(
+    names: Names, inner: exp.Select, rows: InnerRows, made: Mapping[str, Made]
+) -> exp.Select:
+    """The inner query's rows (`inner`, its outputs the inner positions, its figures `made` so) as
+    the top share reads them: once for each percent, each ranking's share column beside."""
     shares = rows.shares
     assert shares is not None
     picked: list[exp.Expr] = [exp.Star()]
@@ -37,7 +42,7 @@ def ranked_rows(names: Names, inner: exp.Select, rows: InnerRows) -> exp.Select:
         within = [*(col(None, w) for w in shares.within), exp.paren(kept.copy())]
         order = exp.Order(
             expressions=[
-                exp.Ordered(this=figure.copy(), desc=True),
+                exp.Ordered(this=ordered_by(figure.copy(), made[r.by]), desc=True),
                 *(exp.Ordered(this=col(None, d), nulls_first=False) for d in shares.order),
             ]
         )

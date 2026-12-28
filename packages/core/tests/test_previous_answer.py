@@ -959,3 +959,19 @@ def test_observation_population_guidance_requires_a_previous_report(previous, qu
     assert ("observation_population" in sent) == expected
     if expected:
         assert "one row per entity" in sent["observation_population"]
+
+
+def test_the_sql_of_a_spec_is_read_with_the_numbers_it_was_asked_with():
+    """A plan compares a number worked out in doubles at its digits (exact_numbers.told); SQL a
+    person or a model wrote is read as it is written."""
+    sql = (
+        "SELECT region AS r, SUM(score) AS s FROM db.orders GROUP BY 1 HAVING SUM(score) > 0.3 "
+        "+ 5E-16 ORDER BY TRY_CAST(FORMAT('%.14e', SUM(score)) AS DOUBLE) DESC, 1 LIMIT 3"
+    )
+    before = PreviousAnswer(question="q", engine="queryspec", sql=sql, columns=("r", "s"))
+    with following(before):
+        said = " ".join(payload("sql")["previous_answer"]["sql"].split())
+    assert said.endswith("HAVING SUM(score) > 0.3 ORDER BY 2 DESC, 1 LIMIT 3")
+    with following(replace(before, engine="direct")):
+        said = payload("sql")["previous_answer"]["sql"]
+    assert "5E-16" in said and "FORMAT(" in said

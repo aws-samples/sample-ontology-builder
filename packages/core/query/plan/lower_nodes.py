@@ -8,6 +8,7 @@ query's rows are a relation.
 
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
+from functools import partial
 from typing import NamedTuple
 
 from sqlglot import exp
@@ -27,6 +28,16 @@ from core.query.plan.bound import (
     OwnRule,
     ParentRule,
     TimelessMeasure,
+)
+from core.query.plan.digits import (
+    DECIMAL,
+    WORKED_OUT,
+    Made,
+    at_digits,
+    compared_with,
+    figures_made,
+    ordered_by,
+    rows_come_to,
 )
 from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.expression import sql_type_of
@@ -291,9 +302,12 @@ def _come_to(q: _Query, s: SemiJoin) -> exp.Expr:
         for n, mine in zip(names, s.mine, strict=True)
     ]
     value: exp.Expr = col(alias, "v")
-    if isinstance(having, BoundComing):
+    of = DECIMAL
+    if isinstance(having, BoundComing):  # at its digits already
         value = come_to(having, alias, range(len(having.figures)))
-    on.append(_HAVING[having.op](this=value, expression=number(having.value)))
+    else:
+        of = rows_come_to(having)
+    on.append(compared_with(having.op, value, of, having.value))
     kept = all_of(on)
     assert kept is not None
     return exp.Exists(this=exp.select("1").from_(subquery(rows, alias)).where(kept))
@@ -363,9 +377,6 @@ def _with_things(q: _Query, n: JoinThings) -> None:
         return _of_each(q, s.other, whose, lambda inner: _figures_by_place(inner, figures))
 
     join_things(q, n, of_each)
-
-
-_HAVING = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
 
 
 def _found(q: _Query, s: SemiJoin) -> exp.Expr:
@@ -733,6 +744,7 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
         shown = node.shown
         assert isinstance(shown, Project)
         q.input_types = {output.name: output.sql_type for output in shown.outputs}
+        q.input_made = figures_made(node.query)
         select: exp.Query
         if is_part(node.query):
             inner = _Query(q.names, drop_hidden=q.drop_hidden)
@@ -744,7 +756,7 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
             q.reads |= relation.reads
         if node.shares is not None:
             assert isinstance(select, exp.Select)  # no first n beside a top share (resolve)
-            select = ranked_rows(q.names, select, node)
+            select = ranked_rows(q.names, select, node, q.input_made)
         q.base = q.names("q")
         q.aliases[()] = q.base
         source = subquery(select, q.base)
@@ -869,8 +881,8 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
         return _beside(ctx, node)
     if isinstance(node, Keep):
         below = _relation(ctx, node.input)
-        compared = all_of([_compared(c) for c in node.compared])
-        assert compared is not None
+        kept = all_of([_compared(c, ctx.made) for c in node.compared])
+        assert kept is not None
         # How many groups have a compared figure of no value known, counted over every
         # group before the compare keeps any; carried to the end (COMPARED_UNKNOWN).
         read = sorted(
@@ -878,24 +890,24 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
         )
         unknown = exp.or_(*(exp.Is(this=col(None, m), expression=exp.Null()) for m in read))
         counted = exp.Window(this=exp.func("count_if", unknown), over="OVER")
-        return _where(ctx, _extended(ctx, below, [(COMPARED_UNKNOWN, counted)]), compared)
+        return _where(ctx, _extended(ctx, below, [(COMPARED_UNKNOWN, counted)]), kept)
     if isinstance(node, Labelled):
         below = _relation(ctx, node.input)
+        holds = partial(_figure_condition, ctx.made)
         chosen: list[tuple[str, exp.Expr]] = [
-            (g.name, cast(labelled(g.branches, g.otherwise, _figure_condition), "VARCHAR"))
-            for g in node.labels
+            (g.name, cast(labelled(g.branches, g.otherwise, holds), "VARCHAR")) for g in node.labels
         ]
         return _extended(ctx, below, chosen)
     raise PlanBug("bug.node", node=type(node).__name__, detail="no lowering")
 
 
-def _figure_condition(c: FigureCondition) -> exp.Expr:
+def _figure_condition(made: Mapping[str, Made], c: FigureCondition) -> exp.Expr:
     """A condition of a group's figures (definition table measure.labels): each figure
     compared as compare keeps groups (a figure of no value holds none), every one of a
     group's (all_of), any (any_of), or none: NOT of any, COALESCEd to FALSE."""
     if isinstance(c, Compared):
-        return _compared(c)
-    items = [_figure_condition(x) for x in c.items]
+        return _compared(c, made)
+    items = [_figure_condition(made, x) for x in c.items]
     if c.kind == "all_of":
         kept = all_of(items)
         assert kept is not None
@@ -1268,16 +1280,20 @@ def _window(ctx: _Lowering, node: Window) -> _Rel:
 
 def _derive(ctx: _Lowering, node: Derive) -> _Rel:
     below = _relation(ctx, node.input)
-    return _extended(ctx, below, [(f.name, _derived(f)) for f in node.figures])
+    return _extended(ctx, below, [(f.name, _derived(f, ctx.made)) for f in node.figures])
 
 
 def _rank(ctx: _Lowering, node: Rank) -> _Rel:
     below = _relation(ctx, node.input)
+
+    def by(name: str) -> exp.Expr:
+        return ordered_by(col(None, name), ctx.made.get(name))
+
     order = [
-        exp.Ordered(this=col(None, node.by), desc=True, nulls_first=False),
+        exp.Ordered(this=by(node.by), desc=True, nulls_first=False),
         *(
             exp.Ordered(
-                this=_placed(col(None, k.output), k.among) if k.among else col(None, k.output),
+                this=_placed(col(None, k.output), k.among) if k.among else by(k.output),
                 desc=k.desc,
                 nulls_first=k.nulls_first,
             )
@@ -1316,6 +1332,7 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
     """A Project's SELECT ordered and cut by the Sort and Limit layers above it (the answer's,
     or an inner query's first n subjects: definition table over.inner_cut); the SELECT before
     them, its outputs in order, and the Project."""
+    ctx.made = figures_made(plan)
     layers: list[Sort | Limit] = []
     node = plan
     while isinstance(node, Sort | Limit):
@@ -1348,9 +1365,18 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
     # orders by their values before (definition table measure.decimals): the cut and the
     # order are the values', the rows shown the rounded ones.
     outermost = next((layer for layer in layers if isinstance(layer, Sort)), None)
+    first_n = [x.input for x in layers if isinstance(x, Limit) and x.source & _FIRST_N]
     for layer in reversed(layers):
         if isinstance(layer, Sort):
             among = any(k.among for k in layer.keys.keys)
+            # Definition table compare.digits: where the first n are asked, or another key orders
+            # those that are tied. (Rows only shown in an order are in the values' own.)
+            worked = {
+                k.output
+                for k in layer.keys.keys
+                if ctx.made.get(k.output) == WORKED_OUT
+                and (any(layer is s for s in first_n) or k.as_shown)
+            }
             if rounded and layer is outermost:
                 # Ordered by its source's columns, as an output's name would be the rounded one:
                 # what a key compared as shown is, by its place.
@@ -1362,6 +1388,8 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
                             if k.among
                             else number(positions[k.output])
                             if k.as_shown and k.output in rounded
+                            else at_digits(col(over, k.output), WORKED_OUT)
+                            if k.output in worked
                             else col(over, k.output),
                             desc=k.desc,
                             nulls_first=k.nulls_first,
@@ -1391,6 +1419,10 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
                     exp.Ordered(
                         this=_placed(col(alias, k.output), k.among)
                         if k.among
+                        else at_digits(
+                            _made_of(target, positions[k.output], alias, k.output), WORKED_OUT
+                        )
+                        if k.output in worked
                         else number(positions[k.output]),
                         desc=k.desc,
                         nulls_first=k.nulls_first,
@@ -1405,6 +1437,19 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
     if rounded and not series and outermost is None:
         query = _rounded(ctx, query, node)  # rows in no order: rounded as they are
     return query, select, node
+
+
+# A cut the question asks: its first n, or what is after them.
+_FIRST_N = frozenset({"top", "offset"})
+
+
+def _made_of(target: exp.Select, at: int, alias: str | None, name: str) -> exp.Expr:
+    """An output's value where its SELECT is ordered: what it is made of, and never its name, which
+    a column of the rows it reads may have too."""
+    if alias is not None:
+        return col(alias, name)
+    value: exp.Expr = target.expressions[at - 1].unalias()
+    return value.copy()
 
 
 def _rounded(ctx: _Lowering, query: exp.Query, shown: Project, alias: str = "") -> exp.Select:

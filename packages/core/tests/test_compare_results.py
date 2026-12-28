@@ -8,6 +8,7 @@ from decimal import Decimal
 import duckdb
 import pytest
 import sqlglot
+from trino_duckdb import to_duckdb
 
 from core.analysis.athena import QueryResult
 from core.query.evaluate import (
@@ -355,3 +356,17 @@ def test_labels_that_are_no_one_set_of_ranges_are_text():
     assert range_edges(["10~20", "≥ 10"]) is None  # '≥ b' below the highest
     assert range_edges(["10~20", "기타"]) is None
     assert range_edges([None]) is None
+
+
+def test_the_first_n_by_a_total_at_its_digits_have_their_ties():
+    """A plan orders a total of doubles by the digits one holds (definition table
+    compare.digits): 0.1 and 0.2 added up are tied with 0.3 for the second place."""
+    total = "TRY_CAST(FORMAT('%.14e', sum(n)) AS DOUBLE)"
+    first = f"SELECT goods_cd, sum(n) AS n FROM t GROUP BY 1 ORDER BY {total} DESC LIMIT 2"
+    db = duckdb.connect()
+    db.execute("CREATE TABLE t (goods_cd VARCHAR, n DOUBLE)")
+    sold = [("g1", 0.5), ("g2", 0.3), ("g3", 0.1), ("g3", 0.2), ("g4", 0.2)]
+    db.executemany("INSERT INTO t VALUES (?, ?)", sold)
+    ties = tie_query(first)
+    assert ties is not None
+    assert {r[0] for r in db.sql(to_duckdb(ties)).fetchall()} == {"g1", "g2", "g3"}

@@ -242,3 +242,11 @@ def test_a_query_naming_two_tables_alike_has_no_levels_to_read_through():
     assert twice.levels == []
     assert not twice.once("db.orders", UNIQUE)
     assert list(twice.conditions()) == []
+
+
+def test_a_number_moved_by_half_its_last_digit_is_the_number():
+    """As a plan writes one beside a number worked out in doubles (exact_numbers.moved)."""
+    assert said("n > 0.3 + 5E-16") == said("n > 0.3") != said("n >= 0.3")
+    assert said("n BETWEEN 0.3 - 4.4E-16 AND 0.3 + 5E-16") == said("n = 0.3") == said("0.3 = n")
+    assert said("n BETWEEN 0.3 AND 0.4") != said("n = 0.3")
+    assert said("n > 0.3 + 5E-10") != said("n > 0.3")

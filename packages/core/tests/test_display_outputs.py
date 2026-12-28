@@ -366,3 +366,16 @@ def test_undeclared_extra_field_cannot_be_treated_as_a_comparison_diagnostic():
     assert requested(other) is other
     found.spec.compare = []
     assert requested(found) is found
+
+
+def test_a_page_in_the_order_of_a_total_is_in_it_once_its_other_key_is_hidden(monkeypatch):
+    """A total is ordered by at the digits a double holds (definition table compare.digits):
+    0.1 and 0.2 are tied with 0.3, and what is asked next tells the two apart."""
+    rows = [("A", 1, 0.1), ("A", 1, 0.2), ("B", 1, 0.3), ("C", 1, 0.8)]
+    monkeypatch.setitem(DATA, TAB.id, rows)
+    then = [{"measure": 1, "lowest": False}]
+    found, sqls, db = get(authored(sort={"measure": 0, "lowest": False, "then": then}))
+    assert found.status == "answered" and "FORMAT(" in sqls[0]
+    assert found.columns == ["Station", "Batch", "Measured"]
+    assert [r[0] for r in found.rows] == ["C", "B", "A"]
+    assert [r[0] for r in db.sql(to_duckdb(found.sql)).fetchall()] == ["C", "B", "A"]

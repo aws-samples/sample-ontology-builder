@@ -19,7 +19,7 @@ from sqlglot import exp, parse_one
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import Scope, build_scope
 
-from core.query.exact_numbers import SPREAD_FUNCTIONS, at_double_digits, decimal_rounded
+from core.query.exact_numbers import SPREAD_FUNCTIONS, at_double_digits, decimal_rounded, told
 from core.sqltree import DIALECT
 
 # How deep a column is followed through subqueries and CTEs.
@@ -284,10 +284,10 @@ def _aggregate(node: exp.AggFunc, scope: Scope) -> Counted:
         # COUNT(DISTINCT CASE WHEN c THEN x END): x where c.
         branch = argument.args["ifs"][0]
         if argument.args.get("default") is None or _null(argument.args["default"]):
-            condition = branch.this.sql(dialect=DIALECT)
+            condition = told(branch.this).sql(dialect=DIALECT)
             argument = branch.args.get("true")
     elif isinstance(argument, exp.If):
-        condition = argument.this.sql(dialect=DIALECT)
+        condition = told(argument.this).sql(dialect=DIALECT)
         argument = argument.args.get("true")
     kinds = {
         exp.Count: "count_distinct" if distinct else "count",
@@ -347,7 +347,8 @@ def _conditions(scope: Scope) -> list[str]:
     for clause in ("where", "having"):
         part = select.args.get(clause) if isinstance(select, exp.Select) else None
         if part is not None:
-            found += [c.sql(dialect=DIALECT) for c in _conjuncts(part.this) if _said(c)]
+            asked = [told(c) for c in _conjuncts(part.this)]
+            found += [c.sql(dialect=DIALECT) for c in asked if _said(c)]
     return found
 
 

@@ -79,6 +79,7 @@ _KINDS = {
     "double precision": DOUBLE,
 }
 _COMPARED = (exp.GT, exp.GTE, exp.LT, exp.LTE)
+_ALIKE = (exp.EQ, exp.NEQ)
 _ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
 _SAME_KIND = (exp.Abs, exp.Sum, exp.Min, exp.Max, exp.Round)
 _WHOLE = (exp.Count, exp.DateDiff, exp.Length, exp.RowNumber, exp.Rank, exp.DenseRank)
@@ -719,6 +720,94 @@ def at_double_digits(node: exp.Expr) -> exp.Expr | None:
     return read[0] if len(read) == 1 else None
 
 
+def reach(written: Decimal) -> tuple[Decimal, Decimal]:
+    """How far from a number the DOUBLEs lie that are it at their 15 digits, below (under 0) and
+    above: half a unit of its 15th digit, a tenth of that on the side of 0 of a power of ten. One
+    is above the number at its digits where it is above the number and this."""
+    return _to_the_last(written, -math.inf), _to_the_last(written, math.inf)
+
+
+def _to_the_last(written: Decimal, away: float) -> Decimal:
+    """So much, in the fewest digits that, added to the number, are the last of them that way
+    (some forty at most)."""
+    held = last = float(written)
+    while float(f"{(further := math.nextafter(last, away)):.{DOUBLE_DIGITS - 1}e}") == held:
+        last = further
+    exactly = last - held
+    digits = (Decimal(f"{exactly:.{more}e}") for more in range(DOUBLE_DIGITS + 2))
+    return next(said for said in digits if held + float(said) == last)
+
+
+def moved(value: exp.Expr, by: Decimal) -> exp.Expr:
+    """A number written, and so much added to it as a DOUBLE."""
+    size = exp.Literal.number(f"{abs(by).normalize():E}")
+    return (exp.Add if by >= 0 else exp.Sub)(this=value.copy(), expression=size)
+
+
+def unmoved(node: exp.Expr) -> exp.Expr | None:
+    """The number `moved` by its reach a value is compared with; None for any other node."""
+    if not isinstance(node, exp.Add | exp.Sub):
+        return None
+    written, by = _number_written(node.this), _number_written(node.expression)
+    if written is None or by is None:
+        return None
+    return node.this if (by if isinstance(node, exp.Add) else -by) in reach(written) else None
+
+
+def _number_written(node: exp.Expr) -> Decimal | None:
+    """A number a plan writes: a literal, one under a minus sign, or a text cast to a DECIMAL
+    (None for one past every DOUBLE)."""
+    if isinstance(node, exp.Neg):
+        of = _number_written(node.this)
+        return None if of is None else -of
+    text = node.this if isinstance(node, exp.Cast) and node.to.is_type("decimal") else node
+    try:
+        number = Decimal(text.this) if isinstance(text, exp.Literal) else None
+    except InvalidOperation:
+        return None
+    return number if number is not None and math.isfinite(float(number)) else None
+
+
+def told(node: exp.Expr) -> exp.Expr:
+    """What a plan's SQL asks, as a person or a model is told it: what it orders by or compares
+    without the digits it does so at (double_digits; a key that is an output, by its place), and
+    the number beside one as it was asked (moved)."""
+    asked = node.copy()
+    for key in list(asked.find_all(exp.Ordered)):
+        if (value := _read_at_digits(key.this)) is not None:
+            of = key.parent.parent if key.parent is not None else None
+            outputs = [x.unalias() for x in of.expressions] if isinstance(of, exp.Select) else []
+            place = outputs.index(value) + 1 if value in outputs else 0
+            key.set("this", exp.Literal.number(place) if place else value)
+    for reads in list(asked.find_all(*_COMPARED, *_ALIKE, exp.Between, exp.In)):
+        for name in ("this", "expression", "low", "high"):
+            side = reads.args.get(name)
+            if isinstance(side, exp.Expr) and (plain := _read_at_digits(side) or unmoved(side)):
+                reads.set(name, plain)
+        low, high = reads.args.get("low"), reads.args.get("high")
+        if low is not None and low == high:  # from a little below a number to a little above
+            alike = exp.EQ(this=reads.this, expression=low)
+            asked = alike if reads is asked else asked
+            reads.replace(alike)
+    return asked
+
+
+def _read_at_digits(node: exp.Expr) -> exp.Expr | None:
+    """What a number double_digits reads at its 15 digits is; None for any other node."""
+    value = at_double_digits(node)
+    return value if value is not None and double_digits(value) == node else None
+
+
+def as_told(sql: str) -> str:
+    """A plan's SQL so told; as it is where it compares nothing at its digits, or is not read."""
+    try:
+        tree = sqlglot.parse_one(sql, dialect=DIALECT)
+    except SqlglotError:
+        return sql
+    asked = told(tree)
+    return sql if asked == tree else asked.sql(dialect=DIALECT)
+
+
 def _exact_key(value: exp.Expr | None, kinds: NumberKinds) -> exp.Expr | None:
     """A value a reader compares, orders or partitions by, as it keeps the ties its exact
     numbers make: a sum of exact numbers cast to DOUBLE or REAL without the casts (the
@@ -825,11 +914,17 @@ def _exact_inputs(value: exp.Expr, kinds: NumberKinds, depth: int = 0) -> bool:
     return True
 
 
+# What a value is chosen or placed by, none of what it is.
+_READ_NOT_SHOWN = (*_COMPARED, *_ALIKE, exp.Between, exp.In, exp.Order)
+
+
 def _shown_as_computed(value: exp.Expr, kinds: NumberKinds) -> bool:
     """Whether a shown value is one rounded or at its 15 digits already, here or where the
-    CTE or subquery it names computes it (decimal_round, double_digits, a ROUND)."""
+    CTE or subquery it names computes it (decimal_round, double_digits, a ROUND): not one a
+    condition chooses, or a window orders by, at the digits of another."""
     for _ in range(64):
-        if any(isinstance(n, exp.Format) for n in value.walk()):
+        made_of = value.walk(prune=lambda n: isinstance(n, _READ_NOT_SHOWN))
+        if any(isinstance(n, exp.Format) for n in made_of):
             return True
         if rounding(value) is not None or isinstance(_bare(value), exp.Round):
             return True

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
-from itertools import product
+from itertools import product, zip_longest
 from typing import Any, TypeVar, cast
 
 from core.analysis.interpret import Filter
@@ -10772,6 +10772,175 @@ def median_example(c: Chooser, kind: str | None = None) -> Example:
         if spec != ex.spec:
             break
     return Example(ex.world, spec, ex.features | {f"agg.median.{kind}"})
+
+
+# ======================================================================================
+# Two numbers compared as what they come to (definition table compare.digits, D72)
+# ======================================================================================
+
+# The kinds drawn: a group's place; the first n, or what is after them, and those of each group;
+# what orders groups tied next; a group kept, or labelled, by its figure beside a number or
+# another figure; a number of a row beside one, or another; an inner query's figure the outer
+# question asks, its first subjects, and the top share of them; and what a subject's rows
+# elsewhere come to.
+DIGITS_KINDS = (
+    *("place", "first", "each", "next", "kept", "beside", "label"),
+    *("row", "inner", "subjects", "share", "elsewhere"),
+)
+# So many tenths, each added up in one way or another: no double holds a tenth, and the sums are
+# apart in their last digits (0.1 + 0.2, 0.3).
+_TENTHS = (
+    ((0.3,), (0.1, 0.2)),
+    ((0.6,), (0.1, 0.2, 0.3), (0.2, 0.2, 0.2)),
+    ((0.8,), (0.7, 0.1)),
+    ((0.9,), (0.3, 0.3, 0.3)),
+)
+_PAST = (0.3, 0.3, 0.6, 0.8, 0.9, 0.2)
+_PAST_OPS = (">", ">=", "<", "<=", "=", "!=")
+
+
+def tenths_world(c: Chooser) -> World:
+    """`world` of a few who paid, each one's purchases of one day and coming to so many tenths,
+    many as another's: as doubles in one way (`amt`) and another (`fee`), and as a decimal
+    (`cost`)."""
+    for _ in range(12):
+        w = world(c)
+        pay, drawn = w.snapshot.table(PAY), w.rows[PAY]
+        whose, at = ([x.name for x in pay.columns].index(x) for x in ("player_id", "amt"))
+        players = dict.fromkeys(r[whose] for r in drawn)
+        if len(players) > 2:
+            break
+    asked, rows = c.subset(_TENTHS, 1, 2), []
+    for n, player in enumerate(players):
+        of = max(drawn, key=lambda r: str(r[0])) if c.chance(0.8) else c.pick(drawn)
+        ways = c.pick(asked)
+        amounts, fees = ways[n % len(ways)], c.pick(ways)[:: c.pick([1, -1])]
+        costs = [Decimal(repr(ways[0][0]))]
+        for amt, fee, cost in zip_longest(amounts, fees, costs):
+            row = [*of, fee, cost]
+            row[whose], row[at] = player, amt
+            rows.append(tuple(row))
+    w.rows[PAY] = rows
+    more = [_col("fee", "double", "measure"), _col("cost", "decimal(6,2)", "measure")]
+    held = pay.model_copy(update={"columns": [*pay.columns, *more]})
+    tables = [held if t.id == PAY else t for t in w.snapshot.tables]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    return w
+
+
+def _tenths_together(c: Chooser) -> Expression:
+    amt, fee, cost = (
+        Expression(column=ColumnRef(table=PAY, column=x)) for x in ("amt", "fee", "cost")
+    )
+    return Expression(op=c.pick("++-*"), left=amt, right=c.pick([fee, fee, cost]))
+
+
+def _tenths_figure(c: Chooser, label: str = "합") -> Measure:
+    if c.chance(0.2):
+        return Measure(table=PAY, aggregation="sum", expression=_tenths_together(c), label=label)
+    how, column = c.pick(
+        [
+            *[("sum", "amt")] * 4,
+            *(("sum", "fee"), ("sum", "cost"), ("avg", "amt"), ("avg", "cost")),
+            *(("median", "amt"), ("max", "amt"), ("min", "fee")),
+        ]
+    )
+    return Measure(table=PAY, aggregation=how, column=column, label=label)
+
+
+def digits_example(c: Chooser, kind: str | None = None) -> Example:
+    """Purchases of so many tenths, by one breakdown or two, a figure of theirs ranked, cut,
+    ordered or compared."""
+    kind = kind or c.pick(DIGITS_KINDS)
+    w = tenths_world(c)
+    feats = set(w.features) | {"digits", f"digits.{kind}"}
+    player = Dimension(table=PAY, column="player_id", label="대상")
+    platform = Dimension(table=PAY, column="platform", label="플랫폼")
+    country = Dimension(table=PLAYERS, column="country", label="국가")
+    dims = [c.pick([player, player, platform, country])]
+    if dims == [player] and c.chance(0.4):
+        dims.append(platform)
+    figures = [_tenths_figure(c)]
+    if c.chance(0.2):
+        # Seven tenths of a hundred, and what so many of them are of one another.
+        hundred = FigureFormula(
+            op="*", left=FigureFormula(measure=0), right=FigureFormula(number=c.pick([10, 100, 3]))
+        )
+        figures.append(Measure(label="배", derive=Derived(op="formula", of=0, formula=hundred)))
+    of = len(figures) - 1
+    past = c.pick(_PAST_OPS), c.pick(_PAST)
+    line = MeasureCompare(measure=c.int(0, of), op=past[0], value=past[1])
+    spec: dict[str, Any] = {}
+    if kind == "place":
+        within = c.int(0, len(dims) - 1) if len(dims) > 1 and c.chance(0.5) else None
+        figures += [_place(c, of, within), _place(c, of, within)]
+    elif kind == "first":
+        spec["top"] = Top(n=c.int(1, 3), measure=of, lowest=c.chance(0.4))
+        if c.chance(0.3):
+            spec["offset"] = c.int(1, 2)
+    elif kind == "each":
+        dims = [player, platform]
+        spec["top_per_group"] = TopPerGroup(dimension=c.int(0, 1), n=c.int(1, 2), measure=of)
+    elif kind == "next":
+        figures.append(Measure(table=PAY, aggregation="count", label="건수"))
+        first = OrderKey(measure=of, lowest=c.chance(0.4))
+        spec["sort"] = _asked(c, len(figures), len(dims), feats, first)
+        if c.chance(0.4):
+            spec["top"] = Top(n=c.int(1, 3), measure=of, lowest=first.lowest)
+    elif kind == "kept":
+        spec["compare"] = [line]
+    elif kind == "beside":
+        figures.append(_tenths_figure(c, "견줄 것"))
+        spec["compare"] = [MeasureCompare(measure=0, op=past[0], other=len(figures) - 1)]
+    elif kind == "label":
+        when = [ConditionTree(figure=line)]
+        if c.chance(0.4):
+            beside = line.model_copy(update={"op": c.pick(_PAST_OPS), "value": c.pick(_PAST)})
+            when.append(ConditionTree(figure=beside))
+        held = (
+            when[0]
+            if len(when) == 1
+            else ConditionTree(**{c.pick(["all_of", "any_of", "none_of"]): when})
+        )
+        labels = Labels(
+            branches=[LabelBranch(when=held, label="안")], otherwise=c.pick([None, "밖"])
+        )
+        figures.append(Measure(label="구분", labels=labels))
+    elif kind == "row":
+        other = Expression(column=ColumnRef(table=PAY, column=c.pick(["cost", "fee"])))
+        beside = {"value": past[1]} if c.chance(0.6) else {"other": other}
+        limit = NumbersCompared(expression=_tenths_together(c), op=past[0], **beside)
+        spec["filters"] = [ConditionTree(compared=limit)]
+    elif kind == "elsewhere":
+        how, column = c.pick([("sum", "amt"), ("sum", "amt"), ("avg", "amt"), ("sum", "cost")])
+        come_to = RowsHaving(aggregation=how, column=column, op=past[0], value=past[1])
+        players = Measure(table=PLAYERS, aggregation="count", label="대상 수")
+        asked = RowsIn(table=PAY, having=come_to, present=c.chance(0.8))
+        by = [country] if c.chance(0.5) else []
+        spec = {"measures": [players], "dimensions": by, "rows_in": [asked]}
+        return Example(w, QuerySpec(answerable=True, **spec), feats)
+    else:
+        inner = InnerQuery(measures=figures, dimensions=dims)
+        subjects = Measure(table="over", aggregation="count", label="대상 수")
+        summed = Measure(table="over", aggregation="max", column=f"m{of}", label="값")
+        spec = {"measures": [subjects, summed]}
+        if kind == "inner":
+            value: Any = str(past[1])
+            op = c.pick([*_PAST_OPS, "in", "not in", "between"])
+            if op in ("in", "not in", "between"):
+                value = [str(x) for x in sorted(c.subset(_PAST, 2, 2))]
+            spec["filters"] = [Condition(table="over", column=f"m{of}", op=op, value=value)]
+        elif kind == "subjects":
+            top = Top(n=c.int(1, 3), measure=of, lowest=c.chance(0.4))
+            inner = inner.model_copy(update={"top": top})
+            spec["measures"] = [Measure(table="over", aggregation="min", column="d0", label="첫")]
+        else:
+            ranked = {"ranked_by": f"m{of}"}
+            first = Measure(table="over", aggregation="min", column="d0", label="첫")
+            spec["measures"] = [x.model_copy(update=ranked) for x in (subjects, first)]
+            spec["top_share"] = TopShare(percents=c.pick([[20], [50], [10, 40]]))
+        return Example(w, QuerySpec(answerable=True, over=inner, **spec), feats)
+    return Example(w, QuerySpec(answerable=True, measures=figures, dimensions=dims, **spec), feats)
 
 
 # ---- shapes a reviewer's own questions found, that no kind above drew (2026-12-27) ---------

@@ -400,8 +400,8 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # rank: 1 + the distinct values before it; percent rank: (rank - 1) / (n - 1), 0 when n is
 # 1; cumulative share: the rows before it or tied with it, over n; ntile of b buckets: the
 # rows in order, those tied by the dimensions in order (ascending, NULL last), cut in b
-# runs, the first n mod b one row longer than n // b (b > n: one row each). Values
-# compare exactly (a decimal as its fraction). Refused: no direction, a place of a place,
+# runs, the first n mod b one row longer than n // b (b > n: one row each). Two values are
+# one, or one before the other, as D72 has it. Refused: no direction, a place of a place,
 # of a text or a truth, an ntile of no buckets or buckets of another place, a place within
 # the only dimension. An inner query's places are among its own rows (D20).
 # D44 (definition table measure.decimals) A figure asked in so many decimal places is shown
@@ -583,7 +583,7 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # or a count of none of them is 0, for the subject has rows there (D6); any other figure of none has
 # no value. The number is made of them as a formula makes one (D47), so there is none where a figure
 # has no value or a divisor is 0, and none compares so with anything. It is compared at the 15
-# digits a double holds, as it is shown (D44): 7 of 100, times 100, is not above 7. A subject of no
+# digits a double holds (D72): 7 of 100, times 100, is not above 7. A subject of no
 # rows there is none of them, whatever the limit (present=false keeps it). Whose a row is may be
 # said by the row it belongs to (`by`: the lines of an order, by the order's customer): a column of
 # that row which is the subject's own key, or which a relation to that key is by. A row that
@@ -884,6 +884,30 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # first (of a date measured from its partition, as far beyond them): nothing of them was counted,
 # which is no 0 (D6), and a period of them says so.
 
+# D72 (definition table compare.digits) Two numbers compare as what they come to, never by the last
+# binary digits their steps left. A number worked out in doubles is, wherever it is compared, the
+# decimal its 15 significant digits write (what a double holds of any decimal), and so is the number
+# beside it: 0.1 + 0.2 is 0.3, tied with it and not above it. So read, no two numbers change places
+# (they are apart as they were, or one), and what is one with another is one with all it is one
+# with, as no margin allowed would have it.
+# Worked out so is an average, a sum or a median of doubles, an average of decimals (read as
+# doubles), a spread, a formula of figures, a quotient, and a sum, a difference or a product, of
+# which a part is no whole number (of decimals alone these three are decimals), a root, a power, a
+# logarithm. Compared as they are: whole numbers and decimals, exactly, at every size; a double the
+# data holds, and the least, the most, the first, the last or the one before of some; and what one
+# quotient of two whole numbers is (a ratio of counts, a share of a count, an average of whole
+# numbers, a percent rank), or the root of one, the double nearest to it: one number is one double.
+# It is so of a place (D43), of the first n asked and of what the rows are ordered by next where
+# two are tied (D11, D55), of a compare and the condition of a label (D39), of a number of the row
+# compared (D36), of an inner query's figure where the outer question asks it (D20, D31), and of
+# what a subject's rows elsewhere come to (D29, D56). What is shown is the number as it was. Rows
+# of which no first n was asked stand in the order of their numbers as they are: two that are one
+# here may be shown either way round.
+# What is lost is not made up: of two near numbers taken one from the other fewer than 15 digits
+# are left (1 - 0.9999 is 0.00009999999999998899), and it is compared as that. So is one amount
+# added up of a thousand rows in one order and in another, whose steps may leave more than the 15th
+# digit, and a number of no end (3/7) of which that digit is written either way.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -940,6 +964,7 @@ class Asked:
     column: int
     descending: bool
     figure: bool = False
+    come_by: int = 0  # D72: how the figure is come by
     among: tuple[str, ...] = ()  # a breakdown of labels: their order (D38)
     bins: bool = False  # a breakdown of ranges: theirs (D21)
     of_groups: bool = False  # the labels are the groups' own, a measure's (D39)
@@ -981,6 +1006,7 @@ class Answer:
     # The same question read another way the definitions leave open (a gap over rows of
     # one moment, D13): an answer is right when it is this one or one of these.
     either: list[Answer] = field(default_factory=list)
+    come_by: tuple[int, ...] = ()  # D72: how each measure is come by
 
 
 # ======================================================================================
@@ -1586,6 +1612,8 @@ class Data:
         self.among: frozenset[str] = frozenset()
         # D62: the question whose rows are read.
         self.asking: Any = None
+        # D72: how each figure of an inner query's rows is come by, by its column.
+        self.come_by: dict[str, int] = {}
         self.tables: dict[str, TableKnowledge] = {t.id: t for t in snapshot.tables}
         self.rows: dict[str, list[dict]] = {}
         for t in snapshot.tables:
@@ -2537,6 +2565,7 @@ def condition_holds(data: Data, table_id: str, row: dict, cond: Written) -> bool
         if cond.op in (">", ">=", "<", "<=", "like", "not like") and literal == "":
             raise Undefined("filter.value", "empty")
     value = data.value(table_id, row, cond.table, cond.column, cond.via)
+    value = at_digits(value, _of_column(data, cond.table, cond.column))
     held = column_holds(data, cond.table, col, cond.op, value, literal)
     if not held or getattr(cond, "reading", None) != "entries":
         return held
@@ -2865,20 +2894,15 @@ def _one_row_checked(data: Data, x: contract.OneRow) -> None:
 def _compared_holds(data: Data, table: str, row: dict, x: contract.NumbersCompared) -> bool:
     """D36: the row's number (D33) compared with a number as written or with another of the
     row's; no number on either side, no comparison (`!=` too). Exact unless a side is a
-    double (SQL compares a decimal with a double as doubles)."""
+    double (SQL compares a decimal with a double as doubles), one worked out by D72."""
+    other = x.other or contract.Expression(number=x.value)
     with localcontext() as context:
         context.prec = 120
-        a = _row_value(data, table, row, x.expression)
-        if x.value is not None:
-            b = _written(x.value)
-        else:
-            assert x.other is not None
-            b = _row_value(data, table, row, x.other)
+        a, b = _row_value(data, table, row, x.expression), _row_value(data, table, row, other)
     if a is None or b is None:
         return False
-    if isinstance(a, float) or isinstance(b, float):
-        a, b = float(a), float(b)
-    return _COMPARED[x.op](a, b)
+    ways = [_row_come_by(data, table, e) for e in (x.expression, other)]
+    return _COMPARED[x.op](*_compared_as(a, b, *ways))
 
 
 def _kind(type_: str) -> str:
@@ -4250,6 +4274,131 @@ def _brought(value: Any, to: contract.Rounded) -> Decimal | None:
     return Decimal(made.numerator) / Decimal(made.denominator)
 
 
+# D72: a whole number (or a median's half of one), a decimal, a double as it is (the data's own, or
+# one quotient of whole numbers), one worked out in doubles.
+WHOLE, DECIMAL, AS_IT_IS, WORKED_OUT = range(4)
+
+
+def at_digits(v: Any, come_by: int) -> Any:
+    """D72: a number as it is compared. (A decimal two figures make is worked out in doubles here:
+    read so, it is the decimal.)"""
+    if isinstance(v, Loose):
+        return Loose(tuple(at_digits(x, come_by) for x in v.options))
+    if isinstance(v, float) and come_by in (DECIMAL, WORKED_OUT):
+        return float(f"{v:.14e}")
+    return v
+
+
+def _compared_as(a: Any, b: Any, of_a: int, of_b: int) -> tuple[Any, Any]:
+    """D72: two numbers as one is compared with the other."""
+    if WORKED_OUT in (of_a, of_b):
+        return float(f"{float(a):.14e}"), float(f"{float(b):.14e}")
+    a, b = (
+        Decimal(f"{v:.14e}") if isinstance(v, float) and w == DECIMAL and math.isfinite(v) else v
+        for v, w in ((a, of_a), (b, of_b))
+    )
+    if isinstance(a, float) or isinstance(b, float):
+        return float(a), float(b)
+    return Fraction(a), Fraction(b)
+
+
+def _of_column(data: Data, table: str, column: str) -> int:
+    if table == "over" and column in data.come_by:
+        return data.come_by[column]
+    kind = data.column(table, column).type.lower()
+    if kind.startswith(_INTEGERS):
+        return WHOLE
+    return DECIMAL if kind.startswith("decimal") else AS_IT_IS
+
+
+def _quotient(above: int, below: int) -> int:
+    return AS_IT_IS if above == below == WHOLE else WORKED_OUT
+
+
+def _put_together(a: int, b: int) -> int:
+    """D72: a sum, a difference or a product of two."""
+    return max(a, b) if max(a, b) <= DECIMAL else WORKED_OUT
+
+
+def _row_come_by(data: Data, table: str, e: contract.Expression) -> int:
+    """D72, of a number of the row (D33)."""
+    if e.column is not None:
+        return _of_column(data, e.column.table, e.column.column)
+    if e.number is not None or e.mapped is not None:
+        numbers = [e.number]
+        if e.mapped is not None:
+            numbers = [*(n.number for n in e.mapped.numbers), e.mapped.otherwise]
+        return max(DECIMAL if _places(_written(n)) else WHOLE for n in numbers if n is not None)
+    if e.case is not None:
+        thens = [b.then for b in e.case.branches]
+        thens += [e.case.otherwise] if e.case.otherwise is not None else []
+        return max(_row_come_by(data, table, x) for x in thens)
+    if e.rounded is not None:
+        return DECIMAL
+    if e.elapsed is not None:
+        return WHOLE if e.elapsed.whole or e.elapsed.unit in _BY_DATE else AS_IT_IS
+    if e.applied is not None:
+        [of, *_] = _applied_to(e)
+        return _row_come_by(data, table, of) if e.applied.name == "abs" else WORKED_OUT
+    if e.sqrt is not None:
+        return AS_IT_IS if _row_come_by(data, table, e.sqrt) == WHOLE else WORKED_OUT
+    assert e.left is not None and e.right is not None
+    left, right = _row_come_by(data, table, e.left), _row_come_by(data, table, e.right)
+    return _quotient(left, right) if e.op == "/" else _put_together(left, right)
+
+
+def _figure_come_by(data: Data, f: Figure) -> int:
+    """D72, of a figure of rows, over its denominator where it has one."""
+    if f.agg in ("count", "count_distinct"):
+        made = WHOLE
+    else:
+        if f.expression is not None:
+            of = _row_come_by(data, f.table, f.expression)
+        elif f.between is not None:
+            of = WHOLE
+        else:
+            # (The time since the row before is so many units and a part of one.)
+            of = _of_column(data, f.table, f.column) if f.gap is None and f.column else AS_IT_IS
+        exact = of if of <= DECIMAL else WORKED_OUT
+        among = {"sum": exact, "median": exact, "avg": _quotient(of, WHOLE)}
+        among |= dict.fromkeys(SPREADS, WORKED_OUT)
+        made = among.get(f.agg, of)
+    return _quotient(made, _figure_come_by(data, f.divide_by)) if f.divide_by else made
+
+
+def _come_by(data: Data, resolved: Sequence[Any], at: int) -> int:
+    """D72, of the question's figure at `at`."""
+    f = resolved[at]
+    if isinstance(f, LabelFigure):
+        return AS_IT_IS
+    if isinstance(f, Figure):
+        return _figure_come_by(data, f)
+    d = f.derive
+    if d.op in RANK_OPS:
+        return AS_IT_IS if d.op in ("percent_rank", "cume_dist") else WHOLE
+    if d.op == "formula":
+        return _formula_come_by(d.formula, lambda i: _come_by(data, resolved, i))
+    of = _come_by(data, resolved, d.of)
+    if d.op == "previous":
+        return of
+    if d.op == "running_total":
+        return of if of <= DECIMAL else WORKED_OUT
+    if d.op == "moving_average":
+        return _quotient(of, WHOLE)
+    beside = _come_by(data, resolved, d.other) if d.other is not None else of
+    return (_put_together if d.op in ("difference", "sum") else _quotient)(of, beside)
+
+
+def _formula_come_by(e: Any, figure: Callable[[int], int]) -> int:
+    """D72, of a formula of figures (D47: each a double)."""
+    if e.measure is not None:
+        return figure(e.measure)
+    if e.number is not None:
+        return DECIMAL if _places(_written(e.number)) else WHOLE
+    left, right = _formula_come_by(e.left, figure), _formula_come_by(e.right, figure)
+    return WHOLE if e.op != "/" and left == right == WHOLE else _quotient(left, right)
+
+
 def _defined(
     data: Data,
     table: str,
@@ -4905,6 +5054,12 @@ class Presence:
                     figure = min(present)
                 else:
                     figure = max(present)
+                of = _of_column(self.data, other, h.column)
+                if h.aggregation == "avg":
+                    of = _quotient(of, WHOLE)
+                elif h.aggregation == "sum" and of > DECIMAL:
+                    of = WORKED_OUT
+                figure = at_digits(figure, of)  # D72
             if figure is not None and _HAVING[h.op](figure, h.value):
                 found.add(k)
         return found
@@ -4964,7 +5119,7 @@ class Presence:
         for k, mine in rows.items():
             each = [comes_to(figure, mine) for figure in figures]
             made = each[0] if h.formula is None else _formula_value(h.formula, each.__getitem__)
-            if made is not None and _HAVING[h.op](float(f"{made:.14e}"), h.value):
+            if made is not None and _HAVING[h.op](at_digits(made, WORKED_OUT), h.value):
                 found.add(k)
         return found
 
@@ -7642,9 +7797,10 @@ def shifted_answer(ctx: Context) -> Answer:
                 covered = holds_a_day(data, f, period)
                 values[key][f.index] = 0 if f.agg in ADDING and covered else None
     required = [k for k, req in keys.items() if req]
+    come_by = tuple(_come_by(data, resolved, i) for i in range(len(resolved)))
     for d in _made_in_order(derived):
         if d.derive.op in RANK_OPS:
-            _place(d, values, keys)  # D43: of every group at once
+            _place(d, values, keys, come_by[d.derive.of])  # D43: of every group at once
             continue
         for key in keys:
             readings = [
@@ -7652,12 +7808,13 @@ def shifted_answer(ctx: Context) -> Answer:
                 for zero in (True, False)
             ]
             values[key][d.index] = _either(*readings)
-    _label_groups(labelled, values)
+    _label_groups(labelled, values, come_by)
     rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
     # D41: one moving of every figure is one table's question, its rows picked as any.
     ties = ctx.ties if len({f.shift for f in base}) == 1 else None
-    return _cut(Answer(labels, len(dims), rows), spec, dims, order_dim(dims), ties)
+    answer = Answer(labels, len(dims), rows, come_by=come_by)
+    return _cut(answer, spec, dims, order_dim(dims), ties)
 
 
 def over_answer(ctx: Context) -> Answer:
@@ -7727,7 +7884,7 @@ def over_answer(ctx: Context) -> Answer:
     if any(not r.required or any(isinstance(v, Loose) for v in r.values) for r in inner.rows):
         raise uncovered("over.loose")
     if over.top is not None:
-        inner = replace(inner, rows=_first_subjects(inner.rows, len(over.dimensions), over.top))
+        inner = replace(inner, rows=_first_subjects(inner, over.top))
     if inner_spec.period is not None:
         for m in over.measures:
             if m.derive is not None or m.labels is not None:
@@ -7785,12 +7942,18 @@ def over_answer(ctx: Context) -> Answer:
     known = data.snapshot.model_copy(update={"tables": [*data.snapshot.tables, rows_table]})
     rows = {**_tuples(data), "over": [r.values for r in inner.rows]}
     outer = spec.model_copy(update={"over": None, "period": None})
+    come_by = {f"m{i}": by for i, by in enumerate(inner.come_by)}
+
+    def read_as() -> Data:
+        of = Data(known, rows, data.readings)
+        of.come_by = come_by
+        return of
+
     if spec.top_share is not None:
-        known, rows, outer = _top_shares(
-            Data(known, rows, data.readings), outer, spec.top_share, list(over.dimensions)
-        )
+        dimensions = list(over.dimensions)
+        known, rows, outer = _top_shares(read_as(), outer, spec.top_share, dimensions)
     things = _inner_things(data, over, outer)
-    return aggregated_answer(Context(Data(known, rows, data.readings), outer, None, things=things))
+    return aggregated_answer(Context(read_as(), outer, None, things=things))
 
 
 def _top_shares(
@@ -7857,7 +8020,7 @@ def _top_shares(
         for kept in groups.values():
             kept.sort(
                 key=lambda j: (
-                    -number(inner[j][figure]),  # type: ignore[operator]
+                    -number(at_digits(inner[j][figure], data.come_by[figure])),  # type: ignore[operator]
                     *((inner[j][d] is None, inner[j][d]) for d in order),
                 )
             )
@@ -7912,21 +8075,22 @@ def _same_ranking(a: Measure, b: Measure) -> bool:
     return a.ranked_by == b.ranked_by and own(a) == own(b)
 
 
-def _first_subjects(rows: list[Row], keys: int, top: contract.Top) -> list[Row]:
+def _first_subjects(inner: Answer, top: contract.Top) -> list[Row]:
     """Definition table over.inner_cut: the first n subjects by an inner figure (the
     highest, or the lowest; no value last), ties broken by the subjects themselves in
     order, each key ascending with no value last: the same n every time."""
+    keys = inner.keys
     by = keys + top.measure
 
     def place(r: Row) -> list[tuple[bool, Any]]:
-        value = number(r.values[by])
+        value = number(at_digits(r.values[by], inner.come_by[top.measure]))
         first = [(value is None, 0 if value is None else (value if top.lowest else -value))]
         return first + [
             (r.values[i] is None, r.values[i] if r.values[i] is not None else 0)
             for i in range(keys)
         ]
 
-    return sorted(rows, key=place)[: top.n]
+    return sorted(inner.rows, key=place)[: top.n]
 
 
 def _as_question(over: contract.InnerQuery, period: Any = None) -> QuerySpec:
@@ -8958,9 +9122,10 @@ def aggregated_answer(ctx: Context) -> Answer:
         for k in keys
         if t_i is not None and k[t_i] is not None and (k in observed or not outside(k[t_i]))
     ]
+    come_by = tuple(_come_by(data, resolved, i) for i in range(len(resolved)))
     for d in _made_in_order(derived):
         if d.derive.op in RANK_OPS:
-            _place(d, values, keys)  # D43: of every group at once
+            _place(d, values, keys, come_by[d.derive.of])  # D43: of every group at once
             continue
         for key in keys:
             readings = [
@@ -8981,19 +9146,21 @@ def aggregated_answer(ctx: Context) -> Answer:
                 for zero in (True, False)
             ]
             values[key][d.index] = _either(*readings)
-    _label_groups(labelled, values)
+    _label_groups(labelled, values, come_by)
     rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
-    answer = Answer(labels, len(dims), rows, shape=shape, cover=calendar_cover)
+    answer = Answer(labels, len(dims), rows, shape=shape, cover=calendar_cover, come_by=come_by)
     return _cut(answer, spec, dims, order_dim(dims), ctx.ties)
 
 
-def _label_groups(labelled: Iterable[LabelFigure], values: dict[tuple, list[Any]]) -> None:
+def _label_groups(
+    labelled: Iterable[LabelFigure], values: dict[tuple, list[Any]], come_by: Sequence[int]
+) -> None:
     """D39: each group's label chosen by its figures, as compare keeps groups (an empty cell,
     D6, read as 0 and as NULL: either label)."""
     for g in labelled:
         for held in values.values():
-            both = {_group_label(tuple(held), g.labels, zero) for zero in (True, False)}
+            both = {_group_label(tuple(held), g.labels, zero, come_by) for zero in (True, False)}
             held[g.index] = both.pop() if len(both) == 1 else Loose(tuple(both))
 
 
@@ -9290,11 +9457,13 @@ def _check_placed(data: Data, spec: QuerySpec, resolved: list, d: DerivedFigure)
             raise Undefined("derive.rank_within_whole", d.label)
 
 
-def _exact(v: Any, zero: bool) -> Any:
+def _exact(v: Any, zero: bool, come_by: int = AS_IT_IS) -> Any:
     """D43: a cell as the value its place is taken by, an empty one (D6) read as 0 or as
-    NULL; a decimal as its fraction (two of one unit apart are never one)."""
+    NULL; a decimal as its fraction (two of one unit apart are never one), one worked out in
+    doubles at their digits (D72)."""
     if isinstance(v, Loose):
         v = v.options[0] if zero else v.options[1]
+    v = at_digits(v, come_by)
     if isinstance(v, Decimal):
         return Fraction(v)
     if isinstance(v, bool):
@@ -9356,7 +9525,9 @@ def _ranked_places(derive: contract.Derived, members: list[tuple], vals: dict[tu
     return out
 
 
-def _place(d: DerivedFigure, values: dict[tuple, list[Any]], keys: dict[tuple, bool]) -> None:
+def _place(
+    d: DerivedFigure, values: dict[tuple, list[Any]], keys: dict[tuple, bool], come_by: int
+) -> None:
     """D43: each group's place among the groups (those alike in `within`, NULL alike) by
     one of its figures, an empty cell (D6) read as 0 and as NULL: either place. A group
     that may be a row or not (D6, D9) moves the others' places: not defined here."""
@@ -9372,7 +9543,9 @@ def _place(d: DerivedFigure, values: dict[tuple, list[Any]], keys: dict[tuple, b
         for members in peers.values():
             found.update(
                 _ranked_places(
-                    derive, members, {k: _exact(values[k][derive.of], zero) for k in members}
+                    derive,
+                    members,
+                    {k: _exact(values[k][derive.of], zero, come_by) for k in members},
                 )
             )
         readings.append(found)
@@ -9717,7 +9890,9 @@ def _labels_written(of: Dimension | Measure) -> tuple[str, ...]:
     return tuple(dict.fromkeys(written))
 
 
-def _asked_order(spec: QuerySpec, dims: list[DimRead], k: int) -> list[Asked]:
+def _asked_order(
+    spec: QuerySpec, dims: list[DimRead], k: int, come_by: Sequence[int]
+) -> list[Asked]:
     """D55: what the rows are ordered by, each once, its first place kept."""
 
     def breakdown(i: int, descending: bool) -> Asked:
@@ -9744,7 +9919,8 @@ def _asked_order(spec: QuerySpec, dims: list[DimRead], k: int) -> list[Asked]:
             and d.within not in itself
         ):
             found.append(breakdown(d.within, False))
-        found.append(Asked(k + key.measure, not key.lowest, figure=True))
+        by = come_by[key.measure]
+        found.append(Asked(k + key.measure, not key.lowest, figure=True, come_by=by))
     once: dict[int, Asked] = {}
     for asked in found:
         once.setdefault(asked.column, asked)
@@ -9754,7 +9930,7 @@ def _asked_order(spec: QuerySpec, dims: list[DimRead], k: int) -> list[Asked]:
 def asked_place(asked: Asked, value: Any) -> tuple:
     """D55: a value's place in one of what the rows are ordered by, no value last."""
     if asked.figure:
-        return _rank_key(value, asked.descending)
+        return _rank_key(at_digits(value, asked.come_by), asked.descending)
     if asked.among or asked.bins:
         if asked.bins:
             unknown, at = bin_rank(value)
@@ -9790,10 +9966,16 @@ def _cut(
     tied on the ranked figure are ordered by their key: one cut."""
     k = answer.keys
     rows = answer.rows
+    come_by = (*[WHOLE] * k, *answer.come_by)
+
+    def compared(r: Row, at: int) -> Any:
+        """D72: a figure of the row as it is compared, where the first n are asked."""
+        return at_digits(r.values[at], come_by[at])
+
     for mc in spec.compare:
         kept = []
         for r in rows:
-            both = {_compares(r.values[k:], mc, zero) for zero in (True, False)}
+            both = {_compares(r.values[k:], mc, zero, answer.come_by) for zero in (True, False)}
             if both == {True}:
                 kept.append(r)
             elif both == {True, False}:  # an empty cell (D6): the row may or may not stay
@@ -9812,7 +9994,7 @@ def _cut(
                 raise Undefined("order.index")
             if key.dimension is not None and not 0 <= key.dimension < len(dims):
                 raise Undefined("order.dimension")
-        order = _asked_order(spec, dims, k)
+        order = _asked_order(spec, dims, k, answer.come_by)
     loose = False
     lo = hi = None
     if spec.top_per_group is not None:
@@ -9827,7 +10009,7 @@ def _cut(
         after = _asked_after(order, k + tpg.measure, True)
 
         def place(r: Row) -> tuple:
-            return (_rank_key(r.values[k + tpg.measure], True), *_asked_places(after, r))
+            return (_rank_key(compared(r, k + tpg.measure), True), *_asked_places(after, r))
 
         for members in groups.values():
             read = [k + tpg.measure, *(asked.column for asked in after)]
@@ -9865,7 +10047,8 @@ def _cut(
 
     def picked(r: Row) -> tuple:
         """What the first n are taken by (every row's place, where no top cuts them)."""
-        first = () if placed else (_rank_key(r.values[by], descending),)
+        value = compared(r, by) if spec.top or spec.offset else r.values[by]
+        first = () if placed else (_rank_key(value, descending),)
         return (*first, *_asked_places(after, r))
 
     ranked = sorted([r for r in rows if r.required], key=picked)
@@ -10008,21 +10191,23 @@ def _every_row_s(m: contract.Measure) -> bool:
     return not (m.derive or m.divide_by or m.overall or m.filters or m.rows_in or m.window)
 
 
-def _group_label(values: tuple, labels: contract.Labels, zero: bool) -> str | None:
+def _group_label(
+    values: tuple, labels: contract.Labels, zero: bool, come_by: Sequence[int]
+) -> str | None:
     """D39: the label of the first branch whose figures' condition holds, else otherwise."""
     return next(
-        (b.label for b in labels.branches if _group_holds(values, b.when, zero)),
+        (b.label for b in labels.branches if _group_holds(values, b.when, zero, come_by)),
         labels.otherwise,
     )
 
 
-def _group_holds(values: tuple, c: Written, zero: bool) -> bool:
+def _group_holds(values: tuple, c: Written, zero: bool, come_by: Sequence[int]) -> bool:
     """D39: a group's figures compared as compare keeps groups (one of no value holds no
     comparison), every one of a group's (all_of), any (any_of) or none (none_of)."""
     assert isinstance(c, contract.ConditionTree)
     if c.figure is not None:
-        return _compares(values, c.figure, zero)
-    held = [_group_holds(values, x, zero) for x in c.items]
+        return _compares(values, c.figure, zero, come_by)
+    held = [_group_holds(values, x, zero, come_by) for x in c.items]
     if c.all_of:
         return all(held)
     if c.any_of:
@@ -10030,20 +10215,29 @@ def _group_holds(values: tuple, c: Written, zero: bool) -> bool:
     return not any(held)
 
 
-def _compares(values: tuple, mc: contract.MeasureCompare, zero: bool = True) -> bool:
-    if not (0 <= mc.measure < len(values)):
-        raise Undefined("compare.index")
-    a = number(values[mc.measure], zero)
-    if mc.other is not None:
-        if not (0 <= mc.other < len(values)):
+def _compares(
+    values: tuple, mc: contract.MeasureCompare, zero: bool, come_by: Sequence[int]
+) -> bool:
+    """D11: a group's figure compared with a number or another of its figures, by D72."""
+
+    def read(at: int) -> Any:
+        if not (0 <= at < len(values)):
             raise Undefined("compare.index")
-        b = number(values[mc.other], zero)
+        v = values[at]
+        return (v.options[0] if zero else v.options[1]) if isinstance(v, Loose) else v
+
+    a, of_a = read(mc.measure), come_by[mc.measure]
+    if mc.other is not None:
+        b, of_b = read(mc.other), come_by[mc.other]
     elif mc.value is not None:
-        b = mc.value
+        b, of_b = _written(mc.value), DECIMAL
     else:
         raise Undefined("compare.value")
     if a is None or b is None:
         return False
+    a, b = _compared_as(
+        *(v if isinstance(v, int | Decimal) else float(v) for v in (a, b)), of_a, of_b
+    )
     return {
         "=": a == b,
         "!=": a != b,

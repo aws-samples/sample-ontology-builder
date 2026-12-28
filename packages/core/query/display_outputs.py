@@ -16,6 +16,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from core.query.column_schema import project_schema
+from core.query.exact_numbers import at_double_digits, double_digits
 from core.query.spec import QuerySpec
 from core.query.words import bounded
 
@@ -106,8 +107,12 @@ def _visible_sql(sql: str, names: list[str], keep: list[int]) -> exp.Select | No
     base = "displayed"
     keys = []
     for key in order.expressions:
-        value = key.this
-        if isinstance(value, exp.Column) and value.name in head:
+        # (A figure ordered by at the digits a double holds is ordered so here too.)
+        value = at_double_digits(key.this) or key.this
+        written = [] if star else [x.unalias() for x in described.expressions]
+        if value is not key.this and value in written:
+            name = head[written.index(value)]
+        elif isinstance(value, exp.Column) and value.name in head:
             # Sorting on a rounded outer output can differ from its unrounded input.
             i = head.index(value.name)
             select = described.expressions[i]
@@ -121,7 +126,8 @@ def _visible_sql(sql: str, names: list[str], keep: list[int]) -> exp.Select | No
         else:
             return None
         moved = key.copy()
-        moved.set("this", exp.column(name, table=base, quoted=True))
+        own = exp.column(name, table=base, quoted=True)
+        moved.set("this", own if value is key.this else double_digits(own))
         keys.append(moved)
     # Move only this outer ORDER/LIMIT/OFFSET across the scalar projection so a
     # reference rerun and screen-cap removal still see the same explicit page. Inner

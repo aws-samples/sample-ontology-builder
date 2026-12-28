@@ -1468,3 +1468,52 @@ def test_a_function_of_a_number_of_a_row_is_its_number_or_none():
     assert of("power", by=y) == [10_000, None, None, None]
     assert of("power", by={"number": 400}) == [None, 0, None, None]  # past every double
     assert of("power", by={"number": -1}) == [0.01, None, -0.125, None]
+
+
+def test_two_numbers_compare_as_what_they_come_to():
+    """D72 (definition table compare.digits): 0.1 and 0.2 come to 0.3, tied with it and not above
+    it; a double the data holds is compared as it holds it, and a whole number at every size."""
+    readings = S.table(
+        "lab.readings",
+        [
+            S.column("id", "string", "identifier"),
+            S.column("x", "double", "measure"),
+            S.column("n", "bigint", "measure"),
+            S.column("k", "bigint", "measure"),
+        ],
+    )
+    rows = {
+        "lab.readings": [
+            ("a", 0.1, 2**60, 2**53),
+            ("a", 0.2, 0, 0),
+            ("b", 0.3, 2**60 + 1, 2**52 + 1),
+            ("c", 0.1 + 0.2, 0, 0),
+            ("d", 0.8, 0, 0),
+        ]
+    }
+
+    def of(column: str, aggregation: str, *more: dict, **asks) -> dict:
+        figure = {"table": "lab.readings", "column": column, "aggregation": aggregation}
+        spec = {"measures": [{**figure, "label": "n"}, *more], **asks}
+        spec["dimensions"] = [{"table": "lab.readings", "column": "id", "label": "id"}]
+        asked = QuerySpec.model_validate({"answerable": True, **spec})
+        return {r[0]: r[1:] for r in values(S.snapshot([readings]), asked, rows)}
+
+    place = {"label": "place", "derive": {"op": "rank", "of": 0, "lowest": False}}
+    assert {k: v[1] for k, v in of("x", "sum", place).items()} == {"a": 2, "b": 2, "c": 2, "d": 1}
+    assert {k: v[1] for k, v in of("x", "max", place).items()} == {"a": 4, "b": 3, "c": 2, "d": 1}
+    assert {k: v[1] for k, v in of("n", "sum", place).items()} == {"a": 2, "b": 1, "c": 3, "d": 3}
+    # An average of whole numbers is one quotient: of 2**52 and 2**52 + 1 each its own double.
+    assert {k: v[1] for k, v in of("k", "avg", place).items()} == {"a": 2, "b": 1, "c": 3, "d": 3}
+    # The first of those tied is the first by who it is.
+    first = {"sort": {"measure": 0, "lowest": False}, "top": {"n": 2, "measure": 0}}
+    assert set(of("x", "sum", **first)) == {"d", "a"} and set(of("x", "max", **first)) == {"d", "c"}
+    # Where that one is asked after another: of b, c and d, one row each, d and then b.
+    rows_ = {"table": "lab.readings", "column": None, "aggregation": "count", "label": "rows"}
+    after = {"measure": 1, "lowest": False, "then": [{"measure": 0, "lowest": False}]}
+    first = {"sort": after, "top": {"n": 3, "measure": 1}}
+    assert set(of("x", "sum", rows_, **first)) == {"a", "d", "b"}
+    above = {"compare": [{"measure": 0, "op": ">", "value": 0.3}]}
+    assert set(of("x", "sum", **above)) == {"d"} and set(of("x", "max", **above)) == {"c", "d"}
+    alike = {"compare": [{"measure": 0, "op": "=", "value": 0.3}]}
+    assert set(of("x", "sum", **alike)) == {"a", "b", "c"} and set(of("x", "max", **alike)) == {"b"}

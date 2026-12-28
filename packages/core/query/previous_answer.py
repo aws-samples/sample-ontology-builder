@@ -52,6 +52,7 @@ from sqlglot.tokens import TokenType
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.prompts import text
+from core.query.exact_numbers import as_told
 from core.query.explored import Premise
 from core.query.joined_text import in_sql as joined_in
 from core.query.notes import Note, note
@@ -199,7 +200,8 @@ def payload(
     elif reader == "sparql" and previous.sparql.strip():
         said["sparql"] = previous.sparql
     else:
-        said["sql"] = authored(previous.sql)
+        compiled = previous.engine == "queryspec"
+        said["sql"] = authored(as_told(previous.sql) if compiled else previous.sql)
         if reader == "sql" and previous.rests_on:
             # The premises as said, never their checks: those run as the host holds them,
             # with row rules the writer is not told.

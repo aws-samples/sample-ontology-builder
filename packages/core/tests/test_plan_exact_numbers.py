@@ -128,6 +128,20 @@ def test_a_third_of_decimals_is_the_double_the_oracle_computes():
     assert _read(_spec(measures=[_figure("max", third)]), [ROW]) == [[1.13 / 3]]
 
 
+def test_a_figure_of_the_rows_two_numbers_choose_is_read_back_as_of_any():
+    """What a condition compares at the digits a DOUBLE holds is no part of the figure shown."""
+
+    def part(name: str) -> dict:
+        column_ = {"column": {"table": READINGS.id, "column": name}}
+        return {"op": "/", "left": column_, "right": {"number": 20}}
+
+    chosen = {"compared": {"expression": part("base"), "op": ">", "other": part("extra")}}
+    spec = _spec(measures=[{**_figure("max"), "filters": [chosen]}])
+    plan = compile_plan(KNOWN, spec, today_is=TODAY)
+    assert "FORMAT(" in plan.sql.upper() and plan.double_digits == frozenset({0})
+    assert _read(spec, [ROW]) == [[1.155]]
+
+
 def test_a_set_operation_s_output_is_read_back_so_only_where_each_branch_computes_it():
     columns = {"dw.readings": {c.name: c.type for c in READINGS.columns}}
     computed = 'SELECT t."base" / CAST(3 AS DOUBLE) AS m FROM "dw"."readings" AS t'

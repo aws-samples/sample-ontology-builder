@@ -33,6 +33,7 @@ from oracle.generator import (
     DAY_SENSE_KINDS,
     DAYS_SAID_KINDS,
     DECIMALS_KINDS,
+    DIGITS_KINDS,
     ELAPSED_KINDS,
     EXPRESSION_KINDS,
     FORMULA_KINDS,
@@ -80,6 +81,7 @@ from oracle.generator import (
     day_sense_example,
     days_said_example,
     decimals_example,
+    digits_example,
     elapsed_example,
     expression_example,
     first_value_over_example,
@@ -981,6 +983,25 @@ def test_a_function_of_a_number_of_a_row_answers_as_the_interpreter_counts(kind)
     n = max(200, N // 10)
     for i in range(n):
         ex = applied_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", DIGITS_KINDS)
+def test_numbers_compare_as_what_they_come_to_as_the_interpreter_has_it(kind):
+    """Definition table compare.digits (D72): sums, means and products of tenths, which no double
+    holds, each compared as the number it comes to: in a place, among the first n, beside a number
+    or another figure, of a group, a row, an inner query's row or a subject's rows elsewhere."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = digits_example(RandomChooser(SEED * 1_000_003 + i), kind)
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):

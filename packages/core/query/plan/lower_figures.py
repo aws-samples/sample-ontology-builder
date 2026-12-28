@@ -12,6 +12,7 @@ from sqlglot import exp
 
 from core.knowledge.row_identity import is_text, marker_literal, row_identity_of
 from core.query.plan.bound import BoundColumn
+from core.query.plan.digits import Made, compared, compared_with, ordered_by
 from core.query.plan.errors import PlanBug
 from core.query.plan.lower_relations import HAD, _named, covered_name
 from core.query.plan.lower_rows import _Query
@@ -203,9 +204,6 @@ def _output(values: Mapping[str, exp.Expr], value: str | Ratio) -> exp.Expr:
     return values[value]
 
 
-_COMPARED = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
-
-
 def _rows_up_to(start: exp.Expr | str) -> exp.WindowSpec:
     return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")
 
@@ -325,11 +323,11 @@ _PLACES: dict[str, type[exp.Func]] = {
 }
 
 
-def _placed(f: DerivedFigure) -> exp.Expr:
+def _placed(f: DerivedFigure, made: Mapping[str, Made]) -> exp.Expr:
     """Definition table derive.rank: the row's place among the rows alike in `within` that
-    hold a value of `of`, by it in the direction asked; a row of none is placed nowhere,
-    a partition of its own, so that no row placed counts it. An ntile's rows tied on `of`
-    fill its buckets in the order of their keys (`ties`, ascending, none last)."""
+    hold a value of `of`, by it in the direction asked (compare.digits: `made`); a row of none is
+    placed nowhere, a partition of its own, so that no row placed counts it. An ntile's rows tied on
+    `of` fill its buckets in the order of their keys (`ties`, ascending, none last)."""
     of = col(None, f.of)
     unvalued = exp.Is(this=of.copy(), expression=exp.Null())
     if f.buckets is not None:
@@ -337,7 +335,7 @@ def _placed(f: DerivedFigure) -> exp.Expr:
     else:
         place = _PLACES[f.op]()
     order = [
-        exp.Ordered(this=of.copy(), desc=not f.lowest, nulls_first=False),
+        exp.Ordered(this=ordered_by(of.copy(), made[f.of]), desc=not f.lowest, nulls_first=False),
         *(exp.Ordered(this=col(None, t), nulls_first=False) for t in f.ties),
     ]
     window = exp.Window(
@@ -348,9 +346,9 @@ def _placed(f: DerivedFigure) -> exp.Expr:
     return exp.Case(ifs=[exp.If(this=unvalued, true=exp.Null())], default=window)
 
 
-def _derived(f: DerivedFigure) -> exp.Expr:
+def _derived(f: DerivedFigure, made: Mapping[str, Made]) -> exp.Expr:
     if f.places:
-        return _placed(f)
+        return _placed(f, made)
     if f.formula is not None:
         return formula_sql(f.formula)
     of = col(None, f.of)
@@ -368,6 +366,9 @@ def _derived(f: DerivedFigure) -> exp.Expr:
     return fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=other)
 
 
-def _compared(c: Compared) -> exp.Expr:
-    right = col(None, c.other) if c.other is not None else number(c.value or 0)
-    return _COMPARED[c.op](this=col(None, c.measure), expression=right)
+def _compared(c: Compared, made: Mapping[str, Made]) -> exp.Expr:
+    """A group's figure compared with a number or another of its figures (compare.digits)."""
+    figure = col(None, c.measure)
+    if c.other is not None:
+        return compared(c.op, figure, col(None, c.other), (made[c.measure], made[c.other]))
+    return compared_with(c.op, figure, made[c.measure], c.value or 0)
