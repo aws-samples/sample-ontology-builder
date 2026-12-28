@@ -598,10 +598,6 @@
   margin-bottom: 6px;
 }
 
-.document-analysis .inspector-tabs {
-  top: -16px;
-}
-
 .document-link {
   flex-shrink: 0;
   padding: 1px 7px;
@@ -1339,12 +1335,24 @@
   overflow-y: auto;
 }
 
+/* Seven tabs over a column of 400px: set close they fit on one row in Korean, with
+   two-figure counts too; English and Japanese take a second. The bar begins at the panel's
+   own top. */
 .document-analysis .inspector-tabs {
   flex-wrap: wrap;
+  gap: 0;
+  margin-top: -16px;
+  padding: 10px 12px 0;
 }
 
 .document-analysis .inspector-tabs button {
+  padding-inline: 6px;
   white-space: nowrap;
+}
+
+.document-analysis .inspector-tabs button[aria-selected='true']::after {
+  right: 6px;
+  left: 6px;
 }
 
 .documents-detail-panel .document-head {

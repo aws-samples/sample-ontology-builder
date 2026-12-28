@@ -183,6 +183,86 @@ for (const width of [768, 390]) {
   });
 }
 
+test('the tabs of what was read from a document stand on one row, from the top of their panel', async ({
+  page,
+  request,
+}) => {
+  const name = 'Document tabs';
+  const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await documents(page, id);
+    const evidence = { segment: 0, quote: 'policy', start: 0, end: 6, box: null };
+    const link = { iri: null, by: 'none', reason: '', model_read: false, candidates: [] };
+    const many = (count: number, item: (id: string) => object) =>
+      Array.from({ length: count }, (_, i) => ({ id: `i${i}`, ...item(`i${i}`) }));
+    await page.route(`**/api/projects/${id}/documents/d1/analysis*`, (route) =>
+      route.fulfill({
+        json: {
+          document_id: 'd1',
+          version: 1,
+          created_at: '',
+          model: 'test',
+          prompt_version: 'test',
+          summary: 'A source policy',
+          entities: many(12, (own) => ({
+            name: `Order ${own}`,
+            aliases: [],
+            concept: 'Order',
+            proposed_concept: false,
+            attributes: [],
+            mentions: [evidence],
+            link,
+          })),
+          relations: many(24, () => ({
+            subject: 'i0',
+            predicate: 'follows',
+            proposed_predicate: false,
+            label: 'follows',
+            object: 'i1',
+            evidence,
+          })),
+          statements: many(38, (own) => ({
+            kind: 'rule',
+            term: `Rule ${own}`,
+            text: 'Only paid orders count.',
+            entities: [],
+            evidence,
+          })),
+          class_proposals: [],
+          relation_proposals: [],
+          rejected: [],
+        },
+      }),
+    );
+    await page.goto(`/projects/${id}?open=documents`);
+    await page
+      .getByRole('button', { name: /policy\.md/ })
+      .first()
+      .click();
+    const panel = page.locator('.document-analysis');
+    const tabs = panel.getByRole('tab');
+    await expect(tabs).toHaveCount(7);
+    await expect(tabs.filter({ hasText: '개체' })).toContainText('12');
+    const tops = await tabs.evaluateAll((all) => all.map((tab) => tab.getBoundingClientRect().top));
+    expect(new Set(tops).size).toBe(1);
+    // No strip of another shade between the panel's edge and its tabs, at rest or scrolled.
+    const gap = () =>
+      panel.evaluate(
+        (el) =>
+          el.querySelector('[role=tablist]')!.getBoundingClientRect().top -
+          el.getBoundingClientRect().top,
+      );
+    expect(Math.abs(await gap())).toBeLessThanOrEqual(1);
+    await tabs.filter({ hasText: '정의' }).click();
+    await panel.evaluate((el) => el.scrollTo(0, 500));
+    await expect.poll(() => panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(400);
+    expect(Math.abs(await gap())).toBeLessThanOrEqual(1);
+  } finally {
+    await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+  }
+});
+
 test('at 1024px a document takes the place of its list, its pages as readable as what was read', async ({
   page,
   request,
