@@ -89,3 +89,64 @@ test('each column of a table lines up with its name, on the left and on the righ
   });
   for (const apart of edges) expect(Math.abs(apart)).toBeLessThan(0.6);
 });
+
+const STORES = ['성수 본점', '해운대 마린시티 플래그십 스토어', '전주 한옥마을점', '제주 애월점'];
+for (const [figures, held] of [
+  [1, 'fills a small card'],
+  [4, 'makes its card as wide as it is'],
+  [14, 'scrolls in a card as wide as the conversation'],
+] as const)
+  test(`a table of ${figures} figures ${held}, whose width never changes`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Every width the card has had since it was first drawn.
+    await page.addInitScript(() => {
+      const widths = new Set<number>();
+      Object.assign(window, { widths });
+      const look = () => {
+        const card = document.querySelector<HTMLElement>('.qa-card');
+        if (card) widths.add(card.offsetWidth);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    const names = Array.from({ length: figures }, (_, i) => `지표 ${i + 1}`);
+    await oneAnswer(page, id, {
+      question: '8월 매장별 지표',
+      message: '**성수 본점**이 가장 높습니다.',
+      columns: ['매장', ...names],
+      types: ['varchar', ...names.map(() => 'bigint')],
+      readings: ['', ...names.map(() => 'number')],
+      figures,
+      rows: STORES.map((store, i) => [store, ...names.map((_, n) => String(3120 - i * 400 - n))]),
+      // Said under the table, in more words than a small card has room for on a line.
+      more: { engine: 'direct' },
+    });
+    const table = page.getByRole('region', { name: '결과 표' });
+    await expect(table).toBeVisible();
+    await expect(page.locator('.answer-engine')).toBeVisible();
+    const seen = await page.locator('.qa-card').evaluate((card) => {
+      const at = (node: Element) => node.getBoundingClientRect();
+      const table = card.querySelector('.result-scroll')!;
+      return {
+        card: at(card).width,
+        room: at(card.parentElement!).width,
+        left: at(table).left - at(card).left,
+        right: at(card).right - at(table).right,
+        beyond: table.scrollWidth - table.clientWidth,
+        footer: at(card).right - at(card.querySelector('.answer-footer')!).right,
+      };
+    });
+    // As far from the card's one side as from its other, and what is said ends where it does.
+    expect(Math.abs(seen.right - seen.left)).toBeLessThan(1);
+    expect(Math.abs(seen.right - seen.footer)).toBeLessThan(1);
+    if (figures === 1) expect(seen.card).toBe(480);
+    else if (figures === 4) {
+      expect(seen.card).toBeGreaterThan(600);
+      expect(seen.card).toBeLessThan(seen.room - 40);
+    } else expect(Math.abs(seen.card - seen.room)).toBeLessThan(1);
+    expect(seen.beyond > 1).toBe(figures === 14);
+    const widths = await page.evaluate(() => [
+      ...(window as unknown as { widths: Set<number> }).widths,
+    ]);
+    expect(widths).toHaveLength(1);
+  });
