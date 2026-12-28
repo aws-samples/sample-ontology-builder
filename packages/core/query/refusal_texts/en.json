@@ -228,7 +228,7 @@
   "held.gone": "A definition given earlier in this conversation is no longer held, so the answer computed with it cannot be counted again. Please give the definition again.",
   "held.cycle": "The definition of '{{term}}' refers to itself, so it cannot be calculated.",
   "held.rows_constant": "Counted on {{conditions}} only, '{{term}}' is the same value whatever the data hold, so it was not answered. Please say whether to count it as defined, or which other rows to count it on.",
-  "held.rows_undated": "'{{term}}' is decided by the records each one has, and neither its definition nor the question says whether those are the records of the question's period or all of them. Please say which.",
+  "held.rows_undated": "'{{term}}' is decided by the records each one has. Please say whether to look at the records of the question's period only, or at all of them.",
   "held.rows_unsettled": "It could not be decided whether to count '{{term}}' as it is defined, or to count every figure of its definition on {{conditions}} only. Please say which.",
   "held.size": "A formula or condition holding a definition from this conversation grew past what one query holds, so it was not calculated.",
   "held.unknown": "The reading referred to a definition ({{definition}}) this conversation does not hold, so it was not calculated.",

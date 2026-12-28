@@ -241,8 +241,16 @@ def left_to_say(d: HeldDefinition, spec: QuerySpec) -> tuple[str, list[str]]:
 
 
 def test_a_person_is_asked_which_days_by_the_word_and_by_no_table_s_name():
-    code, _ = left_to_say(LIVELY, asked(STAYS, of(LIVELY), period=IN_MARCH))
+    code, said = left_to_say(LIVELY, asked(STAYS, of(LIVELY), period=IN_MARCH))
     assert code == "held.rows_undated"
+    either = (
+        ("기간의 기록만", "모든 기록"),
+        ("period only", "all of them"),
+        ("期間内の", "すべての"),
+    )
+    assert all(
+        one in text and other in text for text, (one, other) in zip(said, either, strict=True)
+    )
 
 
 @pytest.mark.parametrize(

@@ -680,8 +680,8 @@ SPEC = {
     # A definition decided by the many rows of each thing, in a question of a period
     # (HeldDefinition.undated).
     "held.rows_undated": (
-        "'{term}'은(는) 대상마다 그 기록을 보고 정하는 말인데, 질문한 기간의 기록만 볼지 기간과 "
-        "상관없이 모든 기록을 볼지 정해지지 않았습니다. 어느 쪽인지 알려 주세요."
+        "'{term}'은(는) 대상마다 그 기록을 보고 정하는 말입니다. 질문한 기간의 기록만 볼지, "
+        "기간과 상관없이 모든 기록을 볼지 알려 주세요."
     ),
     "held.rows_unsettled": (
         "'{term}'을(를) 정의 그대로 셀지, 정의의 모든 수를 {conditions}인 행만으로 셀지 정하지 "
