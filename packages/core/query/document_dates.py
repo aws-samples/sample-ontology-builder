@@ -98,14 +98,9 @@ def numbers_used(kept: Sequence[Kept], said: Said) -> set[Decimal]:
 
 
 def days_of(kept: Sequence[Kept]) -> set[date]:
-    """The days conditions on a day, a month or a year begin and end at."""
-    found: set[date] = set()
-    for of, _, value in kept:
-        if of.kind == "date":
-            found |= {date.fromisoformat(value)}
-        elif of.kind in ("year_month", "year"):
-            found |= {*_its_first_days(of.part, value)}
-    return found
+    """The days the months and the years that rows are kept by begin and end at."""
+    dated = [k for k in kept if k.of.kind in ("year_month", "year")]
+    return {day for k in dated for day in _its_first_days(k.of.part, k.value)}
 
 
 def told(lacking: Sequence[Kept]) -> str:
