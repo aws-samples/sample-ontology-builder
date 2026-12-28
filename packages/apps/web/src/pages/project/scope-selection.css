@@ -359,7 +359,7 @@
 .clarification-receipt-status svg {
   color: var(--brand);
 }
-.clarification-receipt > p:not(.clarification-receipt-status) {
+.clarification-receipt > .asked-words {
   margin: 8px 0 0 21px;
   line-height: 1.6;
 }

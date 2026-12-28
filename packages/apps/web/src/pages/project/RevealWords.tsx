@@ -1,5 +1,5 @@
 import { Fragment, type CSSProperties } from 'react';
-import { revealWords } from '../../lib/reveal-words';
+import { revealWords, type RevealWord } from '../../lib/reveal-words';
 
 /**
  * A reply's words: as written, or, when the reply has just arrived, each short group
@@ -11,14 +11,19 @@ export function RevealWords({ text, live }: { text: string; live: boolean }) {
   if (!live) return text;
   return (
     <span className="reveal-words">
-      {revealWords(text).map(({ word, space, group }, i) => (
-        <Fragment key={i}>
-          <span className="reveal-word" style={{ '--group': group } as CSSProperties}>
-            {word}
-          </span>
-          {space}
-        </Fragment>
-      ))}
+      <Revealed words={revealWords(text)} />
     </span>
   );
+}
+
+/** Words coming in, each in the group it has in the whole reply. */
+export function Revealed({ words }: { words: RevealWord[] }) {
+  return words.map(({ word, space, group }, i) => (
+    <Fragment key={i}>
+      <span className="reveal-word" style={{ '--group': group } as CSSProperties}>
+        {word}
+      </span>
+      {space}
+    </Fragment>
+  ));
 }

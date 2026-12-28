@@ -12,7 +12,8 @@ const MAX_GROUPS = 36;
 export const REVEAL_STAGGER_MS = 35;
 export const REVEAL_MS = 420;
 
-export type RevealWord = { word: string; space: string; group: number };
+/** A word, the space after it, where it begins in the text, and the group it comes in with. */
+export type RevealWord = { word: string; space: string; start: number; group: number };
 
 const SENTENCE_END = /[.?!…。？！]["'’”)\]]*$/u;
 
@@ -20,12 +21,14 @@ export function revealWords(text: string): RevealWord[] {
   const words: RevealWord[] = [];
   let group = 0;
   let inGroup = 0;
-  for (const [, word, space] of text.trim().matchAll(/(\S+)(\s*)/gu)) {
+  const said = text.trim();
+  const lead = text.indexOf(said);
+  for (const { 1: word, 2: space, index } of said.matchAll(/(\S+)(\s*)/gu)) {
     if (inGroup === GROUP) {
       group += 1;
       inGroup = 0;
     }
-    words.push({ word, space, group: Math.min(group, MAX_GROUPS) });
+    words.push({ word, space, start: lead + index, group: Math.min(group, MAX_GROUPS) });
     inGroup += 1;
     if (SENTENCE_END.test(word)) inGroup = GROUP;
   }

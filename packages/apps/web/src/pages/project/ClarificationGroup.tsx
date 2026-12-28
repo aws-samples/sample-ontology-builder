@@ -6,6 +6,8 @@ import { TextLimit } from '../../components/TextLimit';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { askedLead } from '../../lib/asked-points';
+import { AskedWords } from './AskedWords';
 import { questionLabels } from './question-labels';
 import { ChoiceLocation } from './ChoiceLocation';
 import { HistoryRecord } from './ConversationActivity';
@@ -426,18 +428,22 @@ export function ClarificationGroup({
                       </>
                     ) : (
                       <>
-                        <p className="clarification-group-prompt">
-                          {label(
-                            offer.snapshot.clarification?.question ?? '',
-                            offer.question.question,
-                          )}
-                        </p>
+                        <div className="clarification-group-prompt">
+                          <AskedWords
+                            text={label(
+                              offer.snapshot.clarification?.question ?? '',
+                              offer.question.question,
+                            )}
+                          />
+                        </div>
                         <div
                           className="clarification-group-options"
                           role="radiogroup"
-                          aria-label={label(
-                            offer.snapshot.clarification?.question ?? '',
-                            offer.question.question,
+                          aria-label={askedLead(
+                            label(
+                              offer.snapshot.clarification?.question ?? '',
+                              offer.question.question,
+                            ),
                           )}
                         >
                           {offer.snapshot.clarification?.options.map((option, index) => (

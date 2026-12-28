@@ -1,0 +1,41 @@
+/* A question back: what it asks first, then its points, a line each (AskedWords). */
+.asked-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.asked-words > p {
+  margin: 0;
+}
+
+/* The break that ends a line is the end of its block already. */
+.asked-end {
+  white-space: normal;
+}
+
+.asked-points {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.asked-words > * + * {
+  margin-top: 10px;
+}
+
+/* The number hangs in the margin of its point, so every line of the point has one left edge. */
+.asked-points > li {
+  min-width: 0;
+  padding-inline-start: var(--asked-number);
+}
+
+.asked-number {
+  display: inline-block;
+  min-width: var(--asked-number);
+  margin-inline-start: calc(-1 * var(--asked-number));
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}

@@ -3,9 +3,10 @@ import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { ClarifyReply, Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { askedLead } from '../../lib/asked-points';
 import { withinQuestionLimit } from '../../lib/question-limit';
 import { TextLimit } from '../../components/TextLimit';
-import { RevealWords } from './RevealWords';
+import { AskedWords } from './AskedWords';
 import { readScopeSelection, ScopeSelectionCard } from './ScopeSelectionCard';
 import { useChoiceSubmission } from './useChoiceSubmission';
 import { useChoiceDrafts } from './ChoiceDrafts';
@@ -128,7 +129,7 @@ function SingleClarifyCard({
           <Check size={14} aria-hidden="true" />
           <span>{t('clarify.submitted')}</span>
         </p>
-        <p>{clarification.question}</p>
+        <AskedWords text={clarification.question} />
       </div>
     );
   }
@@ -165,12 +166,10 @@ function SingleClarifyCard({
         }
       }}
     >
-      <p className="clarify-question">
+      <div className="clarify-question">
         <HelpCircle size={16} aria-hidden="true" />
-        <span>
-          <RevealWords text={clarification.question} live={arrived} />
-        </span>
-      </p>
+        <AskedWords text={clarification.question} live={arrived} />
+      </div>
       <p className="clarify-term">
         {keepable ? (
           <Trans
@@ -188,7 +187,11 @@ function SingleClarifyCard({
           />
         )}
       </p>
-      <div className="clarify-options" role="radiogroup" aria-label={clarification.question}>
+      <div
+        className="clarify-options"
+        role="radiogroup"
+        aria-label={askedLead(clarification.question)}
+      >
         {clarification.options.map((option, index) => (
           <button
             key={option.label}
