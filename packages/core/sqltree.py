@@ -34,6 +34,19 @@ def table(database: str, text: str, alias: str | None = None) -> exp.Table:
     return found
 
 
+def read_instead(rows: exp.Query, relation: exp.Table) -> None:
+    """Puts `rows` in its tree where `relation` stands, under the name it is read by. A join
+    written inside another's right side (a LEFT JOIN b JOIN c ON ... ON ..., or b JOIN c in
+    brackets) is held by the parser on the first of the two (b), so it goes to the rows with
+    the name: left on the relation, c and every condition written with it would be gone from
+    an SQL that still runs."""
+    read = exp.Subquery(
+        this=rows, alias=exp.TableAlias(this=exp.to_identifier(relation.alias_or_name))
+    )
+    read.set("joins", relation.args.get("joins"))
+    relation.replace(read)
+
+
 def string(value: str) -> exp.Literal:
     return exp.Literal.string(value)
 

@@ -14,6 +14,7 @@ from r2rml import materialize
 from rdflib import RDF, URIRef
 from test_query_semantics import column, join, loaded, run, snapshot, table
 
+from core.knowledge import ontop_rows
 from core.knowledge.model import MetricKnowledge
 from core.knowledge.ontop import db_metadata
 from core.knowledge.ontop_rows import ExpandError, expand, key_columns
@@ -240,6 +241,64 @@ ONTOP_SUM = (
 def test_ontops_sql_expanded_reads_the_rows_the_rules_keep():
     expanded = expand(ONTOP_SUM, SNAPSHOT).sql
     assert _duck(expanded) == [(KEPT_ON_DAY,)]
+
+
+# A country's day of sales over 3 by users: an OPTIONAL that reads two relations.
+_OF = '"knoria_rows_v0001"."{}" {}'.format
+_COUNTRY, _SALES, _USERS = (
+    _OF("meta__country", "r1"),
+    _OF("dw__sales", "r2"),
+    _OF("dw__users", "r3"),
+)
+_OVER_3 = f'(r2."guid" = r3."guid" AND r2."base_dt" = \'{DAY}\' AND r2."amt" > 3)'
+_ASIA = _OF("meta__country", "r4")
+_ASIA += ' ON (r4."country_cd" = r2."country_cd" AND r4."continent_nm" = \'아시아\')'
+_SAME = 'r1."country_cd" = r2."country_cd"'
+_HEAD = 'SELECT r1."country_cd" AS "k", COUNT(r2."txn_id") AS "n" FROM'
+_KEPT = "(s.expt_yn IS NULL OR s.expt_yn <> 'Y') AND (u.test_yn IS NULL OR u.test_yn <> 'Y')"
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        # As Ontop writes it, in brackets, and with the two relations before the outer join.
+        f"{_COUNTRY} LEFT OUTER JOIN {_SALES} JOIN {_USERS} ON {_OVER_3} ON {_SAME}",
+        f"{_COUNTRY} LEFT OUTER JOIN ({_SALES} JOIN {_USERS} ON {_OVER_3}) ON {_SAME}",
+        f"({_SALES} JOIN {_USERS} ON {_OVER_3}) RIGHT OUTER JOIN {_COUNTRY} ON {_SAME}",
+        # Three relations: side by side, and one inside the other.
+        f"{_COUNTRY} LEFT OUTER JOIN {_SALES} JOIN {_USERS} ON {_OVER_3} JOIN {_ASIA} ON {_SAME}",
+        f"{_COUNTRY} LEFT OUTER JOIN {_USERS} JOIN {_SALES} JOIN {_ASIA} ON {_OVER_3} ON {_SAME}",
+    ],
+    ids=["as written", "in brackets", "before the outer", "three, side by side", "three, inside"],
+)
+@pytest.mark.parametrize("inside", [False, True], ids=["at the top", "in a subquery"])
+def test_a_join_written_inside_another_keeps_every_condition(read, inside):
+    """Its rows by SQL written by hand over the tables, no join inside a join: without the
+    inner one the SQL ran on, and counted every sale of the country, of any day and size."""
+    sql = f'{_HEAD} {read} GROUP BY r1."country_cd"'
+    if inside:
+        sql = f'SELECT q."k" AS "k", q."n" AS "n" FROM ({sql}) q'
+    by_hand = _duck(
+        f"""SELECT c.country_cd, count(d.txn_id) FROM meta.country c LEFT JOIN (
+        SELECT s.txn_id, s.country_cd FROM dw.sales s JOIN dw.users u ON u.guid = s.guid
+        WHERE s.base_dt = '{DAY}' AND s.amt > 3 AND {_KEPT}) d ON d.country_cd = c.country_cd
+        GROUP BY 1"""
+    )
+    assert sorted(by_hand) == [("JP", 1), ("KR", 2), ("US", 0)]
+    assert sorted(_duck(expand(sql, SNAPSHOT).sql)) == sorted(by_hand)
+
+
+def test_an_sql_that_lost_a_join_or_a_condition_is_no_answer(monkeypatch):
+    def without_its_joins(view, relation):
+        relation.replace(sqlglot.exp.Subquery(this=view, alias=relation.args["alias"]))
+
+    nested = f"{_HEAD} {_COUNTRY} LEFT OUTER JOIN {_SALES} JOIN {_USERS} ON {_OVER_3} ON {_SAME}"
+    nested += ' GROUP BY r1."country_cd"'
+    expand(nested, SNAPSHOT)
+    monkeypatch.setattr(ontop_rows, "read_instead", without_its_joins)
+    expand(ONTOP_SUM, SNAPSHOT)  # nothing of it was on the relation
+    with pytest.raises(ExpandError):
+        expand(nested, SNAPSHOT)
 
 
 def test_the_expanded_view_reads_only_the_columns_ontops_sql_reads():

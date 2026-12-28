@@ -127,6 +127,32 @@ def test_ontops_sql_through_the_join_expands_to_its_group_alone():
     assert sorted(loaded(SNAPSHOT, ROWS).sql(duck).fetchall()) == [("Alpha", 15.0), ("Beta", 1.0)]
 
 
+def test_a_join_written_inside_the_join_to_the_dictionary_is_kept():
+    """Of each sale, the sales over 3 of its market by the group's codes: the join of the
+    two stands on the dictionary's side of the outer join, and its condition with it."""
+    of = f'"{relation_schema(SNAPSHOT)}"."{{}}" {{}}'.format
+    sales, codes, others = (
+        of("dw__sales", "r1"),
+        of(via_relation_name(MARKET), "r2"),
+        of("dw__sales", "r3"),
+    )
+    sql = (
+        f'SELECT r1."txn_id" AS "t", COUNT(r2."cd") AS "n" FROM {sales} LEFT OUTER JOIN {codes} '
+        f'JOIN {others} ON (r3."market_cd" = r2."cd" AND r3."amt" > 3) '
+        f'ON r1."market_cd" = r2."cd" GROUP BY r1."txn_id"'
+    )
+    by_hand = """SELECT s.txn_id, count(d.cd) FROM dw.sales s LEFT JOIN (
+        SELECT c.cd FROM meta.codes c JOIN dw.sales o ON o.market_cd = c.cd
+        WHERE c.grp_cd = 'G1' AND o.amt > 3) d ON d.cd = s.market_cd GROUP BY 1"""
+    read, hand = (
+        sorted(loaded(SNAPSHOT, ROWS).sql(duck).fetchall())
+        for text in (expand(sql, SNAPSHOT).sql, by_hand)
+        for duck in sqlglot.transpile(text, read="trino", write="duckdb")
+    )
+    assert hand == [("t1", 2), ("t2", 2), ("t3", 0), ("t4", 0)]
+    assert read == hand
+
+
 def test_ontop_is_told_the_joins_key_on_the_relation_and_the_model_what_it_reads():
     relations = {r["name"][1]: r for r in db_metadata(SNAPSHOT)["relations"]}
     via = relations[f'"{via_relation_name(MARKET)}"']

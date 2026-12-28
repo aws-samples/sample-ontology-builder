@@ -48,7 +48,7 @@ from core.knowledge.sql import (
     typed,
 )
 from core.query.exact_numbers import DECIMAL, NumberKinds, column_types
-from core.sqltree import DIALECT, Names, all_of, cast, fragment, render
+from core.sqltree import DIALECT, Names, all_of, cast, fragment, read_instead, render
 from core.sqltree import column as col
 from core.sqltree import table as table_ref
 
@@ -612,8 +612,11 @@ def expand(
     (`asked`: query/sparql.py asked_periods; the rule for periods, `pin_for`);
     ExpandError when it names a relation of another version, or one this knowledge does
     not map. SQL naming none is as it was. Its numbers are read as numbers (_as_numbers),
-    its decimals as the values they cast (_decimals_kept)."""
+    its decimals as the values they cast (_decimals_kept). Every join and condition it
+    wrote is in what runs, or it is no answer: a view takes one relation's place and
+    nothing else, and an SQL that lost one counts other rows without a word."""
     tree = sqlglot.parse_one(sql, dialect=DIALECT)
+    written = list(tree.find_all(exp.Join, exp.Where, exp.Having))
     numbers = _as_numbers(tree)
     ours = relation_schema(snapshot).lower()
     tables = {relation_name(t).lower(): (t, False) for t in mapped_tables(snapshot)}
@@ -650,8 +653,7 @@ def expand(
                 raise ExpandError(
                     f"Ontop의 SQL이 {via.parent_table}에 없는 컬럼을 읽습니다: {', '.join(unknown)}"
                 )
-            named = exp.TableAlias(this=exp.to_identifier(alias))
-            relation.replace(exp.Subquery(this=via_view(snapshot, via, read, names), alias=named))
+            read_instead(via_view(snapshot, via, read, names), relation)
             continue
         table, newest = tables[relation.name.lower()]
         known = set(view_columns(snapshot, table))
@@ -667,8 +669,10 @@ def expand(
             said[(pin.note, pin.params)] = None
         if pin is not None and pin.covered:
             said[pin.covered] = None
-        named = exp.TableAlias(this=exp.to_identifier(alias))
-        relation.replace(exp.Subquery(this=view, alias=named))
+        read_instead(view, relation)
         read_tables[table.id] = table
     _decimals_kept(tree, snapshot)
+    here = {id(node) for node in tree.walk()}
+    if any(id(node) not in here for node in written):
+        raise ExpandError("Ontop의 SQL이 쓴 조인이나 조건이 실행할 SQL에 남아 있지 않습니다.")
     return Expanded(render(tree), tuple(read_tables.values()), tuple(said))
