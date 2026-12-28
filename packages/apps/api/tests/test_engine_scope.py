@@ -168,6 +168,44 @@ def test_a_row_rule_is_held_by_a_table_the_person_may_not_read_themselves():
     assert len(ran) == 1
 
 
+def test_a_table_read_twice_runs_as_the_kept_rows_in_both_places():
+    """A sale that corrects an earlier one, in SQL written for a person kept to store 1: what runs
+    names the sales twice, and each time as theirs alone."""
+    import sqlglot
+    from sqlglot import exp
+    from test_query_semantics import column, join, table
+    from test_query_semantics import snapshot as made
+
+    from core.query.firewall import visible
+    from core.query.row_scope import RowScope
+
+    of = ("sale", "corrects", "till")
+    whole = made(
+        [
+            table("dw.sales", [column(c, "int", "identifier") for c in of]),
+            table("dw.tills", [column(c, "int", "identifier") for c in ("till", "store")]),
+        ],
+        [
+            join("dw.sales", "dw.tills", ("till", "till")),
+            join("dw.sales", "dw.sales", ("corrects", "sale")),
+        ],
+    )
+    there = {"source_id": "source-0000000000w1"}
+    whole = whole.model_copy(update={"tables": [t.model_copy(update=there) for t in whole.tables]})
+    held, ran = runner(source())
+    scope = DataScope(rows=(RowScope(values=frozenset({"1"}), table="dw.tills", column="store"),))
+    run = QuestionRunner.sql_runner(held, "p", visible(whole, scope), scope)
+
+    run("dw.sales", "SELECT a.sale FROM dw.sales a JOIN dw.sales b ON a.corrects = b.sale")
+
+    [(sql, _)] = ran
+    read = [*sqlglot.parse_one(sql, dialect="trino").find_all(exp.Table)]
+    assert sorted(t.name for t in read) == ["sales", "sales", "tills", "tills"]
+    for sales in (t for t in read if t.name == "sales"):
+        kept = sales.find_ancestor(exp.Select).args["where"].sql(dialect="trino")
+        assert kept.startswith('WHERE "till" IN (SELECT') and "IN ('1')" in kept
+
+
 def test_a_person_with_no_table_scope_runs_as_before():
     held, ran = runner(source())
 

@@ -90,6 +90,8 @@ The two IDs in the example are placeholders for the `rental` and `customer` tabl
 
 A row rule holds whatever else the member's scope leaves out. Whose a rental is, is said by its copy and its staff, so those two tables are read for the rule even though the member may not read them.
 
+Some relationships do not say whose a row is: one by two columns at once, or a circle, where two tables refer to each other. A table that a rule reaches through one of those is out of the member's view, and so is every table that refers to it. A relationship of a table with itself, such as a rental that takes the place of an earlier one, hides nothing. The table's other relationships say whose its rows are, and a query that reads the table twice reads only the member's rows in both places. The number of an earlier row that belongs to someone else can still stand in the later row, but the earlier row itself is not shown.
+
 A rule can lose what it is about: the concept is removed, or the table or column is gone from the knowledge. What the rule kept the member from is then no longer known, so the member reads no data until the owner sets the rule again. `GET /projects/{project_id}/members` lists such rules in `rows_unheld`. A rule about a concept that was merged into another follows it there.
 
 A name the knowledge does not hold is refused with 422. Each change is logged as `access.scope_changed` with the IDs of the actor and the member.
