@@ -5,7 +5,7 @@ import random
 import re
 
 from core.query.linking import said
-from core.query.names_said import Names, said_at
+from core.query.names_said import Names, said_alone, said_at, spellings
 
 
 def test_any_of_many_names_is_said_where_one_of_them_is():
@@ -88,3 +88,30 @@ def test_a_name_written_onto_more_letters_is_a_part_of_a_longer_word():
     assert not names.joined("영업일의 영업 부서")
     assert said_at("영업일", "영업일은 월 영업일 수, 영업 일정") == [(0, 3), (7, 10)]
     assert said_at("영업 이익", "총 영업이익과 영업  이익") == [(2, 6), (8, 14)]
+
+
+def test_a_name_that_is_only_a_part_of_a_longer_one_is_not_what_a_text_says():
+    """A written-off repair is not said to be "off", nor "손실처리한" to be "처리": each name is
+    another, whether a text writes it in one word or in two, and of one or of many."""
+    names = {"off", "written-off", "Refund", "Loss", "처리", "손실 처리", "취소", "기 취소"}
+    names |= {"処理", "貸倒 処理", "\uff76\uff70\uff84\uff9e"}
+    for text, said_there in {
+        "the written-off repairs, one WRITTEN  OFF late": {"writtenoff"},
+        "called off, then writtenoff": {"off", "writtenoff"},
+        "Refunds of a month, prefunded, offered": {"refunds"},
+        "LOSSES, and no Lossless one": {"losses"},
+        "손실 처리한 수리와 손실처리된 수리": {"손실처리"},
+        "처리한 뒤에 손실 처리한 수리": {"처리", "손실처리"},
+        "기취소한 건": {"기취소"},
+        "취소한 건": {"취소"},
+        "貸倒処理した修理": {"貸倒処理"},
+        "処理した後の貸倒 処理": {"処理", "貸倒処理"},
+        "\u30ab\u30fc\u30c9の支払い": {"\u30ab\u30fc\u30c9"},
+        "": set(),
+    }.items():
+        assert said_alone(names, text) == said_there, text
+    assert said_alone([], "written-off") == set()
+    for name in names:
+        assert said_alone(names, name) <= spellings(name), name
+    assert spellings("Write-off") & spellings("write offs")
+    assert spellings("손실 처리") == {"손실처리"}

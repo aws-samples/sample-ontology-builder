@@ -16,8 +16,12 @@ from application.documents.document_store import (
 from application.documents.statement_bearings import bearings_key
 from application.knowledge.document_definitions import counted_with
 from application.knowledge.expansion_store import InMemoryExpansionRepository
-from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
-from core.knowledge.model import ValueLabel
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    ReadCalculation,
+    held_in_view,
+)
+from core.knowledge.model import Concept, ConceptBinding, ValueLabel
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
@@ -278,6 +282,167 @@ def test_a_calculation_keeps_the_documents_something_of_it_is_taken_from(
     labelled = snapshot([table("dw.lines", [column("amount", "double", "measure"), kind])])
     [found, *_] = reader(labelled, stated, records)
     assert found.calculation.taken_from == (["manual"] if is_ruled else [])
+
+
+# What the guide calls a code, what a manual does, and a part of that name; the figure's words, made
+# of the first or of the second; and a rule of the guide's with either.
+CALLED = {
+    "en": (
+        ("closed at the desk", "written-off", "off"),
+        "What the repairs brought in, the {} ones left out.",
+        "Of repairs {}, none is counted.",
+    ),
+    "ko": (
+        ("창구에서 닫음", "손실 처리", "처리"),
+        "{}한 수리를 뺀 수리비의 합.",
+        "{}한 수리는 세지 않는다.",
+    ),
+    "ja": (
+        ("窓口で終了", "貸倒処理", "処理"),
+        "{}した修理を除いた修理料金の合計。",
+        "{}した修理は数えない。",
+    ),
+}
+
+
+def naming(name: str, document: str, code: str = "R", **at: str) -> DocumentDefinition:
+    """What a document calls a code, in its list of them."""
+    labels = [{**KIND, **at, "value": code, "label": name}]
+    read = {"structure": {"mapped": True, "code_labels": labels}, "document_id": document}
+    return said(code, f"{code}: {name}", candidate_id=f"n-{document}-{code}", **read)
+
+
+@pytest.mark.parametrize("lang", CALLED)
+@pytest.mark.parametrize(
+    ("guide", "manual", "written", "taken"),
+    [
+        # The guide calls it another thing than the words do: what it is, the manual alone says.
+        (0, 1, 1, ["manual"]),
+        (2, 1, 1, ["manual"]),
+        (1, 2, 2, ["manual"]),
+        # The words say what the guide calls it, or the guide says it as the manual does.
+        (0, 1, 0, []),
+        (1, 0, 1, []),
+        (1, 2, 1, []),
+        (1, 1, 1, []),
+        # They say neither: it may be the manual's.
+        (0, 2, 1, ["manual"]),
+    ],
+)
+def test_a_code_is_taken_from_the_document_that_calls_it_what_the_words_do(
+    reader, monkeypatch, lang, guide, manual, written, taken
+):
+    """The guide has a name for the code, and leaves out what only the manual says it is: the query
+    without the code was given to who reads the guide alone (2026-12-28)."""
+    names, words, _ = CALLED[lang]
+    d = figure(LINES[lang][0], words.format(names[written]))
+    d = d.model_copy(update={"named": [("dw.lines", "amount")]})
+    own, theirs = naming(names[guide], "guide"), naming(names[manual], "manual")
+    for of in ("guide", "manual"):
+        ruled(reader, of, {})
+    readings(monkeypatch, "R")
+    records = registered([d, own, theirs])
+    [found, *_] = reader(KNOWN, [d, own], records)
+    assert found.calculation.held is not None and found.calculation.taken_from == taken
+
+    def given(*documents: str) -> ReadCalculation | None:
+        held = [found, own, theirs]
+        _, seen = held_in_view(KNOWN, held, whole=False, reads=documents.__contains__)
+        return next(x for x in seen if x.word == d.word).calculation
+
+    assert given("guide", "manual") == found.calculation
+    assert given("guide") == (None if taken else found.calculation)
+    # Read once more, no model is asked, and it is what it was.
+    [again, *_] = reader(KNOWN, [d, own], records)
+    assert again.calculation == found.calculation
+    # The manual says so whatever was decided of its list of codes.
+    [found, *_] = reader(KNOWN, [d, own], registered([d, own, theirs], theirs.candidate_id))
+    assert found.calculation.taken_from == taken
+
+
+@pytest.mark.parametrize("lang", CALLED)
+def test_a_code_is_taken_from_nobody_where_a_rule_it_carries_out_says_what_its_document_calls_it(
+    reader, monkeypatch, lang
+):
+    """The definition's sentence leaves nothing out, and a rule of the guide's does, by the guide's
+    own name of the code or by the manual's; one the calculation does not carry out says no
+    more of the code than any other sentence."""
+    (guide, manual, _), _, rule = CALLED[lang]
+    word, says, *_ = LINES[lang]
+    d = figure(word, says)
+    own, theirs = naming(guide, "guide"), naming(manual, "manual")
+    ruled(reader, "manual", {})
+    for name, carried, taken in (
+        (guide, [1], []),
+        (manual, [1], ["manual"]),
+        (guide, [], ["manual"]),
+        # Read before it was kept which of them it carries out: any of them may be.
+        (guide, None, []),
+    ):
+        ruled(reader, "guide", {rule.format(name): word}, says)
+        held = by_code(d, "R", carried=carried)
+        monkeypatch.setattr(module.dc, "read", lambda *_, held=held: held)
+        reader.files.items = {
+            k: v for k, v in reader.files.items.items() if "/calculations/" not in k
+        }
+        [found, *_] = reader(KNOWN, [d, own], registered([d, own, theirs]))
+        assert found.calculation.taken_from == taken, (name, carried)
+
+
+@pytest.mark.parametrize("lang", CALLED)
+def test_a_code_is_named_by_the_figure_s_own_word_or_by_one_it_is_made_of(
+    reader, monkeypatch, lang
+):
+    """A figure's word ("환불액") says what the guide calls the code ("환불"); and the words of
+    another of the guide's that it names are of those it is made of."""
+    (guide, manual, _), words, _ = CALLED[lang]
+    word, says, line, _ = LINES[lang]
+    refund = {"en": "refund", "ko": "환불", "ja": "返金"}[lang]
+    lost = figure(line, words.format(guide))
+    of_lost = {"en": f"{line}s, a day.", "ko": f"하루의 {line}.", "ja": f"一日の{line}。"}[lang]
+    readings(monkeypatch, "R")
+    for name, d, beside, taken in (
+        (refund, figure(word, says), [], []),
+        (guide, figure(word, says), [], ["manual"]),
+        (guide, figure(word, of_lost), [lost], []),
+        (guide, figure(word, of_lost), [], ["manual"]),
+    ):
+        for of in ("guide", "manual"):
+            ruled(reader, of, {})
+        stated = [d, *beside, naming(name, "guide")]
+        [found, *_] = reader(KNOWN, stated, registered([*stated, naming(manual, "manual")]))
+        assert found.calculation.taken_from == taken, (name, d.meaning)
+
+
+def test_what_a_document_calls_a_shop_is_taken_from_it_wherever_its_number_is_read(
+    reader, monkeypatch
+):
+    """The manual lists the shops by their numbers; the figure reads the number a line has of its
+    shop, which the catalog names as the manual does."""
+    shops = table("dw.shops", [column("shop", "string", "identifier")])
+    lines = KNOWN.tables[0]
+    lines = lines.model_copy(update={"columns": [*lines.columns, *shops.columns]})
+    of = [("dw.shops", True), ("dw.lines", False)]
+    bindings = [ConceptBinding(table=t, columns=["shop"], identity=its) for t, its in of]
+    shop = Concept(name="Shop", label="Shop", bindings=bindings)
+    known = snapshot([lines, shops]).model_copy(update={"concepts": [shop]})
+    d = figure("Harbour takings", "What the Harbour shop took.")
+    at = {"table": "dw.shops", "column": "shop"}
+    for of_shop in ("guide", "manual"):
+        ruled(reader, of_shop, {})
+
+    def read(*_) -> ReadCalculation:
+        held = by_code(d, "1")
+        held.held["condition"] = {**held.held["condition"], "column": "shop"}
+        return held
+
+    monkeypatch.setattr(module.dc, "read", read)
+    named = naming("Harbour", "manual", "1", **at)
+    [found] = reader(known, [d], registered([d, named]))
+    assert found.calculation.taken_from == ["manual"]
+    own = naming("Harbour", "guide", "1", **at)
+    [found, *_] = reader(known, [d, own], registered([d, own, named]))
+    assert found.calculation.taken_from == []
 
 
 def test_one_that_reads_yet_another_code_each_time_holds_nothing(reader, monkeypatch):

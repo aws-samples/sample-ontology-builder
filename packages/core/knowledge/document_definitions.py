@@ -1774,24 +1774,30 @@ def _labels_of_the_concept(
     rental's copy's): named for the store, not for one column of it, so a breakdown read
     through another relation (route_rules) shows them too. A column labelled already
     keeps its own."""
-    columns: dict[str, list[tuple[str, str]]] = defaultdict(list)
-    of: dict[tuple[str, str], str] = {}
-    for concept in snapshot.concepts:
-        for b in concept.bindings:
-            if b.aligned and len(b.columns) == 1:
-                key = f"{concept.name}\x00{b.identity_scope}"
-                columns[key].append((b.table, b.columns[0]))
-                of[(b.table, b.columns[0])] = key
+    alike = columns_of_one_key(snapshot)
     for place, labels in list(given.items()):
-        held = of.get(place)
-        if held is None:
-            continue
-        for other in columns[held]:
+        for other in alike.get(place, ()):
             if other in given:
                 continue
             given[other] = dict(labels)
             for value in labels:
                 called[(*other, value)] = list(called.get((*place, value), []))
+
+
+def columns_of_one_key(
+    snapshot: KnowledgeSnapshot,
+) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """By each column holding a concept's key, all that hold it alike: a value of one is the
+    same thing in every one."""
+    columns: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+    of: dict[tuple[str, str], tuple[str, str]] = {}
+    for concept in snapshot.concepts:
+        for b in concept.bindings:
+            if b.aligned and len(b.columns) == 1:
+                at = (b.table, b.columns[0])
+                of[at] = (concept.name, b.identity_scope)
+                columns[of[at]].append(at)
+    return {at: columns[key] for at, key in of.items()}
 
 
 def _with_aliases(label: str, aliases: list[str]) -> str:

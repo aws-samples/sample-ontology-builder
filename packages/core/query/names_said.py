@@ -9,6 +9,7 @@ code, a value as a column stores it, is a name too, but one of three Latin lette
 only as it is written, small or capital ("IN", in no sentence's "in")."""
 
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable
 from functools import cached_property, lru_cache
@@ -154,3 +155,36 @@ def said_at(word: str, text: str) -> list[tuple[int, int]]:
 @lru_cache(maxsize=64)
 def names_said(names: frozenset[str], codes: frozenset[str] = frozenset()) -> Names:
     return Names(names, codes)
+
+
+# Between two letters a hyphen is how a name is spelt, as a space is (written-off, written off).
+_HYPHEN = re.compile(r"(?<=[^\W\d_])[-\u2010\u2011](?=[^\W\d_])")
+
+
+def _spelt(text: str) -> str:
+    return " ".join(_HYPHEN.sub(" ", unicodedata.normalize("NFKC", text)).casefold().split())
+
+
+def _forms(name: str) -> list[str]:
+    """A name as a text may write it: in Latin letters, one of many ("write-offs") too."""
+    name = _spelt(name)
+    return [name + end for end in ("", "s", "es")] if in_latin(name) else [name]
+
+
+def spellings(name: str) -> set[str]:
+    """A name as `said_alone` tells it from another: its case, width, hyphens and spacing aside."""
+    return {form.replace(" ", "") for form in _forms(name)}
+
+
+def said_alone(names: Iterable[str], text: str) -> set[str]:
+    """What a text says of the names, each as `spellings` has it: not one that it writes only
+    within a longer one of them ("처리" of "손실처리한", "off" of "written-off"), which is another
+    name."""
+    forms = {form for name in names for form in (*_forms(name), *spellings(name))}
+    text = _spelt(text)
+    places = {*names_said(frozenset(forms)).places(text)}
+    return {
+        text[a:b].replace(" ", "")
+        for a, b in places
+        if not any(c <= a and b <= d and (c, d) != (a, b) for c, d in places)
+    }

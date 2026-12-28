@@ -89,7 +89,13 @@ from core.documents.definition_rules import (
 from core.documents.given_rules import plain
 from core.documents.model import Document, DocumentAnalysis
 from core.documents.open_answers import Pool, Said
-from core.knowledge.codes_told import Place, places_read, places_told
+from core.knowledge.codes_told import (
+    Place,
+    named_by_others,
+    names_told,
+    places_read,
+    places_told,
+)
 from core.knowledge.columns_told import columns_named, columns_told, with_columns_told
 from core.knowledge.date_parts import own_places
 from core.knowledge.document_definitions import (
@@ -114,6 +120,7 @@ from core.query import document_calculation as dc
 from core.query.definition_choice import definitions_said
 from core.query.definition_meaning import one_of_documents, tells_rows
 from core.query.document_held import minted
+from core.query.names_said import said_alone
 from core.query.plan.same_rows import Chain
 from core.query.read_again import standing
 from core.web.structured import CODE_TIERS
@@ -605,15 +612,32 @@ class CalculationReader:
             another thing of a column now is as one that rules otherwise now."""
             return with_those(looked_for, {at for each in held for at in columns_elsewhere(each)})
 
-        def named_elsewhere(held: Any) -> set[str]:
-            """The other documents that alone say what a code of a calculation is: neither this
-            one names it nor the catalog its column's (with_document_labels); and those that
+        @cache
+        def naming() -> tuple[dict[Place, dict[str, set[str]]], set[str]]:
+            """What each document calls each code, and all of those names."""
+            told = names_told(snapshot, [*definitions, *others, *beside])
+            return told, set().union(*(those for by in told.values() for those in by.values()))
+
+        def made_of(one: _Asked, read: ReadCalculation) -> str:
+            """The words a calculation is made of: the definition's, those of each it names, and
+            the rules it carries out."""
+            words = [w for o in (one.d, *one.named) for w in (o.word, dc.own_words(o))]
+            rules = enumerate(with_rules[id(one.d)].rules, 1)
+            words += [r.words() for n, r in rules if read.carried is None or n in read.carried]
+            return "\n".join(words)
+
+        def named_elsewhere(one: _Asked, read: ReadCalculation) -> set[str]:
+            """The other documents that say what a code of a calculation is, where this one does not
+            (named_by_others) nor the catalog of its column's (with_document_labels); and those that
             say of a column of it what this one does not."""
-            found = columns_elsewhere(held)
-            for at in places_read(held):
-                those = {by for by, _ in telling().get(at, ())} if len(at) > 1 else set()
-                if document not in those and at[:2] not in labelled_itself():
-                    found |= those
+            found = columns_elsewhere(read.held)
+            told, every = naming()
+            codes = {at for at in places_read(read.held) if at in told}
+            if codes := {at for at in codes if at[:2] not in labelled_itself()}:
+                words = made_of(one, read)
+                said = said_alone(every, words)
+                for at in codes:
+                    found |= named_by_others(told[at], document, at[-1], words, said)
             return found
 
         def defined_elsewhere(named: list[DocumentDefinition]) -> set[str]:
@@ -792,7 +816,7 @@ class CalculationReader:
                 return False
             if result.held is not None:
                 its = with_rules[id(one.d)]
-                told = sorted(named_elsewhere(result.held))
+                told = sorted(named_elsewhere(one, result))
                 of = [*(carried_from(its, result) | answered_by(one) | dict.fromkeys(told))]
                 words = sorted(defined_elsewhere(one.named) - {*of})
                 now = {**with_tellers(its.looked_for, result.held), "carried": None, "asked": []}
