@@ -1180,18 +1180,18 @@ def uncomputed_formulas(
     used_terms a reading given the document's words as a term (document_terms) lists
     (_says_it_read), or when it reads each JSON field its words name by its key ("engauth <
     0.3 and tempinteractpat = 'Automated'": _fields_named), never refused for one it does
-    not (a key is a word prose says too). One of those that is no figure and is built on none
-    is asked of once (Uncomputed.once), but where its words write a number, a limit of its
-    class the spec may leave out. One whose word is the catalog's own name of a column, a JSON
-    field or a group of fields (_describes) is the document's words on that column: held to
-    nothing. A document's rules, asked by its name (DocumentDefinition.rules), are computed
-    whole or not at all: by every column and every number they name, the spec saying it read
-    them. One the spec refers to by id (with_document_held) is computed by the code as it is
-    held, whatever else its words name (the column its rows are grouped by, a table), and so
-    is the figure it is computed as by a metric that is the same, or written out by hand
-    (metrics_told.as_documented). One whose word a metric defines otherwise, undecided, is no
-    more the word than the metric is: a spec that computes the metric, or asks
-    which is meant, is not refused for it (definition_choice)."""
+    not (a key is a word prose says too). One of those that says nothing the code can hold a
+    spec to (_computed) is asked of once (Uncomputed.once). One whose word is the catalog's own
+    name of a column, a JSON field or a group of fields (_describes) is the document's words on
+    that column: held to nothing. A document's rules, asked by its name
+    (DocumentDefinition.rules), are computed whole or not at all: by every column and every
+    number they name, the spec saying it read them. One the spec refers to by id
+    (with_document_held) is computed by the code as it is held, whatever else its words name
+    (the column its rows are grouped by, a table), and so is the figure it is computed as by a
+    metric that is the same, or written out by hand (metrics_told.as_documented). One whose
+    word a metric defines otherwise, undecided, is no more the word than the metric is: a spec
+    that computes the metric, or asks which is meant, is not refused for it
+    (definition_choice)."""
     from core.query.document_held import document_id, document_ids
     from core.query.metrics_told import as_documented
     from core.query.told_parts import spec_lacks
@@ -1239,11 +1239,25 @@ def uncomputed_formulas(
         if fields and all(n & read for n in fields):
             continue
         if not _says_it_read(used, d, canon):
-            words = [p for e in on for p in e.parts]
-            limit = any(c.isnumeric() for p in words for c in p.meaning)
-            once = not (limit or any(map(figured, words)))
-            found.append(Uncomputed(d, once=once, itself=_said_itself(snapshot, d, asked_for)))
+            itself = _said_itself(snapshot, d, asked_for)
+            found.append(Uncomputed(d, once=not _computed(on, itself), itself=itself))
     return found
+
+
+def _computed(on: Sequence[DocumentDefinition], itself: bool) -> bool:
+    """Whether what a definition is built on (`on`, itself among them) says what the code can
+    hold a spec to: how a number is computed, by its words or by the calculation read of them; a
+    limit its words write; and, where the question says its word `itself`, the rows of a class
+    (ReadCalculation.held)."""
+    words = [p for d in on for p in d.parts]
+    read = {
+        (d.calculation.held or {}).get("kind") for d in [*on, *words] if d.calculation is not None
+    }
+    if any(map(figured, words)) or read & {"figure", "measures"}:
+        return True
+    return any(c.isnumeric() for p in words for c in p.meaning) or (
+        itself and bool(read & {"condition", "classes"})
+    )
 
 
 def _said_itself(snapshot: KnowledgeSnapshot, d: DocumentDefinition, question: str) -> bool:

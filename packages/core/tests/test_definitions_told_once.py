@@ -14,6 +14,7 @@ import pytest
 
 from core.knowledge.document_definitions import (
     DocumentDefinition,
+    ReadCalculation,
     for_questions,
     formulas,
     together,
@@ -26,7 +27,9 @@ from core.query.definition_choice import (
     formula_repair,
     uncomputed_formulas,
 )
+from core.query.document_held import document_id
 from core.query.engines import ReplayEngine
+from core.query.held import HeldDefinition
 from core.query.spec import QuerySpec
 
 sys.path.append(str(Path(__file__).parent))
@@ -307,6 +310,56 @@ def test_a_figure_or_a_limit_left_out_is_refused_once_told(ration, model, large)
             found, given = _asked(question, shot, *before, _spec(), _spec(definition.word))
             assert (found.rows, len(given)) == ([["2"]], 2 + len(before)), found.message
             assert "sent_back.formula_uncomputed" in _codes(found)
+
+
+# A place and a figure whose words write no number, each read onto the catalog: the rows of the one
+# and the calculation of the other are the code's to hold a spec to.
+SHADED = _written(
+    "그늘 전시장", "그늘 전시장은 지붕이 있는 곳이다.", names=("shaded hall", "日陰の展示場")
+)
+PER_FEED = _written(
+    "한 끼 양", "한 끼 양은 준 물을 먹이를 준 횟수로 나눈 것이다.", names=("meal size", "一食の量")
+)
+OF_SHADED = {
+    "kind": "condition",
+    "condition": {"table": FEEDINGS, "column": "hall", "op": "in", "value": ["E1", "T1"]},
+}
+OF_PER_FEED = {
+    "kind": "measures",
+    "measures": [
+        {"label": "litres", "aggregation": "sum", "table": FEEDINGS, "column": "litres"},
+        {"label": "feedings", "aggregation": "count", "table": FEEDINGS},
+        {"label": "meal", "derive": {"op": "ratio", "of": 0, "other": 1}},
+    ],
+}
+READ = [
+    ("그늘 전시장의 급여는 몇 번이야?", "가려진 곳의 급여는 몇 번이야?", "한 끼 양은?"),
+    ("How often did a shaded hall feed?", "How often did a covered place feed?", "The meal size?"),
+    ("日陰の展示場の給餌は何回?", "屋根付き場所の給餌は何回?", "一食の量は?"),
+]
+
+
+def _read(d: DocumentDefinition, form: dict) -> DocumentDefinition:
+    whole = {"table": FEEDINGS, "whole": True, "term": d.word, "words": d.meaning, **form}
+    held = HeldDefinition.model_validate({"id": document_id(d.document_id, d.word), **whole})
+    calculation = ReadCalculation(held=held.model_dump(mode="json"))
+    return d.model_copy(update={"calculation": calculation})
+
+
+@pytest.mark.parametrize(("shaded", "covered", "meal"), READ, ids=IN_THREE)
+def test_what_the_code_holds_the_calculation_of_is_refused_once_told(shaded, covered, meal):
+    """A class whose rows are read of its words, and a figure read of them though nothing says it is
+    one: a spec that leaves either out answered another question. The class stands untold only
+    where the question says another name of its concept."""
+    names = ["shaded hall", "日陰の展示場", "가려진 곳", "covered place", "屋根付き場所"]
+    concept = Concept(name="shaded", label="그늘 전시장", synonyms=names)
+    shot = _held(_read(SHADED, OF_SHADED), _read(PER_FEED, OF_PER_FEED), concepts=[concept])
+    for question, d in ((shaded, SHADED), (meal, PER_FEED)):
+        found, given = _asked(question, shot, _spec(filters=[]))
+        assert (found.rows, len(given), _refused(found)) == ([], 2, ["gate.definition.formula"])
+        assert d.meaning in given[1] and _FORMULA_REPAIR.split("\n")[0] in given[1]
+    found, given = _asked(covered, shot, _spec(filters=[]))
+    assert (found.rows, len(given)) == ([["4"]], 1), found.message
 
 
 def test_only_what_its_writer_was_told_of_stands():
