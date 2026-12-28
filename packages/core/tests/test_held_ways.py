@@ -12,7 +12,7 @@ from oracle.engine import differ
 from test_left_empty_told import Writes
 from test_query_semantics import _ran, column, join, loaded, on_duck, snapshot, table
 
-from core.knowledge.model import TermKnowledge
+from core.knowledge.model import MetricKnowledge, TermKnowledge
 from core.query.answer import answer
 from core.query.engines import ReplayEngine
 from core.query.held import HeldDefinition, class_id, held_id
@@ -156,6 +156,35 @@ def test_a_definition_is_read_from_its_own_things_whichever_rows_are_counted(joi
     side = [{"table": OFFICES.id, "column": "side", "label": "side", "via": [OF_OFFICE.id]}]
     by_side = asked(SENT_COUNT, dimensions=side, filters=its)
     assert answered(known, written(known, by_side, held)) == [("west", 2)]
+
+
+def test_a_definition_is_read_so_of_the_rows_a_metric_counts():
+    """A measure that names a metric names no table: the rows are those of the metric's own."""
+    of_the_catalog = [
+        MetricKnowledge(
+            id=i,
+            name=i,
+            label=i,
+            table=t.id,
+            aggregation="count",
+            target_column=None,
+            time_column=None,
+            status="valid",
+        )
+        for i, t in (("taken-in", PARCELS), ("known-people", PEOPLE))
+    ]
+    known = world(SENT, OF_OFFICE, TAKEN_AT).model_copy(update={"metrics": of_the_catalog})
+    held = regular(known, GOLD, DESKS)
+    its = [{"definition": held.id}]
+    parcels, people = ({"metric": m.id, "label": m.label} for m in of_the_catalog)
+    # k1 and k2 are a regular's, by the office of who sent them, not by the one that took them in.
+    assert answered(known, written(known, asked(parcels, filters=its), held)) == [(2,)]
+    alone = {**parcels, "filters": its}
+    assert answered(known, written(known, asked(alone, people), held)) == [(2, 3)]
+    # Of its own table's metric it is placed as it was.
+    spec = asked(people, filters=its)
+    assert written(known, spec, held) == placed(spec, {held.id: held}).spec
+    assert answered(known, written(known, spec, held)) == [(1,)]
 
 
 def test_a_definition_counted_on_its_own_table_is_placed_as_it_was():
