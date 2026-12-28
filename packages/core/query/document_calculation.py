@@ -1046,17 +1046,35 @@ def read(
     if apart:
         return ReadCalculation(why="ambiguous_dependency", detail=apart)
     names: list[list[OtherName]] = []
+    last: list[dict[str, Any] | None] = []  # what each reading wrote last
 
     def ask(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
         wrote = _asked(client, model_id, shown, messages)
         if len(messages) == 1:  # another reading, and not one told what is wrong with it
             names.append([])
+            last.append(None)
         names[-1] += _names_in(wrote)
+        last[-1] = wrote
         return wrote
 
     found = _of_readings(ask, view, d, named, rules, headings or {}, read_rows, answers, kept)
     found.also_called = names_found(d.word, own_words(d), names)
+    if found.held is None:
+        found.carried = _not_unchanged(len(rules), last)
     return found
+
+
+def _not_unchanged(rules: int, wrote: Sequence[dict[str, Any] | None]) -> list[int]:
+    """Of so many rules, the numbers of those that not each of the readings says change nothing of
+    the definition: one a reading says nothing of may be all that it asks."""
+    said = [decoded((w or {}).get("rules"), overclosed=True) for w in wrote]
+    each = [
+        {u.get("n") for u in uses if isinstance(u, dict) and u.get("use") == "unchanged"}
+        if isinstance(uses, list)
+        else set()
+        for uses in said
+    ]
+    return [n for n in range(1, rules + 1) if not each or any(n not in of for of in each)]
 
 
 def _names_in(wrote: dict[str, Any] | None) -> list[OtherName]:
