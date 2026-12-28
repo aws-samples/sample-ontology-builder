@@ -1883,6 +1883,12 @@ def rows_in(
     else:
         mine, keys = tied(counted)
         theirs, its = tied(other.id, keys)
+    if beyond is not None and counted == other.id == beyond.table:
+        # By which of several relations they are its rows there the definition says. By which the
+        # rows a question counts are, nothing does (definition table rows_in.made).
+        asked = reading[0] if reading else spec
+        if _one_of_several(snapshot, asked, counted, subject_id) is None:
+            _tied(snapshot, counted, subject_id, None)
     held_by = other.id if beyond is None else beyond.table
     if its != keys and not _one_value(snapshot, counted, mine, held_by, theirs):
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)

@@ -10,6 +10,7 @@ import pytest
 from oracle.engine import differ
 from oracle.interpreter import TODAY, Undefined, interpret
 from test_query_semantics import column, join, snapshot, table
+from test_same_rows import measured
 
 from core.knowledge.model import MetricKnowledge
 from core.query.plan import compile_plan
@@ -630,3 +631,62 @@ def test_two_tables_are_each_read_by_their_own_date():
     for period in (april, of_month(APRIL, CHORES, "done_on"), of_month(APRIL, STAYS, "slept_on")):
         both = asked(CHORES, ONCE_BUSY, measures=[cost(), counted(STAYS)], **period)
         assert answered(both, knowledge, rows) == [(80, 2)]
+
+
+# ---- whose each of the rows is, of two relations ------------------------------------------
+
+
+def with_first(first: dict[int, int | None]) -> tuple:
+    """The stays with the hut each was first given (`first`, by its id) beside the hut it was in:
+    another relation to the same huts."""
+    columns = [column("first_id", "bigint", "identifier")]
+    tables = [
+        t.model_copy(update={"columns": [*t.columns, *columns]}) if t.id == STAYS else t
+        for t in KNOWN.tables
+    ]
+    before = join(STAYS, HUTS, ("first_id", "id")).model_copy(update={"id": "the hut before"})
+    rows = ROWS | {STAYS: [(*row, first.get(row[0])) for row in ROWS[STAYS]]}
+    return KNOWN.model_copy(update={"tables": tables, "joins": [*KNOWN.joins, before]}), rows
+
+
+# Four were first given hut 3, and one hut 1; the rest say none.
+MOVED = with_first({1: 3, 2: 3, 5: 3, 6: 3, 7: 1})
+
+
+def by(name: str, at_least: int = 2, **said) -> dict:
+    """That so many of the stays are of the row's hut by this one of their columns."""
+    limit = of_hut(">=", at_least, subject=HUTS, **said)
+    limit["thing_rows"]["having"]["by"] = {"table": STAYS, "column": name}
+    return limit
+
+
+def test_of_two_relations_the_rows_are_of_their_thing_by_the_one_named():
+    """Huts 1 (four) and 2 (three) by where they were slept in, 3 (four) by what was given first."""
+    for named, huts in (("hut_id", 2), ("first_id", 1)):
+        assert answered(asked(HUTS, by(named)), *MOVED) == [(huts,)]
+    either = {"any_of": [by("hut_id", 4), by("first_id")]}
+    assert answered(asked(HUTS, either), *MOVED) == [(2,)]
+    neither = {"none_of": [by("hut_id"), by("first_id")]}
+    assert answered(asked(HUTS, neither), *MOVED) == [(2,)]  # 4 and 5
+    classes = [labelled(("left", by("first_id")), otherwise="kept", of=HUTS)]
+    assert answered(asked(HUTS, dimensions=classes), *MOVED) == {"left": 1, "kept": 4}
+    # By the month of each hut's own building: in March hut 3 was given first to three of them.
+    of_month_ = by("first_id", **in_its_month(HUTS, "built_on"))
+    assert answered(asked(HUTS, {"any_of": [of_month_, IN_THE_SOUTH]}), *MOVED) == [(2,)]
+    unnamed = asked(HUTS, {"any_of": [of_hut(">=", 2), IN_THE_SOUTH]})
+    assert differ(MOVED[0], unnamed, MOVED[1]).refusal.startswith("rows_in.tie:")
+
+
+def test_by_which_relation_the_counted_rows_themselves_are_meant_is_not_guessed():
+    """The stays "of a hut that was left": of the one they were in, or of the one given first."""
+    for named in ("hut_id", "first_id"):
+        out = differ(MOVED[0], asked(STAYS, by(named)), MOVED[1])
+        assert out.kind == "refused_both" and out.refusal.startswith("rows_in.tie:")
+    # Where every stay was in the hut first given, there is one relation (same_rows).
+    many = {
+        HUTS: [(i, "north", None) for i in range(30)],
+        STAYS: [(i, i % 30, day(MARCH, 2), 1, "y", i % 30) for i in range(75)],
+    }
+    known = measured(MOVED[0], many)
+    assert known.same_rows
+    assert answered(asked(STAYS, by("first_id", 3)), known, many) == [(45,)]

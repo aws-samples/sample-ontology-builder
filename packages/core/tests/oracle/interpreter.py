@@ -539,7 +539,10 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # rows there is none of them, whatever the limit (present=false keeps it). Whose a row is may be
 # said by the row it belongs to (`by`: the lines of an order, by the order's customer): a column of
 # that row which is the subject's own key, or which a relation to that key is by. A row that
-# belongs to none, or to one that holds none there, is no one's. Refused: a `by` that says no
+# belongs to none, or to one that holds none there, is no one's. So may a column of the rows
+# themselves, the one meant of several relations to the subject (a trip's guide, not the one who
+# took over). A question that counts those very rows says of none of the relations that it means
+# it: refused, unless they are one (D50). Refused too: a `by` that says no
 # subject's own key; over several days of a snapshot any figure but the least, the most and how many
 # different ones (its state once a day, I8); a column or a `by` read from a daily snapshot on its
 # newest day, where the rows are read in days of their own (D30).
@@ -4504,6 +4507,8 @@ class Presence:
             return (data.value(other, r, by.table, by.column, by.via),)
 
         if counted == other:
+            if by.table == other:
+                self._joined(counted, subject)  # refused where two of its relations part
             return theirs, theirs
         if counted == subject:
             return lambda r: (r.get(own),), theirs
