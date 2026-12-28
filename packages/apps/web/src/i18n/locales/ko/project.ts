@@ -1056,7 +1056,7 @@ export default {
     periodHow: {
       'period.whole': '전체 기간',
       'period.latest': '최신 파티션',
-      'period.lag_unmeasured': '최신 파티션 (지연 미측정)',
+      'period.lag_unmeasured': '모든 파티션 (지연 미측정)',
       'period.partition_lag': '지연을 감안한 파티션',
       'period.partition_other': '다른 기준의 파티션',
       'scan.lag': '측정한 지연만큼 넓힌 파티션',

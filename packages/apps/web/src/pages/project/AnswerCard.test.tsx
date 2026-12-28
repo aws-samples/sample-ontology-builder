@@ -959,6 +959,26 @@ test('answer tools stay compact while the evidence window keeps the processing d
   expect(evidence.getByText('27 KB')).toBeVisible();
 });
 
+test.each([
+  [{ intent: 4800, query: 900 }, '1행 · 0.9초 · 27 KB 읽음'],
+  // An answer kept from before its time was measured: nothing stands where the time would.
+  [{}, '1행 · 27 KB 읽음'],
+])('the run is one line of what is known of it', (elapsed_ms, line) => {
+  const asked = question({
+    answer: {
+      ...answer,
+      engine: 'queryspec',
+      fallthrough: [],
+      spec: { measures: [], dimensions: [], period: null, reason: '', assumed_terms: [] },
+      elapsed_ms,
+      scanned_bytes: 27 * 1024,
+    },
+  });
+  render(<AnswerExplorer open initialTab="process" question={asked} onClose={() => {}} />);
+  const panel = screen.getByRole('tabpanel');
+  expect(panel.querySelector('.pipeline-run')).toHaveTextContent(line);
+});
+
 test('a question that stopped is said so in the reader language and can be asked again', async () => {
   const { default: userEvent } = await import('@testing-library/user-event');
   const asked: string[] = [];

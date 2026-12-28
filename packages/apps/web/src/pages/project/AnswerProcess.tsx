@@ -240,8 +240,8 @@ export function AnswerProcess({
                 defaultOpen
               >
                 <p className="pipeline-run">
-                  <strong>{t('evidence.rows', { count: answer.rows.length })}</strong> ·{' '}
-                  {seconds(answer.elapsed_ms.query)}
+                  <strong>{t('evidence.rows', { count: answer.rows.length })}</strong>
+                  {answer.elapsed_ms.query != null && ` · ${seconds(answer.elapsed_ms.query)}`}
                   {answer.scanned_bytes != null
                     ? t('evidence.read', { bytes: formatBytes(answer.scanned_bytes) })
                     : ''}

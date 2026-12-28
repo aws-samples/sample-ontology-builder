@@ -1098,7 +1098,7 @@ export default {
     periodHow: {
       'period.whole': 'The whole period',
       'period.latest': 'The newest partition',
-      'period.lag_unmeasured': 'The newest partition (lag not measured)',
+      'period.lag_unmeasured': 'Every partition (lag not measured)',
       'period.partition_lag': 'Partitions allowing for the lag',
       'period.partition_other': 'Partitions by another key',
       'scan.lag': 'Partitions widened by the measured lag',

@@ -1062,7 +1062,7 @@ export default {
     periodHow: {
       'period.whole': '全期間',
       'period.latest': '最新パーティション',
-      'period.lag_unmeasured': '最新パーティション (遅延未測定)',
+      'period.lag_unmeasured': 'すべてのパーティション (遅延未測定)',
       'period.partition_lag': '遅延を考慮したパーティション',
       'period.partition_other': '別の基準のパーティション',
       'scan.lag': '測定した遅延の分だけ広げたパーティション',
