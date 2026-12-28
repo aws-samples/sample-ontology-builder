@@ -1,5 +1,5 @@
 import { ArrowUp, Square } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Question, QuestionModel } from '../../lib/questions';
 import { jobError } from '../../lib/jobs';
@@ -63,14 +63,12 @@ export function QuestionComposer({
   const { t } = useTranslation('project');
   // Past the limit what is written stays as it is, and waits to be shortened.
   const fits = withinQuestionLimit(text);
-  // The box grows with what is written, up to a few lines, then scrolls.
-  const grow = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const box = grow.current;
-    if (!box) return;
-    box.style.height = 'auto';
-    box.style.height = `${Math.min(box.scrollHeight, 144)}px`;
-  }, [text]);
+  const placeholder =
+    !ready && !canDraft
+      ? t(loading ? 'page.loadingProject' : 'page.notReady')
+      : answering
+        ? t('page.answering')
+        : t(followUp ? 'page.followUp' : 'page.placeholder');
   return (
     <form
       inert={arriving}
@@ -84,11 +82,11 @@ export function QuestionComposer({
       <label className="visually-hidden" htmlFor="question">
         {t('page.question')}
       </label>
-      <div className="composer-input">
+      {/* The box is as tall as this, up to a few lines, then scrolls (project.css). */}
+      <div className="composer-input" data-text={text || placeholder}>
         <textarea
           id="question"
           rows={1}
-          ref={grow}
           disabled={arriving || (!ready && !canDraft)}
           value={text}
           onChange={(event) => onText(event.target.value)}
@@ -98,15 +96,7 @@ export function QuestionComposer({
               if (ready && fits) onSend(text);
             }
           }}
-          placeholder={
-            !ready && !canDraft
-              ? t(loading ? 'page.loadingProject' : 'page.notReady')
-              : answering
-                ? t('page.answering')
-                : followUp
-                  ? t('page.followUp')
-                  : t('page.placeholder')
-          }
+          placeholder={placeholder}
         />
       </div>
       <TextLimit text={text} className="composer-limit" />

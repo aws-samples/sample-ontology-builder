@@ -729,8 +729,8 @@ export default {
     welcomeCaption:
       'Unknown words are asked back and learned; what is learned builds the knowledge.',
     question: 'Question',
-    notReady: 'Questions become available once the database analysis finishes.',
-    answering: 'Making the answer; ask next once it comes.',
+    notReady: 'You can ask once the analysis finishes.',
+    answering: 'Ask next once the answer comes.',
     followUp: 'Ask a follow-up (e.g. and by country?)',
     placeholder: 'e.g. Top 5 countries by revenue in July',
     sendHint: 'Enter to send · Shift+Enter for a new line',

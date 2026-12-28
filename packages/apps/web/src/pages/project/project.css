@@ -162,15 +162,37 @@
   opacity: 1;
 }
 
+/* As tall as what stands in it: an unseen copy of its words, or of the hint before there
+   are any, takes the room in the box's own cell, and the box fills it. */
 .composer-input {
+  --composer-tallest: 144px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   padding: 16px 18px 6px;
+}
+
+.composer-input > textarea,
+.composer-input::after {
+  grid-area: 1 / 1;
+  min-height: 32px;
+  max-height: var(--composer-tallest);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.composer-input::after {
+  /* The space keeps a last, still empty line. */
+  content: attr(data-text) ' ';
+  overflow: hidden;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .question-composer textarea {
   display: block;
   width: 100%;
-  min-height: 32px;
-  max-height: 144px;
   padding: 0;
   overflow-y: auto;
   border: 0;
@@ -178,8 +200,6 @@
   resize: none;
   background: transparent;
   color: var(--ink);
-  font-size: 15px;
-  line-height: 1.6;
 }
 
 .question-composer textarea::placeholder {
@@ -191,8 +211,8 @@
 }
 
 @media (max-height: 540px) {
-  .question-composer textarea {
-    max-height: 96px;
+  .composer-input {
+    --composer-tallest: 96px;
   }
 }
 
@@ -3281,10 +3301,8 @@
     margin-left: 0;
   }
   .question-main:has(.question-thread[data-has-choices]) .composer-input {
+    --composer-tallest: 48px;
     padding: 7px 10px 0;
-  }
-  .question-main:has(.question-thread[data-has-choices]) .question-composer textarea {
-    max-height: 48px;
   }
   .question-main:has(.question-thread[data-has-choices]) .composer-footer {
     padding: 4px 8px 7px;
@@ -3344,13 +3362,11 @@
 
 @media (min-width: 600px) and (max-height: 480px) {
   .question-main:has(.question-thread[data-has-choices]) .composer-input {
+    --composer-tallest: 32px;
     padding-block: 4px;
   }
   .question-main:has(.question-thread[data-has-choices]) .composer-footer {
     padding-block: 2px;
-  }
-  .question-main:has(.question-thread[data-has-choices]) .question-composer textarea {
-    max-height: 32px;
   }
 }
 
