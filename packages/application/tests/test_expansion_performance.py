@@ -12,6 +12,7 @@ from application.analysis.round_reads import RoundReads
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.graph_artifacts import module_bodies, save_modules
 from core.analysis.athena import QueryResult
+from core.analysis.keys_held import HeldKeys
 from core.analysis.link_relationships import Relationship
 from core.documents.evidence import graph_name
 from core.sources.catalog import Catalog, Column, Table
@@ -68,10 +69,14 @@ def test_table_input_keeps_relevant_relations_and_parent_first_neighbours():
             ("unrelated", "parent1"),
         ]
     ]
-    table_inputs.write(store, run, "interpret", catalog, links)
+    held = HeldKeys(column="id", table="db.parent2", key="id", found=1.0, keys=6, values=4)
+    table_inputs.write(store, run, "interpret", catalog, links, {"db.child": [held]})
     value = table_inputs.read(store, run, "interpret", "db", "child")
+    # Of the columns that hold another table's keys, each table its own.
+    assert value.held == [held]
+    assert table_inputs.read(store, run, "interpret", "db", "parent1").held == []
     assert list(value.neighbours) == ["db.parent2", "db.parent1", "db.grandchild"]
-    assert len(value.relationships) == 3 and len(store.reads) == 1
+    assert len(value.relationships) == 3 and len(store.reads) == 2
     changed = run.model_copy(update={"context_revision": "new-context"})
     assert table_inputs.read(store, changed, "interpret", "db", "child") is None
 

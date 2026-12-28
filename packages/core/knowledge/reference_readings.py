@@ -27,13 +27,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from core.analysis.link_relationships import (
-    CODES_ALONE,
-    LOW_CARDINALITY_PARENT,
-    PARENTS_ALIKE,
-    SHORT_NAME,
-    Relationship,
-)
+from core.analysis.link_relationships import UNSAID, Relationship
 from core.bedrock import READING_ANSWER_TOKENS, tokens_of
 from core.knowledge.assemble import measured_join
 from core.knowledge.described_joins import (
@@ -57,8 +51,6 @@ RUNS_AS = {
 log = logging.getLogger(__name__)
 
 TOOL = "record_references"
-# Why the link stage keeps a pair for what its names leave unsaid.
-UNSAID = frozenset({CODES_ALONE, SHORT_NAME, LOW_CARDINALITY_PARENT, PARENTS_ALIKE})
 # How often each is read, and the same said each time.
 READINGS = 2
 # The columns one request reads, and all of a source's, those of letters first: digits alone

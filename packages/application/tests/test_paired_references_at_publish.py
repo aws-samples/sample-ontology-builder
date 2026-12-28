@@ -51,7 +51,7 @@ def stores():
     return db, linkbench.profiles(db)
 
 
-def meant(table, profile, relationships, neighbours, *, language="ko"):
+def meant(table, profile, relationships, neighbours, *, language="ko", held=()):
     return InterpretationResult(
         database=table.database, table=table.name, status="interpreted",
         interpretation=TableInterpretation(

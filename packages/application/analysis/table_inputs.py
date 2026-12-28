@@ -1,11 +1,13 @@
 """Run-scoped table inputs; legacy catalogs remain available to rollback readers."""
 
 import hashlib
+from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel, Field
 
 from application.analysis.analysis_store import AnalysisRun, run_prefix
 from application.artifacts import ArtifactNotFound, ArtifactStore
+from core.analysis.keys_held import HeldKeys
 from core.analysis.link_relationships import Relationship
 from core.sources.catalog import Catalog, Table
 
@@ -16,6 +18,8 @@ class TableInput(BaseModel):
     table: Table
     relationships: list[Relationship] = Field(default_factory=list)
     neighbours: dict[str, Table] = Field(default_factory=dict)
+    # Its columns that hold another table's keys though no name says so.
+    held: list[HeldKeys] = Field(default_factory=list)
 
 
 def key(run: AnalysisRun, phase: str, database: str, table: str) -> str:
@@ -44,6 +48,7 @@ def write(
     phase: str,
     catalog: Catalog,
     relationships: list[Relationship] | None = None,
+    held: Mapping[str, Sequence[HeldKeys]] | None = None,
 ) -> None:
     tables = {table.qualified_name: table for table in catalog.tables}
     relevant: dict[str, list[Relationship]] = {name: [] for name in tables}
@@ -64,5 +69,6 @@ def write(
             table=table,
             relationships=links,
             neighbours={other: tables[other] for other in neighbours},
+            held=[*(held or {}).get(name, ())],
         )
         artifacts.put_json(key(run, phase, table.database, table.name), value.model_dump_json())

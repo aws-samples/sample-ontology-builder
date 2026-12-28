@@ -20,12 +20,14 @@ Problems are reported as issues on the result, never silently repaired.
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from core.analysis.held_names import named_things
 from core.analysis.json_text import JSON_RARE_VALUES, JSON_SAMPLE_ROWS, JSON_VALUES_PER_COLUMN
+from core.analysis.keys_held import HeldKeys
 from core.analysis.link_relationships import Relationship
 from core.analysis.metric_validity import counted_apart, mixed_operations, quoted
 from core.analysis.profile import MAX_VALUE_LENGTH, ColumnProfile, TableProfile, no_value_marker
@@ -355,8 +357,11 @@ def evidence(
     profile: TableProfile,
     relationships: list[Relationship],
     neighbours: dict[str, Table],
+    held: Sequence[HeldKeys] = (),
 ) -> dict[str, Any]:
-    """What the model is allowed to know about the table, as compact JSON."""
+    """What the model is allowed to know about the table, as compact JSON. `held`: its columns
+    read to be named for the things of another table whose keys they hold (held_names), with
+    how to say so."""
     profiles = {c.name: c for c in profile.columns}
     columns = []
     remaining_paths = _TABLE_PATH_LIMIT
@@ -411,6 +416,16 @@ def evidence(
         "columns": columns,
         "measured_joins": joins,
         "related_tables": related,
+        **(
+            {
+                "keys_held": {
+                    "how_to_read": text("analysis/interpret/keys-held"),
+                    "columns": [h.model_dump() for h in held],
+                }
+            }
+            if held
+            else {}
+        ),
     }
 
 
@@ -675,9 +690,10 @@ def interpret(
     neighbours: dict[str, Table],
     invoke: Invoke,
     model_id: str,
+    held: Sequence[HeldKeys] = (),
 ) -> InterpretationResult:
     """One model call; a failed or malformed answer is asked for once more, with why."""
-    prompt = evidence(table, profile, relationships, neighbours)
+    prompt = evidence(table, profile, relationships, neighbours, held)
     first = _attempt(table, profile, prompt, invoke, model_id)
     if first.status == "interpreted":
         return first
@@ -691,6 +707,31 @@ def interpret(
                 Issue(where="answer", problem=f"retried after: {first.error}"[:300]),
                 *second.issues,
             ],
+        }
+    )
+
+
+def interpret_table(
+    table: Table,
+    profile: TableProfile,
+    relationships: list[Relationship],
+    neighbours: dict[str, Table],
+    client: Any,
+    model_id: str,
+    *,
+    language: str = "ko",
+    held: Sequence[HeldKeys] = (),
+) -> InterpretationResult:
+    """A table as the product interprets it, its words written in `language`: of the columns
+    `held` that hold another table's keys, those named for its things are read first
+    (held_names.named_things) and said to be so; the rest are not spoken of."""
+    named = named_things(table, profile, held, client, model_id)
+    invoke = bedrock_invoke(client, model_id, language)
+    made = interpret(table, profile, relationships, neighbours, invoke, model_id, named.held)
+    return made.model_copy(
+        update={
+            "input_tokens": made.input_tokens + named.tokens.get("input", 0),
+            "output_tokens": made.output_tokens + named.tokens.get("output", 0),
         }
     )
 

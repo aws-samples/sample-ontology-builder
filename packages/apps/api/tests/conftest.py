@@ -222,7 +222,7 @@ class FakeSourceQueries:
         return query
 
 
-def fake_interpret(table, profile, relationships, neighbours, *, language="ko"):
+def fake_interpret(table, profile, relationships, neighbours, *, language="ko", held=()):
     """Proposes one row-count metric per table, without a model."""
     return InterpretationResult(
         database=table.database,

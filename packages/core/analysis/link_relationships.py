@@ -218,6 +218,11 @@ UNCONFIRMED = frozenset(
 )
 
 
+# Of those, the ones kept for what their names leave unsaid: what the column is said to be
+# tells whether it is that table's (knowledge.described_joins, knowledge.reference_readings).
+UNSAID = frozenset({CODES_ALONE, SHORT_NAME, LOW_CARDINALITY_PARENT, PARENTS_ALIKE})
+
+
 def confirmed(rel: Relationship) -> bool:
     """Whether what the relationship says may be published (as a join, or an axis)."""
     return rel.why not in UNCONFIRMED

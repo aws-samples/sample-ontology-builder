@@ -1,6 +1,7 @@
 """A source's tables interpreted by a model on Bedrock (the InterpretFn of
 application.analysis.analysis), and what its columns refer to read by one."""
 
+from collections.abc import Sequence
 from functools import cache
 from typing import Any
 
@@ -10,9 +11,9 @@ from adapters.models.bedrock import model_client, question_client
 from application.settings import get_settings
 from core.analysis.interpret import (
     InterpretationResult,
-    bedrock_invoke,
-    interpret,
+    interpret_table,
 )
+from core.analysis.keys_held import HeldKeys
 from core.analysis.link_relationships import Relationship
 from core.analysis.profile import TableProfile
 from core.bedrock import LONG_CALL_READ_S
@@ -28,16 +29,19 @@ def interpret_with_bedrock(
     neighbours: dict[str, Table],
     *,
     language: str = "ko",
+    held: Sequence[HeldKeys] = (),
 ) -> InterpretationResult:
-    """`language`: the project's base language, the one its words are written in."""
-    model_id = get_settings().llm_model_id
-    return interpret(
+    """`language`: the project's base language, the one its words are written in. `held`: its
+    columns that hold another table's keys though no name says so."""
+    return interpret_table(
         table,
         profile,
         relationships,
         neighbours,
-        bedrock_invoke(_bedrock(), model_id, language),
-        model_id,
+        _bedrock(),
+        get_settings().llm_model_id,
+        language=language,
+        held=held,
     )
 
 

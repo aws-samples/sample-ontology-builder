@@ -11,7 +11,7 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -82,6 +82,7 @@ from core.analysis.interpret import (
     InterpretationResult,
     holds_time,
 )
+from core.analysis.keys_held import HeldKeys, held_keys
 from core.analysis.lag import measure_lags
 from core.analysis.link import Named, discover
 from core.analysis.link_axes import Axis
@@ -169,6 +170,7 @@ class InterpretFn(Protocol):
         /,
         *,
         language: str = "ko",
+        held: Sequence[HeldKeys] = (),
     ) -> InterpretationResult: ...
 
 
@@ -566,12 +568,14 @@ class Pipeline:
             ),
         )
         counts: dict[str, int] = {}
+        profiled = {f"{p.database}.{p.table}": p for p in profiles}
         table_inputs.write(
             self.artifacts,
             run,
             "interpret",
-            interpreted_catalog(catalog, context, {f"{p.database}.{p.table}": p for p in profiles}),
+            interpreted_catalog(catalog, context, profiled),
             result.relationships,
+            held_keys(result.relationships, profiled) if self.references_fn else None,
         )
         for rel in result.relationships:
             counts[rel.status] = counts.get(rel.status, 0) + 1
@@ -673,6 +677,7 @@ class Pipeline:
             prepared.relationships,
             prepared.neighbours,
             language=language,
+            held=prepared.held,
         )
         # The "active in a period" count an entity table's last-activity column gives,
         # which the model's one time column per metric leaves out (period_active.py).

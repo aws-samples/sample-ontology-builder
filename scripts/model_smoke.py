@@ -68,7 +68,8 @@ from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, p
 from application.knowledge.translation import Translation
 from application.projects.repository import InMemoryProjectRepository, Project
 from application.questions import answer_wording, gap_queue
-from core.analysis import interpret
+from core.analysis import held_names, interpret
+from core.analysis.keys_held import HeldKeys
 from core.analysis.link_relationships import CODES_ALONE
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import (
@@ -1368,6 +1369,43 @@ def vendor_catalog() -> KnowledgeSnapshot:
     )
 
 
+# Synthetic parcels: the warehouse each went back to under a short name, and a stage of their own,
+# both numbered as the warehouses are.
+PARCELS = Table(
+    database="shop",
+    name="parcel",
+    columns=[Column(name=n, type="string") for n in ("parcel_id", "rtn_wh", "stage")],
+)
+PARCELS_PROFILE = TableProfile(
+    database="shop",
+    table="parcel",
+    status="profiled",
+    columns=[
+        ColumnProfile(
+            name=name,
+            type="string",
+            non_null=200,
+            distinct=len(values),
+            values_complete=True,
+            values=[ValueCount(value=v, count=50) for v in values],
+        )
+        for name, values in (("rtn_wh", ["A1", "A2", "A3", "A4"]), ("stage", ["A1", "A2"]))
+    ],
+)
+PARCELS_HELD = [
+    HeldKeys(
+        column=column,
+        table="shop.warehouse",
+        key="wh_cd",
+        found=1.0,
+        keys=4,
+        values=values,
+        shown={"wh_cd": ["A1", "A2", "A3", "A4"], "city": ["Leeds", "York", "Hull", "Selby"]},
+    )
+    for column, values in (("rtn_wh", 4), ("stage", 2))
+]
+
+
 def returned_parcels() -> KnowledgeSnapshot:
     """Synthetic parcels, and the warehouse each went back to under a name of its own: a pair the
     analysis left to confirm (reference_readings)."""
@@ -1690,6 +1728,16 @@ def paths(model: str) -> list[Path]:
                 TABLE, PROFILE, [], {}, interpret.bedrock_invoke(c, m), m
             ),
             interpretation(model),
+        ),
+        # Whether a column that holds another table's keys is named for one of its things.
+        Path(
+            "held_names.named_things",
+            lambda c, m: held_names.named_things(PARCELS, PARCELS_PROFILE, PARCELS_HELD, c, m),
+            lambda response: (
+                ""
+                if held_names.named_in(response, PARCELS_HELD) == {"rtn_wh": "shop.warehouse"}
+                else f"read otherwise: {held_names.named_in(response, PARCELS_HELD)}"
+            ),
         ),
         Path(
             "interpret.interpret (en)",

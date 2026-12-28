@@ -92,7 +92,7 @@ class Reader:
         }
 
 
-def meant(table, profile, relationships, neighbours, *, language="ko"):
+def meant(table, profile, relationships, neighbours, *, language="ko", held=()):
     return InterpretationResult(
         database=table.database, table=table.name, status="interpreted",
         interpretation=TableInterpretation(
@@ -212,6 +212,23 @@ def test_a_publish_joins_what_a_column_was_read_to_refer_to_as_it_was_measured(l
     assert (tokens["input"], tokens["output"], model, more) == (
         20, 4, "global.anthropic.claude-sonnet-5-5", {"engine": "analysis"},
     )  # fmt: skip
+
+
+def test_the_interpreter_is_told_of_the_columns_that_hold_another_table_s_keys(lake, monkeypatch):
+    """Of the table they are a column of, and of no other: the other's request is as it was."""
+    told, interpreting = {}, meant
+
+    def recording(table, *given, language, held=()):
+        told[table.name] = [(h.column, h.table, h.key) for h in held]
+        return interpreting(table, *given, language=language, held=held)
+
+    monkeypatch.setitem(globals(), "meant", recording)
+    Company(lake).analysed("first", Reader())
+    depots = [("back_to", "tpch.site", "site_cd"), ("sup_loc", "tpch.site", "site_cd")]
+    assert {name: sorted(held) for name, held in told.items()} == {"parcel": depots, "site": []}
+    # Where what columns refer to is not read, neither is what they are named for.
+    Company(lake).analysed("first", None)
+    assert told == {"parcel": [], "site": []}
 
 
 def test_with_no_reader_the_columns_wait_for_a_person_as_they_did(lake):

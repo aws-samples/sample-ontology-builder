@@ -13,7 +13,7 @@ def project_id(client, as_user):
     return client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
 
 
-def distinct_users(table, profile, relationships, neighbours, *, language="ko"):
+def distinct_users(table, profile, relationships, neighbours, *, language="ko", held=()):
     """Reads each table's count as a count of its distinct guids: another definition."""
     result = fake_interpret(table, profile, relationships, neighbours, language=language)
     [metric] = result.interpretation.metrics
@@ -80,7 +80,7 @@ def test_a_run_whose_readings_were_left_unwritten_breaks_the_sequence_it_was_in(
         # Left in every round: the last defers it, the run still succeeds.
         return 1 if lost else record(self, artifacts, key, remaining_s)
 
-    def known_users(table, profile, relationships, neighbours, *, language="ko"):
+    def known_users(table, profile, relationships, neighbours, *, language="ko", held=()):
         result = fake_interpret(table, profile, relationships, neighbours, language=language)
         [metric] = result.interpretation.metrics
         known = [Filter(column="guid", op="is not null", value="")]
