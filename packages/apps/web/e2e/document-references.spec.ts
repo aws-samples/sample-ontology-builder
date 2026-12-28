@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { routeRuntime } from './runtime';
 import { showcase } from './showcase';
 
 // This browser fixture serves every data request locally; no model or deployed data is read.
@@ -171,7 +172,7 @@ test('numbered document references open focused excerpts with stable scrolling o
   await page.route(`**/api/projects/${project}/chat/conversations/c1/turns`, (route) =>
     route.fulfill({ json: { turns: [turn] } }),
   );
-  await page.route('**/answerer/**', () => {
+  await routeRuntime(page, () => {
     throw new Error('This fixture must not start a model');
   });
   const errors: string[] = [];

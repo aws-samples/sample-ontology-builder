@@ -1,5 +1,6 @@
 import { agentWorking } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
+import { routeRuntime } from './runtime';
 import { showcase } from './showcase';
 import { expectChoiceThreadScroll } from './choice-scroll';
 
@@ -174,7 +175,7 @@ test('four planned queries remain unstarted until one scope submission', async (
     const id = new URL(route.request().url()).pathname.split('/').at(-1);
     return route.fulfill({ json: children.find((child) => child.id === id) });
   });
-  await page.route('**/answerer/**', (route) => {
+  const runtime = await routeRuntime(page, (route) => {
     runtimeCalls.push(route.request().postDataJSON());
     return route.fulfill({
       contentType: 'text/event-stream',
@@ -390,5 +391,7 @@ test('four planned queries remain unstarted until one scope submission', async (
   expect(posted).toHaveLength(1);
   expect(runtimeCalls).toHaveLength(1);
   await page.screenshot({ path: info.outputPath('scope-current-after-reload.png') });
+  // Once for each time the page was opened.
+  expect(runtime.wakes()).toBe(2);
   expect(errors).toEqual([]);
 });

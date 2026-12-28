@@ -6,6 +6,7 @@ import {
   knowledgeDeck,
 } from './conversation-navigation';
 import { expect, test, type Page } from '@playwright/test';
+import { routeRuntime } from './runtime';
 import { agentChatOn, showcase } from './showcase';
 import type { CurrentCalculation, PublishedAnswerSection } from '../src/lib/agentChat';
 import type { ProgressEvent } from '../src/lib/agentProgress';
@@ -134,6 +135,7 @@ async function conversation(page: Page, question = '어제 표준 AU / 사업 AU
         ) ?? (route.request().url().endsWith(child.id) ? child : questions[0]),
     }),
   );
+  const runtime = await routeRuntime(page, (route) => route.abort());
   // A real browser ReadableStream: keep the connection open between events so the test
   // can observe text/progress before completion, and interrupt/reconnect the same turn.
   await page.addInitScript(() => {
@@ -142,7 +144,9 @@ async function conversation(page: Page, question = '어제 표준 AU / 사업 AU
     channel.agentConnections = 0;
     window.fetch = (input, init) => {
       const url = input instanceof Request ? input.url : String(input);
-      if (!url.includes('/answerer/')) return original(input, init);
+      // Waking the runtime is no connection: routeRuntime answers and counts it.
+      if (!url.includes('/answerer/') || JSON.parse(String(init?.body)).action === 'wake')
+        return original(input, init);
       channel.agentConnections++;
       const stream = new ReadableStream({
         start(controller) {
@@ -237,6 +241,7 @@ async function conversation(page: Page, question = '어제 표준 AU / 사업 AU
     progress,
     finish,
     posts: () => posts,
+    wakes: runtime.wakes,
     setQuestions: (next: unknown[]) => {
       questions = next;
     },

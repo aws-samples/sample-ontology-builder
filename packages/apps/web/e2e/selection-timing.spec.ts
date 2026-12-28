@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import type { Question, Answer } from '../src/lib/questions';
 import type { AgentTurn } from '../src/lib/agentChat';
+import { routeRuntime } from './runtime';
 import { showcase } from './showcase';
 
 const permutations = [
@@ -336,7 +337,7 @@ for (const order of permutations)
       events.push(`POST ${stage}`);
       return route.fulfill({ status: 202, json: { question: receipt, turn } });
     });
-    await page.route('**/answerer/**', (route) => {
+    await routeRuntime(page, (route) => {
       unexpected.push('Network runtime');
       return route.abort();
     });
@@ -353,6 +354,8 @@ for (const order of permutations)
         const url = input instanceof Request ? input.url : String(input);
         if (!url.includes('/answerer/')) return original(input, init);
         const body = JSON.parse(String(init?.body));
+        // Waking the runtime opens no stream: routeRuntime answers it.
+        if (body.action === 'wake') return original(input, init);
         const id = body.turn_id;
         channel.streams[id] = (channel.streams[id] ?? 0) + 1;
         return Promise.resolve(

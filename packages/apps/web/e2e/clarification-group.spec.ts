@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import type { ClarificationBatchItem } from '../src/lib/questions';
+import { routeRuntime } from './runtime';
 import { showcase } from './showcase';
 import { expectChoiceThreadScroll } from './choice-scroll';
 
@@ -234,7 +235,7 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
     turns = [...turns, responseTurn];
     return route.fulfill({ status: 202, json: { question: response, turn: responseTurn } });
   });
-  await page.route('**/answerer/**', (route) => {
+  const { wakes } = await routeRuntime(page, (route) => {
     runtime.push(route.request().postDataJSON());
     return route.fulfill({
       contentType: 'text/event-stream',
@@ -526,5 +527,7 @@ test('four independent clarifications use one reviewed batch on desktop and mobi
   expect(posted).toHaveLength(1);
   expect(runtime).toHaveLength(1);
   await page.screenshot({ path: info.outputPath('clarification-current-after-reload.png') });
+  // Once for each time the page was opened.
+  expect(wakes()).toBe(3);
   expect(errors).toEqual([]);
 });

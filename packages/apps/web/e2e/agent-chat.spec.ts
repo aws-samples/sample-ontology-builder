@@ -1,5 +1,6 @@
 import { conversationHistory } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
+import { routeRuntime } from './runtime';
 import { agentChatOn, showcase, showcaseQuestions } from './showcase';
 
 test('an agent turn shows its tool history and its markdown, with no starters and no data-query POST', async ({
@@ -55,7 +56,7 @@ test('an agent turn shows its tool history and its markdown, with no starters an
     await page.route(`**/api/projects/${id}/chat/conversations/agent-conversation/turns`, (route) =>
       route.fulfill({ json: { turns: [currentTurn] } }),
     );
-    await page.route('**/answerer/**', async (route) => {
+    const { wakes } = await routeRuntime(page, async (route) => {
       expect(route.request().postDataJSON()).toEqual({
         action: 'agent_run',
         project_id: id,
@@ -121,6 +122,7 @@ test('an agent turn shows its tool history and its markdown, with no starters an
     await expect(page.locator('button.current-stage-settled')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /진행 기록/ })).toHaveCount(0);
     expect(dataPosts).toBe(0);
+    expect(wakes()).toBe(1);
   } finally {
     await page.request.delete(`/api/projects/${id}`, { data: { confirm: 'agent UI test' } });
   }

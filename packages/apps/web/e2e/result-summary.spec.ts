@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { routeRuntime } from './runtime';
 import { knowledgePage, showcase, showcaseSnapshot } from './showcase';
 
 test('empty results share one table while unresolved results and original details stay accessible', async ({
@@ -218,10 +219,6 @@ test('empty results share one table while unresolved results and original detail
   await page.route(`**/api/projects/${project}/chat/conversations/c1/turns`, (route) =>
     route.fulfill({ json: { turns: [turn] } }),
   );
-  await page.route('**/answerer/**', (route) => {
-    runtime.push(route.request().url());
-    return route.abort();
-  });
   await page.route('**/*', (route) => {
     const request = route.request();
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
@@ -229,6 +226,10 @@ test('empty results share one table while unresolved results and original detail
       return route.abort();
     }
     return route.fallback();
+  });
+  await routeRuntime(page, (route) => {
+    runtime.push(route.request().url());
+    return route.abort();
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/projects/${project}?conversation=c1`);

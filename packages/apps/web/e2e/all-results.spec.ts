@@ -2,6 +2,7 @@ import { agentWorking } from './conversation-navigation';
 import { expect, test } from '@playwright/test';
 import type { AgentTurn } from '../src/lib/agentChat';
 import type { Answer, Question } from '../src/lib/questions';
+import { routeRuntime } from './runtime';
 import { showcase } from './showcase';
 
 type TransitionFrame = {
@@ -257,7 +258,7 @@ test('one request reveals all results together after its choices, children and f
     return route.fulfill({ json: questions().find((item) => item.id === id) });
   });
   // The browser consumes real SSE chunks; no runtime or model request leaves this test.
-  await page.route('**/answerer/**', (route) => {
+  const runtime = await routeRuntime(page, (route) => {
     unexpected.push('Network runtime invocation');
     return route.abort();
   });
@@ -267,7 +268,9 @@ test('one request reveals all results together after its choices, children and f
     channel.resultConnections = 0;
     window.fetch = (input, init) => {
       const url = input instanceof Request ? input.url : String(input);
-      if (!url.includes('/answerer/')) return original(input, init);
+      // Waking the runtime is no connection: routeRuntime answers and counts it.
+      if (!url.includes('/answerer/') || JSON.parse(String(init?.body)).action === 'wake')
+        return original(input, init);
       channel.resultConnections++;
       const stream = new ReadableStream({
         start(controller) {
@@ -457,5 +460,6 @@ test('one request reveals all results together after its choices, children and f
   ).toEqual([]);
   expect(posted).toHaveLength(1);
   expect(unexpected).toEqual([]);
+  expect(runtime.wakes()).toBe(1);
   expect(errors).toEqual([]);
 });

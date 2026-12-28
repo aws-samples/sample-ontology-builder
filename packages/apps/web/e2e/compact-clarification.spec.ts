@@ -231,7 +231,8 @@ for (const viewport of [
     await expect(group.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
     await expect(panel.locator('h4')).toHaveText(subjects[0]);
     await expect(panel.locator('h4')).toHaveCSS('white-space', 'normal');
-    await expect(panel.locator('.clarification-group-prompt')).toHaveCSS('white-space', 'normal');
+    // A second look at what is open is asked a line for each.
+    await expect(panel.locator('.clarification-group-prompt')).toHaveCSS('white-space', 'pre-line');
     await expect(panel).toHaveCSS('opacity', '1');
 
     const initial = await group.evaluate((node) => {
