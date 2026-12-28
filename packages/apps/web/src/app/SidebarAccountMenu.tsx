@@ -116,7 +116,9 @@ export function SidebarAccountMenu({ children }: { children?: ReactNode }) {
     };
   }, [open]);
   return (
-    <div ref={root} className="sidebar-account">
+    // Safari gives a pressed button no focus: it goes to the nearest thing around it that
+    // takes it. On a phone that was the drawer, which read as leaving this menu.
+    <div ref={root} className="sidebar-account" tabIndex={-1}>
       {/* Keep page controls mounted so opening/closing this menu cannot reset a dialog. */}
       <div
         ref={panel}

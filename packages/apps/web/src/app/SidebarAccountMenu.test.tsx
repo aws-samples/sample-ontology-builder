@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import i18n from '../i18n';
+import { pressInSafari } from '../test-safari';
 import { SessionContext } from './auth';
 import { SidebarAccountMenu } from './SidebarAccountMenu';
 
@@ -73,4 +74,23 @@ test('language can be changed from the account menu; unavailable logout is omitt
     'aria-expanded',
     'false',
   );
+});
+
+test('its choices answer a press in Safari, which gives a button no focus', async () => {
+  render(
+    <SessionContext.Provider value={{ name: 'Developer' }}>
+      {/* On a phone the sidebar is a drawer, and the drawer takes a focus. */}
+      <div tabIndex={-1}>
+        <SidebarAccountMenu />
+      </div>
+    </SessionContext.Provider>,
+  );
+  pressInSafari(screen.getByRole('button', { name: '계정: Developer' }));
+  pressInSafari(screen.getByRole('button', { name: '언어' }));
+  pressInSafari(screen.getByRole('button', { name: 'English' }));
+  expect(await screen.findByRole('button', { name: 'Account: Developer' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  expect(i18n.resolvedLanguage).toBe('en');
 });
