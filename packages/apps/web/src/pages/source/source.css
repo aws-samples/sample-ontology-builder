@@ -915,6 +915,8 @@
   z-index: 3;
   top: 14px;
   left: 14px;
+  /* Beside the zoom controls, never over them; a phone has no room beside, so under them. */
+  max-width: calc(100% - 140px);
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -929,7 +931,15 @@
   animation: source-view-open 200ms ease-out both;
 }
 
+@media (max-width: 600px) {
+  .knowledge-lit {
+    top: 52px;
+    max-width: calc(100% - 28px);
+  }
+}
+
 .knowledge-lit-dot {
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;

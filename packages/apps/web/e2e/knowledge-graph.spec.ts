@@ -49,4 +49,18 @@ for (const [width, height] of [
     // How many metrics speak of it, in words.
     await expect(concepts.locator('.graph-concept-meta').first()).toHaveText(/^지표 \d+$/);
   });
+
+  test(`what is lit is said beside the zoom controls, not over them, at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/projects/${id}?open=knowledge`);
+    const knowledge = page.getByRole('dialog', { name: '지식 그래프', exact: true });
+    await expect(page.locator('.graph-concept').first()).toBeVisible();
+    await knowledge.locator('.summary-chip').first().click();
+    const said = (await knowledge.locator('.knowledge-lit').boundingBox())!;
+    const controls = (await knowledge.locator('.map-controls').boundingBox())!;
+    const apart = said.x + said.width <= controls.x || said.y >= controls.y + controls.height;
+    expect(apart).toBe(true);
+  });
 }
