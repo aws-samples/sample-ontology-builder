@@ -4270,10 +4270,10 @@ class Presence:
         if rows_in.date:
             if rows_in.of is None:
                 raise Undefined("rows_in.of", "date without of")
-            if rows_in.of.table != counted:
-                raise uncovered("rows_in.of_elsewhere")
+            if not data.reaches(counted, rows_in.of.table, rows_in.of.via):
+                raise Undefined("rows_in.of_unreachable", rows_in.of.table)
             data.column(other, rows_in.date)
-            data.column(counted, rows_in.of.column)
+            data.column(rows_in.of.table, rows_in.of.column)
             self.later: set | None = set()
             for r in kept:
                 k, d = theirs(r), day(r.get(rows_in.date))
@@ -4731,7 +4731,9 @@ class Presence:
             high = anchor + timedelta(days=self.rows_in.end_days or 0)
             return any(low <= d < high for d in self.span.get(k, []))
         if self.later is not None:
-            d = day(row.get(self.rows_in.of.column))
+            of = self.rows_in.of
+            assert of is not None
+            d = day(self.data.value(self.counted, row, of.table, of.column, of.via))
             if d is None:
                 return None
             wanted = shift(bucket(d, self.rows_in.grain), self.rows_in.grain, self.rows_in.after)
@@ -4869,13 +4871,16 @@ def _leaves_of_things(c: Written) -> Iterator[RowsIn]:
 
 def _thing_rows_hold(data: Data, table_id: str, row: dict, r: RowsIn) -> bool | None:
     """D62: whether the row's thing has, or has not, such rows; None of a row of no thing."""
-    ctx = data.asking
+    there = _thing_rows_read(data.asking, table_id, r).of(row)
+    return None if there is None else there is r.present
+
+
+def _thing_rows_read(ctx: Context, table_id: str, r: RowsIn) -> ThingRows:
     read = ctx.__dict__.setdefault("thing_rows", {})
     key = (table_id, r.model_dump_json())
     if key not in read:
         read[key] = ThingRows(ctx, table_id, r)
-    there = read[key].of(row)
-    return None if there is None else there is r.present
+    return read[key]
 
 
 def _row_label(ctx: Context, table_id: str, row: dict, labels: contract.Labels) -> str | None:
@@ -7723,6 +7728,10 @@ def aggregated_answer(ctx: Context) -> Answer:
             own = said_of(data, spec, f.table)  # D57
             tables = frozenset(g.table for g in everything)
             here = Context(data, own, asked, tables, of_days=of_days, read_on=read_on)
+            whens = [b.when for d in own.dimensions if d.labels for b in d.labels.branches]
+            for c in (*own.filters, *f.conditions, *whens):
+                for r in _leaves_of_things(c):  # refused whatever rows there are to ask it of
+                    _thing_rows_read(here, f.table, r)
             read = [replace(dr, dim=d) for dr, d in zip(dims, own.dimensions, strict=True)]
             presence = {
                 id(dr): Presence(here, f.table, dr.dim.rows_in)
