@@ -1,6 +1,7 @@
 """A writer's call that gave no SQL is said by how it ended (cut at its limit, refused by
 the provider, called in no readable form, ended with no call), never all as "the model did
-not write SQL": each has its own remedy, and what it spent is counted all the same."""
+not write SQL": each has its own remedy, and what it spent is counted all the same. So is a
+reading of the question (a QuerySpec) cut short: it is none, whole as its form may be."""
 
 import sys
 from datetime import date
@@ -11,13 +12,14 @@ from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
 
 from core.analysis.athena import QueryFailed, ScanStopped
 from core.query.answer import answer
+from core.query.asked_words import asked as asked_sentence
 from core.query.context import ModelBusy, ModelTimeout, converse_within
 from core.query.direct import answer_directly
 from core.query.execution_trace import Trace, span, tracing
-from core.query.path import Path
+from core.query.path import Path, PathAnswer
 
 sys.path.insert(0, str(FilePath(__file__).parent))
-from test_query import SNAPSHOT, FakeModel, result_rows
+from test_query import SNAPSHOT, FakeModel, by_country, result_rows
 
 TODAY = date(2026, 9, 30)
 USAGE = {"inputTokens": 100, "outputTokens": 8000, "cacheReadInputTokens": 40}
@@ -159,3 +161,82 @@ def test_the_question_keeps_how_each_path_s_call_ended():
         ("queryspec", "model.timeout", ""),
         ("direct", "failed", "direct.cut_off"),
     ]
+
+
+def reading(**given):
+    return {"toolUse": {"toolUseId": "t", "name": "record_query", "input": given}}
+
+
+WHOLE = by_country().model_dump(mode="json")
+# What was cut off was its figures: read, it would be a list of records of no table.
+NO_FIGURES = {"answerable": True, "dimensions": WHOLE["dimensions"]}
+
+
+NOT_READ = "모델이 질문을 해석하지 못했습니다."
+CAUSE = {
+    "intent.cut_off": "모델의 답이 출력 한도에서 잘렸습니다.",
+    "intent.context_full": NOT_READ,
+    "intent.refused": NOT_READ,
+}
+
+
+def asked(model, *later, **more):
+    given = {"client": model, "model_id": "m", "run_sql": lambda *_: result_rows()}
+    given |= {"today": TODAY, "later": [Path("direct", path) for path in later]}
+    return answer("매출", SNAPSHOT, **given | more)
+
+
+@pytest.mark.parametrize(
+    ("content", "stop", "code"),
+    [
+        ([], "max_tokens", "intent.cut_off"),
+        # Cut in the middle, a reading can still hold its form: it is read as none, for
+        # nothing in it says what was to follow.
+        ([reading(**WHOLE)], "max_tokens", "intent.cut_off"),
+        ([reading(**NO_FIGURES)], "max_tokens", "intent.cut_off"),
+        ([reading(answerable=True, measures="[{")], "max_tokens", "intent.cut_off"),
+        ([reading(**WHOLE)], "model_context_window_exceeded", "intent.context_full"),
+        ([], "refusal", "intent.refused"),
+        ([reading(**WHOLE)], "guardrail_intervened", "intent.refused"),
+    ],
+)
+def test_a_reading_cut_short_is_none_and_the_question_goes_to_the_next_path(content, stop, code):
+    given = []
+
+    def direct(question, snapshot, periods):
+        given.append(question)
+        return PathAnswer(status="answered", sql="SELECT 1", columns=["매출"], rows=[["7"]])
+
+    model, trace = Ends((content, stop)), Trace({})
+    with tracing(trace):
+        got = asked(model, direct)
+
+    assert (got.status, got.engine, got.rows) == ("answered", "direct", [["7"]])
+    # Asked again under the same limit it would be cut again: one call, then the next path.
+    assert len(model.calls) == 1 and given == ["매출"]
+    assert [(f.engine, f.kind, f.reason) for f in got.fallthrough] == [
+        ("queryspec", code, CAUSE[code])
+    ]
+    read = next(s for s in trace.spans if s["kind"] == "intent")
+    assert read["unanswered"] == code.removeprefix("intent.")
+    assert (read["stop"], read["output_tokens"]) == (stop, 8000)
+
+
+def test_a_reading_cut_short_once_sent_back_is_none_too():
+    # The first is out of shape, and sent back once; the second is cut.
+    broken = ([reading(answerable=True, measures="[{")], "tool_use")
+    model = Ends(broken, ([reading(**NO_FIGURES)], "max_tokens"))
+    got = asked(model, lambda *_: PathAnswer(status="answered", sql="SELECT 1", rows=[["7"]]))
+
+    assert (got.status, got.engine, len(model.calls)) == ("answered", "direct", 2)
+    assert [f.kind for f in got.fallthrough] == ["intent.cut_off"]
+
+
+@pytest.mark.parametrize("language", ["ko", "en", "ja"])
+def test_cut_short_with_no_path_after_it_is_a_failure_in_the_reader_s_language(language):
+    got = asked(Ends(([reading(**WHOLE)], "max_tokens")), response_language=language)
+
+    assert (got.status, got.rows) == ("failed", [])
+    assert got.message == asked_sentence("path_failed", options="", language=language)
+    # Why it ended is the record's, not the reader's words.
+    assert [f.kind for f in got.fallthrough] == ["intent.cut_off"]

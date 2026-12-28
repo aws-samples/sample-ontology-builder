@@ -82,8 +82,8 @@ class Script:
         )
 
 
-def _ask(*replies, question=QUESTION, look=True, snapshot=KNOWN, **more):
-    model, steps, db = Script(*replies), [], loaded(KNOWN, ROWS)
+def _ask(*replies, question=QUESTION, look=True, snapshot=KNOWN, script=Script, **more):
+    model, steps, db = script(*replies), [], loaded(KNOWN, ROWS)
 
     def run_sql(_table, sql, *checked, **options):
         read = db.execute(to_duckdb(sql))
@@ -146,6 +146,18 @@ def test_a_question_that_needed_no_asking_is_answered():
 def test_the_first_stands_where_the_second_is_neither_or_a_guess_of_the_word(second, why):
     found, model, _ = _ask(FIRST, second)
     assert (found.status, found.message) == ("needs_clarification", ALONE), why
+    assert found.fallthrough == [] and len(model.calls) == 2
+
+
+def test_the_first_stands_where_the_second_was_cut_at_its_limit():
+    class Cut(Script):
+        def converse(self, **request):
+            stop = "tool_use" if not self.calls else "max_tokens"
+            return super().converse(**request) | {"stopReason": stop}
+
+    # An answer whole in its form, and cut all the same: what it left out, it does not say.
+    found, model, _ = _ask(FIRST, _counted(), script=Cut)
+    assert (found.status, found.message) == ("needs_clarification", ALONE)
     assert found.fallthrough == [] and len(model.calls) == 2
 
 

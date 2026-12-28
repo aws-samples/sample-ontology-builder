@@ -57,6 +57,7 @@ Each path that does not answer leaves a fall-through record, which says which pa
 | Which relationship to use is unclear, and there is no option to offer | `spec.route_unwritten` | Yes |
 | The query failed to run | `run` | Yes |
 | The reading left out part of the question or of the person's replies | `sent_back` | Yes |
+| The model's answer was cut at its output limit, went past its context window, or was turned away by the provider. What had been written is not read, even when it has the form of a spec | `intent.cut_off`, `intent.context_full`, `intent.refused` | Yes |
 | Rows came back with every figure empty | `empty` | Yes |
 | No field of a spec shows something the question asked to be shown, such as a constant, a row of totals, or two columns written as one text | `answer.asked_unshown` | Yes |
 | The review read the SQL as another calculation than asked | `doubted` | Yes |

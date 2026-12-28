@@ -22,6 +22,7 @@ from core.knowledge.semantics import (
 )
 from core.knowledge.sql import is_time
 from core.prompts import text, without
+from core.query.call_ended import CUT_OFF, ended, stopped
 from core.query.catalog_blocks import compact_catalog_blocks
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
@@ -1040,6 +1041,19 @@ def written(
     )
     usage = response.get("usage", {})
     tokens = tokens_of(usage)
+    if stopped(response):
+        # A reading cut at its limit is none, whole as its form may be: what it holds never
+        # says what it was about to write (a breakdown with its figures gone, figures with
+        # their conditions gone). Asked again under the same limit it is cut again, so a
+        # later path writes the question (no retry: no raw). 2026-12-28: a long formula cut
+        # twice, its second reading held to be a list of records, ended with no answer.
+        how = ended(response, "record_query")
+        raise IntentError(
+            "모델의 답이 출력 한도에서 잘렸습니다."
+            if how.why == CUT_OFF
+            else "모델이 질문을 해석하지 못했습니다.",
+            code=f"intent.{how.why}",
+        )
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     if tool is None:
