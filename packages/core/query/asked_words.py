@@ -893,6 +893,11 @@ def asked(
     )
 
 
+# The language of a field written for the reader, as the schema a model fills says it: the one
+# reader_payload names, and Korean where it says nothing.
+IN_READER_LANGUAGE = "reader_language가 있으면 그 언어로, 없으면 한국어로"
+
+
 def reader_payload() -> dict[str, Any]:
     """What a model request says of the reader's language, beside the question: nothing
     for a Korean question (the prompts' examples are Korean); for another, the language

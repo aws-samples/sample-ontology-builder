@@ -442,13 +442,16 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 
 # D48 (definition table expression.elapsed) The time from one moment of the row to another is
 # a number of the row (D33), below 0 where the end is first: a whole number of days, of the two
-# dates, whatever the hours; hours, minutes or seconds by the clock with the part of one left
-# over (90 minutes are 1.5 hours), or `whole`, that part dropped either side of 0. A moment is a
-# column's (the row's own, or a parent's it reaches N:1), one day, the day the question is
-# asked of (TODAY here, the same for every row), or one of several: the first in their order
-# that has a value, the latest or the earliest, which is none where one of them has none. No
-# value at either end, no number. Refused: a column that is no date and no time, a unit under a
-# day of what holds no time of day (a DATE, a day), and one moment as both ends.
+# dates, whatever the hours; of months or of years, of the two dates too: the most of them that
+# can be put on the earlier without passing the later, one from a 31st ending in a shorter month
+# on its last day, one from a 29th of February on a 28th (back from the later, as many below 0);
+# hours, minutes or seconds by the clock with the part of one left over (90 minutes are 1.5
+# hours), or `whole`, that part dropped either side of 0. A moment is a column's (the row's own,
+# or a parent's it reaches N:1), one day, the day the question is asked of (TODAY here, the same
+# for every row), or one of several: the first in their order that has a value, the latest or
+# the earliest, which is none where one of them has none. No value at either end, no number.
+# Refused: a column that is no date and no time, a unit under a day of what holds no time of day
+# (a DATE, a day), and one moment as both ends.
 
 # D49 (definition table agg.first_last) A first or last value is one row's. Where the order is
 # part of the table's counted key, every row alike in it differs in the rest of the key: a group
@@ -3596,7 +3599,7 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
         return "double", 0
     if e.elapsed is not None:
         _elapsed_checked(data, table, e)
-        return "integer" if e.elapsed.whole or e.elapsed.unit == "day" else "double", 0
+        return "integer" if e.elapsed.whole or e.elapsed.unit in _BY_DATE else "double", 0
     if e.rounded is not None:
         _expression_type(data, table, e.rounded.of)
         return "decimal", _places(_written(e.rounded.unit))
@@ -3620,7 +3623,7 @@ def _elapsed_checked(data: Data, table: str, e: contract.Expression) -> None:
         kind = col.type.lower()
         if not kind.startswith(("date", "timestamp")) and col.role != "time":
             raise Undefined("elapsed.not_time", ref.column)
-        if apart.unit != "day" and not kind.startswith("timestamp"):
+        if apart.unit not in _BY_DATE and not kind.startswith("timestamp"):
             raise Undefined("elapsed.only_days", ref.column)
 
     def said(m: contract.Moment) -> tuple:
@@ -3628,7 +3631,7 @@ def _elapsed_checked(data: Data, table: str, e: contract.Expression) -> None:
         if m.column is not None:
             return ("column", m.column.table, m.column.column, tuple(m.column.via))
         if m.day is not None or m.today:
-            if apart.unit != "day":
+            if apart.unit not in _BY_DATE:
                 raise Undefined("elapsed.only_days", str(m.day or TODAY))
             return ("day", m.day or TODAY)
         kind = "first" if m.first_of else "latest" if m.latest_of else "earliest"
@@ -3660,12 +3663,33 @@ _UNITS = {
 }
 
 
+_BY_DATE = ("day", "month", "year")
+
+
+def _put_on(d: date, months: int) -> date:
+    """D48: the same day so many months on, or that month's last where it has no such day."""
+    year, month = divmod(d.year * 12 + d.month - 1 + months, 12)
+    return date(year, month + 1, min(d.day, monthrange(year, month + 1)[1]))
+
+
+def _gone_by(start: date, end: date, months: int) -> int:
+    """D48: how many times so many months can be put on the start without passing the end."""
+    if end < start:
+        return -_gone_by(end, start, months)
+    times = 0
+    while _put_on(start, (times + 1) * months) <= end:
+        times += 1
+    return times
+
+
 def _elapsed(data: Data, table: str, row: dict, e: contract.ElapsedTime) -> int | float | None:
     """D48: the units from the start to the end."""
-    read = day if e.unit == "day" else instant
+    read = day if e.unit in _BY_DATE else instant
     start, end = (_moment(data, table, row, m, read) for m in (e.start, e.end))
     if start is None or end is None:
         return None
+    if e.unit in ("month", "year"):
+        return _gone_by(start, end, 12 if e.unit == "year" else 1)
     apart = end - start
     if e.unit != "day" and not e.whole:
         return apart / _UNITS[e.unit]

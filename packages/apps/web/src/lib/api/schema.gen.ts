@@ -4582,7 +4582,7 @@ export interface components {
             term: string;
             /**
              * Meaning
-             * @description 그 말을 무엇으로 읽었는지, 한국어 한 문장(예: 한 지표를 다른 지표로 나눈 비율로 읽었다)
+             * @description 그 말을 무엇으로 읽었는지 한 문장(reader_language가 있으면 그 언어로, 없으면 한국어로. 예: 한 지표를 다른 지표로 나눈 비율로 읽었다)
              */
             meaning: string;
             /**
@@ -5352,7 +5352,7 @@ export interface components {
             term: string;
             /**
              * Question
-             * @description 사용자에게 되물을 한국어 질문
+             * @description 사용자에게 되물을 질문(reader_language가 있으면 그 언어로, 없으면 한국어로)
              */
             question: string;
             /**
@@ -8302,9 +8302,10 @@ export interface components {
          * ElapsedTime
          * @description How long it is from one moment of a row to another (definition table
          *     expression.elapsed), below zero where the end is before the start, and no number where
-         *     either has no value: in days, between the two dates, whatever the hours; in hours,
-         *     minutes or seconds, by the clock, with the part of one left over (90 minutes are 1.5
-         *     hours).
+         *     either has no value: in days, between the two dates, whatever the hours; in months or
+         *     years, the whole ones between the two dates, each over on the day of the month it began
+         *     (on the last day of a month that has none); in hours, minutes or seconds, by the clock,
+         *     with the part of one left over (90 minutes are 1.5 hours).
          */
         ElapsedTime: {
             start: components["schemas"]["Moment"];
@@ -8313,7 +8314,7 @@ export interface components {
              * Unit
              * @enum {string}
              */
-            unit: "day" | "hour" | "minute" | "second";
+            unit: "year" | "month" | "day" | "hour" | "minute" | "second";
             /**
              * Whole
              * @description whole hours, minutes or seconds alone, the part left over dropped
@@ -11207,7 +11208,7 @@ export interface components {
             expression?: components["schemas"]["Expression"] | null;
             /**
              * Label
-             * @description 결과 컬럼 이름(한국어)
+             * @description 결과 컬럼 이름(reader_language가 있으면 그 언어로, 없으면 한국어로)
              */
             label: string;
             /**
@@ -11930,7 +11931,7 @@ export interface components {
             description: string;
             /**
              * Meaning
-             * @description 이 선택일 때 용어의 뜻, 한국어 한 문장
+             * @description 이 선택일 때 용어의 뜻 한 문장(reader_language가 있으면 그 언어로, 없으면 한국어로)
              * @default
              */
             meaning: string;
@@ -12957,7 +12958,7 @@ export interface components {
             answerable: boolean;
             /**
              * Reason
-             * @description 답할 수 없거나 가정한 것이 있으면 한국어로
+             * @description 답할 수 없거나 가정한 것이 있으면 적는다(reader_language가 있으면 그 언어로, 없으면 한국어로)
              * @default
              */
             reason: string;
@@ -16370,7 +16371,7 @@ export interface components {
             percents: number[];
             /**
              * Label
-             * @description 퍼센트 열의 이름(한국어)
+             * @description 퍼센트 열의 이름(reader_language가 있으면 그 언어로, 없으면 한국어로)
              * @default 상위 %
              */
             label: string;

@@ -30,6 +30,7 @@ from core.analysis.interpret import Aggregation, FilterOp
 from core.knowledge.identifiers import TABLE_ID, column_parts
 from core.knowledge.model import TermRef
 from core.query.asked_outputs import OUTPUTS_FIELD, AskedOutput
+from core.query.asked_words import IN_READER_LANGUAGE
 from core.query.restricting_words import RESTRICTING_FIELD, Restricting
 from core.query.rules_unheld import RULES_UNHELD_FIELD
 from core.query.said import SAID_FIELD, Said
@@ -656,7 +657,9 @@ class Mapped(BaseModel):
 # The most moments one of an elapsed time's ends chooses among, and how deep one is written.
 MOMENTS = 8
 MOMENT_DEPTH = 3
-ElapsedUnit = Literal["day", "hour", "minute", "second"]
+ElapsedUnit = Literal["year", "month", "day", "hour", "minute", "second"]
+# Those counted by the two dates, whatever the hours: whole ones alone.
+COUNTED_BY_DATE: frozenset[ElapsedUnit] = frozenset({"year", "month", "day"})
 
 
 class Moment(BaseModel):
@@ -713,9 +716,10 @@ class Moment(BaseModel):
 class ElapsedTime(BaseModel):
     """How long it is from one moment of a row to another (definition table
     expression.elapsed), below zero where the end is before the start, and no number where
-    either has no value: in days, between the two dates, whatever the hours; in hours,
-    minutes or seconds, by the clock, with the part of one left over (90 minutes are 1.5
-    hours)."""
+    either has no value: in days, between the two dates, whatever the hours; in months or
+    years, the whole ones between the two dates, each over on the day of the month it began
+    (on the last day of a month that has none); in hours, minutes or seconds, by the clock,
+    with the part of one left over (90 minutes are 1.5 hours)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1493,7 +1497,7 @@ class Measure(BaseModel):
         "그 값을 집계한다. 행이 대상마다 하나가 아니면 대상의 키로 나눈 차원과 max로 대상마다 "
         "한 값",
     )
-    label: str = Field(description="결과 컬럼 이름(한국어)")
+    label: str = Field(description=f"결과 컬럼 이름({IN_READER_LANGUAGE})")
     # The decimal places the question (or the person's answer) asks this figure shown in:
     # rounded where the answer shows it, never where it is ordered, cut or computed from
     # (definition table measure.decimals).
@@ -1765,7 +1769,9 @@ class Option(BaseModel):
         description="짧은 선택지 이름: 사람이 읽는 이름과 데이터의 값('이름 (값)' 꼴)"
     )
     description: str = Field(default="", description="이 선택이 무엇을 뜻하는지 한 줄")
-    meaning: str = Field(default="", description="이 선택일 때 용어의 뜻, 한국어 한 문장")
+    meaning: str = Field(
+        default="", description=f"이 선택일 때 용어의 뜻 한 문장({IN_READER_LANGUAGE})"
+    )
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
     join_path: JoinPathChoice | None = Field(default=None, exclude_if=lambda value: value is None)
     # The year of the data an option of a year asked back stands for (relative_days: a
@@ -1835,7 +1841,7 @@ class Clarification(BaseModel):
         ),
     )
     term: str = Field(description="질문 속의 그 말 그대로")
-    question: str = Field(description="사용자에게 되물을 한국어 질문")
+    question: str = Field(description=f"사용자에게 되물을 질문({IN_READER_LANGUAGE})")
     options: list[Option] = Field(
         default=[], description="카탈로그에 근거한 후보 2~4개. 근거가 없으면 비운다"
     )
@@ -1888,8 +1894,8 @@ class Clarification(BaseModel):
 class AssumedTerm(BaseModel):
     term: str = Field(description="질문 속의 말 그대로")
     meaning: str = Field(
-        description="그 말을 무엇으로 읽었는지, 한국어 한 문장"
-        "(예: 한 지표를 다른 지표로 나눈 비율로 읽었다)"
+        description=f"그 말을 무엇으로 읽었는지 한 문장({IN_READER_LANGUAGE}. "
+        "예: 한 지표를 다른 지표로 나눈 비율로 읽었다)"
     )
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
     # What the writer says of its own reading, by which the person is asked of the word or
@@ -1937,7 +1943,7 @@ class TopShare(BaseModel):
         description="상위 몇 %인지 (상위 1%, 3% → [1, 3]). 퍼센트마다 답의 한 행이 된다. "
         "커트라인은 올림(행 수 * 퍼센트 / 100을 올린 수의 행)",
     )
-    label: str = Field(default="상위 %", description="퍼센트 열의 이름(한국어)")
+    label: str = Field(default="상위 %", description=f"퍼센트 열의 이름({IN_READER_LANGUAGE})")
 
 
 # Rows an answer shows when the question asks for no top n: every group, up to this.
@@ -2155,7 +2161,9 @@ class Stated(BaseModel):
 
 class QuerySpec(BaseModel):
     answerable: bool = Field(description="지식으로 답할 수 있으면 true")
-    reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
+    reason: str = Field(
+        default="", description=f"답할 수 없거나 가정한 것이 있으면 적는다({IN_READER_LANGUAGE})"
+    )
     # What its words claim of the SQL, the data or the rows, quoted (said.py): the
     # code holds each to what was measured, never reading the words for it.
     said: list[Said] = Field(default=[], description=SAID_FIELD)

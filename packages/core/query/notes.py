@@ -16,6 +16,8 @@ from pydantic import BaseModel, computed_field, model_validator
 KO = {
     "text": "{text}",
     # Phrases said inside other notes.
+    "unit.year": "꽉 찬 해",
+    "unit.month": "꽉 찬 달",
     "unit.day": "일",
     "unit.hour": "시간",
     "unit.minute": "분",

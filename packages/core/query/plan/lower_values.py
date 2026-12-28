@@ -37,6 +37,7 @@ from core.query.plan.expression import (
     scale_of,
 )
 from core.query.plan.moments import moment_text, names_times, names_zone
+from core.query.spec import COUNTED_BY_DATE
 from core.sqltree import (
     cast,
     compact_day,
@@ -355,12 +356,14 @@ def _moment_sql(ref: Callable[[BoundColumn], exp.Expr], m: BoundMoment, by_day: 
 
 
 def _elapsed_sql(ref: Callable[[BoundColumn], exp.Expr], e: BoundElapsed) -> exp.Expr:
-    """Definition table expression.elapsed: the days between two dates, or the hours, minutes
-    or seconds between two times, with the part of one left over or toward zero."""
-    by_day = e.unit == "day"
+    """Definition table expression.elapsed: the days, or the whole months or years, between two
+    dates, or the hours, minutes or seconds between two times, with the part of one left over
+    or toward zero."""
+    by_day = e.unit in COUNTED_BY_DATE
     start, end = _moment_sql(ref, e.start, by_day), _moment_sql(ref, e.end, by_day)
     if by_day:
-        return fragment("date_diff('day', :s, :e)", s=start, e=end)
+        # (Of two dates it counts a month or a year once it is over, as the definition does.)
+        return fragment(f"date_diff('{e.unit}', :s, :e)", s=start, e=end)
     if not e.whole:
         return fragment(
             "CAST(date_diff('millisecond', :s, :e) AS DOUBLE) / :u",

@@ -1,15 +1,16 @@
-"""The time from one moment of a row to another (definition table expression.elapsed): days
-counted by their dates, hours, minutes and seconds by the clock, with the part of one left over
-(or `whole` ones alone, toward zero), below zero where the end is first, no number where either
-has no value; each end a column's, a day, the day the question is asked of, or one of several
-(the first that has a value, the latest, the earliest). It is a number of the
-row as any other: summed, averaged, compared, chosen by, and the bands of a grade are limits of
-it. A moment of a column a person may not read is no moment of theirs. The writer is shown it
-where a row has two times. Compiled and run on DuckDB as Trino runs it. Synthetic data."""
+"""The time from one moment of a row to another (definition table expression.elapsed): days,
+and the months and years that are over, counted by their dates, hours, minutes and seconds by
+the clock, with the part of one left over (or `whole` ones alone, toward zero), below zero where
+the end is first, no number where either has no value; each end a column's, a day, the day the
+question is asked of, or one of several (the first that has a value, the latest, the earliest).
+It is a number of the row as any other: summed, averaged, compared, chosen by, and the bands of
+a grade are limits of it. A moment of a column a person may not read is no moment of theirs. The
+writer is shown it where a row has two times. Compiled and run on DuckDB as Trino runs it.
+Synthetic data."""
 
 import json
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,7 @@ from core.query.plan.expression import bound_expression, columns_of, kind_of
 from core.query.plan.held import canonical, minted, placed
 from core.query.plan.render import formula_text
 from core.query.row_scope import RowScope, restricted_sql, restrictions
+from core.query.same_figures import _lasted
 from core.query.spec import (
     MOMENT_DEPTH,
     MOMENTS,
@@ -38,6 +40,7 @@ from core.query.spec import (
     QuerySpec,
     on_day,
 )
+from core.query.written_sql import _length_of_one
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _ran, column, join, loaded, snapshot, table
@@ -208,6 +211,121 @@ def test_days_are_counted_by_their_dates_however_each_is_written():
     assert of_each(between(when("logged"), when("paid_on"), "day")) == {
         "j1": 2, "j2": 2, "j3": None, "j4": 10,
     }  # fmt: skip
+
+
+# From one date to another, the months and the years that are over: a month on the day of the month
+# it began, or on the last of one that has no such day, and a year twelve of those.
+OVER = [
+    (date(2026, 1, 15), date(2026, 2, 14), 0, 0),
+    (date(2026, 1, 15), date(2026, 2, 15), 1, 0),
+    (date(2026, 1, 31), date(2026, 2, 27), 0, 0),
+    (date(2026, 1, 31), date(2026, 2, 28), 1, 0),
+    (date(2026, 1, 31), date(2026, 3, 30), 1, 0),
+    (date(2026, 1, 31), date(2026, 3, 31), 2, 0),
+    (date(2026, 3, 31), date(2026, 4, 29), 0, 0),
+    (date(2026, 3, 31), date(2026, 4, 30), 1, 0),
+    # A month from the last day of February is over on the 28th, not on the last of March.
+    (date(2026, 2, 28), date(2026, 3, 27), 0, 0),
+    (date(2026, 2, 28), date(2026, 3, 28), 1, 0),
+    (date(2024, 2, 29), date(2025, 2, 27), 11, 0),
+    (date(2024, 2, 29), date(2025, 2, 28), 12, 1),
+    (date(2024, 2, 29), date(2028, 2, 28), 47, 3),
+    (date(2024, 2, 29), date(2028, 2, 29), 48, 4),
+    (date(2023, 7, 31), date(2026, 7, 30), 35, 2),
+    (date(2023, 7, 31), date(2026, 7, 31), 36, 3),
+    (date(2025, 12, 31), date(2026, 1, 1), 0, 0),
+    (date(2026, 7, 31), date(2026, 7, 31), 0, 0),
+]
+
+
+@pytest.mark.parametrize(("unit", "of"), [("month", 2), ("year", 3)])
+def test_the_months_and_years_that_are_over_by_the_dates(unit, of):
+    """Begun ten minutes before midnight and ended ten after it: of the dates, whatever the hours.
+    Counted back from the end they are as many below zero."""
+    rows = [
+        (
+            f"j{i}",
+            "s1",
+            datetime.combine(a, time(23, 50)),
+            datetime.combine(b, time(0, 10)),
+            *[None] * 7,
+        )
+        for i, (a, b, *_) in enumerate(OVER)
+    ]
+    ends = (when("opened_at"), when("promised_at"))
+    for start, end, sign in ((*ends, 1), (*reversed(ends), -1)):
+        for whole in (False, True):  # whole ones alone either way
+            told = spec(figure(between(start, end, unit, whole=whole)), dimensions=BY_JOB)
+            got = dict(answered(told, rows={**ROWS, "fix.jobs": rows})[1])
+            assert got == {f"j{i}": sign * n[of] for i, n in enumerate(OVER)}
+
+
+def test_months_of_dates_however_each_is_written():
+    begun, ended = datetime(2026, 1, 31, 23, 50), date(2026, 1, 31)
+    rows = [
+        (
+            "j1",
+            "s1",
+            begun,
+            None,
+            None,
+            None,
+            ended,
+            "2026-02-28",
+            "2026-02-28 00:10:00",
+            "20260228",
+            1.0,
+        )
+    ]
+    known = {"rows": {**ROWS, "fix.jobs": rows}}
+    for start in ("opened_at", "due_on"):
+        for end in ("paid_on", "logged", "noted"):
+            told = spec(figure(between(when(start), when(end), "month")))
+            assert answered(told, **known)[1] == [(1,)], (start, end)
+    # To the day the question is asked of; from one day; to one that has not come, none.
+    since = spec(figure(between(when("due_on"), {"today": True}, "month")))
+    assert answered(since, **known, today=date(2026, 7, 30))[1] == [(5,)]
+    assert answered(since, **known, today=date(2026, 7, 31))[1] == [(6,)]
+    leap = {"day": "2024-02-29"}
+    for unit, n in (("month", 23), ("year", 1)):
+        assert answered(spec(figure(between(leap, when("due_on"), unit))), **known)[1] == [(n,)]
+    never = spec(figure(between(when("due_on"), when("finished_at"), "year")))
+    assert answered(never, **known)[1] == [(None,)]
+
+
+def test_a_limit_in_months_is_no_number_of_days():
+    """Four weeks are a month from the last of January and none from the first of July."""
+    ends = [
+        (date(2026, 1, 31), "2026-02-28"),
+        (date(2026, 7, 1), "2026-07-29"),
+        (date(2026, 7, 1), "2026-07-31"),
+        (date(2026, 7, 1), "2026-08-01"),
+    ]
+    rows = [(f"j{i}", "s1", *[None] * 4, a, b, None, None, 1.0) for i, (a, b) in enumerate(ends)]
+    lasted = between(when("due_on"), when("paid_on"), "month")
+    told = spec(JOBS_COUNTED, dimensions=BY_JOB, filters=[compared(lasted, ">=", 1)])
+    got = dict(answered(told, rows={**ROWS, "fix.jobs": rows})[1])
+    assert got == {"j0": 1, "j3": 1}
+
+
+def test_the_rows_that_tell_two_calculations_apart_count_them_so():
+    """core.query.same_figures computes a calculation on rows of its own: by the same dates."""
+    at = lambda d, seconds: d.toordinal() * 86_400 + seconds  # noqa: E731
+    for a, b, months, years in OVER:
+        for unit, n in (("month", months), ("year", years)):
+            for whole in (False, True):
+                assert _lasted(at(a, 86_000), at(b, 600), unit, whole) == n
+                assert _lasted(at(b, 600), at(a, 86_000), unit, whole) == -n
+    assert _lasted(None, at(date(2026, 1, 1), 0), "month", False) is None
+    # Nor from the day before the first a calendar has, or to the day after its last.
+    first, last = at(date.min, 0), at(date.max, 0)
+    assert _lasted(first, last, "year", False) == 9_998
+    for start, end in ((first - 86_400, last), (first, last + 86_400)):
+        assert _lasted(start, end, "month", False) is None is _lasted(end, start, "year", False)
+    # A month has no one length, for a number of them to be so many of a shorter unit.
+    assert _length_of_one(Expression.model_validate(between(*LATE, "day"))) == 86_400
+    for unit in ("month", "year"):
+        assert _length_of_one(Expression.model_validate(between(*LATE, unit))) is None
 
 
 def test_the_first_moment_that_has_a_value():
@@ -565,6 +683,14 @@ def test_the_same_moment_in_other_words_is_the_same():
     assert refused.value.code == "elapsed.same"
 
 
+def test_the_answer_says_which_months_and_years_are_counted():
+    """Those that are over by then: what is left of one is nowhere in the number."""
+    for unit, words in (("day", "일 수"), ("month", "꽉 찬 달 수"), ("year", "꽉 찬 해 수")):
+        planned = compile_plan(KNOWN, spec(figure(between(*LATE, unit))), today_is=T)
+        [said] = [n.text for n in planned.notes if n.code == "expression.elapsed"]
+        assert said.endswith(f"까지 {words}입니다."), said
+
+
 # ---- the words it is written in ------------------------------------------------------
 
 
@@ -642,9 +768,11 @@ def test_moments_alike_in_another_order():
     assert of(a) != of(a, "hour") and of(a) != of(b)
     whole = [
         canonical(Expression.model_validate(between(when("opened_at"), a, unit, whole=True)))
-        for unit in ("hour", "day")
+        for unit in ("hour", "day", "month", "year")
     ]
     assert whole[0] != of(a, "hour") and whole[1] == of(a)
+    # Of dates only whole ones are counted, said so or not; a year is no twelve months written.
+    assert whole[2:] == [of(a, "month"), of(a, "year")] and whole[2] != whole[3] != of(a)
     assert of({"today": True}) != of({"day": "2026-07-31"}) != of({"day": "2026-07-30"})
 
 
@@ -662,6 +790,15 @@ def test_the_kind_of_its_number():
     assert kind_of(day, "x") == ("integer", 0) and formula_text(day).startswith("days(")
     planned = compile_plan(KNOWN, spec(figure(between(*LATE, "day"), "sum")), today_is=T)
     assert "DATE_DIFF('DAY', CAST(" in planned.sql  # of the two days, never a time's hours
+    for unit in ("month", "year"):
+        for whole in (False, True):
+            told = Expression.model_validate(between(*LATE, unit, whole=whole))
+            bound = bound_expression(KNOWN, "fix.jobs", told, "x", "x")
+            assert isinstance(bound, BoundElapsed) and bound.whole
+            assert kind_of(bound, "x") == ("integer", 0)
+            assert formula_text(bound).startswith(f"{unit}s(")
+        planned = compile_plan(KNOWN, spec(figure(between(*LATE, unit), "sum")), today_is=T)
+        assert f"DATE_DIFF('{unit.upper()}', CAST(" in planned.sql  # of the two dates too
 
 
 @pytest.mark.parametrize("membership", [False, True])
@@ -674,7 +811,10 @@ def test_the_writer_is_shown_it_where_a_row_has_two_times(membership):
         takes = "elapsed" in schema["$defs"]["Expression"]["properties"]
         assert takes == ("Moment" in schema["$defs"]) == (told in intent.system_for(known))
         if takes:  # but never the whole units a DATE_DIFF counts
-            assert set(schema["$defs"]["ElapsedTime"]["properties"]) == {"start", "end", "unit"}
+            written = schema["$defs"]["ElapsedTime"]["properties"]
+            assert set(written) == {"start", "end", "unit"}
+            units = ["year", "month", "day", "hour", "minute", "second"]
+            assert written["unit"]["enum"] == units and all(f"`{u}`" in told for u in units)
         else:  # a request as it was before there was one
             assert (
                 schema == intent.tool_spec(membership=membership)["toolSpec"]["inputSchema"]["json"]

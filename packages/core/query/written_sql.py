@@ -2159,7 +2159,7 @@ def _length_of_one(x: Expression) -> int | None:
     """The seconds one of a number is, where the number is how long a time is in some unit:
     counted so, or turned from a shorter one (seconds / 60 / 60)."""
     if x.elapsed is not None:
-        return _LENGTHS[x.elapsed.unit.upper()]
+        return _LENGTHS.get(x.elapsed.unit.upper())
     if x.op != "/" or x.left is None or x.right is None or x.right.number is None:
         return None
     one = _length_of_one(x.left)

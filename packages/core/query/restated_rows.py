@@ -1252,7 +1252,7 @@ class _Reader:
         return labelled(self.snapshot, table, column) if table in self._tables else column
 
 
-_UNIT_SIGNS = {"day": "d", "hour": "h", "minute": "min", "second": "s"}
+_UNIT_SIGNS = {"year": "y", "month": "mo", "day": "d", "hour": "h", "minute": "min", "second": "s"}
 # A number brought down, up or to the nearest, as mathematics writes each.
 _ROUNDED_SIGNS = {"down": "⌊⌋", "up": "⌈⌉", "nearest": "⌊⌉"}
 
@@ -1309,8 +1309,8 @@ def none_left(
 
 
 def _so_long(value: float, unit: str) -> str:
-    """A length of time in the longest unit it is whole in (86,400 s are 24 h); days are of two
-    dates, and no hours."""
+    """A length of time in the longest unit it is whole in (86,400 s are 24 h); days, months and
+    years are of two dates, and no hours."""
     for longer, seconds in (("hour", 3_600), ("minute", 60)):
         if unit == "second" and value and value % seconds == 0:
             value, unit = value / seconds, longer

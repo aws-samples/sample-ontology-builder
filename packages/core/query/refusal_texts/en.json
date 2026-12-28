@@ -204,7 +204,7 @@
   "window.empty": "{{text}}",
   "window.unreachable": "The window's date ({{column_label}}) cannot be reached from the records of {{table_label}}, so it was not calculated.",
   "elapsed.not_time": "{{measure}}: {{column_label}} ({{column}}) is not a date or a time, so no time from it can be counted.",
-  "elapsed.only_days": "{{measure}}: {{column_label}} holds a date with no time of day, so time cannot be counted from it in units shorter than a day ({{unit}}). Only days can be counted.",
+  "elapsed.only_days": "{{measure}}: {{column_label}} holds a date with no time of day, so time cannot be counted from it in units shorter than a day ({{unit}}). Only days, months or years can be counted.",
   "elapsed.same": "{{measure}}: it would start and end at the same moment, so the time between is always 0.",
   "expression.aggregation": "{{measure}}: a value computed for each row can only be totalled, averaged, or taken at its lowest, highest or middle (the median), so it was not calculated.",
   "expression.fields": "{{measure}}: a formula computed for each row cannot be combined with another per-row value in one figure, so it was not calculated.",

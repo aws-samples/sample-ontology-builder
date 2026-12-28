@@ -3,7 +3,7 @@ import type ko from '../ko/notes';
 
 export default {
   text: '{{text}}',
-  unit: { day: '日', hour: '時間', minute: '分', second: '秒' },
+  unit: { year: '満年', month: '満月', day: '日', hour: '時間', minute: '分', second: '秒' },
   moment: {
     first_of: '{{moments}}のうち値がある最初のもの',
     latest_of: '{{moments}}のうち最も遅いもの',
