@@ -288,20 +288,21 @@ test('there is no button while it is answered, asked back, held or withheld', ()
   expect(copy()).toBeInTheDocument();
 });
 
+/** What is said aloud: a live region, not a second `status` beside the finished line. */
+const spoken = () => document.querySelector<HTMLElement>('.answer-copy [aria-live="polite"]')!;
+
 test('it says what happened: copied once it is, and not copied when it is not', async () => {
   const user = userEvent.setup();
   const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   vi.spyOn(navigator.clipboard, 'write').mockRejectedValue(new Error('no'));
   render(<AnswerCopy {...whole(said('다섯 건입니다.'))} />);
   await user.click(copy()!);
-  expect(await within(screen.getByRole('status')).findByText('복사했습니다')).toBeInTheDocument();
+  expect(await within(spoken()).findByText('복사했습니다')).toBeInTheDocument();
   expect(writeText).toHaveBeenCalledWith('다섯 건입니다.');
   writeText.mockRejectedValue(new Error('denied'));
   await user.click(screen.getByRole('button'));
   await waitFor(() =>
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '복사하지 못했습니다. 글을 선택해 복사해 주세요.',
-    ),
+    expect(spoken()).toHaveTextContent('복사하지 못했습니다. 글을 선택해 복사해 주세요.'),
   );
   expect(screen.getByRole('button')).toHaveAttribute('data-state', 'failed');
   vi.restoreAllMocks();

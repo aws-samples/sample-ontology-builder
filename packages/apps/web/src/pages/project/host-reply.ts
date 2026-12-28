@@ -29,10 +29,8 @@ export function repeatedNotice(
     (result) =>
       result.answer?.refusal && (result.answer.message === message || result.error === message),
   );
-  return {
-    hostNote,
-    hostRefusal: refused?.answer?.refusal && { ...refused.answer.refusal, text: message },
-  };
+  const refusal = refused?.answer?.refusal;
+  return { hostNote, hostRefusal: refusal ? { ...refusal, text: message } : undefined };
 }
 
 /** A completed reply that is exactly one of the host's own notices, in the reader's language. */

@@ -93,7 +93,7 @@ function CopyButton({
           </span>
         )}
       </button>
-      <span className="visually-hidden" role="status">
+      <span className="visually-hidden" aria-live="polite">
         {state === 'idle' ? '' : t(`answer.copy.${state}`)}
       </span>
     </span>
