@@ -209,6 +209,7 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         and node.to.this in integer
         and isinstance(node.this, _COMPUTED)
         and not isinstance(node.this, exp.Count)
+        and _kind(node.this) != "text"
     ):
         return exp.Cast(this=exp.Round(this=node.this), to=node.to)
     if isinstance(node, exp.GenerateSeries):

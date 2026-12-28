@@ -53,6 +53,7 @@ def test_values_of_two_types_are_refused_as_trino_refuses_them(written):
         "IF(x > 5, NULL, 'low')",
         "COALESCE(NULLIF(g, 'a'), 'none')",
         "COALESCE(SUM(x), 0)",
+        "CAST(CASE WHEN x > 5 THEN '1' ELSE '0' END AS BIGINT)",
         # Its type is the column's, which is not known here.
         "CASE WHEN x > 5 THEN '0' ELSE g END",
     ],
@@ -60,6 +61,16 @@ def test_values_of_two_types_are_refused_as_trino_refuses_them(written):
 def test_values_of_one_type_run(written):
     grouped = " GROUP BY g" if "SUM(" in written else ""
     duckdb.connect().execute(to_duckdb(f"SELECT {written} AS v FROM {ROWS}{grouped}")).fetchall()
+
+
+def test_a_text_cast_to_a_whole_number_is_the_number_it_writes():
+    """The cast of a computed figure is rounded, as Trino rounds it; a text has nothing to
+    round, and DuckDB has no ROUND of one."""
+    said = "CAST(CASE WHEN x > 5 THEN '1' ELSE '0' END AS BIGINT)"
+    halved = "CAST(CASE WHEN x > 5 THEN x / 2.0 ELSE 0.0 END AS BIGINT)"
+    sql = to_duckdb(f"SELECT SUM({said}), SUM({halved}) FROM {ROWS}")
+    # 9 and 8 are over 5: 4.5 is 5, 4.0 is 4.
+    assert duckdb.connect().execute(sql).fetchall() == [(2, 9)]
 
 
 def test_a_rewrite_inside_a_percentile_is_kept_too():
