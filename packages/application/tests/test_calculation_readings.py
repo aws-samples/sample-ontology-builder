@@ -2657,7 +2657,7 @@ def test_a_class_is_read_with_the_word_of_the_scale_it_is_told_under(reader, mon
     reader(KNOWN, each, registered(each))
     last = page[3].text
     assert given == {
-        mood: ([], [last]),
+        mood: ([], [*(own for _, own in classes), last]),
         **{word: ([mood], [last]) for word, _ in classes},
         none: ([mood], []),
     }

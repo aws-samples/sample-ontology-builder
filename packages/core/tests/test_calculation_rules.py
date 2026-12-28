@@ -378,14 +378,23 @@ def moods(lang: str = "en", *more: DocumentStatement, **last: Any):
 @pytest.mark.parametrize("lang", MOODS)
 def test_what_a_scale_gives_no_class_is_told_under_its_own_heading(lang):
     page, under = moods(lang)
-    _, *words, (none, says) = MOODS[lang]
+    _, (mood, way), *words, (none, says) = MOODS[lang]
     for word, own in words:
-        found = [r.says for r in rules_on(page, bears(), [word], [own], (), under)]
-        assert found == [says]
+        # (Read beside the scale's word, a class is given no other one of it.)
+        for those in ([word], [word, mood]):
+            found = rules_on(page, bears(), those, [own, way], (), under, [word])
+            assert [r.says for r in found] == [says]
+    assert rules_on(page, bears(), [none, mood], [says, way], (), under, [none]) == []
+    for word, own in ((mood, way), *words):
         assert rules_on(page, bears(), [word], [own]) == []
-    assert rules_on(page, bears(), [none], [says], (), under) == []
+    # The scale's own word is given each class that its own sentences do not tell.
+    found = rules_on(page, bears(), [mood], [way], (), under, [mood])
+    assert [r.says for r in found] == [*(own for _, own in words), says]
+    page[0].evidence.quote = f"{way} {words[0][1].upper()}, {words[1][1]}."
+    found = rules_on(page, bears(), [mood], [way], (), under, [mood])
+    assert [r.says for r in found] == [says]
     [scale] = scales(page, under)
-    assert scale.word == words[0][0]
+    assert scale.word == mood
     ids = [[s.id for s in of] for of in (scale.own, scale.classes, scale.none)]
     assert ids == [["s1"], ["s2", "s3", "s4"], ["s4"]]
 

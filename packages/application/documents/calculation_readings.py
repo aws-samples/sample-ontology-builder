@@ -583,6 +583,7 @@ class CalculationReader:
                 analysis, bearings = held
                 words = [p.word for o in [d, *named] for p in o.parts if p.document_id == at]
                 words += of_words
+                d_is_of = {p.word for p in d.parts if p.document_id == at}
                 # What another document rules of its own definition of a word is ruled of that
                 # word here: such a rule hangs on that definition, and seldom says it again.
                 also = () if at == document else (*itself, *built_on)
@@ -590,13 +591,15 @@ class CalculationReader:
                 found = (
                     []
                     if bearings is None
-                    else rules_on(analysis.statements, bearings, words, said, also, under)
+                    else rules_on(analysis.statements, bearings, words, said, also, under, d_is_of)
                 )
                 # What is ruled of the rows its codes are of, no word of its own saying so.
                 its_codes = [word for by, word in sorted(coded) if by == at]
                 if bearings is not None and its_codes:
-                    of_codes_too = (*also, *its_codes)
-                    more = rules_on(analysis.statements, bearings, words, said, of_codes_too, under)
+                    coded_too = (*also, *its_codes)
+                    more = rules_on(
+                        analysis.statements, bearings, words, said, coded_too, under, d_is_of
+                    )
                     if more != found:
                         found = more
                         of_codes.update(its_codes)

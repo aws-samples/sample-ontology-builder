@@ -136,6 +136,7 @@ def rules_on(
     said: Collection[str],
     beside: Collection[str] = (),
     headings: Mapping[int, str] = MappingProxyType({}),
+    itself: Collection[str] = (),
 ) -> list[Rule]:
     """The rules of a document that bear on what defines one of `words`, or on a rule that
     does, and those of everything it defines; with them each rule no reading placed, which may
@@ -144,9 +145,10 @@ def rules_on(
 
     `beside`: words read as another document defines them. What this one rules of its own
     definition of one is ruled of that word; the definition is no rule of the other, and which
-    of the two holds is their owner's to say. `headings`: what each segment stands under."""
+    of the two holds is their owner's to say. `headings`: what each segment stands under.
+    `itself`: which of `words` the definition is of, and not only names."""
     asked, also = {plain(w) for w in words}, {plain(w) for w in beside}
-    of = _no_class(statements, bearings, headings)
+    of = _no_class(statements, bearings, headings, {plain(w) for w in itself})
     for b in bearings.bearings:
         for thing in b.on:
             of[thing].append(b.statement)
@@ -166,13 +168,18 @@ def rules_on(
 
 
 def _no_class(
-    statements: Sequence[DocumentStatement], bearings: DocumentBearings, headings: Mapping[int, str]
+    statements: Sequence[DocumentStatement],
+    bearings: DocumentBearings,
+    headings: Mapping[int, str],
+    itself: Collection[str],
 ) -> dict[str, list[str]]:
     """By each class of a scale, what its passage says is given no class: the definitions there
     that say something is not done. The classes of a scale are two definitions of one passage or
     more, besides that one, that one way of computing is ruled of, or that stand under the
-    scale's own word (`scales`), which is given it as well. (What a definition lists is none: a
-    sum lists its parts as well.)"""
+    scale's own word (`scales`). That word, where the definition is of it (`itself`), is given each
+    class its own sentences do not tell: of a scale of four whose last stands in the next sentence,
+    a reading asked where that one begins (2026-12-29). (What a definition lists is none: a sum
+    lists its parts as well.)"""
     of_passage: dict[int, list[DocumentStatement]] = defaultdict(list)
     for s in statements:
         if s.kind == "definition" and s.term.strip():
@@ -190,8 +197,12 @@ def _no_class(
                     for s in classes:
                         found[s.id].append(aside.id)
     for scale in scales(statements, headings):
-        for s in (*scale.own, *scale.classes):
+        for s in scale.classes:
             found[s.id] += [x.id for x in scale.none if plain(x.term) != plain(s.term)]
+        own = plain("\n".join(f"{s.text}\n{s.evidence.quote}" for s in scale.own))
+        more = scale.classes if plain(scale.word) in itself else scale.none
+        for s in scale.own:
+            found[s.id] += [x.id for x in more if plain(x.evidence.quote) not in own]
     return found
 
 
