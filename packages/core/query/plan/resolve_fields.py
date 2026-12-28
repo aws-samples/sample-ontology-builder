@@ -1844,6 +1844,8 @@ def _read_as_series(other: TableKnowledge, whole: QuerySpec, figure_tables: froz
     if key is None:
         return False
     buckets = [d for d in whole.dimensions if d.time_grain and d.column]
+    if not buckets:
+        return False  # along no date, which of several it has is not asked
     if other.id in figure_tables:
         if other.role != "snapshot" and any(d.table == other.id for d in buckets):
             return True

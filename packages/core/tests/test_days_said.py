@@ -20,6 +20,7 @@ from test_beside_a_state import (
     LEFT,
     LET_OUT,
     MAY,
+    RATE,
     ROWS_BY_PARTITION,
     TODAY,
     _count,
@@ -86,6 +87,14 @@ def _part(place: str, part: str, op: str, value: Any) -> dict:
 
 
 OF_B = _on("releases.tank_id", "=", "b")
+TANK = {"table": "dam.releases", "column": "tank_id", "label": "tank"}
+BY_TANK = {"dimensions": [TANK]}
+BY_MONTH = {
+    "dimensions": [
+        {"table": "dam.releases", "column": "let_out_on", "label": "month", "time_grain": "month"}
+    ]
+}
+IN_THE_MONTH = {"period": {"start": MAY[0], "end": MAY[1]}}
 LAGS, ALL = "period.lag_unmeasured", "period.whole"
 # Each way of saying days of a date `d`, the litres let out on them, and what is said of the
 # partitions read where the date is another than theirs and was never measured from it: every one
@@ -425,6 +434,129 @@ def test_what_a_wider_read_costs_is_what_it_is_checked_for():
 # ======================================================================================
 
 
+# The data is of 1 January to 1 June 2026.
+JULY = ["2026-07-01", "2026-07-31"]
+PAST = {
+    "after its newest": lambda d: _on(d, "between", JULY),
+    "one day after": lambda d: _on(d, "=", "2026-06-02"),
+    "from a day on": lambda d: _on(d, ">=", "2026-06-02"),
+    "after its newest day": lambda d: _on(d, ">", "2026-06-01"),
+    "before its first": lambda d: _on(d, "between", ["2025-01-01", "2025-12-31"]),
+    "up to a day": lambda d: _on(d, "<", "2026-01-01"),
+    "days on both sides": lambda d: _on(d, "in", ["2025-12-31", "2026-06-02"]),
+    "either": lambda d: {"any_of": [_on(d, "=", "2025-12-31"), _on(d, "=", "2026-06-02")]},
+    "a month": lambda d: _part(d, "year_month", "=", "2026-07"),
+    "one of two months": lambda d: _part(d, "year_month", "in", ["2025-12", "2026-07"]),
+    "months": lambda d: _part(d, "year_month", "between", ["2026-07", "2026-09"]),
+}
+LIFTED = ("after its newest", "before its first")
+KNOWN_AS = {
+    "of the partition": (KEPT, "releases.dt"),
+    "measured": (_lagged(KEPT, 0, 0), "releases.let_out_on"),
+    "never measured": (KEPT, "releases.let_out_on"),
+}
+
+
+def _uncovered(known: KnowledgeSnapshot, spec: QuerySpec, rows: Any = ROWS) -> str | None:
+    """What the definitions say of a question they do not answer."""
+    found = differ(known, spec, {t.id: rows.get(t.id, []) for t in known.tables})
+    return found.undefined or found.kind
+
+
+@pytest.mark.parametrize("which", KNOWN_AS)
+@pytest.mark.parametrize("way", PAST)
+def test_days_the_data_has_none_of_are_not_said_to_have_nothing(way, which):
+    """July's litres where the data ends on 1 June: 0 was the answer, and nothing said that July is
+    not there. As conditions say them, such days are another path's, which reads what the data
+    covers; a period of them says so itself."""
+    known, on = KNOWN_AS[which]
+    july = PAST[way](on)
+    asked = [
+        _spec(_sum("releases"), filters=[july]),
+        _spec(_sum("releases", july)),
+        # Beside a month that is there, and what is made of the two.
+        _spec(LET_OUT, _sum("releases", july, label="other"), RATE),
+        _spec(_sum("releases"), filters=[july, OF_B]),
+        # By a date, and by what is none.
+        _spec(_sum("releases"), filters=[july], **BY_MONTH),
+        _spec(_sum("releases"), filters=[july], **BY_TANK),
+        # The tanks something was let out of then, or nothing was.
+        *(
+            _spec(_count("tanks"), rows_in=[{"table": "dam.releases", "filters": [july]} | more])
+            for more in ({}, {"present": False}, {"within": "ever"})
+            if "any_of" not in july
+        ),
+    ]
+    # (One day of the partition's own, or those from one to one, are read as a period of them.)
+    told = 0
+    for spec in asked:
+        if (made := _made(known, spec)).ready is not None:
+            assert which == "of the partition" and way in ("one day after", *LIFTED)
+            codes = {n.code for n in made.ready.notes}
+            assert codes & {"period.no_data", "period.no_data_before"}, codes
+            told += 1
+            continue
+        assert made.refusal is not None and made.refusal.code == "plan.unplanned"
+        assert _uncovered(known, spec) in ("days.said_past", "date.part_newest")
+    # And a list of them.
+    listed = _spec(records_from={"table": "dam.releases"}, dimensions=[TANK], filters=[july])
+    assert told or _refused(known, listed) == "plan.unplanned"
+
+
+def test_what_is_not_all_past_the_data_is_answered():
+    """Days of which it holds some, or that something else stands beside; none that anyone asked."""
+    known = _lagged(KEPT, 0, 0)
+    july, may = _on("releases.dt", "between", JULY), _on("releases.dt", "between", MAY)
+    for filters, litres in (
+        ([{"any_of": [july, may]}], "40"),
+        ([{"any_of": [july, OF_B]}], "10"),
+        ([{"none_of": [july]}], "49"),
+        ([_on("releases.dt", "!=", "2026-07-01")], "49"),
+        ([july, may], "0"),  # no day is of both
+    ):
+        for m in (KEPT, known):
+            spec = _spec(_sum("releases"), filters=filters)
+            assert _asked(m, spec)[0] == [[litres]], filters
+            assert _uncovered(m, spec) == "match", filters
+    # A date said ahead of the partition it is written in, as far as it was measured to be.
+    ahead = _lagged(KEPT, 0, 30)
+    soon = _spec(_sum("releases", _on("releases.let_out_on", "=", "2026-06-20")))
+    assert _asked(ahead, soon)[0] == [["0"]] and _uncovered(ahead, soon) == "match"
+    late = _spec(_sum("releases", _on("releases.let_out_on", "=", "2026-07-02")))
+    assert _refused(ahead, late) == "plan.unplanned"
+
+
+@pytest.mark.parametrize("which", KNOWN_AS)
+def test_where_the_data_ends_in_the_days_said_is_said(which):
+    """May to July, of which it holds May and 1 June: what was counted is said, as of a period."""
+    known, on = KNOWN_AS[which]
+    long = _on(on, "between", [MAY[0], JULY[1]])
+    until = {"start": MAY[0], "newest": "2026-06-01"}
+    apart = [_sum("releases", _on(on, "between", MAY)), _sum("releases", long, label="long")]
+    for spec, rows in (
+        (_spec(_sum("releases"), filters=[long]), [["45"]]),
+        (_spec(_sum("releases", long)), [["45"]]),
+        (_spec(*apart), [["40", "45"]]),
+        (_spec(_sum("releases", _part(on, "date", "<=", JULY[1]), long)), None),
+    ):
+        made = _made(known, spec)
+        assert made.ready is not None, made.said
+        if rows is not None:
+            assert on_duck(known, ROWS)("", made.ready.sql).rows == rows
+            assert [n.params for n in made.ready.notes if n.code == "period.covered_until"] == [
+                until
+            ]
+    # Up to a day it does not reach, from the first it has; from a day on, there is no last.
+    upto = _made(known, _spec(_sum("releases"), filters=[_on(on, "<=", JULY[1])]))
+    assert upto.ready is not None
+    codes = {n.code: n.params for n in upto.ready.notes}
+    assert codes["period.covered_until"] == {"start": "2026-01-01", "newest": "2026-06-01"}
+    for whole in (_on(on, ">=", MAY[0]), _on(on, "between", MAY), _on(on, "<=", "2026-06-01")):
+        made = _made(known, _spec(_sum("releases"), filters=[whole]))
+        assert made.ready is not None
+        assert "period.covered_until" not in {n.code for n in made.ready.notes}
+
+
 def test_a_figure_of_no_day_is_not_counted_beside_one_of_some():
     """One is of the newest day and one of May: another path's, whichever is written first."""
     every = _sum("releases", label="all")
@@ -605,6 +737,78 @@ def test_rows_of_the_newest_day_alone_do_not_stand_beside_rows_of_days_said():
     assert _asked(whole, _spec(LET_OUT, rows_in=[checked]), CHECKED_ROWS)[0] == [["30"]]
 
 
+# The tanks something was let out of twice or more, in the days of the question: tank a over all of
+# them (April, May and June), and none within May.
+TWICE = {
+    "table": "dam.releases",
+    "having": {"aggregation": "count", "op": ">=", "value": 2},
+}
+OF_TWICE = {"rows_in": [TWICE]}
+IN_ITS_THINGS = {"thing_rows": TWICE}
+
+
+def _by_month_label() -> dict:
+    branch = {"label": "May", "when": {"all_of": [IN_MAY]}}
+    return {"table": "dam.releases", "label": "month", "labels": {"branches": [branch]}}
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        _spec(_sum("releases"), filters=[IN_MAY], **OF_TWICE),
+        _spec(LET_OUT, **OF_TWICE),
+        _spec(_sum("releases", IN_MAY, rows_in=[TWICE])),
+        _spec(_sum("releases", {"any_of": [IN_MAY, OF_B]}), **OF_TWICE),
+        _spec(_sum("releases"), dimensions=[_by_month_label()], **OF_TWICE),
+        _spec(LET_OUT, _sum("releases", label="all"), **OF_TWICE),
+        _spec(_sum("releases"), filters=[{"all_of": [IN_MAY, IN_ITS_THINGS]}]),
+        _spec(
+            _count("releases", _part("releases.let_out_on", "year_month", "=", "2026-05")),
+            **OF_TWICE,
+        ),
+    ],
+    ids=["question", "figure", "its own", "either", "label", "one of two", "of its thing", "part"],
+)
+@pytest.mark.parametrize("known", [DAM, KEPT], ids=["one table", "a partition each day"])
+def test_rows_elsewhere_are_not_read_of_every_day_for_a_question_of_some(spec, known):
+    """What was let out in May of the tanks let out of twice in it, May written as a condition:
+    their releases were counted over every day, and tank a's 30 litres were the answer. The rows
+    elsewhere are of the question's days, which only a period lays on them: another path's."""
+    assert _refused(known, spec) == "plan.unplanned"
+    rows = ROWS if known is KEPT else ROWS_UNPARTED
+    found = differ(known, spec, {t.id: rows.get(t.id, []) for t in known.tables})
+    assert found.kind == "uncovered"
+    # (Beside a figure of no day, a table of partitions leaves that first.)
+    assert found.undefined in ("days.said_elsewhere", "days.said_some")
+
+
+def test_rows_elsewhere_of_their_own_days_or_of_any_stand_beside_a_question_s():
+    """Whose days are told, and what has none: each is answered, as its definition says."""
+
+    def answered(spec: QuerySpec) -> Any:
+        found = differ(DAM, spec, {t.id: ROWS_UNPARTED.get(t.id, []) for t in DAM.tables})
+        assert (found.kind, found.detail) == ("match", "")
+        made = compile_plan(DAM, spec, today_is=TODAY)
+        return on_duck(DAM, ROWS_UNPARTED)("", made.sql).rows
+
+    # Ever; within May, by the period of the question or of the rows; and what May itself has.
+    assert answered(_spec(LET_OUT, rows_in=[TWICE | {"within": "ever"}])) == [["30"]]
+    assert answered(_spec(_sum("releases"), **OF_TWICE, **IN_THE_MONTH)) == [["0"]]
+    assert answered(_spec(LET_OUT, rows_in=[TWICE | IN_THE_MONTH])) == [["0"]]
+    once = TWICE | {"having": {"aggregation": "count", "op": ">=", "value": 1}}
+    assert answered(_spec(LET_OUT, rows_in=[once | {"filters": [IN_MAY]}])) == [["40"]]
+    in_it = [{"aggregation": "count", "filters": [IN_MAY]}]
+    made = {"aggregation": "made", "figures": in_it, "op": ">=", "value": 1}
+    assert answered(_spec(LET_OUT, rows_in=[TWICE | {"having": made}])) == [["40"]]
+    # No day is asked of the releases, or of what is no release: a tank, built on some day.
+    assert answered(_spec(_sum("releases"), **OF_TWICE)) == [["39"]]
+    built = [_on("tanks.built_on", ">=", "2026-01-01")]
+    new = {"table": "dam.tanks", "subject": "dam.tanks", "filters": built}
+    assert _asked(DAM, _spec(LET_OUT, rows_in=[new]), ROWS_UNPARTED)[0] == [["30"]]
+    whole = _spec(_count("tanks", _on("tanks.built_on", "between", MAY)), **OF_TWICE)
+    assert answered(whole) == [["1"]]
+
+
 def test_places_near_by_are_those_of_the_newest_day_beside_rows_of_days_said():
     """What was let out in May near a post: where the posts are is read as it is now."""
     place = [column("lat", "double", "other"), column("lng", "double", "other")]
@@ -655,6 +859,109 @@ def test_the_day_of_what_a_row_is_a_part_of_is_not_read_on_its_newest_partition_
     for said in (IN_MAY, _on("releases.dt", "in", ["2026-05-02", "2026-05-31"])):
         assert _refused(KEPT, _spec(_sum("gates", said))) == "plan.unplanned"
         assert _refused(KEPT, _spec(_sum("gates"), filters=[said])) == "plan.unplanned"
+
+
+def test_what_a_row_is_a_part_of_is_not_met_on_its_newest_partition_alone():
+    """What the gates let out of tank b: the release a gate's row is of was on 31 May, and in the
+    newest partition, of 1 June, it is of no release at all. Nothing said so. (No day is said.)"""
+    for asked in (
+        _spec(_sum("gates"), filters=[OF_B]),
+        _spec(_sum("gates", OF_B)),
+        _spec(_sum("gates"), **BY_TANK),
+    ):
+        assert _refused(KEPT, asked) == "plan.unplanned"
+    # Kept in no partitions, they are all met; and a gate's rows alone need no release.
+    assert _asked(DAM, _spec(_sum("gates"), filters=[OF_B]), ROWS_UNPARTED)[0] == [["10"]]
+    assert _asked(KEPT, _spec(_sum("gates")))[0] == [["45"]]
+    # Things kept whole in each partition are met as they are now, and what is joined to its own day
+    # on that day.
+    whole = _changed(KEPT, "dam.releases", role="dimension")
+    assert _asked(whole, _spec(_sum("gates"), **BY_TANK))[0] == [[None, "40"], ["a", "5"]]
+    gates = KEPT.table("dam.gates")
+    dated = _changed(
+        KEPT,
+        "dam.gates",
+        **BY_PARTITION
+        | {"columns": [column("dt", "string", "time", partition_key=True), *gates.columns]},
+    )
+    by_day = [
+        j.model_copy(update={"aligned_on": ("dt", "dt")}) if j.child_table == "dam.gates" else j
+        for j in dated.joins
+    ]
+    day_of = {r[1]: r[0] for r in ROWS["dam.releases"]}
+    rows = ROWS | {"dam.gates": [(day_of[r[0]], *r) for r in ROWS_UNPARTED["dam.gates"]]}
+    by_tank = _spec(_sum("gates", _on("gates.dt", ">=", MAY[0])), **BY_TANK)
+    aligned = dated.model_copy(update={"joins": by_day})
+    assert sorted(_asked(aligned, by_tank, rows)[0]) == [["a", "35"], ["b", "10"]]
+
+
+@pytest.mark.parametrize("within", ["question", "ever"])
+def test_which_of_two_dates_is_not_asked_where_neither_is_asked_of(within):
+    """The tanks something was let out of: by no day, that a release says two (when it was asked
+    for, when it was let out) leaves nothing to ask."""
+    releases = KEPT.table("dam.releases")
+    asked_on = column("asked_on", "date", "time")
+    known = _changed(KEPT, "dam.releases", columns=[*releases.columns, asked_on])
+    rows = ROWS | {"dam.releases": [(*r, date(2026, 1, 1)) for r in ROWS["dam.releases"]]}
+    let_out = {"table": "dam.releases", "within": within}
+    tanks = {"question": "1", "ever": "2"}[within]  # of the newest day, of any
+    for asked in (
+        _spec(_count("tanks"), rows_in=[let_out]),
+        _spec(_count("tanks"), filters=[{"thing_rows": let_out}]),
+    ):
+        assert _asked(known, asked, rows)[0] == [[tanks]]
+
+
+def test_rows_of_every_day_are_not_said_to_have_no_date():
+    """Of the releases in May, those of the tanks anything was ever let out of: these rows have a
+    date and none is asked of; the rows of the gates have none."""
+    for of, other, code in (
+        ("releases", {"table": "dam.releases", "subject": "dam.tanks"}, "rows_in.ever"),
+        ("releases", {"table": "dam.gates", "subject": "dam.releases"}, "rows_in.undated"),
+    ):
+        spec = _spec(_sum(of), rows_in=[other | {"within": "ever"}], **IN_THE_MONTH)
+        made = _made(DAM, spec)
+        assert made.ready is not None, made.said
+        assert on_duck(DAM, ROWS_UNPARTED)("", made.ready.sql).rows == [["40"]]
+        said = {n.code for n in [*made.ready.notes, *made.ready.basis]}
+        assert said & {"rows_in.ever", "rows_in.undated"} == {code}
+
+
+@pytest.mark.parametrize("kind", ["int", "bigint", "string"])
+def test_a_partition_that_writes_its_day_as_a_number_is_compared_with_numbers(kind):
+    """20260531 in a column of int: a text beside it is a statement the engine refuses."""
+    releases = DAM.table("dam.releases")
+    known = _lagged(
+        _with(
+            "dam.releases",
+            columns=[
+                column("dt", kind, "time", partition_key=True, values=["20260531", "20260601"]),
+                *releases.columns,
+            ],
+            temporal_partition_keys=["dt"],
+            latest_partition={"dt": "20260601"},
+            earliest_partition={"dt": "20260101"},
+        ),
+        0,
+        0,
+    )
+    days = [int(str(r[2]).replace("-", "")) for r in ROWS_UNPARTED["dam.releases"]]
+    if kind == "string":
+        days = [str(d) for d in days]
+    kept = [(d, *r) for d, r in zip(days, ROWS_UNPARTED["dam.releases"], strict=True)]
+    first, last = ("'20260501'", "'20260531'") if kind == "string" else ("20260501", "20260531")
+    for spec in (
+        _spec(_sum("releases", IN_MAY)),
+        _spec(_sum("releases"), filters=[IN_MAY]),
+        _spec(_sum("releases", _on("releases.dt", "between", MAY))),
+        _spec(_sum("releases"), **IN_THE_MONTH),
+    ):
+        made = _made(known, spec)
+        assert made.ready is not None, made.said
+        assert f'"dt" BETWEEN {first} AND {last}' in made.ready.sql
+        assert on_duck(known, ROWS_UNPARTED | {"dam.releases": kept})("", made.ready.sql).rows == [
+            ["40"]
+        ]
 
 
 def test_a_state_met_on_the_newest_day_is_none_of_the_rows_of_days_said():

@@ -57,7 +57,14 @@ from core.query.plan.bound import (
 )
 from core.query.plan.conditions import required
 from core.query.plan.date_parts import asks_days, day_conditions, elsewhere_asks_days
-from core.query.plan.days_said import Asked, DaysSaid, asked_of, days_said
+from core.query.plan.days_said import (
+    Asked,
+    DaysSaid,
+    asked_of,
+    beside_days,
+    days_said,
+    past_the_data,
+)
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
 from core.query.plan.expression import (
     columns_of,
@@ -291,6 +298,9 @@ def _picked(spec: BoundSpec, keys: list[GrainKey], figures: Sequence[BoundMeasur
 
 
 def _joined(rows: Plan, chain: tuple[BoundJoin, ...], picked: _Picked) -> JoinN1:
+    if chain[-1].of_one_day:
+        # The rows of every other day would be of no parent, and nothing would say so.
+        raise Unsupported("plan.unplanned", field=chain[-1].parent.id)
     picks = picked.get(tuple(j.id for j in chain), ())
     return JoinN1(input=rows, via=chain, picks=picks, rules=picks[0].rules if picks else ())
 
@@ -742,6 +752,9 @@ def rows_of(
         for path, predicate in spec.filters:
             rows = Filter(input=rows, predicate=predicate, scope="row", source=frozenset({path}))
         return rows, NOT_SNAPSHOT, [], False
+    told = (*asked_of(spec.measures), *asked_of(figures), *steps)
+    if (at := past_the_data(spec, told)) is not None:
+        raise Unsupported("plan.unplanned", field=at)
     times = _period_times(spec)
     if every or gap:
         days: DaySelection = Each() if table.day_key is not None else NOT_SNAPSHOT
@@ -943,7 +956,9 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
     table), or the days its own conditions say (definition table days.said)."""
     other = r.other
     period = None
-    if r.day_before and r.time is not None:
+    # The day before each of the counted rows', of every day where they are (entries).
+    before_each = r.day_before and spec.period is None and _of_each_day(spec)
+    if r.day_before and r.time is not None and not before_each:
         # The counted rows' days, each moved one back: the question's period, or with
         # none the day before the newest it reads (entries, query/sticky.py).
         back = timedelta(days=1)
@@ -979,7 +994,10 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
         set_fields=frozenset(),
     )
     figures = r.having.figures if isinstance(r.having, BoundComing) else ()
-    every = r.every_row or r.series or (period is None and elsewhere_asks_days(own, r.having))
+    if beside_days(spec, r, own, asked_of(figures)):
+        raise Unsupported("plan.unplanned", field=r.source)
+    every = r.every_row or r.series or before_each
+    every = every or (period is None and elsewhere_asks_days(own, r.having))
     rows, _, times, partition_period = rows_of(own, [], every=every, figures=figures)
     # The rows each belongs to that say whose it is, or that what they come to reads.
     joined, picked = _chains(own, []), _picked(own, [], figures)
@@ -1005,6 +1023,14 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
             source=frozenset({"period"}),
         )
     return rows
+
+
+def _of_each_day(spec: BoundSpec) -> bool:
+    """Whether a question of no period reads its rows of every day (D4): along a date of theirs (of
+    a daily snapshot, its day), or of the days a part of one says."""
+    day, figures = spec.tables[0].day_key, _figures(spec)
+    along = [_bucket_column(d, figures) for d in spec.dimensions if d.grain]
+    return asks_days(spec) or any(not c.via and day in (None, c.name) for c in along)
 
 
 def _of_one_day_alone(table: BoundTable) -> bool:

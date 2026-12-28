@@ -617,22 +617,26 @@ def _holders_rewritten(
     return spec
 
 
-def _says_days(spec: QuerySpec) -> bool:
+def _days_said(spec: QuerySpec) -> tuple[bool, bool]:
     """Whether the question is of some days, or of each: a period, a date a condition names, a
-    window of days, a later period's rows, a breakdown by time."""
+    window of days, a later period's rows, a breakdown by time. And whether it says them by
+    anything but its period and such a breakdown, which has every day: the rows elsewhere that
+    tell a thing are read of a period's days, and of none said otherwise."""
 
     def named(c: Condition) -> bool:
         values = c.value if isinstance(c.value, list) else [c.value or ""]
         return any(day_of(v) is not None for v in values)
 
-    return any(
+    each = any(isinstance(m, Dimension) and m.time_grain is not None for _, m in _walk(spec))
+    some = any(
         isinstance(m, Period | RelativePeriod | Window | During)
-        or (isinstance(m, Dimension) and m.time_grain is not None)
         or (isinstance(m, Measure) and m.period_shift is not None)
         or (isinstance(m, RowsIn) and m.date is not None)
         or (isinstance(m, Condition) and named(m))
         for _, m in _walk(spec)
     )
+    period = spec.period or spec.period_relative or (spec.over is not None and spec.over.period)
+    return each or some, some and not period
 
 
 def _days_told(
@@ -642,11 +646,14 @@ def _days_told(
     question says beside the id (`within`, at `at`), else all of them for one that names no day.
     One that names some says which, and one that names none says of which month what is told anew
     of each is asked: sent back where it does not (`found.undated`). Said beside the id of one that
-    leaves nothing open, it asks another (`found.altered`)."""
+    leaves nothing open, it asks another (`found.altered`). Those of the question's days are
+    another path's where it says these otherwise than by its period (`found.otherwise`)."""
     if within is not None and not d.undated:
         found.altered.append(Altered(d.id, at, ("within",)))
     elif (d.undated and within is None and found.dated) or (d.anew and not found.dated):
         found.undated.append(d.id)
+    if within == "question" and d.undated and found.otherwise:
+        found.of_other_days.append(at)
     return within or ("question" if found.dated else "ever")
 
 
@@ -959,13 +966,16 @@ def _tagged_tree(inside: Condition | ConditionTree, tag: str) -> ConditionTree:
 
 @dataclass
 class _Expanding:
-    # Whether the question names some days, or tells them apart (_says_days).
+    # Whether the question names some days, or tells them apart, and whether by anything but its
+    # period (_days_said).
     dated: bool = False
+    otherwise: bool = False
     unknown: list[str] = field(default_factory=list)
     misplaced: list[str] = field(default_factory=list)
     shared: list[str] = field(default_factory=list)
     altered: list[Altered] = field(default_factory=list)
     undated: list[str] = field(default_factory=list)
+    of_other_days: list[str] = field(default_factory=list)
     used: list[str] = field(default_factory=list)
 
 
@@ -1111,7 +1121,7 @@ def placed(
     where another's rows are counted (_from_its_own); none: as its columns are written.
     Raises HeldRefused for a tag whose definition is gone while the conversation holds
     others, a cycle, or a spec past its sizes; Unsupported for days a definition counts and
-    others said beside it."""
+    others said beside it, and for rows told by the question's days where no period says them."""
     changed: list[str] = []
     gone: list[str] = []
     used: list[str] = []
@@ -1193,7 +1203,7 @@ def placed(
         raise HeldRefused("held.gone", definition=gone[0])
     if beside is not None:
         spec = beside(spec)
-    found.dated = _says_days(spec)
+    found.dated, found.otherwise = _days_said(spec)
     out = _of_each_thing(_with_rows(spec, held, found), held)
     # An outer aggregation can only read the inner result, never a source table.
     rows = out.over or out
@@ -1222,6 +1232,8 @@ def placed(
             altered=tuple(found.altered),
             undated=tuple(dict.fromkeys(found.undated)),
         )
+    if found.of_other_days:
+        raise Unsupported("plan.unplanned", field=found.of_other_days[0])
     if out is spec and not found.used:
         return Placed(spec)
     said = [

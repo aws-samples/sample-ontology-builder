@@ -125,6 +125,12 @@ def as_day(column: BoundColumn, ref: exp.Expr) -> exp.Expr:
     raise PlanBug("bug.date_form", column=column.name, use="day")
 
 
+def _compact(column: BoundColumn, day: date) -> exp.Expr:
+    """A day as a compact column holds it, in the column's own type: a partition of int or
+    bigint (20260731) compared with a text is a statement Trino refuses."""
+    return typed(column.type, day.strftime("%Y%m%d"))
+
+
 def in_period(column: BoundColumn, ref: exp.Expr, start: date, end: date) -> exp.Expr:
     """The rows whose day falls in [start, end]; a text date is compared as it writes days,
     so that a period on a dated partition prunes it."""
@@ -145,9 +151,7 @@ def in_period(column: BoundColumn, ref: exp.Expr, start: date, end: date) -> exp
     if column.form == "iso_date":
         return exp.Between(this=ref, low=string(str(start)), high=string(str(end)))
     if column.form == "compact_date":
-        return exp.Between(
-            this=ref, low=string(start.strftime("%Y%m%d")), high=string(end.strftime("%Y%m%d"))
-        )
+        return exp.Between(this=ref, low=_compact(column, start), high=_compact(column, end))
     return exp.Between(
         this=as_day(column, ref),
         low=cast(string(str(start)), "DATE"),
@@ -263,7 +267,7 @@ def _text_days(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
         return None
     literals: list[exp.Expr]
     if form == "compact_date":
-        this, literals = ref.copy(), [string(d.strftime("%Y%m%d")) for d in days]
+        this, literals = ref.copy(), [_compact(p.column, d) for d in days]
     else:
         this, literals = as_day(p.column, ref), [_day_literal(d) for d in days]
     if p.op == "between":

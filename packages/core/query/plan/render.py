@@ -128,6 +128,7 @@ from core.query.plan.nodes import (
     walk_own,
 )
 from core.query.plan.periods import bucket_start, shifted_bucket
+from core.query.plan.resolve_tables import _is_time
 from core.query.spec import COUNTED_BY_DATE
 
 
@@ -338,7 +339,9 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
                 note("rows_in.within", other=named, start=str(period.start), end=str(period.end))
             )
         else:
-            said.append(note("rows_in.undated", other=named))
+            # Its rows have no date, or it has one and they are asked of every day.
+            has_dates = any(_is_time(c) for c in s.table.knowledge.columns)
+            said.append(note("rows_in.ever" if has_dates else "rows_in.undated", other=named))
     else:
         pins = [f.predicate for f in filters if isinstance(f.predicate, Pin)]
         if pins and s.table.day_key is None:
@@ -1180,7 +1183,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 said.add(n, note("period.latest", latest=latest))
             elif isinstance(p, PartitionWindow):
                 _window_notes(said, n, p)
+                _counted_to(said, n, p)
             elif isinstance(p, EveryPartition):
+                _counted_to(said, n, p)
                 if p.reason == "series":
                     said.add(n, note("period.whole"))
                 elif p.reason == "no_newest":
@@ -1699,6 +1704,14 @@ def _spine_notes(said: Said, spine: TimeSpine, spec: BoundSpec) -> None:
 
 def _signed(days: int) -> str:
     return f"+{days}" if days > 0 else str(days)
+
+
+def _counted_to(said: Said, node: Part, p: PartitionWindow | EveryPartition) -> None:
+    """Of the days a question's conditions say, those the data ends before (days.said): what was
+    counted is said as of a period (head_of)."""
+    if p.counted is not None:
+        start, newest = map(str, p.counted)
+        said.add(node, note("period.covered_until", start=start, newest=newest), head=True)
 
 
 def _window_notes(said: Said, node: Part, p: PartitionWindow) -> None:

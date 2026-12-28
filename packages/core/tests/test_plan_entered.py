@@ -111,6 +111,27 @@ def test_entries_over_a_period_are_each_day_s_and_the_period_s_first_day_reads_t
     assert {str(d)[:10]: n for d, n in daily} == {"2026-07-26": 1, "2026-07-27": 0, "2026-07-28": 2}
 
 
+def test_entries_along_every_day_there_is_read_each_day_s_day_before():
+    """How many entered it by day, of no period: every day is read, and so is the one before each.
+    Read on the newest day's alone, every holder of an earlier day had entered it that day."""
+    by_day = Dimension(table="dw.users", column="base_dt", label="일", time_grain="day")
+    asked = QuerySpec(
+        answerable=True,
+        measures=[USERS_COUNTED],
+        filters=[churned("entries")],
+        dimensions=[by_day],
+    )
+    rows, _ = planned(asked)
+    # On the first day there is, those who hold it: no day before it is known.
+    entered = {"2026-07-24": 2, "2026-07-25": 1, "2026-07-26": 1, "2026-07-28": 2}
+    assert {str(d)[:10]: n for d, n in rows if n} == entered
+    by_month = by_day.model_copy(update={"time_grain": "month"})
+    [(_, of_july)] = planned(asked.model_copy(update={"dimensions": [by_month]}))[0]
+    assert of_july == 5  # g1, g2, g3 and g6 entered it, g4 and g6 held it on the first day
+    # Along none, it is the newest day's, against the one before it.
+    assert planned(asked.model_copy(update={"dimensions": []}))[0] == [(2,)]
+
+
 def entries_beside(kind: str) -> ConditionTree:
     """Entries in a tree beside another condition on whose the rows are (cond.tree)."""
     other = Condition(table="dw.users", column="guid", op="=", value="g4")

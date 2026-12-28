@@ -49,7 +49,7 @@ from core.query.plan.held import (
     tagged,
 )
 from core.query.refusals import KO, to_person
-from core.query.spec import Dimension, Measure, Period, QuerySpec
+from core.query.spec import Dimension, Measure, Period, QuerySpec, RelativePeriod
 from core.query.spec_attempt import read_held
 
 
@@ -171,6 +171,83 @@ def test_which_rows_a_question_of_days_means_is_asked_never_chosen(days):
     assert placed(asked(STAYS, few, **days), HELD).undated == (class_id(MOOD.id, "few"),)
     out = differ(KNOWN, asked(STAYS, few, **days), ROWS, held=HELD)
     assert (out.kind, out.undefined) == ("refused_both", "held.rows_undated")
+
+
+# The days of March said of the stays counted, by anything but a period.
+MARCH_NIGHTS = {
+    "table": STAYS, "column": "slept_on", "op": "between", "value": ["2026-03-01", "2026-03-31"],
+}  # fmt: skip
+IN_ITS_NIGHTS = {"all_of": [MARCH_NIGHTS]}
+SOON = {  # in the nine days after its hut was built
+    "column": {"table": STAYS, "column": "slept_on"},
+    "anchor": {"table": HUTS, "column": "built_on"},
+    "end_days": 9,
+}
+
+
+def of_march(*filters: dict, **said) -> Measure:
+    kept = [tree(**c) for c in filters]
+    return Measure(table=STAYS, aggregation="count", label="n", filters=kept, **said)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        lambda w: asked(STAYS, w, IN_ITS_NIGHTS),
+        lambda w: asked(STAYS, {"any_of": [w, MARCH_NIGHTS]}),
+        lambda w: asked(STAYS, measures=[of_march(w, IN_ITS_NIGHTS)]),
+        lambda w: asked(STAYS, w, measures=[of_march(), of_march(IN_ITS_NIGHTS)]),
+        lambda w: asked(STAYS, w, windows=[SOON]),
+        lambda w: asked(STAYS, w, measures=[of_march(window=SOON)]),
+        lambda w: asked(STAYS, w, rows_in=[{"table": STAYS, "filters": [MARCH_NIGHTS]}]),
+        lambda w: asked(STAYS, w, IN_ITS_NIGHTS, dimensions=[MONTHS]),
+    ],
+    ids=[
+        "question",
+        "either",
+        "figure",
+        "one figure",
+        "window",
+        "its window",
+        "rows elsewhere",
+        "each month",
+    ],
+)
+def test_the_question_s_days_are_its_period_s_and_no_condition_s(spec):
+    """'Huts lively in March, among March's stays', its days written as a condition: the stays that
+    tell a hut were read of every day, and hut 1's word was that of all its stays. They are another
+    path's to read; what is told by every day whatever the question asks stands."""
+    lively = of(LIVELY, within="question")
+    with pytest.raises(Unsupported) as refused:
+        placed(spec(lively), HELD)
+    assert refused.value.code == "plan.unplanned"
+    out = differ(KNOWN, spec(lively), ROWS, held=HELD)
+    assert (out.kind, out.undefined) == ("uncovered", "days.said_elsewhere")
+    assert not placed(spec(of(LIVELY, within="ever")), HELD).sent_back()
+
+
+def test_a_class_told_by_the_question_s_days_is_none_of_days_a_condition_says():
+    split = asked(STAYS, IN_ITS_NIGHTS, dimensions=[by(MOOD, STAYS, within="question")])
+    with pytest.raises(Unsupported):
+        placed(split, HELD)
+    ever = asked(STAYS, IN_ITS_NIGHTS, dimensions=[by(MOOD, STAYS, within="ever")])
+    assert answered(ever) == {"good": 3, "poor": 1, None: 1}
+
+
+def test_a_period_beside_a_condition_of_days_is_the_question_s_still():
+    kept = asked(STAYS, of(LIVELY, within="question"), IN_ITS_NIGHTS, period=IN_MARCH)
+    assert answered(kept) == [(3,)]
+    # And one named by where today stands in it, which is read as its days once this is placed.
+    last = RelativePeriod(relative="last_month")
+    for more in ({}, {"period": None}):
+        spec = asked(STAYS, of(LIVELY, within="question"), period_relative=last, **more)
+        assert placed(spec, HELD).spec.period_relative == last
+
+
+def test_what_a_spec_gets_wrong_is_told_before_its_days_are_another_path_s():
+    """An id no definition has is sent back, as the writer can put it right."""
+    spec = asked(STAYS, of(LIVELY, within="question"), of("doc:nowhere"), IN_ITS_NIGHTS)
+    assert placed(spec, HELD).unknown == ("doc:nowhere",)
 
 
 @pytest.mark.parametrize("d", [MOOD, FILLED])

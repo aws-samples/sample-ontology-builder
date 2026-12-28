@@ -498,9 +498,11 @@ JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in
 # among them. Anywhere else (of several of which one is enough, left out with another, a
 # branch's) a question has no words for it: refused. Which days the rows are of, where the
 # definition leaves it open, is all of them in a question that names no day; in one that does,
-# what it says beside the id (`within`), and refused where it says nothing. A number made of
-# each thing's own is, in each of the question's groups, each thing's own number over the rows
-# the question asks of (its conditions, its days, its rows elsewhere and what is said beside
+# what it says beside the id (`within`), and refused where it says nothing. The question's days
+# are its period's, and every one where only a breakdown by time tells them apart: said by
+# anything else (a condition, a window, the days of other rows), they are not covered. A number
+# made of each thing's own is, in each of the question's groups, each thing's own number over the
+# rows the question asks of (its conditions, its days, its rows elsewhere and what is said beside
 # the id) and then the number of those. Beside it stands only what is computed of it.
 
 # D52 (definition table agg.spread) How far apart the values of a figure lie: the square of how far
@@ -854,8 +856,13 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # newest whatever days a condition keeps: each thing would be counted once for each of its days.
 # Not covered: a figure that says no day, of the newest partition (D4), beside one of the same table
 # that does; so too rows elsewhere, or a funnel's step table, of one day's rows (any partitioned
-# table but a dimension or a dictionary), beside rows whose days are said; the date of a parent met
-# on its newest partition alone (D30); and a gap (D13).
+# table but a dimension or a dictionary), beside rows whose days are said; rows elsewhere of a table
+# with a date (but a dimension or a dictionary), asked of the question's days (C4) and of none of
+# their own, beside a condition of the counted rows that says a day, whatever partitions either has;
+# the date of a parent met on its newest partition alone (D30); a gap (D13); and a figure, or rows
+# elsewhere, of days that such a table's data has none of, every one after its last or before its
+# first (of a date measured from its partition, as far beyond them): nothing of them was counted,
+# which is no 0 (D6), and a period of them says so.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -1366,6 +1373,78 @@ def _days_are_said(
     if len(saying) > 1:
         raise uncovered("days.said_some", f"{table}: a figure of the newest day beside others")
     return saying == {True}
+
+
+def _refuse_past_the_data(data: Data, table: str, counted: Iterable[list[Any]]) -> None:
+    """D71: days that all of `counted`'s conditions keep, every one past what the data holds."""
+    t = data.table(table)
+    if t.role != "event" or not t.temporal_partition_keys:
+        return
+    key = t.temporal_partition_keys[0]
+    ends = (t.earliest_partition.get(key), t.latest_partition.get(key))
+    for conditions in counted:
+        [days] = _ranges_said(data, table, [conditions]) or [[]]
+        for name in _days_of(t) if days else ():
+            lag = t.partition_lag.get(name) if name != key else None
+            more = (lag.min_days, lag.max_days) if lag else (0, 0)
+            first, last = (
+                None if (d := day(end)) is None else d + timedelta(days=n)
+                for end, n in zip(ends, more, strict=True)
+            )
+            if first is None or last is None:
+                continue
+            within = [first + timedelta(days=n) for n in range((last - first).days + 1)]
+            told = [
+                d for leaf in (x for c in days for x in _leaves(c)) for d in _days_written(leaf)
+            ]
+            near = {d + timedelta(days=n) for d in told for n in (-1, 0, 1)}
+            some = any(all(_day_held(table, name, c, d) for c in days) for d in near)
+            if some and not any(all(_day_held(table, name, c, d) for c in days) for d in within):
+                raise uncovered("days.said_past", f"{table}.{name}: {first} ~ {last}")
+
+
+def _days_written(leaf: Any) -> list[date]:
+    """D71: the days a condition writes, a month as its first and its last."""
+    values = getattr(leaf, "value", None)
+    found = []
+    for v in values if isinstance(values, list) else [values]:
+        if (d := day(v)) is not None:
+            found.append(d)
+        elif isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}", v):
+            first = date.fromisoformat(f"{v}-01")
+            found += [first, shift(first, "month", 1) - timedelta(days=1)]
+    return found
+
+
+def _day_held(table: str, name: str, c: Any, d: date) -> bool:
+    """D71: whether a row whose date `name` is `d` can meet a condition of its dates: of another
+    date of it, or of one that leaves days out, it can."""
+    if isinstance(c, contract.ConditionTree):
+        if c.all_of:
+            return all(_day_held(table, name, x, d) for x in c.all_of)
+        return not c.any_of or any(_day_held(table, name, x, d) for x in c.any_of)
+    if not isinstance(c, Condition) or c.table != table or c.via:
+        return True
+    if c.column == name:
+        at, read = d, day
+    elif c.column == f"{name}.year_month" and c.op in ("=", "in", "between"):
+        at, read = f"{d:%Y-%m}", str
+    else:
+        return True
+    written = [read(v) for v in (c.value if isinstance(c.value, list) else [c.value])]
+    if None in written:
+        return True
+    timed = c.column == name and re.search(r"[1-9]", str(c.value)[10:]) is not None
+    match c.op:
+        case "=" | "in":
+            return at in written
+        case "between":
+            return written[0] <= at <= written[1]
+        case ">=" | ">":
+            return at >= written[0] if c.op == ">=" or timed else at > written[0]
+        case "<=" | "<":
+            return at <= written[0] if c.op == "<=" or timed else at < written[0]
+    return True
 
 
 def _refuse_one_day_met(data: Data, counted: str, ref: Ref) -> None:
@@ -4925,6 +5004,7 @@ class Presence:
                 if own.holds(day(r.get(self.own_on)))
             ]
         if self.rows_in.date or self.rows_in.within == "ever":
+            self._refuse_past(other)
             if "ever_newest" in data.readings and not self.rows_in.date:
                 return pinned_rows(data, other, None)
             return data.rows[other]
@@ -4935,6 +5015,9 @@ class Presence:
             # question reads every one of that table (D4: a series along it, the table's
             # own figures read along the time axis).
             t = data.table(other)
+            if self._beside_days(ctx, t):
+                raise uncovered("days.said_elsewhere", f"{self.counted}, {other}")
+            self._refuse_past(other)
             if self._asks_days(t):
                 return data.rows[other]
             if other in ctx.figure_tables:
@@ -4965,6 +5048,33 @@ class Presence:
                 raise uncovered("rows_in.time", f"{other}: {times}")
         rows = [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
         return rows
+
+    def _beside_days(self, ctx: Context, t: TableKnowledge) -> bool:
+        """D71: whether a condition of the counted rows says a day, and none of the rows elsewhere,
+        of a table that has a date, says one of theirs."""
+        data, counted = self.data, self.counted
+        if t.role in ("dimension", "dictionary") or data.table(counted).role != "event":
+            return False
+        if not (t.temporal_partition_keys or any(_dated(c) for c in t.columns)):
+            return False
+        asked = said_of(data, ctx.spec, counted)
+        said = [
+            *asked.filters,
+            *(b.when for d in asked.dimensions if d.labels for b in d.labels.branches),
+        ]
+        for f in resolve_measures(data, ctx.spec):
+            for x in (f, getattr(f, "divided_by", None)):
+                if isinstance(x, Figure) and x.table == counted:
+                    said += [*x.conditions, *_chosen_by(x.expression)]
+        own = [*self.rows_in.filters, *self.rows_in.kept]
+        own += [c for f in self._comes() for c in (*f.filters, *_chosen_by(f.expression))]
+        return bool(_dates_said(data, counted, said)) and not _dates_said(data, t.id, own)
+
+    def _refuse_past(self, other: str) -> None:
+        asked = [*self.rows_in.filters, *self.rows_in.kept]
+        each = [[*asked, *f.filters] for f in self._comes()] or [asked]
+        chosen = [[*asked, *f.filters, c] for f in self._comes() for c in _chosen_by(f.expression)]
+        _refuse_past_the_data(self.data, other, [*each, *chosen])
 
     def _comes(self) -> list[Any]:
         """D56: the figures the rows elsewhere come to for each subject."""
@@ -6071,6 +6181,19 @@ def _names_days(value: Any) -> bool:
     return isinstance(value, str) and re.match(r"\d{4}-?\d{2}-?\d{2}\b", value) is not None
 
 
+def _names_days_otherwise(asked: dict[str, Any]) -> bool:
+    """D51: whether a question (as JSON) of no period names days by more than a bucket of them."""
+    if any(q.get("period") or q.get("period_relative") for q in (asked, asked.get("over") or {})):
+        return False
+
+    def unbucketed(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: unbucketed(v) for k, v in value.items() if k != "time_grain"}
+        return [unbucketed(v) for v in value] if isinstance(value, list) else value
+
+    return _names_days(unbucketed(asked))
+
+
 def _asked_of_things(part: Any) -> Iterator[dict[str, Any]]:
     """D65: what each condition in a part of a definition (as JSON) asks of a row's thing."""
     if isinstance(part, dict):
@@ -6088,9 +6211,12 @@ def _left_open(r: dict[str, Any]) -> bool:
     return r.get("within", "question") == "question" and not r.keys() & {"period", "date"}
 
 
-def _whose_days(d: Any, rows: Sequence[dict[str, Any]], said: dict[str, Any], days: bool) -> None:
+def _whose_days(
+    d: Any, rows: Sequence[dict[str, Any]], said: dict[str, Any], days: bool, otherwise: bool
+) -> None:
     """D51, D65: the rows each thing is told by in a definition (`rows`, as JSON), of the days
-    said beside its id (`said`) where it leaves them to a question that names some (`days`)."""
+    said beside its id (`said`) where it leaves them to a question that names some (`days`;
+    `otherwise`: by no period)."""
     left = [r for r in rows if _left_open(r)]
     if "within" in said and not left:
         raise Undefined("held.altered", "within")
@@ -6098,11 +6224,15 @@ def _whose_days(d: Any, rows: Sequence[dict[str, Any]], said: dict[str, Any], da
         raise Undefined("held.rows_undated", d.term)
     if not days and any("date" in r and "of" not in r for r in rows):
         raise Undefined("held.rows_undated", d.term)
+    if left and otherwise and said.get("within") == "question":
+        raise uncovered("days.said_elsewhere", d.term)
     for r in left:
         r["within"] = said.get("within", "ever")
 
 
-def _kept_by_rows(level: dict[str, Any], held: Mapping[str, Any], days: bool) -> None:
+def _kept_by_rows(
+    level: dict[str, Any], held: Mapping[str, Any], days: bool, otherwise: bool
+) -> None:
     """D51: each condition of the question or of a figure (`level`, as JSON) that a definition
     decides by the rows of each thing, written as rows elsewhere of whichever says it."""
 
@@ -6136,9 +6266,9 @@ def _kept_by_rows(level: dict[str, Any], held: Mapping[str, Any], days: bool) ->
             theirs = [r.model_dump(mode="json", exclude_defaults=True) for r in d.rows_in]
             if d.condition is not None:
                 kept.append(d.condition.model_dump(mode="json", exclude_defaults=True))
-                _whose_days(d, [*theirs, *_asked_of_things(kept[-1])], said, days)
+                _whose_days(d, [*theirs, *_asked_of_things(kept[-1])], said, days, otherwise)
             else:
-                _whose_days(d, theirs, said, days)
+                _whose_days(d, theirs, said, days, otherwise)
             rows += [
                 row | {"present": r.present != others}
                 for r, row in zip(d.rows_in, theirs, strict=True)
@@ -6237,7 +6367,7 @@ def substituted(
             if found is not None and found.kind == "classes" and "label" in value:
                 kept = {k: v for k, v in value.items() if k not in ("definition", "within")}
                 labels = plain(found.labels)
-                _whose_days(found, list(_asked_of_things(labels)), value, days)
+                _whose_days(found, list(_asked_of_things(labels)), value, days, otherwise)
                 return kept | {"labels": labels}
             if value.keys() - {"within"} == {"definition"}:
                 inner = found.figure if found.kind == "figure" else found.condition
@@ -6245,7 +6375,7 @@ def substituted(
                 asked = list(_asked_of_things(part))
                 if seen and any(map(_left_open, asked)):
                     raise uncovered("held.things_place", "what another definition is told by")
-                _whose_days(found, asked, value, days)
+                _whose_days(found, asked, value, days, otherwise)
                 return written(part, seen | {found.id})
             return {k: written(v, seen) for k, v in value.items()}
         if isinstance(value, list):
@@ -6253,10 +6383,10 @@ def substituted(
         return value
 
     asked = plain(spec)
-    days = _names_days(asked)
+    days, otherwise = _names_days(asked), _names_days_otherwise(asked)
     if any(d.rows_in for d in held.values()):
         for level in (asked, *([asked["over"]] if "over" in asked else [])):
-            _kept_by_rows(level, held, days)
+            _kept_by_rows(level, held, days, otherwise)
         spec = QuerySpec.model_validate(asked)
     layer = said_read(snapshot, spec.over or spec, dict(beside or held), told)
     spec = spec.model_copy(update={"over": layer}) if spec.over else layer
@@ -8059,6 +8189,11 @@ def _tables_said(ctx: Context, figures: list[Figure], of_days: frozenset[str]) -
         asked = said_of(data, spec, table)
         labels = [b.when for d in asked.dimensions if d.labels for b in d.labels.branches]
         own = [[*f.conditions, *_chosen_by(f.expression)] for f in figures if f.table == table]
+        for f in figures:
+            if f.table == table:
+                kept = [*asked.filters, *f.conditions]
+                past = [kept, *([*kept, c] for c in _chosen_by(f.expression))]
+                _refuse_past_the_data(data, table, past)
         series = any(d.time_grain and d.table in counted for d in spec.dimensions)
         every = series or table in of_days
         if _days_are_said(data, table, [*asked.filters, *labels], own, every):
@@ -9790,6 +9925,7 @@ def funnel_answer(ctx: Context) -> Answer:
     for table in tables if ctx.period is None else ():
         asked = [c for c in spec.filters if c.table == table]
         steps = [s.filters for (t, _, _), s in zip(read, fun.steps, strict=True) if t == table]
+        _refuse_past_the_data(data, table, [[*asked, *own] for own in steps])
         if _days_are_said(data, table, asked, steps):
             said.add(table)
     if said and any(_one_day_alone(data.table(t)) for t in tables - said):

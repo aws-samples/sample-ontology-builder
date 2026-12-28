@@ -186,6 +186,8 @@ class EveryPartition:
     # reported cut after.
     # lag_unmeasured: a period on a date never measured from the partitions it sits in.
     reason: Literal["series", "period_elsewhere", "no_newest", "elsewhere", "gap", "lag_unmeasured"]
+    # Of days conditions say, some after the last the data holds: the first and the last counted.
+    counted: tuple[date, date] | None = None
 
 
 @dataclass(frozen=True)
@@ -211,6 +213,7 @@ class PartitionWindow:
     dates: tuple[Lagged, ...]
     # The period's last days whose rows can still arrive (knowledge.sql.late_days).
     late: int = 0
+    counted: tuple[date, date] | None = None  # as EveryPartition's
 
 
 _Predicates = (

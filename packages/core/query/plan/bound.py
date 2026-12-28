@@ -141,6 +141,14 @@ class BoundJoin:
         by day, read on its newest day (D4) whatever the child row's day."""
         return self.parent.day_key is not None and self.aligned_on is None
 
+    @property
+    def of_one_day(self) -> bool:
+        """What happened, of a parent kept in a partition for each day, reached by a join not
+        aligned by day: read on its newest, where a row that is a part of what happened on another
+        day meets nothing."""
+        kept = bool(self.parent.partition_keys and self.parent.latest)
+        return self.parent.role == "event" and kept and self.aligned_on is None
+
 
 def ways(via: tuple[BoundJoin, ...]) -> tuple[tuple[BoundJoin, ...], ...]:
     """The chains a reference is of, the one it is read by first: itself alone where the

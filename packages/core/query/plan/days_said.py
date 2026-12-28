@@ -12,20 +12,31 @@ anything beside the dates of its row cuts none.
 Each figure says its days, the question's conditions for all of them. One that says none is of the
 newest partition still, and is not read at once with one that does: another path's. A table that is
 kept whole in each partition would be counted once for each of them: it stays on the newest.
+
+Days its data has none of, after its newest or before its first, hold nothing that was counted: a
+period of such days says so, and a 0 of them would say that nothing happened (past_the_data). They
+are left to another path. Of days it holds some of, what was counted ends with its newest, which the
+answer says as it does of a period.
+
+Another table's rows may be asked of the question's days too ("the regulars of March among March's
+rides"). A period is laid on their own date. Days said by conditions are the counted rows' alone,
+whatever partitions either table has, and to read the others of every day would answer another
+question (beside_days).
 """
 
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from functools import reduce
 
-from core.knowledge.sql import partition_pin
+from core.knowledge.sql import _shifted, partition_pin
 from core.query.plan.bound import (
     BoundColumn,
     BoundCompared,
     BoundCondition,
     BoundMeasure,
     BoundPredicate,
+    BoundRowsIn,
     BoundSpec,
     BoundTable,
     BoundTree,
@@ -44,8 +55,15 @@ from core.query.plan.errors import Unsupported
 from core.query.plan.expression import condition_columns
 from core.query.plan.moments import moment_text, names_times
 from core.query.plan.nodes import EveryPartition, Lagged, PartitionWindow
-from core.query.plan.periods import EVERY_DAY, Days, days_kept, join_days, meet_days
-from core.query.plan.resolve_fields import _of_one_day
+from core.query.plan.periods import (
+    EVERY_DAY,
+    Days,
+    days_kept,
+    join_days,
+    meet_days,
+    shifted_bucket,
+)
+from core.query.plan.resolve_fields import _of_one_day, _own_dates
 from core.query.plan.resolve_tables import _is_time, bound_column
 from core.query.spec import ColumnRef
 
@@ -108,6 +126,83 @@ def days_said(spec: BoundSpec, figures: Sequence[Asked], *, bucketed: bool) -> D
     ranges = tuple(tuple(_of_days(f.conditions, table)) for f in figures)
     partitions = _partitions(table, [f.conditions for f in figures])
     return DaysSaid(partitions, ranges if all(ranges) else ())
+
+
+def past_the_data(spec: BoundSpec, figures: Sequence[Asked]) -> SpecPath | None:
+    """The first of the figures of a question of no period (of a list, the condition) whose days,
+    as conditions say them, are all ones its table's data has none of; None: there is no such."""
+    table = spec.tables[0]
+    if spec.period is not None or table.role != "event" or not table.partition_keys:
+        return None
+    asked = tuple(c for _, c in spec.filters)
+    listed = [Asked(at, ()) for at, _ in spec.filters[:1]]
+    for f in figures or listed:
+        kept = (*asked, *f.conditions)
+        if any(_none_held(table, (*kept, *more)) for more in ((), *((c,) for c in f.chosen))):
+            return f.source
+    return None
+
+
+def _none_held(table: BoundTable, conditions: Iterable[BoundCondition]) -> bool:
+    """Whether days are said of a date of the table, and its data holds none of them."""
+    of_days = _of_days(conditions, table)
+    said = ((name, _days_of(of_days, name)) for name in _dates_of(table))
+    return any(days and not meet_days(days, (_days_held(table, name),)) for name, days in said)
+
+
+def _days_held(table: BoundTable, name: str) -> tuple[date, date]:
+    """The first and the last day of a date its table's data can hold (date.min, date.max: not
+    known): those of its partitions, as far before and after them as the date was measured to be.
+    One never measured is taken for the day of its partition."""
+    lag = None if name == table.partition_keys[0] else table.knowledge.partition_lag.get(name)
+    before, after = (lag.min_days, lag.max_days) if lag is not None else (0, 0)
+    first, last = table.earliest, table.newest
+    return (
+        date.min if first is None else _shifted(first, before),
+        date.max if last is None else _shifted(last, after),
+    )
+
+
+def _counted_to(
+    table: BoundTable, figures: Iterable[Iterable[BoundCondition]]
+) -> tuple[date, date] | None:
+    """Where the days said go on after the last the data holds: from the first of them to that
+    one, which is what was counted. None: they do not, or have no last."""
+    cut = []
+    for f in figures:
+        of_days = _of_days(f, table)
+        for name in _dates_of(table):
+            days, (first, last) = _days_of(of_days, name), _days_held(table, name)
+            if days and last < days[-1][1] < date.max:
+                cut.append((max(days[0][0], first), last))
+    if not cut:
+        return None
+    start, end = min(c[0] for c in cut), max(c[1] for c in cut)
+    return None if start == date.min else (start, end)
+
+
+def beside_days(spec: BoundSpec, r: BoundRowsIn, own: BoundSpec, figures: Sequence[Asked]) -> bool:
+    """Whether rows elsewhere are asked of the days of a question whose conditions say them of the
+    rows it counts: what happened, or a state of each day, read of the question's days
+    (RowsIn.within) and of none said of its own (`own` its rows, `figures` what they come to). Of
+    things kept whole (a member, a code) it is asked which they are, and none of their days."""
+    if spec.period is not None or r.period is not None or r.every_row or not r.mine:
+        return False
+    if r.other.role in ("dimension", "dictionary"):
+        return False
+    if not (_own_dates(r.other.knowledge) or r.other.partition_keys):
+        return False
+    return _days_named(spec, asked_of(spec.measures)) and not _days_named(own, figures)
+
+
+def _days_named(spec: BoundSpec, figures: Iterable[Asked]) -> bool:
+    """Whether a condition of the rows a table of what happened counts names their days: one of them
+    all, of a breakdown's labels or of a figure."""
+    table = spec.tables[0]
+    labels = (c for d in spec.dimensions if d.labels for c, _ in d.labels.branches)
+    own = (c for f in figures for c in (*f.conditions, *f.chosen))
+    asked = (*(c for _, c in spec.filters), *labels, *own)
+    return table.role == "event" and any(_says(c, table) for c in asked)
 
 
 def _met_whole(dates: Iterable[BoundColumn]) -> None:
@@ -180,17 +275,20 @@ def _partitions(
 ) -> PartitionWindow | EveryPartition:
     """Those the rows any of these lists of conditions keeps can be in; every one where no day
     holds what each of them asks (its rows are none in whichever are read)."""
+    figures = [tuple(f) for f in figures]
     reads = [r for f in figures if (r := _read(table, _of_days(f, table))) is not None] or [_Read()]
+    counted = _counted_to(table, figures)
     start, end = min(r.start for r in reads), max(r.end for r in reads)
     if start == date.min and end == date.max:
         unmeasured = any(r.unmeasured for r in reads)
-        return EveryPartition(table, "lag_unmeasured" if unmeasured else "series")
+        return EveryPartition(table, "lag_unmeasured" if unmeasured else "series", counted)
     return PartitionWindow(
         bound_column(table.knowledge, table.partition_keys[0]),
         None if start == date.min else start,
         None if end == date.max else end,
         tuple({d.column.name: d for r in reads for d in r.dates}.values()),
         late=max(r.late for r in reads),
+        counted=counted,
     )
 
 
@@ -199,7 +297,7 @@ def _read(table: BoundTable, conditions: list[BoundCondition]) -> _Read | None:
     None: no day is left of one."""
     key, found = table.partition_keys[0], _Read()
     for name in sorted(_dates_of(table)):
-        days = reduce(meet_days, (_days_on(c, name) for c in conditions), EVERY_DAY)
+        days = _days_of(conditions, name)
         if not days:
             return None
         first, last = days[0][0], days[-1][1]
@@ -222,6 +320,11 @@ def _read(table: BoundTable, conditions: list[BoundCondition]) -> _Read | None:
     return found if found.start <= found.end else None
 
 
+def _days_of(conditions: Iterable[BoundCondition], name: str) -> Days:
+    """The days of a date that every one of some conditions keeps."""
+    return reduce(meet_days, (_days_on(c, name) for c in conditions), EVERY_DAY)
+
+
 def _days_on(c: BoundCondition, name: str) -> Days:
     """The days of a date of its own that a row a condition keeps can be on. (A complement's are
     mostly all: none is worked out.)"""
@@ -231,9 +334,29 @@ def _days_on(c: BoundCondition, name: str) -> Days:
             return reduce(meet_days, each, EVERY_DAY)
         nothing: Days = ()
         return reduce(join_days, each, nothing) if c.kind == "any_of" else EVERY_DAY
-    if not isinstance(c, BoundPredicate) or c.column.via or c.column.name != name:
+    if (
+        not isinstance(c, BoundPredicate)
+        or c.column.via
+        or name
+        not in (
+            c.column.name,
+            _told(c.column),
+        )
+    ):
         return EVERY_DAY
-    return _days_written(c)
+    return _days_written(c) if c.column.name == name else _days_of_months(c)
+
+
+def _days_of_months(p: BoundPredicate) -> Days:
+    """The days a condition on the year and month of a date keeps: every one of any other part."""
+    if not p.column.name.endswith(".year_month") or p.op not in ("=", "in", "between"):
+        return EVERY_DAY
+    firsts = [date.fromisoformat(f"{v.strip()}-01") for v in p.values]
+    spans = [(d, shifted_bucket(d, "month", 1) - timedelta(days=1)) for d in firsts]
+    if p.op == "between":
+        spans = [(spans[0][0], spans[-1][1])] if firsts[0] <= firsts[-1] else []
+    nothing: Days = ()
+    return reduce(join_days, ((s,) for s in spans), nothing)
 
 
 _BOUNDS = frozenset({"=", "in", "between", "<", "<=", ">", ">="})
