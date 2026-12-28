@@ -74,6 +74,8 @@ export function useStickToBottom<T extends HTMLElement>(grown: DependencyList) {
       for (const child of element.children) size.observe(child);
       settle();
     };
+    // Its own box as well: with less motion its padding changes a frame after its children.
+    size.observe(element);
     watch();
     // The button back to the end is one of them: Firefox leaves room for it, then not.
     const children = new MutationObserver(watch);
