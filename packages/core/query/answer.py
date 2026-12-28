@@ -2300,7 +2300,7 @@ def _spec_path(
                     sent_back.append(note(PERIOD_UNDATED, measures=reading.params["measure"]))
                     missing_spent, state = 1, again
                     continue
-            if not row_dates(state.snapshot, spec) and stated_on(spec) is None:
+            if not (which or row_dates(state.snapshot, spec)) and stated_on(spec) is None:
                 # Rows of no date at all, and none said: refused, for every path.
                 return refused, None
             # Read so again, or a total up to a day, or stated on a date these rows do not

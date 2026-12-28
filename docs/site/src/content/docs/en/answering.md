@@ -207,7 +207,8 @@ A figure that counts a table's own rows has no date of its own when it is no met
 
 - When it names none, or a date those rows do not have, the spec is sent back to the model once, with the dates they do have (`sent_back.period_undated`)
 - Knoria never takes a date for it, even when the rows have only one: the members of March are not the members who joined in March, and only the question says which is meant
-- When the date is still missing, the next path is tried (`sense.no_time`). Rows that have no date at all are refused with the same code
+- The period may be of the rows each of them has in another table ("customers who ordered in August"). Written as a condition on the date of those rows (`rows_in.filters`), it is read as written, and nothing is asked about the date the customers joined. When the spec states one period for everything instead, the dates of the orders are sent back beside those of the customers, with where to write each
+- When the date is still missing, the next path is tried (`sense.no_time`). When neither the rows nor those they have in another table have a date, the question is refused with the same code
 
 ### A Period of Each Figure's Own
 

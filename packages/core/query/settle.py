@@ -10,6 +10,7 @@ were delivered, where the metric's is the day they were received) is not that me
 """
 
 import os
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -26,13 +27,14 @@ from core.knowledge.sql import table_cover
 from core.knowledge.time_sense import last_activity, record_keeping
 from core.query.asked_words import READER
 from core.query.notes import Note, note
-from core.query.period_coverage import periods_said, unheld
+from core.query.period_coverage import held_by_days
 from core.query.spec import (
     ColumnRef,
     Condition,
     ConditionTree,
     Measure,
     QuerySpec,
+    RowsIn,
     condition_columns,
     required,
 )
@@ -320,13 +322,24 @@ def row_dates(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[RowDate]:
 # told again.
 _MOST_DATES = 20
 # What the writer is told of a period it stated on no date of the rows its figures count, where
-# they have dates (row_dates): the answer path sends that reading back once with it.
-_ON_WHICH_DATE = (
+# they have dates (row_dates), or the rows its things are to have in another table do
+# (_dates_elsewhere): the answer path sends that reading back once with it.
+_UNDATED = (
     "이 수치는 지표가 아니라 테이블의 행을 셉니다. 그래서 질문이 말한 기간을 그 행의 어느 날짜로 "
-    "보는지 적어야 합니다.{named} 세는 행이 가진 날짜는 다음과 같습니다:\n{dates}\n"
+    "보는지 적어야 합니다."
+)
+_ON_ITS_ROWS = (
+    "세는 행이 가진 날짜는 다음과 같습니다:\n{dates}\n"
     "질문의 기간이 이 가운데 어느 날짜를 말하는지 정해, 그 컬럼을 기간의 column에 적어 다시 "
-    "답하세요(period.column, 상대로 말한 기간이면 period_relative.column). 질문과 정의로 정할 수 "
-    "없으면 어느 날짜인지 되물으세요. 질문이 기간을 말하지 않았다면 time_sense는 unstated입니다."
+    "답하세요(period.column, 상대로 말한 기간이면 period_relative.column)."
+)
+_OF_ROWS_ELSEWHERE = (
+    "질문의 기간이 세는 행이 아니라 rows_in이 보는 다른 테이블의 행의 것이면, 기간은 지우고 그 "
+    "rows_in의 filters에 그 행의 날짜를 between으로 적으세요:\n{dates}\n"
+)
+_WHERE_UNSAID = (
+    "질문과 정의로 정할 수 없으면 어느 날짜인지 되물으세요. 질문이 기간을 말하지 않았다면 "
+    "time_sense는 unstated입니다."
 )
 
 
@@ -338,26 +351,71 @@ def stated_on(spec: QuerySpec) -> ColumnRef | None:
     return asked.column if asked is not None else None
 
 
+def _dates_elsewhere(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[RowDate]:
+    """The dates of the rows a spec's things are to have in another table, or none of, where the
+    spec keeps those too by the period it states (RowsIn.within) and by no days of their own: the
+    question's may be of those alone ("customers who ordered in August")."""
+    tables = {t.id: t for t in snapshot.tables}
+    found: dict[tuple[str, str], RowDate] = {}
+    for rows in _rows_elsewhere(spec):
+        table = tables.get(rows.table)
+        if table is None or rows.within != "question" or rows.period or rows.date:
+            continue
+        dates = {c.name: c.label or c.name for c in table.columns if _dated(c)}
+        if any(c.column in dates and c.op in _BOUNDS for c in rows.filters):
+            continue
+        for name, label in dates.items():
+            called = f"{table_label(snapshot, table.id)}.{label}"
+            clock = record_keeping(table, name)
+            found[table.id, name] = RowDate(table.id, name, called, False, clock)
+    return [d for d in found.values() if not d.clock] or list(found.values())
+
+
 def on_which_date(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str:
     """What the writer of `spec`, refused as sense.no_time, is told of the dates its rows have,
-    where a period over what happened could be read on one of them; "" where none could."""
-    if spec.time_sense != "period" or not (dates := row_dates(snapshot, spec)):
+    where a period over what happened could be read on one of them, and of those of the rows its
+    things are to have in another table, which it may be of; "" where there are none."""
+    if spec.time_sense != "period":
         return ""
-    named = stated_on(spec)
-    lines = [
-        f"- {d.table}.{d.column} ({d.label}): "
-        + ("세는 행의 날짜" if d.own else "세는 행이 속한 행의 날짜")
-        + (", 그 행이 기록된 때" if d.clock else "")
-        for d in dates[:_MOST_DATES]
-    ]
-    return _ON_WHICH_DATE.format(
-        named=f" 적은 {named.table}.{named.column}은(는) 그 행의 날짜가 아닙니다." if named else "",
-        dates="\n".join(lines),
-    )
+    own, elsewhere = row_dates(snapshot, spec), _dates_elsewhere(snapshot, spec)
+    if not own and not elsewhere:
+        return ""
+
+    def listed(dates: list[RowDate], whose: Callable[[RowDate], str]) -> str:
+        return "\n".join(
+            f"- {d.table}.{d.column} ({d.label}): {whose(d)}"
+            + (", 그 행이 기록된 때" if d.clock else "")
+            for d in dates[:_MOST_DATES]
+        )
+
+    told, named = [_UNDATED], stated_on(spec)
+    if named is not None:
+        told.append(f"적은 {named.table}.{named.column}은(는) 그 행의 날짜가 아닙니다.")
+    if own:
+        own_or_its = listed(
+            own, lambda d: "세는 행의 날짜" if d.own else "세는 행이 속한 행의 날짜"
+        )
+        told.append(_ON_ITS_ROWS.format(dates=own_or_its))
+    else:
+        told.append("세는 행에는 날짜가 없습니다.")
+    if elsewhere:
+        told.append(
+            _OF_ROWS_ELSEWHERE.format(dates=listed(elsewhere, lambda _: "rows_in의 행의 날짜"))
+        )
+    return " ".join([*told, _WHERE_UNSAID])
 
 
 def _dated(column: ColumnKnowledge) -> bool:
     return column.role == "time" or column.type.lower().startswith(("date", "timestamp"))
+
+
+def _rows_elsewhere(spec: QuerySpec) -> Iterator[RowsIn]:
+    """The rows in other tables a spec keeps, counts or parts its things by. (An inner question
+    refused is given by itself: _over_inner.)"""
+    yield from spec.rows_in
+    for measure in spec.measures:
+        yield from measure.rows_in
+    yield from (d.rows_in for d in spec.dimensions if d.rows_in is not None)
 
 
 def _dated_by_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozenset[int]:
@@ -365,8 +423,10 @@ def _dated_by_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozen
     question's is said so alone (March and April side by side, each a figure of its own; no
     period of the spec): all of them, each bounded on a date of its own table. None where one is
     not: read as all of its rows, it would be answered with everything. Unless each period the
-    question states is held, and the figure is named by none of them ("March's sign-ups, and all
-    members"): it is asked of all its rows, and said to be (period_coverage)."""
+    question states is held by the days of one of them, on whichever date (period_coverage): of
+    the rows a thing has in another table ("customers who ordered in August", whose own date is the
+    day they joined), or of another figure beside one of all its rows, which is said to be ("March's
+    sign-ups, and all members")."""
     if spec.time_sense != "period" or spec.period or spec.period_relative:
         return frozenset()
     tables = {t.id: t for t in snapshot.tables}
@@ -384,10 +444,7 @@ def _dated_by_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozen
             for c in [*measure.filters, *spec.filters]
         ):
             bounded.append(index)
-    # An end by itself that may be one is asked about where the periods are looked for, before this.
-    lost = unheld(snapshot, None, spec)
-    every_one_held = periods_said(None, spec) and not (lost.periods or lost.figures)
-    return frozenset(own if bounded == own or (bounded and every_one_held) else ())
+    return frozenset(own if bounded == own or held_by_days(snapshot, spec) else ())
 
 
 def _a_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool:
@@ -732,6 +789,7 @@ def _over_inner(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         windows=over.windows,
         rows_in=over.rows_in,
         time_sense=spec.time_sense,
+        stated=spec.stated,
     )
     reading = by_sense(snapshot, inner)
     if reading.refused:

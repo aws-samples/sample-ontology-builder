@@ -141,6 +141,18 @@ class Unheld:
         return bool(self.periods or self.figures or self.ends)
 
 
+def held_by_days(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
+    """Whether the spec lists a period of the question's, holds each it lists, and counts a figure
+    of rows some days keep: by a date of theirs, of a row each belongs to, or of those each has in
+    another table ("ordered in August"). An end by itself that may be a period is held: it is asked
+    about where the periods are looked for, before this (Unheld.ends)."""
+    asked, lost = periods_said(None, spec), unheld(snapshot, None, spec)
+    if not asked or not _each_its_own(spec) or lost.periods or lost.figures:
+        return False
+    _, kept = _figures(snapshot, spec, None, asked)
+    return any(dates.days for dates in kept.values())
+
+
 @dataclass(frozen=True)
 class OneSided:
     """A figure made of two others, one alone of which is of periods the question states: their
