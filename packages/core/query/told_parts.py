@@ -159,6 +159,26 @@ _BOLD_ITEM = re.compile(
 # A number a parenthesis no other opened closes, wherever in a line it is: a list's mark
 # ("2) and 3) are the same"), never a term of arithmetic, whose parentheses pair.
 _CLOSED = re.compile(r"(?<![\w.])\d{1,2}(?=\)[ \t])")
+# A number alone in parentheses, wherever a question back writes it ("Also: (1) I would read ...").
+_ALONE = re.compile(r"(?<=\()\d{1,2}(?=\))")
+# How a reply names points of the question back by their numbers, one or several together: after a
+# noun or a sign for one ("your points 1, 3 and 4", "#2"), before the counter of a list's items
+# ("1번부터 3번까지는", "3番"; 번 counts times too: "3번 이상", "3번째", "3번 산"), or as the
+# mark of an answer to one wherever a line begins or would ("- **3.** Yes", "Yes. - (2) No").
+_POINTS = (
+    r"(?<![\w.,])\d{1,2}(?:[번番]?\s*"
+    r"(?:[,\u3001\u30fb\u00b7&~\u301c\uff5e\u2013-]|and\b|or\b|to\b|[과와및]|부터|에서|と|から)"
+    r"\s*\d{1,2})*(?![\d%]|[.,]\d)"
+)
+_POINT_NAMED = re.compile(
+    rf"(?:\b(?:points?|questions?|answers?(?:\s+to)?|items?|readings?|no\.)|#)\s*[*(]*{_POINTS}"
+    rf"|{_POINTS}\s?(?:번(?=[가-힣,.:;)]|\s*$)(?!째|씩|이상|이하|이내|미만|초과|넘)|番(?!目の))"
+    r"|(?:(?<!\S)[-*\u2022]\s+|[.:;!?]\s+)[*_]*(?:\(\d{1,2}\)|(?<=[*_])\d{1,2}[.)])[*_]*(?=\s)"
+    r"|:\s+\d{1,2}[.)](?=\s)",
+    re.IGNORECASE,
+)
+# Answers in the order of the points, each opening its clause ("1번 네, 2번 아니요"): two or more.
+_POINT_BY_POINT = re.compile(r"(?:^|(?<=[,.;:\n]))\s*\d{1,2}번(?=\s)")
 # Only two directly contrasted numbers: one set in place of the other. A bare "not N"
 # can be a real exclusion, and comparing "N and M" still requires both values.
 _SETTING = r"(?<![\w.])[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?"
@@ -233,8 +253,8 @@ class Told:
     percent: bool = False
     # Its words with what is no value of theirs left blank, each in its own place: a day of a
     # document's that the person said tells no rows apart (in_force.to_hold), the number of an
-    # option a reply took (Reply.held_to, chosen_relationship.without_place), one the question
-    # back wrote before them (without_ours), a document's name (_without_names). What of them
+    # option a reply took (Reply.held_to, chosen_relationship.without_place), of a point of the
+    # question back it names (_without_places), a document's name (_without_names). What of them
     # the SQL holds.
     held_to: str = ""
     # The options of the question back it answers, of a reply that took none of them
@@ -539,6 +559,7 @@ def in_hand(
     from core.query.in_force import to_hold
 
     found: dict[str, Told] = {}
+    read = _numbers_of_readings()
     for given in _answered.get():
         if given.earlier and not earlier:
             continue
@@ -548,7 +569,7 @@ def in_hand(
         words, left = reply.words, without_place(reply.held_to)
         if given.replies_to and reply.said:
             taken, said = left[: -len(reply.said)], left[-len(reply.said) :]
-            left = taken + without_ours(said, given.replies_to)
+            left = taken + _without_places(said, given.replies_to, read[reply.said])
         if given.assumption and _flat(given.assumption) not in _flat(words):
             # Agreed to in other words than the proposal's ("your example works"): the
             # proposal is what they agreed to, its numbers held to the SQL as theirs.
@@ -736,16 +757,41 @@ def without_number(words: str, number: float) -> str:
     return words[: first.start()] + " " * len(first[0]) + words[first.end() :]
 
 
-def without_ours(said: str, asked: str) -> str:
-    """A reply with each number the question back it answers (`asked`) writes left blank: said
-    again it is a place of that question's list ("your point 3 is right"), or a value it proposed,
-    agreed to or turned down ("no, not above 80"), and in either case none the person gave. The
-    spec's writer wrote it; what is theirs to give is the number the question did not have. A day
-    it writes is one value, its month no 12 of theirs."""
-    for day in set(_DAY_WRITTEN.findall(asked)):
-        said, asked = (text.replace(day, " " * len(day)) for text in (said, asked))
-    ours = set(numbers(asked))
-    return _NUMBER.sub(lambda m: " " * len(m[0]) if _value(m) in ours else m[0], said)
+def _numbers_of_readings() -> dict[str, frozenset[float]]:
+    """The numbers the readings of each reply in hand write, by the person's own words. What they
+    agreed to is what a reply that agrees was read as."""
+    found: dict[str, frozenset[float]] = {}
+    for given in _answered.get():
+        said = newest_reply(given.meaning).said
+        read = given.meaning.rpartition(f"\n{_OPEN}{said}{_CLOSE}")[0].rpartition(f"{_CLOSE} · ")[2]
+        read = f"{read} {given.assumption}"
+        found[said] = found.get(said, frozenset()) | set(numbers(read))
+    return found
+
+
+def _blanked(what: re.Pattern[str], words: str) -> str:
+    """Words with what a pattern reads of them left blank, each in its own place."""
+    return what.sub(lambda m: " " * len(m[0]), words)
+
+
+def _without_places(said: str, asked: str, read: frozenset[float]) -> str:
+    """A reply with each number left blank that it writes as the place of a point of the question
+    back it answers (`asked`): "your point 3 is right". The question wrote it to number a point and
+    never as a value, and nothing the reply was read as (`read`) has it. Written any other way it is
+    theirs, the question's own number said again too: "500 or more" takes one of "300, 500 or 700?",
+    "not 500" turns it down, and which it is no code can tell. A day is one value, in either."""
+    text = _blanked(_DAY_WRITTEN, asked)
+    points = set(numbers(text)) - set(numbers(_blanked(_ALONE, unnumbered(text)))) - read
+    if not points:
+        return said
+
+    def left(m: re.Match[str]) -> str:
+        return _NUMBER.sub(lambda n: " " * len(n[0]) if _value(n) in points else n[0], m[0])
+
+    by_point = [m[0] for m in _POINT_BY_POINT.finditer(said)]
+    if len(set(by_point)) > 1:
+        said = _POINT_BY_POINT.sub(left, said)
+    return _POINT_NAMED.sub(left, said)
 
 
 def stated(words: str) -> list[float]:
@@ -777,6 +823,37 @@ def _counted_in(words: str, days: Collection[date]) -> frozenset[float]:
     return frozenset(
         n for n in stated(words) if times[n] == 1 and n not in theirs and counted_by(n, days)
     )
+
+
+# An hour as a clock of twelve says it (밤 9시, 午後6時, 9 pm, 9:30 p.m.), with the half of the day
+# where the clock says one, and the minutes of one on the hour (21:00).
+_HOUR_OF_TWELVE = re.compile(
+    r"(?:(?P<early>오전|午前)|(?P<late>오후|午後))?\s*"
+    r"(?<![\w.:])(?P<hour>1[0-2]|0?[1-9])(?::\d{2})?\s*"
+    r"(?:시(?!간)|時(?!間)|(?P<am>a\.?m\b)|(?P<pm>p\.?m\b)|o'clock\b)",
+    re.IGNORECASE,
+)
+_ON_THE_HOUR = re.compile(r"(?<![\w.:])(\d{1,2}):00(?!\d)")
+
+
+def _clock_in(words: str, held: Collection[float]) -> frozenset[float]:
+    """The numbers of a definition's `words` that say an hour `held` has as one of the day's
+    twenty-four: "밤 9시" and "9 pm" are 21, "밤 12시" is 0, "오전 9시" 9 alone. The 00 of "21:00"
+    is no number of its own."""
+    found = set()
+    for m in _HOUR_OF_TWELVE.finditer(words):
+        hour = int(m["hour"])
+        late = m["late"] or m["pm"]
+        meant = {
+            *(() if late else (hour % 12,)),
+            *(() if m["early"] or m["am"] else (hour % 12 + 12,)),
+            *((24,) if hour == 12 and not late else ()),
+        }
+        if meant & set(held):
+            found.add(float(hour))
+    if any(float(m[1]) in held for m in _ON_THE_HOUR.finditer(words)):
+        found.add(0.0)
+    return frozenset(found)
 
 
 def _dated_in(words: str, spec: QuerySpec) -> frozenset[float]:
@@ -1408,6 +1485,7 @@ def _unheld(
             # writer applies of it is checked above, the rest is no part of this question.
             continue
         written = read.numbers | _counted_in(told.words, days)
+        written |= _clock_in(told.words, read.numbers)
         for n in stated(told.held_to or told.words):
             if n not in covered and n not in named and n not in written:
                 shown, said_in = f"{n:g}", _piece(told.words, n, told.held_to)
@@ -1843,14 +1921,17 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
     definitions, written, metrics = held_to
     held = set(numbers(json.dumps([written, metrics], ensure_ascii=False)))
     days = days_kept_by(spec)
+    from core.query.log_base import E, computed_bases
     from core.query.measurement_windows import held_windows, numerical_operand
     from core.query.percent_conditions import holds_percentage
 
+    # The base of a logarithm is the name of its function (log10), no number of the spec's.
+    held |= {float(base) for base in computed_bases(spec) if base != E}
     missing = []
     for told in definitions:
         said = told.held_to or told.words
         required, durations = held_windows(snapshot, spec, said)
-        counted = _counted_in(said, days)
+        counted = _counted_in(said, days) | _clock_in(said, held)
         for n in stated(required):
             if n in durations:
                 satisfied = numerical_operand([written, metrics], n, required, spec)

@@ -721,29 +721,81 @@ ASKED_BACK = (
 )
 
 
+def _asks_for(reply: str, *, read: str = "A reading of it.", asked: str | None = None) -> list[str]:
+    """The numbers of a reply asked of the SQL written for it, and of the spec: the same ones."""
+    said = {"term": "big spenders", "meaning": f"{read}\n«{reply}»" if read else reply}
+    with told_with([{**said, "replies_to": ASKED_BACK if asked is None else asked}]):
+        found = unheld(in_hand(SNAPSHOT), [], "SELECT customer_id FROM dw.sales")
+        assert found == spec_unheld(SNAPSHOT, _by_country())
+        assert all(u.missing in u.words for u in found)  # said where it is theirs
+    return [u.missing for u in found]
+
+
 @pytest.mark.parametrize(
-    ("reply", "required"),
+    ("reply", "values"),
     [
+        # What names a point of the question back by its number.
         ("Your point 3 is right.", []),
-        ("**Point 2:** the columns are right. On 1 to 3: yes.", []),
-        ("No, not a score above 80.", []),
-        ("But today is 2025-04-01, not 2026-12-03.", ["2025", "4"]),
-        ("Not above 80 but above 95, and your point 2 is right.", ["95"]),
-        ("1. Above 95.\n2. Yes.\n3. Each has its own number (1, 2, 3, and so on).", ["95"]),
-        ("Weighted 0.7, and at most 12 rows.", ["0.7", "12"]),
+        ("**Point 2:** the columns are right. Your points 1 to 3: yes.", []),
+        ("Points 1, 2 and 3 are right; see my answer to 2.", []),
+        ("Net revenue. - **3.** Yes. - (2) Yes.", []),
+        ("Here they are: 1. Above 95. 2. Yes. #3 is right.", ["95"]),
+        ("1번부터 3번까지는 맞아요.", []),
+        ("1, 2번은 맞고 3번: 네.", []),
+        ("1번 네, 2번 아니요, 3번 그대로요.", []),
+        ("1番と3番はそのとおりです。", []),
+        # A number as much of something is theirs, also where the list has as many points.
+        ("80 or more, and at least 3 at once. Point 2 is right.", ["80", "3"]),
+        ("3 or more.", ["3"]),
+        ("The top 3 of them.", ["3"]),
+        ("Their three scores, (a + b + c) / 3.", ["3"]),
+        ("3번 이상 산 고객이요.", ["3"]),
+        ("3번 넘게요. 2번은 맞아요.", ["3"]),
+        ("3번 산 고객이요.", ["3"]),
+        ("3번째 주문부터요.", ["3"]),
+        ("3番目の注文から。", ["3"]),
+        ("3개 이상이고, 3번은 맞아요.", ["3"]),
+        # One it wrote as a value is taken, or turned down: which of them, no code can tell.
+        ("80 or more.", ["80"]),
+        ("No, not a score above 80.", ["80"]),
+        ("Not above 80 but above 95, and your point 2 is right.", ["80", "95"]),
+        # A day is one value, its month no 12 of the question's.
+        ("But today is 2025-04-01.", ["2025", "4", "1"]),
     ],
 )
-def test_a_number_the_question_back_wrote_is_none_the_reply_gives(reply, required):
-    said = {"term": "big spenders", "meaning": f"A reading of it.\n«{reply}»"}
-    sql = "SELECT customer_id FROM dw.sales"
-    with told_with([{**said, "replies_to": ASKED_BACK}]):
-        assert [u.missing for u in unheld(in_hand(SNAPSHOT), [], sql)] == required
-        sent = spec_unheld(SNAPSHOT, _by_country())
-        assert [u.missing for u in sent] == required
-        assert all(u.missing in u.words for u in sent)  # said where it is theirs
-    # Of no question known, each is theirs as before.
-    with told_with([said]):
-        assert len(unheld(in_hand(SNAPSHOT), [], sql)) >= len(required)
+def test_a_number_of_a_reply_is_asked_of_its_reader_unless_it_places_a_point(reply, values):
+    """The question back proposes numbers ("80 or more?") that a reply takes by saying them again,
+    and numbers its points, which a reply names ("your point 3 is right"): no value of theirs."""
+    assert sorted(_asks_for(reply)) == sorted(values)
+
+
+@pytest.mark.parametrize(
+    ("reply", "asked"),
+    [
+        ("Your point 3 is right.", ""),  # of no question known
+        ("Your point 7 is right.", ASKED_BACK),  # of none of its points
+        # The question wrote it as a value too: which of the two is meant is not known.
+        ("Your point 3 is right.", "1) Net?\n2) By country?\n3) The top 3 of them?"),
+    ],
+)
+def test_a_number_that_is_no_place_the_question_back_gave_is_theirs(reply, asked):
+    assert len(_asks_for(reply, asked=asked)) == 1
+
+
+def test_a_place_the_reply_was_read_as_a_value_of_is_held_as_one():
+    """Read as "bought at least 3 times", a reply that says "no. 3" gave a value."""
+    assert _asks_for("No. 3, please.", read="Customers of store 3.") == ["3"]
+    assert _asks_for("No. 3, please.") == []
+    # Of the words asked of together, what either was read as.
+    reply = "Big is above 80. No. 3, please."
+    given = [("big spenders", "A score above 80."), ("our store", "Store 3.")]
+    told_of = [
+        {"term": t, "meaning": f"{m}\n«{reply}»", "replies_to": ASKED_BACK} for t, m in given
+    ]
+    with told_with(told_of):
+        assert {u.missing for u in spec_unheld(SNAPSHOT, _by_country())} == {"80", "3"}
+    with told_with(told_of[:1]):
+        assert {u.missing for u in spec_unheld(SNAPSHOT, _by_country())} == {"80"}
 
 
 def test_an_option_taken_and_a_proposal_agreed_to_keep_the_numbers_they_say():
@@ -754,6 +806,108 @@ def test_an_option_taken_and_a_proposal_agreed_to_keep_the_numbers_they_say():
     for given in ({"meaning": took}, agreed):
         with told_with([{"term": "big spenders", "replies_to": ASKED_BACK, **given}]):
             assert [u.missing for u in unheld(in_hand(SNAPSHOT), [], sql)] == ["80"]
+
+
+class _Specs(FakeModel):
+    """A spec writer: each reading in turn, the last of them for every request after it."""
+
+    def __init__(self, *readings: QuerySpec):
+        self.readings = [r.model_dump(mode="json") for r in readings]
+        super().__init__(self.readings[0])
+
+    def converse(self, **request):
+        self.spec = self.readings[min(len(self.calls), len(self.readings) - 1)]
+        return super().converse(**request)
+
+
+def _asked(model, reply: str, read: str = "A reading of it."):
+    return answer(
+        "국가별 매출", SNAPSHOT, client=model, model_id="m", run_sql=lambda *_: result_rows(),
+        today=date(2026, 9, 24),
+        answered=[{
+            "term": "our server", "meaning": f"{read}\n«{reply}»", "asked": "meaning",
+            "replies_to": "Which server is ours?\n1) Revenue is net.\n2) Highest first.\n"
+            "3) One row per country. For instance server 5.",
+        }],
+    )  # fmt: skip
+
+
+def test_a_proposed_number_said_again_is_held_and_said_where_it_is_not():
+    """'For instance server 5?' - 'server 5': a spec counting every server is sent back once, and
+    where it leaves the number out still its answer says so."""
+    held = _by_country(filters=[Condition(table="dw.sales", column="server_cd", op="=", value="5")])
+    model = _Specs(_by_country(), held)
+    result = _asked(model, "Server 5.")
+    assert result.status == "answered" and len(model.calls) == 2
+    assert "Server 5." in told(model.calls[1])
+    assert not [n for n in result.notes if n.code.startswith("told.")]
+    model = _Specs(_by_country())
+    result = _asked(model, "Server 5.")
+    assert len(model.calls) == 2
+    [left] = [n for n in result.notes if n.code == "told.number_unheld"]
+    assert (left.params["term"], left.params["number"]) == ("our server", "5")
+
+
+def test_the_place_of_a_point_is_no_number_its_answer_lacks():
+    """'Point 3 is right' has no writer read again and nothing said beside the answer. Beside a
+    number that is a value, the value alone is asked for and said."""
+    model = _Specs(_by_country())
+    result = _asked(model, "Point 3 is right.")
+    assert result.status == "answered" and len(model.calls) == 1
+    assert not [n for n in result.notes if n.code.startswith("told.")]
+    model = _Specs(_by_country())
+    result = _asked(model, "Server 5, and point 3 is right.")
+    assert len(model.calls) == 2
+    assert [n.params["number"] for n in result.notes if n.code == "told.number_unheld"] == ["5"]
+
+
+@pytest.mark.parametrize(
+    ("said", "hours", "missing"),
+    [
+        ("밤 9시부터요.", [21], []),
+        ("오후 9시부터요.", [21], []),
+        ("오전 9시부터요.", [21], ["9"]),
+        ("9시 이후요.", [9], []),
+        ("밤 12시부터 새벽 5시까지요.", [0, 5], []),
+        ("9時から。", [21], []),
+        ("From 9 pm.", [21], []),
+        ("From 9 a.m.", [21], ["9"]),
+        ("From 9:30 p.m.", [21, 30], []),
+        ("From 21:00 on.", [21], []),
+        # Another hour, a length of hours, and an hour no condition has.
+        ("밤 9시부터요.", [22], ["9"]),
+        ("9시간 넘게요.", [21], ["9"]),
+        ("9時間以上。", [21], ["9"]),
+        ("From 21:30 on.", [20, 30], ["21"]),
+    ],
+)
+def test_an_hour_a_clock_of_twelve_says_is_the_hour_of_the_day_it_is(said, hours, missing):
+    """The catalog's hours are the day's twenty-four: "밤 9시" is its 21, read right and sent back
+    as a 9 that no condition held."""
+    late = _by_country(
+        filters=[Condition(table="dw.sales", column="qty", op=">=", value=str(h)) for h in hours]
+    )
+    kept = " AND ".join(f"qty >= {h}" for h in hours)
+    sql = f"SELECT country_cd, sum(revenue) FROM dw.sales WHERE {kept} GROUP BY 1"
+    with told_with([{"term": "at night", "meaning": f"Late sales.\n«{said}»"}]):
+        assert [u.missing for u in spec_unheld(SNAPSHOT, late)] == missing
+        assert [u.missing for u in unheld(in_hand(SNAPSHOT), [], sql)] == missing
+
+
+@pytest.mark.parametrize("said", ["밑은 10이에요.", "Base 10, please.", "10を底にします。"])
+def test_the_base_of_a_logarithm_a_reply_says_is_the_function_that_computes_it(said):
+    """A spec names the base by its function (log10): a reply that says 10 is held by it, and by
+    no logarithm of another base."""
+
+    def logs(name: str) -> QuerySpec:
+        revenue = {"column": {"table": "dw.sales", "column": "revenue"}}
+        score = {"aggregation": "sum", "table": "dw.sales", "label": "score"}
+        score |= {"expression": {"applied": {"name": name, "of": revenue}}}
+        return QuerySpec.model_validate({"answerable": True, "measures": [score]})
+
+    with told_with([{"term": "score", "meaning": f"The logarithm of revenue.\n«{said}»"}]):
+        assert spec_unheld(SNAPSHOT, logs("log10")) == []
+        assert [u.missing for u in spec_unheld(SNAPSHOT, logs("ln"))] == ["10"]
 
 
 def test_sql_writing_a_told_quoted_label_otherwise_is_written_again_once_told_which():
