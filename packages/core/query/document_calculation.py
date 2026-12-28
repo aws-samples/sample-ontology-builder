@@ -754,7 +754,11 @@ class Record(BaseModel):
     )
     rules: list[RuleUse] = Field(default=[], description="every rule given, by its number")
     codes: list[CodeSaid] = Field(
-        default=[], description="each code used that the words do not write as the code itself"
+        default=[],
+        description="each code used that the words do not write as the code itself; and each day "
+        "of the week, month, or first or last day of one, that the words name in no digits and "
+        "rows are kept by: `table` and `column` are the date's own, `value` what the SQL holds "
+        "that part to (`on Mondays`: 1)",
     )
     numbers: list[NumberSaid] = Field(
         default=[],
