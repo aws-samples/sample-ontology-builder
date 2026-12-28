@@ -48,6 +48,8 @@ test('lists projects newest first and filters by search', async () => {
 
   const names = await screen.findAllByRole('heading', { level: 3 });
   expect(names.map((n) => n.textContent)).toEqual(['베타', '알파']);
+  // A card cuts a long name: the pointer reads it whole.
+  expect(names[0]).toHaveAttribute('title', '베타');
 
   await userEvent.type(screen.getByLabelText('프로젝트 검색'), '알');
   expect(screen.getAllByRole('heading', { level: 3 }).map((n) => n.textContent)).toEqual(['알파']);

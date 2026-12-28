@@ -163,9 +163,11 @@ export function ProjectCard({
           <div className="project-card-mark" aria-hidden="true">
             {mark}
           </div>
-          <h3>{project.name}</h3>
+          <h3 title={project.name}>{project.name}</h3>
           {project.description?.trim() && (
-            <p className="project-card-description">{project.description}</p>
+            <p className="project-card-description" title={project.description}>
+              {project.description}
+            </p>
           )}
           <footer>
             <span className="project-card-date">
