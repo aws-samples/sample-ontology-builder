@@ -221,11 +221,12 @@ def untold_in(given: Given, kept: Iterable[Kept]) -> list[str]:
 
 
 def _filters(algebra: Any) -> Iterator[CompValue]:
-    """The comparisons of every FILTER (HAVING too) of the algebra."""
+    """The comparisons of every FILTER (HAVING too) of the algebra. One written straight into an
+    OPTIONAL is no node of its own: the algebra keeps it as what the OPTIONAL is joined by."""
     from core.query.sparql import _nodes
 
     for node in _nodes(algebra):
-        if node.name == "Filter":
+        if node.name in ("Filter", "LeftJoin"):
             yield from (n for n in _nodes(node["expr"]) if n.name == "RelationalExpression")
 
 

@@ -258,6 +258,11 @@ def test_sparql_words_are_held_to_its_filters_by_their_properties():
     said = given(KNOWN, "high level flows")
     record = [_words("high level", str(level))]
     assert unkept(KNOWN, said, record, sparql_conditions(KNOWN, kept)) == []
+    # Kept as well where only what is counted beside each row is: a FILTER of an OPTIONAL.
+    of = f'?o <{pressure}> ?p ; <{level}> ?l . FILTER(?l = "High")'
+    beside = f"SELECT ?p (COUNT(?o) AS ?n) WHERE {{ ?r <{pressure}> ?p OPTIONAL {{ {of} }} }}"
+    beside += " GROUP BY ?p"
+    assert unkept(KNOWN, said, record, sparql_conditions(KNOWN, beside)) == []
 
 
 def _direct(monkeypatch, question, *written, known=KNOWN):

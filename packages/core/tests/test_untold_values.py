@@ -5,6 +5,7 @@ value's label (its own, its code dictionary's) says is kept."""
 
 from datetime import UTC, date, datetime
 
+import pytest
 from test_query_semantics import column, snapshot, table
 
 from core.analysis.json_text import JsonField
@@ -39,6 +40,7 @@ from core.query.spec import (
 from core.query.untold_values import (
     given,
     repair,
+    sparql_conditions,
     spec_conditions,
     sql_conditions,
     untold,
@@ -123,6 +125,30 @@ def test_a_value_in_a_not_exists_list_is_read_as_with_its_triples_one_per_line()
     listed = lines.replace(f"?x . ?r <{CHECK}>", f"?x ; <{CHECK}>")
     assert untold(KNOWN, "flows", listed) == ["flows.check_status = 'Failed'"]
     assert untold(KNOWN, "flows", lines) == ["flows.check_status = 'Failed'"]
+
+
+@pytest.mark.parametrize(
+    "optional",
+    [
+        'OPTIONAL {{ ?o <{level}> ?l ; <{check}> ?c . FILTER(?c = "Passed") }}',
+        'OPTIONAL {{ {{ ?o <{level}> ?l ; <{check}> ?c . FILTER(?c = "Passed") }} }}',
+        'OPTIONAL {{ ?o <{level}> ?l OPTIONAL {{ ?o <{check}> ?c . FILTER("Passed" = ?c) }} }}',
+        "OPTIONAL {{ ?o <{level}> ?l ; <{check}> ?c ; <{volume}> ?w . "
+        'FILTER(?w > 100 && (?c IN ("Passed"))) }}',
+    ],
+    ids=["in it", "in a group of it", "in one within it", "beside another"],
+)
+def test_a_filter_written_into_an_optional_is_read_as_one_beside_it(optional):
+    """What is counted of each level: only the flows that passed, whatever the levels shown."""
+    of = optional.format(level=LEVEL, check=CHECK, volume=VOLUME)
+    counted = f"SELECT ?l (COUNT(?o) AS ?n) WHERE {{ ?r <{LEVEL}> ?l . {of} }} GROUP BY ?l"
+    assert untold(KNOWN, "flows of each level", counted) == ["flows.check_status = 'Passed'"]
+    assert untold(KNOWN, "flows of each level that Passed", counted) == []
+
+
+def test_an_optional_of_no_filter_keeps_no_value():
+    whole = f"SELECT ?r WHERE {{ ?r <{LEVEL}> ?l OPTIONAL {{ ?r <{CHECK}> ?c }} }}"
+    assert sparql_conditions(KNOWN, whole) == []
 
 
 def test_a_computed_label_and_a_number_are_not_conditions_on_a_value():

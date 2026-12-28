@@ -4,7 +4,9 @@ A question states one sense of time for all its figures. "The water left on the 
 what was let out in it" is of two, and stated as a day's state it was refused for good: what was let
 out is no state. Each figure is read by its own sense, as where none is stated, and the answer says
 its days. The refusal stands where no figure is the state asked for (it would be answered with what
-happened) and where what happened has no first day or no last. Made-up tables only."""
+happened) and where what happened has no first day or no last. Of figures that have no sense of time
+of their own, the answer says which rows a day's state was counted over: those of the days asked,
+or those there are now where the table keeps no others. Made-up tables only."""
 
 from datetime import date
 from typing import Any
@@ -542,3 +544,134 @@ def test_a_state_of_no_day_is_said_to_have_no_condition_on_one():
     found, _ = _asked(question, _spec(_sum("gauges"), LET_OUT))
     assert found.rows == [["55", "40"]]
     assert not any("gauges" in n.text for n in found.notes if n.code.startswith("sense."))
+
+
+def test_a_partition_a_day_is_not_said_to_have_no_day_whatever_its_table_is_called():
+    known = _with("dam.gauges", role="dimension")
+    asked = _spec(_sum("gauges"), LEFT, LET_OUT)
+    reading = by_sense(known, asked)
+    said_of = " ".join(n.text for n in said(known, asked, None, reading.apart))
+    assert "levels" in said_of and "releases" in said_of and "gauges" not in said_of
+    # What happened keeps its days where every table is kept so.
+    known = _with("dam.releases", **BY_PARTITION)
+    asked = _spec(_count("gauges"), LET_OUT, **PERIOD)
+    reading = by_sense(known, asked)
+    assert [n.text for n in said(known, asked, None, reading.apart)] == [
+        "releases: let_out_on이(가) 2026-05-01~2026-05-31인 행으로 계산했습니다."
+    ]
+
+
+AS_NOW = "날짜로 나뉘지 않는 표라 지금 있는 행으로 셌습니다."
+THE_DAY_BEFORE = _on("levels.read_on", "=", "2026-05-30")
+LEFT_ON = [
+    ("2026년 5월 31일에 남은 물은 그 전날보다 얼마나 적어?", "2026년 5월 31일"),
+    ("How much less water was left on May 31, 2026 than the day before?", "May 31, 2026"),
+    ("2026年5月31日に残っていた水は、その前日よりどれだけ少ない?", "2026年5月31日"),
+]
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["the period listed", "not listed"])
+@pytest.mark.parametrize(("question", "period"), LEFT_ON, ids=["ko", "en", "ja"])
+def test_a_state_of_a_day_is_said_to_be_of_that_day_and_not_of_the_rows_there_are_now(
+    question, period, listed
+):
+    """A row for each tank and day, the day a column like any other: the figure is of the day its
+    condition keeps. It was said to be counted over the rows there are now, of a table with no
+    dates."""
+    before = _sum("levels", THE_DAY_BEFORE, label="before")
+    less = {"label": "less", "derive": {"op": "difference", "of": 0, "other": 1}}
+    stated = (period,) if listed else ()
+    found, model = _asked(question, _spec(LEFT, before, less), *stated)
+    assert found.status == "answered", found.message
+    assert found.rows == [["100", "120", "-20"]] and len(model.calls) == 1
+    assert [n.text for n in found.notes if n.code.startswith("sense.")] == [
+        "levels: read_on이(가) 2026-05-31인 행으로 계산했습니다.",
+        "before: read_on이(가) 2026-05-30인 행으로 계산했습니다.",
+    ]
+    unstated, _ = _asked(question, _spec(LEFT, before, less, sense="unstated"), *stated)
+    assert unstated.sql == found.sql
+
+
+def _rows_said(known: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
+    """What an answer says of the rows its figures are of, by their sense of time."""
+    reading = by_sense(known, spec)
+    assert not reading.refused and reading.spec.time_sense == "unstated"
+    return [n.text for n in (*said(known, spec, None, reading.apart), *reading.notes)]
+
+
+@pytest.mark.parametrize(
+    ("figure", "asked", "expected"),
+    [
+        (_sum("pumps", name="litres_a_day"), {}, [f"pumps: {AS_NOW}"]),
+        (_count("tanks"), {}, [f"tanks: {AS_NOW}"]),
+        # What is so now of the tanks there were by a day is not what was so on it.
+        (
+            _count("tanks", _on("tanks.built_on", "<=", "2026-05-31")),
+            {},
+            ["tanks: built_on이(가) 2026-05-31까지인 행으로 계산했습니다.", f"tanks: {AS_NOW}"],
+        ),
+        (LEFT, {}, ["levels: read_on이(가) 2026-05-31인 행으로 계산했습니다."]),
+        (_sum("levels"), {"filters": [UNTIL, FROM]}, [
+            "levels: read_on이(가) 2026-05-30~2026-05-31인 행으로 계산했습니다."
+        ]),
+        # Of every day there is: no day is asked, and none of them is now.
+        (_sum("levels"), {}, ["levels: 날짜 조건 없이 계산했습니다."]),
+        # Of the question's period, or a figure for each day: the question says it.
+        (_of_a("last"), PERIOD, []),
+        (_sum("levels"), {"dimensions": [
+            {"table": "dam.levels", "column": "read_on", "label": "day", "time_grain": "day"}
+        ]}, []),
+    ],
+    ids=["as now", "things", "things by a day", "a day", "days", "every day", "a period", "each"],
+)  # fmt: skip
+def test_the_rows_there_are_now_are_said_only_of_a_table_that_keeps_no_others(
+    figure, asked, expected
+):
+    assert _rows_said(DAM, _spec(figure, **asked)) == expected
+    # An inner question's figures are said alike.
+    counted = figure["table"]
+    by_tank = [{"table": counted, "column": "tank_id", "label": "tank"}]
+    whole = {"table": "over", "column": "m0", "aggregation": "sum", "label": "all"}
+    if "dimensions" not in asked:
+        inner = {"measures": [figure], "dimensions": by_tank, "filters": asked.get("filters", [])}
+        outer = {k: v for k, v in asked.items() if k != "filters"}
+        assert _rows_said(DAM, _spec(whole, over=inner, **outer)) == expected
+
+
+def test_each_figure_of_a_state_is_said_for_itself():
+    asked = _spec(_sum("pumps", name="litres_a_day"), LEFT, _count("tanks"))
+    assert _rows_said(DAM, asked) == [
+        "levels: read_on이(가) 2026-05-31인 행으로 계산했습니다.",
+        f"pumps, tanks: {AS_NOW}",
+    ]
+
+
+@pytest.mark.parametrize("character", ["periodic", "event", None])
+@pytest.mark.parametrize("role", ["snapshot", "dimension", "other"])
+def test_a_table_kept_by_date_is_told_by_its_rows_and_not_by_what_it_is_called(role, character):
+    known = _with("dam.levels", role=role, time_character=character)
+    assert _rows_said(known, _spec(LEFT)) == [
+        "levels: read_on이(가) 2026-05-31인 행으로 계산했습니다."
+    ]
+    assert _rows_said(known, _spec(_sum("levels"))) == ["levels: 날짜 조건 없이 계산했습니다."]
+    # Its day a text no one knows for a date: only what its rows are in time says so.
+    text = [column("read_on", "string", "code"), *LEVELS.columns[1:]]
+    known = _with("dam.levels", role=role, time_character=character, columns=text)
+    said_so = f"levels: {AS_NOW}" if character is None else "levels: 날짜 조건 없이 계산했습니다."
+    assert _rows_said(known, _spec(_sum("levels"))) == [said_so]
+
+
+@pytest.mark.parametrize("role", ["dimension", "other"])
+def test_the_newest_partition_is_said_by_the_plan_alone(role):
+    """Of a table called no snapshot too, whose rows were said to be of no date beside it."""
+    of_each = {"grain_columns": ["tank_id"], "time_character": None}
+    for changed in ({}, of_each):
+        known = _with("dam.gauges", role=role, **changed)
+        reading = by_sense(known, _spec(_sum("gauges")))
+        assert not reading.refused and not reading.notes and not reading.apart
+        made = _compiled(known, reading.spec, "?", TODAY, sense_read=reading.read)
+        assert made.ready is not None
+        assert [n.code for n in made.ready.notes] == ["period.latest"]
+        assert _rows_said(known, _spec(_sum("gauges", THAT_DAY))) == [
+            "gauges: dt이(가) 2026-05-31인 행으로 계산했습니다."
+        ]

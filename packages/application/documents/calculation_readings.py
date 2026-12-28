@@ -3,7 +3,8 @@
 Each is read with the rules of its document that bear on it (application/documents/
 statement_bearings.py, read first: document_pipeline), with those of another document that bear
 on a definition its words name, or on that document's own definition of its word, or that say
-its word themselves, and with the names the documents give the catalog's codes. A document whose
+its word themselves, and with the names the documents give the catalog's codes. A word its document
+has another name for is meant by either (core/documents/other_names.py). A document whose
 rules were not read is read by its definitions' own words. One that needs the rules of another
 document still to be read waits for them: it is read once they are (document_pipeline._calculate).
 Where another document defines the word and was read to nothing held, or to another figure, that
@@ -108,6 +109,7 @@ from core.documents.definition_rules import (
 from core.documents.given_rules import plain
 from core.documents.model import Document, DocumentAnalysis
 from core.documents.open_answers import Pool, Said
+from core.documents.other_names import other_names
 from core.knowledge.codes_told import (
     Place,
     named_by_others,
@@ -425,11 +427,19 @@ class CalculationReader:
 
         ours = stated(document)
         changed = words_changed(ours[0].statements, ours[1]) if ours and ours[1] else set()
+        called = other_names(ours[0].statements if ours else [])
+        turned_down = {plain(d.word) for d in definitions} - {plain(d.word) for d in stands}
+
+        def also_called(word: str) -> list[str]:
+            """What this document calls a word by besides. A name whose every definition here
+            someone turned down says nothing of it."""
+            return [name for name in called(word) if plain(name) not in turned_down]
 
         def says_less(d: DocumentDefinition) -> bool:
             """Whether a sentence says its rows whole, but for a rule said elsewhere that
             changes what is counted of them."""
-            return plain(d.word) in changed and tells_rows(snapshot, d)
+            by_any_name = {plain(word) for word in (d.word, *also_called(d.word))}
+            return not changed.isdisjoint(by_any_name) and tells_rows(snapshot, d)
 
         def is_read(d: DocumentDefinition) -> bool:
             return computed(d) or id(d) in aside or says_less(d)
@@ -547,10 +557,14 @@ class CalculationReader:
             if stated(document) is None:
                 return _Ruled([], [], {})
             built_on = [o.word for o in named]
-            # "Fleet load" is a load: what is ruled of Load is ruled of it, its words naming
-            # it or not ("worked out the same way").
             itself = {p.word for p in d.parts}
-            of_words = [w for w in words_said(d.word) if w not in itself and w not in built_on]
+            # "Fleet load" is a load: what is ruled of Load is ruled of it, its words naming
+            # it or not ("worked out the same way"). What is said of a word by its other name is
+            # said of it (other_names), that definition read beside this one or not.
+            names = also_called(d.word)
+            in_it = dict.fromkeys([*words_said(d.word), *names])
+            of_words = [w for w in in_it if w not in itself and w not in built_on]
+            itself.update(names)
             built_on += of_words
             of = [document, *(p.document_id for o in named for p in o.parts)]
             of += [o.document_id for o in dc.told_by(snapshot, d, built_on, [*related, *beside])]
