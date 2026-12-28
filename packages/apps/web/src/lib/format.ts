@@ -1,4 +1,4 @@
-import { locale } from '../i18n';
+import i18n, { locale } from '../i18n';
 
 /**
  * Every number the screen writes. A zero reads "0", never "-0": Athena keeps the sign of a
@@ -91,9 +91,11 @@ const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['year', Infinity],
 ];
 
-/** How long ago, in the reader's language ("3일 전", "yesterday"). */
+/** How long ago, in the reader's language ("3일 전", "yesterday"); under a minute, just now
+ * (the browser's own words for it are "현재 분", "this minute"). */
 export function sinceWhen(iso: string, lang: string, now = Date.now()) {
   let value = (new Date(iso).getTime() - now) / 60_000;
+  if (Math.abs(value) < 1) return i18n.t('common:justNow', { lng: lang });
   let unit: Intl.RelativeTimeFormatUnit = 'minute';
   for (const [step, size] of STEPS) {
     unit = step;

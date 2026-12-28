@@ -29,6 +29,7 @@ export default {
   language: { label: 'Display language' },
   theme: { label: 'Display theme', system: 'System', light: 'Light', dark: 'Dark' },
   loading: 'Loading',
+  justNow: 'just now',
   close: 'Close',
   configFailed: 'Could not load the settings: {{message}}',
   shell: {

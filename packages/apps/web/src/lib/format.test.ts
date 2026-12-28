@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 import { compactKo, fullKo, sinceWhen, toNumber } from './format';
 
 test('large numbers read in Korean units', () => {
@@ -49,9 +50,25 @@ test('a share reads as a percentage, with the precision its size needs', () => {
 
 test('how long ago reads in the reader language, in the nearest whole unit', () => {
   const now = Date.parse('2026-10-01T12:00:00Z');
+  expect(sinceWhen('2026-10-01T11:59:00Z', 'ko', now)).toBe('1분 전');
   expect(sinceWhen('2026-10-01T11:58:00Z', 'ko', now)).toBe('2분 전');
   expect(sinceWhen('2026-10-01T09:00:00Z', 'en', now)).toBe('3 hours ago');
   expect(sinceWhen('2026-09-30T12:00:00Z', 'ko', now)).toBe('어제');
   expect(sinceWhen('2026-08-01T12:00:00Z', 'ja', now)).toBe('2 か月前');
   expect(sinceWhen('2024-10-01T12:00:00Z', 'en', now)).toBe('2 years ago');
+});
+
+test.each([
+  ['ko', '방금'],
+  ['en', 'just now'],
+  ['ja', 'たった今'],
+])('in %s, under a minute ago is "%s", by a clock a little ahead too', async (lang, word) => {
+  await i18n.changeLanguage(lang);
+  try {
+    const now = Date.parse('2026-10-01T12:00:00Z');
+    for (const moment of ['11:59:01', '12:00:00', '12:00:20'])
+      expect(sinceWhen(`2026-10-01T${moment}Z`, lang, now)).toBe(word);
+  } finally {
+    await i18n.changeLanguage('ko');
+  }
 });
