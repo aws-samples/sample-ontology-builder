@@ -58,6 +58,19 @@ test('a knowledge version is picked with the mouse as with the keys', async ({ p
   await expect(versions).toHaveCount(0);
 });
 
+test('the list of versions keeps its edges on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/projects/${id}?open=knowledge`);
+  const knowledge = page.getByRole('dialog', { name: '지식 그래프', exact: true });
+  await knowledge.getByRole('button', { name: /^버전 고르기/ }).click();
+  // Inside what scrolls around it, which would cut off its border and its rows' room.
+  const list = (await knowledge.locator('.history-panel').boundingBox())!;
+  const around = (await knowledge.locator('.knowledge-view').boundingBox())!;
+  expect(list.x).toBeGreaterThanOrEqual(around.x);
+  expect(list.x + list.width).toBeLessThanOrEqual(around.x + around.width);
+  expect(list.y + list.height).toBeLessThanOrEqual(around.y + around.height);
+});
+
 test('the account menu stays while its choices are pressed, and closes when left', async ({
   page,
 }) => {

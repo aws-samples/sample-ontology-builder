@@ -19,6 +19,13 @@ export type HistoryItem = {
   description?: string;
 };
 
+/** What cuts off the list where it hangs: the nearest scrolling area around its control. */
+function clippedBy(control: HTMLElement): DOMRect | undefined {
+  for (let at = control.parentElement; at && at !== document.body; at = at.parentElement)
+    if (getComputedStyle(at).overflowX !== 'visible') return at.getBoundingClientRect();
+  return undefined;
+}
+
 /**
  * The same glass history control in the header, registration and knowledge versions.
  * `onDelete`: each item has a delete button too (named by `labels.delete`); the panel
@@ -95,13 +102,25 @@ export function HistoryPicker({
       if (!box.current || !panel.current) return;
       const rect = box.current.getBoundingClientRect();
       const dialog = box.current.closest('dialog')?.getBoundingClientRect();
-      const leftEdge = Math.max(12, (dialog?.left ?? 0) + 12);
-      const rightEdge = Math.min(window.innerWidth - 12, (dialog?.right ?? window.innerWidth) - 12);
+      // Within the window, its dialog and what scrolls around it: past the last one, a phone
+      // cut the list's border and its rows' room off at both sides.
+      const clip = clippedBy(box.current);
+      const leftEdge = Math.max(12, (dialog?.left ?? 0) + 12, clip?.left ?? 0);
+      const rightEdge = Math.min(
+        window.innerWidth - 12,
+        (dialog?.right ?? window.innerWidth) - 12,
+        clip?.right ?? window.innerWidth,
+      );
       const width = Math.min(340, rightEdge - leftEdge);
       panel.current.style.width = `${width}px`;
       panel.current.style.left = `${Math.max(leftEdge, Math.min(rect.right - width, rightEdge - width)) - rect.left}px`;
       panel.current.style.right = 'auto';
-      panel.current.style.maxHeight = `min(60dvh, 520px, ${Math.max(80, Math.min(window.innerHeight, dialog?.bottom ?? window.innerHeight) - rect.bottom - 22)}px)`;
+      const bottomEdge = Math.min(
+        window.innerHeight,
+        dialog?.bottom ?? window.innerHeight,
+        clip?.bottom ?? window.innerHeight,
+      );
+      panel.current.style.maxHeight = `min(60dvh, 520px, ${Math.max(80, bottomEdge - rect.bottom - 22)}px)`;
     };
     place();
     const now = panel.current?.querySelector<HTMLButtonElement>('li button[aria-current="true"]');
