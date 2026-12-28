@@ -18,7 +18,7 @@ import sqlglot
 from sqlglot import exp
 
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
-from core.query.plan.check import check_beside, check_plan
+from core.query.plan.check import check_beside, check_i2, check_plan
 from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.lower import lower
 from core.query.plan.nodes import Aggregate, Beside, Filter, walk
@@ -143,6 +143,51 @@ def test_a_figure_s_own_conditions_count_within_every_row_not_only_the_kept_grou
     )
     # The groups kept are north and south (40, 40); the air rows of every site: 10, 20, 40.
     assert got == [("north", 40.0, 70 / 3), ("south", 40.0, 70 / 3)]
+
+
+def _air_beside_every_reading_of_july() -> QuerySpec:
+    return spec(
+        _count("air readings", overall={}, filters=[_air()]),
+        _count("every reading", overall={}),
+        dimensions=[SITE],
+        period=JULY,
+    )
+
+
+def test_figures_over_every_row_alone_stand_beside_every_group_of_the_period():
+    """With no figure of the groups' own the groups are those of the rows the question reads:
+    every site of July, one whose rows are of another kind too, beside the July readings of
+    the air alone and of every kind; and each site's own beside each kind of it."""
+    every = _air_beside_every_reading_of_july()
+    assert answered(every)[1] == [("north", 3, 5), ("south", 3, 5), (None, 3, 5)]
+    assert differ(KNOWN, every, ROWS).kind == "match"
+    of_site = spec(_count("the site's", overall={"within": [0]}), dimensions=[SITE, KIND])
+    july = of_site.model_copy(update={"period": every.period})
+    assert answered(july)[1] == [
+        ("north", "air", 3),
+        ("north", "soil", 3),
+        ("south", "air", 1),
+        (None, "soil", 1),
+    ]
+    assert ("south", "soil", 2) in answered(of_site)[1]  # of June too, with no period
+    assert differ(KNOWN, july, ROWS).kind == differ(KNOWN, of_site, ROWS).kind == "match"
+
+
+def test_the_groups_of_figures_over_every_row_alone_are_of_the_figures_own_date():
+    """The groups hold no figure to say the date by, and the period is still held to that of
+    the figures beside them: on another date of the rows it is no plan of the question."""
+    planned = compile_plan(KNOWN, _air_beside_every_reading_of_july(), today_is=T)
+    groups = next(n for n in walk(planned.plan) if isinstance(n, Aggregate) and not n.measures)
+    check_i2(groups, planned.bound)
+    held = next(n for n in walk(groups) if isinstance(n, Filter) and n.source == {"period"})
+    other = replace(held.predicate.column, name="logged_on")
+    period = replace(held, predicate=replace(held.predicate, column=other))
+    with pytest.raises(PlanBug, match=r"bug\.period_column.*logged_on"):
+        check_i2(replace(groups, input=period), planned.bound)
+
+
+def _count(label: str, **extra) -> dict:
+    return {"table": "lab.readings", "aggregation": "count", "label": label, **extra}
 
 
 def test_an_empty_period_leaves_no_group_and_an_adding_figure_counts_zero():

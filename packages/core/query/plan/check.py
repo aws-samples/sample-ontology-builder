@@ -54,6 +54,7 @@ from core.query.plan.bound import (
     BoundPredicate,
     BoundSpec,
     BoundTree,
+    TimedMeasure,
 )
 from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.expression import (
@@ -212,6 +213,12 @@ def _check_i2(plan: Part, grouped: Aggregate | None, spec: BoundSpec) -> None:
     times |= {(s.time.table.id, s.time.name) for s in spec.steps}
     if not timed and not spec.steps and spec.period is not None and spec.period.column is not None:
         times = {(spec.period.column.table.id, spec.period.column.name)}
+    if grouped is not None and not grouped.measures:
+        # The groups alone, every figure asked over more rows than theirs (measure.overall): of
+        # the rows in the period by the date those are counted by.
+        times |= {
+            (m.time.table.id, m.time.name) for m in spec.measures if isinstance(m, TimedMeasure)
+        }
     filtered: set[tuple[str, str]] = set()
     for f in walk_own(plan):
         if not isinstance(f, Filter):

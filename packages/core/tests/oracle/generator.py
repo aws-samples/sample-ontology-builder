@@ -7216,8 +7216,9 @@ def when_missing_example(c: Chooser, kind: str | None = None) -> Example:
 
 # Definition table measure.overall (D35): a figure beside the same figure over every row of
 # the question, or over each group of some of its dimensions; compared, made a figure of two
-# with the group's own, of conditions of its own; and its refusals, by both.
-OVERALL_KINDS = ("all", "within", "compare", "derive", "own", "bucket", "refused")
+# with the group's own, of conditions of its own; asked with no figure of the group's own;
+# and its refusals, by both.
+OVERALL_KINDS = ("all", "within", "compare", "derive", "own", "bucket", "refused", "alone")
 
 
 def overall_example(c: Chooser, kind: str | None = None) -> Example:
@@ -7256,6 +7257,21 @@ def overall_example(c: Chooser, kind: str | None = None) -> Example:
         beside = beside.model_copy(update={"filters": [_cond(c, t, col, k)]})
     measures = [figure, beside]
     spec: dict[str, Any] = {"dimensions": dims}
+    if kind == "alone":
+        # The groups are those of every row the question reads, of the figure's own
+        # conditions or not.
+        if c.chance(0.6):
+            t, col, k = c.pick(_conditions_for(w, PAY))
+            beside = beside.model_copy(update={"filters": [_cond(c, t, col, k)]})
+        measures = [beside]
+        if c.chance(0.5):
+            measures.append(figure.model_copy(update={"label": "모두", "overall": Overall()}))
+        if c.chance(0.5):
+            spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+        if c.chance(0.4):
+            t, col, k = c.pick(_conditions_for(w, PAY))
+            spec["filters"] = [_cond(c, t, col, k)]
+        return Example(w, QuerySpec(answerable=True, measures=measures, **spec), feats)
     if kind == "compare" or c.chance(0.3):
         spec["compare"] = [MeasureCompare(measure=0, op=c.pick([">", ">=", "<"]), other=1)]
     if kind == "derive" or c.chance(0.3):
