@@ -109,6 +109,8 @@ _YEAR_WITHIN = re.compile(r"(?<!\d)(?:19|20|21)\d\d(?!\d)")
 # The month of a year, a number of its own ("3", "03"); the hour and minute written after a day.
 _MONTH_NUMBER = re.compile(r"0?[1-9]|1[0-2]")
 _CLOCK = re.compile(r"[ T]([01]\d|2[0-3]):([0-5]\d)")
+# A word that may name a month in full or by its first letters.
+_MONTH_WORD = re.compile(r"(?<!\w)[a-z]{3,}(?!\w)")
 # What a day is in: its place among the years, the quarters, the months or the days there are, the
 # numbers one of them is said by, and how many there are before a number is said again.
 _UNITS: tuple[tuple[Callable[[date], int], Callable[[int], set[int]], int], ...] = (
@@ -205,7 +207,7 @@ class _Dates:
         said = _numbers_said(quote)
         if not said:
             return self.dated or any(_says(quote, word) for word in self.words)
-        if any(_spelled(quote, day) for day in self.days | self.ends):
+        if _spelled(quote, self.days | self.ends):
             return True
         years = {n for n in said if _YEAR.fullmatch(str(n))}
         # Of the years a time has, another may be said by its last two digits ("1980~90년대").
@@ -931,15 +933,21 @@ def _says(text: str, word: str) -> bool:
     )
 
 
-def _spelled(text: str, day: date) -> bool:
-    """Whether a text writes a day with its month by name ("by March 31"): of its numbers, the
-    day's and none but its year's beside it. A month's last day is said by its month elsewhere, by
-    a number of its own in most languages, and by none in this one."""
-    return (
-        day.day in (said := _numbers_said(text))
-        and said <= {day.day, day.year, day.year % 100}
-        and any(_says(text, f"{day:{shape}}") for shape in ("%B", "%b"))
-    )
+def _in_month(text: str, day: date) -> bool:
+    """Whether a text names a day's month: by a word that begins its name ("March", "Sept")."""
+    name = f"{day:%B}".casefold()
+    return any(name.startswith(word) for word in _MONTH_WORD.findall(text.casefold()))
+
+
+def _spelled(text: str, days: Iterable[date]) -> bool:
+    """Whether a text writes some of these days, each with its month by name, and no other day ("by
+    March 31", "from May 1 to June 30"): every number of it is one of theirs, or their year's. The
+    first and the last day of a month are said by its month elsewhere, by a number of its own in
+    most languages, and by none in this one."""
+    named = [day for day in days if _in_month(text, day)]
+    said, numbers = _numbers_said(text), {day.day for day in named}
+    years = {n for day in named for n in (day.year, day.year % 100)}
+    return bool(said & numbers) and said <= numbers | years
 
 
 def says_day(text: str, first: date) -> bool:
@@ -950,7 +958,7 @@ def says_day(text: str, first: date) -> bool:
     said = _numbers_said(text)
     for day, begins, ends in ((first, first, None), (first - _DAY, None, first - _DAY)):
         years = {day.year, day.year % 100}
-        of_month = day.month in said or any(_says(text, f"{day:{shape}}") for shape in ("%B", "%b"))
+        of_month = day.month in said or _in_month(text, day)
         if _whole(begins, ends, 12) and said and said <= years:
             # (A month of it by name is another time: "March 2026".)
             return not any(_says(text, name) for name in calendar.month_name[1:])

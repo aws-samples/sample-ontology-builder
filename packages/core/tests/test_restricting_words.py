@@ -141,6 +141,7 @@ MONTH = ("2026년 3월에 가입한", "joined in March 2026", "2026年3月に入
 QUARTER = ("2026년 2분기에 가입한", "joined in Q2 2026", "2026年第2四半期に入会した")
 SINCE = ("2025년 이후 가입한", "joined after 2025", "2025年より後に入会した")
 FROM_DAY = ("2026년 3월 5일부터 가입한", "joined since March 5, 2026", "2026年3月5日から入会した")
+FROM_SEPTEMBER = ("9월 1일부터 가입한", "joined since Sept 1", "9月1日から入会した")
 
 
 @pytest.mark.parametrize("language", range(3), ids=("ko", "en", "ja"))
@@ -157,6 +158,7 @@ FROM_DAY = ("2026년 3월 5일부터 가입한", "joined since March 5, 2026", "
         (MONTH, ((">=", "2026-03-01"), ("<=", "2026-03-31"))),
         (FROM_DAY, ((">=", "2026-03-05"),)),
         (FROM_DAY, ((">", "2026-03-04"),)),
+        (FROM_SEPTEMBER, ((">=", "2026-09-01"),)),
     ],
 )
 def test_a_day_the_words_say_by_the_calendar_is_no_guess(said, bounds, language):

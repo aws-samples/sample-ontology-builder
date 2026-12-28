@@ -2758,12 +2758,72 @@ def test_a_day_written_with_its_month_by_name_is_that_day():
     assert held("until June 30, 2026", "<=", "2026-06-30") and held(
         "by 30 June", "<=", "2026-06-30"
     )
+    assert held("by March 31, 2026", "<", "2026-04-01")
     # Another day of it, another month's, another year's; and a month is no day of another.
     assert not held("by March 31", "<=", "2026-03-15")
     assert not held("by March 31", "<=", "2026-05-31")
     assert not held("by March 31, 2025", "<=", "2026-03-31")
     assert not held("1월", ">=", "2026-08-01") and not held("1月", ">=", "2026-08-01")
     assert not held("the last 31 days", "<=", "2026-05-31")
+    assert not held("the mayor's 31", "<=", "2026-05-31")
+    # A month and its year are no day of it: all the rows before the next year are asked of.
+    before = _on("signup_on", "<", "2026-01-01")
+    lost = unheld(SNAPSHOT, None, _spec(["December 2025"], _count("n", before)))
+    assert lost.ends == (("December 2025", (date(2025, 12, 31), "till")),)
+
+
+def test_two_days_written_with_their_months_by_name_are_a_time_s_first_and_last():
+    """In English the numbers left of "May 1 to June 30" are its days' alone."""
+
+    def held(quote: str, *days: str) -> bool:
+        ends = zip((">=", "<="), days, strict=False)
+        return not _lost([quote], *(_on("signup_on", op, day) for op, day in ends))
+
+    may_and_june = ("2026-05-01", "2026-06-30")
+    for quote in (
+        "between May 1 and June 30",
+        "1 May to 30 June",
+        "from May 1st through June 30th",
+        "from May 1 to June 30, 2026",
+    ):
+        assert held(quote, *may_and_june), quote
+    assert held("from Sept 1 to Oct 31", "2026-09-01", "2026-10-31")
+    assert held("from May 1, 2025 to June 30, 2026", "2025-05-01", "2026-06-30")
+    # One of the two alone, another day, another month's, another year's.
+    assert not held("from May 1 to June 30", "2026-05-01")
+    assert not held("from May 1 to June 15", *may_and_june)
+    assert not held("from May 1 to June 30", "2026-07-01", "2026-08-31")
+    assert not held("from May 1 to June 30, 2025", *may_and_june)
+    # A letter is no name of a month.
+    assert not held("from M 1 to J 30", *may_and_june)
+
+
+@pytest.mark.parametrize(
+    ("question", "spring", "summer"),
+    [
+        (
+            "3월 1일부터 4월 30일까지와 5월 1일부터 6월 30일까지의 가입자 수를 비교하면?",
+            "3월 1일부터 4월 30일까지",
+            "5월 1일부터 6월 30일까지",
+        ),
+        (
+            "How many signed up from March 1 to April 30, and how many from May 1 to June 30?",
+            "from March 1 to April 30",
+            "from May 1 to June 30",
+        ),
+        (
+            "3月1日から4月30日までと5月1日から6月30日までの登録者数を比べると?",
+            "3月1日から4月30日まで",
+            "5月1日から6月30日まで",
+        ),
+    ],
+)
+def test_two_times_said_by_their_days_are_answered_by_the_first_reading(question, spring, summer):
+    of_spring = _on("signup_on", "between", ["2026-03-01", "2026-04-30"])
+    of_summer = _on("signup_on", "between", ["2026-05-01", "2026-06-30"])
+    written = _spec([spring, summer], _count("앞", of_spring), _count("뒤", of_summer))
+    found, given = _asked(question, written)
+    assert (found.rows, len(given)) == ([["3", "1"]], 1)
 
 
 def test_a_period_of_rows_kept_apart_that_no_condition_holds_is_still_sent_back():
