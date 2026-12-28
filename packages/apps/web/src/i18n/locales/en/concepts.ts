@@ -183,7 +183,7 @@ export default {
     reviewKnowledge: 'Review extracted knowledge',
     searchGraph: 'Search concepts, tables and columns',
     searchMap: 'Search tables and columns',
-    findGraph: 'Find concepts, tables, columns (e.g. customer, customer_id)',
+    findGraph: 'Find concepts, tables, columns (e.g. customer, order_id)',
     findMap: 'Find tables, columns (e.g. country, country_code)',
     found: '{{count}} found',
     lit: {
@@ -351,7 +351,7 @@ export default {
     label: 'Knowledge graph: concepts and their relations',
     hintSelected:
       'Click again to unfold: for a concept, which columns of which tables; for a table, its columns and links.',
-    hint: 'Circles are concepts (larger: in more tables), arrows are relations (solid: measured join, faint: judged by analysis), dashed circles connect to no other concept, small squares are tables, and # marks terms learned in conversations. Click to open a description; click again to unfold.',
+    hint: 'Click to open a description; click again to unfold.',
     concept: 'Concept {{label}}',
     table: 'Table {{title}}',
     document: 'Document {{name}}',

@@ -169,7 +169,7 @@ export default {
     reviewKnowledge: '검토할 지식 보기',
     searchGraph: '개념·테이블·컬럼 검색',
     searchMap: '테이블·컬럼 검색',
-    findGraph: '개념·테이블·컬럼 찾기 (예: 고객, customer_id)',
+    findGraph: '개념·테이블·컬럼 찾기 (예: 고객, order_id)',
     findMap: '테이블·컬럼 찾기 (예: 국가, country_code)',
     found: '{{count}}개',
     lit: {
@@ -321,7 +321,7 @@ export default {
     label: '지식 그래프: 개념과 그 관계',
     hintSelected:
       '한 번 더 누르면 펼쳐 봅니다: 개념은 어느 테이블의 어느 컬럼에 있는지, 테이블은 컬럼과 연결을.',
-    hint: '원은 개념(클수록 여러 테이블에 있음), 화살표는 관계(실선: 측정된 조인, 흐린 선: 분석 판단), 점선 원은 다른 개념과 이어지지 않은 개념, 작은 사각형은 테이블, #은 대화에서 배운 개념 정의입니다. 누르면 설명이 열리고, 한 번 더 누르면 펼쳐집니다.',
+    hint: '누르면 설명이 열리고, 한 번 더 누르면 펼쳐집니다.',
     concept: '개념 {{label}}',
     table: '테이블 {{title}}',
     document: '문서 {{name}}',
