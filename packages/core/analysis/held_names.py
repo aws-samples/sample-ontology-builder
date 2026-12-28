@@ -10,6 +10,10 @@ words it is short for first, what the other table lists next, and only then whet
 same thing. Asked READINGS times, and the same said each time, the column is given to the
 interpreter as one that names those things (keys_held); any other is interpreted as though the
 other table had never been shown, for a person to confirm (knowledge.unconfirmed_pairs).
+
+A column measured to name other rows of its own table (own_rows) is asked about in the same way,
+with what was measured and how to weigh it: there the rows do speak, and it is refused only where
+its name can say no such thing.
 """
 
 import json
@@ -20,6 +24,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from core.analysis.keys_held import VALUE_LENGTH, HeldKeys
+from core.analysis.own_rows import as_told
 from core.analysis.profile import ColumnProfile, TableProfile
 from core.bedrock import READING_ANSWER_TOKENS, tokens_of
 from core.prompts import text
@@ -73,20 +78,24 @@ def request(
                 else {"name": name},
                 "different_values": of[0].values,
                 "tables": [
-                    {
-                        "id": f"T{n}",
-                        "table": one.table.rsplit(".", 1)[-1],
-                        "key": one.key,
-                        "keys_there_are": one.keys,
-                        "rows_found": one.found,
-                        "shown": one.shown,
-                    }
+                    {"id": f"T{n}", "table": one.table.rsplit(".", 1)[-1]}
+                    | (
+                        {"itself": as_told(one)}
+                        if one.alike
+                        else {
+                            "key": one.key,
+                            "keys_there_are": one.keys,
+                            "rows_found": one.found,
+                            "shown": one.shown,
+                        }
+                    )
                     for n, one in enumerate(of)
                 ],
             }
             for i, (name, of) in enumerate(_asked(held).items())
         ],
     }
+    own = [{"text": text("analysis/held-names/own-rows")}] if any(h.alike for h in held) else []
     words = {"type": "string"}
     read = {
         "type": "object",
@@ -102,7 +111,7 @@ def request(
     }
     return dict(
         modelId=model_id,
-        system=[{"text": text("analysis/held-names/system")}, BLOCK],
+        system=[{"text": text("analysis/held-names/system")}, *own, BLOCK],
         messages=[
             {
                 "role": "user",

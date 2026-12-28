@@ -12,7 +12,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from application.analysis import analysis
+from application.analysis import analysis, table_inputs
 from application.analysis.analysis import Pipeline
 from application.analysis.analysis_store import (
     AnalysisRun,
@@ -20,13 +20,14 @@ from application.analysis.analysis_store import (
     references_key,
     save_profile,
 )
-from application.analysis.round_reads import ROUND_RESERVE_S
+from application.analysis.round_reads import ROUND_RESERVE_S, RoundPaused
 from application.artifacts import ArtifactNotFound, InMemoryArtifactStore
 from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, load_snapshot
 from application.projects.source_store import CaptureSummary, InMemorySourceRepository, Source
 from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
 from core.analysis.link_relationships import LOW_CARDINALITY_PARENT
+from core.analysis.profile import PartitionPin
 from core.knowledge.reference_readings import read_references
 from core.sources.athena_glue import AthenaGlueConfig
 from core.sources.catalog import Catalog, Column, Table
@@ -229,6 +230,106 @@ def test_the_interpreter_is_told_of_the_columns_that_hold_another_table_s_keys(l
     # Where what columns refer to is not read, neither is what they are named for.
     Company(lake).analysed("first", None)
     assert told == {"parcel": [], "site": []}
+
+
+@pytest.fixture(scope="module")
+def sent_again():
+    """Parcels, one in seventeen sent again under a number of its own beside the first's."""
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        "CREATE TABLE tpch.site AS SELECT printf('W%02d', i) site_cd, 'Depot ' || i site_nm "
+        "FROM range(1, 13) t(i)"
+    )
+    db.execute(
+        "CREATE TABLE tpch.parcel AS SELECT 7000 + i * 3 AS parcel_no, "
+        "CASE WHEN i % 17 = 16 THEN 7000 + of * 3 END AS prv, printf('W%02d', 1 + hash(of) % 12) "
+        "back_to, 'c' || hash(of * 5) % 200 AS whose FROM "
+        "(SELECT i, CASE WHEN i % 17 = 16 THEN i - 9 ELSE i END AS of FROM range(0, 900) t(i))"
+    )
+    return db, linkbench.profiles(db)
+
+
+def test_the_interpreter_is_told_of_the_columns_that_name_other_rows_of_their_own_table(
+    sent_again, monkeypatch
+):
+    told, interpreting = {}, meant
+
+    def recording(table, *given, language, held=()):
+        told[table.name] = [(h.column, h.table, h.key, h.alike) for h in held]
+        return interpreting(table, *given, language=language, held=held)
+
+    def measured(company):
+        return sum("lag(" in sql for sql in company.sql)
+
+    monkeypatch.setitem(globals(), "meant", recording)
+    company = Company(sent_again)
+    company.analysed("first", Reader())
+    of_parcels = [
+        ("back_to", "tpch.site", "site_cd", []),
+        ("prv", "tpch.parcel", "parcel_no", ["whose", "back_to"]),
+    ]
+    assert told == {"parcel": of_parcels, "site": []} and measured(company) == 1
+    # Where what columns refer to is not read, their own rows are not looked up either.
+    company = Company(sent_again)
+    company.analysed("first", None)
+    assert told == {"parcel": [], "site": []} and measured(company) == 0
+
+
+def test_the_columns_of_own_rows_are_measured_in_the_partition_profiled(sent_again):
+    """And one whose comment says which row of its table it names is a join of the table with
+    itself already."""
+    db, profiles = sent_again
+    of = {"back_to": "W03"}
+    pinned = PartitionPin(values=of, partition_count=12, first=of, last=of)
+    company = Company((db, [
+        p.model_copy(update={"partition": pinned}) if p.table == "parcel" else p for p in profiles
+    ]))  # fmt: skip
+    catalog = json.loads(company.artifacts.get_json("catalog"))
+    [parcel] = [t for t in catalog["tables"] if t["name"] == "parcel"]
+    parcel["partition_keys"] = [c for c in parcel["columns"] if c["name"] == "back_to"]
+    parcel["columns"] = [c for c in parcel["columns"] if c["name"] != "back_to"]
+    company.artifacts.put_json("catalog", json.dumps(catalog))
+    company.analysed("first", Reader())
+    [asked] = [sql for sql in company.sql if "lag(" in sql]
+    assert asked.count("""FROM "tpch"."parcel" WHERE "back_to" = 'W03')""") == 2
+
+    company = Company(sent_again)
+    catalog = json.loads(company.artifacts.get_json("catalog"))
+    [said] = [c for t in catalog["tables"] for c in t["columns"] if c["name"] == "prv"]
+    said["description"] = "Foreign key to parcel.parcel_no"
+    company.artifacts.put_json("catalog", json.dumps(catalog))
+    company.analysed("first", Reader())
+    assert not any("lag(" in sql for sql in company.sql)
+
+
+def test_a_round_that_runs_out_among_the_columns_of_own_rows_is_gone_on_with(
+    sent_again, monkeypatch
+):
+    """The link stage says that it is to be gone on with, and the next round measures them."""
+    company, measuring = Company(sent_again), analysis.own_rows
+
+    def out_of_time(*given):
+        monkeypatch.setattr(analysis, "own_rows", measuring)
+        raise RoundPaused
+
+    linked, link = [], Pipeline.link
+
+    def in_rounds(self, ids):
+        linked.append(link(self, ids))
+        if linked[-1]["continue"]:
+            linked.append(link(self, ids | {"round": linked[-1]["round"]}))
+        return linked[-1]
+
+    monkeypatch.setattr(analysis, "own_rows", out_of_time)
+    monkeypatch.setattr(Pipeline, "link", in_rounds)
+    _, run = company.analysed("first", Reader())
+    assert [(said["continue"], said["round"]) for said in linked] == [(True, 1), (False, 1)]
+    held = [
+        (h.column, h.table)
+        for h in table_inputs.read(company.artifacts, run, "interpret", "tpch", "parcel").held
+    ]
+    assert held == [("back_to", "tpch.site"), ("prv", "tpch.parcel")]
 
 
 def test_with_no_reader_the_columns_wait_for_a_person_as_they_did(lake):

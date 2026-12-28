@@ -93,6 +93,7 @@ from core.analysis.link_declared import (
     declared_candidates,
 )
 from core.analysis.link_relationships import Relationship
+from core.analysis.own_rows import own_rows, with_own_rows
 from core.analysis.period_active import with_period_active
 from core.analysis.profile import ScanMeter, TableProfile, partition_filter
 from core.knowledge.assemble import assemble, label_notes
@@ -496,7 +497,8 @@ class Pipeline:
         ]
         # Before the stages that read and ask the model more: a profile refused for a
         # cause outside the data fails the run here.
-        refuse_outside_failures({f"{p.database}.{p.table}": p for p in profiles})
+        profiled = {f"{p.database}.{p.table}": p for p in profiles}
+        refuse_outside_failures(profiled)
         tables = {(t.database, t.name): t for t in catalog.tables}
         filters = {
             f"{p.database}.{p.table}": partition_filter(tables[(p.database, p.table)], p.partition)
@@ -532,17 +534,24 @@ class Pipeline:
                 markers, defined_values, by_day = self._link_values(
                     run.project_id, run.source_id, catalog
                 )
+                # Every link query reads all its rows (a sketch, a lookup): a cut one fails.
+                read = report.query(every_row(reads.factory(self.query_factory)(source, consume)))
                 result = discover(
                     profiles,
                     filters,
-                    # Every link query reads all its rows (a sketch, a lookup): a cut one fails.
-                    report.query(every_row(reads.factory(self.query_factory)(source, consume))),
+                    read,
                     markers=markers,
                     defined_values=defined_values,
                     provided=[*directed, *peers],
                     directed=directed,
                     by_day=by_day,
                 )
+                held = None
+                if self.references_fn:
+                    held = with_own_rows(
+                        held_keys(result.relationships, profiled),
+                        own_rows(profiles, filters, read, result.relationships),
+                    )
         except RoundPaused:
             reads.save()
             log.info(
@@ -568,14 +577,13 @@ class Pipeline:
             ),
         )
         counts: dict[str, int] = {}
-        profiled = {f"{p.database}.{p.table}": p for p in profiles}
         table_inputs.write(
             self.artifacts,
             run,
             "interpret",
             interpreted_catalog(catalog, context, profiled),
             result.relationships,
-            held_keys(result.relationships, profiled) if self.references_fn else None,
+            held,
         )
         for rel in result.relationships:
             counts[rel.status] = counts.get(rel.status, 0) + 1
