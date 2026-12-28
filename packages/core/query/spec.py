@@ -1617,7 +1617,7 @@ class Measure(BaseModel):
         default=None,
         description="그룹마다 그 그룹의 수치로 고르는 이름표(상태·등급): branches의 when은 "
         "figure(measures의 순서로 그 그룹의 수치를 견줌). 이때 metric·aggregation·table·"
-        "column은 비운다. 순위·비교·파생의 기준은 아니다",
+        "column은 비운다. sort로 적은 차례대로 정렬할 수 있고, 순위·비교·파생의 기준은 아니다",
     )
     ranked_by: str | None = Field(
         default=None,
@@ -2069,7 +2069,7 @@ class OrderKey(BaseModel):
         ge=0,
         exclude_if=_unset,
         description="정렬할 measures의 순서(0부터, 파생 측정값도 된다). 높은 값부터이고, 낮은 "
-        "값부터면 lowest",
+        "값부터면 lowest. labels가 있는 측정값은 이름표를 적은 차례대로이고, 거꾸로면 lowest",
     )
     lowest: bool = Field(default=False, description="measure를 낮은 값부터")
     dimension: int | None = Field(

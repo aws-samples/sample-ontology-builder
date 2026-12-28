@@ -11264,7 +11264,7 @@ export interface components {
             when_missing?: "unknown" | null;
             /** @description 그룹의 값 옆에 같은 값을 질문의 모든 행(또는 within 그룹의 행)으로 센 값 (예: 전체 평균, 그 지역 전체 합계). 비교(compare)나 파생(derive)에 쓴다. 집계나 지표일 때만, 순위의 기준은 아니다 */
             overall?: components["schemas"]["Overall"] | null;
-            /** @description 그룹마다 그 그룹의 수치로 고르는 이름표(상태·등급): branches의 when은 figure(measures의 순서로 그 그룹의 수치를 견줌). 이때 metric·aggregation·table·column은 비운다. 순위·비교·파생의 기준은 아니다 */
+            /** @description 그룹마다 그 그룹의 수치로 고르는 이름표(상태·등급): branches의 when은 figure(measures의 순서로 그 그룹의 수치를 견줌). 이때 metric·aggregation·table·column은 비운다. sort로 적은 차례대로 정렬할 수 있고, 순위·비교·파생의 기준은 아니다 */
             labels?: components["schemas"]["Labels"] | null;
             /**
              * Ranked By
@@ -11968,7 +11968,7 @@ export interface components {
         OrderKey: {
             /**
              * Measure
-             * @description 정렬할 measures의 순서(0부터, 파생 측정값도 된다). 높은 값부터이고, 낮은 값부터면 lowest
+             * @description 정렬할 measures의 순서(0부터, 파생 측정값도 된다). 높은 값부터이고, 낮은 값부터면 lowest. labels가 있는 측정값은 이름표를 적은 차례대로이고, 거꾸로면 lowest
              */
             measure?: number | null;
             /**
@@ -15202,7 +15202,7 @@ export interface components {
         Sort: {
             /**
              * Measure
-             * @description 정렬할 measures의 순서(0부터, 파생 측정값도 된다). 높은 값부터이고, 낮은 값부터면 lowest
+             * @description 정렬할 measures의 순서(0부터, 파생 측정값도 된다). 높은 값부터이고, 낮은 값부터면 lowest. labels가 있는 측정값은 이름표를 적은 차례대로이고, 거꾸로면 lowest
              */
             measure?: number | null;
             /**

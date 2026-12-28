@@ -1,9 +1,9 @@
 """Rows in order by several things (definition table order.asked): by the first; those alike in
 it by the next; those alike in every one by the breakdown's keys. A figure is highest first, a
-breakdown by its values (one of ranges or labels by their places), each turned the other way as
-asked, no value last. The first n by a figure are the ones of its values, those tied on it taken
-as the question orders them next. Each answer is the interpreter's too (oracle/engine.differ).
-Synthetic data."""
+breakdown by its values (one of ranges or labels by their places), the groups by the labels their
+figures give them in the order those are written, each turned the other way as asked, no value
+last. The first n by a figure are the ones of its values, those tied on it taken as the question
+orders them next. Each answer is the interpreter's too (oracle/engine.differ). Synthetic data."""
 
 import sys
 from datetime import date
@@ -161,6 +161,21 @@ def test_places_within_a_breakdown_are_read_in_the_order_asked_of_it():
     assert reps(by({**BY_TEAM, **DOWN}, at)) == ["R3", "R5", "R7", "R8", "R1", "R2", "R4", "R6"]
 
 
+HALVES = {
+    "table": "crm.deals",
+    "label": "half",
+    "labels": {
+        "branches": [
+            {
+                "when": {"table": "crm.deals", "column": "team", "op": "=", "value": "B"},
+                "label": "second half",
+            }
+        ],
+        "otherwise": "first half",
+    },
+}
+
+
 @pytest.mark.parametrize("turned", [False, True])
 def test_ranges_and_labels_are_in_their_own_order(turned):
     ranges = {
@@ -169,19 +184,6 @@ def test_ranges_and_labels_are_in_their_own_order(turned):
         "label": "size",
         "bins": [70, 90],
     }
-    half = {
-        "table": "crm.deals",
-        "label": "half",
-        "labels": {
-            "branches": [
-                {
-                    "when": {"table": "crm.deals", "column": "team", "op": "=", "value": "B"},
-                    "label": "second half",
-                }
-            ],
-            "otherwise": "first half",
-        },
-    }
     count = {"table": "crm.deals", "aggregation": "count", "label": "n"}
     asked = {"dimension": 0, "descending": turned, "then": [BY_TOTAL]}
     sizes = [r[0] for r in shown(spec(count, dimensions=[ranges], sort=asked))]
@@ -189,9 +191,61 @@ def test_ranges_and_labels_are_in_their_own_order(turned):
     assert sizes[-1] is None
     low_first = sorted(sizes[:-1], key=lambda s: {"<": 0}.get(s[0], 1 if s.startswith("70") else 2))
     assert sizes[:-1] == (list(reversed(low_first)) if turned else low_first)
-    halves = [r[0] for r in shown(spec(count, dimensions=[half], sort=asked))]
+    halves = [r[0] for r in shown(spec(count, dimensions=[HALVES], sort=asked))]
     written_so = ["second half", "first half"]
     assert halves == (list(reversed(written_so)) if turned else written_so)
+
+
+def grade(*branches: tuple[str, float], otherwise: str | None = None) -> dict:
+    """Each group's grade by its total: the first of `branches` it is over."""
+    over = [
+        {"when": {"figure": {"measure": 0, "op": ">", "value": least}}, "label": label}
+        for label, least in branches
+    ]
+    return {"label": "grade", "labels": {"branches": over, "otherwise": otherwise}}
+
+
+GRADES = (("urgent", 90), ("high", 60))
+BY_GRADE = {"measure": 1}
+
+
+@pytest.mark.parametrize(
+    ("asked", "wanted"),
+    [
+        # As they are written, whatever their letters; no label is last either way.
+        (BY_GRADE, ["urgent"] * 2 + ["high"] * 4 + [None] * 2),
+        ({**BY_GRADE, **UP}, ["high"] * 4 + ["urgent"] * 2 + [None] * 2),
+    ],
+)
+def test_groups_are_in_the_order_their_labels_are_written_in(asked, wanted):
+    """A grade the groups' own figures give them is ordered by as one of a breakdown is: the
+    urgent first, then the high, and in each the largest first where the question says so."""
+    of = spec(total(), grade(*GRADES), dimensions=[REP], sort={**asked, "then": [BY_TOTAL]})
+    rows = shown(of)
+    assert [r[2] for r in rows] == wanted
+    for label in {*wanted}:
+        within = [r[1] for r in rows if r[2] == label and r[1] is not None]
+        assert within == sorted(within, reverse=True)
+
+
+def test_the_label_of_every_other_group_is_the_last_written():
+    of = spec(total(), grade(*GRADES, otherwise="low"), dimensions=[REP], sort=BY_GRADE)
+    assert [r[2] for r in shown(of)] == ["urgent"] * 2 + ["high"] * 4 + ["low"] * 2
+    turned = of.model_copy(update={"sort": Sort(measure=1, lowest=True)})
+    assert [r[2] for r in shown(turned)] == ["low"] * 2 + ["high"] * 4 + ["urgent"] * 2
+
+
+def test_the_first_n_are_of_the_figure_ranked_and_shown_by_their_labels():
+    """The rows are picked by a figure, those tied on it as the question orders them next, and
+    shown by their labels; the rows skipped are the first of the order asked."""
+    of = lambda **extra: spec(  # noqa: E731
+        total(), grade(("high", 70), ("low", 0)), dimensions=[REP], **extra
+    )
+    top = of(top={"n": 4, "measure": 0}, sort={**BY_GRADE, **UP, "then": [BY_TOTAL]})
+    best = sorted((r for r in shown(of()) if r[1] is not None), key=lambda r: -r[1])[:4]
+    assert {r[0] for r in shown(top)} == {r[0] for r in best}
+    whole = shown(of(sort={**BY_GRADE, "then": [BY_TOTAL]}))
+    assert shown(of(sort={**BY_GRADE, "then": [BY_TOTAL]}, offset=3)) == whole[3:]
 
 
 def test_rows_after_the_first_n_are_after_the_first_n_of_the_order_shown():
@@ -410,6 +464,13 @@ def test_the_reviewer_reads_every_key():
     said = _shown(in_order({**BY_TEAM, **DOWN}, {**BY_TOTAL, **UP}), {})
     assert "보이는 순서: team 내림차순, total 낮은 순" in said
     assert "보이는 순서" not in _shown(in_order(BY_TOTAL), {})
+    # Labels are high or low of nothing: said by the places they are written in.
+    graded = lambda sort: _shown(spec(total(), grade(*GRADES), dimensions=[REP], sort=sort), {})  # noqa: E731
+    assert "보이는 순서: grade 이름표를 적은 차례대로" in graded(BY_GRADE)
+    turned = graded({**BY_GRADE, **UP, "then": [BY_TOTAL]})
+    assert "보이는 순서: grade 이름표를 적은 차례의 거꾸로, total 높은 순" in turned
+    halves = _shown(spec(total(), dimensions=[HALVES], sort={"dimension": 0}), {})
+    assert "보이는 순서: half 이름표를 적은 차례대로" in halves
 
 
 def test_the_writer_s_own_order_by_the_breakdown_asked_keeps_what_follows_it():

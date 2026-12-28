@@ -35,8 +35,10 @@ from core.query.plan.bound import (
     BoundDerived,
     BoundDimension,
     BoundElapsed,
+    BoundGroupLabel,
     BoundHaving,
     BoundJoin,
+    BoundLabels,
     BoundMeasure,
     BoundOneRow,
     BoundPeriod,
@@ -1296,10 +1298,13 @@ def bin_labels(edges: tuple[float, ...]) -> tuple[str, ...]:
 def among(k: GrainKey) -> tuple[str, ...]:
     """A key's values in their own order: a number's ranges (dim.bins), or the labels in the
     order their branches are written, `otherwise` last (dim.labels), each once."""
-    if k.labels is None:
-        return bin_labels(k.bins)
-    written = [label for _, label in k.labels.branches]
-    written += [k.labels.otherwise] if k.labels.otherwise is not None else []
+    return bin_labels(k.bins) if k.labels is None else _as_written(k.labels)
+
+
+def _as_written(labels: BoundLabels | BoundGroupLabel) -> tuple[str, ...]:
+    """Labels in the order their branches are written, `otherwise` last, each once."""
+    written = [label for _, label in labels.branches]
+    written += [labels.otherwise] if labels.otherwise is not None else []
     return tuple(dict.fromkeys(written))
 
 
@@ -1318,13 +1323,20 @@ def within_keys(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
 def asked_order(spec: BoundSpec, keys: list[GrainKey]) -> list[SortKey]:
     """Definition table order.asked: what the question asks the rows in order by, the first
     first, each once and no value last. A breakdown is ordered by its values, one of ranges or
-    labels by their places. A figure another key follows is compared as it is shown, so that
-    rows showing one value are in the next key's order."""
+    labels by their places, and so are the groups by the labels their figures give them
+    (measure.labels). A figure another key follows is compared as it is shown, so that rows
+    showing one value are in the next key's order."""
     named = {k.name: k for k in keys}
+    labelled = {g.index: g for g in spec.labels}
     breakdowns = {f"d{k.dimension}" for k in spec.sort if k.dimension is not None}
     found: dict[str, SortKey] = {}
     for i, asked in enumerate(spec.sort, start=1):
-        if asked.measure is not None:
+        if asked.measure in labelled:
+            firsts = []
+            by = SortKey(
+                f"m{asked.measure}", desc=asked.turned, among=_as_written(labelled[asked.measure])
+            )
+        elif asked.measure is not None:
             firsts = [
                 k for k in _within_first(spec, keys, asked.measure) if k.output not in breakdowns
             ]

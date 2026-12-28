@@ -14,14 +14,14 @@ from core.query.spec import QuerySpec
 
 # The writer's tool as it is offered: alone, with the choice of a membership, with every option.
 SHOWN = {
-    "plain": (intent.tool_spec, "dd3849aa809fab176a15d3f0eff2614a76800dc8837cdc59e85bff27dc5ba242"),
+    "plain": (intent.tool_spec, "c6dd71205d2b2311e7a6e42617f19c10c2cc3e3045c7232bd835189b6656dd1b"),
     "membership": (
         lambda: intent.tool_spec(membership=True),
-        "3c4aefbb9cbc16ddf8e5f2f7de8ac1a84cc1add749ee41cdbb7004473ae7f10a",
+        "375fb29db10663c0a1ecb500d3b60fae2843724ea60481672029356c2a2ba34c",
     ),
     "options": (
         lambda: intent.tool_spec(square_root=True, period_order=True),
-        "2e834572e0a0942405e4f490e7b9b4c3fca1b86928f076714477332322e91cbf",
+        "67dae244f43476ccfa43d305cb2e20be1907328ff38a4e06e1bffe0921ffba4c",
     ),
 }
 

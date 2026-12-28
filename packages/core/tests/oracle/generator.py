@@ -4253,6 +4253,11 @@ def condition_example(c: Chooser, kind: str | None = None) -> Example:
         measures.append(Measure(label="상태", labels=_labels(c, lambda: _figures_tree(c, n))))
         if c.chance(0.4):
             extra["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<=", "!="]), value=1)]
+        if c.chance(0.5):  # the groups in the order of their labels (D55)
+            by_label = OrderKey(measure=n, lowest=c.chance(0.4))
+            extra["sort"] = _asked(c, n, 0, feats, by_label)
+            if c.chance(0.3):
+                extra["top"] = Top(n=c.int(1, 3), measure=c.int(0, n - 1))
     elif kind == "columns":
         place = c.int(0, 3)
         if place == 0:
@@ -4293,11 +4298,8 @@ def condition_example(c: Chooser, kind: str | None = None) -> Example:
         )
     elif kind == "as_figure":
         measures.append(Measure(label="상태", labels=_labels(c, lambda: _figure(c, 1))))
-        at = c.int(0, 2)
-        if at == 0:
+        if c.chance(0.5):
             extra["top"] = Top(n=1, measure=1)
-        elif at == 1:
-            extra["sort"] = Sort(measure=1)
         else:
             extra["compare"] = [MeasureCompare(measure=1, op=">", value=1)]
     elif kind == "labels_fields":

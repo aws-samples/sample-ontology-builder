@@ -989,7 +989,8 @@ def test_what_labels_hold_besides_their_branches_is_named_field_by_field():
 
 
 LABELLED_AS_FIGURE = [
-    dict(sort={"measure": 1}),
+    dict(top={"n": 1, "measure": 1}),
+    dict(top={"n": 1, "measure": 1}, sort={"measure": 1}),
     dict(top_per_group={"dimension": 0, "n": 1, "measure": 1}),
     dict(compare=[{"measure": 0, "op": ">", "other": 1}]),
     dict(compare=[{"measure": 1, "op": ">", "value": 1}]),
@@ -1001,7 +1002,7 @@ LABELLED_AS_FIGURE = [
 
 
 @pytest.mark.parametrize("used", LABELLED_AS_FIGURE)
-def test_a_label_of_groups_is_never_sorted_ranked_compared_derived_or_labelled_by(used):
+def test_a_label_of_groups_is_never_ranked_compared_derived_or_labelled_by(used):
     used = dict(used)
     extra = used.pop("extra", [])
     labelled = {**labels_of(above(0)), "label": "status"}

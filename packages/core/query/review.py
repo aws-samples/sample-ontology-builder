@@ -100,16 +100,28 @@ def _named(measure: Measure, metrics: dict[str, MetricKnowledge]) -> str:
 
 
 def _asked_order(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
-    """What the rows shown are in order by, the first first, in words."""
+    """What the rows shown are in order by, the first first, in words: labels by the places
+    they are written in, no value of theirs high or low."""
     said = []
     for key in spec.sort.by if spec.sort else []:
+        written = "이름표를 적은 차례의 거꾸로" if key.turned else "이름표를 적은 차례대로"
         if key.measure is not None and key.measure < len(spec.measures):
+            measure = spec.measures[key.measure]
             way = "낮은 순" if key.turned else "높은 순"
-            said.append(f"{_named(spec.measures[key.measure], metrics)} {way}")
+            said.append(f"{_named(measure, metrics)} {written if measure.labels else way}")
         elif key.dimension is not None and key.dimension < len(spec.dimensions):
+            dimension = spec.dimensions[key.dimension]
             way = "내림차순" if key.turned else "오름차순"
-            said.append(f"{spec.dimensions[key.dimension].label} {way}")
+            said.append(f"{dimension.label} {written if dimension.labels else way}")
     return "보이는 순서: " + ", ".join(said)
+
+
+def _by_a_label(spec: QuerySpec) -> bool:
+    """Whether the rows are first in order by the labels the groups' figures give them."""
+    first = spec.sort.measure if spec.sort else None
+    return (
+        first is not None and first < len(spec.measures) and spec.measures[first].labels is not None
+    )
 
 
 def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
@@ -120,7 +132,7 @@ def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
     if order is not None and order.dimension < len(spec.dimensions):
         direction = "내림차순" if order.descending else "오름차순"
         said.append(f"{spec.dimensions[order.dimension].label} {direction}")
-    if spec.sort and (spec.sort.then or spec.sort.dimension is not None):
+    if spec.sort and (spec.sort.then or spec.sort.dimension is not None or _by_a_label(spec)):
         said.append(_asked_order(spec, metrics))
     window = rank_window(spec)
     ranked = spec.top.measure if spec.top else 0

@@ -516,12 +516,13 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # first; those alike in it by the next; those alike in every one of them as the breakdown's keys
 # put them (D11). A measure is highest first (`lowest`: the other way); a dimension by its values
 # as SQL orders their type, the ranges and labels of a breakdown by their places (D21, D38)
-# (`descending`: the other way). No value is last either way. A place counted within a breakdown
-# is asked after that breakdown (D11) unless the question orders by the breakdown itself, before
-# or after it. A figure another follows is compared as the answer shows it (D44): of rows showing
-# one value the next decides; the last is compared by its value before it is rounded. The first n
-# (top, offset, n per group) are the ones of the ranked figure's values before; the rows it finds
-# tied are taken as the question orders them after that figure, where it orders by it the same
+# (`descending`: the other way), the labels the groups' figures give them (D39) by theirs, as they
+# are written (`lowest`: the other way). No value is last either way. A place counted within a
+# breakdown is asked after that breakdown (D11) unless the question orders by the breakdown itself,
+# before or after it. A figure another follows is compared as the answer shows it (D44): of rows
+# showing one value the next decides; the last is compared by its value before it is rounded. The
+# first n (top, offset, n per group) are the ones of the ranked figure's values before; the rows it
+# finds tied are taken as the question orders them after that figure, where it orders by it the same
 # way, and only then as D11 and D41 say.
 
 # D53 (definition table expression.rounded) A number of the row may be brought to a multiple of a
@@ -914,6 +915,7 @@ class Asked:
     figure: bool = False
     among: tuple[str, ...] = ()  # a breakdown of labels: their order (D38)
     bins: bool = False  # a breakdown of ranges: theirs (D21)
+    of_groups: bool = False  # the labels are the groups' own, a measure's (D39)
 
 
 @dataclass
@@ -2956,7 +2958,6 @@ def _with_trees(spec: QuerySpec) -> QuerySpec:
             raise Undefined("labels.fields", f"{m.label}: {taken}")
     used = [
         *([spec.top.measure] if spec.top else []),
-        *(k.measure for k in (spec.sort.by if spec.sort else []) if k.measure is not None),
         *([spec.top_per_group.measure] if spec.top_per_group else []),
         *(x for c in spec.compare for x in (c.measure, c.other) if x is not None),
         *(x for m in spec.measures if m.derive for x in _derived_from(m.derive)),
@@ -6534,7 +6535,10 @@ def _unshown(answer: Answer, asked: int) -> Answer:
         keys=asked,
         rows=[own(r) for r in answer.rows],
         candidates=[own(r) for r in answer.candidates],
-        asked=tuple(replace(x, column=x.column - added) if x.figure else x for x in answer.asked),
+        asked=tuple(
+            replace(x, column=x.column - added) if x.figure or x.of_groups else x
+            for x in answer.asked
+        ),
     )
 
 
@@ -9353,12 +9357,13 @@ def _ordered_within(answer: Answer, spec: QuerySpec, dims: list[DimRead]) -> Non
     answer.within_bins = dim.bins is not None
 
 
-def _labels_written(dim: Dimension) -> tuple[str, ...]:
-    """D38: a breakdown's labels in the order written, `otherwise` last, each once."""
-    if dim.labels is None:
+def _labels_written(of: Dimension | Measure) -> tuple[str, ...]:
+    """D38, D39: a breakdown's labels, or a measure's, in the order written, `otherwise` last,
+    each once."""
+    if of.labels is None:
         return ()
-    written = [b.label for b in dim.labels.branches]
-    written += [dim.labels.otherwise] if dim.labels.otherwise is not None else []
+    written = [b.label for b in of.labels.branches]
+    written += [of.labels.otherwise] if of.labels.otherwise is not None else []
     return tuple(dict.fromkeys(written))
 
 
@@ -9377,6 +9382,9 @@ def _asked_order(spec: QuerySpec, dims: list[DimRead], k: int) -> list[Asked]:
             found.append(breakdown(key.dimension, key.descending))
             continue
         assert key.measure is not None
+        if among := _labels_written(spec.measures[key.measure]):
+            found.append(Asked(k + key.measure, key.lowest, among=among, of_groups=True))
+            continue
         d = spec.measures[key.measure].derive
         if (
             d is not None
@@ -9443,7 +9451,10 @@ def _cut(
         rows = kept
     answer.candidates = list(rows)
     order: Sequence[Asked] = ()
-    if spec.sort is not None and (spec.sort.then or spec.sort.dimension is not None):
+    graded = {i for i, m in enumerate(spec.measures) if m.labels is not None}
+    if spec.sort is not None and (
+        spec.sort.then or spec.sort.dimension is not None or spec.sort.measure in graded
+    ):
         for key in spec.sort.by:
             if key.measure is not None and not spec.measures:
                 raise Undefined("top.no_measure")
