@@ -10,7 +10,9 @@ every figure of the question carries it (each figure's day is then the question'
 a period asked, an event table's key condition narrows the period's rows as any does; a
 snapshot's would meet the one day the period's figure reads (D5): refused. Any other key
 condition with no period (a list of days, a day for some figures) cannot be said as a
-period and would meet the newest pin: refused, with what to write.
+period. Of what happened it is left to the plan, which reads each figure on the days its
+conditions say (plan/days_said.py); a snapshot's would meet the newest pin: refused, with
+what to write.
 """
 
 import re
@@ -244,6 +246,31 @@ def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q)
     return spec
 
 
+def _happened(snapshot: KnowledgeSnapshot, c: Condition) -> bool:
+    """Whether a key condition fixes the days of what happened, which the plan reads it on."""
+    table = _on_key(snapshot, c)
+    return table is not None and table.role == "event" and all(day_of(v) for v in _values(c))
+
+
+def _said_by_all(
+    keyed: list[Condition], own: list[list[Condition]]
+) -> tuple[Condition, tuple[date, date]]:
+    """The one condition that fixes the key for every figure, and its days."""
+    if any(own):
+        # A figure's own day is the question's only when every figure says the same day.
+        said = {tuple(c.model_dump_json() for c in cs) for cs in own}
+        if any(not cs for cs in own) or len(said) > 1:
+            first = next(c for cs in own for c in cs)
+            raise _refuse(first, "한 수치에만 붙은 기준일은 다른 수치의 기준일과 섞입니다.")
+        keyed = keyed + own[0]
+    if len(keyed) != 1:
+        raise _refuse(keyed[0], "기준일 조건이 여럿입니다.")
+    days = _days(keyed[0])
+    if days is None:
+        raise _refuse(keyed[0], "하루(=) 또는 이어진 날들(between)이 아닙니다.")
+    return keyed[0], days
+
+
 def _lifted[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) -> Q:
     keyed = [c for c in _own(spec.filters) if _on_key(snapshot, c) and _fixing(c)]
     own = [
@@ -259,20 +286,12 @@ def _lifted[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) ->
         if table is not None and table.role == "snapshot":
             raise _refuse(first, "질문의 기간이 고른 하루와 이 기준일이 서로 맞지 않습니다.")
         return spec
-    if any(own):
-        # A figure's own day is the question's only when every figure says the same day.
-        said = {tuple(c.model_dump_json() for c in cs) for cs in own}
-        if any(not cs for cs in own) or len(said) > 1:
-            first = next(c for cs in own for c in cs)
-            raise _refuse(first, "한 수치에만 붙은 기준일은 다른 수치의 기준일과 섞입니다.")
-        keyed = keyed + own[0]
-    if len(keyed) != 1:
-        raise _refuse(keyed[0], "기준일 조건이 여럿입니다.")
-    c = keyed[0]
-    days = _days(c)
-    if days is None:
-        raise _refuse(c, "하루(=) 또는 이어진 날들(between)이 아닙니다.")
-    start, end = days
+    try:
+        c, (start, end) = _said_by_all(keyed, own)
+    except KeyConditionRefused:
+        if all(_happened(snapshot, c) for c in (*keyed, *(c for cs in own for c in cs))):
+            return spec
+        raise
     measures: list[Measure] = [
         m.model_copy(update={"filters": [f for f in m.filters if f != c]}) for m in spec.measures
     ]

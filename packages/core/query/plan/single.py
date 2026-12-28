@@ -6,7 +6,8 @@ shown. What the rows are read over is decided here once:
 
 - the partitions: a period on the partition key is its own pruning; a period on another
   date reads every partition (a value is never changed by pruning); no period reads the
-  newest partition, unless a time bucket of the table reads its series in full;
+  newest partition, unless a time bucket of the table reads its series in full, or the
+  conditions say the days its rows happened on (days_said.py), read as a period's are;
 - a snapshot's days: newest, within the period, or each; a count reads one day per
   bucket (LastPer), never adds its days up;
 - each figure's period is on its own time dimension: one row filter when they share it,
@@ -54,6 +55,7 @@ from core.query.plan.bound import (
 )
 from core.query.plan.conditions import required
 from core.query.plan.date_parts import asks_days, day_conditions, elsewhere_asks_days
+from core.query.plan.days_said import Asked, DaysSaid, asked_of, days_said
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
 from core.query.plan.expression import (
     columns_of,
@@ -108,6 +110,7 @@ from core.query.plan.nodes import (
     walk,
 )
 from core.query.plan.periods import bucket_start
+from core.query.plan.resolve_fields import _states_of_the_rows_days
 from core.query.plan.resolve_tables import bound_column, other_identifier
 from core.query.plan.thing_rows import asked_of_things, with_things
 from core.query.spec import ROWS_SHOWN, SPREADS
@@ -367,12 +370,26 @@ def _window(
     )
 
 
+def _days_said(spec: BoundSpec, more: Sequence[Asked] = ()) -> DaysSaid | None:
+    """The days the conditions of a question of no period say its rows are of (definition table
+    days.said), `more` figures read of those rows among them."""
+    figures = _figures(spec)
+    bucketed = any(d.grain and not _bucket_column(d, figures).via for d in spec.dimensions)
+    return days_said(spec, (*asked_of(spec.measures), *more), bucketed=bucketed)
+
+
 def _partition(
-    spec: BoundSpec, rows: Plan, days: DaySelection, times: list[BoundColumn], keys: list[GrainKey]
+    spec: BoundSpec,
+    rows: Plan,
+    days: DaySelection,
+    times: list[BoundColumn],
+    keys: list[GrainKey],
+    more: Sequence[Asked] = (),
 ) -> tuple[Plan, bool]:
     """The partitions read, said by a node over `rows`: pinned, ranged by the period (on
-    the key, or widened by the lag of the dates it is on), or all (the date of the row each
-    belongs to bounds none: period.parent); and whether that range is the period itself."""
+    the key, or widened by the lag of the dates it is on) or by the days the conditions say,
+    or all (the date of the row each belongs to bounds none: period.parent); and whether that
+    range is the period itself. `more`: figures read of these rows beside the spec's."""
     table = spec.tables[0]
     if not table.partition_keys:
         return rows, False
@@ -399,6 +416,8 @@ def _partition(
         and (any(k.grain and not k.column.via for k in keys) or asks_days(spec))
     ):
         reason = "series"
+    elif (said := _days_said(spec, more)) is not None:
+        return Filter(input=rows, predicate=said.partitions, scope="partition"), False
     elif table.latest:
         values = tuple((bound_column(table.knowledge, k), v) for k, v in table.latest)
         return Filter(input=rows, predicate=Pin(table, values), scope="partition"), False
@@ -490,18 +509,21 @@ def _prefilter_keeps_groups(spec: BoundSpec) -> bool:
     return spec.period is not None and dimension.axis
 
 
-def _partition_ranges(spec: BoundSpec) -> tuple[tuple[BoundPredicate, ...], ...]:
+def _partition_ranges(spec: BoundSpec) -> tuple[tuple[BoundCondition, ...], ...]:
     """§2.3 rule 1's exception, by a breakdown: when every figure holds a condition on a
     partition key (and none is a ratio), each figure's such conditions, its period; none
-    otherwise (and where no group can be lost by reading the figures' rows alone)."""
+    otherwise (and where no group can be lost by reading the figures' rows alone). So too
+    when every one says the days of its rows (definition table days.said)."""
     if _prefilter_keeps_groups(spec) or not spec.measures:
         return ()
-    keys = {(t.id, k) for t in spec.tables for k in t.partition_keys}
+    if (said := _days_said(spec)) is not None:
+        return said.ranges
+    partitions = {(t.id, k) for t in spec.tables for k in t.partition_keys}
     ranges = tuple(
         tuple(
             p
             for p in (*m.metric_filters, *required(m.filters))
-            if isinstance(p, BoundPredicate) and (p.column.table.id, p.column.name) in keys
+            if isinstance(p, BoundPredicate) and (p.column.table.id, p.column.name) in partitions
         )
         for m in spec.measures
     )
@@ -691,11 +713,13 @@ def rows_of(
     every: bool = False,
     gap: bool = False,
     figures: Sequence[BoundMeasure] = (),
+    steps: Sequence[Asked] = (),
 ) -> tuple[Plan, DaySelection, list[BoundColumn], bool]:
     """The rows of the spec's table as it counts them: its partitions and days, the joins
     its columns are read through, its rules, the question's conditions (the spec's own
     period filter apart: see part). `every`: every row of every day (a rows_in's other
-    table read in full). `figures`: more of them read of these rows (what a rows_in's come to)."""
+    table read in full). `figures`: more of them read of these rows (what a rows_in's come to);
+    `steps`: a funnel's, each of rows of conditions of its own."""
     table = spec.tables[0]
     if spec.inner is not None:
         # A question over an inner one: its rows are the inner query's (no partitions,
@@ -744,7 +768,8 @@ def rows_of(
         plan = Filter(input=plan, predicate=EveryPartition(table, reason), scope="partition")
         partition_period = False
     else:
-        plan, partition_period = _partition(spec, plan, days, times, keys)
+        more = (*asked_of(figures), *steps)
+        plan, partition_period = _partition(spec, plan, days, times, keys, more)
     plan = _ruled(plan, rules)
     asked = asked_of_things([c for _, c in spec.filters], spec.dimensions, spec.measures)
     plan = with_things(plan, asked, lambda r: semi_join(spec, r, "condition", "", keys))
@@ -913,7 +938,7 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
     """Another table's rows as it counts them: its rules (I10), the conditions, the
     question's period on its own date (or every row); with no period, the question's own
     scope (its newest partition, or the counted table's reading when it is that
-    table)."""
+    table), or the days its own conditions say (definition table days.said)."""
     other = r.other
     period = None
     if r.day_before and r.time is not None:
@@ -959,6 +984,17 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
     for chain in _chains(replace(own, measures=figures, period=None), [], beside=r.theirs):
         if chain not in joined:
             rows = _joined(rows, chain, picked)
+    if (said := None if every else _days_said(own, asked_of(figures))) is not None:
+        _states_of_the_rows_days(r.theirs, figures, (), own.filters)
+        if said.ranges:
+            # A subject has rows there where one is of the days any of what they come to says.
+            within = InRanges(said.ranges)
+            rows = Filter(input=rows, predicate=within, scope="row", source=frozenset({r.source}))
+    elif not every and period is None and r.mine and _of_one_day_alone(other):
+        # Of the newest day alone, beside rows of the days the question's conditions say. (Those
+        # of no subject are the places near by, as they are now.)
+        if _days_said(spec) is not None:
+            raise Unsupported("plan.unplanned", field=r.source)
     if period is not None and not partition_period:
         rows = Filter(
             input=rows,
@@ -967,6 +1003,13 @@ def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
             source=frozenset({"period"}),
         )
     return rows
+
+
+def _of_one_day_alone(table: BoundTable) -> bool:
+    """Whether the newest partition of a table is one day's rows of many: what happened on it, or a
+    state taken each day, and not things kept whole in each."""
+    kept_whole = table.role in ("dimension", "dictionary")
+    return bool(table.partition_keys and table.latest) and not kept_whole
 
 
 def point_at(spec: BoundSpec, p: BoundPoint, source: SpecPath) -> PointAt:
@@ -1027,6 +1070,9 @@ def _read(
     the question's rows, every figure over them counted by its own conditions (beside)."""
     own = own_figures(spec)
     ranges = _partition_ranges(own) if measured else ()
+    if _days_said(spec) is not None:
+        # Rows of days of their own, as over a period (join.snapshot_day).
+        _states_of_the_rows_days((), _figures(spec), spec.dimensions, spec.filters)
     plan, days, times, partition_period = rows_of(spec, keys, gap=gap is not None)
     if ranges:
         # Every figure's condition on a partition key is its period: the rows inside any
@@ -1181,7 +1227,9 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
     own = own_figures(spec)
     keys = grain_keys(spec)
     gap = _gap_of(own)
-    if gap is not None and spec.period is None and asks_days(spec):
+    if gap is not None and (
+        (spec.period is None and asks_days(spec)) or _days_said(spec) is not None
+    ):
         # The rows a gap is reported of are the newest day's; every one is read before them.
         raise Unsupported("plan.unplanned", field=f"{gap.source}.gap")
     plan, days, times, _ = _read(spec, keys, gap, inner=inner, measured=True)

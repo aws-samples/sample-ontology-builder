@@ -4,13 +4,16 @@ Each step table's rows are read once, as that table counts them (its rules, the
 question's conditions and period), each row told apart; a step picks, per subject, the
 first of its rows at or after the step before's moment that no earlier step took, and a
 step repeating one before it (the same rows alike) strictly after it. A step written as
-a day is reached on the day of the step before.
+a day is reached on the day of the step before. Steps whose conditions say their days are read on
+those (definition table days.said), every step then: one read on the newest day alone follows none.
 """
 
 from dataclasses import replace
 
 from core.query.plan.bound import BoundColumn, BoundSpec
 from core.query.plan.conditions import on_columns
+from core.query.plan.days_said import Asked
+from core.query.plan.errors import Unsupported
 from core.query.plan.nodes import (
     AnyInPeriod,
     Filter,
@@ -25,7 +28,7 @@ from core.query.plan.nodes import (
     SortKey,
     TotalOrder,
 )
-from core.query.plan.single import rows_of
+from core.query.plan.single import _days_said, _of_one_day_alone, rows_of
 
 
 def _unique(columns: list[BoundColumn]) -> list[BoundColumn]:
@@ -35,6 +38,7 @@ def _unique(columns: list[BoundColumn]) -> list[BoundColumn]:
 def plan_funnel(spec: BoundSpec) -> Plan:
     tables: list[FunnelRows] = []
     index: dict[str, int] = {}
+    said: dict[str, bool] = {}
     period = spec.period
     for t in spec.tables:
         read_by = [s for s in spec.steps if s.table.id == t.id]
@@ -55,7 +59,9 @@ def plan_funnel(spec: BoundSpec) -> Plan:
             offset=0,
             set_fields=frozenset(),
         )
-        rows, _, _, partition_period = rows_of(own, [])
+        asked = [Asked(s.source, s.filters) for s in read_by]
+        said[t.id] = _days_said(own, asked) is not None
+        rows, _, _, partition_period = rows_of(own, [], steps=asked)
         if period is not None and not (partition_period and len(times) == 1):
             parts = tuple(InPeriod(c, period.start, period.end) for c in times)
             ranged: InPeriod | AnyInPeriod = parts[0] if len(parts) == 1 else AnyInPeriod(parts)
@@ -77,6 +83,8 @@ def plan_funnel(spec: BoundSpec) -> Plan:
                 apart=subjects[0] if len(subjects) == 1 else None,
             )
         )
+    if any(said.values()) and any(_of_one_day_alone(t) and not said[t.id] for t in spec.tables):
+        raise Unsupported("plan.unplanned", field="funnel")
     steps = tuple(
         FunnelStep(
             label=s.label,

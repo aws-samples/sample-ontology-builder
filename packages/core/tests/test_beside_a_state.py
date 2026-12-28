@@ -428,8 +428,8 @@ ROWS_BY_PARTITION = ROWS | {"dam.releases": [(str(r[2]), *r) for r in ROWS["dam.
 @pytest.mark.parametrize("state", [LEFT, _sum("gauges"), _sum("pumps", name="litres_a_day")])
 @pytest.mark.parametrize(("question", "period"), ASKED, ids=["ko", "en", "ja"])
 def test_what_happened_is_not_counted_on_the_newest_partition_alone(question, period, state):
-    """With no period of the question the plan reads such a table on its newest partition, whatever
-    days a figure's conditions keep: what was let out in May came to 0."""
+    """With no period of the question such a table is read on the partitions of the days a figure's
+    conditions say (definition table days.said): what was let out in May came to 0."""
     known = _with("dam.releases", **BY_PARTITION)
     from_to = [_on("releases.dt", ">=", MAY[0]), _on("releases.dt", "<=", MAY[1])]
     for in_may in ([IN_MAY], from_to):
@@ -437,15 +437,21 @@ def test_what_happened_is_not_counted_on_the_newest_partition_alone(question, pe
         model = FakeModel(written | {"stated": [{"kind": "period", "quote": period}]})
         run = on_duck(known, ROWS_BY_PARTITION)
         found = answer(question, known, client=model, model_id="m", run_sql=run, today=TODAY)
-        assert found.status == "not_answerable" and found.refusal is not None
-        assert found.refusal.code == "sense.event_period"
-        assert found.refusal.params["measure"] == "releases"
+        assert found.status == "answered", found.message
+        assert found.rows == [[OF_THE_STATE[state["label"]], "40"]]
+
+
+# The water left that evening, on the newest partition, and what the pumps raise.
+OF_THE_STATE = {"levels": "100", "gauges": "55", "pumps": "10"}
 
 
 def test_the_newest_partition_of_an_event_is_not_the_days_of_its_parts_either():
     known = _with("dam.releases", **BY_PARTITION)
     parts = by_sense(known, _spec(LEFT, _sum("gates", IN_MAY)))
-    assert parts.code == "sense.event_period" and parts.params["measure"] == "gates"
+    assert not parts.refused
+    made = _compiled(known, parts.spec, "?", TODAY, sense_read=parts.read)
+    assert made.ready is None and made.refusal is not None
+    assert made.refusal.code == "plan.unplanned"
     # With a period of the question, the partitions of its days are read.
     for asked in ({}, {"column": {"table": "dam.releases", "column": "dt"}}):
         spec = _spec(LEFT, _sum("releases"), period=PERIOD["period"] | asked)

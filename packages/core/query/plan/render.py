@@ -1705,7 +1705,11 @@ def _window_notes(said: Said, node: Part, p: PartitionWindow) -> None:
     """What the partitions read for a period on another date rest on: the measured lag
     (and that a row later than its window may be missed), or that it is not measured."""
     table = p.key.table.label or p.key.table.name
-    days = {"start": str(p.start), "end": str(p.end), "key": p.key.name, "table": table}
+    # With no first day, or no last, from the first partition it has, or to its newest.
+    start, end = p.start or p.key.table.earliest or "", p.end or p.key.table.newest or ""
+    days = {"start": str(start), "end": str(end), "key": p.key.name, "table": table}
+    if not p.dates:
+        said.noted.add(id(node))  # the partitions of the conditions on the key, said as they are
     if p.late:
         # The period's last days may still change: the reader's (knowledge.sql.late_days).
         said.add(node, note("period.late_rows", table=table, n=p.late))
@@ -1786,7 +1790,8 @@ def _predicate(p: Any) -> str:
             )
             for d in p.dates
         )
-        return f"{_column(p.key)} in {p.start}~{p.end} for {lags}"
+        days = f"{_column(p.key)} in {p.start or ''}~{p.end or ''}"
+        return f"{days} for {lags}" if lags else days
     if isinstance(p, OwnRule):
         return f"not {_column(p.column)} = {p.value}"
     if isinstance(p, ParentRule):

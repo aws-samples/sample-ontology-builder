@@ -128,7 +128,7 @@ def days_read(table: BoundTable, filters: list[Filter]) -> _Days | None:
         if (isinstance(p, InPeriod) and p.column.name == key and not p.column.via) or (
             isinstance(p, PartitionWindow) and p.key.name == key and not p.key.via
         ):
-            found.append((p.start, p.end))
+            found.append((p.start or date.min, p.end or date.max))
         elif isinstance(p, Pin) and p.table.id == table.id:
             pinned = [day_of(v) for c, v in p.values if c.name == key]
             found += [(d, d) for d in pinned if d is not None]
@@ -136,7 +136,8 @@ def days_read(table: BoundTable, filters: list[Filter]) -> _Days | None:
         return None
     # Each a condition the rows meet: they are read on the days all of them keep.
     start, end = max(a for a, _ in found), min(b for _, b in found)
-    return _Days(key, start, end) if start <= end else None
+    ends = date.min < start <= end < date.max  # one of no first day, or no last, is not known
+    return _Days(key, start, end) if ends else None
 
 
 def _join_on(q: _Query, join: BoundJoin, child: str, parent: str) -> list[exp.Expr]:

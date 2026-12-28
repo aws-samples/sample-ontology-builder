@@ -434,8 +434,14 @@ def test_a_column_asked_to_be_two_values_is_refused_naming_it():
 
 def test_a_partition_key_s_days_no_period_can_say_are_refused_saying_how_to_write_them():
     days = Condition(table="dw.orders", column="base_dt", op="in", value=["20260701", "20260729"])
+    asked = spec(measures=[amount(filters=[days])])
+    # Of what happened the days are read (days.said); a day's state is of one day (D5).
+    assert answer(asked) == [(18.0,)]
+    tables = [
+        t.model_copy(update={"role": "snapshot"}) if t.id == "dw.orders" else t for t in SHOP.tables
+    ]
     with pytest.raises(Unsupported) as refused:
-        compiled(spec(measures=[amount(filters=[days])]))
+        compiled(asked, SHOP.model_copy(update={"tables": tables}))
     assert refused.value.code == "period.key_condition"
     # Said back to the writer of the spec: which column, and to write it as the period.
     assert refused.value.text.startswith("dw.orders.base_dt") and "period(" in refused.value.text

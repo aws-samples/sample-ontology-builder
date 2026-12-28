@@ -1315,7 +1315,8 @@ def _one(
         _next_period_held(p, period)
     if period is not None:
         _period_column_used(period, measures)
-        _states_of_the_rows_days(period, measures, dimensions, filters)
+        on = () if period.column is None else (period.column,)
+        _states_of_the_rows_days(on, measures, dimensions, filters)
         if not measures and period.column is None:
             time, candidates = time_of(spec, counted[0], None)
             if time is None:
@@ -1406,17 +1407,17 @@ def _kept_as(p: BoundRowsIn) -> tuple[BoundCondition, ...]:
 
 
 def _states_of_the_rows_days(
-    period: BoundPeriod,
+    on: Iterable[BoundColumn],
     measures: Iterable[BoundMeasure],
     dimensions: Iterable[BoundDimension],
     filters: Iterable[tuple[SpecPath, BoundCondition]],
 ) -> None:
     """Definition table join.snapshot_day: a condition, a breakdown, a figure or the date the
-    period is on read from a daily snapshot the counted rows reach is its state on each row's
-    own day, met by a join aligned by day. Over a period the rows have days of their own:
-    through a join not aligned it would be read on the snapshot's newest day instead (another
-    day's state), refused."""
-    columns = [period.column] if period.column is not None else []
+    period is `on` read from a daily snapshot the counted rows reach is its state on each row's
+    own day, met by a join aligned by day. Over a period, or on the days conditions say
+    (days.said), the rows have days of their own: through a join not aligned it would be read on
+    the snapshot's newest day instead (another day's state), refused."""
+    columns = [*on]
     columns += [x for _, p in filters for x in condition_columns(p)]
     columns += [d.column for d in dimensions if d.labels is None]
     for d in dimensions:

@@ -148,11 +148,12 @@ class AnyInPeriod:
 
 @dataclass(frozen=True)
 class InRanges:
-    """§2.3 rule 1's exception: every figure holds a condition on a partition key, which
-    is its period; the question reads the rows inside any figure's, and its groups are of
-    those rows (a range each figure's conditions, all of them)."""
+    """§2.3 rule 1's exception: every figure holds a condition on a partition key, or on the
+    days of its rows (definition table days.said), which is its period; the question reads the
+    rows inside any figure's, and its groups are of those rows (a range each figure's
+    conditions, all of them)."""
 
-    ranges: tuple[tuple[BoundPredicate, ...], ...]
+    ranges: tuple[tuple[BoundCondition, ...], ...]
 
 
 @dataclass(frozen=True)
@@ -199,11 +200,12 @@ class Lagged:
 @dataclass(frozen=True)
 class PartitionWindow:
     """The partitions a period on dates other than the key can be in: from `start` to
-    `end` on the key, widened by each date's measured lag behind its partition."""
+    `end` on the key, widened by each date's measured lag behind its partition. Of days
+    conditions say (definition table days.said) either may be none: no partition is cut there."""
 
     key: BoundColumn
-    start: date
-    end: date
+    start: date | None
+    end: date | None
     dates: tuple[Lagged, ...]
     # The period's last days whose rows can still arrive (knowledge.sql.late_days).
     late: int = 0

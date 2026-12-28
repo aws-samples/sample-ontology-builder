@@ -5697,6 +5697,173 @@ def beside_state_example(c: Chooser, kind: str) -> Example:
     return Example(w, spec, feats)
 
 
+# What happened, a partition for each day it arrived, asked with no period and its days said by
+# conditions (definition table days.said): the question's, each figure's own, or those of some
+# figures alone; and so of the rows elsewhere, and of a funnel's steps.
+DAYS_SAID_KINDS = ("question", "figures", "some", "elsewhere", "steps")
+
+
+def _arrived_by_day(c: Chooser, w: World) -> World:
+    """A world whose purchases and logins are kept in a partition for each day they arrived: the
+    day they were of or the one after, how far apart the two are measured or not known."""
+    tables, rows = {t.id: t for t in w.snapshot.tables}, dict(w.rows)
+    for table_id in (PAY, LOGINS):
+        table = tables[table_id]
+        late = c.pick([[0], [0, 0, 1]])
+        apart = [c.pick(late) for _ in rows[table_id]]
+        days = [
+            day_of(r[0]) + timedelta(days=n) for r, n in zip(rows[table_id], apart, strict=True)
+        ]
+        rows[table_id] = [(d.isoformat(), *r) for d, r in zip(days, rows[table_id], strict=True)]
+        first, last = min(days, default=DAYS[0]), max(days, default=DAYS[0])
+        lags = [-n for n in apart]
+        measured = {
+            _time_column(w, table_id): PartitionLag(
+                min_days=min(lags, default=0),
+                max_days=max(lags, default=0),
+                first=first.isoformat(),
+                last=last.isoformat(),
+                rows=len(lags),
+            )
+        }
+        columns = [c_.model_copy(update={"partition_key": False}) for c_ in table.columns]
+        tables[table_id] = table.model_copy(
+            update={
+                "columns": [_col("dt", "string", "time", partition_key=True), *columns],
+                "temporal_partition_keys": ["dt"],
+                "latest_partition": {"dt": last.isoformat()},
+                "earliest_partition": {"dt": first.isoformat()} if c.chance(0.5) else {},
+                "partition_lag": measured if lags and c.chance(0.5) else {},
+            }
+        )
+    kept = [tables[t.id] for t in w.snapshot.tables]
+    return replace(w, snapshot=w.snapshot.model_copy(update={"tables": kept}), rows=rows)
+
+
+def _days_written(c: Chooser, w: World, table: str, *, trees: bool = True) -> list[Any]:
+    """Conditions that say days of what happened, on its own date or the partition it arrived in
+    (`trees`: in an alternative or a complement too)."""
+    column = c.pick([_time_column(w, table), _time_column(w, table), "dt"])
+    form = "compact" if table == PAY and column != "dt" and w.pay_time == "compact" else "iso"
+    start, end = c.pick(PERIODS)
+
+    def on(op: str, *days: date) -> Condition:
+        written = [_text_day(d, form) for d in days]
+        value = written if op in ("in", "not in", "between") else written[0]
+        return Condition(table=table, column=column, op=op, value=value)
+
+    some = c.subset(DAYS, 1, 3)
+    more: Condition = on("=", c.pick(DAYS))
+    if table == PAY and c.chance(0.3):
+        more = Condition(table=PAY, column="platform", op="=", value="ios")  # of any day
+    ways: list[list[Any]] = [
+        [on("=", start)],
+        [on("in", *some)],
+        [on("between", start, end)],
+        [on(">=", start), on("<=", end)],
+        [on(">", start), on("<", end)],
+        [on(">=", start)],
+        [on("<", end)],
+        [on("!=", start)],
+        [on("not in", *some)],
+    ]
+    if trees:
+        ways += [
+            [ConditionTree(any_of=[on("between", start, end), more])],
+            [ConditionTree(all_of=[on(">=", start), more])],
+            [ConditionTree(none_of=[on("between", start, end), more])],
+        ]
+    return c.pick(ways)
+
+
+def _happened(c: Chooser, table: str, label: str, filters: Sequence[Any] = ()) -> Measure:
+    options = [("count", None), ("count_distinct", "player_id"), ("min", "player_id")]
+    if table == PAY:
+        options += [("sum", "amt"), ("max", "amt"), ("avg", "amt")]
+    agg, column = c.pick(options)
+    return Measure(
+        table=table,
+        aggregation=agg,  # type: ignore[arg-type]
+        column=column,
+        label=label,
+        filters=list(filters),
+    )
+
+
+def days_said_example(c: Chooser, kind: str) -> Example:
+    """What happened on the days its conditions say (definition table days.said, DAYS_SAID_KINDS),
+    of tables read on their newest partition where nothing says one."""
+    w = _arrived_by_day(c, world(c))
+    feats = set(w.features) | {"shape.days_said", f"days_said.{kind}"}
+    table = c.pick([PAY, PAY, LOGINS])
+    other = LOGINS if table == PAY else PAY
+    apart = [Condition(table=PAY, column="platform", op="=", value=c.pick(["aos", "ios"]))]
+    said = _days_written(c, w, table)
+    if kind == "steps":
+        steps, each = [], c.chance(0.7)
+        for n in range(c.int(2, 3)):
+            of = c.pick([PAY, LOGINS])
+            # A step's conditions are of columns alone.
+            days = _days_written(c, w, of, trees=False) if each or c.chance(0.5) else []
+            steps.append(Step(label=f"s{n}", table=of, time=_time_column(w, of), filters=days))
+        funnel = Funnel(table=PAY, subject="player_id", time="paid_on", steps=steps)
+        return Example(w, QuerySpec(answerable=True, measures=[], funnel=funnel), feats)
+    if kind == "elsewhere":
+        having = None
+        there = _days_written(c, w, other, trees=False)
+        if c.chance(0.4):
+            figures = [
+                RowsFigure(aggregation="count", filters=_days_written(c, w, other))
+                for _ in range(c.int(1, 2))
+            ]
+            made = FigureFormula(measure=0)
+            for n in range(1, len(figures)):
+                made = FigureFormula(op="+", left=made, right=FigureFormula(measure=n))
+            having = RowsHaving(
+                aggregation="made",
+                figures=figures,
+                formula=made,
+                op=c.pick([">=", "<"]),
+                value=c.int(1, 2),
+            )
+            there = there if c.chance(0.3) else []
+        elif c.chance(0.2):
+            there = []  # of the newest day alone
+        rows_in = RowsIn(table=other, filters=there, present=c.chance(0.6), having=having)
+        counted = c.pick([PLAYERS, table])
+        if counted == PLAYERS:
+            figure = Measure(table=PLAYERS, aggregation="count", label="n")
+        else:
+            figure = _happened(c, table, "n", said if c.chance(0.7) else ())
+        spec = QuerySpec(answerable=True, measures=[figure], rows_in=[rows_in])
+        return Example(w, spec, feats)
+    by = [
+        Dimension(table=PLAYERS, column="country", label="c"),
+        *([Dimension(table=PAY, column="platform", label="p")] if table == PAY else []),
+    ]
+    dimensions = [c.pick(by)] if c.chance(0.6) else []
+    also = apart if table == PAY and c.chance(0.4) else []
+    filters: list[Any] = []
+    if kind == "question":
+        filters = [*said, *also]
+        figures_ = [_happened(c, table, "m0")]
+        if c.chance(0.4):
+            figures_.append(_happened(c, table, "m1", _days_written(c, w, table)))
+    elif kind == "figures":
+        figures_ = [_happened(c, table, "m0", [*said, *also])]
+        if c.chance(0.6):
+            figures_.append(_happened(c, table, "m1", _days_written(c, w, table)))
+        if c.chance(0.3):
+            # Of another table, each on days of its own, or on its newest.
+            days = _days_written(c, w, other) if c.chance(0.7) else []
+            figures_.append(_happened(c, other, "m2", days))
+            dimensions = [d for d in dimensions if d.table == PLAYERS]
+    else:
+        figures_ = [_happened(c, table, "m0", said), _happened(c, table, "m1", also)]
+    spec = QuerySpec(answerable=True, measures=figures_, filters=filters, dimensions=dimensions)
+    return Example(w, spec, feats)
+
+
 # The kinds of a daily snapshot's state read through a join (definition table join.snapshot_day):
 # met on each counted row's own day (an aligned join, over a period), on the snapshot's
 # newest day (no period: now), or over a period through a join not aligned (refused).

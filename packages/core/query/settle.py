@@ -334,16 +334,13 @@ def _state_of_a_day(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measu
 
 def _of_its_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool:
     """Whether the rows of a figure of what happened have a first day and a last one: those of the
-    question's period, or of conditions on a date of theirs (_events_of). Where the question has no
-    period, the plan reads the newest partition alone of a table that has one for each day, whatever
-    days its conditions keep: what was let out in May would be what was, of it, on that day."""
+    question's period, or of conditions on a date of theirs (_events_of)."""
     of = measure.table or ""
     own = _events_of(snapshot, of)
     kept = _days_kept(snapshot, spec, measure)
     theirs = [days for (table, _), days in kept.items() if table in own]
     if (period := spec.period) is None:
-        parted = any(t.temporal_partition_keys for t in snapshot.tables if t.id in own)
-        return not parted and any(map(_from_to, theirs))
+        return any(map(_from_to, theirs))
     others = _reached(snapshot, of) - own
     elsewhere = period.column is not None and period.column.table in others
     return not elsewhere and all(_in_the_period(period, days) for days in theirs)

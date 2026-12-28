@@ -236,6 +236,10 @@ def differ(
             beside = [(r[code], r[name]) for r in actual for name, code in names.items()]
             actual = [tuple(v for i, v in enumerate(r) if i not in names) for r in actual]
     except Unplanned as error:
+        if undefined is not None and undefined.code.startswith("days.said"):
+            # Of the newest day beside days of its own (D71): neither counts it.
+            code, left = undefined.code, f"plan.unplanned: {error}"
+            return Outcome("uncovered", code, undefined=code, refusal=left)
         return Outcome("unplanned", str(error), undefined=undefined.code if undefined else "")
     except Refused as error:
         actual, sql, notes, refusal = None, "", [], str(error)

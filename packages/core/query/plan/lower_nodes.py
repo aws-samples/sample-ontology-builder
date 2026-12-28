@@ -172,6 +172,14 @@ def _own(q: _Query, p: BoundCondition | SemiJoin | InWindow) -> exp.Expr:
     return _in_window(q, p) if isinstance(p, InWindow) else condition(q, p)
 
 
+def _partitions(p: PartitionWindow, key: exp.Expr) -> exp.Expr:
+    """The partitions of a window: from its first to its last, or cut at the one it has."""
+    if p.start is not None and p.end is not None:
+        return in_period(p.key, key, p.start, p.end)
+    op, day = (">=", p.start) if p.end is None else ("<=", p.end)
+    return compare(BoundPredicate(p.key, op, (str(day),)), key)
+
+
 def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
     p = f.predicate
     if isinstance(p, BoundPredicate | BoundCompared | BoundOneRow | BoundThingRows | BoundTree):
@@ -189,7 +197,7 @@ def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
     if isinstance(p, Pin):
         return all_of([exp.EQ(this=q.ref(c), expression=typed(c.type, v)) for c, v in p.values])
     if isinstance(p, PartitionWindow):
-        return in_period(p.key, q.ref(p.key), p.start, p.end)
+        return _partitions(p, q.ref(p.key))
     if isinstance(p, EveryPartition):
         return None
     if isinstance(p, OwnRule | ParentRule):

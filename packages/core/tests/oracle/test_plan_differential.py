@@ -31,6 +31,7 @@ from oracle.generator import (
     CONDITION_KINDS,
     CONDITION_REFUSED,
     DAY_SENSE_KINDS,
+    DAYS_SAID_KINDS,
     DECIMALS_KINDS,
     ELAPSED_KINDS,
     EXPRESSION_KINDS,
@@ -75,6 +76,7 @@ from oracle.generator import (
     code_set_example,
     condition_example,
     day_sense_example,
+    days_said_example,
     decimals_example,
     elapsed_example,
     expression_example,
@@ -757,6 +759,29 @@ def test_what_happened_beside_a_day_s_state_answers_as_the_interpreter_counts(ki
         assert kinds["match"] >= n // 2, dict(kinds)
     else:
         assert kinds["refused_both"] == n, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", DAYS_SAID_KINDS)
+def test_what_happened_on_days_conditions_say_answers_as_the_interpreter_counts(kind):
+    """Definition table days.said, on the plan compiler: with no period asked, what happened on the
+    days that the question's conditions say, each figure's own or those of the rows elsewhere is
+    counted on every partition a row of them is in, a partition late or not; where some of a table's
+    figures say none, or rows of the newest day alone stand beside, it is left to another path."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = days_said_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind not in ("match", "refused_both", "uncovered"):
+            wrong.append((i, out.kind, out.undefined, out.detail[:200]))
+    print("days said", kind, dict(kinds))
+    if kind == "some":
+        assert kinds["uncovered"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= n // 2, dict(kinds)
     assert not wrong, wrong[:5]
 
 
