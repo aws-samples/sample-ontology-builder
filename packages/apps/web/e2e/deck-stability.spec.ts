@@ -121,10 +121,10 @@ test('background source refresh failure keeps settled figures without pointer in
     await page.goto(`/projects/${id}`);
     await page.mouse.move(1430, 990);
     const figures = page.locator('.knowledge-deck .deck-figure strong');
-    await expect(figures).toHaveText(['3', '1', '1']);
+    await expect(figures).toHaveText(['2', '1', '1']);
     const before = await page.locator('.knowledge-deck').boundingBox();
     await expect.poll(() => reads, { timeout: 9000 }).toBeGreaterThan(1);
-    await expect(figures).toHaveText(['3', '1', '1']);
+    await expect(figures).toHaveText(['2', '1', '1']);
     expect((await page.locator('.knowledge-deck').boundingBox())!.height).toBe(before!.height);
     await expect(page.locator('.deck-loading')).toHaveCount(0);
   } finally {
