@@ -572,6 +572,42 @@ def test_what_an_edit_of_sql_leaves_open_is_asked_before_the_path_that_wrote_it_
     assert found.clarification.term == "big"
 
 
+BIG_SAID = {"term": "big", "meaning": "An order of 500 or more.\n«500 or more»"}
+
+
+def _asking(term: str, *more: str) -> dict:
+    also = [{"term": t, "reads_as": "condition"} for t in more]
+    asking = {"kind": "term", "term": term, "question": "Which?", "reads_as": "condition"}
+    return {"answerable": False, "edits_previous": True, "clarify": asking | {"also": also}}
+
+
+@pytest.mark.parametrize(
+    "answered",
+    [
+        [BIG_SAID],
+        [BIG_SAID | {"meaning": "An order of 500 or more.\n«yes»"}],
+        [BIG_SAID | {"earlier": "1"}],  # settled in an earlier turn
+        [BIG_SAID | {"term": "Big  orders"}],  # the word with more of the question's
+    ],
+    ids=["just now", "yes", "before", "written longer"],
+)
+def test_what_they_have_said_is_not_asked_of_them_again(answered):
+    """The path that wrote the answer edits it, by what they said: it is given that."""
+    found, asked, _ = _edited(_asking("big"), answered=answered)
+    assert found.engine == "direct" and asked == ["Only the big ones"]
+    assert FOLLOWS_ELSEWHERE in [f.kind for f in found.fallthrough]
+    # Every word asked of, those asked beside the first too.
+    both = [*answered, {"term": "recent", "meaning": "Of the last 30 days.\n«30 days»"}]
+    found, asked, _ = _edited(_asking("big", "recent"), answered=both)
+    assert found.engine == "direct" and asked == ["Only the big ones"]
+
+
+@pytest.mark.parametrize("asking", [_asking("recent"), _asking("big", "recent")])
+def test_a_word_they_have_not_answered_is_asked_of_them(asking):
+    found, asked, _ = _edited(asking, answered=[BIG_SAID])
+    assert found.status == "needs_clarification" and not asked
+
+
 @pytest.mark.parametrize("clarify", [None, {}, {"term": "big", "question": ""}])
 def test_an_edit_that_asks_nothing_goes_to_the_path_that_wrote_it(clarify):
     found, asked, _ = _edited({"answerable": False, "edits_previous": True, "clarify": clarify})

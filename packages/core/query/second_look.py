@@ -147,7 +147,7 @@ def stands(first: QuerySpec, again: QuerySpec) -> bool:
     if not again.answerable:
         return again.clarify is None and not (again.refused_for == "data" and again.lacks)
     asked = _words(first)
-    return any(_same(term.term, word.term) for term in again.assumed_terms for word in asked)
+    return any(same_term(term.term, word.term) for term in again.assumed_terms for word in asked)
 
 
 def _of_guesses(first: QuerySpec | None, again: Authored) -> Looked:
@@ -155,14 +155,14 @@ def _of_guesses(first: QuerySpec | None, again: Authored) -> Looked:
     answer once each word asked is settled; a question back with every word asked that is not,
     those it leaves out put in again; none of any other."""
     settled = _settled(again)
-    left = [w for w in _words(first) if not any(_same(w.term, s) for s in settled)]
+    left = [w for w in _words(first) if not any(same_term(w.term, s) for s in settled)]
     if again.spec.answerable:
         return Looked() if left or first is None else Looked(again, settled)
     asking = again.spec.clarify
     if asking is None:
         return Looked()
     named = words_asked(asking)
-    left = [w for w in left if not any(_same(w.term, n.term) for n in named)]
+    left = [w for w in left if not any(same_term(w.term, n.term) for n in named)]
     if left and asking.reads_as == "mapping":
         return Looked()  # numbers to pick from, asked alone (computed_terms._together)
     if left:
@@ -190,7 +190,7 @@ def _read_alike(word: str, one: QuerySpec, other: QuerySpec) -> bool:
 
 
 def _columns(word: str, spec: QuerySpec) -> set[tuple[str | None, str | None, frozenset[str]]]:
-    refs = (ref for g in spec.assumed_terms if _same(g.term, word) for ref in g.refers)
+    refs = (ref for g in spec.assumed_terms if same_term(g.term, word) for ref in g.refers)
     return {(ref.table, ref.column, frozenset(map(str, ref.values))) for ref in refs}
 
 
@@ -254,7 +254,7 @@ def _words(spec: QuerySpec | None) -> list[AlsoAsked]:
     return words_asked(spec.clarify)
 
 
-def _same(one: str, other: str) -> bool:
+def same_term(one: str, other: str) -> bool:
     """Whether two writings name one word of the question, more or less of it written."""
     a, b = (" ".join(w.casefold().split()) for w in (one, other))
     return bool(a and b) and (a in b or b in a)

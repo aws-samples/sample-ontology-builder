@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -552,12 +552,21 @@ def fitted_catalog(
     )
 
 
-def _asks_back(answer: object) -> bool:
-    """Whether a writer's call asks the person something in place of an answer."""
+def _asks_back(answer: object, answered: Sequence[Mapping[str, str]]) -> bool:
+    """Whether a writer's call asks the person something in place of an answer: of words not all
+    of which they have answered already (`answered`)."""
+    from core.query.second_look import same_term
+
     if not isinstance(answer, dict) or answer.get("answerable") is True:
         return False
     asking = answer.get("clarify")
-    return isinstance(asking, dict) and bool(asking.get("question"))
+    if not isinstance(asking, dict) or not asking.get("question"):
+        return False
+    more = asking.get("also")
+    asked = [asking, *(w for w in (more if isinstance(more, list) else []) if isinstance(w, dict))]
+    words = [str(w.get("term") or "") for w in asked]
+    told = [a.get("term", "") for a in answered]
+    return not all(any(same_term(word, t) for t in told) for word in words)
 
 
 def tool_spec(
@@ -1097,11 +1106,12 @@ def written(
     edit = (
         edit_of({"edits_previous": edits, "changed": changed}) if edit_fields is not None else None
     )
-    if (elsewhere := edits_elsewhere(edits)) is not None and not _asks_back(answer):
+    if (elsewhere := edits_elsewhere(edits)) is not None and not _asks_back(answer, answered or []):
         from core.query.previous_answer import FOLLOWS_ELSEWHERE, FOLLOWS_ELSEWHERE_REASON
 
         # SQL another path wrote is no spec to edit: that path edits it (no retry: no raw),
-        # once the person has said what the question leaves open. It can ask them nothing.
+        # once the person has said what the question leaves open. It can ask them nothing, and
+        # what they have said is not asked of them again.
         raise IntentError(
             FOLLOWS_ELSEWHERE_REASON.format(engine=elsewhere.engine), code=FOLLOWS_ELSEWHERE
         )
