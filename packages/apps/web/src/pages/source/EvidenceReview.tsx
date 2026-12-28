@@ -104,7 +104,11 @@ export function EvidenceReview({
             )}
           </ul>
           {query.hasNextPage && (
-            <Button disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+            <Button
+              variant="secondary"
+              disabled={query.isFetchingNextPage}
+              onClick={() => void query.fetchNextPage()}
+            >
               {t('evidence.more')}
             </Button>
           )}
@@ -184,7 +188,7 @@ function EvidenceItem({
           ))}
         </ul>
         {next !== null && (
-          <Button disabled={busy} onClick={() => void more()}>
+          <Button variant="secondary" disabled={busy} onClick={() => void more()}>
             {t('evidence.moreSources')}
           </Button>
         )}

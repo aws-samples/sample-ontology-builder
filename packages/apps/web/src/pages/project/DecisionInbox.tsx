@@ -669,6 +669,7 @@ function DecisionInboxSession({
                           {t('worklist.defer')}
                         </Button>
                         <Button
+                          variant="secondary"
                           disabled={!reason.trim() || save.isPending}
                           onClick={() => save.mutate('open')}
                         >
@@ -693,6 +694,7 @@ function DecisionInboxSession({
                 </div>
                 <footer className="decision-inbox-actions decision-inbox-actionbar">
                   <Button
+                    variant={managing ? 'secondary' : 'primary'}
                     disabled={prepare.isPending || save.isPending || searchInput.trim() !== search}
                     onClick={() => {
                       if (current.changes?.length) prepare.mutate(current);
@@ -749,6 +751,7 @@ function DecisionInboxSession({
                 <ChevronLeft size={15} aria-hidden="true" />
               </Button>
               <Button
+                variant="secondary"
                 disabled={data.next == null || list.isFetching}
                 onClick={() => setOffset(data!.next!)}
               >
