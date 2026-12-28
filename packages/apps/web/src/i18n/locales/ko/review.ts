@@ -387,7 +387,7 @@ export default {
   evidence: '제안과 근거',
   modelEvidence: '분석의 제안입니다. 업무 정의의 정답을 확인한 것은 아닙니다.',
   impact: '답변에 미치는 영향',
-  affected: '바로 영향을 받는 지표 {{count}}개',
+  affected: '영향을 받는 지표 {{count}}개',
   affectedNone: '바로 영향을 받는 지표는 없습니다.',
   indirect:
     "다른 지표나 지난 질문의 답이 달라지는지는 아래 '이 제안의 영향 확인'에서 볼 수 있습니다.",

@@ -391,7 +391,7 @@ export default {
   evidence: '提案と根拠',
   modelEvidence: '分析による提案です。業務上の正しさを確認したものではありません。',
   impact: '回答への影響',
-  affected: '直接影響を受ける指標 {{count}}件',
+  affected: '影響を受ける指標 {{count}}件',
   affectedNone: '直接影響を受ける指標はありません。',
   indirect:
     '他の指標や過去の質問の答えが変わるかどうかは、下の「この提案の影響を確認」で見られます。',

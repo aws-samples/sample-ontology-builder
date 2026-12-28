@@ -374,7 +374,7 @@ export default {
   evaluationLoadFailed: 'The evaluation for these changes could not be read.',
   selected_one: '{{count}} selected · not applied yet',
   decisions_one: '{{count}} decision · ordered by meaning and table',
-  affected_one: '{{count}} metric directly affected',
+  affected_one: '{{count}} metric affected',
   preview_one: '{{count}} proposal. Review its meaning, evidence and effects together.',
   unchecked_one: '{{count}} result unchecked',
   more_one: 'Show {{count}} more',
@@ -432,7 +432,7 @@ export default {
   evidence: 'Proposal and evidence',
   modelEvidence: 'This is a proposal from analysis, not a confirmed business definition.',
   impact: 'Effect on answers',
-  affected: '{{count}} metrics directly affected',
+  affected: '{{count}} metrics affected',
   affectedNone: 'No metric is directly affected.',
   indirect:
     'To see whether other metrics or past answers change, use “Check this proposal’s impact” below.',
