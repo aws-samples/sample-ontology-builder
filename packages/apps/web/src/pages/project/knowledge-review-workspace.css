@@ -9,7 +9,7 @@
 
 .project-review-dialog > .dialog-header {
   flex: none;
-  padding: 20px 64px 12px 24px;
+  padding: 20px 64px 12px 20px;
 }
 
 .review-workspace {
@@ -220,6 +220,10 @@
   .dialog.project-review-dialog[open] {
     width: calc(100vw - 16px);
     height: calc(100dvh - 16px);
+  }
+
+  .project-review-dialog > .dialog-header {
+    padding-left: 12px;
   }
 
   .review-workspace {

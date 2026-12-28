@@ -293,6 +293,10 @@
   overflow: hidden;
 }
 
+.knowledge-changes-dialog > .dialog-header {
+  padding-left: 24px;
+}
+
 .knowledge-changes-content {
   flex: 1;
   min-height: 0;
@@ -389,6 +393,9 @@
 }
 
 @media (max-width: 600px) {
+  .knowledge-changes-dialog > .dialog-header {
+    padding-left: 12px;
+  }
   .knowledge-changes-content {
     padding: 12px;
   }

@@ -1088,6 +1088,10 @@
   width: min(820px, calc(100vw - 40px));
 }
 
+.document-add-dialog > .dialog-header {
+  padding-left: 24px;
+}
+
 .document-add-body {
   padding: 0 24px 24px;
 }

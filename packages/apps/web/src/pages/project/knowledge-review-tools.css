@@ -9,6 +9,7 @@
 
 .knowledge-review-tools-dialog > .dialog-header {
   flex-shrink: 0;
+  padding-left: 24px;
 }
 
 .knowledge-review-tools-body {

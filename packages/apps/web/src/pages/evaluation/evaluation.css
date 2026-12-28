@@ -8,8 +8,10 @@
   display: flex;
   flex-direction: column;
 }
+/* A window's title begins where its body does. */
 .evaluation-dialog > .dialog-header {
   flex-shrink: 0;
+  padding-left: 24px;
 }
 .evaluation-workspace {
   --evaluation-inset: 24px;
@@ -1351,6 +1353,9 @@
     width: calc(100vw - 24px);
     height: calc(100dvh - 24px);
     max-height: calc(100dvh - 24px);
+  }
+  .evaluation-dialog > .dialog-header {
+    padding-left: 14px;
   }
   .dialog.evaluation-dialog > .evaluation-workspace {
     --evaluation-inset: 14px;
