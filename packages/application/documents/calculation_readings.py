@@ -79,6 +79,7 @@ from core.documents.definition_rules import (
     of_days,
     rule_of,
     rules_limiting,
+    rules_of_rows,
     rules_on,
     rules_saying,
     rulings,
@@ -227,19 +228,25 @@ class _Relations:
 @dataclass
 class _Asked:
     """A definition to be read, with those its words name, those it is held among, those that
-    say what its codes are (the document and the word of each), the limits a reading of it took
-    from its rules, what answers what a reading of it left open (the statements given as rules,
-    and by what each statement is given by, the question), and where what is read of it is
-    kept."""
+    say what its codes are (the document and the word of each), the tables whose rows it was
+    read to be of, the limits a reading of it took from its rules, what answers what a reading
+    of it left open (the statements given as rules, and by what each statement is given by, the
+    question), and where what is read of it is kept."""
 
     d: DocumentDefinition
     named: list[DocumentDefinition]
     related: list[DocumentDefinition]
     coded: frozenset[tuple[str, str]]
+    rows: frozenset[str] = frozenset()
     limits: frozenset[LimitSaid] = frozenset()
     picked: tuple[Said, ...] = ()
     answers: dict[str, str] = field(default_factory=dict)
     key: str = ""
+
+
+def _rows_of(*read: Any) -> frozenset[str]:
+    """The tables whose rows readings, as stored, are of."""
+    return frozenset(at[0] for at in places_read([*read]) if len(at) == 1)
 
 
 class _Ruled(NamedTuple):
@@ -438,6 +445,15 @@ class CalculationReader:
             said in passing everywhere."""
             return {word for at, those in telling().items() if len(at) > 1 for _, word in those}
 
+        @cache
+        def tables_read(document_id: str) -> dict[str, set[str]]:
+            """By each word a document defines, the tables whose rows it was first read of."""
+            found: dict[str, set[str]] = defaultdict(set)
+            for o in [*definitions, *others, *beside]:
+                if o.document_id == document_id:
+                    found[plain(o.word)] |= _rows_of(o.structure, o.partial)
+            return found
+
         def telling_of(*read: Any) -> frozenset[tuple[str, str]]:
             """The definitions that say what a reading, as stored, tells its rows apart by."""
             return frozenset(of for at in {*places_read([*read])} for of in telling().get(at, ()))
@@ -447,15 +463,17 @@ class CalculationReader:
             named: list[DocumentDefinition],
             related: list[DocumentDefinition],
             coded: frozenset[tuple[str, str]],
+            rows: frozenset[str],
             limits: frozenset[LimitSaid],
         ) -> _Ruled | ReadCalculation | None:
             """The rules a definition is read with, its own document's first, and what they
             were looked for by (ReadCalculation: the analysis of each document, the words its
             own word holds, those that say its codes: `coded`); none while its own document's
-            are not read. With them those of these documents that write one of `limits`. None:
-            another document's, which may change it, are still to be read. A reading of none:
-            more documents may change it, or more rules bear on it, than are read right for
-            one definition."""
+            are not read. With them those of these documents that say how rows of its tables
+            (`rows`) that repeat are counted, and that write one of `limits`. None: another
+            document's, which may change it, are still to be read. A reading of none: more
+            documents may change it, or more rules bear on it, than are read right for one
+            definition."""
             if stated(document) is None:
                 return _Ruled([], [], {})
             built_on = [o.word for o in named]
@@ -517,10 +535,14 @@ class CalculationReader:
                     these = says_these if at in beyond else says
                     more = rules_saying(analysis.statements, these, said, bearings, mine)
                     found += [r for r in more if r.says not in placed]
-                if limits:
-                    placed = {r.says for r in found}
-                    more = rules_limiting(analysis.statements, limits, said)
-                    found += [r for r in more if r.says not in placed]
+                also_these = rules_limiting(analysis.statements, limits, said) if limits else []
+                if rows and bearings is not None:
+                    read_of = tables_read(at)
+                    also_these += rules_of_rows(
+                        analysis.statements, bearings, read_of, rows, defines(at), said
+                    )
+                placed = {r.says for r in found}
+                found += [r for r in dict.fromkeys(also_these) if r.says not in placed]
                 its = there.get(project, at)
                 if at == document:
                     its_own = {r.words() for r in found}
@@ -691,7 +713,7 @@ class CalculationReader:
             """Finds the rules a definition is read with, and where what is read of all that is
             kept. Why it is read with none, where it is not to be read; its key empty, where
             another document's are to be read first."""
-            found = ruled(one.d, one.named, one.related, one.coded, one.limits)
+            found = ruled(one.d, one.named, one.related, one.coded, one.rows, one.limits)
             if found is None or isinstance(found, ReadCalculation):
                 one.key = ""
                 return found
@@ -736,18 +758,19 @@ class CalculationReader:
 
         def settled(one: _Asked, result: ReadCalculation | None) -> bool | None:
             """Keeps what was read of a definition, once it was read with the rules of all that
-            says what its codes are, and with all that is ruled by a limit it took from one of
-            them: what is held may read a code that nothing it was given is of, or one limit
-            of two rules, and is read again with those. Whether it was; None: another
-            document's rules are to be read first."""
+            says what its codes are, with those of the rows it is of, and with all that is
+            ruled by a limit it took from one of them: what is held may read a code, or rows,
+            that nothing it was given is of, or one limit of two rules, and is read again with
+            those. Whether it was; None: another document's rules are to be read first."""
             while result is not None and result.held is not None:
                 rules = with_rules[id(one.d)].rules
                 coded = one.coded | telling_of(result.held)
+                rows = one.rows | _rows_of(result.held)
                 taken = dc.limits_of_rules(result.held, [one.d, *one.named], rules)
                 limits = one.limits | taken
-                if (coded, limits) == (one.coded, one.limits):
+                if (coded, rows, limits) == (one.coded, one.rows, one.limits):
                     break
-                one.coded, one.limits, before = coded, limits, one.key
+                one.coded, one.rows, one.limits, before = coded, rows, limits, one.key
                 if (refused := prepared(one)) is not None:
                     keep(one.d, refused)
                     return True
@@ -823,8 +846,8 @@ class CalculationReader:
                     waits_on[id(d)] = apart
                     return
                 parts = [p for o in [d, *named] for p in o.parts]
-                coded = telling_of(*(p.structure for p in parts), *(p.partial for p in parts))
-                one = _Asked(d, named, related, coded)
+                first = [read for p in parts for read in (p.structure, p.partial)]
+                one = _Asked(d, named, related, telling_of(*first), _rows_of(*first))
                 asked.append(one)
                 if (refused := prepared(one)) is not None:
                     keep(d, refused)

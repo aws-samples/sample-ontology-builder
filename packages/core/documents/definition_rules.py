@@ -26,6 +26,10 @@ A reading that takes a limit from one of its rules is given whatever else is rul
 the year's figure alone, and the figure of one stay, which another rule gave the 3 nights, was
 made with those called off (2026-12-27).
 
+How rows that repeat are counted is said of the rows, and not of one figure (`rules_of_rows`). "A
+bird ringed again is no new bird" was placed on seven of the figures that count the ringed ones
+and not on the eighth, which counted those twice (2026-12-28).
+
 A definition is no rule, and is given to another as one where it takes rows from it (`_no_class`).
 "Good: a tenth worn at most. Worn: more than that. One that ran under 5 hours is given no grade
 but is New" are three definitions, and which rule bears on what is asked of rules: Good was read
@@ -183,6 +187,33 @@ def rules_limiting(
     return _given(
         [s for s in ruling if limits & limits_said(f"{s.text}\n{s.evidence.quote}")], said
     )
+
+
+def rules_of_rows(
+    statements: Sequence[DocumentStatement],
+    bearings: DocumentBearings,
+    read: Mapping[str, Collection[str]],
+    tables: Collection[str],
+    says: Callable[[str], Collection[str]],
+    said: Collection[str],
+) -> list[Rule]:
+    """The rules of a document that say how rows of one of `tables` that repeat are counted:
+    those that bear on two of the words it defines, or more, that were read of that table
+    (`read`: by each word, plain, the tables it was read of), and that name none of what it
+    defines (`says`: which of that a text says). One that bears on a single figure may be of
+    that alone, and a word that holds another ("average wait") is no second one."""
+    word = {s.id: plain(s.term) for s in statements if s.term.strip()}
+    found = set()
+    for b in bearings.bearings:
+        if b.role != "once" or b.every:
+            continue
+        on = {word[thing] for thing in b.on if thing in word}
+        for table in tables:
+            of = [w for w in on if table in read.get(w, ())]
+            if len([w for w in of if not any(o != w and o in w for o in of)]) > 1:
+                found.add(b.statement)
+    of_rows = [s for s in statements if s.id in found]
+    return _given([s for s in of_rows if not says(f"{s.text}\n{s.evidence.quote}")], said)
 
 
 def rulings(statements: Sequence[DocumentStatement]) -> list[str]:

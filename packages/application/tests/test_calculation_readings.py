@@ -2590,6 +2590,92 @@ def test_a_grade_is_read_with_what_its_page_says_is_given_none(reader, monkeypat
     assert given == {words[0][0]: [words[2][1], way]}
 
 
+# Three figures of the moves, and how one drawn twice is counted.
+TWICE = {
+    "en": (("Far", "Steep", "Slow"), "A sketch drawn twice of one path is one sketch."),
+    "ko": (("원거리", "급경사", "저속"), "한 길을 두 번 그린 약도는 한 장으로 본다."),
+    "ja": (("遠距離", "急勾配", "低速"), "一つの道を二度描いた略図は一枚とみなす。"),
+}
+
+
+def drawn_twice(reader: CalculationReader, lang: str, *on: str) -> list[DocumentDefinition]:
+    """The guide states the three and the rule, placed on those `on` names, and each word was
+    first read, in part, of the moves."""
+    words, rule = TWICE[lang]
+    ruled(reader, "guide", {rule: words[0]}, role="once")
+    page = load_analysis(reader.files, "p", "guide", 1)
+    assert page is not None
+    [*_, last] = page.statements
+    page.statements = [
+        last.model_copy(
+            update={"id": w, "kind": "metric", "term": w, "text": definition(w).meaning}
+        )
+        for w in words
+    ] + [last]
+    save_analysis(reader.files, page)
+    key = bearings_key("p", "guide", 1)
+    kept = DocumentBearings.model_validate_json(reader.files.get_json(key))
+    kept.bearings[0].on = [*on]
+    reader.files.put_json(key, kept.model_dump_json())
+    return [said(word, partial=left("condition"), candidate_id=word) for word in words]
+
+
+@pytest.mark.parametrize("lang", TWICE)
+def test_how_rows_that_repeat_are_counted_is_told_of_each_figure_of_those_rows(
+    reader, monkeypatch, lang
+):
+    """2026-12-28: the rule was placed on seven of the figures that count some rows, and the
+    eighth counted each one that repeats."""
+    (far, steep, slow), rule = TWICE[lang]
+    given = rules_given(monkeypatch)
+    each = drawn_twice(reader, lang, far, steep)
+    reader(KNOWN, each, registered(each))
+    assert given == {far: [rule], steep: [rule], slow: [rule]}
+    # Placed on one figure it may be of that alone.
+    given.clear()
+    each = drawn_twice(reader, lang, far)
+    reader(KNOWN, each, registered(each))
+    assert rule not in given.get(slow, []) + given.get(steep, [])
+
+
+def test_what_was_first_read_of_nothing_is_read_again_with_what_is_ruled_of_its_rows(
+    reader, monkeypatch
+):
+    (far, steep, slow), rule = TWICE["en"]
+    each = drawn_twice(reader, "en", far, steep)
+    third = said(slow, formula="Slow = distance > 5", candidate_id=slow)
+    asked: list[tuple[str, list[str]]] = []
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules):
+        asked.append((d.word, [r.says for r in rules]))
+        return held_over(d, "5")
+
+    monkeypatch.setattr(module.dc, "read", read)
+    records = registered([*each[:2], third])
+    reader(KNOWN, [*each[:2], third], records)
+    assert [rule in rules for word, rules in asked if word == slow] == [False, True]
+    # What was read is kept by what it was read with: the next registration asks nothing.
+    asked.clear()
+    [*_, found] = reader(KNOWN, [*each[:2], third], records)
+    assert asked == [] and found.calculation.held == held_over(third, "5").held
+
+
+def test_what_is_ruled_of_the_rows_of_one_table_is_not_told_of_another_s(reader, monkeypatch):
+    (far, steep, slow), rule = TWICE["en"]
+    given = rules_given(monkeypatch)
+    each = drawn_twice(reader, "en", far, steep)
+    rest = {**left("condition"), "table": "dw.rests"}
+    each[2] = said(slow, partial=rest, candidate_id=slow)
+    known = snapshot(
+        [
+            table(name, [column("distance", "double", "measure")])
+            for name in ("dw.moves", "dw.rests")
+        ]
+    )
+    reader(known, each, registered(each))
+    assert given == {far: [rule], steep: [rule], slow: []}
+
+
 def test_the_figures_come_first_then_the_words_and_last_what_a_sentence_says_whole(
     reader, monkeypatch
 ):

@@ -18,10 +18,12 @@ from core.documents.definition_rules import (
     Rule,
     limits_said,
     rules_limiting,
+    rules_of_rows,
     rules_on,
     rules_saying,
     words_changed,
 )
+from core.documents.given_rules import plain
 from core.documents.model import DocumentStatement, Evidence, StatementShape
 from core.knowledge.document_definitions import (
     DocumentDefinition,
@@ -389,6 +391,84 @@ def test_what_else_is_ruled_by_a_limit_taken_from_a_rule_is_a_rule_of_the_same_r
     # What is given already is said once.
     assert [r.says for r in rules_limiting(each, limits, [each[4].text])] == [*found[:2], found[3]]
     assert rules_limiting(each, set(), []) == []
+
+
+# Three figures of the stays, one of the guests, and how what is handed out twice is counted.
+TWICE = {
+    "en": (
+        ("Late stay", "Dear stay", "Short stay", "Loyal guest"),
+        "A wristband handed out twice to one guest is one wristband.",
+    ),
+    "ko": (
+        ("늦은 숙박", "비싼 숙박", "짧은 숙박", "단골 손님"),
+        "한 손님에게 두 번 준 손목띠는 하나로 본다.",
+    ),
+    "ja": (
+        ("遅い宿泊", "高い宿泊", "短い宿泊", "常連の客"),
+        "一人の客に二度渡した腕輪は一つとみなす。",
+    ),
+}
+
+
+def twice(
+    lang: str,
+    *on: str,
+    tables: tuple[str, ...] = ("hotel.stays",),
+    says: str = "",
+    quote: str | None = None,
+    said_already: tuple[str, ...] = (),
+    **bearing: Any,
+) -> list[Rule]:
+    """The rules of the rows of `tables` on a page that defines those words, its rule placed on
+    `on` of them: each word but the last was read of the stays."""
+    words, rule = TWICE[lang]
+    each = [said(n, "definition", f"{word}: -.", word) for n, word in enumerate(words)]
+    each.append(said(9, "rule", says or rule, quote=quote))
+    read = {plain(word): {"hotel.stays"} for word in words[:3]}
+    read[plain(words[3])] = {"hotel.guests"}
+    placed = bears(Bearing(statement="s9", on=on, **{"role": "once", **bearing}))
+    names = definitions_said(HOTEL, words)
+    return rules_of_rows(each, placed, read, tables, names, said_already)
+
+
+@pytest.mark.parametrize("lang", TWICE)
+def test_how_rows_that_repeat_are_counted_is_ruled_of_every_figure_of_those_rows(lang):
+    """2026-12-28: such a rule was placed on seven of the figures that count some rows and not
+    on an eighth, which counted each one that repeats."""
+    words, rule = TWICE[lang]
+    assert twice(lang, "s0", "s1") == [Rule(rule)]
+    assert twice(lang, "s0", "s1", tables=("hotel.beds", "hotel.stays")) == [Rule(rule)]
+    # Of other rows than those it is of, and of one figure, which it may be of alone.
+    assert twice(lang, "s0", "s1", tables=("hotel.guests",)) == []
+    assert twice(lang, "s0") == twice(lang) == twice(lang, "s0", "s3") == []
+    # One whose words name what it is of, as the page says it or as it was read.
+    named = f"{words[0]}: {rule}"
+    assert twice(lang, "s0", "s1", says=named) == twice(lang, "s0", "s1", quote=named) == []
+    # What is given already is not said again.
+    assert twice(lang, "s0", "s1", said_already=(f"- {rule}",)) == []
+
+
+@pytest.mark.parametrize(
+    "more", [{"role": "counts"}, {"role": "belongs"}, {"role": None}, {"on": [], "every": True}]
+)
+def test_a_rule_of_another_kind_or_of_everything_is_none_of_the_rows_alone(more):
+    on = more.pop("on", ["s0", "s1"])
+    assert twice("en", *on, **more) == []
+
+
+def test_a_figure_and_what_is_made_of_it_are_not_two_figures_a_rule_is_of():
+    words = [*TWICE["en"][0][:1], "Late stay share"]
+    each = [said(n, "definition", f"{word}: -.", word) for n, word in enumerate(words)]
+    each.append(said(9, "rule", TWICE["en"][1]))
+    read = {plain(word): {"hotel.stays"} for word in [*words, "Dear stay"]}
+
+    def found(*on: str) -> list[Rule]:
+        of = bears(Bearing(statement="s9", on=on, role="once"))
+        return rules_of_rows(each, of, read, ["hotel.stays"], definitions_said(HOTEL, words), [])
+
+    assert found("s0", "s1") == []
+    each.append(said(2, "definition", "Dear stay: -.", "Dear stay"))
+    assert found("s0", "s1", "s2") == [Rule(TWICE["en"][1])]
 
 
 def test_the_limits_of_a_calculation_are_those_a_rule_of_it_says_and_its_words_do_not():
