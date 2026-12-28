@@ -125,12 +125,15 @@ _NO_RESULT = (
     "the current question."
 )
 _NO_RESULT_SINCE = (
-    "The person asked this after previous_answer and it produced no result. If the current "
-    "question goes on from this request, retain what it asked too (its conditions, its period, "
-    "its breakdown, its unit), except where the person changed them in their replies or the "
-    "current question; where it changed previous_answer, write its change and the current "
-    "question's as one edit of that answer. If the current question goes back to previous_answer "
-    "or asks something new, take nothing from this request."
+    "The person asked this after previous_answer and got no answer to it. That was the service's "
+    "doing: the person took nothing back, and the current question follows this request. Where the "
+    "current question leaves unsaid what it counts or of which rows, it goes on from here: keep "
+    "what this request asked (its conditions, its period, its breakdown, its unit) beside what "
+    "the current question changes, and where this request changed previous_answer, write both "
+    "changes as one edit of that answer. That this request had no answer is no reason to leave a "
+    "part of it out: what the data cannot give is refused again. Take nothing from it only where "
+    "the current question says itself what it counts and can be read alone, or goes back to what "
+    "previous_answer showed."
 )
 
 
