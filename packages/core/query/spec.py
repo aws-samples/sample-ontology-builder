@@ -1196,6 +1196,10 @@ class ConditionTree(BaseModel):
     )
     # The one row kept of each thing (OneRow), of a definition the code placed.
     one_row: SkipJsonSchema[OneRow | None] = Field(default=None, exclude_if=_unset)
+    # That the thing the row is of has such rows elsewhere, or rows that come to so much (RowsIn),
+    # as one condition among others (definition table cond.thing_rows): what puts a thing in a
+    # class by its own rows, or keeps it by either of two of them. Of a definition the code placed.
+    thing_rows: SkipJsonSchema[RowsIn | None] = Field(default=None, exclude_if=_unset)
     # The rows a condition a person defined in this conversation keeps, by its id
     # (query/held.py): expanded by the code as Expression.definition is.
     definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
@@ -1210,7 +1214,7 @@ class ConditionTree(BaseModel):
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
-    def _one_node(self) -> Self:
+    def _one_node(self, info: ValidationInfo) -> Self:
         kinds = [
             bool(self.all_of),
             bool(self.any_of),
@@ -1220,6 +1224,7 @@ class ConditionTree(BaseModel):
             self.figure is not None,
             self.definition is not None,
             self.one_row is not None,
+            self.thing_rows is not None,
         ]
         if sum(kinds) != 1:
             raise PydanticCustomError(
@@ -1229,6 +1234,8 @@ class ConditionTree(BaseModel):
             )
         if self.within is not None and self.definition is None:
             raise PydanticCustomError("condition_within", "within is said beside a definition")
+        if self.thing_rows is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("thing_rows_server_only", "thing_rows is server-issued")
         return self
 
     @property
@@ -1239,10 +1246,11 @@ class ConditionTree(BaseModel):
 
 def condition_leaves(
     c: Condition | ConditionTree,
-) -> Iterator[Condition | NumbersCompared | ColumnsCompared | MeasureCompare | OneRow]:
+) -> Iterator[Condition | NumbersCompared | ColumnsCompared | MeasureCompare | OneRow | RowsIn]:
     """Every leaf of a condition (itself, when it is one), in order: a held definition not
     yet expanded holds none, and the conditions a row kept of each thing is picked among
-    (OneRow.among) are that leaf's own, not conditions on the row."""
+    (OneRow.among), or that the rows its thing has elsewhere hold (thing_rows), are that
+    leaf's own, not conditions on the row."""
     if isinstance(c, Condition):
         yield c
     elif c.compared is not None:
@@ -1253,6 +1261,8 @@ def condition_leaves(
         yield c.figure
     elif c.one_row is not None:
         yield c.one_row
+    elif c.thing_rows is not None:
+        yield c.thing_rows
     else:
         for inner in c.items:
             yield from condition_leaves(inner)

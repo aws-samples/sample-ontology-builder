@@ -704,6 +704,33 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # on the date. Beside a breakdown by a part of the bucketed date, no figure is read along time and
 # no bucket is filled: not covered.
 
+# D62 (definition table cond.thing_rows) Among the conditions on a row may be one that asks of the
+# thing the row is of, its subject, what a rows_in asks (D8): that it has, or has not
+# (present=false), such rows in a table, or rows there that come to so much (D29, D56). It stands
+# wherever a condition on a row does (D36): as one of several of which one is enough, in a none_of,
+# of one figure alone, and in a breakdown's labels (D38), which so put each row in the class its
+# thing is in. What a thing's rows come to is of all of them that the condition itself reads (by
+# its own conditions and its days), never of those the question keeps besides: the class of a thing
+# is the same whatever is asked of its rows. The limit is on the number D56 makes, of one aggregate
+# of a column too. A thing of no rows there has a count of 0 and no other figure, so that
+# present=false of so many or more is what keeps those of fewer, and it is in no class told by
+# another figure. Of a row of no thing (a key with a NULL, D8) nothing of the kind is known: a group
+# holds by Kleene's AND, OR and NOT, as with the one row kept of each thing (D60), every other
+# condition as true or false as it is, and a row it is not known of is kept by none, a none_of
+# neither. It has no label where no branch holds of it: `otherwise` is of the rows every branch is
+# known not to hold of. Not covered: of the rows of an inner query (D20), of those another table's
+# rows are chosen by (a rows_in's, a picked date's), in the steps of a funnel, in a case a number is
+# chosen by, or beside every one of the things of a list (D45).
+# D63 (definition table thing_rows.bucket) What it asks may be of one day, week or month of the
+# thing at a time: of its rows there whose `date` is in the bucket (`grain`) that is `after` buckets
+# after the one of the counted row's own date (`of`), the same one with 0. What they come to is then
+# of those alone: a thing is in one class in March and may be in another in April, and a row is in
+# the one of its own month. Every row there is read, whatever period is asked: a period keeps the
+# rows counted, and a month it begins or ends inside is a whole month still. A row there of no date
+# is in no bucket, and of a counted row of none it is not known. A daily snapshot's state would be
+# added up once for each day of the bucket (I8): refused, but for the bucket of its one day. Not
+# covered: a range of days (D19).
+
 # D64 (definition table cond.moment) A condition may write a time of day beside its day (from
 # 2026-07-31 09:00 to 18:00). It asks a TIMESTAMP, or a text of the time role, for the moment it
 # says, and what the row writes is read as one too: they are never compared as text.
@@ -1272,6 +1299,8 @@ class Data:
         self.kept_one: dict[str, dict[int, bool | None]] = {}
         # D57: the tables the figures of the question asked of these rows count.
         self.among: frozenset[str] = frozenset()
+        # D62: the question whose rows are read.
+        self.asking: Any = None
         self.tables: dict[str, TableKnowledge] = {t.id: t for t in snapshot.tables}
         self.rows: dict[str, list[dict]] = {}
         for t in snapshot.tables:
@@ -2105,6 +2134,8 @@ def _tree_holds(data: Data, table_id: str, row: dict, tree: contract.ConditionTr
         raise Undefined("condition.grain", "a group's figure where rows are chosen")
     if tree.one_row is not None:
         return _one_row_holds(data, table_id, row, tree.one_row)
+    if tree.thing_rows is not None:
+        return _thing_rows_hold(data, table_id, row, tree.thing_rows)
     held = [condition_holds(data, table_id, row, x) for x in tree.items]
     if tree.all_of:
         return False if False in held else None if None in held else True
@@ -2721,6 +2752,7 @@ def _with_trees(spec: QuerySpec) -> QuerySpec:
         own = _with_trees(asked)
         said = {"measures": own.measures, "filters": own.filters}
         spec = spec.model_copy(update={"over": spec.over.model_copy(update=said)})
+    _thing_rows_placed(spec)
     if not _treed(spec.measures, spec.filters) and not any(d.labels for d in spec.dimensions):
         return spec
     for d in spec.dimensions:
@@ -4681,6 +4713,119 @@ class Presence:
         return k in self.keys
 
 
+class ThingRows(Presence):
+    """D62, D63: what a condition on a row asks of the thing it is of. One aggregate of a column is
+    the number made of that one figure (D56), and what the rows come to may be of one bucket of the
+    thing's days."""
+
+    def __init__(self, ctx: Context, counted: str, rows_in: RowsIn):
+        if rows_in.start_days is not None or rows_in.end_days is not None:
+            raise uncovered("plan.unplanned", "a range of days of a thing's rows")
+        h = rows_in.having
+        if h is not None and h.aggregation != "made":
+            one = contract.RowsFigure(aggregation=h.aggregation, column=h.column)
+            made = {"aggregation": "made", "column": None, "figures": [one]}
+            rows_in = rows_in.model_copy(update={"having": h.model_copy(update=made)})
+        super().__init__(ctx, counted, rows_in)
+
+    def _own_period(self, ctx: Context, other: str) -> Range | None:
+        r = self.rows_in
+        if r.having is None or not r.date or r.period is not None:
+            return super()._own_period(ctx, other)
+        return None
+
+    def _having_days(self, ctx: Context, other: str) -> None:
+        """D63 (I8): the rows of a bucket are of several days, but for a bucket of one."""
+        r = self.rows_in
+        if r.date:
+            one = r.grain == "day" and r.date == snapshot_day(self.data.table(other))
+            days = Range(TODAY, TODAY) if one else Range(date.min, date.max)
+            ctx = replace(ctx, period=days)
+        super()._having_days(ctx, other)
+
+    def _made_to(self, other: str, kept: list[dict], theirs: Callable[[dict], tuple]) -> set:
+        r = self.rows_in
+        if not r.date:
+            return super()._made_to(other, kept, theirs)
+        if r.of is None:
+            raise Undefined("rows_in.of", "date without of")
+        if r.of.table != self.counted:
+            raise uncovered("rows_in.of_elsewhere")
+        self.data.column(other, r.date)
+        self.data.column(self.counted, r.of.column)
+
+        def in_its_bucket(row: dict) -> tuple:
+            d = day(row.get(r.date))
+            return (*theirs(row), None if d is None else bucket(d, r.grain))
+
+        return super()._made_to(other, kept, in_its_bucket)
+
+    def of(self, row: dict) -> bool | None:
+        r = self.rows_in
+        if r.having is None or not r.date:
+            return super().of(row)
+        k, d = self.mine(row), day(row.get(r.of.column))
+        if None in k or d is None:
+            return None
+        return (*k, shift(bucket(d, r.grain), r.grain, r.after)) in self.keys
+
+
+def _thing_rows(node: Any) -> Iterator[RowsIn]:
+    """D62: each such condition anywhere in a spec, or in a part of one."""
+    if isinstance(node, contract.ConditionTree) and node.thing_rows is not None:
+        yield node.thing_rows
+    if isinstance(node, BaseModel):
+        for name in type(node).model_fields:
+            yield from _thing_rows(getattr(node, name))
+    elif isinstance(node, list):
+        for x in node:
+            yield from _thing_rows(x)
+
+
+def _thing_rows_placed(spec: QuerySpec) -> None:
+    """D62: each stands among the conditions of the question's own rows, of a figure's or of a
+    label's (an inner query's are that question's), and not where it is not covered."""
+    asked = list(_thing_rows(spec.model_copy(update={"over": None})))
+    if not asked:
+        return
+    whens = [b.when for d in spec.dimensions if d.labels for b in d.labels.branches]
+    trees = [*spec.filters, *(c for m in spec.measures for c in m.filters), *whens]
+    here = [x for c in trees for x in _leaves_of_things(c)]
+    listed = any(d.fill and not d.time_grain for d in spec.dimensions)
+    if len(here) != len(asked) or spec.over is not None or listed:
+        raise uncovered("plan.unplanned", "a thing's rows asked here")
+
+
+def _leaves_of_things(c: Written) -> Iterator[RowsIn]:
+    if isinstance(c, contract.ConditionTree):
+        if c.thing_rows is not None:
+            yield c.thing_rows
+        for x in c.items:
+            yield from _leaves_of_things(x)
+
+
+def _thing_rows_hold(data: Data, table_id: str, row: dict, r: RowsIn) -> bool | None:
+    """D62: whether the row's thing has, or has not, such rows; None of a row of no thing."""
+    ctx = data.asking
+    read = ctx.__dict__.setdefault("thing_rows", {})
+    key = (table_id, r.model_dump_json())
+    if key not in read:
+        read[key] = ThingRows(ctx, table_id, r)
+    there = read[key].of(row)
+    return None if there is None else there is r.present
+
+
+def _row_label(ctx: Context, table_id: str, row: dict, labels: contract.Labels) -> str | None:
+    """D38: the label of the first branch that holds on the row, else `otherwise`; none where a
+    branch asks of the row's thing what is not known of it (D62)."""
+    ctx.data.asking = ctx
+    held = [condition_holds(ctx.data, table_id, row, b.when) for b in labels.branches]
+    if True in held:
+        return labels.branches[held.index(True)].label
+    of_things = any(True for b in labels.branches for _ in _leaves_of_things(b.when))
+    return None if of_things and None in held else labels.otherwise
+
+
 _HAVING: dict[str, Callable[[Any, float], bool]] = {
     "=": lambda a, b: a == b,
     "!=": lambda a, b: a != b,
@@ -4732,6 +4877,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     rows_in -> gaps over what is left (D13). The period (the reporting range, 2) is applied
     later, bucket by bucket, so lookbacks can read before it."""
     data, spec = ctx.data, said_of(ctx.data, ctx.spec, f.table)
+    data.asking = ctx
     period_on = f.time if ctx.period is not None else None
     bucketed = _bucketed(ctx, f.table, f.grouped_on)
     if f.table in ctx.of_days:
@@ -5419,10 +5565,7 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         # D38: the label of the first branch whose condition holds on the row, else
         # otherwise (else none: a group of none).
         assert d.labels is not None
-        return next(
-            (b.label for b in d.labels.branches if condition_holds(data, f.table, c.row, b.when)),
-            d.labels.otherwise,
-        )
+        return _row_label(ctx, f.table, c.row, d.labels)
     if dr.kind == "rows_in":
         p = presence[id(dr)].of(c.row)
         return None if p is None else ("있음" if p else "없음")
