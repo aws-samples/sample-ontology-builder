@@ -494,3 +494,12 @@ One case, 802e2aeff52cee99 above: a median of every order's fee. The middle of a
 of orders is now half the sum of the two in the middle, so the question is answered here and
 not left to another path (`plan.unplanned` before). An order with no fee is one of the orders,
 and its 0 is among the values whose middle is taken (`roster.every`). No other case changed.
+
+## Changed for a calendar of the rows beside a figure's own conditions (spine.beyond)
+
+One case, 0bf7f61154b81742: an amount of the events of one kind and the number of events of any,
+by month and by kind, of a table whose first day was never measured. It was refused
+(`plan.unplanned`), because the calendar was said to be of the rows that a figure counts. It is
+of the question's rows, whichever of them a figure's own conditions keep, so it is one calendar
+for both figures. A month and kind of other events only has the amount 0. The explain holds the
+condition within the sum, and the calendar is noted as the rows' own (`period.spine_from_rows`).

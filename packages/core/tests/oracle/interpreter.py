@@ -176,13 +176,13 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # D9 (decided, §2.3 coverage and buckets) The calendar of a time bucket dimension, with
 # fill or not: every bucket of the question's period; with no period, every bucket of
 # the range the figures' tables cover (earliest_partition to the newest day; not known:
-# from the first to the last bucket with rows). A bucket the data covers holds 0 for
-# sum, count and count_distinct and NULL otherwise (D6); a bucket of the period the
-# data does not cover is NULL (and a note). With other dimensions, each of their groups
-# (those with rows in the period) has every bucket. A figure read along time reads that
-# calendar. Its answer rows (empty.zero, 2026-12-08 user ruling, news_7) are the
-# buckets each group has rows in, as GROUP BY keeps them, cut after the figures read
-# along time; with fill, every bucket of it. A calendar walked because a derived figure
+# from the first to the last bucket with rows of the question, whichever of them a figure's own
+# conditions keep). A bucket the data covers holds 0 for sum, count and count_distinct and NULL
+# otherwise (D6); a bucket of the period the data does not cover is NULL (and a note). With other
+# dimensions, each of their groups (those with rows in the period) has every bucket. A figure
+# read along time reads that calendar. Its answer rows (empty.zero, 2026-12-08 user ruling,
+# news_7) are the buckets each group has rows in, as GROUP BY keeps them, cut after the figures
+# read along time; with fill, every bucket of it. A calendar walked because a derived figure
 # reads back (previous, moving_average, change_rate with no other) adds no row before
 # the period. A group only the lookback holds is no answer row (the compiler names it in
 # a note). A bucket none of whose days the question's conditions on that date keep is no
@@ -7352,8 +7352,7 @@ def aggregated_answer(ctx: Context) -> Answer:
         if any(d.blank for d in spec.dimensions):
             left_empty = {thing for thing in things if thing not in keys}
         keys.update(dict.fromkeys(things, True))
-    first = (  # with no period, the calendar's first bucket: of the figures' rows, else of
-        # the question's (the buckets between the two are BEFORE, read either way)
+    first = (  # with no period, the calendar's first bucket: the first of the answer's rows
         min((k[t_i] for k, r in keys.items() if r and k[t_i] is not None), default=None)
         or min((k[t_i] for k in keys if k[t_i] is not None), default=None)
         if t_i is not None
@@ -7367,8 +7366,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             calendar = buckets(ctx.period.start, ctx.period.end, grain)
         else:
             # D9: the range the figures' tables cover; not known, from the first to the
-            # last bucket with a figure's rows (the buckets out to the question's rows
-            # beside them are optional).
+            # last bucket with rows of the question (its groups, §2.3 rule 1).
             seen = sorted(k[t_i] for k, req in keys.items() if req and k[t_i] is not None)
             every = sorted(k[t_i] for k in keys if k[t_i] is not None)
             starts = [coverage_start(data.table(f.table)) if dated(f) else None for f in groups_of]

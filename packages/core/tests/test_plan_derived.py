@@ -198,14 +198,25 @@ def test_a_running_total_adds_up_the_answer_s_rows_alone(by):
     ]
 
 
-def test_a_calendar_of_the_rows_own_buckets_beside_a_figure_s_own_conditions_is_unplanned():
-    # Of no measured first day, the calendar is the buckets of the rows a figure counts;
-    # a figure's own conditions keep the groups of the question's rows, of more buckets.
+def test_a_calendar_of_the_rows_own_buckets_is_of_every_row_whatever_a_figure_counts():
+    # Of no measured first day, the calendar is the buckets of the question's rows: those a
+    # figure's own conditions leave out are of months and kinds of the answer too, of 0.
     only_a = TOTAL.model_copy(
         update={"filters": [Condition(table="x.events", column="kind", op="=", value="A")]}
     )
     asked = spec([only_a, ROWS], [month(), KIND], period=None)
-    assert refused(asked).code == "plan.unplanned"
+    got, said = answer(asked)
+    assert got == [
+        (date(2026, 1, 1), "A", 100.0, 1),
+        (date(2026, 1, 1), "B", 0, 1),
+        (date(2026, 2, 1), "A", 10.0, 1),
+        (date(2026, 3, 1), "A", 30.0, 1),
+        (date(2026, 3, 1), "C", 0, 1),
+    ]
+    assert not said
+    filled, _ = answer(spec([only_a], [month(fill=True), KIND], period=None))
+    held = {("A", 1): 100.0, ("A", 2): 10.0, ("A", 3): 30.0}
+    assert filled == [(date(2026, m, 1), k, held.get((k, m), 0)) for m in (1, 2, 3) for k in "ABC"]
 
 
 def test_the_calendar_is_shown_filled_or_not():

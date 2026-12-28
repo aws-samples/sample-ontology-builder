@@ -59,7 +59,6 @@ from core.query.plan.date_parts import (
 from core.query.plan.errors import Unsupported
 from core.query.plan.lower_relations import COMPARED_UNKNOWN, LOOKBACK_ONLY
 from core.query.plan.nodes import (
-    AggMeasure,
     Aggregate,
     AnyInPeriod,
     Beside,
@@ -736,14 +735,6 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
             else:
                 rows = _meet(spec, combined, base.keys, axis, reads_from=start)
             question_start = first
-    if start is None and len(base.keys) > 1:
-        # A calendar of the rows' own buckets is of the rows a figure counts; a figure's
-        # own conditions keep the groups of the question's rows, whose buckets are more.
-        conditioned = next(
-            (m for m in _aggregated(base.rows) if m.own or m.presence or m.window), None
-        )
-        if conditioned is not None:
-            raise Unsupported("plan.unplanned", field=f"{conditioned.measure.source}.filters")
     groups = tuple(k.name for k in base.keys if k is not axis)
     # A calendar of the rows (no first day measured, or none asked): a figure read back
     # from its first bucket reads the buckets before it, which no row holds and its data
@@ -1173,11 +1164,6 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
         # How many groups had a compared figure of no value known, carried last.
         carried = (*carried, COMPARED_UNKNOWN)
     return Project(input=rel, outputs=tuple(outputs), carried=carried), keys
-
-
-def _aggregated(rows: Relation) -> list[AggMeasure]:
-    """The figures the rows below aggregate."""
-    return [m for n in walk_own(rows) if isinstance(n, Aggregate) for m in n.measures]
 
 
 def _period_columns(rows: Relation) -> list[BoundColumn]:

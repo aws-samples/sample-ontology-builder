@@ -464,3 +464,34 @@ def test_a_day_no_count_was_taken_is_unknown_and_one_nothing_is_of_is_none(of, d
     out = differ(SHELVES, spec, ON_SHELVES)
     assert out.kind == "match", (out.kind, out.detail, out.refusal, out.undefined)
     assert [row[-2:] for row in sorted(out.actual)] == each
+
+
+# ---- a bucket of rows, none of them a figure's own ------------------------------------
+
+OVER_3 = [Condition(table=ORDERS, column="amount", op=">", value="3")]
+
+
+def two_shops() -> dict:
+    """Orders of shop a in two of the weeks measured, of b in the one between and one far past."""
+    held = [(7, "a", 7, 1.0), (7, "a", 22, 4.0), (7, "b", 14, 2.0), (8, "b", 12, 8.0)]
+    return {ORDERS: [(*[date(2026, m, d)] * 2, shop, amount) for m, shop, d, amount in held]}
+
+
+def test_the_weeks_of_a_table_of_no_first_day_are_of_all_its_rows():
+    """Where the first day was never measured the calendar is of the question's rows. A figure's
+    own conditions neither shorten it nor take a week or a shop away."""
+    known = orders(newest_date="2026-07-25")
+    figures = [total(filters=OVER_3), total("count", filters=OVER_3), total("avg", filters=OVER_3)]
+    got = answered(asked(*figures, dimensions=by("week", "placed", "shop")), two_shops(), known)
+    assert got == {
+        ("2026-07-06", "a"): (0, 0, None),
+        ("2026-07-13", "b"): (0, 0, None),
+        ("2026-07-20", "a"): (4.0, 1, 4.0),
+        ("2026-08-10", "b"): (8.0, 1, 8.0),
+    }
+    every = by("week", "placed", "shop", fill=True)
+    filled = answered(asked(figures[1], dimensions=every), two_shops(), known)
+    weeks = ["07-06", "07-13", "07-20", "07-27", "08-03", "08-10"]
+    counted = {("2026-07-20", "a"), ("2026-08-10", "b")}
+    held = {(f"2026-{week}", shop) for week in weeks for shop in "ab"}
+    assert filled == {key: (int(key in counted),) for key in held}

@@ -39837,12 +39837,177 @@
     "rewrite": true
    },
    "expect": {
-    "refusal": {
-     "code": "plan.unplanned",
-     "params": {
-      "field": "measures[0].filters"
-     },
-     "text": "measures[0].filters: 이 모양은 새 컴파일러가 아직 계산하지 않습니다."
+    "head": [],
+    "notes": [
+     {
+      "code": "period.spine_from_rows",
+      "params": {
+       "tables": "events"
+      },
+      "text": "events: 데이터가 언제부터 있는지 아직 재지 않아, 기간은 질문 기간(없으면 행이 있는 기간)의 구간마다 셌습니다. 재고 나면 데이터가 덮는 구간만 셉니다."
+     }
+    ],
+    "basis": [],
+    "explain": "Sort keys: d0 asc nulls last, d1 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last, d1 asc nulls last\n      Project outputs: d0 DATE, d1 VARCHAR, m0 DOUBLE, m1 BIGINT\n        Observed rows: the buckets each group has rows in  <- dimensions[0]\n          TimeSpine bucket: month(d0); buckets: first~last; groups: d1; empty: m0: 0, m1: 0\n            Project outputs: d0 DATE, d1 VARCHAR, m0 DOUBLE, m1 BIGINT\n              Aggregate grain: d0=month(x.events.day) <- dimensions[0]; d1=x.events.kind <- dimensions[1]; measures: m0=sum(x.events.amount) by x.events.day [x.events.kind = A] <- measures[0]; m1=count(*) by x.events.day <- measures[1]\n                Scan table: x.events; days: notsnapshot; reads: x.events",
+    "explain_json": {
+     "node": "Sort",
+     "source": [],
+     "keys": [
+      "d0 asc nulls last",
+      "d1 asc nulls last"
+     ],
+     "first": "the row read beyond those shown",
+     "input": {
+      "node": "Limit",
+      "source": [],
+      "n": 1001,
+      "offset": 0,
+      "input": {
+       "node": "Sort",
+       "source": [],
+       "keys": [
+        "d0 desc nulls last",
+        "d1 asc nulls last"
+       ],
+       "input": {
+        "node": "Project",
+        "source": [],
+        "outputs": [
+         {
+          "name": "d0",
+          "label": "월",
+          "type": "DATE",
+          "value": "d0"
+         },
+         {
+          "name": "d1",
+          "label": "종류",
+          "type": "VARCHAR",
+          "value": "d1"
+         },
+         {
+          "name": "m0",
+          "label": "합계",
+          "type": "DOUBLE",
+          "value": "m0"
+         },
+         {
+          "name": "m1",
+          "label": "건수",
+          "type": "BIGINT",
+          "value": "m1"
+         }
+        ],
+        "input": {
+         "node": "Observed",
+         "source": [
+          "dimensions[0]"
+         ],
+         "rows": "the buckets each group has rows in",
+         "input": {
+          "node": "TimeSpine",
+          "source": [],
+          "bucket": "month(d0)",
+          "buckets": "first~last",
+          "groups": [
+           "d1"
+          ],
+          "empty": [
+           "m0: 0",
+           "m1: 0"
+          ],
+          "input": {
+           "node": "Project",
+           "source": [],
+           "outputs": [
+            {
+             "name": "d0",
+             "label": "월",
+             "type": "DATE",
+             "value": "d0"
+            },
+            {
+             "name": "d1",
+             "label": "종류",
+             "type": "VARCHAR",
+             "value": "d1"
+            },
+            {
+             "name": "m0",
+             "label": "합계",
+             "type": "DOUBLE",
+             "value": "m0"
+            },
+            {
+             "name": "m1",
+             "label": "건수",
+             "type": "BIGINT",
+             "value": "m1"
+            }
+           ],
+           "input": {
+            "node": "Aggregate",
+            "source": [],
+            "grain": [
+             {
+              "name": "d0",
+              "column": "x.events.day",
+              "grain": "month",
+              "source": [
+               "dimensions[0]"
+              ]
+             },
+             {
+              "name": "d1",
+              "column": "x.events.kind",
+              "source": [
+               "dimensions[1]"
+              ]
+             }
+            ],
+            "measures": [
+             {
+              "name": "m0",
+              "label": "합계",
+              "aggregation": "sum",
+              "target": "x.events.amount",
+              "additivity": "additive",
+              "source": [
+               "measures[0]"
+              ],
+              "filters": [
+               "x.events.kind = A"
+              ],
+              "time": "x.events.day"
+             },
+             {
+              "name": "m1",
+              "label": "건수",
+              "aggregation": "count",
+              "target": "*",
+              "additivity": "additive",
+              "source": [
+               "measures[1]"
+              ],
+              "time": "x.events.day"
+             }
+            ],
+            "input": {
+             "node": "Scan",
+             "source": [],
+             "table": "x.events",
+             "days": "notsnapshot",
+             "reads": [
+              "x.events"
+             ]
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
     }
    },
    "features": [
