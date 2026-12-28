@@ -1502,8 +1502,9 @@ def test_what_is_read_is_each_value_what_it_means_and_the_texts_the_question_was
     spec["measures"][1]["expression"]["mapped"]["otherwise"] = 1
     model = _writer(spec)
     answer(ASKED, known, client=model, model_id="m", run_sql=_run(), today=T)
-    [reading, *again] = model.readings
-    assert again == []  # read once of a question, though its next writing reads it so again
+    [reading, again] = model.readings
+    # Read once more, the very same, before the writing that reads it so again is refused.
+    assert again == reading
     body = json.loads(reading["messages"][0]["content"][0]["text"])
     column = "grade, review grade"
     assert body["readings"] == [
@@ -1557,7 +1558,7 @@ def test_a_reading_that_gives_nothing_or_fails_leaves_the_number_no_one_s():
         found = answer(
             ASKED, _ruled(IN_WORDS), client=model, model_id="m", run_sql=_run(executed), today=T
         )
-        assert len(model.calls) == 2 and len(model.readings) == 1 and executed == []
+        assert len(model.calls) == len(model.readings) == 2 and executed == []
         assert found.status == "not_answerable"
         assert found.fallthrough[0].kind == "told.mapping_unsourced"
 
@@ -1569,3 +1570,78 @@ def test_a_number_a_text_pairs_the_value_with_otherwise_is_not_read():
         model_id="m", run_sql=_run(), today=T,
     )  # fmt: skip
     assert len(model.calls) == 2 and model.readings == []
+
+
+class Missing:
+    """The reading of numbers said in words, which finds them given from its `found`th on."""
+
+    def __init__(self, writer, found: int) -> None:
+        self.writer, self.found = writer, found
+
+    def converse(self, **request):
+        said = self.writer.converse(**request)
+        for block in said["output"]["message"]["content"]:
+            if block["toolUse"].get("name") == TOOL and len(self.writer.readings) < self.found:
+                block["toolUse"]["input"] = {"given": []}
+        return said
+
+
+@pytest.mark.parametrize("found", [2, 3])
+def test_a_number_missed_once_is_looked_for_again_before_its_query_is_refused(found):
+    """A writer told that no one gives a number writes it again, as a document does say it: the
+    texts are read a second time, and only then is the person asked for it."""
+    known, given = _ruled(IN_WORDS), _says("counts double", "one graded B as it is")
+    model = _writer(_mapped_spec(DOUBLED), given=given)
+    got = answer(ASKED, known, client=Missing(model, found), model_id="m", run_sql=_run(), today=T)
+    writer = _writer(_sql(_weighted(DOUBLED)), given=given)
+    direct = _directly(ASKED, Missing(writer, found), known=known)
+    for made, asked in ((got, model), (direct, writer)):
+        assert len(asked.calls) == len(asked.readings) == 2
+        assert (made.status == "answered") == (found == 2)
+
+
+def test_a_number_missed_twice_is_not_looked_for_by_the_path_after():
+    """Two readings of the texts are all one question gives a number, on whichever path."""
+    known = _ruled(IN_WORDS)
+    model, writer = _writer(_mapped_spec(DOUBLED)), _writer(_sql(_weighted(DOUBLED)))
+    run = _run()
+    found = answer(
+        ASKED, known, client=model, model_id="m", run_sql=run, today=T,
+        later=[
+            Path(
+                engine="direct",
+                run=lambda q, s, p: answer_directly(
+                    q, s, client=writer, model_id="m", run_sql=run, today=T
+                ),
+            )
+        ],
+    )  # fmt: skip
+    assert len(model.readings) == 2 and writer.readings == []
+    assert len(writer.calls) == 2 and found.status == "needs_clarification"
+
+
+def test_the_texts_are_read_twice_for_a_number_at_most_and_what_one_reading_finds_stays_found():
+    """Once as a query is first written with it, and once more as it is written again by a
+    writer told that no one gives it: each value of a number may be found by either."""
+    a, b = ("grade", "A", 2.0), ("grade", "B", 2.0)
+    finds = [{a: True, b: False}, {a: False, b: True}]
+    asked: list[list[str]] = []
+
+    def reader(unsourced_, given):
+        asked.append(given)
+        return finds[len(asked) - 1]
+
+    sql = _weighted({"A": 2, "B": 2})
+    with told_with([], [ASKED]):
+
+        def no_ones(again: bool) -> list:
+            return told_unsourced([], sql, KNOWN, reader, again)
+
+        assert [len(no_ones(False)), len(asked)] == [1, 1]
+        assert [len(no_ones(False)), len(asked)] == [1, 1]  # as another path's first writing
+        assert [len(no_ones(True)), len(asked)] == [0, 2]
+        assert [len(no_ones(True)), len(asked)] == [0, 2]
+    finds[1], asked[:] = {a: False, b: False}, []
+    with told_with([], [ASKED]):
+        assert [len(no_ones(again)) for again in (False, True, True)] == [1, 1, 1]
+        assert len(asked) == 2

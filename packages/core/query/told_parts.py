@@ -341,9 +341,13 @@ _answered: ContextVar[tuple[_Answered, ...]] = ContextVar("told_answered", defau
 # its conversation. What a number a query reads a value as may be said by (_unsourced).
 _asked: ContextVar[tuple[str, ...]] = ContextVar("told_asked", default=())
 # The numbers a query of this question reads values as that a model read the texts given for
-# (given_numbers), and whether one gives it: each read once, on whichever path.
+# (given_numbers), and whether one gives it: each read once, on whichever path, and one found
+# given by none a second time before a query written again with it is refused (_no_ones).
 _numbers_read: ContextVar[dict[value_mappings.NumberRead, bool] | None] = ContextVar(
     "told_numbers", default=None
+)
+_read_twice: ContextVar[set[value_mappings.NumberRead] | None] = ContextVar(
+    "told_numbers_twice", default=None
 )
 
 
@@ -388,10 +392,11 @@ def told_with(
         )
     )
     said = _asked.set(tuple(a for a in asked if a.strip()))
-    numbers_read = _numbers_read.set({})
+    numbers_read, read_twice = _numbers_read.set({}), _read_twice.set(set())
     try:
         yield
     finally:
+        _read_twice.reset(read_twice)
         _numbers_read.reset(numbers_read)
         _asked.reset(said)
         _answered.reset(token)
@@ -1530,29 +1535,41 @@ def _no_ones(
     definitions: Sequence[Told],
     snapshot: KnowledgeSnapshot | None,
     reader: Reader | None,
+    again: bool = False,
 ) -> list[Unheld]:
     """Each of `mappings` whose numbers nothing given says: in figures (value_mappings), nor
     in words, as `reader` reads the texts for those not read yet of this question (one a
-    text pairs with another number is that text's to say, not read)."""
+    text pairs with another number is that text's to say, not read). `again`: of a query
+    written once more by a writer told that no one gives them, whose answer ends here. One
+    reading of the texts misses a number they do give now and then (that a bill is due after
+    30 days, beside the 60 a club has), and the person was asked what every value counts as:
+    so those found given by none are read a second time, once."""
     if not mappings:
         return []
     given = _given(definitions, snapshot)
     own = [*_asked.get(), *(d.words for d in definitions if not d.document)]
-    remembered = _numbers_read.get()
+    remembered, second = _numbers_read.get(), _read_twice.get()
     known = remembered if remembered is not None else {}
+    twice = second if second is not None else set()
 
     def lacking() -> list[value_mappings.Unsourced]:
         said = {reading for reading, is_given in known.items() if is_given}
         return value_mappings.unsourced(mappings, given, snapshot, said, own)
 
+    def unread(reading: value_mappings.NumberRead) -> bool:
+        return reading not in known or (again and reading not in twice)
+
     found = lacking()
-    unread = [
+    asked = [
         u
         for u in found
-        if not u.moved and any(r not in known for n in u.missing for r in u.mapping.readings(n))
+        if not u.moved and any(unread(r) for n in u.missing for r in u.mapping.readings(n))
     ]
-    if reader is not None and unread:
-        known |= reader(unread, given)
+    if reader is not None and asked:
+        for reading, is_given in reader(asked, given).items():
+            if reading in known:
+                twice.add(reading)
+            known[reading] = is_given or known.get(reading, False)
         found = lacking()
     return _unsourced_held(found)
 
@@ -1562,17 +1579,18 @@ def unsourced(
     sql: str,
     snapshot: KnowledgeSnapshot | None = None,
     reader: Reader | None = None,
+    again: bool = False,
 ) -> list[Unheld]:
     """Each value mapping `sql` holds whose numbers nothing given says (_no_ones)."""
-    return _no_ones(value_mappings.sql_mappings(sql), definitions, snapshot, reader)
+    return _no_ones(value_mappings.sql_mappings(sql), definitions, snapshot, reader, again)
 
 
 def spec_unsourced(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, reader: Reader | None = None
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, reader: Reader | None = None, again: bool = False
 ) -> list[Unheld]:
-    """Each value mapping an answerable spec reads whose numbers nothing given says."""
+    """Each value mapping an answerable spec reads whose numbers nothing given says (_no_ones)."""
     mappings = value_mappings.spec_mappings(spec) if spec.answerable else []
-    return _no_ones(mappings, in_hand(snapshot), snapshot, reader) if mappings else []
+    return _no_ones(mappings, in_hand(snapshot), snapshot, reader, again) if mappings else []
 
 
 def sql_unheld(snapshot: KnowledgeSnapshot, sql: str, reader: Reader | None = None) -> list[Unheld]:

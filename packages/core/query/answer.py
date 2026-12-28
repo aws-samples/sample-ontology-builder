@@ -1393,10 +1393,11 @@ def _spec_path(
     def spend(more: dict[str, int]) -> None:
         result.tokens = _added(result.tokens, more)
 
-    def no_ones(spec: QuerySpec) -> list[told_parts.Unheld]:
-        """The column's values `spec` reads as numbers no one gave (told_parts)."""
+    def no_ones(spec: QuerySpec, again: bool = False) -> list[told_parts.Unheld]:
+        """The column's values `spec` reads as numbers no one gave (told_parts); `again`: as
+        written once more by a writer told so."""
         reader = given_numbers.reader(client, model_id, state.snapshot, spend)
-        return told_parts.spec_unsourced(state.snapshot, spec, reader)
+        return told_parts.spec_unsourced(state.snapshot, spec, reader, again)
 
     def refused_via() -> tuple[Answer, Fallthrough | None]:
         assert state.via_refused is not None
@@ -2004,7 +2005,7 @@ def _spec_path(
                     unsaid_spent = 1
                     state = replace(state, readings=state.readings + 1)
                 continue
-        if not authored.replayed and (still := no_ones(spec)):
+        if not authored.replayed and (still := no_ones(spec, again=True)):
             # Read again and still reading values as numbers no one gave: never computed so.
             # A later path, writing its own query, is held to the same (told_parts).
             column = told_parts.column_said(still[0], state.snapshot)

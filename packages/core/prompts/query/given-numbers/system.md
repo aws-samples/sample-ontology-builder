@@ -1,7 +1,7 @@
-A query reads the values of a column as numbers: how much each one counts, or what an
-amount is multiplied by because of it. For each one listed under `readings`, find what
-number the `texts` give it, and answer through the `record_given` tool with one item for
-every reading, in their order.
+A query reads the values of a column as numbers: how much each one counts, what an amount
+is multiplied by because of it, or the rate, the charge or the number of days it sets. For
+each one listed under `readings`, find what number the `texts` give it, and answer through
+the `record_given` tool with one item for every reading, in their order.
 
 A reading is one value of a column (`value`, with what the catalog says it `means`; null is
 every value not in `listed`) and the number the query reads it `as`, which may be wrong or
@@ -14,6 +14,10 @@ made up. Each text is [id, words].
 - A text that says this of some values alone leaves every other as it is. The same words
   then give 1 to each other value, and to the reading of those not listed: "a child counts
   as a quarter of an adult" gives 1 to a pensioner too.
+- Where a text gives that same thing a number for all, or for all but those another text
+  names, that number is the one of each other value and of those not listed, not 1: "a bill
+  is due after 30 days" and "a club has 60" give 60 to a club and 30 to every other payer,
+  whose words are the first text's. A number a text gives to something else is no value's.
 - A text may give one value several numbers, each for a use of its own: a member counts as
   1 and a guest as 0, so a member's fee is multiplied by 0.8 and a guest's by 1 gives the
   member 1 and 0.8, and the guest 0 and 1. Give them all.
