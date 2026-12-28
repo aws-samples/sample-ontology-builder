@@ -298,22 +298,28 @@ def test_it_is_heard_where_what_it_asks_is_in_what_is_new(reader, monkeypatch, l
 def test_the_rules_it_stands_by_are_told_as_they_are_numbered_with_the_new_ones(
     reader, monkeypatch
 ):
-    """Its second rule is in it, and its first left to what is asked: with one more before them,
-    those are the third and the second."""
+    """Its first rule is left to what is asked, its second is in it, and its third, what the word
+    is of two nights, is left though it was asked of that: with one more before them, those are
+    the second, the third and the fourth."""
     counts, nights = "Only what is told by candle is one.", "It is of the night it is told."
-    d, name = figure(), LINES["en"][2]
+    d, name, of_two = figure(), LINES["en"][2], "That of two nights is both added up."
     lines, struck = listing(name, "guide"), LINES["en"][3]
     ruled(reader, "guide", {struck: name, nights: d.word, counts: d.word}, lines.meaning)
     analysis = load_analysis(reader.files, "p", "guide", 1)
     [its_own] = [s for s in analysis.statements if s.term == d.word]
     its_own.text = its_own.evidence.quote = d.meaning
+    more = its_own.model_copy(update={"id": "s9", "text": of_two}, deep=True)
+    more.evidence.quote = of_two
+    analysis.statements.append(more)
     save_analysis(reader.files, analysis)
-    given = in_turn(monkeypatch, by_code(d, "R", carried=[1, 2], asked=[1]), asks(carried=[]))
+    first = by_code(d, "R", carried=[1, 2, 3], asked=[1, 3], left_again=[3])
+    given = in_turn(monkeypatch, first, asks(carried=[]))
     [found, _] = reader(TILL, [d, lines], registered([d, lines]))
-    assert given == [[nights, counts], [struck, nights, counts]]
+    assert given == [[nights, counts, of_two], [struck, nights, counts, of_two]]
     held = found.calculation
     assert held.held is not None
-    assert ([r.says for r in held.in_it], [r.says for r in held.not_in_it]) == ([counts], [nights])
+    assert [r.says for r in held.in_it] == [counts]
+    assert [r.says for r in held.not_in_it] == [nights, of_two]
 
 
 NEW_RULE = {
