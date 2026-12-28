@@ -55,7 +55,13 @@ test('every Athena connection offers current or external AWS accounts', async ({
   ]) {
     await dialog.getByRole('button', { name: new RegExp(method!) }).click();
     await expect(dialog.getByRole('button', { name: /현재 AWS 계정/ })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: /다른 AWS 계정/ })).toBeVisible();
+    const other = dialog.getByRole('button', { name: /다른 AWS 계정/ });
+    await expect(other).toBeVisible();
+    // What a choice means stands under its name.
+    const name = (await other.locator('strong').boundingBox())!;
+    const caption = (await other.locator('span').boundingBox())!;
+    expect(caption.y).toBeGreaterThanOrEqual(name.y + name.height);
+    expect(caption.x).toBeCloseTo(name.x, 0);
     await dialog.getByRole('button', { name: /현재 AWS 계정/ }).click();
     await expect(dialog.getByLabel('IAM 역할 ARN')).toHaveCount(0);
     await expect(dialog.getByText('External ID', { exact: true })).toHaveCount(0);

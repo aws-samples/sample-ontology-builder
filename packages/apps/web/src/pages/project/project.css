@@ -924,6 +924,11 @@
   text-align: left;
 }
 
+/* Without a mark (which account to connect to), the caption stands under its name. */
+.connect-method:not(:has(> svg)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .connect-method svg {
   grid-row: span 2;
   color: var(--brand);
