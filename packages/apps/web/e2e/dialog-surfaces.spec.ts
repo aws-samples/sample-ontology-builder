@@ -183,6 +183,44 @@ for (const width of [768, 390]) {
   });
 }
 
+test('at 1024px a document takes the place of its list, its pages as readable as what was read', async ({
+  page,
+  request,
+}) => {
+  const name = 'Tablet document';
+  const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+  try {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await documents(page, id);
+    await page.goto(`/projects/${id}?open=documents`);
+    const row = page.getByRole('button', { name: /policy\.md/ }).first();
+    await row.click();
+    const panel = page.locator('.documents-detail-panel');
+    await expect(panel.getByText('A policy from the original document.')).toBeVisible();
+    await expect(row).toBeHidden();
+    // Side by side, neither squeezed: beside the list, the pages were 50px wide here.
+    const pages = (await panel.locator('.document-viewer').boundingBox())!;
+    const read = (await panel.locator('.document-analysis').boundingBox())!;
+    expect(pages.width).toBeGreaterThan(400);
+    expect(read.width).toBeGreaterThanOrEqual(380);
+    expect(read.x).toBeGreaterThan(pages.x + pages.width);
+    expect(Math.abs(read.y - pages.y)).toBeLessThanOrEqual(1);
+    const cut = await panel
+      .locator('.viewer-tools button')
+      .evaluateAll((all) => all.filter((button) => button.scrollWidth > button.clientWidth).length);
+    expect(cut).toBe(0);
+    await panel.getByRole('button', { name: '문서 닫기', exact: true }).click();
+    await expect(row).toBeVisible();
+    // With room for both (from 1241px), the list stays beside the document.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await row.click();
+    await expect(panel).toBeVisible();
+    await expect(row).toBeVisible();
+  } finally {
+    await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+  }
+});
+
 test('resizing under a modal keeps an opaque frozen backdrop and resumes on close', async ({
   page,
   request,

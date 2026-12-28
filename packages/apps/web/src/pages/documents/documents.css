@@ -1390,9 +1390,8 @@
 }
 
 /* No room for a document beside its list: it takes the list's place, whole, and its close
-   gives the list back. One scroll there: the page, then what was read from it. The close
-   is the panel's and not the scroll's, so it is in reach however far down one has read. */
-@media (max-width: 900px) {
+   gives the list back. Beside the list its pages had 50px at 1024px. */
+@media (max-width: 1240px) {
   .dialog.sources-modal.sources-modal-stage[open] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -1408,6 +1407,14 @@
 
   .documents-detail-panel {
     grid-column: 1;
+  }
+}
+
+/* Narrower still, the pages and what was read from them stand in one column: one scroll,
+   the page first. The close is the panel's and not the scroll's, so it is in reach however
+   far down one has read. */
+@media (max-width: 900px) {
+  .documents-detail-panel {
     padding: 0;
   }
 
