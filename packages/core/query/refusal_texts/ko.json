@@ -91,6 +91,7 @@
   "filter.one_value": "조건 {{column}} {{op}}에는 값을 하나만 씁니다.",
   "filter.value_type": "조건 값 {{value}}이(가) {{column}}의 타입({{type}})에 맞지 않습니다.",
   "filter.value_unchecked": "조건 {{table}}.{{column}}의 값 {{values}}이(가) 무엇의 코드인지 지식에서 확인하지 못해 계산하지 않았습니다. 이름은 {{name_table}}의 {{name_column}}에 있으니, 코드 대신 이름으로 물어 주세요.",
+  "filter.value_zone": "조건 값 {{value}}에 시차가 적혀 있습니다. {{column}}에는 시각이 시간대 없이 적혀 있으니 그 컬럼에 적힌 대로의 시각을 시차 없이 적으세요(예: 2026-07-31 09:00:00).",
   "funnel.fields": "퍼널에는 {{fields}}을(를) 함께 쓰지 않습니다.",
   "funnel.filter_table": "퍼널의 조건은 단계 테이블의 컬럼에만 겁니다: {{table}}.",
   "funnel.step_filter": "{{step}}: 단계의 조건은 그 단계 테이블({{table}})의 컬럼에 겁니다.",

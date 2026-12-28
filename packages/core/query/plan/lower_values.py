@@ -6,7 +6,7 @@ the rows of a period, a time bucket, a predicate as §2.3 reads it: the compleme
 
 import re
 from collections.abc import Callable, Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from sqlglot import exp
@@ -36,9 +36,11 @@ from core.query.plan.expression import (
     numbers_kind,
     scale_of,
 )
+from core.query.plan.moments import moment_text, names_times, names_zone
 from core.sqltree import (
     cast,
     compact_day,
+    compact_instant,
     fragment,
     iso_day,
     iso_instant,
@@ -100,7 +102,7 @@ def typed(kind: str, value: str) -> exp.Expr:
     if kind.startswith("date"):
         return cast(string(value), "DATE")
     if kind.startswith("timestamp"):
-        return cast(string(value), "TIMESTAMP")
+        return _instant_literal(kind, value)
     return string(value)
 
 
@@ -162,9 +164,15 @@ def compare(p: BoundPredicate, ref: exp.Expr) -> exp.Expr:
     if p.op == "is not null":
         return exp.not_(exp.Is(this=ref.copy(), expression=exp.Null()))
     if p.op in _POSITIVE:
-        positive = compare(BoundPredicate(p.column, _POSITIVE[p.op], p.values), ref)
+        of = BoundPredicate(p.column, _POSITIVE[p.op], p.values)
+        # A text that writes no day, or no time, is a row of no value, as one of none is.
+        read = _text_days(of, ref)
+        if read is None:
+            read = _text_instants(of, ref)
+        none = ref if read is None else read.this
+        positive = compare(of, ref)
         return exp.paren(
-            exp.or_(exp.Is(this=ref.copy(), expression=exp.Null()), exp.not_(exp.paren(positive)))
+            exp.or_(exp.Is(this=none.copy(), expression=exp.Null()), exp.not_(exp.paren(positive)))
         )
     kind = p.column.type
     if (whole := _whole_days(p, ref)) is not None:
@@ -263,48 +271,41 @@ def _text_days(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
     return ops[p.op](this=this, expression=literals[0])
 
 
-# An ISO time a condition writes: its day, its time of day to the second or below, and
-# its zone (Z, an offset from UTC, or none: UTC's, as the stored text's).
-_INSTANT = re.compile(
-    r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?"
-)
-_INSTANT_OPS = ("between", "=", "in", "<", "<=", ">", ">=")
-
-
-def _utc(m: re.Match[str]) -> str:
-    """An ISO time literal as the UTC instant the stored text writes (no zone): one given
-    with an offset moved to UTC (2026-07-31T00:00:00+09:00 is 2026-07-30 15:00:00)."""
-    written = f"{m.group(1)}T{m.group(2)}"
-    zone = m.group(3)
-    if not zone or zone == "Z":
-        return written.replace("T", " ")
-    if ":" not in zone:
-        zone = f"{zone[:3]}:{zone[3:]}"
-    moment = datetime.fromisoformat(written + zone).astimezone(UTC)
-    return moment.strftime("%Y-%m-%d %H:%M:%S.%f")[:23]
+# How a text of each form that writes a time is read as the moment it says.
+_AS_INSTANT = {"iso_time": iso_instant, "compact_time": compact_instant}
 
 
 def _text_instants(p: BoundPredicate, ref: exp.Expr) -> exp.Expr | None:
-    """§2.3: a condition of times of day on a text column written as ISO times compares
-    instants, both sides read as TIMESTAMPs (iso_instant), never as text: '2026-07-31
-    00:00:30' against 2026-07-31T00:00:10Z as strings compares ' ' with 'T', and a bound
-    is kept to its second (a range read as its whole day counted 5, not 3). A literal
-    with an offset is its UTC instant (a +09:00 day read as UTC's counted 2, not 3); every
-    value of a list is one of its instants (= or in).
-    None: not such a condition."""
-    if p.column.form != "iso_time" or p.op not in _INSTANT_OPS or not p.values:
+    """Definition table cond.moment: a condition of times of day on a text time column compares
+    moments, both sides read as TIMESTAMPs, never as text: '2026-07-31 00:00:30' against
+    2026-07-31T00:00:10Z as strings compares ' ' with 'T', and against 20260731000010 '-' with
+    '0', before every time of its year. A bound is kept to its second (a range read as its whole
+    day counted 5, not 3). None: not such a condition (a rule's value on a text of no one form is
+    the text the column holds)."""
+    read = _AS_INSTANT.get(p.column.form or "")
+    if read is None or not names_times(p.op, p.values):
         return None
-    found = [_INSTANT.fullmatch(v) for v in p.values]
-    if not all(found):
-        return None
-    literals = [cast(string(_utc(m)), "TIMESTAMP(3)") for m in found if m is not None]
-    this = iso_instant(ref)
+    this, literals = read(ref), [_instant_literal("timestamp", v) for v in p.values]
     if p.op == "between":
         return exp.Between(this=this, low=literals[0], high=literals[1])
     if p.op == "in" or (p.op == "=" and len(literals) > 1):
         return exp.In(this=this, expressions=literals)
     ops = {"=": exp.EQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
     return ops[p.op](this=this, expression=literals[0])
+
+
+def _instant_literal(kind: str, value: str) -> exp.Expr:
+    """A day or a time as a literal of a TIMESTAMP (moments.moment_text): to the microsecond where
+    it says one (to the millisecond, 23:59:59.999999 is the next day's midnight), and at UTC where
+    both it and the column's type say a zone."""
+    try:
+        text = moment_text(value)
+    except ValueError:
+        text = value  # a rule's, as the knowledge holds it
+    to = "TIMESTAMP(6)" if len(text.partition(".")[2]) > 3 else "TIMESTAMP"
+    if "zone" in kind and names_zone(value):
+        return cast(string(f"{text} UTC"), f"{to} WITH TIME ZONE")
+    return cast(string(text), to)
 
 
 _DAY_OPS = ("between", "=", "in", "<=", ">")

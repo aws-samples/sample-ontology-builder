@@ -83,6 +83,7 @@ def _ran(db, sql: str) -> list:
 
 def loaded(snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]):
     db = duckdb.connect()
+    db.execute("SET TimeZone = 'UTC'")  # Athena's session, not this machine's
     for table in snapshot.tables:
         db.execute(f'CREATE SCHEMA IF NOT EXISTS "{table.database}"')
         columns = ", ".join(

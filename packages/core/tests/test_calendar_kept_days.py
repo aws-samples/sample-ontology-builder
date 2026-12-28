@@ -237,25 +237,22 @@ def test_the_interpreter_reads_the_definition_alike(asked):
     assert found.kind == "match", found
 
 
-def test_a_value_written_in_another_form_than_the_column_s_lays_every_bucket():
-    """Text is compared as text: '20260724' is no day of a column writing 2026-07-24, so
-    no row is left out and every bucket asked to fill is the rows'."""
-    assert _days(answered(_asked(_day("!=", "20260724"), fill=True))) == [
-        21,
-        22,
-        23,
-        24,
-        25,
-        26,
-        27,
-    ]
-    assert _days(answered(_asked(_day("!=", "2026-07-24"), fill=True), "compact")) == list(
-        range(21, 28)
-    )
-    # A day of no rows is laid as the calendar's (0), not left out as if the value named it.
+def test_a_day_written_without_marks_is_the_one_a_column_writes_with_them():
+    """cond.moment: '20260724' asked of a column writing 2026-07-24 is that day, its rows left out
+    and its bucket none: not a text its rows differ from, each of them."""
+    assert _days(answered(_asked(_day("!=", "20260724"), fill=True))) == [21, 22, 23, 25, 26, 27]
+    # Nor is a day of no rows laid as the calendar's, a 0 of what was left out.
     to_29th = (date(2026, 7, 21), date(2026, 7, 29))
     found = answered(_asked(_day("!=", "20260729"), period=to_29th, fill=True))
-    assert _days(found) == list(range(21, 30)) and found[-1][1] == 0
+    assert _days(found) == list(range(21, 29))
+
+
+def test_a_value_with_marks_lays_every_bucket_of_a_column_writing_none():
+    """The day's rows are left out, as the column writes it; the calendar reads no day of the
+    condition, and lays that one too."""
+    found = answered(_asked(_day("!=", "2026-07-24"), fill=True), "compact")
+    assert _days(found) == list(range(21, 28))
+    assert [row[1] for row in found if row[1] == 0] == [found[3][1]]
 
 
 def test_a_value_no_calendar_has_lays_every_bucket():

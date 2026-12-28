@@ -28,9 +28,12 @@ Each case is drawn on its own (date_draws):
 - stepped: a funnel's steps, rows within days of another date or while something ran;
 - across: figures of two tables side by side, one's or both's of the days asked;
 - gap: the time since the row before of one guest, of the days asked or by a part of them;
-- no_part: a value a part can never be, or a range whose end is before its start.
+- no_part: a value a part can never be, or a range whose end is before its start;
+- moment: a time of day written in a condition (definition table cond.moment), as a person or a
+  column writes one or by another clock, of a time held in each way and of rows that write none.
 """
 
+import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -82,6 +85,7 @@ DATE_CASES = (
     "across",
     "gap",
     "no_part",
+    "moment",
 )
 
 FIRST, LAST = date(2026, 1, 25), date(2026, 4, 6)
@@ -936,6 +940,172 @@ def _no_part_case(c: Chooser, w: World, feats: set[str]) -> dict[str, Any]:
     return {"measures": [figure], "filters": filters}
 
 
+# Texts that write no time, in each of the two forms: a day and something after it, a time by
+# another clock or as no clock says it.
+NO_TIME = {
+    "marked": [
+        "2026-02-01 ",
+        "2026-02-01T",
+        "2026-02-01T06:00:00+09:00",
+        "2026-02-01 06:00:00 UTC",
+        "2026-02-01T24:00:00",
+        "2026-02-01 6:00",
+        "2026-02-01 06:60:00",
+        "2026-02-30 06:00:00",
+    ],
+    "bare": [
+        "20260201 ",
+        "202602010600",
+        "20260201T060000",
+        "20260201240000",
+        "20260201066000",
+        "20260230060000",
+    ],
+}
+SAID_AS = ("blank", "t", "minute", "z", "below", "bare", "hour_24", "ahead")
+AS_DAYS = ("range", "from", "until", "to", "after")  # with their times; "but": days alone
+
+
+def _said_time(c: Chooser, t: datetime, feats: set[str], ahead: float) -> str:
+    """A moment as a condition writes it (an hour 24, its day's midnight): `ahead`, how often by a
+    clock nine hours ahead of UTC."""
+    how = "ahead" if c.chance(ahead) else c.pick(SAID_AS[:-1])
+    if how == "minute" and t.second:
+        how = "blank"
+    feats.add(f"date.moment.said.{how}")
+    match how:
+        case "t":
+            return t.isoformat()
+        case "minute":
+            return f"{t:%Y-%m-%d %H:%M}"
+        case "z":
+            return f"{t.isoformat()}Z"
+        case "below":
+            return f"{t} ".strip() + c.pick([".5", ".999999", ".1234567"])
+        case "bare":
+            return f"{t:%Y%m%d%H%M%S}"
+        case "hour_24":
+            return f"{t.date() - timedelta(days=1)} 24:00:00"
+        case "ahead":
+            return f"{(t + timedelta(hours=9)).isoformat()}+09:00"
+    return str(t)
+
+
+def _moments_held(rows: list[tuple]) -> list[datetime]:
+    """The moments the visits' rows write."""
+    held = []
+    for value in (r[1] for r in rows):
+        digits = value.strftime("%Y%m%d%H%M%S") if isinstance(value, datetime) else str(value)
+        digits = re.sub(r"\D", "", digits)[:14]
+        if len(digits) == 14:
+            held.append(datetime.strptime(digits, "%Y%m%d%H%M%S"))
+    return held
+
+
+def _moment_case(c: Chooser, w: World, feats: set[str]) -> dict[str, Any]:
+    """A time of day in a condition. The visits' texts gain a Z now and then, and lose what they
+    were seen to be written in."""
+    clock = next(f for f in w.features if f.startswith("date.clock.")).rpartition(".")[2]
+    zoned = clock in ("iso", "iso_t") and c.chance(0.4)
+    seen = c.pick(["as written"] * 8 + ["none", "both"]) if clock != "timestamp" else "as written"
+    feats |= {f"date.moment.clock.{clock}{'.z' if zoned else ''}", f"date.moment.seen.{seen}"}
+
+    def stored(value: Any) -> Any:
+        return f"{value}Z" if zoned and re.match(r".{10}[ T]", str(value)) else value
+
+    days_only = c.chance(0.1)  # a text of days alone
+    whole = c.chance(0.6 if days_only else 0.25)
+    but = not (days_only or whole) and c.chance(0.12)
+    held = _moments_held(w.rows[VISITS])
+    rows = [(r[0], stored(r[1]), *r[2:]) for r in w.rows[VISITS]]
+    if clock != "timestamp":
+        odd = NO_TIME["bare" if clock == "compact" else "marked"]
+        rows = [(r[0], c.pick(odd), *r[2:]) if c.chance(0.15) else r for r in rows]
+    w.rows[VISITS] = rows
+    samples = {
+        "as written": [stored(v) for v in _samples(clock)],
+        "none": [],
+        "both": ["2026-02-03 09:30:00", "20260203093000"],
+    }[seen]
+    visits = next(t for t in w.snapshot.tables if t.id == VISITS)
+    columns = [
+        x.model_copy(update={"values": samples}) if x.name == "came_at" else x
+        for x in visits.columns
+    ]
+    tables = [
+        t.model_copy(update={"columns": columns}) if t is visits else t for t in w.snapshot.tables
+    ]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+
+    table, of = c.pick([(VISITS, "came_at")] * 5 + [(SALES, "sold_at")])
+    if days_only:
+        table, of = SALES, "dt"
+    elif table == SALES:
+        held = [r[2] for r in w.rows[SALES] if r[2] is not None]
+
+    def moment() -> datetime:
+        return c.pick(held) if held and c.chance(0.5) else _moment(c)
+
+    if whole:
+        first, last = sorted((_day(c), _day(c)))
+        how = c.pick([k for k in AS_DAYS if not (days_only and k == "range")])
+        feats.add(f"date.moment.days.{how}")
+        start = c.pick([f"{first} 00:00:00", f"{first}T00:00", str(first)])
+        end = c.pick([f"{last} 23:59:59", f"{last}T23:59:59.999", f"{last} 23:59:59.9999999"])
+        op, value = {
+            "range": ("between", [start, c.pick([end, end, str(last)])]),
+            "from": (">=", f"{first} 00:00:00"),
+            "until": ("<", c.pick([f"{last}T00:00:00Z", f"{last - timedelta(days=1)} 24:00:00"])),
+            "to": ("<=", end),
+            "after": (">", end),
+        }[how]
+    elif but:
+        op = c.pick(["!=", "not in"])
+        feats.add("date.moment.days.but")
+        value = str(_day(c)) if op == "!=" else [str(_day(c)) for _ in range(c.int(1, 3))]
+    else:
+        ahead = 0.3 if zoned else 0.04
+        op = c.pick(["=", "!=", "in", "not in", "<", "<=", ">", ">=", "between", "between"])
+        if days_only:
+            op = c.pick(["<", "<=", ">", ">=", "!="])
+        feats.add(f"date.moment.op.{op}")
+        value: Any = _said_time(c, moment(), feats, ahead)
+        if op in ("in", "not in"):
+            value = [_said_time(c, moment(), feats, ahead) for _ in range(c.int(1, 3))]
+            if c.chance(0.3):
+                value = [str(_day(c)), *value]
+                feats.add("date.moment.among_days")
+        elif op == "between":
+            low, high = sorted((moment(), moment()))
+            value = [_said_time(c, low, feats, ahead), _said_time(c, high, feats, ahead)]
+            if c.chance(0.5):
+                end = c.pick([0, 1])
+                value[end] = f"{(low, high)[end]:{c.pick(['%Y-%m-%d', '%Y-%m-%d', '%Y%m%d'])}}"
+                feats.add(f"date.moment.beside_a_day.{('first', 'last')[end]}")
+    asked: Any = Condition(table=table, column=of, op=op, value=value)
+    where = c.pick(["filters", "filters", "own", "any_of", "none_of"])
+    feats.add(f"date.moment.where.{where}")
+    figure = _figure(c, table)
+    beside = Condition(table=table, column=THINGS[table], op="=", value="g1")
+    if where == "own":
+        figure = figure.model_copy(update={"filters": [asked]})
+    elif where in ("any_of", "none_of"):
+        asked = ConditionTree(**{where: [asked, beside]})
+    dimensions = _by(c, table, 0.3)
+    if not dimensions and c.chance(0.4):
+        on = ITS_DAY[table]
+        dimensions = [
+            Dimension(table=table, column=on, time_grain=c.pick(["day", "month"]), label="when")
+        ]
+        feats.add("date.moment.by_time")
+    return {
+        "measures": [figure],
+        "filters": [] if where == "own" else [asked],
+        "dimensions": dimensions,
+        "period": _period(c, table, 0.4),
+    }
+
+
 _CASES = {
     "condition": _condition_case,
     "breakdown": _breakdown_case,
@@ -955,6 +1125,7 @@ _CASES = {
     "across": _across_case,
     "gap": _gap_case,
     "no_part": _no_part_case,
+    "moment": _moment_case,
 }
 
 

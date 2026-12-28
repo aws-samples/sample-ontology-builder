@@ -53,6 +53,7 @@ from core.query.plan.bound import (
     followed_for,
 )
 from core.query.plan.errors import ResolveError, Unsupported
+from core.query.plan.moments import asked
 from core.query.plan.same_rows import Chain, standing_for, together, told_of
 from core.query.spec import (
     Condition,
@@ -655,9 +656,10 @@ def known_column(column: BoundColumn) -> ColumnKnowledge | None:
 
 
 def predicate(column: BoundColumn, op: str, value: str | list[str]) -> BoundPredicate:
-    """A condition as §2.3 reads it, its values checked against the column's type and an
-    exact comparison's each read as the column stores it (definition table
-    cond.stored_value: 'Overdue' of a column holding 'Overdue   ' is that value)."""
+    """A condition as §2.3 reads it, its values checked against the column's type (those of a
+    column of times as it is asked them: definition table cond.moment) and an exact
+    comparison's each read as the column stores it (cond.stored_value: 'Overdue' of a column
+    holding 'Overdue   ' is that value)."""
     if op in ("is null", "is not null"):
         return BoundPredicate(column, op, ())
     if isinstance(value, list):
@@ -673,6 +675,7 @@ def predicate(column: BoundColumn, op: str, value: str | list[str]) -> BoundPred
     if op in _ONE_VALUE and values == ("",):
         raise ResolveError("filter.no_value", column=column.name, op=op)
     if op not in ("like", "not like"):
+        values = asked(column, known_column(column), op, values)
         for v in values:
             _typed_check(column, v)
     if op in EXACT:

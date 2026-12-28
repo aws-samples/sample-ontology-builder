@@ -91,6 +91,7 @@
   "filter.one_value": "The condition {{column}} {{op}} takes only one value.",
   "filter.value_type": "Condition value {{value}} does not match the type of {{column}} ({{type}}).",
   "filter.value_unchecked": "It could not be confirmed what {{values}} codes for in {{table}}.{{column}}, so it was not calculated. The names are in {{name_column}} of {{name_table}}; please ask by the name instead of the code.",
+  "filter.value_zone": "Condition value {{value}} gives an offset from UTC. {{column}} holds its times without a time zone, so write the time as that column shows it, without an offset (for example, 2026-07-31 09:00:00).",
   "funnel.fields": "Do not use {{fields}} together with a funnel.",
   "funnel.filter_table": "Funnel conditions can only filter columns on a step table: {{table}}.",
   "funnel.step_filter": "{{step}}: Apply step conditions to columns in that step's table ({{table}}).",

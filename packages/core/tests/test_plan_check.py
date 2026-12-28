@@ -118,6 +118,7 @@ from test_plan_top_share import KNOWN as TOP_SHARE
 from test_plan_top_share import QUESTION as TOP_SHARE_ASKED
 from test_plan_top_share import REFUSED as TOP_SHARE_REFUSED
 from test_query_semantics import column, snapshot, table
+from test_times_in_conditions import times_refused
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 STICKY_METRICS = _with_metrics()
@@ -1597,6 +1598,8 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, k) for s, k in roster_refused()),
         # A part of a date (test_date_parts.py).
         *(_refusal(s, k) for s, k in parts_refused()),
+        # A time of day beside its day (test_times_in_conditions.py).
+        *(_refusal(s, k) for s, k in times_refused()),
     }
 
 

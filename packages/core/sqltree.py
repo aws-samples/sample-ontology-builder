@@ -73,13 +73,33 @@ def iso_day(ref: exp.Expr) -> exp.Expr:
     return fragment("try(date(substr(CAST(:r AS VARCHAR), 1, 10)))", r=ref)
 
 
+# The texts that write a time whole, by a clock of 24 hours. A day alone, or with a blank, a T, a
+# zone or an offset after it, writes none, though the engine reads each as the day's midnight; nor
+# does a time with an offset, which it reads as if it said none.
+ISO_INSTANT = (
+    r"^\s*([0-9]{4}-[0-9]{2}-[0-9]{2}[ T]([01][0-9]|2[0-3]):[0-5][0-9]"
+    r"(:[0-5][0-9](\.[0-9]+)?)?Z?)\s*$"
+)
+COMPACT_INSTANT = r"^\s*([0-9]{8}([01][0-9]|2[0-3])[0-5][0-9][0-5][0-9])\s*$"
+
+
 def iso_instant(ref: exp.Expr) -> exp.Expr:
     """Text written as an ISO time (2026-07-31T04:58:44.921Z, or with a space, no zone) as
-    a TIMESTAMP to the millisecond; else NULL. Its zone is UTC's or none: one written with
-    an offset is no such text (key_days refuses a condition on it)."""
+    a TIMESTAMP to the microsecond, what is below it cut and never rounded up; else NULL."""
     return fragment(
-        "try(CAST(replace(replace(CAST(:r AS VARCHAR), 'T', ' '), 'Z', '') AS TIMESTAMP(3)))",
+        "try(CAST(replace(replace(substr(regexp_extract(CAST(:r AS VARCHAR), :form, 1), 1, 26),"
+        " 'T', ' '), 'Z', '') AS TIMESTAMP(6)))",
         r=ref,
+        form=string(ISO_INSTANT),
+    )
+
+
+def compact_instant(ref: exp.Expr) -> exp.Expr:
+    """Text written as 20260731045844 as a TIMESTAMP; else NULL."""
+    return fragment(
+        "try(date_parse(regexp_extract(CAST(:r AS VARCHAR), :form, 1), '%Y%m%d%H%i%s'))",
+        r=ref,
+        form=string(COMPACT_INSTANT),
     )
 
 

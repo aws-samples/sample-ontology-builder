@@ -54,6 +54,7 @@ def database(
 ) -> duckdb.DuckDBPyConnection:
     db = duckdb.connect()
     db.execute("SET threads = 1")  # the same rows in the same order on every run (shrinking)
+    db.execute("SET TimeZone = 'UTC'")  # Athena's session, not this machine's
     # DuckDB 1.5's rewrite of `row_number() ... <= 1` into arg_max keeps the wrong row of a
     # group of NULL key (a per-group top 1 gave 2.0 over 3.5): the harness, not the SQL.
     db.execute("SET disabled_optimizers = 'top_n_window_elimination'")

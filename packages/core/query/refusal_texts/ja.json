@@ -91,6 +91,7 @@
   "filter.one_value": "条件{{column}} {{op}}には値を一つだけ指定してください。",
   "filter.value_type": "条件の値{{value}}は{{column}}の型({{type}})に合いません。",
   "filter.value_unchecked": "条件{{table}}.{{column}}の値{{values}}が何のコードか知識で確認できず、計算しませんでした。名前は{{name_table}}の{{name_column}}にあるので、コードではなく名前で質問してください。",
+  "filter.value_zone": "条件の値{{value}}に時差が付いています。{{column}}の時刻はタイムゾーンなしで書かれているので、その列に書かれているとおりの時刻を、時差を付けずに指定してください（例：2026-07-31 09:00:00）。",
   "funnel.fields": "ファネルには{{fields}}を併用できません。",
   "funnel.filter_table": "ファネルの条件は、ステップのテーブルの列にのみ適用できます：{{table}}。",
   "funnel.step_filter": "{{step}}: ステップの条件は、そのステップのテーブル({{table}})の列に指定してください。",

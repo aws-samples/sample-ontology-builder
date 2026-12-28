@@ -34,7 +34,7 @@ from calendar import monthrange
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 from functools import cache, cmp_to_key
@@ -704,6 +704,31 @@ ONE_ROW_WAYS = 64  # how many ways of taking rows alike are tried
 # on the date. Beside a breakdown by a part of the bucketed date, no figure is read along time and
 # no bucket is filled: not covered.
 
+# D64 (definition table cond.moment) A condition may write a time of day beside its day (from
+# 2026-07-31 09:00 to 18:00). It asks a TIMESTAMP, or a text of the time role, for the moment it
+# says, and what the row writes is read as one too: they are never compared as text.
+# What it writes is the time the column's own clock shows, with a blank or a T between, to the
+# minute, the second or below (what is below a microsecond is dropped, of both); or without marks
+# (20260731090000, a day 20260731). An hour 24 is the next day's midnight. A day beside a time in
+# a range is a whole one (§2.3): the range starts at its first moment, or ends with its last. In a
+# list of times one is not covered. A Z says UTC's, as which a time of no zone is read. One with
+# an offset from UTC is another clock's: moved to UTC where the column's times say their zone (its
+# type, or a value it was seen to hold), and refused where they say none, for no one can tell how
+# far apart the two are. What no calendar or clock has is refused.
+# A text is read in the one form its values were seen to be written in, with marks or without: a
+# day and a time by a clock of 24 hours (0 to 23), a blank around them or a Z after. A row's text
+# that is none (a day alone, one with a blank, a T, a zone or words after it, a time with an offset)
+# is a row of no value: neither before a moment nor after one, and one of those a complement keeps
+# (D2). Asked of a text, a range each end of which is its day's first moment (00:00:00, where it
+# starts or where it ends before) or last (23:59:59, or that in nines, where it ends with it) is one
+# of whole days (§2.3). Any other is refused of a text of days alone, and is not covered of one seen
+# to write several forms, another or none.
+# Days are asked of a text for the day it writes first, whatever comes after: a text of a day alone
+# is of it too, and one of no day is a row of no value, which a complement keeps (D2). A question of
+# no period that writes them once with their times (between a day, or its 00:00, and a day, or its
+# 23:59:59; the times with marks and no offset) asks them as its period, as it does a key's day
+# (D4a): days of no data are no value and never 0 (D6).
+
 # D70 (definition table agg.median) A median is the middle of the values its rows hold, a row of
 # no value left out and equal values each counted: of an odd count the middle value, of an even
 # count the mean of the two middle values; of no value, none (D6: over no rows, none). Exact of
@@ -1050,15 +1075,18 @@ def _dated(c: ColumnKnowledge) -> bool:
 
 def _part(value: Any, part: str) -> Any:
     """D61: the part of a row's date, none of no date."""
+    if part not in _TIME_PARTS:
+        d = day(value)
+        return _DAY_PARTS[part](d) if d is not None else None
     moment = instant(value)
     if moment is None:
         return None
-    if part not in _TIME_PARTS:
-        return _DAY_PARTS[part](moment.date())
     if isinstance(value, str):
         written = value.strip()
         if _ISO_DAY.match(written) or _COMPACT_DAY.match(written) or written[11:13] == "24":
             return None  # a day alone writes no time, and no clock an hour 24
+        if written.endswith("Z"):
+            return None  # an hour that says its zone is not the one people there say
     return _TIME_PARTS[part](moment)
 
 
@@ -1518,14 +1546,16 @@ def _refers_kept(data: Data, table_id: str, row: dict, seen: frozenset) -> bool:
 # ======================================================================================
 
 _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$")
+_ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z?$")
 _COMPACT_DAY = re.compile(r"^\d{8}$")
+_DAY_FIRST = re.compile(r"^(\d{4})(-?)(\d{2})\2(\d{2})")
 _COMPACT_TIME = re.compile(r"^\d{14}$")
 
 
 def instant(value: Any) -> datetime | None:
     """A time value as an instant: DATE, TIMESTAMP, or text in the four forms of §3
-    (iso_date, iso_time, compact_date, compact_time)."""
+    (iso_date, iso_time, compact_date, compact_time); a Z after one says UTC's, as which a time
+    of no zone is read (D64)."""
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -1537,7 +1567,7 @@ def instant(value: Any) -> datetime | None:
         if _ISO_DAY.match(text):
             return datetime.fromisoformat(text)
         if _ISO_TIME.match(text):
-            return datetime.fromisoformat(text.replace(" ", "T"))
+            return datetime.fromisoformat(text.replace(" ", "T")).replace(tzinfo=None)
         if _COMPACT_DAY.match(text):
             return datetime(int(text[:4]), int(text[4:6]), int(text[6:]))
         if _COMPACT_TIME.match(text):
@@ -1548,6 +1578,13 @@ def instant(value: Any) -> datetime | None:
 
 
 def day(value: Any) -> date | None:
+    """The day a time value is of; a text's, the one it writes first, whatever comes after."""
+    if isinstance(value, str):
+        m = _DAY_FIRST.match(value)
+        try:
+            return date(int(m[1]), int(m[3]), int(m[4])) if m is not None else None
+        except ValueError:
+            return None
     moment = instant(value)
     return moment.date() if moment else None
 
@@ -1770,6 +1807,247 @@ def holds(
     raise Undefined("filter.op", op)
 
 
+# D64: a day, or a day and a time, as a condition writes one: with marks, or without.
+_SAID = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?"
+    r"(?:Z|([+-])(\d{2})(?::?(\d{2}))?)?)?$"
+)
+_SAID_BARE = re.compile(r"^(\d{4})(\d{2})(\d{2})(?:(\d{2})(\d{2})(\d{2}))?$")
+# D64: a text that writes a time, in each of the two forms, and one that says the zone it is of.
+_ROW_WRITES = {
+    "marked": re.compile(
+        r"^\s*(\d{4})-(\d{2})-(\d{2})[ T]([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?Z?\s*$"
+    ),
+    "bare": re.compile(r"^\s*(\d{4})(\d{2})(\d{2})([01]\d|2[0-3])([0-5]\d)([0-5]\d)\s*$"),
+}
+_SAYS_ZONE = re.compile(r"\d:\d{2}(:\d{2}(\.\d+)?)?\s*(Z|UTC|[+-]\d{2}(:?\d{2})?)$")
+_ASKED_AS = {"!=": "=", "not in": "in"}  # a complement is of what the other op asks
+
+
+@dataclass(frozen=True)
+class Said:
+    """D64: what a condition writes of one end: the moment, at UTC where it is by another clock
+    (None: no calendar or clock has it), whether it is a time and of another clock, and whether
+    it is the last moment of its day."""
+
+    at: datetime | None
+    timed: bool = False
+    elsewhere: bool = False
+    last: bool = False
+
+
+def _clock_time(parts: Sequence[str | None]) -> datetime | None:
+    """D64: the moment that a year, a month, a day, an hour, a minute, a second and what is below it
+    make; None where no calendar or clock has it."""
+    year, month, on, hour, minute, second = (int(x or 0) for x in parts[:6])
+    micro = int((parts[6] or "").ljust(6, "0")[:6])
+    spent = timedelta(hours=hour, minutes=minute, seconds=second, microseconds=micro)
+    if minute > 59 or second > 59 or spent > timedelta(days=1):
+        return None
+    try:
+        return datetime(year, month, on) + spent
+    except ValueError, OverflowError:
+        return None
+
+
+def _said(text: str) -> Said | None:
+    """D64: None: it writes no day."""
+    m = _SAID.match(text)
+    if m is None:
+        bare = _SAID_BARE.match(text)
+        parts = [*bare.groups(), None] if bare is not None else []
+        return Said(_clock_time(parts), parts[3] is not None, False, _last(parts)) if bare else None
+    at, sign = _clock_time(m.groups()[:7]), m.group(8)
+    ahead = timedelta(hours=int(m.group(9) or 0), minutes=int(m.group(10) or 0))
+    if at is not None and sign is not None:
+        try:
+            at = None if ahead >= timedelta(days=1) else at - ahead if sign == "+" else at + ahead
+        except OverflowError:
+            at = None
+    return Said(at, m.group(4) is not None, bool(ahead), _last(m.groups()))
+
+
+def _last(parts: Sequence[str | None]) -> bool:
+    return tuple(parts[3:6]) == ("23", "59", "59") and set(parts[6] or "9") == {"9"}
+
+
+def _seen_writing(t: TableKnowledge, c: ColumnKnowledge) -> tuple[str, bool]:
+    """D64: the one form a text's values were seen to be written in ("marked", "bare": a time;
+    "days", "bare_days": days alone; "another", of a partition; "": several or none seen), and
+    whether any says its zone."""
+    newest = t.latest_partition.get(c.name)
+    seen = [newest] if newest else [v for v in c.values if v]
+    forms = {**_ROW_WRITES, "days": _ISO_DAY, "bare_days": _COMPACT_DAY}
+    form = next((f for f, p in forms.items() if seen and all(p.match(v) for v in seen)), "")
+    return form or ("another" if newest else ""), any(_SAYS_ZONE.search(v) for v in seen)
+
+
+def _text_time(c: ColumnKnowledge) -> bool:
+    return c.role == "time" and c.type.lower().startswith(("string", "varchar", "char"))
+
+
+def _texts(literal: Any) -> list[str]:
+    return [str(v) for v in (literal if isinstance(literal, list) else [literal])]
+
+
+def _times_asked(
+    t: TableKnowledge, c: ColumnKnowledge, op: str, literal: Any
+) -> tuple[Any, list[datetime]]:
+    """D64: what a condition asks of a column of times: its values, those of whole days as days
+    (YYYY-MM-DD), and the moments they are where one of them is a time of day (none: none is)."""
+    op, kind = _ASKED_AS.get(op, op), c.type.lower()
+    held, texts = kind.startswith("timestamp"), _texts(literal)
+    if not (held or _text_time(c)) or op in ("is null", "is not null", "like", "not like"):
+        return literal, []
+    if op == "between" and len(texts) != 2:
+        return literal, []
+    said = [_said(v) for v in texts]
+    form, zoned = ("", "zone" in kind) if held else _seen_writing(t, c)
+
+    def as_days(days: list[date]) -> Any:
+        written = [d.isoformat() for d in days]
+        return written if isinstance(literal, list) else written[0]
+
+    if not all(said) or not any(s.timed for s in said):
+        # No time of day. Days are read of every text (§2.3); what else a text is asked, as text.
+        days = [s.at.date() for s in said if s is not None and s.at is not None]
+        if len(days) == len(said) and form not in ("bare_days", "another"):
+            return as_days(days), []
+        if held:
+            raise Undefined("filter.value_type", f"{c.name}: {texts}")
+        return literal, []
+    if any(s.at is None for s in said):
+        raise Undefined("filter.value_type", f"{c.name}: {texts}")
+    if any(s.elsewhere for s in said) and not zoned:
+        raise Undefined("filter.value_zone", f"{c.name}: {texts}")
+    moments = [s.at for s in said]
+    if op == "in" and not all(s.timed for s in said):
+        raise uncovered("time.days_among_times", f"{c.name}: {texts}")
+    if op == "between" and not said[1].timed:
+        moments[1] = datetime.combine(moments[1], time.max)
+    if held:
+        return literal, moments
+    firsts = {"between": [True, False], ">=": [True], "<": [True], "<=": [False], ">": [False]}
+    if op in firsts and all(
+        not s.elsewhere and (not s.timed or (s.at.time() == time.min if first else s.last))
+        for s, first in zip(said, firsts[op], strict=True)
+    ):
+        return as_days([m.date() for m in moments]), []
+    if form in ("days", "bare_days"):
+        raise Undefined("filter.value_type", f"{c.name}: {texts}")
+    if form not in _ROW_WRITES:
+        raise uncovered("time.text_form", f"{t.id}.{c.name}")
+    return literal, moments
+
+
+def _column_asked(
+    snapshot: KnowledgeSnapshot, c: Condition
+) -> tuple[TableKnowledge, ColumnKnowledge] | None:
+    known = (t for t in snapshot.tables if t.id == c.table)
+    return next(((t, x) for t in known for x in t.columns if x.name == c.column), None)
+
+
+def _with_marks(day: re.Match[str]) -> str:
+    return f"{day[0][:4]}-{day[0][4:6]}-{day[0][6:]}"
+
+
+def _with_period_of_times(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    """D64: the days a question of no period writes once with their times, on a text, as its
+    period."""
+
+    def times(c: Written) -> list[re.Match[str] | None]:
+        """What a condition fixing a text to its values writes, where a time is among it."""
+        if not isinstance(c, Condition) or c.op not in ("=", "in", "between"):
+            return []
+        values = [_COMPACT_DAY.sub(_with_marks, v) for v in _texts(c.value)]
+        of, said = _column_asked(snapshot, c), [_SAID.match(v) for v in values]
+        timed = any(m is not None and m[4] for m in said)
+        return said if timed and of is not None and _text_time(of[1]) else []
+
+    timed = [(c, said) for c in spec.filters if (said := times(c))]
+    if spec.period is not None or len(timed) != 1 or timed[0][0].op != "between":
+        return spec
+    c, said = timed[0]
+    if len(said) != 2 or any(m is None or m[8] for m in said):
+        return spec
+    (first, last), days = said, [day(m[0]) for m in said]
+    opens = {*first.group(4, 5, 6)} <= {None, "00"} and not (first[7] or "").strip("0")
+    closes = last[4] is None or _last(last.groups())
+    if not (opens and closes) or None in days or days[0] > days[1]:
+        return spec
+    of = ColumnRef(table=c.table, column=c.column, via=c.via)
+    return spec.model_copy(
+        update={
+            "filters": [f for f in spec.filters if f is not c],
+            "period": Period(start=days[0], end=days[1], column=of),
+        }
+    )
+
+
+def _of_its_day(t: TableKnowledge, c: ColumnKnowledge, literal: Any) -> bool:
+    """D64: whether a condition asks days of a text that writes more than days."""
+    days = all(map(_ISO_DAY.match, _texts(literal)))
+    return days and _text_time(c) and _seen_writing(t, c)[0] in ("", *_ROW_WRITES)
+
+
+def _own_moment(t: TableKnowledge, c: ColumnKnowledge, value: Any) -> datetime | None:
+    """D64: the moment a row's time is; None of no value and of a text that writes none."""
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo else value
+    m = _ROW_WRITES[_seen_writing(t, c)[0]].match(value) if value is not None else None
+    return _clock_time([*m.groups(), None][:7]) if m is not None else None
+
+
+def column_holds(
+    data: Data, table_id: str, col: ColumnKnowledge, op: str, value: Any, literal: Any
+) -> bool:
+    """A condition on a column, its times of day as D64 reads them, else as `holds` does."""
+    t = data.table(table_id)
+    literal, moments = _times_asked(t, col, op, literal)
+    if not moments:
+        if _of_its_day(t, col, literal) and day(value) is None:
+            value = None
+        return holds(op, col, value, literal, data.readings)
+    if op in _ASKED_AS:
+        return not column_holds(data, table_id, col, _ASKED_AS[op], value, literal)
+    at = _own_moment(t, col, value)
+    if at is None:
+        return False
+    first, last = moments[0], moments[-1]
+    return {
+        "=": at in moments,
+        "in": at in moments,
+        "between": first <= at <= last,
+        "<": at < first,
+        "<=": at <= first,
+        ">": at > first,
+        ">=": at >= first,
+    }[op]
+
+
+def _conditions_in(node: Any) -> Iterator[Condition]:
+    """Every condition on a column a spec writes, wherever it stands."""
+    if isinstance(node, Condition):
+        yield node
+    elif isinstance(node, BaseModel):
+        for name in type(node).model_fields:
+            yield from _conditions_in(getattr(node, name))
+    elif isinstance(node, list):
+        for value in node:
+            yield from _conditions_in(value)
+
+
+def _with_days_asked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    """D64: the spec with its conditions of whole days written in days, as whatever else reads
+    them does (D9); one a column of times can not be asked is refused wherever it is written."""
+    spec = spec.model_copy(deep=True)
+    for c in _conditions_in(spec):
+        of = _column_asked(snapshot, c)
+        if of is not None and c.code_set is None:
+            c.value = _times_asked(*of, c.op, c.value)[0]
+    return spec
+
+
 def condition_holds(data: Data, table_id: str, row: dict, cond: Written) -> bool | None:
     """None: not known of the row, only where one row is kept of each thing (D60)."""
     if isinstance(cond, contract.ConditionTree):
@@ -1786,7 +2064,7 @@ def condition_holds(data: Data, table_id: str, row: dict, cond: Written) -> bool
         if cond.op in (">", ">=", "<", "<=", "like", "not like") and literal == "":
             raise Undefined("filter.value", "empty")
     value = data.value(table_id, row, cond.table, cond.column, cond.via)
-    held = holds(cond.op, col, value, literal, data.readings)
+    held = column_holds(data, cond.table, col, cond.op, value, literal)
     if not held or getattr(cond, "reading", None) != "entries":
         return held
     # D21: none of the entity's rows of the day before holds it.
@@ -1803,7 +2081,7 @@ def condition_holds(data: Data, table_id: str, row: dict, cond: Written) -> bool
         _as_date(other[key]) == before
         and all(other[k] == row[k] for k in entity)
         and kept_by_rules(data, table_id, other)
-        and holds(cond.op, col, other[cond.column], literal, data.readings)
+        and column_holds(data, cond.table, col, cond.op, other[cond.column], literal)
         for other in data.rows[table_id]
     )
 
@@ -5642,8 +5920,10 @@ def _interpret(
     _refuse_windows_of_no_rows(spec)
     _read_sense(snapshot, spec)
     if spec.over is not None:
-        spec = spec.model_copy(update={"over": _key_day(snapshot, spec.over)})
-    spec = _key_day(snapshot, spec)
+        over = _with_period_of_times(snapshot, _key_day(snapshot, spec.over))
+        spec = spec.model_copy(update={"over": over})
+    spec = _with_period_of_times(snapshot, _key_day(snapshot, spec))
+    spec = _with_days_asked(snapshot, spec)
     _refuse_contradictions(snapshot, spec)
     data = Data(snapshot, rows, readings)
     data.among = frozenset(counted_tables(data, spec))

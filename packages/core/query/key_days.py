@@ -155,6 +155,8 @@ def _whole_days(c: Condition) -> tuple[date, date] | None:
     times = [_TIME.match(v) for v in values]
     if c.op in ("=", "in"):
         return days if times[0] is None else None
+    if any(m is None and len(v) not in (8, 10) for m, v in zip(times, values, strict=True)):
+        return None  # a time without marks (20260731220000) is no day alone: the plan compares it
     start, end = times
     return days if _first_moment(start) and _last_moment(end) else None
 

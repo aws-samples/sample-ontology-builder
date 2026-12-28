@@ -4050,6 +4050,215 @@
      ]
     ]
    }
+  },
+  {
+   "name": "moment.of_an_iso_text",
+   "sql": "SELECT v.n, COALESCE(TRY(CAST(REPLACE(REPLACE(SUBSTR(REGEXP_EXTRACT(CAST(t AS VARCHAR), '^\\s*([0-9]{4}-[0-9]{2}-[0-9]{2}[ T]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]+)?)?Z?)\\s*$', 1), 1, 26), 'T', ' '), 'Z', '') AS TIMESTAMP(6))) = CAST(v.said AS TIMESTAMP(6)), FALSE), TRY(CAST(REPLACE(REPLACE(SUBSTR(REGEXP_EXTRACT(CAST(t AS VARCHAR), '^\\s*([0-9]{4}-[0-9]{2}-[0-9]{2}[ T]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]+)?)?Z?)\\s*$', 1), 1, 26), 'T', ' '), 'Z', '') AS TIMESTAMP(6))) IS NULL FROM (VALUES (1, '2026-07-31T04:58:44.921Z', '2026-07-31 04:58:44.921'), (2, '2026-07-31 04:58:44', '2026-07-31 04:58:44'), (3, '2026-07-31T04:58', '2026-07-31 04:58:00'), (4, '  2026-07-31 04:58:44 ', '2026-07-31 04:58:44'), (5, '2026-07-31T23:59:59.9999999', '2026-07-31 23:59:59.999999'), (6, '2026-07-31', NULL), (7, '2026-07-31 ', NULL), (8, '2026-07-31T', NULL), (9, '2026-07-31Z', NULL), (10, '2026-07-31 +09:00', NULL), (11, '2026-07-31T04:58:44+09:00', NULL), (12, '2026-07-31 04:58:44 UTC', NULL), (13, '2026-07-31T24:00:00', NULL), (14, '2026-07-31 4:58', NULL), (15, '2026-07-31 04:58:60', NULL), (16, '2026-02-30 04:58:44', NULL), (17, '2026-07-31  04:58:44', NULL), (18, '12026-07-31 04:58:44', NULL), (19, '20260731045844', NULL), (20, 'n/a', NULL), (21, '', NULL), (22, NULL, NULL)) AS v(n, t, said) ORDER BY 1",
+   "awaiting": "a day and a time written as text (definition table cond.moment): read to the microsecond, what is below it cut, and none of a day alone, of another clock or of another form",
+   "defined": {
+    "rows": [
+     [
+      1,
+      true,
+      false
+     ],
+     [
+      2,
+      true,
+      false
+     ],
+     [
+      3,
+      true,
+      false
+     ],
+     [
+      4,
+      true,
+      false
+     ],
+     [
+      5,
+      true,
+      false
+     ],
+     [
+      6,
+      false,
+      true
+     ],
+     [
+      7,
+      false,
+      true
+     ],
+     [
+      8,
+      false,
+      true
+     ],
+     [
+      9,
+      false,
+      true
+     ],
+     [
+      10,
+      false,
+      true
+     ],
+     [
+      11,
+      false,
+      true
+     ],
+     [
+      12,
+      false,
+      true
+     ],
+     [
+      13,
+      false,
+      true
+     ],
+     [
+      14,
+      false,
+      true
+     ],
+     [
+      15,
+      false,
+      true
+     ],
+     [
+      16,
+      false,
+      true
+     ],
+     [
+      17,
+      false,
+      true
+     ],
+     [
+      18,
+      false,
+      true
+     ],
+     [
+      19,
+      false,
+      true
+     ],
+     [
+      20,
+      false,
+      true
+     ],
+     [
+      21,
+      false,
+      true
+     ],
+     [
+      22,
+      false,
+      true
+     ]
+    ]
+   }
+  },
+  {
+   "name": "moment.of_a_compact_text",
+   "sql": "SELECT v.n, COALESCE(TRY(DATE_PARSE(REGEXP_EXTRACT(CAST(t AS VARCHAR), '^\\s*([0-9]{8}([01][0-9]|2[0-3])[0-5][0-9][0-5][0-9])\\s*$', 1), '%Y%m%d%H%i%s')) = CAST(v.said AS TIMESTAMP(6)), FALSE), TRY(DATE_PARSE(REGEXP_EXTRACT(CAST(t AS VARCHAR), '^\\s*([0-9]{8}([01][0-9]|2[0-3])[0-5][0-9][0-5][0-9])\\s*$', 1), '%Y%m%d%H%i%s')) IS NULL FROM (VALUES (1, '20260731045844', '2026-07-31 04:58:44'), (2, ' 20260731235959 ', '2026-07-31 23:59:59'), (3, '20260731', NULL), (4, '202607310458', NULL), (5, '20260731240000', NULL), (6, '20260731046000', NULL), (7, '20260230045844', NULL), (8, '20260731045844Z', NULL), (9, '20260731T045844', NULL), (10, '2026-07-31 04:58:44', NULL), (11, 'n/a', NULL), (12, '', NULL), (13, NULL, NULL)) AS v(n, t, said) ORDER BY 1",
+   "awaiting": "a day and a time written without marks (definition table cond.moment)",
+   "defined": {
+    "rows": [
+     [
+      1,
+      true,
+      false
+     ],
+     [
+      2,
+      true,
+      false
+     ],
+     [
+      3,
+      false,
+      true
+     ],
+     [
+      4,
+      false,
+      true
+     ],
+     [
+      5,
+      false,
+      true
+     ],
+     [
+      6,
+      false,
+      true
+     ],
+     [
+      7,
+      false,
+      true
+     ],
+     [
+      8,
+      false,
+      true
+     ],
+     [
+      9,
+      false,
+      true
+     ],
+     [
+      10,
+      false,
+      true
+     ],
+     [
+      11,
+      false,
+      true
+     ],
+     [
+      12,
+      false,
+      true
+     ],
+     [
+      13,
+      false,
+      true
+     ]
+    ]
+   }
+  },
+  {
+   "name": "moment.literals",
+   "sql": "SELECT CAST('2026-07-31 09:00' AS TIMESTAMP) = CAST('2026-07-31 09:00:00' AS TIMESTAMP), CAST('2026-07-31 23:59:59.999999' AS TIMESTAMP(6)) < CAST('2026-08-01 00:00:00' AS TIMESTAMP), CAST('2026-07-31 23:59:59.999999' AS TIMESTAMP(6)) > CAST('2026-07-31 23:59:59.999' AS TIMESTAMP), CAST('2026-07-31 09:00:00 UTC' AS TIMESTAMP WITH TIME ZONE) < CAST('2026-07-31 09:00:00.5 UTC' AS TIMESTAMP WITH TIME ZONE), CAST('2026-07-31 09:00:00.250001 UTC' AS TIMESTAMP(6) WITH TIME ZONE) > CAST('2026-07-31 09:00:00.25 UTC' AS TIMESTAMP WITH TIME ZONE)",
+   "awaiting": "a condition's time as a literal (definition table cond.moment): to the minute, to the microsecond and at UTC",
+   "defined": {
+    "rows": [
+     [
+      true,
+      true,
+      true,
+      true,
+      true
+     ]
+    ]
+   }
   }
  ],
  "additional_recordings": [
