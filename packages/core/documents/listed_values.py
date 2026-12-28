@@ -40,7 +40,9 @@ def of_their_lists(
             called[c["table"], c["column"], word(c["value"])].add(word(c["label"]))
     lists: dict[int, list[DocumentDefinition]] = defaultdict(list)
     read: dict[int, StructuredDefinition] = {}
-    for s in analysis.statements:
+    # As the text has them: a model may record a list after the values it introduces.
+    placed = sorted(analysis.statements, key=lambda s: (s.evidence.segment, s.evidence.start))
+    for s in placed:
         i = at.get((word(" ".join(s.term.split())), prose(s.text)))
         if i is None:
             continue

@@ -111,8 +111,9 @@ def unread(*parts):
     return {"mapped": False, "unmapped": [p["words"] for p in parts], "left_out": list(parts)}
 
 
-def said(kind, term, text, segment=1, items=(), formula=""):
-    return (kind, term, text, segment, list(items), formula)
+def said(kind, term, text, segment=1, items=(), formula="", at=0):
+    """A statement, its words beginning at the character `at` of its passage."""
+    return (kind, term, text, segment, list(items), formula, at)
 
 
 def registered(readings, *statements, known=KNOWN):
@@ -154,9 +155,9 @@ def registered(readings, *statements, known=KNOWN):
                 text=text,
                 formula=formula,
                 shape=StatementShape(negated=False, items=items, complement_of=""),
-                evidence=Evidence(segment=segment, quote=text, start=0, end=len(text)),
+                evidence=Evidence(segment=segment, quote=text, start=at, end=at + len(text)),
             )
-            for i, (kind, term, text, segment, items, formula) in enumerate(statements)
+            for i, (kind, term, text, segment, items, formula, at) in enumerate(statements)
         ],
     )
     registry = ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore())
@@ -242,6 +243,29 @@ SCORE = said(
 )
 LOYAL = said("definition", "Loyal guest", "A guest whose BS is over 0.7.")
 READ_AS_POINTS = counted(of("points", "0.7", ">"))
+
+
+def test_a_list_comes_before_a_value_where_the_text_has_it_so_however_they_are_recorded():
+    """A model may record a passage's statements in another order than the text says them in."""
+    logins = counted(of("logins", "Weekly"))
+    again = labels("logins", Weekly="Weekly", Monthly="Monthly", Rarely="Rarely")
+    visits = said("definition", "Visit rhythm", "Weekly, Monthly or Rarely.", items=RHYTHM, at=0)
+    others = said("definition", "Login rhythm", "Weekly to Rarely.", items=RHYTHM, at=200)
+    weekly = said("definition", "Weekly", "Comes each week.", at=90)
+    readings = {"Visit rhythm": LIST, "Login rhythm": again, "Weekly": logins}
+    for recorded in ((weekly, visits), (others, weekly, visits), (visits, others, weekly)):
+        found, _ = registered(readings, *recorded)
+        # The nearest before it in the text, and none that comes after it.
+        assert found["Weekly"].structure["conditions"] == [of("visits", "Weekly")], recorded
+    # Said before the list, it is no value the list introduces, wherever it was recorded.
+    early = said("definition", "Weekly", "Comes each week.", at=0)
+    late = said("definition", "Visit rhythm", "Weekly, Monthly or Rarely.", items=RHYTHM, at=90)
+    found, _ = registered(readings, late, early)
+    assert found["Weekly"].structure["conditions"] == [of("logins", "Weekly")]
+    # A passage of its own is read by itself, whatever its places are.
+    apart = said("definition", "Weekly", "Comes each week.", segment=2, at=300)
+    found, _ = registered(readings, visits, apart)
+    assert found["Weekly"].structure["conditions"] == [of("logins", "Weekly")]
 
 
 def test_a_definition_built_on_another_no_column_holds_is_not_what_it_was_read_to():
