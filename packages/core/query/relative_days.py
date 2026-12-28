@@ -221,6 +221,12 @@ def _said_with_year(period: Period, words: str) -> bool:
     return True
 
 
+def says_its_days(question: str, spec: QuerySpec) -> bool:
+    """Whether the question says the days `spec` is asked of itself, naming their year."""
+    asked = _asked_days(spec)
+    return bool(asked) and all(_said_with_year(p, question) for p in asked)
+
+
 def carried(spec: QuerySpec) -> bool:
     """Whether the days `spec` is asked of are those of the answer shown before this
     question: the days its spec holds, or days its question says with their year. "That

@@ -50,6 +50,10 @@ the rows are broken down by under the same label; and where the edit asks someth
 shown, all of them, a change of what they were, or of what they showed, says they are not shown
 one by one.
 
+A period it lists as changed and left as it was is told as well (`unmoved`): "and July?" of an
+answer of August, written of August again. (2026-12-28: 33 of the 626 edits stored from three full
+runs and six business ones list a period, and none of them left it as it was.)
+
 (2026-12-27: of 390 turns, 32 were sent back for parts left out, 20 s each. Of 67 such readings,
 run on the data, 27 were right before they were sent back and 27 after, one gained and one lost;
 59 of the 67 held what they were told of in an inner question, or had said they changed it, under
@@ -81,6 +85,7 @@ from core.query.spec import (
     During,
     InnerQuery,
     Measure,
+    Moment,
     NumbersCompared,
     OrderKey,
     Period,
@@ -972,6 +977,40 @@ def unkept(
     ]
 
 
+# What of a spec says which days are counted, beside a condition that writes one.
+_TIMES = (Period, RelativePeriod, Window, During, RowsIn, Moment)
+
+
+def _times(questions: Sequence[Question]) -> set[Hashable]:
+    """What of each question says which days its figures are of, the words quoting them aside."""
+    found: set[Hashable] = set()
+    for at, q in enumerate(questions):
+        for p in _parts(q.meant):
+            if isinstance(p, _TIMES):
+                found.add((at, key_of(p, leave={"quote", "year_said"})))
+            elif isinstance(p, Condition) and days_of(p) is not None:
+                found.add((at, canonical(p)))
+            elif isinstance(p, Measure) and p.period_shift is not None:
+                found.add((at, p.period_shift))
+    return found
+
+
+def unmoved(
+    previous: QuerySpec,
+    spec: QuerySpec,
+    changed: Sequence[SpecChange],
+    snapshot: KnowledgeSnapshot | None = None,
+) -> bool:
+    """Whether an edit whose writer says it changed the period (`changed`) is of the days
+    `previous` was: "and July?" after an answer of August, written of August again. The question's
+    days and its inner one's are each its own: a period moved to the rows counted within is a
+    change. So is any day another part of it says, a condition's or a figure's."""
+    if all(c.part != "period" for c in changed):
+        return False
+    edit = between(previous, spec, _Listed([]), {}, (), snapshot)
+    return _times(edit.before) == _times(edit.after)
+
+
 def redefined(
     previous: QuerySpec, spec: QuerySpec, held: Mapping[str, HeldDefinition]
 ) -> list[str]:
@@ -997,3 +1036,12 @@ def unkept_message(lost: Sequence[str]) -> str:
         + '. 질문이 바꾸지 않은 것은 previous_answer의 spec 그대로 두고({"definition": id}도 '
         "그대로), 질문이 빼거나 바꾼 것만 changed에 적으세요."
     )
+
+
+# What it is told where it lists a period as changed that is as it was (unmoved).
+UNMOVED = (
+    "[edit.unmoved] changed에 period를 바꿨다고 적었는데, 이 spec이 세는 날짜는 "
+    "previous_answer의 spec과 같습니다. 질문이 다른 기간을 물었으면 그 기간을 period나 "
+    "period_relative에 적으세요(모든 날짜를 물었으면 둘 다 비웁니다). 질문이 기간을 바꾸지 "
+    "않았으면 이 spec을 그대로 두고 changed에서 period만 빼세요."
+)

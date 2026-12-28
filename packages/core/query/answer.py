@@ -1242,6 +1242,22 @@ def _edit_unkept(
     return spec_edit.unkept(before, spec, edit.changed, held_in(snapshot), said, snapshot)
 
 
+def _period_unmoved(
+    snapshot: KnowledgeSnapshot, authored: Authored, spec: QuerySpec, question: str
+) -> bool:
+    """Whether its writer says that an edit is of another period than the answer shown before the
+    question, and wrote the days of that one (spec_edit.unmoved), which the question does not say.
+    Days beside a period it lists as the question's are sent back as such (days_not_stated)."""
+    from core.query.relative_days import says_its_days
+
+    edit, edited = authored.edit, _as_shown(snapshot, authored)
+    if edit is None or edited is None or authored.replayed or not spec.answerable:
+        return False
+    if says_its_days(question, spec) or days_not_stated(question, spec, edit):
+        return False
+    return spec_edit.unmoved(edited, spec, edit.changed, snapshot)
+
+
 def _left_out_notes(
     snapshot: KnowledgeSnapshot,
     authored: Authored,
@@ -1813,8 +1829,11 @@ def _spec_path(
                 if checked
                 else []
             )
+            # And one that lists the period as changed and is of the days it was.
+            unmoved = checked and _period_unmoved(state.snapshot, authored, spec, question)
             if (
                 edit_lost
+                or unmoved
                 or lost
                 or undated
                 or rates
@@ -1829,7 +1848,7 @@ def _spec_path(
             ):
                 log.info(
                     "spec.condition_dropped %s periods=%s told=%d mapping=%d unasked=%d "
-                    "untold=%d restricting=%d held=%d misbound=%d unkept=%d apart=%d",
+                    "untold=%d restricting=%d held=%d misbound=%d unkept=%d unmoved=%d apart=%d",
                     json.dumps(lost, ensure_ascii=False),
                     json.dumps(
                         [*(undated.periods if undated else ()), *(r.label for r in rates)],
@@ -1843,6 +1862,7 @@ def _spec_path(
                     int(held_repair is not None),
                     len(misbound),
                     len(edit_lost),
+                    int(unmoved),
                     len(apart),
                 )
                 rules = state.snapshot._document_rules
@@ -1855,6 +1875,7 @@ def _spec_path(
                     *([binding.repair(misbound)] if misbound else []),
                     *([paths_apart_repair(state.snapshot, apart)] if apart else []),
                     *([spec_edit.unkept_message(edit_lost)] if edit_lost else []),
+                    *([spec_edit.UNMOVED] if unmoved else []),
                     *([told_parts.spec_mapping_repair(unsourced)] if unsourced else []),
                     *([unasked_repair(unasked, SPEC_ASK_UNASKED)] if unasked else []),
                     *(
@@ -1892,6 +1913,7 @@ def _spec_path(
                             ("told.misbound", misbound),
                             ("path.unsaid", apart),
                             ("sent_back.unkept", edit_lost),
+                            ("period.unstated", unmoved),
                             ("sent_back.mapping_unsourced", unsourced),
                             ("answer.figure_left_out", unasked),
                             ("sent_back.untold_value", untold),
@@ -1936,6 +1958,7 @@ def _spec_path(
                     and not held_repair
                     and not misbound
                     and not edit_lost
+                    and not unmoved
                 ):
                     unsaid_spent = 1
                     state = replace(state, readings=state.readings + 1)

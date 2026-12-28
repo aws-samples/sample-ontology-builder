@@ -852,6 +852,74 @@ def test_only_the_words_of_days_carried_are_left_out():
             assert as_carried(asked, spec) is spec
 
 
+def _sales(**days) -> QuerySpec:
+    return QuerySpec(
+        answerable=True, measures=[Measure(metric="dw.sales.revenue", label="매출")], **days
+    )
+
+
+SALES_OF_JUNE = replace(OF_JUNE, spec=_sales(period=_of(JUNE, "2026년 6월")))
+MOVED = {"edits_previous": True, "changed": [{"part": "period", "previous": "6월", "now": "7월"}]}
+KEPT = {"edits_previous": True, "changed": []}
+
+
+@pytest.mark.parametrize("asked", ["7월은?", "What about July?", "7月は?"])
+def test_a_period_said_to_be_changed_and_left_as_it_was_is_sent_back_once(asked):
+    """Asked "and July?" of June's, its writer said that it changed the period and wrote June
+    again: June's figure was the answer."""
+    june, july = _sales(period=_of(JUNE, None)), _sales(period_relative=rel("named", month=7))
+    ran, calls, found = _asked_over(asked, SALES_OF_JUNE, (june, MOVED), (july, MOVED))
+    assert len(calls) == 2 and len(ran) == 1 and "2026-07-01" in ran[0]
+    assert "[edit.unmoved]" in json.dumps(calls[1]["messages"], ensure_ascii=False)
+    assert found.status == "answered" and _days_told(found) == []
+    # Written of June again, listed or not: June's, and the answer says so.
+    for edit in (MOVED, KEPT):
+        ran, calls, found = _asked_over(asked, SALES_OF_JUNE, (june, MOVED), (june, edit))
+        assert found.status == "answered" and len(calls) == 2 and len(ran) == 1
+        assert _days_told(found) == [("2026-06-01", "2026-06-30")]
+    # Listed as the question's own too, it is told how to write one said with no year.
+    listed = [Stated(kind="period", quote=asked.strip("은는は?"))]
+    both = (june.model_copy(update={"stated": listed}), MOVED)
+    _, calls, found = _asked_over(asked, SALES_OF_JUNE, both, (july, MOVED))
+    told = json.dumps(calls[1]["messages"], ensure_ascii=False)
+    assert found.status == "answered" and len(calls) == 2
+    assert "연도 없는 날짜(7월, 7월 3일)는" in told and "[edit.unmoved]" not in told
+    # It was one of the readings a question has: days of no one's are refused after it.
+    may = _sales(period=_of(MAY, None))
+    ran, calls, found = _asked_over(asked, SALES_OF_JUNE, (june, MOVED), (may, MOVED))
+    assert ran == [] and len(calls) == 2
+    assert [f.kind for f in found.fallthrough] == ["period.unstated"]
+
+
+def test_a_period_said_to_be_given_to_an_answer_of_every_day_and_not_written_is_sent_back_once():
+    """Of all there are, then "and July?", said to be changed and written with no period: told so
+    once, whatever the reading after it is told of."""
+    of_all, july = replace(OF_JUNE, spec=_sales()), _sales(period_relative=rel("named", month=7))
+    listed = _sales(stated=[Stated(kind="period", quote="7월")])
+    ran, calls, found = _asked_over(
+        "7월은?", of_all, (_sales(), MOVED), (listed, MOVED), (july, MOVED)
+    )
+    assert found.status == "answered" and len(ran) == 1 and "2026-07-01" in ran[0]
+    told = [json.dumps(c["messages"], ensure_ascii=False) for c in calls]
+    assert ["[edit.unmoved]" in t for t in told] == [False, True, False]
+    assert ["'7월'" in t for t in told] == [False, False, True]
+
+
+def test_a_period_changed_or_not_said_to_be_is_not_sent_back_for_it():
+    june, july = _of(JUNE, None), _of((D(2026, 7, 1), D(2026, 7, 31)), "2026년 7월")
+    for asked, spec, edit in (
+        ("2026년 7월은?", _sales(period=july), MOVED),
+        ("7월은?", _sales(period_relative=rel("named", month=7)), MOVED),
+        ("그 달 매출은?", _sales(period=june), KEPT),
+        # The same days, said by this question itself in place of "last month".
+        ("2026년 6월은?", _sales(period=_of(JUNE, "2026년 6월")), MOVED),
+        # A question of its own is no edit of the answer before.
+        ("그 달은?", _sales(period=june), MOVED | {"edits_previous": False}),
+    ):
+        ran, calls, found = _asked_over(asked, SALES_OF_JUNE, (spec, edit))
+        assert found.status == "answered" and len(ran) == len(calls) == 1, asked
+
+
 def test_a_relative_word_beside_its_date_is_answered_on_that_date_at_once():
     """The words "어제(2026-07-31)" written as that day with their quote are
     answered on it, not read again nor refused (period.unstated)."""

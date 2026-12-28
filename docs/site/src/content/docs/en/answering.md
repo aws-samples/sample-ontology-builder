@@ -185,6 +185,8 @@ A follow-up that changes the answer before it is written as an edit of that answ
 - The same calculation is written another way: a metric as the figure it computes, or a ratio whose figures moved to other places
 - The rows shown are now summarized, and the record says so
 
+A period recorded as changed whose days are still those of the answer before is sent back once too: "and July?" after an answer of August, written of August again. Written so again, it is answered, and the answer says which days it counts (`period.range`).
+
 What held the answer before to fewer rows and holds this one no more is said on the answer, whether the model recorded the change or not (`scope.previous_left_out`): "Computed without these conditions of the previous question: Region = Seoul, 2026-08-01~2026-08-31." Someone who asked for the change sees it confirmed, and someone who did not sees that the figure is of other rows. It covers a condition, a period, a definition and the number a figure was compared with. It is not said where the answer shows what took the place of the part that is gone: another value of the same column, another period, a breakdown by the column, or the same condition on one figure alone.
 
 ### The Data's Own "Today"

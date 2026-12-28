@@ -26,6 +26,7 @@ from core.query.spec_edit import (
     redefined,
     unkept,
     unkept_message,
+    unmoved,
 )
 
 AUG = {"start": "2026-08-01", "end": "2026-08-31", "quote": "2026년 8월"}
@@ -550,6 +551,74 @@ def test_a_period_is_kept_by_the_rows_counted_within():
     two = spec(over=again | {"period": AUG}, measures=of_them, period=JUL)
     [lost] = left(two, within)
     assert lost.startswith("period") and "2026-07-01" in lost
+
+
+# A period its writer says it changed, and wrote as it was.
+
+
+def stays(before: QuerySpec, after: QuerySpec, *parts: str) -> bool:
+    return unmoved(before, after, [change(part) for part in parts], GRID)
+
+
+def test_a_period_said_to_be_changed_and_written_as_it_was_is_unmoved():
+    august = shown(period=AUG)
+    # Whatever words quote it, and whatever else of the answer before changed.
+    again = shown(period=AUG | {"quote": "7월"}, dimensions=[SITE])
+    assert stays(august, again, "subject", "period")
+    assert not stays(august, again) and not stays(august, again, "subject", "grain")
+    # Other days, days dropped, and days where there were none.
+    last_month = shown(period_relative={"relative": "last_month"})
+    for after in (shown(period=JUL), last_month, shown()):
+        assert not stays(august, after, "period")
+    assert not stays(shown(), august, "period") and not stays(shown(), last_month, "period")
+    # None before and none now: no period was changed either.
+    assert stays(shown(), shown(), "period")
+    # The days held by a condition, as before.
+    since = shown(filters=[where("installed_on", "2026-08-01", ">=")])
+    assert stays(since, since, "period") and not stays(since, shown(), "period")
+
+
+LATE = where("installed_on", "2026-08-15", ">=")
+SINCE = {"table": "grid.meters", "column": "installed_on"}
+AGE = {"start": {"column": SINCE}, "end": {"day": "2026-08-15"}, "unit": "day"}
+OTHER_DAYS = {
+    "by another date": {"period": AUG | {"column": SINCE}},
+    "relative to now": {"period": None, "period_relative": {"relative": "last_month"}},
+    "a condition's": {"filters": [LATE]},
+    "one figure's": {"measures": [USED, total("kwh", "Late use", filters=[LATE])]},
+    "of rows elsewhere": {"rows_in": [{"table": "grid.sites", "period": JUL}]},
+    "of rows elsewhere a month later": {
+        "rows_in": [{"table": "grid.sites", "date": "opened_on", "of": SINCE}]
+    },
+    "from another date": {"windows": [AGED]},
+    "while a row elsewhere lasts": {
+        "during": {"column": SINCE, "table": "grid.sites", "start": "opened_on", "end": "opened_on"}
+    },
+    "to a day": {
+        "measures": [USED, avg_of({"elapsed": AGE}, "Age") | {"table": "grid.meters"}],
+    },
+    "the period before": {"measures": [USED | {"period_shift": "previous"}]},
+}
+
+
+@pytest.mark.parametrize("name", OTHER_DAYS)
+def test_other_days_beside_the_period_are_a_period_changed(name):
+    """ "And from the 15th?", "and the month before it?": the month asked stays, with days of the
+    question's beside it."""
+    more = shown(**({"period": AUG} | OTHER_DAYS[name]))
+    assert not stays(shown(period=AUG), more, "period")
+    assert not stays(more, shown(period=AUG), "period")
+    assert stays(more, more, "period")
+
+
+def test_a_period_moved_to_the_rows_counted_within_is_changed():
+    """ "And on average a day in that month?": the question's days are those of its rows now."""
+    asked = {"measures": [{"table": "over", "aggregation": "avg", "column": "m0", "label": "Mean"}]}
+    by_day = {"measures": [USED], "dimensions": [METER]}
+    within = spec(**asked, over=by_day | {"period": AUG})
+    assert not stays(shown(period=AUG), within, "period")
+    assert not stays(spec(**asked, over=by_day, period=AUG), within, "period")
+    assert stays(within, spec(**asked, over=by_day | {"period": AUG}), "period")
 
 
 def test_rows_asked_of_as_a_whole_are_not_shown_one_by_one():
