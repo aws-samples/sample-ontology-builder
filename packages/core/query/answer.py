@@ -46,7 +46,14 @@ from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import asked as asked_sentence
-from core.query.assumed_words import READ_AS, READ_BY, assumed_asked, person_said, read_as
+from core.query.assumed_words import (
+    READ_AS,
+    READ_BY,
+    assumed_asked,
+    by_own_limits,
+    person_said,
+    read_as,
+)
 from core.query.catalog_lacks import Found, lacks_all
 from core.query.catalog_lacks import found as found_held
 from core.query.chosen_relationship import as_chosen
@@ -240,6 +247,7 @@ from core.query.spec_result import says_nothing as _says_nothing
 from core.query.spec_result import zero as _zero
 from core.query.spec_running import plans, spec_runs
 from core.query.terms import grounded_options
+from core.query.untold_values import Given
 from core.query.value_gaps import unnumbered, with_said
 from core.query.value_probe import (
     Probe,
@@ -1595,10 +1603,16 @@ def _spec_path(
         # is another name of what the data holds; a route a person picked is resumed as it
         # was read.
         person = person_said(question, history, answered)
+        limited = by_own_limits(
+            state.snapshot,
+            question,
+            authored.spec,
+            partial(_was_given, state.snapshot, question, today, history, answered, chosen),
+        )
         written = (
             authored.spec
             if authored.replayed
-            else assumed_asked(state.snapshot, authored.spec, answered, person, settled)
+            else assumed_asked(state.snapshot, authored.spec, answered, person, settled, limited)
         )
         guess_said = read_as(state.snapshot, authored.spec, answered, person, settled)
         # The code's own question is asked as it wrote it, the writer's as the person is asked.
@@ -5886,6 +5900,32 @@ def _cascade(
         )
 
 
+def _was_given(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    today: date,
+    history: list[dict[str, str]] | None,
+    answered: list[dict[str, str]] | None,
+    chosen: Sequence[str],
+) -> Given:
+    """What the writer of a spec was given to read a question by (untold_values.Given): the
+    question as it read it, the person's answers, the conversation's turns, the answer before it,
+    the terms, the metrics' definitions and the documents' statements."""
+    from core.query import untold_values
+    from core.query.intent import question_payload
+    from core.query.previous_answer import payload as previous_payload
+
+    beside = {
+        **question_payload(question, snapshot, today, answered, tuple(chosen)),
+        **previous_payload("spec", for_literals=True),
+        **({"history": history} if history else {}),
+        **({"chosen": list(chosen)} if chosen else {}),
+    }
+    return untold_values.given(
+        snapshot, question, [json.dumps(beside, ensure_ascii=False, default=str)]
+    )
+
+
 def _spec_unsaid(
     snapshot: KnowledgeSnapshot,
     question: str,
@@ -5898,30 +5938,19 @@ def _spec_unsaid(
     edit: spec_edit.SpecEdit | None = None,
 ) -> tuple[list[str], list[Unkept]]:
     """Of an answerable spec as its writer wrote it: the conditions on a text value nothing
-    it was given says (untold_values: the question as the writer read it, the person's
-    answers, the conversation's turns, the answer before it, the terms, the metrics'
-    definitions), and the question's restricting words it does not keep by what was given
-    (restricting_words: carried by a term or a metric only where the spec uses it, a term
-    among `restated` where the definition it refers to does, and by a definition whose rows
-    it keeps by id), but for those of a condition a follow-up takes out (`edit`)."""
+    it was given says (untold_values, _was_given), and the question's restricting words it
+    does not keep by what was given (restricting_words: carried by a term or a metric only
+    where the spec uses it, a term among `restated` where the definition it refers to does,
+    and by a definition whose rows it keeps by id), but for those of a condition a follow-up
+    takes out (`edit`)."""
     from core.query import restricting_words, untold_values
     from core.query.held import held_in, names_of
-    from core.query.intent import question_payload
     from core.query.plan.held import rows_kept
-    from core.query.previous_answer import payload as previous_payload
     from core.query.previous_answer import previous_answer
 
     if not spec.answerable:
         return [], []
-    beside = {
-        **question_payload(question, snapshot, today, answered, tuple(chosen)),
-        **previous_payload("spec", for_literals=True),
-        **({"history": history} if history else {}),
-        **({"chosen": list(chosen)} if chosen else {}),
-    }
-    given = untold_values.given(
-        snapshot, question, [json.dumps(beside, ensure_ascii=False, default=str)]
-    )
+    given = _was_given(snapshot, question, today, history, answered, chosen)
     conditions = untold_values.spec_conditions(snapshot, spec)
     measures = [*spec.measures, *(spec.over.measures if spec.over else ())]
     used = [

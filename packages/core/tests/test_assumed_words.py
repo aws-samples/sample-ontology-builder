@@ -10,13 +10,21 @@ from pathlib import Path
 
 import pytest
 
+from core.analysis.athena import QueryResult
 from core.documents.evidence import GivenRule
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import TermKnowledge, TermRef, TextForm
 from core.query.answer import answer
 from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import READER
-from core.query.assumed_words import READ_AS, assumed_asked, person_said, read_as, unasked
+from core.query.assumed_words import (
+    READ_AS,
+    assumed_asked,
+    by_own_limits,
+    person_said,
+    read_as,
+    unasked,
+)
 from core.query.computed_terms import ASKED_TOGETHER
 from core.query.intent import tool_spec
 from core.query.previous_answer import PreviousAnswer, following
@@ -29,9 +37,12 @@ from core.query.spec import (
     Dimension,
     Expression,
     Measure,
+    MeasureCompare,
     QuerySpec,
+    Stated,
 )
 from core.query.terms import term_from_option
+from core.query.untold_values import given as was_given
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, by_country, result_rows
@@ -884,6 +895,216 @@ def test_a_name_read_as_one_column_is_one_whatever_its_rows_are_kept_by():
     """A record of a longer word ("active customers of the desk") tells of more than this one."""
     both = ("dw.sales.amt", "dw.sales.expt_yn")
     assert words_asked(SNAPSHOT, kept_by(*both, refers=(EXCLUDED,)), GOOD) == []
+
+
+def from_500(word: str = "큰 거래", op: str = ">=", value="500", **extra) -> QuerySpec:
+    """The sales of an amount or more, by a word whose writer calls it another name of theirs."""
+    count = Measure(table="dw.sales", aggregation="count", label="건수")
+    limit = Condition(table="dw.sales", column="amt", op=op, value=value)
+    return named(word, **({"measures": [count], "dimensions": [], "filters": [limit]} | extra))
+
+
+def limits(spec: QuerySpec, question: str = "큰 거래는 몇 건이야?", known=SNAPSHOT, told=()):
+    """The words found to be kept by a limit of the writer's own, given the question and `told`."""
+    return by_own_limits(
+        known, question, spec, lambda: was_given(known, question, [question, *told])
+    )
+
+
+BIG = frozenset({"큰 거래"})
+COUNTED = QueryResult(columns=["m0"], rows=[["95"]], scanned_bytes=0)
+
+
+def said(question: str, spec: QuerySpec, *, rows=COUNTED, **more):
+    """The answer to a question whose writer wrote this spec."""
+    return answer(
+        question, SNAPSHOT, client=FakeModel(spec.model_dump(mode="json")), model_id="m",
+        run_sql=lambda *_: rows, today=date(2026, 9, 24), **more,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("question", "word", "take", "later"),
+    [
+        ("큰 거래는 몇 건이야?", "큰 거래", "이렇게 보기", "큰 거래를 국가별로 보면?"),
+        ("How many big sales are there?", "big sales", "Read it this way", "Big sales by country?"),
+        (
+            "大きな取引は何件ありますか?",
+            "大きな取引",
+            "この読み方にする",
+            "大きな取引を国別に見ると?",
+        ),
+    ],
+    ids=["ko", "en", "ja"],
+)
+def test_a_name_whose_rows_are_kept_from_a_number_no_one_gave_is_asked_with_it(
+    question, word, take, later
+):
+    """ "Big orders", called another name of the amount and counted from 500 up: that count was
+    given with a note, in each language (the review of 2026-12-27)."""
+    got = said(question, from_500(word))
+    assert (got.status, got.rows, got.sql) == ("needs_clarification", [], "")
+    asking = got.clarification
+    assert asking is not None and (asking.kind, asking.term) == ("term", word)
+    assert asking.reads_as == "condition" and READ_AS not in [n.code for n in got.notes]
+    [way] = asking.options
+    assert (way.label, way.description) == (take, f"{word}: read so")
+    # Taken, it is the person's own, and what comes after it is read by it, asked of no one.
+    taught = term_from_option(asking, way, source="conversation:c", added_by="u")
+    told = [{"term": taught.term, "meaning": taught.meaning}]
+    assert said(question, from_500(word), answered=told).rows == [["95"]]
+    by_place = [Dimension(table="dw.sales", column="country_cd", label="국가")]
+    with following(before(from_500(word), question)):
+        then = said(later, from_500(word, dimensions=by_place), rows=result_rows())
+    assert then.status == "answered" and then.rows
+
+
+def test_a_limit_said_earlier_in_the_conversation_is_not_the_writer_s():
+    """In a question before, or by the answer this one goes on from."""
+    question = "큰 거래만 세면?"
+    assert said(question, from_500()).status == "needs_clarification"
+    earlier = [{"question": "500 이상이면 큰 거래로 볼게", "summary": "네"}]
+    assert said(question, from_500(), history=earlier).rows == [["95"]]
+    for shown, status in ((from_500(), "answered"), (by_country(), "needs_clarification")):
+        with following(before(shown, "금액이 큰 순으로 보면?")):
+            assert said(question, from_500()).status == status
+
+
+def test_a_limit_the_question_or_what_is_given_beside_it_writes_is_not_the_writer_s():
+    assert limits(from_500()) == BIG
+    for question in ("500 이상인 큰 거래는?", "Big sales, 500 or more?", "500以上の大きな取引は?"):
+        assert limits(from_500(), question) == frozenset(), question
+    # With what it is a number of in the same word.
+    for question in (
+        "약500GB 넘는 큰 거래는?",
+        "Big sales over 500GB?",
+        "約500GB超の大きな取引は?",
+    ):
+        assert limits(from_500(), question) == frozenset(), question
+    for question in ("5000GB 넘는 큰 거래는?", "Big sales over 1,500GB?"):
+        assert limits(from_500(), question) == BIG, question
+    assert limits(from_500(), told=["큰 거래: 500 이상"]) == frozenset()
+    # By a document's own words of it, and not by what the document says of another thing.
+    for says, found in (
+        ("A big sale is one of 500 or more.", ()),
+        ("A tier has 500.", ("big sales",)),
+    ):
+        known = SNAPSHOT.model_copy()
+        known._document_rules = [{"document": "d", "kind": "definition", "says": says}]
+        assert limits(from_500("big sales"), "Big sales?", known) == frozenset(found), says
+    # Of two ends, each is given or the writer's.
+    between = from_500(op="between", value=["500", "900"])
+    assert limits(between, "500에서 900 사이 큰 거래는?") == frozenset()
+    assert limits(between) == limits(between, "500 이상인 큰 거래는?") == BIG
+    # A share is written as the percentage it is.
+    share = from_500(value="0.3")
+    assert limits(share, "30% 이상인 큰 거래는?") == frozenset()
+    assert limits(share, "30 이상인 큰 거래는?") == limits(share, "3% 이상인 큰 거래는?") == BIG
+
+
+def test_a_number_given_in_words_or_in_another_unit_is_no_limit_of_the_writer_s():
+    question = "오백 이상, 두 시간 넘은 큰 거래는?"
+
+    def number(quote: str, value: float) -> Stated:
+        return Stated(kind="number", quote=quote, value=value)
+
+    # Listed by its value, it is the question's; so may this one be where one is held nowhere.
+    assert limits(from_500(stated=[number("오백", 500)]), question) == frozenset()
+    assert limits(from_500(stated=[number("두 시간", 2)]), question) == frozenset()
+    assert limits(from_500(), question) == BIG
+    # One the question does not write is no number of its.
+    assert limits(from_500(stated=[number("육백", 500)]), question) == BIG
+    # A number below 0 is said without its sign.
+    cold = from_500(op="<", value="-70", stated=[number("영하 칠십 도", -70)])
+    assert limits(cold, "영하 칠십 도 밑의 큰 거래는?") == frozenset()
+
+
+def test_rows_kept_by_a_sign_a_value_or_a_day_are_kept_by_no_limit():
+    for op in (">", ">=", "<", "<="):
+        assert limits(from_500(op=op)) == BIG
+        assert limits(from_500(op=op, value="0")) == frozenset()
+    assert limits(from_500(op="=")) == limits(from_500(op="in", value=["500"])) == frozenset()
+    [sales, *others] = SNAPSHOT.tables
+    columns = [
+        c.model_copy(update={"type": "date"}) if c.name == "payment_time" else c
+        for c in sales.columns
+    ]
+    known = SNAPSHOT.model_copy(
+        update={"tables": [sales.model_copy(update={"columns": columns}), *others]}
+    )
+    day = Condition(table="dw.sales", column="payment_time", op=">=", value="2026-09-01")
+    recent = from_500("최근 거래", refers=PAID_AT, filters=[day])
+    assert limits(recent, "최근 거래는?", known) == frozenset()
+
+
+def test_one_or_more_of_what_is_counted_is_no_limit():
+    """ "Customers" as whoever bought at all: there is one, or there is none."""
+    count = Measure(table="dw.sales", aggregation="count_distinct", column="guid", label="고객")
+    buyer = TermRef(table="dw.sales", column="guid")
+
+    def counted(op: str, value: float) -> QuerySpec:
+        kept = [MeasureCompare(measure=0, op=op, value=value)]
+        return from_500("단골", refers=buyer, measures=[count], filters=[], compare=kept)
+
+    for op, value in ((">=", 1), ("<", 1), (">", 0)):
+        assert limits(counted(op, value), "단골은?") == frozenset(), (op, value)
+    for op, value in ((">=", 3), (">", 1), ("<=", 1)):
+        assert limits(counted(op, value), "단골은?") == {"단골"}, (op, value)
+    # An amount of one or more is one its writer set.
+    assert limits(from_500(value="1")) == BIG
+
+
+def test_the_limit_is_of_the_word_that_its_writer_ties_to_what_the_rows_are_kept_by():
+    # Wherever the spec keeps rows by it, and by nothing the word was not read as.
+    [limit] = from_500().filters
+    [count] = from_500().measures
+    owned = count.model_copy(update={"filters": [limit]})
+    assert limits(from_500(filters=[], measures=[owned])) == BIG
+    assert limits(from_500(filters=[])) == limits(from_500(refers=KIND)) == frozenset()
+    # The column's own name says nothing to keep rows by; a word that says more than it may.
+    known = labelled(sales_amt="거래 금액")
+    for word, found in (("금액", ()), ("거래 금액", ()), ("큰 금액", ("큰 금액",))):
+        assert limits(from_500(word), f"{word}은?", known) == frozenset(found), word
+    # Another word of the question is what they are kept for: recorded, or needing a rule.
+    for words, found in (("알짜 고객", frozenset()), ("큰 거래", BIG)):
+        record = [Restricting(words=words, by=["dw.sales.amt"])]
+        assert limits(from_500(restricting=record)) == found, words
+    [word] = from_500().assumed_terms
+    rule = word.model_copy(update={"term": "알짜 고객", "needs_rule": True})
+    for refers, found in ((AMOUNT, frozenset()), (KIND, BIG)):
+        ruled = [word, rule.model_copy(update={"refers": [refers]})]
+        assert limits(from_500().model_copy(update={"assumed_terms": ruled})) == found, refers
+
+
+def test_what_was_given_is_read_only_for_a_word_that_may_be_kept_by_a_limit():
+    def unread():
+        raise AssertionError("read")
+
+    needing = from_500().assumed_terms[0].model_copy(update={"needs_rule": True})
+    for spec in (
+        from_500().model_copy(update={"assumed_terms": []}),
+        from_500().model_copy(update={"assumed_terms": [needing]}),
+        from_500().model_copy(update={"answerable": False}),
+        from_500(refers=TermRef(table="dw.sales")),
+        from_500(filters=[]),
+    ):
+        assert by_own_limits(SNAPSHOT, "큰 거래는?", spec, unread) == frozenset()
+
+
+def test_several_words_kept_by_limits_of_the_writer_s_are_asked_together():
+    [big], [often] = from_500().assumed_terms, from_500("단골").assumed_terms
+    spec = from_500().model_copy(update={"assumed_terms": [big, often]})
+    found = limits(spec, "단골의 큰 거래는?")
+    assert found == BIG | {"단골"}
+    asked_for = person_said("단골의 큰 거래는?", None, None)
+    asking = assumed_asked(SNAPSHOT, spec, None, asked_for, limited=found).clarify
+    assert asking is not None and asking.options == []
+    assert (asking.term, asking.reads_as) == ("큰 거래", "condition")
+    assert asking.also == [AlsoAsked(term="단골", reads_as="condition")]
+    # One only the reply said is read as any other name is.
+    told = [{"term": "거래", "meaning": "단골의 큰 거래"}]
+    replied = person_said("거래는?", None, told)
+    assert unasked(SNAPSHOT, spec, told, replied, limited=found) == []
 
 
 def test_a_word_only_a_reply_said_is_read_as_any_other_name_is():

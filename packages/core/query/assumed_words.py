@@ -47,6 +47,9 @@ another word is defined as ("potential financial strain" as the "signs of financ
 the person had defined). Of the eleven answers of three BIRD-Interact runs that rested on such
 a reading (2026-12-26), two were right: the person had another rule in mind. So a word of
 their own question read by a rule is asked, its writer's reading offered to take as it is.
+So is one of their question read as the one thing the data holds of it, and kept by how much of
+that there is, from a number no one gave: "big orders" as another name of the amount, of 500 or
+more (the review of 2026-12-27; in 2,891 readings of seven stored runs, no writer did so).
 Two dates are the ends of one length of time, no rule; nor is one a word that says each column
 of it itself ("the gap between the news score and the social score"), one read as several
 things each shown by itself, or one a definition names in its initials ("Vendor Network
@@ -56,9 +59,10 @@ just explained, and is read as any other name is.
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from itertools import pairwise
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from core.knowledge.document_definitions import called, said_at
 from core.knowledge.labels import labelled, table_label
@@ -68,16 +72,20 @@ from core.knowledge.semantics import _norm
 from core.knowledge.sql import is_time
 from core.query.asked_words import asked, quoted_words
 from core.query.computed_terms import ASKED_TOGETHER
+from core.query.condition_coverage import dropped, numbers
 from core.query.definition_choice import definition_said_at
 from core.query.document_statements import said, statements
 from core.query.held import class_names, held_in
 from core.query.notes import Note, note
 from core.query.previous_answer import previous_answer
 from core.query.proposals import columns_of
-from core.query.restricting_words import _named
+from core.query.restricting_words import _named, made_up
 from core.query.spec import AlsoAsked, AssumedTerm, Clarification, Option, QuerySpec
 from core.query.spec_edit import parts_on
 from core.query.worked_out import worked_out
+
+if TYPE_CHECKING:
+    from core.query.untold_values import Given
 
 # What an answer says of a word it read by its writer's guess and did not ask, and of one
 # whose reading its writer copied from what it was given (second_look).
@@ -207,8 +215,91 @@ def _said_by(person: Sequence[str], snapshot: KnowledgeSnapshot, word: str) -> b
     )
 
 
+# The comparisons that keep rows by how much of something there is, which someone has to set.
+_LIMITS = frozenset({"<", "<=", ">", ">=", "between"})
+# Where a number and what it is of meet in one word ("500GB").
+_UNIT = re.compile(r"(?<=\d)(?=[^\W\d_])|(?<=[^\W\d_])(?=\d)")
+
+
+def by_own_limits(
+    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec, given: Callable[[], Given]
+) -> frozenset[str]:
+    """The words (their keys) the spec's writer calls another name of what the data holds, and
+    whose rows it keeps by how much of that there is, from a number of its own: one that nothing
+    it was given (`given`) writes, as it is or as the percentage of a share ("big orders" as those
+    of 500 or more). Not one the writer says the question gives in words or in another unit ("over
+    two hours" of minutes), nor any where one it states is held nowhere, which this may be; not 0,
+    above or below which a number only has a sign, nor one or more of what is counted, which says
+    that there is any; nor a day, which the periods' own checks hold. Nor is a limit this word's
+    where the word is only what the column is called ("amount"), or where another is what the rows
+    are kept by that column for (_of_another)."""
+    from core.query.plan.held import _percent_of
+    from core.query.told_parts import numbers as read
+    from core.query.untold_values import spec_conditions
+
+    if not spec.answerable or dropped(question, spec):
+        return frozenset()
+    kept = [
+        k
+        for k in spec_conditions(snapshot, spec)
+        if k.op in _LIMITS and not any(is_time(c) for _, c in k.columns)
+    ]
+    # Numbers are read without their sign ("below -70").
+    stated = {abs(s.value) for s in numbers(question, spec).values() if s.value is not None}
+    found: set[str] = set()
+    for word in spec.assumed_terms:
+        columns = columns_of(snapshot, word.refers)
+        limits = [k for k in kept if columns & {(t.id, c.name) for t, c in k.columns}]
+        if (
+            word.needs_rule is not False
+            or not limits
+            or _only_names(snapshot, word, columns)
+            or _of_another(snapshot, spec, word, columns)
+        ):
+            continue
+        told = given()
+        shares = {float(x) for text in told.texts for x in _percent_of(text).values()}
+        own = {
+            x
+            for k in limits
+            for n in made_up(snapshot, told, _bare(word), k)
+            for x in read(n)
+            if x and not (x == 1 and k.op in ("<", ">=") and not k.direct)
+        }
+        if own - stated - shares - {*read(_UNIT.sub(" ", told.question))}:
+            found.add(_key(word.term))
+    return frozenset(found)
+
+
+def _only_names(
+    snapshot: KnowledgeSnapshot, word: AssumedTerm, columns: Iterable[tuple[str, str]]
+) -> bool:
+    """Whether a word is no more than what one of some columns is called, or a part of it."""
+    bare = _bare(word)
+    return any(
+        said_at(snapshot, bare, name, names={}) is not None
+        for c in columns
+        for name in _called(_column_of(snapshot, *c))
+    )
+
+
+def _of_another(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    word: AssumedTerm,
+    columns: AbstractSet[tuple[str, str]],
+) -> bool:
+    """Whether the spec's writer says that another word of the question keeps rows by one of some
+    columns: one it recorded so (`restricting`), or one it says someone has to set a rule for."""
+    recorded = [r for r in spec.restricting if not _alike(word, r.words)]
+    ruled = [w for w in spec.assumed_terms if w.needs_rule and not _alike(word, _bare(w))]
+    return any(columns & _columns_named(snapshot, name) for r in recorded for name in r.by) or any(
+        columns & columns_of(snapshot, w.refers) for w in ruled
+    )
+
+
 def _by_a_rule(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, word: AssumedTerm
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, word: AssumedTerm, limited: Iterable[str] = ()
 ) -> Literal["computed", "condition"] | None:
     """What the spec reads a word by, where that is a rule someone sets, whatever its writer
     says of it: one number worked out of several of the columns it was read as (worked_out),
@@ -216,7 +307,10 @@ def _by_a_rule(
     what another word is defined as, as the spec's own record of it says (`restricting`).
     None: read as one thing the data holds, or as several each shown by itself; a word that
     says each column of it, which is the person's own rule; or one the spec reads by a
-    definition of the same name, one of the two written in the other's initials."""
+    definition of the same name, one of the two written in the other's initials. One of the
+    `limited` (by_own_limits) is kept by a limit of its writer's, whatever it was read as."""
+    if _key(word.term) in limited:
+        return "condition"
     columns = columns_of(snapshot, word.refers)
     if _things(snapshot, columns) == 1 or (columns and _says_each(snapshot, word, columns)):
         return None
@@ -301,11 +395,17 @@ def _place(
 ) -> tuple[int, int] | None:
     """Where a word says a column, at the longest: by its label or a synonym, in any language
     it is kept in, or its own name."""
-    held = _column_of(snapshot, table, column)
-    forms = [(held.label, held.synonyms), *((f.label, f.synonyms) for f in held.i18n.values())]
-    names = [held.name, *(n for label, synonyms in forms for n in (label, *synonyms))]
-    found = [said_at(snapshot, n, _bare(word), names={}) for n in names if n.strip()]
+    names = _called(_column_of(snapshot, table, column))
+    found = [said_at(snapshot, n, _bare(word), names={}) for n in names]
     return max((p for p in found if p is not None), key=lambda p: p[1] - p[0], default=None)
+
+
+def _called(column: ColumnKnowledge) -> list[str]:
+    """What a column is called: its own name, and its label and synonyms in each language."""
+    forms = [column, *column.i18n.values()]
+    return [
+        n for n in (column.name, *(n for f in forms for n in (f.label, *f.synonyms))) if n.strip()
+    ]
 
 
 def _asked_in(
@@ -321,10 +421,11 @@ def _rule_guessed(
     spec: QuerySpec,
     word: AssumedTerm,
     asked_in: Sequence[str] | None,
+    limited: Iterable[str] = (),
 ) -> bool:
     """A word of the person's own question (`asked_in`; None: unknown who wrote it) its writer
     calls another name of what the data holds, and reads by a rule of its own."""
-    if word.needs_rule is not False or _by_a_rule(snapshot, spec, word) is None:
+    if word.needs_rule is not False or _by_a_rule(snapshot, spec, word, limited) is None:
         return False
     return asked_in is None or _said_by(asked_in, snapshot, _bare(word))
 
@@ -417,6 +518,7 @@ def _plain(
     answered: Sequence[Mapping[str, str]] | None,
     person: Sequence[str] | None,
     settled: Iterable[str],
+    limited: Iterable[str] = (),
 ) -> bool:
     """A word that calls something the data holds by another name and could name nothing else
     of it, one read as what something already defined says, one its writer has shown to be
@@ -425,7 +527,7 @@ def _plain(
     if _is_settled(word, settled):
         return True
     by_rule = word.needs_rule is not False or _rule_guessed(
-        snapshot, spec, word, _asked_in(person, answered)
+        snapshot, spec, word, _asked_in(person, answered), limited
     )
     if _read_before(snapshot, spec, word, by_rule=by_rule):
         return True
@@ -447,12 +549,12 @@ def _is_settled(word: AssumedTerm, settled: Iterable[str]) -> bool:
 
 
 def _reads_as(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, word: AssumedTerm
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, word: AssumedTerm, limited: Iterable[str]
 ) -> Literal["stored", "computed", "condition"]:
     """What a guessed word reads as by what the writer tied it to: what the spec's rule for it
     makes of it (_by_a_rule), a condition when it named some of a column's values, else one
     value stored under another name."""
-    if (by_rule := _by_a_rule(snapshot, spec, word)) is not None:
+    if (by_rule := _by_a_rule(snapshot, spec, word, limited)) is not None:
         return by_rule
     return "condition" if any(ref.values for ref in word.refers) else "stored"
 
@@ -463,12 +565,14 @@ def unasked(
     answered: Sequence[Mapping[str, str]] | None,
     person: Sequence[str] | None = None,
     settled: Iterable[str] = (),
+    limited: Iterable[str] = (),
 ) -> list[AssumedTerm]:
     """The words an answerable spec reads by its writer's guess that are the person's to say
     the meaning of (_guesses), each once, in the writer's order: none of those `settled` by
-    what the writer was given (second_look)."""
+    what the writer was given (second_look). `limited`: those it keeps rows by a limit of its
+    own for (by_own_limits)."""
     guesses = _guesses(snapshot, spec, answered, person)
-    return [w for w in guesses if not _plain(snapshot, spec, w, answered, person, settled)]
+    return [w for w in guesses if not _plain(snapshot, spec, w, answered, person, settled, limited)]
 
 
 def read_as(
@@ -573,12 +677,13 @@ def assumed_asked(
     answered: Sequence[Mapping[str, str]] | None,
     person: Sequence[str] | None = None,
     settled: Iterable[str] = (),
+    limited: Iterable[str] = (),
 ) -> QuerySpec:
     """`spec`, or, where it rests on words its writer guessed (unasked), those words asked
     back in its place: one question naming each (the first ASKED_TOGETHER of them), the first
     its term, the others asked with it. One alone its writer took for a name and read by a
     rule is asked with that reading offered (_as_guessed)."""
-    words = unasked(snapshot, spec, answered, person, settled)[:ASKED_TOGETHER]
+    words = unasked(snapshot, spec, answered, person, settled, limited)[:ASKED_TOGETHER]
     if not words:
         return spec
     first, *rest = words
@@ -586,7 +691,7 @@ def assumed_asked(
     if rest:
         every = quoted_words([w.term.strip() for w in words])
         question, ways = asked("assumed_words", options="", words=every), []
-    elif _rule_guessed(snapshot, spec, first, _asked_in(person, answered)):
+    elif _rule_guessed(snapshot, spec, first, _asked_in(person, answered), limited):
         question = asked("assumed", options="", word=term)
         ways = [_as_guessed(snapshot, first)] if first.meaning.strip() else []
     else:
@@ -597,7 +702,10 @@ def assumed_asked(
         term=term,
         question=question,
         options=ways,
-        reads_as=_reads_as(snapshot, spec, first),
-        also=[AlsoAsked(term=w.term.strip(), reads_as=_reads_as(snapshot, spec, w)) for w in rest],
+        reads_as=_reads_as(snapshot, spec, first, limited),
+        also=[
+            AlsoAsked(term=w.term.strip(), reads_as=_reads_as(snapshot, spec, w, limited))
+            for w in rest
+        ],
     )
     return spec.model_copy(update={"answerable": False, "clarify": asking})

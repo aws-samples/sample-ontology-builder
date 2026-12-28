@@ -168,14 +168,23 @@ def unkept(
             dict.fromkeys(
                 f"{table.name}.{column.name} {k.op} {n}"
                 for k, table, column in reading
-                for n in k.numbers
-                if not given.says_number(n, record.words, [c for _, c in k.columns])
-                and not _counted(snapshot, record.words, k.op, n)
+                for n in made_up(snapshot, given, record.words, k)
             )
         )
         if guessed:
             found.append(Unkept(record, "guessed", guessed))
     return found
+
+
+def made_up(snapshot: KnowledgeSnapshot, given: Given, words: str, kept: Kept) -> list[str]:
+    """The numbers a condition compares with that nothing given writes, nor `words` or what defines
+    them count a day by (_counted): its writer's own."""
+    read = [column for _, column in kept.columns]
+    return [
+        n
+        for n in kept.numbers
+        if not given.says_number(n, words, read) and not _counted(snapshot, words, kept.op, n)
+    ]
 
 
 def taken_out(
