@@ -204,6 +204,7 @@ from core.query.spec import (
     OneRow,
     QuerySpec,
     condition_columns,
+    things_asked,
 )
 from core.query.text_figures import numbers as figures_said
 from core.query.tooluse import decoded
@@ -216,6 +217,7 @@ from core.query.written_sql import (
     Reader,
     Through,
     any_or_none,
+    limit_of,
     of_their_parts,
     told_as,
     yes_or_no,
@@ -880,6 +882,8 @@ def structured(view: KnowledgeSnapshot, record: Record) -> Reading | None:
         figure = reader.number(record.figure)
     elif record.kind == "condition" and record.condition:
         condition, limits = reader.things(record.condition)
+        if (leaf := next(things_asked(condition), None)) is not None:
+            raise NotComputed(limits[limit_of(leaf)].of.sql)
     elif record.kind == "condition" and reader.one_row is not None:
         pass  # the rows it means are the one of each thing
     elif record.kind == "classes" and record.classes:

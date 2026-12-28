@@ -71,6 +71,7 @@ from core.query.spec import (
     Moment,
     NumbersCompared,
     OneRow,
+    RowsIn,
     Spread,
 )
 from core.query.text_match import said_not
@@ -249,6 +250,14 @@ class Limit(BaseModel):
 
 # The table the figures of an inner query are read on (spec.InnerQuery).
 OVER = "over"
+# Before the place of a limit (Reader.limits), where a condition of a row holds it among others:
+# whose rows they are is told of all of them together (core.query.document_things).
+_THING = "#"
+
+
+def limit_of(rows: RowsIn) -> int:
+    """The place of the limit a leaf of a condition stands for, as it was read."""
+    return int((rows.subject or "").removeprefix(_THING))
 
 
 @dataclass
@@ -261,7 +270,8 @@ class Reader:
     another unit than they are written in (that 2). `over`: the numbers of each thing the
     figures read are made of, by their places the columns "m0", "m1" of the table "over".
     `one_row`: the one row its writer says is counted of each thing, told apart from the SQL
-    (core.query.document_one_row): what is written is of that row alone."""
+    (core.query.document_one_row): what is written is of that row alone. `limits`: what the
+    conditions hold a number made of each thing's many rows to."""
 
     view: KnowledgeSnapshot
     through: Sequence[Through] = ()
@@ -270,6 +280,9 @@ class Reader:
     free: set[Decimal] = field(default_factory=set)
     lengths: set[Decimal] = field(default_factory=set)
     over: Each | None = None
+    limits: list[Limit] = field(default_factory=list)
+    # Whether a limit may stand among the conditions being read.
+    _limited: bool = False
     _paths: list[str] = field(default_factory=list)
     _parts: Parts = field(init=False)
 
@@ -324,20 +337,33 @@ class Reader:
 
     def things(self, sql: str) -> tuple[Rows | None, list[Limit]]:
         """A condition as the one on the thing's own row (None: there is none), and the limits
-        it holds numbers made of each thing's many rows to (EACH). All of them hold together:
-        one of several that is enough, or one such number against another, no spec has."""
+        it holds numbers made of each thing's many rows to (EACH). A thing passes them all, but
+        those a leaf of the condition stands for: one of several that is enough, and one in what
+        the condition leaves out (`among`). One such number against one of another thing, no spec
+        has."""
 
         def read() -> tuple[Rows | None, list[Limit]]:
             own: list[Rows] = []
-            limits: list[Limit] = []
             for part in _together(self._parsed(sql)):
-                if any(_is_each(x) for x in part.walk()):
-                    limits += self._limits(part)
+                if _of_things(part) and not _of_several(part) and _outside(part) is None:
+                    self.limits += self._limits(part)
                 else:
-                    own.append(self._rows(part))
-            return self._every(own) if own else None, limits
+                    own.append(self._with_things(part))
+            return self._every(own) if own else None, self.limits
 
         return self._whole(read)
+
+    def among(self, sql: str) -> Rows:
+        """The rows a condition holds on, each limit it holds a number of the row's thing to (EACH)
+        a leaf that stands for it (`limit_of`)."""
+        return self._whole(lambda: self._with_things(self._parsed(sql)))
+
+    def _with_things(self, e: exp.Expr) -> Rows:
+        self._limited = True
+        try:
+            return self._rows(e)
+        finally:
+            self._limited = False
 
     def figures(self, written: Sequence[tuple[str, str]]) -> list[Measure]:
         """The measures `written` (each a label and its SQL) says, the last one's number last:
@@ -622,6 +648,27 @@ class Reader:
             raise NotComputed(self._written(whole))
         each = self._of_a_thing(of, whole)
         return [self._limit(each, op, _some(n), whole) for op, n in numbers]
+
+    def _asked(self, e: exp.Expr) -> Rows:
+        """What a comparison asks of the row's thing, a leaf for each limit: which of its rows are
+        gathered asks nothing of another thing's. A thing with no such number is outside no
+        range (NOT BETWEEN), as of a number of one row SQL has it."""
+        ends: list[exp.Expr] = [e]
+        if (left_out := _outside(e)) is not None:
+            of, low, high = (left_out.args[name].copy() for name in ("this", "low", "high"))
+            ends = [exp.LT(this=of, expression=low), exp.GT(this=of.copy(), expression=high)]
+        self._limited = False
+        try:
+            each = [self._limits(x) for x in ends]
+        finally:
+            self._limited = True
+        return _any([_all([self._leaf(limit) for limit in limits]) for limits in each])
+
+    def _leaf(self, limit: Limit) -> Rows:
+        self.limits.append(limit)
+        rows = next(m.table for m in limit.of.measures if m.table is not None)
+        place = f"{_THING}{len(self.limits) - 1}"
+        return ConditionTree(thing_rows=RowsIn(table=rows, subject=place))
 
     def _of_a_thing(self, e: exp.Expr, whole: exp.Expr) -> Each:
         """The number of each thing `e` is, a cast to a number aside: an aggregate of its rows,
@@ -967,6 +1014,8 @@ class Reader:
 
     def _rows(self, e: exp.Expr) -> Rows:
         e = _open(e)
+        if self._limited and _of_things(e) and not _of_several(e):
+            return self._asked(e)
         if isinstance(e, exp.And):
             return self._every([self._rows(x) for x in e.flatten()])
         if isinstance(e, exp.Or):
@@ -2135,6 +2184,30 @@ def _aggregate(e: exp.Expr) -> bool:
 
 def _is_each(e: exp.Expr) -> bool:
     return isinstance(e, exp.Anonymous) and str(e.this).upper() == "EACH"
+
+
+def _of_things(e: exp.Expr) -> bool:
+    """Whether a condition reads a number made of each thing's many rows."""
+    return any(map(_is_each, e.walk()))
+
+
+def _said_or_not(e: exp.Expr) -> tuple[exp.Expr, bool]:
+    """What a condition says, and whether it says it or that it is not so."""
+    e, so = _open(e), True
+    while isinstance(e, exp.Not):
+        e, so = _open(e.this), not so
+    return e, so
+
+
+def _of_several(e: exp.Expr) -> bool:
+    """Whether a condition is made of others: all of them, one of them, or none."""
+    return isinstance(_said_or_not(e)[0], exp.And | exp.Or)
+
+
+def _outside(e: exp.Expr) -> exp.Between | None:
+    """The range a condition keeps what is outside of (NOT x BETWEEN 5 AND 10)."""
+    said, so = _said_or_not(e)
+    return said if isinstance(said, exp.Between) and not so else None
 
 
 def _given(each: exp.Expr) -> list[exp.Expr]:
