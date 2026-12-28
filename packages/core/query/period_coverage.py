@@ -13,11 +13,12 @@ than the one asked (the sign-ups of March, by birthdays before 1993) reads as th
 Which words state a period is the writer's to list (QuerySpec.stated, kind period); each is checked
 to be the question's. One that writes numbers ("2026년 3월", "last 30 days") is held by days said by
 one of those numbers, or by as long a time; one that writes none ("지난달", "recently") by any date.
-No word is read here as a month, a length or a side of a day: what is found is that nothing in the
-spec can be the period, never that something is: "March" and "until March" are one to it, and the
-answer says which days it counted. A figure beside others that no date keeps may be asked over all
-of time ("and all members"): it is answered, said to be of every date, unless its own name says a
-period its dates do not hold ("March sales").
+A month by its English name is its number, as 3월 and 3月 write it: "March 2026" was held by any day
+of that year. No other word is read here, as a length or a side of a day: what is found is that
+nothing in the spec can be the period, never that something is: "March" and "until March" are one
+to it, and the answer says which days it counted. A figure beside others that no date keeps may be
+asked over all of time ("and all members"): it is answered, said to be of every date, unless its
+own name says a period its dates do not hold ("March sales").
 
 An end by itself may be all a period asks, or the period with its other end left out: `< 2026-04-01`
 is "until March" written right, and March without its first day. So is one on the first or the last
@@ -197,7 +198,7 @@ class _Dates:
     times they are of (the first and the last day, or the one an open end is said by), those that
     run till now (`since`, their first days), the days themselves, the ends by themselves that may
     be a period none of those is (`alone`, by the numbers that would say it), and the times each
-    column keeps (_times); and the words that keep them by a value of no number ("March"), and
+    column keeps (_times); and the words that keep them by a value of no number ("spring"), and
     those the question names beside its periods."""
 
     dated: bool = False
@@ -214,7 +215,7 @@ class _Dates:
     def hold(self, quote: str, beside: AbstractSet[int] = frozenset()) -> bool:
         """Whether these can be the period `quote` says, `beside` the numbers of the question's
         others: by its year and by the rest of it, each by one of its numbers. A value of no
-        number may be the rest ("March" for "2026년 3월"), so it is not looked for beside one, nor
+        number may be the rest ("märz" for "2026년 3월"), so it is not looked for beside one, nor
         in a time the calendar has no number for ("2026년 1학기", March to August)."""
         said = _numbers_said(quote)
         if not said:
@@ -951,13 +952,17 @@ def _in_month(text: str, day: date) -> bool:
     return any(name.startswith(word) for word in _MONTH_WORD.findall(text.casefold()))
 
 
+def _months_named(text: str) -> set[int]:
+    """The numbers of the months a text names in English ("March", "Sept")."""
+    return {month for month in range(1, 13) if _in_month(text, date(2000, month, 1))}
+
+
 def _spelled(text: str, days: Iterable[date]) -> bool:
     """Whether a text writes some of these days, each with its month by name, and no other day ("by
     March 31", "from May 1 to June 30"): every number of it is one of theirs, or their year's. The
-    first and the last day of a month are said by its month elsewhere, by a number of its own in
-    most languages, and by none in this one."""
+    first and the last day of a month are said by its month elsewhere (_numbers_said)."""
     named = [day for day in days if _in_month(text, day)]
-    said, numbers = _numbers_said(text), {day.day for day in named}
+    said, numbers = _numbers_typed(text), {day.day for day in named}
     years = {n for day in named for n in (day.year, day.year % 100)}
     return bool(said & numbers) and said <= numbers | years
 
@@ -967,7 +972,7 @@ def says_day(text: str, first: date) -> bool:
     ends the day before: by its year where it is of whole years, by its quarter or its month (and
     its year) where it is of those, else by the day itself. Every number of the text is one it is
     said by: "since 2026" begins no time in March."""
-    said = _numbers_said(text)
+    said = _numbers_typed(text)
     for day, begins, ends in ((first, first, None), (first - _DAY, None, first - _DAY)):
         years = {day.year, day.year % 100}
         of_month = day.month in said or _in_month(text, day)
@@ -1012,11 +1017,21 @@ def _within(value: Any) -> Iterator[BaseModel]:
 
 
 def _numbers_in(text: str) -> set[int]:
-    return {int(n) for n in _NUMBER.findall(text)}
+    """The numbers a text writes, and those of the months it names."""
+    return {int(n) for n in _NUMBER.findall(text)} | _months_named(text)
 
 
 def _numbers_said(quote: str) -> set[int]:
-    """The numbers a period's words say it by: a month or a day typed as it is kept ("202603",
+    """The numbers a period's words say it by: those typed in them, and a month's where they name
+    it and type no more than a year ("March 2026"). A day typed with its month by name is read as
+    the day it is (_spelled)."""
+    typed = _numbers_typed(quote)
+    by_year = all(_YEAR.fullmatch(str(n)) for n in typed)
+    return typed | (_months_named(quote) if by_year else set())
+
+
+def _numbers_typed(quote: str) -> set[int]:
+    """The numbers typed in a period's words: a month or a day typed as it is kept ("202603",
     "20260630") by its year, its month and its day."""
     found: set[int] = set()
     for number in _NUMBER.findall(quote):

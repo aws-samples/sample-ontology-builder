@@ -235,7 +235,7 @@ The check compares the numbers in the words with the numbers the dates are writt
 
 A value that the question names beside its periods, such as "the 2025 edition" or "the second sale", is not taken for a date or a number of the period.
 
-The check does not interpret words in any language. "March" and "until March" are therefore the same to it, so a condition that only ends on 31 March passes for both, and one that only ends before 1 April is asked about for both. The days in the answer show which of the two was counted. A month kept by its name in another language than the question's is not recognized, so such a question is passed to the next path.
+The check reads a month's English name as its number, the way "3월" and "3月" write it, both in the question and in the data. "March 2026" therefore needs dates of March, and not just any dates of 2026. It interprets no other word in any language. "March" and "until March" are therefore the same to it, so a condition that only ends on 31 March passes for both, and one that only ends before 1 April is asked about for both. The days in the answer show which of the two was counted. A month that the data keeps by its name in a language other than English, and other than the question's, is not recognized, so such a question is passed to the next path.
 
 ---
 

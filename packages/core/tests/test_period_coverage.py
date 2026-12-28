@@ -2,6 +2,7 @@
 answered with other rows' counts; where each figure's period is its own, the answer says which days
 it counted and which figure is of every date (query/period_coverage.py)."""
 
+import calendar
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -305,6 +306,16 @@ UNHELD = {
         ["3월"],
     ),
     "a metric of every day": ("3월 매출은?", _spec(["3월"], SALES | {"label": "매출"}), ["3월"]),
+    "another month of the year, en": (
+        "How many members signed up in March 2026?",
+        _spec(["March 2026"], _count("Members", APRIL), time_sense="period"),
+        ["March 2026"],
+    ),
+    "another month, en": (
+        "How many members signed up in March?",
+        _spec(["March"], _count("Members", APRIL), time_sense="period"),
+        ["March"],
+    ),
     "rows of every day": ("3월 가입자 수는?", _spec(["3월"], _count("가입자")), ["3월"]),
     "rows of every day for each of two months": (
         "3월과 4월 가입자 수는?",
@@ -396,6 +407,13 @@ END_OF_MARCH = (date(2026, 3, 31), "till")
 ALONE: dict[str, tuple[str, str, Any, dict, str]] = {
     "a month, ko": ("3월까지 가입한 회원 수는?", "3월까지", END_OF_MARCH, BEFORE_APRIL, "3"),
     "a month, ja": ("3月までに登録した会員は何人?", "3月まで", END_OF_MARCH, BEFORE_APRIL, "3"),
+    "a month, en": (
+        "How many members had signed up by the end of March?",
+        "by the end of March",
+        END_OF_MARCH,
+        BEFORE_APRIL,
+        "3",
+    ),
     "a quarter, en": (
         "How many members had signed up by the end of Q2?",
         "by the end of Q2",
@@ -2333,8 +2351,6 @@ def test_a_value_of_no_number_is_a_period_that_says_it():
         kept = [_on("joined_in", "in", list(values))]
         return _held(quote, *kept, *[_on("joined_year", "=", "2026")] * year, known=known)
 
-    assert held("in March", "March") and held("in march", "MARCH") and held("March", "May", "March")
-    assert not held("in March", "Mar") and not held("in May", "March")
     assert (
         held("상반기", "상반기")
         and held("올해 상반기에", "상반기")
@@ -2343,8 +2359,62 @@ def test_a_value_of_no_number_is_a_period_that_says_it():
     # A letter in a longer word is no word of it.
     assert not held("지난주", "주")
     # The rest of a period of a year may be the word.
-    assert held("2026년 3월", "March", year=True) and not held("2025년 3월", "March", year=True)
+    assert held("2026년 3월", "märz", year=True) and not held("2025년 3월", "märz", year=True)
     assert not _held("2026년 3월", _on("joined_year", "=", "2026"), known=known)
+
+
+def test_a_month_by_its_english_name_is_its_number():
+    """ "March 2026" was held by any day of 2026, and "in March" by any day there is."""
+    for quote in ("March 2026", "in March", "Mar 2026", "2026년 3월", "3월", "2026年3月"):
+        assert _held(quote, MARCH) and not _held(quote, APRIL), quote
+        assert _held(quote, APRIL | {"value": ["2026-01-01", "2026-03-31"]}), quote
+    assert _held("March to May 2026", _on("signup_on", "between", ["2026-03-01", "2026-05-31"]))
+    # A word that only begins as one does is none, nor one that is a part of another's.
+    assert _held("the marathon in 2026", APRIL) and _held("the mayor's year 2026", APRIL)
+    # Beside a day it is that day's, and no day of any month by the number of the month.
+    assert not _held("by March 31", _on("signup_on", "between", ["2026-03-01", "2026-03-15"]))
+    # Nor is the month a day of its number: two years begin on the 1st of a January.
+    years = _on("signup_on", "between", ["2026-01-01", "2027-12-31"])
+    for quote in ("January 2026", "2026년 1월", "2026年1月"):
+        assert not _held(quote, years), quote
+
+
+@pytest.mark.parametrize("month", range(1, 13))
+def test_every_month_is_read_by_its_english_name(month):
+    """As its number is, over each month there is and each half of the year."""
+    held = []
+    for first, last in [*((m, m) for m in range(1, 13)), (1, 6), (7, 12)]:
+        end = calendar.monthrange(2026, last)[1]
+        kept = _on("signup_on", "between", [f"2026-{first:02}-01", f"2026-{last:02}-{end}"])
+        held.append(_held(f"2026년 {month}월", kept))
+        for form in ("%B", "%b"):
+            name = f"{date(2026, month, 1):{form}}"
+            assert _held(f"in {name} 2026", kept) is held[-1], (name, first, last)
+    assert any(held) and not all(held)
+
+
+def test_a_month_kept_by_its_english_name_is_its_number_too():
+    known = _kept_otherwise()
+
+    def held(quote: str, *values: str, year: bool = False, of: str = "가입자") -> bool:
+        kept = [_on("joined_in", "in", list(values))]
+        figure = _count(of, *kept, *[_on("joined_year", "=", "2026")] * year)
+        return not unheld(known, quote, _spec([quote], figure))
+
+    for quote in ("in March", "in march", "Mar", "3월", "3月"):
+        assert held(quote, "March") and held(quote, "MAR") and held(quote, "May", "Mar-2026")
+        assert not held(quote, "May") and not held(quote, "märz")
+    for quote in ("March 2026", "2026년 3월"):
+        assert held(quote, "March", year=True) and held(quote, "March 2026")
+        assert not held(quote, "May", year=True) and not held(quote, "May 2026")
+        assert not held(quote, "March")
+    # So is one that names what a figure reads, or that a word of the project's means.
+    [sales, *others] = known.metrics
+    march = sales.model_copy(update={"label": "March revenue"})
+    known = known.model_copy(update={"metrics": [march, *others]})
+    named = _spec(["in March"], SALES | {"label": "revenue"})
+    assert not unheld(known, "revenue in March", named)
+    assert unheld(known, "revenue in May", _spec(["in May"], SALES | {"label": "revenue"}))
 
 
 def test_the_hours_a_condition_writes_are_held_and_said():
