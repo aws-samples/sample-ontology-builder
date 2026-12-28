@@ -591,7 +591,7 @@ test("a calculation's word the engine asks back is answered on its card, under t
     await c.emit({ type: 'answer', question_id: root.id, question: root, answer: root.answer });
     await c.emit({ type: 'done', question_id: root.id });
     const thread = page.locator('.question-thread');
-    const card = thread.locator('.conversation-choices .clarification-group');
+    const card = thread.locator('.conversation-choices .clarify');
     await expect(card.getByRole('radio')).toHaveCount(4);
     // Asked once, on the card: the turn does not repeat it in its own words.
     await expect(thread.getByText(usage.question)).toHaveCount(1);
@@ -622,8 +622,9 @@ test("a calculation's word the engine asks back is answered on its card, under t
     });
     await card.getByRole('radio', { name: /평균 충전 사이클/ }).click();
     await card.getByRole('checkbox', { name: /평균 사용 기간/ }).check();
-    await card.getByRole('tab', { name: '검토', exact: true }).click();
-    await card.getByRole('button', { name: '답변 제출하고 계속', exact: true }).click();
+    // One alone is answered where it stands: no steps, and no look over them.
+    await expect(thread.getByRole('tab')).toHaveCount(0);
+    await card.getByRole('button', { name: '답하기', exact: true }).click();
     await expect.poll(() => replies).toBe(1);
   } finally {
     await c.clean();

@@ -65,6 +65,7 @@ export const AnswerSlot = memo(function AnswerSlot({
   hostNote,
   hostRefusal,
   proseBelow,
+  askedAbout,
   beforeResponse,
 }: {
   question: Question;
@@ -94,6 +95,8 @@ export const AnswerSlot = memo(function AnswerSlot({
   hostRefusal?: HostRefusal;
   /** The agent's final prose shown under this result card. */
   proseBelow?: string;
+  /** What the calculation that asks back is about, where the request made several. */
+  askedAbout?: string;
   /** Progress between the person's question and the assistant's response. */
   beforeResponse?: ReactNode;
 }) {
@@ -115,6 +118,7 @@ export const AnswerSlot = memo(function AnswerSlot({
         hostNote={hostNote}
         hostRefusal={hostRefusal}
         proseBelow={proseBelow}
+        askedAbout={askedAbout}
         beforeResponse={beforeResponse}
         onContentReady={onContentReady}
         embedded={embedded}

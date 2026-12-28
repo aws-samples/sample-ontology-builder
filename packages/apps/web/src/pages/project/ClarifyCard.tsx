@@ -6,16 +6,14 @@ import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { askedLead } from '../../lib/asked-points';
 import { withinQuestionLimit } from '../../lib/question-limit';
 import { AskedWords } from './AskedWords';
+import { questionLabels } from './question-labels';
 import { OwnWordsField } from './OwnWordsField';
 import { readScopeSelection, ScopeSelectionCard } from './ScopeSelectionCard';
 import { useChoiceSubmission } from './useChoiceSubmission';
 import { useChoiceDrafts } from './ChoiceDrafts';
 import { clarificationAbout, clarificationOffer, ownWordsHint } from './clarification-batch';
 
-export function ClarifyCard({
-  snapshot,
-  ...props
-}: Parameters<typeof SingleClarifyCard>[0] & { snapshot?: KnowledgeSnapshot }) {
+export function ClarifyCard(props: Parameters<typeof SingleClarifyCard>[0]) {
   const selection = readScopeSelection(props.question.answer?.scope_selection);
   const signature = clarificationOffer(props.question)?.signature ?? props.question.id;
   return selection ? (
@@ -23,7 +21,6 @@ export function ClarifyCard({
       key={`${props.question.conversation_id}:${props.question.id}:${signature}`}
       {...props}
       selection={selection}
-      snapshot={snapshot}
     />
   ) : (
     <SingleClarifyCard
@@ -40,6 +37,8 @@ export function ClarifyCard({
  */
 function SingleClarifyCard({
   question,
+  snapshot,
+  subject,
   canReply,
   busy,
   failed = false,
@@ -47,6 +46,9 @@ function SingleClarifyCard({
   onReply,
 }: {
   question: Question;
+  snapshot?: KnowledgeSnapshot;
+  /** What the calculation that asks is about, where the request made several. */
+  subject?: string;
   canReply: boolean;
   busy: boolean;
   /** The reply to this question failed: its choice is given back. */
@@ -73,6 +75,7 @@ function SingleClarifyCard({
   if (!clarification) return null;
   const { proposal, keepable } = clarificationAbout(clarification);
   const hint = t(ownWordsHint(clarification));
+  const words = questionLabels(clarification.question, snapshot, question.question);
   const answered = question.status === 'clarified' || sent;
   const readonly = !canReply || answered;
   type Choice = number | 'text';
@@ -126,7 +129,7 @@ function SingleClarifyCard({
           <Check size={14} aria-hidden="true" />
           <span>{t('clarify.submitted')}</span>
         </p>
-        <AskedWords text={clarification.question} />
+        <AskedWords text={words} />
       </div>
     );
   }
@@ -163,9 +166,10 @@ function SingleClarifyCard({
         }
       }}
     >
+      {subject && <p className="clarify-subject">{subject}</p>}
       <div className="clarify-question">
         <HelpCircle size={16} aria-hidden="true" />
-        <AskedWords text={clarification.question} live={arrived} />
+        <AskedWords text={words} live={arrived} />
       </div>
       <p className="clarify-term">
         {keepable ? (
@@ -186,11 +190,7 @@ function SingleClarifyCard({
       </p>
       {/* With nothing to choose there is only the answer to write. */}
       {clarification.options.length > 0 && (
-        <div
-          className="clarify-options"
-          role="radiogroup"
-          aria-label={askedLead(clarification.question)}
-        >
+        <div className="clarify-options" role="radiogroup" aria-label={askedLead(words)}>
           {clarification.options.map((option, index) => (
             <button
               key={option.label}

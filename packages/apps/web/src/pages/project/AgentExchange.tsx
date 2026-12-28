@@ -233,14 +233,11 @@ export function AgentExchange({
   const pendingIds = shown
     .filter((result) => isPendingClarification(result) && clarificationOffer(result))
     .map((result) => result.id);
-  // Keep an accepted item in its group while the server acknowledges its siblings.
-  const ordinaryChoice = shown.some(
-    (result) => pendingIds.includes(result.id) && !result.answer?.scope_selection,
-  );
+  // Several are answered together, reviewed once. One alone is answered in its own card: there
+  // is nothing to step through or to look over again. A group stays one while the server
+  // acknowledges its answers one by one.
   const groupIds =
-    batchReplies &&
-    shared.act.replyBatch &&
-    (pendingIds.length >= 2 || groupedIds.length || ordinaryChoice)
+    batchReplies && shared.act.replyBatch && (pendingIds.length >= 2 || groupedIds.length)
       ? [...new Set([...groupedIds, ...pendingIds])].filter((id) =>
           shown.some((result) => result.id === id && clarificationOffer(result)),
         )
@@ -293,6 +290,8 @@ export function AgentExchange({
       embedded
       picked={result.id === pickedId}
       replyFailed={replyFailedFor === result.id}
+      // Beside other results, which of them it asks about.
+      askedAbout={results.length > 1 ? questionLabels(result.question, shared.snapshot) : undefined}
     />
   );
   // An answer can be copied once it is whole. A consolidated request's is whole only with

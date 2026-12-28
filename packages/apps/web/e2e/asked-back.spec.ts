@@ -104,3 +104,65 @@ test('the field grows with an answer to several points, and scrolls only past it
   expect(await room()).toBeLessThanOrEqual(300);
   expect(await hidden()).toBeGreaterThan(100);
 });
+
+for (const width of [1440, 390])
+  test(`one question back is read from its first line and answered where it stands at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width > 600 ? 900 : 700 });
+    await askedBack(page, id, '이탈 위험이 높은 매장', [
+      { question: '이탈 위험이 높은 매장', term: '이탈 위험 지수', words: POINTS.ko },
+    ]);
+    const sent: unknown[] = [];
+    let refuse = true;
+    await page.route(`**/api/projects/${id}/chat/turns`, async (route) => {
+      sent.push(route.request().postDataJSON());
+      if (refuse)
+        return route.fulfill({ status: 503, json: { detail: '잠시 뒤 다시 보내 주세요.' } });
+      return route.abort();
+    });
+    const card = page.locator('.conversation-choices .clarify');
+    const thread = page.locator('.question-thread');
+    // Nothing to step through and nothing to look over: the question, its answer, and sending it.
+    await expect(card).toBeVisible();
+    await expect(thread.getByRole('tab')).toHaveCount(0);
+    await expect(card.locator('.asked-words > p').first()).toBeInViewport();
+    // Only the conversation scrolls: nothing in the card does.
+    expect(
+      await card.evaluate((node) =>
+        [node, ...node.querySelectorAll('*')].some(
+          (part) =>
+            part.scrollHeight > part.clientHeight + 1 &&
+            /auto|scroll/.test(getComputedStyle(part).overflowY),
+        ),
+      ),
+    ).toBe(false);
+    const field = card.getByRole('textbox', { name: '이탈 위험 지수의 뜻' });
+    const answer = card.getByRole('button', { name: '답하기' });
+    await thread.hover();
+    await page.mouse.wheel(0, 2000);
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await expect(answer).toBeInViewport({ ratio: 1 });
+    await expect(answer).toBeDisabled();
+    await field.click();
+    await field.press('Enter');
+    expect(sent).toEqual([]);
+    await field.pressSequentially('연체일 합계로 계산해 주세요.');
+    await field.press('Shift+Enter');
+    await field.pressSequentially('1번은 매장 코드로 해 주세요.');
+    expect(sent).toEqual([]);
+    const written = '연체일 합계로 계산해 주세요.\n1번은 매장 코드로 해 주세요.';
+    await answer.dblclick();
+    // Not taken: said once, and what was written stands to be sent again.
+    await expect(card.getByRole('alert')).toBeVisible();
+    await expect(field).toHaveValue(written);
+    const reply = expect.objectContaining({
+      question: '이탈 위험이 높은 매장',
+      reply_to: 'ask-1',
+      reply: { text: written, remember: false },
+    });
+    expect(sent).toEqual([reply]);
+    refuse = false;
+    await field.press('Enter');
+    await expect.poll(() => sent).toEqual([reply, reply]);
+  });

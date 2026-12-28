@@ -1,6 +1,7 @@
 import { act as flush, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ComponentProps } from 'react';
 import { afterEach, vi } from 'vitest';
 import i18n from '../../i18n';
 import type { AgentTurn } from '../../lib/agentChat';
@@ -921,7 +922,7 @@ test('a sequential batch shows completed children while its remaining reply stil
   expect(container.querySelector('[data-result-id="calculation"]')).toBeNull();
 });
 
-test('unrecognized scope metadata keeps its fallback while a valid single choice uses the group', () => {
+test('unrecognized scope metadata keeps its fallback beside one valid choice, each in its own card', () => {
   const pending: Question = {
     ...result,
     status: 'needs_clarification',
@@ -954,14 +955,60 @@ test('unrecognized scope metadata keeps its fallback while a valid single choice
       act={{ ...actions, replyBatch: vi.fn() }}
     />,
   );
-  expect(container.querySelectorAll('.clarify')).toHaveLength(1);
+  expect(container.querySelectorAll('.clarify')).toHaveLength(2);
   expect(container.querySelector('[data-result-id="unknown-scope"] .clarify')).toBeInTheDocument();
-  expect(
-    container.querySelector('.clarification-group [data-question-id="calculation"]'),
-  ).toBeInTheDocument();
-  expect(
-    container.querySelector('.clarification-group [data-question-id="unknown-scope"]'),
-  ).toBeNull();
+  expect(container.querySelector('[data-result-id="calculation"] .clarify')).toBeInTheDocument();
+  expect(container.querySelector('.clarification-group')).toBeNull();
+});
+
+test('one question back is answered in its own card, with no step to look it over', async () => {
+  const user = userEvent.setup();
+  const asking: Question = {
+    ...result,
+    status: 'needs_clarification',
+    answer: {
+      ...result.answer!,
+      status: 'needs_clarification',
+      clarification: {
+        kind: 'choice',
+        term: 'scope',
+        question: 'Which purchase scope?',
+        options: [
+          { label: 'Approved only', description: '', meaning: '', refers: [] },
+          { label: 'All of them', description: '', meaning: '', refers: [] },
+        ],
+      },
+    },
+  };
+  const act = { ...actions, reply: vi.fn(), replyBatch: vi.fn() };
+  const drawn = (results: Question[], over: Partial<ComponentProps<typeof AgentExchange>> = {}) => (
+    <AgentExchange
+      exchange={{ question: parent, turn, results }}
+      replying={false}
+      canEdit={false}
+      suggestions={[]}
+      snapshot={undefined}
+      act={act}
+      {...over}
+    />
+  );
+  const { container, rerender } = render(drawn([asking]));
+  expect(screen.queryByRole('tab')).toBeNull();
+  expect(container.querySelector('.clarify-subject')).toBeNull();
+  await user.click(screen.getByRole('radio', { name: /All of them/ }));
+  expect(act.reply).not.toHaveBeenCalled();
+  await user.dblClick(screen.getByRole('button', { name: '답하기' }));
+  expect(act.reply).toHaveBeenCalledExactlyOnceWith(asking.id, { option: 1, remember: false });
+  expect(act.replyBatch).not.toHaveBeenCalled();
+  // Not taken: the choice stands as it was, to be sent again.
+  rerender(drawn([asking], { replying: true }));
+  rerender(drawn([asking], { replyFailedFor: asking.id }));
+  expect(screen.getByRole('radio', { name: /All of them/ })).toBeChecked();
+  expect(screen.getByRole('alert')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '답하기' })).toBeEnabled();
+  // Beside another result of the same request, it says which of them it asks about.
+  rerender(drawn([asking, { ...result, id: 'other' }]));
+  expect(container.querySelector('.clarify-subject')).toHaveTextContent(asking.question);
 });
 
 const emptyResult = (id: string, label: string): Question => ({

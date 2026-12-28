@@ -460,6 +460,7 @@ function AnswerCardContent({
   hideAnswer = false,
   hostReply,
   proseBelow,
+  askedAbout,
   beforeResponse,
 }: {
   question: Question;
@@ -506,6 +507,8 @@ function AnswerCardContent({
   hostReply?: string;
   /** The agent's final prose shown under this result; a reason it already says is not repeated. */
   proseBelow?: string;
+  /** What the calculation that asks back is about, where the request made several. */
+  askedAbout?: string;
   beforeResponse?: ReactNode;
 }) {
   const { t } = useTranslation(['project', 'notes', 'refusals']);
@@ -694,6 +697,7 @@ function AnswerCardContent({
               <ClarifyCard
                 snapshot={snapshot}
                 question={question}
+                subject={askedAbout}
                 canReply={canReply}
                 busy={replying}
                 failed={replyFailed}

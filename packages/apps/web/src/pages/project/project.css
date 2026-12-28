@@ -2486,6 +2486,13 @@
   gap: 10px;
 }
 
+.clarify-subject {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
 .clarify-question {
   display: flex;
   gap: 8px;
