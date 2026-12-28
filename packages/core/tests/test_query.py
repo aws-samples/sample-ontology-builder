@@ -3862,7 +3862,7 @@ def test_a_retried_reading_says_why_in_words_never_the_model_s_output():
     again, the answer's note says the kind of failure, and nothing of that output."""
     import json as _json
 
-    from core.query.notes import plain
+    from core.query.notes import MOST_SHOWN, plain
 
     raw = {"measures": "<invoke>dw.sales.revenue</invoke>", "unsupported": 3}
     good = by_country().model_dump(mode="json")
@@ -3882,7 +3882,9 @@ def test_a_retried_reading_says_why_in_words_never_the_model_s_output():
     # A model's own words shown: markup out, JSON rather than words dropped, capped.
     assert plain("국가별로 </invoke> 봤습니다") == "국가별로  봤습니다"
     assert plain('{"answerable": true}') == ""
-    assert len(plain("가" * 900)) == 500
+    assert plain("가" * MOST_SHOWN) == "가" * MOST_SHOWN
+    capped = plain("가" * (MOST_SHOWN + 1))
+    assert len(capped) == MOST_SHOWN and capped.endswith("…")
 
 
 def test_a_selection_mismatch_refusal_is_not_kept_on_a_later_reading_that_runs():

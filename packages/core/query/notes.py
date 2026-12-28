@@ -1012,7 +1012,14 @@ class Note(BaseModel):
 _MARKUP = re.compile(r"</?[A-Za-z][\w:.-]*(?:\s[^<>]*)?/?>")
 
 
-def plain(text: str, most: int = 500) -> str:
+# How much of a model's own words a person is shown. An answer says in them how it read the
+# question and what the data does not hold: cut in the middle of a sentence, the part that
+# decides the answer is the part not seen. The longest of 1,300 reasons stored was 1,402
+# characters; at 500, half of a benchmark's answers lost their end (2026-12-28).
+MOST_SHOWN = 2_000
+
+
+def plain(text: str, most: int = MOST_SHOWN) -> str:
     """A model's own words shown to a person: tool markup (<invoke>, </parameter>) taken
     out, an answer that is JSON rather than words dropped, at most `most` characters. Its
     raw output is never shown (the server log keeps it)."""

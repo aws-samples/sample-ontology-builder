@@ -14,6 +14,7 @@ from core.knowledge.model import (
     TermRef,
 )
 from core.query.intent import PAYLOAD_KEYS, question_payload
+from core.query.notes import MOST_SHOWN
 from core.query.shown_reason import _TOKEN, shown_clarification, shown_reason, spec_words
 from core.query.spec import Clarification, Option, QuerySpec
 
@@ -332,6 +333,31 @@ def test_a_question_back_of_many_words_is_shown_whole(lang):
     assert asked(question).question == question
 
 
-def test_an_options_words_are_kept_to_a_reasons_length():
+def test_an_options_words_are_a_line_to_pick_it_by():
     got = asked("어느 쪽인가요?", Option(label="상태", description="가" * 900))
     assert len(got.options[0].description) == 500 and got.options[0].description.endswith("…")
+
+
+# What an answer says of itself, its last sentence the one that decides it: what it counted
+# as 0, what the data does not hold.
+SAID = {
+    "ko": (
+        "{word}은(는) 표에 적힌 값을 그대로 읽어 합했습니다.",
+        "임차료는 자료에 없어 0으로 셌습니다.",
+    ),
+    "en": ("{word} is read as the table keeps it and added up.", "No rent is kept, so it is 0."),
+    "ja": ("{word}は表にある値をそのまま読んで合計しました。", "賃料は資料にないため0としました。"),
+}
+
+
+@pytest.mark.parametrize("lang", SAID)
+def test_a_reason_is_shown_to_its_last_sentence(lang):
+    each, last = SAID[lang]
+    reason = " ".join([*(each.format(word=f"index {n}") for n in range(1, 21)), last])
+    assert 500 < len(reason) < MOST_SHOWN
+    assert shown(reason) == reason
+
+
+def test_a_reason_past_what_is_shown_says_it_was_cut():
+    got = shown("표에 적힌 값을 읽었습니다. " * 200)
+    assert len(got) == MOST_SHOWN and got.endswith("…")

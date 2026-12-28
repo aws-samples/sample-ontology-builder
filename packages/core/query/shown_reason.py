@@ -19,8 +19,8 @@ Code values (GOOGLE_PLAY) are the data's own and stay.
 A question back (shown_clarification) is said by the same labels, its sentences all kept:
 each table or column the model named in it is its label, said once (`기록된 일수
 (devices.day)`: 기록된 일수 (기록 일수)). It asks every word the answer still needs at once,
-so it runs longer than a reason does and is never cut where a reason is (MOST_ASKED): what
-the person does not see asked is not answered.
+so it runs longer than a reason does and is never cut where a reason is (MOST_ASKED,
+notes.MOST_SHOWN): what the person does not see asked is not answered.
 """
 
 import contextlib
@@ -281,7 +281,11 @@ _JOINTS = " ,·:=/"
 _GLOSS_OR_NAME = re.compile(rf"\((?P<gloss>[^()]*)\)|{_TOKEN.pattern}")
 
 
-def _by_labels(text: str, labels: dict[str, str], most: int = 500) -> str:
+# An option's name and what it says of itself: a line to pick it by.
+MOST_OF_AN_OPTION = 500
+
+
+def _by_labels(text: str, labels: dict[str, str], most: int = MOST_OF_AN_OPTION) -> str:
     """`text` with each catalog name in it said by its label, once: in a gloss a name is its
     label unless the words beside it say that label already (`충전 사이클 (devices.
     charge_cycles)`: 충전 사이클 (충전 횟수); `단말 상태 (device_state: Enrolled)`: 단말 상태
