@@ -75,11 +75,14 @@ from core.query.spec import QuerySpec
 # A number as a definition or a SQL writes it: digits, a decimal part, thousands grouped by
 # commas ("1,000"), never part of a word or a name (t0, m2, x2). Its sign is not read: a
 # SQL's -5 is a negation of the literal 5.
-# A unit or particle of any other script after the digits ("10점", "0.3을", "2倍") is no
-# part of the number; a Latin letter or digit after them makes a name (q3, x2), no number.
-_NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A-Za-z0-9_])")
+# A unit, particle or word of any other script beside the digits ("10점", "0.3을", "2倍",
+# "金額が500以上", which writes no spaces) is no part of the number; a Latin letter or digit
+# beside them makes a name (q3, x2), no number.
+_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9_.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A-Za-z0-9_])"
+)
 # A day as a question back writes one.
-_DAY_WRITTEN = re.compile(r"(?<![\w.-])\d{4}-\d{2}-\d{2}(?![\w-])")
+_DAY_WRITTEN = re.compile(r"(?<![A-Za-z0-9_.-])\d{4}-\d{2}-\d{2}(?![A-Za-z0-9_-])")
 # Where one part of a definition ends: a sentence's end followed by space, a line.
 _PIECE = re.compile(r"(?<=[.;!?。])\s+|\n+")
 # A value a definition writes between quote marks, on one line: straight quotes opening
@@ -158,7 +161,7 @@ _BOLD_ITEM = re.compile(
 )
 # A number a parenthesis no other opened closes, wherever in a line it is: a list's mark
 # ("2) and 3) are the same"), never a term of arithmetic, whose parentheses pair.
-_CLOSED = re.compile(r"(?<![\w.])\d{1,2}(?=\)[ \t])")
+_CLOSED = re.compile(r"(?<![A-Za-z0-9_.])\d{1,2}(?=\)[ \t])")
 # A number alone in parentheses, wherever a question back writes it ("Also: (1) I would read ...").
 _ALONE = re.compile(r"(?<=\()\d{1,2}(?=\))")
 # How a reply names points of the question back by their numbers, one or several together: after a
@@ -166,7 +169,7 @@ _ALONE = re.compile(r"(?<=\()\d{1,2}(?=\))")
 # ("1번부터 3번까지는", "3番"; 번 counts times too: "3번 이상", "3번째", "3번 산"), or as the
 # mark of an answer to one wherever a line begins or would ("- **3.** Yes", "Yes. - (2) No").
 _POINTS = (
-    r"(?<![\w.,])\d{1,2}(?:[번番]?\s*"
+    r"(?<![A-Za-z0-9_.,])\d{1,2}(?:[번番]?\s*"
     r"(?:[,\u3001\u30fb\u00b7&~\u301c\uff5e\u2013-]|and\b|or\b|to\b|[과와및]|부터|에서|と|から)"
     r"\s*\d{1,2})*(?![\d%]|[.,]\d)"
 )
@@ -181,7 +184,7 @@ _POINT_NAMED = re.compile(
 _POINT_BY_POINT = re.compile(r"(?:^|(?<=[,.;:\n]))\s*\d{1,2}번(?=\s)")
 # Only two directly contrasted numbers: one set in place of the other. A bare "not N"
 # can be a real exclusion, and comparing "N and M" still requires both values.
-_SETTING = r"(?<![\w.])[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?"
+_SETTING = r"(?<![A-Za-z0-9_.])[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?"
 _END_SETTING = r"(?![\w%]|[.,/]\d|[-\u2013]\d)"
 _SUPERSEDED = re.compile(
     rf"(?:{_SETTING}\s*\(?\s*(?:instead of|rather than)\s+"
@@ -825,15 +828,18 @@ def _counted_in(words: str, days: Collection[date]) -> frozenset[float]:
     )
 
 
-# An hour as a clock of twelve says it (밤 9시, 午後6時, 9 pm, 9:30 p.m.), with the half of the day
-# where the clock says one, and the minutes of one on the hour (21:00).
+# An hour as a clock of twelve says it (밤 9시, 午後6時, 9 pm, 9:30 p.m., 오후 9:00), with the half
+# of the day where the clock says one, and the minutes of one on the hour (21:00).
 _HOUR_OF_TWELVE = re.compile(
     r"(?:(?P<early>오전|午前)|(?P<late>오후|午後))?\s*"
-    r"(?<![\w.:])(?P<hour>1[0-2]|0?[1-9])(?::\d{2})?\s*"
-    r"(?:시(?!간)|時(?!間)|(?P<am>a\.?m\b)|(?P<pm>p\.?m\b)|o'clock\b)",
+    # The hour a range begins at, its half of the day said once ("2 to 4 pm", "오후 2~4시").
+    r"(?<![A-Za-z0-9_.:])(?:(?P<first>1[0-2]|0?[1-9])(?::\d{2})?\s*"
+    r"(?:[-\u2013~\u301c\uff5e]|to\b|and\b)\s*)?"
+    r"(?P<hour>1[0-2]|0?[1-9])(?::\d{2})?\s*"
+    r"(?:시(?!간)|時(?!間)|(?P<am>a\.?m\b)|(?P<pm>p\.?m\b)|o'clock\b|(?<=:\d{2}))",
     re.IGNORECASE,
 )
-_ON_THE_HOUR = re.compile(r"(?<![\w.:])(\d{1,2}):00(?!\d)")
+_ON_THE_HOUR = re.compile(r"(?<![A-Za-z0-9_.:])(\d{1,2}):00(?!\d)")
 
 
 def _clock_in(words: str, held: Collection[float]) -> frozenset[float]:
@@ -841,8 +847,9 @@ def _clock_in(words: str, held: Collection[float]) -> frozenset[float]:
     twenty-four: "밤 9시" and "9 pm" are 21, "밤 12시" is 0, "오전 9시" 9 alone. The 00 of "21:00"
     is no number of its own."""
     found = set()
-    for m in _HOUR_OF_TWELVE.finditer(words):
-        hour = int(m["hour"])
+    hours = [(m, m[g]) for m in _HOUR_OF_TWELVE.finditer(words) for g in ("first", "hour") if m[g]]
+    for m, said in hours:
+        hour = int(said)
         late = m["late"] or m["pm"]
         meant = {
             *(() if late else (hour % 12,)),
@@ -851,7 +858,7 @@ def _clock_in(words: str, held: Collection[float]) -> frozenset[float]:
         }
         if meant & set(held):
             found.add(float(hour))
-    if any(float(m[1]) in held for m in _ON_THE_HOUR.finditer(words)):
+    if any(float(m[1]) in {*held, *found} for m in _ON_THE_HOUR.finditer(words)):
         found.add(0.0)
     return frozenset(found)
 

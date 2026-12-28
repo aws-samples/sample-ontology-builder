@@ -879,6 +879,20 @@ def test_the_place_of_a_point_is_no_number_its_answer_lacks():
         ("9시간 넘게요.", [21], ["9"]),
         ("9時間以上。", [21], ["9"]),
         ("From 21:30 on.", [20, 30], ["21"]),
+        # On the hour of a clock of twelve: its 00 is no number either.
+        ("From 9:00 pm.", [21], []),
+        ("오후 9:00부터요.", [21], []),
+        ("午後9:00から。", [21], []),
+        # A range that says the half of the day once.
+        ("From 2 to 4 pm.", [14, 16], []),
+        ("Between 9 and 11 pm.", [21, 23], []),
+        ("오후 2~4시요.", [14, 16], []),
+        ("午後2時から4時まで。", [14, 16], []),
+        ("From 2 to 4 pm.", [14, 17], ["4"]),
+        ("From 2 to 4 pm.", [15, 16], ["2"]),
+        # Written into the words around it, as Japanese writes.
+        ("営業は夜9時から。", [21], []),
+        ("営業は9時間以上。", [21], ["9"]),
     ],
 )
 def test_an_hour_a_clock_of_twelve_says_is_the_hour_of_the_day_it_is(said, hours, missing):
@@ -929,6 +943,50 @@ def test_a_number_with_a_unit_or_particle_of_another_script_is_read():
     assert numbers("2倍") == [2.0]
     assert numbers("1,000원") == [1000.0]
     assert numbers("q3 값과 x2, v1.2") == []
+
+
+@pytest.mark.parametrize(
+    ("words", "held"),
+    [
+        ("注文金額が500以上の注文です", [500.0]),
+        ("金額が1,000を超え、数量は2.5倍", [1000.0, 2.5]),
+        ("金額이500이상", [500.0]),
+        ("比率は0.3未満", [0.3]),
+        ("コードq3とx2", []),
+    ],
+)
+def test_a_number_written_into_words_of_a_script_without_spaces_is_read(words, held):
+    assert numbers(words) == held
+
+
+@pytest.mark.parametrize(
+    ("said", "missing"),
+    [
+        ("売上が500以上の注文です", ["500"]),
+        ("매출이 500 이상인 주문이요", ["500"]),
+        ("Orders of a revenue of 500 or more", ["500"]),
+    ],
+)
+def test_a_threshold_a_reply_says_is_asked_of_the_reader_in_every_language(said, missing):
+    """A Japanese threshold stands against the words before it: read as none, a spec of another
+    one (300 for 500) was answered with nothing said beside it."""
+
+    def least(value: str) -> QuerySpec:
+        kept = Condition(table="dw.sales", column="revenue", op=">=", value=value)
+        return _by_country(filters=[kept])
+
+    sql = "SELECT country_cd, sum(revenue) FROM dw.sales WHERE revenue >= {} GROUP BY 1"
+    with told_with([{"term": "big orders", "meaning": f"Orders of a large revenue.\n«{said}»"}]):
+        assert [u.missing for u in spec_unheld(SNAPSHOT, least("300"))] == missing
+        assert spec_unheld(SNAPSHOT, least("500")) == []
+        assert [u.missing for u in unheld(in_hand(SNAPSHOT), [], sql.format(300))] == missing
+        assert unheld(in_hand(SNAPSHOT), [], sql.format(500)) == []
+
+
+def test_the_place_of_a_point_is_read_where_words_stand_against_it():
+    """ "の3番" names the third point; "上位3件" is a number of theirs."""
+    assert _asks_for("ご質問の3番はそのとおりです。") == []
+    assert _asks_for("上位3件です。") == ["3"]
 
 
 # A reply telling how to order the rows it classes, and the part the writer lists for it
