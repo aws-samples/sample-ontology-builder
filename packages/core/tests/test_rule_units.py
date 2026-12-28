@@ -42,8 +42,9 @@ UNITS = {
 }
 
 
-def of_another(says: str, about: str = "Net income, Surcharge") -> Rule:
-    return Rule(says, of="Handbook.pdf", about=about)
+def of_another(says: str, about: str = "Net income, Surcharge", defines: bool = True) -> Rule:
+    """A rule of another word, which is its definition or (`defines`) was only placed on it."""
+    return Rule(says, of="Handbook.pdf", about=about, defines=defines)
 
 
 def told(rule: Rule, sql: str, use: str = "computed", **more: Any) -> dict[str, str]:
@@ -60,7 +61,8 @@ def told(rule: Rule, sql: str, use: str = "computed", **more: Any) -> dict[str, 
 def test_the_unit_a_column_is_kept_in_is_of_every_word_that_reads_it(language):
     """A handbook defines two of a company's figures and says amounts are kept in pence; a note's
     figure of the same column, divided by 100, was told that the 100 was the other two's, and was
-    held a hundred times what it is (2026-12-28)."""
+    held a hundred times what it is (2026-12-28). It is asked where the other's own definition
+    says so, and taken where the rule was only placed on them."""
     word, says, rule, letters, about = UNITS[language]
     d = definition(word, says, kind="metric")
     unit = of_another(rule, about)
@@ -91,8 +93,10 @@ def test_the_unit_a_column_is_kept_in_is_of_every_word_that_reads_it(language):
     # One that takes it for how the others are computed takes it out.
     assert read(parts, whole, parts, whole) == (9000.0, [], 2)
     assert read(whole, whole) == (9000.0, [], 0)
-    # Where the rule is of this word, or of none its document defines, there is nothing to ask.
-    assert isinstance(held_to_words(HOTEL, d, [], parts, [Rule(rule)]), ReadCalculation)
+    # Where the rule is of this word, or of none its document defines, there is nothing to ask,
+    # nor where who read the document placed it on theirs.
+    for other in (Rule(rule), unit._replace(defines=False)):
+        assert isinstance(held_to_words(HOTEL, d, [], parts, [other]), ReadCalculation)
 
 
 # What a rule of another word says, and a calculation that turns what it reads by it.
@@ -122,9 +126,10 @@ TURNED = {
 def test_a_number_that_only_turns_what_is_read_is_asked_of_and_not_refused(way):
     says, sql, more = TURNED[way]
     assert list(told(of_another(says), sql, **more)) == ["unit_of_another"]
+    assert told(of_another(says, defines=False), sql, **more) == {}
 
 
-# What a rule of another word says that is no unit: of that word alone, as before.
+# What a rule that defines another word says that is no unit: of that word alone, as before.
 NO_UNIT = {
     "a share": ("The surcharge is 5% of a price.", "SUM(stays.price) * 0.05", "0.05"),
     "a share put on": ("With the surcharge a price is 5% more.", "SUM(stays.price) * 1.05", "1.05"),
@@ -156,6 +161,8 @@ def test_what_is_no_unit_is_the_other_word_s_as_it_was(what):
     found = told(of_another(says), sql)
     assert list(found) == ["rule_of_another"]
     assert f"no part of this calculation: {number}" in found["rule_of_another"]
+    # What was only placed on that word may say it of this one.
+    assert told(of_another(says, defines=False), sql) == {}
 
 
 def test_what_is_the_other_word_s_is_told_beside_its_unit():
@@ -184,3 +191,6 @@ def test_a_number_of_the_calculation_s_own_words_is_asked_of_no_other():
     assert isinstance(found, ReadCalculation) and found.held is not None
     # Said not to change it, the rule says none of its numbers.
     assert "number_invented" in told(rule, DIVIDED, "unchanged")
+    # Nor is one that nobody says the other word's.
+    for of in (rule, rule._replace(defines=False)):
+        assert list(told(of, "SUM(stays.price) / 77")) == ["number_invented"]

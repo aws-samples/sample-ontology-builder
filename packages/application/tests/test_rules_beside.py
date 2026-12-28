@@ -221,6 +221,80 @@ def test_a_rule_of_another_word_that_says_this_one_is_none_of_what_this_one_coun
     assert found.calculation.not_in_it == []
 
 
+# A memo on the sales by two ways: its sentence on the sales, the rule after it, which says what
+# the sales are made of, and a sentence of another word it defines.
+GOES_ON = {
+    "en": (
+        ("Repair sales by the old way", "Repair sales by the new way"),
+        "From May the repair sales are worked out another way.",
+        "Fees paid by a voucher are left out.",
+        ("Good day", "A good day is told to everyone."),
+        "Fees",
+    ),
+    "ko": (
+        ("옛 방식 수리매출", "새 방식 수리매출"),
+        "5월부터 수리매출을 달리 낸다.",
+        "상품권으로 낸 수리비는 뺀다.",
+        ("좋은 날", "좋은 날은 모두에게 알린다."),
+        "수리비",
+    ),
+    "ja": (
+        ("旧方式の修理売上", "新方式の修理売上"),
+        "5月から修理売上の出し方を変える。",
+        "商品券で支払われた修理料金は除く。",
+        ("良い日", "良い日は全員に知らせる。"),
+        "修理料金",
+    ),
+}
+
+
+@LANGUAGES
+def test_a_rule_of_a_memo_that_does_not_say_what_it_is_of_goes_on_from_the_sentence_before(
+    reader, monkeypatch, lang
+):
+    """It says what the sales are made of, and was placed on the only words the memo defines, the
+    sales by each of two ways: told as those words', the memo's change was none of the sales'."""
+    ways, opens, rule, (other, of_other), fees = GOES_ON[lang]
+    reader.documents.put_new(published("memo"))
+    guide = [sales(lang), said(fees, SAYS[lang].column, candidate_id="c4")]
+    ruled(reader, "guide", {SAYS[lang].ours: SAYS[lang].word}, SAYS[lang].sentence)
+    ruled(reader, "memo", {opens: ways[0], of_other: other, rule: ways[1]}, "-")
+    memo = load_analysis(reader.files, "p", "memo", 1)
+    known = [said(w, "-", document_id="memo", candidate_id=f"m{w}") for w in (*ways, other)]
+    given: dict[str, tuple[str, str]] = {}
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules, **_: Any) -> ReadCalculation:
+        if d.word == SAYS[lang].word:
+            given.update({r.says: (r.about, r.kinds) for r in rules})
+        return ReadCalculation(why="open")
+
+    monkeypatch.setattr(module.dc, "read", read)
+
+    def told_of(*page: str) -> tuple[str, str]:
+        """What the rule is of, where its page has these sentences in this order."""
+        at = {says: n for n, says in enumerate(page)}
+        placed = [
+            x.model_copy(
+                update={
+                    "evidence": x.evidence.model_copy(
+                        update={"segment": 1, "start": 100 * at[x.text]}
+                    )
+                }
+            )
+            if x.text in at
+            else x
+            for x in memo.statements
+        ]
+        save_analysis(reader.files, memo.model_copy(update={"statements": placed}))
+        given.clear()
+        reader(SHOP, guide, registered([*guide, *known]))
+        return given[rule]
+
+    assert told_of(opens, rule, of_other) == ("", ways[1])
+    # The nearest before it that says one of the memo's words says another.
+    assert told_of(opens, of_other, rule) == (ways[1], "")
+
+
 @LANGUAGES
 def test_a_rule_its_own_document_says_is_its_own_whatever_else_another_s_passage_says(
     reader, monkeypatch, lang

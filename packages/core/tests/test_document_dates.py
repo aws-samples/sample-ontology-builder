@@ -639,9 +639,11 @@ def test_an_hour_only_a_rule_of_another_word_says_is_that_words():
     d = definition("Long firing", "A long firing held more than 9 jars.")
     rule = Rule("A quiet firing is lit from 22:00 on.", "lit from 22:00 on", about="quiet firing")
     wrote = where(f"firings.jars > 9 AND HOUR({LIT}) >= 22", rules=[{"n": 1, "use": "computed"}])
-    [fault] = read_as(d, wrote, rule)
+    [fault] = read_as(d, wrote, rule._replace(defines=True))
     assert fault.code == "rule_of_another"
     assert f"{LIT} (hour, 0 to 23) 22" in fault.said
+    # Only placed on that word, it may say the hour of this one.
+    assert codes_of(read_as(d, wrote, rule)) == []
 
 
 # ---- a question answered by it -----------------------------------------------------------

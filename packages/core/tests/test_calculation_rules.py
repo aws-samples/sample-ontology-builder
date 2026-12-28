@@ -628,9 +628,9 @@ def test_a_rule_of_kinds_of_the_word_that_says_the_word_may_be_of_the_word(
     more = Rule("A full stay has more than 5 guests.", of="Memo.pdf")
     aside = {"left_out": [{"quote": "more than 3 guests", "why": "note"}]}
     assert held(rows, counts | aside, more._replace(kinds="Full stay of the old way")).whole
-    assert faults(rows, counts | aside, more._replace(about="Stays to look at")) == [
-        "rule_of_another"
-    ]
+    other = more._replace(about="Stays to look at")
+    assert held(rows, counts | aside, other).whole
+    assert faults(rows, counts | aside, other._replace(defines=True)) == ["rule_of_another"]
 
 
 @pytest.mark.parametrize(
@@ -1440,6 +1440,11 @@ def test_two_numbers_of_no_day_are_said_by_no_condition_on_one():
 FULL = "A stay is full with more than 3 guests."
 
 
+def looked_at(says: str) -> Rule:
+    """What a memo says of its own word, which its reading names it by."""
+    return Rule(says, of="Memo.pdf", about="Stays to look at", defines=True)
+
+
 @pytest.mark.parametrize(
     ("own", "theirs"),
     [
@@ -1454,10 +1459,10 @@ FULL = "A stay is full with more than 3 guests."
         ),
     ],
 )
-def test_what_another_word_s_rule_alone_says_is_no_part_of_this_one(own, theirs):
+def test_what_defines_another_word_alone_says_is_no_part_of_this_one(own, theirs):
     """A glossary's word for what to look at, read by a manual's rule of when to look at it, was
     held with the manual's limit too, and counted the rows of both (2026-12-25)."""
-    full, look = definition("Full stay", own), Rule(theirs, of="Memo.pdf", about="Stays to look at")
+    full, look = definition("Full stay", own), looked_at(theirs)
     many, dear = where(">", "3", "guests"), where(">", "900", "price")
 
     def rows(tree: dict, use: str = "computed") -> dict:
@@ -1488,7 +1493,7 @@ def test_a_condition_of_no_number_is_asked_whose_it_is_beside_another_word_s_rul
     """Whether there is a value, a yes or no and two columns compared show no words they are
     by: with another word's rule said to be carried out, they may be its."""
     full = definition("Full stay", FULL)
-    look = Rule("A full stay nobody left is looked at.", of="Memo.pdf", about="Stays to look at")
+    look = looked_at("A full stay nobody left is looked at.")
     many = where(">", "3", "guests")
     gone = {"table": "hotel.stays", "column": "left_at", "op": "is null"}
     late = {

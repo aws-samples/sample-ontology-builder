@@ -578,7 +578,9 @@ class CalculationReader:
                     mine = [*itself, *built_on, *defines(at)("\n".join(said))]
                     placed = {r.says for r in found}
                     these = says_these if at in beyond else says
-                    more = rules_saying(analysis.statements, these, said, bearings, mine)
+                    more = rules_saying(
+                        analysis.statements, these, said, bearings, mine, defines(at)
+                    )
                     found += [r for r in more if r.says not in placed]
                 also_these = rules_limiting(analysis.statements, limits, said) if limits else []
                 if rows and bearings is not None:

@@ -624,11 +624,13 @@ def test_a_number_beside_the_same_digits_put_on_the_whole_is_still_left_unsaid()
 
 def test_a_number_of_another_word_s_rule_is_that_word_s_in_letters_too():
     d = definition("Hot check", "A check is hot where its heat is over twelve.")
-    look = Rule("Look at a hot check of a heat over fifteen.", of="Memo.pdf", about="Looks")
+    says = "Look at a hot check of a heat over fifteen."
+    look = Rule(says, of="Memo.pdf", about="Looks", defines=True)
     wrote = over_n(d.meaning, 12, ("twelve", 12), ("fifteen", 15)) | {"rules": uses("computed")}
     assert codes_of(read_as(d, wrote, look)) == []
     more = wrote | {"condition": "checks.heat > 12 OR checks.heat > 15"}
     assert codes_of(read_as(d, more, look)) == ["rule_of_another"]
+    assert codes_of(read_as(d, more, look._replace(defines=False))) == []
     assert codes_of(read_as(d, more, look._replace(about=""))) == []
 
 

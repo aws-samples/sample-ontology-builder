@@ -58,8 +58,8 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   "20kHz" of a column of hertz is 20000 there (`_in_another_unit`). The "80%" of a column the
   catalog keeps in % is 80, and no part of a whole (`_off_its_unit`). A 0 written for the rows a
   figure says nothing of is none of its: such a row has no number (`_with_no_zero_unsaid`). What
-  a rule its document states of another word alone says is that word's (`_of_another`), but for a
-  number that only turns what is read, as a unit does, which is asked of once;
+  a rule that defines another word alone says is that word's (`_of_another`), but for a number
+  that only turns what is read, as a unit does, which is asked of once;
 - every column and table the written formula names is read by it, a key aside: a key is the
   group the words compute it for, which is the question's to say (`_names`);
 - every value it reads as a number, or keeps rows by, is one the words write (a day, however
@@ -4240,21 +4240,27 @@ def _of_another(
     named_codes: Set[Code],
     answered: Set[str],
 ) -> list[Fault]:
-    """What a calculation takes from a rule its document states of another word (Rule.about).
+    """What a calculation takes from a rule that defines another word (Rule.about, Rule.defines).
     Which column holds a thing such a rule may tell; a number, a value or a condition that it
     alone says is that word's: "clean it at a loss of 5%, or 30 days after the last time" is
     when a cleaning is due, and the loss to clean at is 5% (2026-12-25). A condition that
     writes neither (a yes or no, a missing value, two columns compared) does not show whose
     words it is by: with such a rule said to be carried out, it is asked.
 
-    How many of what a column holds are one of what is told is of the column, whatever word the
-    rule was placed on: "amounts are kept in pence and told in pounds" stood in a handbook that
-    defines two of a company's figures, and a note's third, read of the same column and divided
-    by 100, was told that the 100 was the other two's (2026-12-28). So is a number that does no
-    more than turn what the calculation reads (_turning) asked of once, for a rate of the other
-    word does so too ("the fee is twice the price"), and one written again is taken."""
+    Not from one that was only placed on another word by who read its document. A memo that
+    changes which nights are counted defines the takings made of them and not the nights, and its
+    rules have no other word to be placed on. A reading is told where each was placed, and one that
+    carries it out all the same takes from it what is so of its own word: of 46 readings of three
+    businesses that were sent back for such a rule every one had, and 5 lost it; asked of it
+    instead, 5 readings of 5 took it out (2026-12-29).
+
+    How many of what a column holds are one of what is told is of the column, whichever word's
+    definition says it: "the surcharge is told in pounds, and amounts are kept in pence". So is a
+    number that does no more than turn what the calculation reads (_turning) asked of once, for a
+    rate of the other word does so too ("the fee is twice the price"), and one written again is
+    taken (2026-12-28)."""
     carried = {n: r for n, r in enumerate(rules, 1) if use[n] == "computed"}
-    theirs = {n: r.about for n, r in carried.items() if r.about}
+    theirs = {n: r.about for n, r in carried.items() if r.about and r.defines}
     if not theirs:
         return []
 
@@ -4330,11 +4336,16 @@ def _turning(reading: Reading) -> set[Decimal]:
 
 def _wordless(view: KnowledgeSnapshot, reading: Reading) -> dict[str, None]:
     """The columns a reading keeps rows by with no number and no value of the words: a yes or
-    no, whether there is a value, one column against another."""
+    no, whether there is a value, one column against another. None that only keeps the rows a
+    comparison passes over ("not K, or nothing says what it is": _for_the_unsaid)."""
     flags = {(t.id, c.name) for t in view.tables for c in t.columns if yes_or_no(c)}
     found: dict[str, None] = {}
     for p in reading.parts():
-        for _, m in _walk(p):
+        each = [m for _, m in _walk(p)]
+        beside = {id(c) for m in each if isinstance(m, ConditionTree) for c in _for_the_unsaid(m)}
+        for m in each:
+            if id(m) in beside:
+                continue
             if isinstance(m, Condition) and (
                 m.op in ("is null", "is not null") or (m.table, m.column) in flags
             ):
@@ -4342,6 +4353,21 @@ def _wordless(view: KnowledgeSnapshot, reading: Reading) -> dict[str, None]:
             elif isinstance(m, ColumnsCompared):
                 found[reading.own((m.column.table, m.column.column))[1]] = None
     return found
+
+
+def _for_the_unsaid(rows: ConditionTree) -> Iterator[Condition]:
+    """The conditions of a choice that a row has no value of a column, beside one of what the
+    column is not: SQL passes over such a row there, and "all but K" means it too."""
+    for x in rows.any_of:
+        if isinstance(x, Condition) and x.op == "is null":
+            others = (m for y in rows.any_of if y is not x for _, m in _walk(y))
+            if any(
+                isinstance(m, Condition)
+                and m.op in ("!=", "not in", "not like")
+                and (m.table, m.column) == (x.table, x.column)
+                for m in others
+            ):
+                yield x
 
 
 def _unheld(view: KnowledgeSnapshot, reading: Reading) -> list[Fault]:

@@ -825,9 +825,11 @@ def test_the_clause_stands_in_the_words_the_calculation_is_written_by():
     assert "misquoted" in faults(word, wrote | {"rules": [{"n": 1, "use": "unchanged"}]}, rule)
     assert "misquoted" in faults(word, wrote | computed | {"one_row": last(" ... ")}, rule)
     # A rule of another word says which rows count of that word.
-    of_other = Rule(LAST_ONE["en"], about="Length")
+    of_other = Rule(LAST_ONE["en"], about="Length", defines=True)
     told = faults(word, wrote | computed, of_other)
     assert list(told) == ["rule_of_another"] and "`one_row`" in told["rule_of_another"]
+    # One that is only placed on that word may say it of these rows too.
+    assert held(word, wrote | computed, of_other._replace(defines=False))
     # Its own words say it too: that the rule of another says the same is nothing to it.
     own = made("SUM(notes.strokes)", one_row=last(LAST_ONE["en"]))
     assert held(STROKES["en"], own | computed, of_other)

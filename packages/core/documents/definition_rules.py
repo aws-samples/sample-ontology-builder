@@ -19,7 +19,8 @@ the last time" is when a cleaning is due, and no part of what a glossary calls t
 at; read as one, the 30 days were added to it (2026-12-25). Not where what it is of are kinds of
 the word itself: a memo that works one example by the old way and one by the new defines both,
 and its rules of the word hang on them. Told as another word's, what the memo changes was taken
-for no part of the figure it changes (`Rule.kinds`, 2026-12-26).
+for no part of the figure it changes (`Rule.kinds`, 2026-12-26). Such a rule need not say the word
+where the sentence before it does ("The nights on a cot are counted too": `_goes_on_from`).
 
 A reading that takes a limit from one of its rules is given whatever else is ruled by that limit
 (`rules_limiting`). "A stay of under 3 nights is not counted, nor one called off" was placed on
@@ -65,7 +66,8 @@ class Rule(NamedTuple):
     # rule of that, and says this one's word in passing.
     about: str = ""
     # The same, where each of those is the definition's word told apart ("load by the old way")
-    # and the rule says the word by its own name: it may be a rule of the word itself.
+    # and the rule, or the sentence it goes on from, says the word by its own name: it may be a
+    # rule of the word itself.
     kinds: str = ""
     # Whether its document says by it which rows the definition counts, or which of those that
     # repeat (`of_its_rows`): whoever asks is told of no row that it takes away.
@@ -76,6 +78,9 @@ class Rule(NamedTuple):
     # Whether it is so of the definition's word whatever is asked (`always_so`): a reading that
     # leaves it to whoever asks is asked of that.
     always: bool = False
+    # Whether it is what defines the word it is of (`about`), and was not merely placed on it by
+    # who read the document: "cleaning is due at a loss of 5%, or after 30 days" is of cleaning.
+    defines: bool = False
 
     def words(self) -> str:
         return f"{self.says}\n{self.quote}" if self.quote else self.says
@@ -83,8 +88,9 @@ class Rule(NamedTuple):
     def kept_by(self) -> tuple[str | bool, ...]:
         """What of it a reading is kept by. Not whether it is so whatever is asked: of the readings
         kept before that was looked at, those that left such a rule to whoever asks are read again
-        (ReadCalculation.left_again), and no other."""
-        return self[:-1]
+        (ReadCalculation.left_again), and no other. Nor whether it defines what it is of: that is
+        looked at in what a reading writes, and says nothing to who writes it."""
+        return self[:-2]
 
 
 def rules_on(
@@ -288,11 +294,13 @@ def rules_saying(
     said: Collection[str],
     bearings: DocumentBearings | None = None,
     words: Collection[str] = (),
+    states: Callable[[str], Collection[str]] = lambda _text: (),
 ) -> list[Rule]:
     """The rules of another document that say a word the definition is of or is built on
     (`says`: which of them a text says), whatever that document defines: they may change how
     it is computed. `words`: what the definition is of and what its own words say; one its
-    document states of other words alone (`bearings`) says so (Rule.about)."""
+    document states of other words alone (`bearings`) says so (Rule.about). `states`: which of
+    the words the document's own statements are of a text says."""
     saying = [
         s for s in statements if s.kind in BEARING and (says(s.text) or says(s.evidence.quote))
     ]
@@ -303,15 +311,44 @@ def rules_saying(
         return mine & {plain(w) for w in says(text)}
 
     def names_the_word(s: DocumentStatement) -> bool:
-        """Whether what a rule is of are kinds of the word, and it says the word beside them."""
+        """Whether what a rule is of are kinds of the word, and it says the word beside them, or
+        goes on from a sentence that does."""
         kinds = of.get(s.id, [])
-        rest = f"{s.text}\n{s.evidence.quote}"
+        every = [named(kind) for kind in kinds]
+        if not all(every):
+            return False
+        whole = set().union(*every)
+
+        def says_whose(text: str) -> bool:
+            return bool(named(text) & whole) or bool(states(text))
+
+        rest = _goes_on_from(s, statements, says_whose)
         for kind in sorted(kinds, key=len, reverse=True):
             rest = re.sub(re.escape(kind), " ", rest, flags=re.IGNORECASE)
-        every = [named(kind) for kind in kinds]
-        return all(every) and bool(named(rest) & set().union(*every))
+        return bool(named(rest) & whole)
 
     return _given(saying, said, of, {s.id for s in saying if names_the_word(s)})
+
+
+def _goes_on_from(
+    s: DocumentStatement,
+    statements: Sequence[DocumentStatement],
+    says_whose: Callable[[str], bool],
+) -> str:
+    """The words that say what a rule is of: its own, or, where they say no word it could be of,
+    those of the nearest sentence before it in its passage that do. "From May the takings are made
+    another way. The nights on a cot are counted too." The second is of the takings as the first
+    is, and no reader needs to be told so (2026-12-29)."""
+    own = f"{s.text}\n{s.evidence.quote}"
+    if says_whose(own):
+        return own
+    at = s.evidence
+    before = [
+        x for x in statements if x.evidence.segment == at.segment and x.evidence.start < at.start
+    ]
+    before.sort(key=lambda x: x.evidence.start, reverse=True)
+    each = (f"{x.term}\n{x.text}\n{x.evidence.quote}" for x in before)
+    return next((words for words in each if says_whose(words)), own)
 
 
 def _of_others(
@@ -351,8 +388,12 @@ def _given(
     for s in statements:
         text = plain(s.text)
         if text not in given and not any(text in x for x in whole):
-            of = {"kinds" if s.id in kinds else "about": ", ".join(about.get(s.id, ()))}
-            given[text] = rule_of(s)._replace(**of)
+            of = ", ".join(about.get(s.id, ()))
+            given[text] = (
+                rule_of(s)._replace(kinds=of)
+                if s.id in kinds
+                else rule_of(s)._replace(about=of, defines=bool(of and s.term.strip()))
+            )
     return list(given.values())
 
 
