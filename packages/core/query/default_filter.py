@@ -551,10 +551,13 @@ def _places(
     """Where in `written` (spec as JSON) the rows of the default's table are counted, with the
     path its condition is on there: the level that counts them (the spec, or its inner query),
     else each figure whose own conditions read the table, or whose number of each row does
-    (_numbered); each row elsewhere asked of a thing (_rows_elsewhere) and during of it. The one
-    set of places a default is both decided by and placed at (decided on what the spec reads and
-    placed on its levels only, a figure's own condition on the table would be noted scoped and
-    counted unscoped)."""
+    (_numbered); each row elsewhere asked of a thing (_rows_elsewhere) and during of it. Of rows
+    the term says nothing of, those whose they are is said by a row of the table each belongs to
+    (RowsHaving.by) are its own: the plan holds no condition of that row there, so the question is
+    left to a later path that does, as any the default cannot reach. The one set of places a
+    default is both decided by and placed at (decided on what the spec reads and placed on its
+    levels only, a figure's own condition on the table would be noted scoped and counted
+    unscoped)."""
     found: list[tuple[dict[str, Any], list[str]]] = []
     level, at = (spec.over, written["over"]) if spec.over is not None else (spec, written)
     if level is not None and ref.table in _level_tables(snapshot, level):
@@ -567,7 +570,11 @@ def _places(
                 for own, m in zip(at["measures"], level.measures, strict=True)
                 if any(table == ref.table for c in m.filters for table, _ in condition_columns(c))
             ]
-    found += [(r, []) for r in _rows_elsewhere(written) if r["table"] == ref.table]
+    held = {r.table for t, r in default_filters(snapshot) if t.term == term.term}
+    for r in _rows_elsewhere(written):
+        whose = ((r["having"] or {}).get("by") or {}).get("table")
+        if r["table"] == ref.table or (whose == ref.table and r["table"] not in held):
+            found.append((r, []))
     if written.get("during") and written["during"].get("table") == ref.table:
         found.append((written["during"], []))
     return found

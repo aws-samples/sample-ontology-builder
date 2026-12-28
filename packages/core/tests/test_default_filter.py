@@ -12,8 +12,10 @@ Hand computations (devices of service "svc-x", state ACTIVE counted):
 """
 
 import sys
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -36,6 +38,7 @@ from core.query.held import HeldDefinition
 from core.query.path import PathAnswer
 from core.query.plan import answer_rows, compile_plan
 from core.query.plan.held import tagged
+from core.query.plan.resolve import ResolveError
 from core.query.previous_answer import PreviousAnswer, following, payload
 from core.query.spec import (
     ColumnRef,
@@ -1119,8 +1122,9 @@ def test_a_spec_refused_by_its_default_passes_to_a_later_path_that_holds_it():
     assert _codes(given) == ["scope.default_filter"]
 
 
-def _spec_then_direct(known, written, *sqls):
-    """The spec path given `written`, then the direct path writing each SQL in turn."""
+def _spec_then_direct(known, written, *sqls, question="지역 a 디바이스 수", ontop=None):
+    """The spec path given `written`, then the direct path writing each SQL in turn; `ontop`: the
+    answer of the path between them."""
     from core.query.answer import answer
     from core.query.direct import answer_directly
     from core.query.path import Path as LaterPath
@@ -1134,11 +1138,187 @@ def _spec_then_direct(known, written, *sqls):
     def direct(q, seen, periods):
         return answer_directly(q, seen, client=model, model_id="m", run_sql=run_sql, today=T)
 
+    later = [LaterPath("direct", direct)]
+    if ontop is not None:
+        later.insert(0, LaterPath("ontop", lambda *_: ontop))
     given = answer(
-        "지역 a 디바이스 수", known, client=model, model_id="m", run_sql=run_sql, today=T,
-        later=[LaterPath("direct", direct)],
-    )  # fmt: skip
+        question, known, client=model, model_id="m", run_sql=run_sql, today=T, later=later
+    )
     return given, model, ran
+
+
+# Whose a ticket is may be said by its device alone: a service's tickets are those of its devices
+# (RowsHaving.by). Both services have one, and of c-002's devices d4 of svc-x does.
+BY_ITS_DEVICE = {
+    "table": TICKETS,
+    "subject": SERVICES,
+    "within": "ever",
+    "having": {
+        "aggregation": "made",
+        "figures": [{"aggregation": "count"}],
+        "by": {"table": DEVICES, "column": "service"},
+        **SOME,
+    },
+}
+A_SERVICE = {"table": SERVICES, "aggregation": "count", "label": "services"}
+ITS_CLASS = {"branches": [{"label": "with", "when": {"thing_rows": BY_ITS_DEVICE}}]}
+EACH_SERVICE = {
+    "measures": [A_SERVICE],
+    "dimensions": [SERVICE | {"table": SERVICES}],
+    "filters": [{"any_of": [{"thing_rows": BY_ITS_DEVICE}]}],
+}
+# Each as it is asked, how many there are and how many of c-002's.
+BY_FORM: dict[str, tuple[dict, list, list]] = {
+    "rows elsewhere": ({"rows_in": [BY_ITS_DEVICE]}, [(2,)], [(1,)]),
+    "either": ({"filters": EACH_SERVICE["filters"]}, [(2,)], [(1,)]),
+    "a label's": (
+        {
+            "dimensions": [
+                {"table": SERVICES, "label": "class", "labels": ITS_CLASS | {"otherwise": "none"}}
+            ]
+        },
+        [("with", 2)],
+        [("none", 1), ("with", 1)],
+    ),
+    "an inner query's": (
+        {
+            "over": EACH_SERVICE,
+            "measures": [{"table": "over", "aggregation": "count", "label": "n"}],
+        },
+        [(2,)],
+        [(1,)],
+    ),
+}
+
+
+def theirs_on(*tables: str, label: str = "고객사", more: Sequence[TermKnowledge] = ()):
+    """The knowledge of a default c-002, on the customer column of those tables."""
+    refers = [TermRef(table=t, column="customer_id", values=["c-002"]) for t in tables]
+    joins = [
+        join(TICKETS, DEVICES, ("device_id", "device_id")),
+        join(DEVICES, SERVICES, ("service", "service")),
+    ]
+    known = snapshot(_tables(), joins, terms=[ours(refers=refers), *more])
+    for t in known.tables:
+        for c in t.columns:
+            if c.name == "customer_id":
+                c.label = label
+    return known
+
+
+@pytest.mark.parametrize("form", list(BY_FORM))
+def test_rows_whose_parent_says_whose_they_are_are_the_asker_s_by_the_parent_s_default(form):
+    """They were counted for every customer, and the answer said nothing of it."""
+    said, of_everyone, of_theirs = BY_FORM[form]
+    spec, question = of_devices(**({"measures": [A_SERVICE]} | said)), "티켓이 있는 서비스 수"
+    known = theirs_on(DEVICES)
+    applied = with_default_filters(known, spec, question)
+    assert applied.defaulted == [OURS] and default_filter_notes(known, applied)
+    # No plan holds the device's customer there, and it is not counted without it.
+    with pytest.raises(ResolveError) as refused:
+        compile_plan(known, applied, today_is=T)
+    assert refused.value.code == "rows_in.filter_table"
+    assert with_default_filters(known, applied, question) == applied
+    assert without_placed(known, applied) == spec
+    # Asked of every customer, of another or with no default, it is the plan's as it was.
+    for asked, scopes in (
+        ("전체 고객사의 티켓이 있는 서비스 수", [every("고객사", "전체 고객사")]),
+        ("c-001의 티켓이 있는 서비스 수", []),
+    ):
+        wide = spec.model_copy(update={"scopes": scopes})
+        assert with_default_filters(known, wide, asked) == wide
+        assert {n.code for n in lifted_notes(known, wide, asked)} == {"scope.default_filter_lifted"}
+    unmarked = known.model_copy(update={"terms": [ours(marked=False)]})
+    assert with_default_filters(unmarked, spec, question) == spec
+    assert counted(known, spec) == of_everyone
+    # Another default on the tickets themselves says nothing of whose device they are of.
+    desk = TermRef(table=TICKETS, column="ticket_id", values=["t3"])
+    ours_too = ours(refers=[desk]).model_copy(update={"term": "우리 창구"})
+    both = with_default_filters(theirs_on(DEVICES, more=[ours_too]), spec, question)
+    assert both.defaulted == [OURS, "우리 창구"]
+    of_tables = [[c.table for c in r.filters] for r in (*both.rows_in, *things_asked(both))]
+    assert of_tables == [[DEVICES, TICKETS]]
+    # Nor does one on the services: it holds which of them are counted.
+    gold = ours(refers=[TermRef(table=SERVICES, column="tier", values=["gold"])])
+    of_gold = with_default_filters(known.model_copy(update={"terms": [gold]}), spec, question)
+    assert of_gold.defaulted == [OURS]
+    assert [r.filters for r in (*of_gold.rows_in, *things_asked(of_gold))] == [[]]
+    # Where the tickets say it themselves they are held by their own column, and answered.
+    for tables in ((TICKETS,), (DEVICES, TICKETS)):
+        known = theirs_on(*tables)
+        applied = with_default_filters(known, spec, question)
+        rows = [*applied.rows_in, *things_asked(applied)]
+        assert [[(c.table, c.column) for c in r.filters] for r in rows] == [
+            [(TICKETS, "customer_id")]
+        ]
+        assert counted(known, applied) == of_theirs
+
+
+OF_TICKETED = {
+    "ko": {
+        "word": "문의된 서비스", "label": "고객사", "asked": "문의된 서비스는 몇 개야?",
+        "wide": "모든 고객사의 문의된 서비스는 몇 개야?", "every": "모든 고객사",
+    },
+    "en": {
+        "word": "ticketed service", "label": "customer",
+        "asked": "How many ticketed services are there?",
+        "wide": "How many ticketed services are there for all customers?", "every": "all customers",
+    },
+    "ja": {
+        "word": "問い合わせのあったサービス", "label": "顧客",
+        "asked": "問い合わせのあったサービスはいくつ?",
+        "wide": "すべての顧客で問い合わせのあったサービスはいくつ?", "every": "すべての顧客",
+    },
+}  # fmt: skip
+ITS_SERVICES = (
+    'SELECT count(DISTINCT d."service") FROM "dw"."tickets" t '
+    'JOIN "dw"."devices" d ON d."device_id" = t."device_id"'
+)
+THEIR_SERVICES = ITS_SERVICES + " WHERE d.\"customer_id\" = 'c-002'"
+
+
+@pytest.mark.parametrize("language", list(OF_TICKETED))
+def test_a_definition_told_by_the_parent_s_rows_is_left_to_a_path_that_holds_the_default(language):
+    from core.query.read import answer_read
+
+    said = OF_TICKETED[language]
+    ticketed = HeldDefinition(
+        id="doc:ticketed",
+        kind="condition",
+        term=said["word"],
+        words=said["word"],
+        table=SERVICES,
+        whole=True,
+        rows_in=[RowsIn.model_validate(BY_ITS_DEVICE)],
+    )
+    known = theirs_on(DEVICES, label=said["label"], more=[term(ticketed)])
+    of_it = [{"definition": ticketed.id}]
+    written = {"answerable": True, "measures": [A_SERVICE], "filters": of_it}
+
+    def by_ontop(sql: str, services: str) -> PathAnswer:
+        read = answer_read(known, sql, None)
+        return PathAnswer(status="answered", sql=sql, columns=["n"], rows=[[services]], read=read)
+
+    def left(given) -> list[str]:
+        """Why the plan left it, and what the path after it says of the default."""
+        assert given.status == "answered", given.message
+        return [given.engine, given.fallthrough[0].kind, *_codes(given)]
+
+    unapplied, kept = "scope.default_filter_unapplied", "scope.default_filter"
+    ask = partial(_spec_then_direct, known, written, question=said["asked"])
+    # SQL that counts every customer's is never run, nor an answer of it kept.
+    given, _, ran = ask(ITS_SERVICES, THEIR_SERVICES)
+    assert left(given) == ["direct", unapplied, kept] and ran == [THEIR_SERVICES]
+    given, _, ran = ask(THEIR_SERVICES, ontop=by_ontop(ITS_SERVICES, "2"))
+    assert left(given) == ["direct", unapplied, kept] and ran == [THEIR_SERVICES]
+    given, _, ran = ask(ontop=by_ontop(THEIR_SERVICES, "1"))
+    assert left(given) == ["ontop", unapplied, kept] and (given.rows, ran) == ([["1"]], [])
+    # Asked of every customer the plan answers it, and says so.
+    wide = written | {"scopes": [every(said["every"], said["every"]).model_dump()]}
+    given, _, ran = _spec_then_direct(known, wide, question=said["wide"])
+    assert (given.status, given.engine) == ("answered", "queryspec"), given.message
+    assert given.fallthrough == [] and _codes(given) == ["scope.default_filter_lifted"]
+    assert len(ran) == 1 and "customer_id" not in ran[0]
 
 
 class WritingAfter(Writing):
