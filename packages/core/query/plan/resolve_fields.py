@@ -11,7 +11,7 @@ date a period is named on is the counted rows' own, or that of the row each belo
 """
 
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, fields, replace
 from datetime import date
 from typing import Any, Literal
@@ -67,6 +67,7 @@ from core.query.plan.bound import (
     BoundRule,
     BoundSpan,
     BoundSpec,
+    BoundTable,
     BoundThingRows,
     BoundTopPerGroup,
     BoundWindow,
@@ -165,14 +166,17 @@ from core.query.spec import condition_columns as columns_read
 from core.query.sticky import conditions as sticky_conditions
 from core.query.sticky import sticky_values
 from core.query.subjects import (
+    Own,
     Untied,
+    breakdown_columns,
     counted_columns,
-    counted_identifier,
+    figures_columns,
     named_apart,
     own_key,
     own_rows_ask_nothing,
     tie,
     untied_hint,
+    whose_own,
 )
 from core.query.windows import degenerate, said
 
@@ -1694,6 +1698,8 @@ def _subject_of(
     """The subject the counted rows and the other table's rows share, as every compiler
     decides it (query/subjects.py): the one the counted columns `named` name, else the
     nearest by join path; two equally near, or none, are refused."""
+    if counted == other:
+        return _whose_own(snapshot, _table(snapshot, counted), named, frozenset()).entity
 
     def distance(start: str, goal: str) -> int | None:
         if start == goal:
@@ -1721,6 +1727,27 @@ def _subject_of(
             hint=untied_hint(snapshot, counted, other),
         )
     return found.entity
+
+
+def _whose_own(
+    snapshot: KnowledgeSnapshot,
+    table: TableKnowledge,
+    counted: Set[str],
+    broken_down_by: Set[str],
+    *,
+    stated: bool = False,
+) -> Own:
+    """Whose the counted table's own rows are (subjects.whose_own, definition table rows_in.own);
+    where nobody is told, or two, refused."""
+    try:
+        found = whose_own(snapshot, table, counted, broken_down_by, stated=stated)
+    except Untied as error:
+        raise ResolveError(
+            "rows_in.subject", table=table.id, candidates=", ".join(error.entities), hint=""
+        ) from error
+    if found is None:
+        raise ResolveError("rows_in.tie", table=table.id, subject=table.id)
+    return found
 
 
 def _tied(
@@ -1850,8 +1877,18 @@ def rows_in(
         if c.table != other.id:
             raise ResolveError("rows_in.filter_table", table=c.table, other=other.id)
     subject = _table(snapshot, r.subject) if r.subject else None
-    named = frozenset(() if of_a_thing else counted_columns(snapshot, spec, counted))
-    subject_id = subject.id if subject else _subject_of(snapshot, counted, other.id, named)
+    figures = frozenset(() if of_a_thing else figures_columns(snapshot, spec))
+    broken_down_by = frozenset(() if of_a_thing else breakdown_columns(spec, counted))
+    among_its_own = None
+    if counted == other.id and (subject is None or subject.id == counted):
+        stated = subject is not None
+        among_its_own = _whose_own(snapshot, other, figures, broken_down_by, stated=stated)
+    if subject is not None:
+        subject_id = subject.id
+    elif among_its_own is not None:
+        subject_id = among_its_own.entity
+    else:
+        subject_id = _subject_of(snapshot, counted, other.id, figures | broken_down_by)
     dated = bool(r.date) or r.start_days is not None or r.end_days is not None
     # Its own rows of days of their own, or of what they come to, ask something of each
     # subject (definition table rows_in.own): those on that day, those whose rows come to so much.
@@ -1873,13 +1910,10 @@ def rows_in(
         [(own, key)] = join.pairs
         return [own], [key]
 
-    if counted == subject_id == other.id:
-        # Its own rows of a later period (a retention): tied by its own key, else by the
-        # one identifier the question counts it by (definition table rows_in.own, D8).
-        own = own_key(other) or counted_identifier(other, named)
-        if own is None:
-            raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
-        mine = theirs = keys = its = [own]
+    if among_its_own is not None and among_its_own.columns:
+        # Its own rows, one of a later period (a retention) or what they come to, by who each is
+        # of (definition table rows_in.own).
+        mine = theirs = keys = its = [*among_its_own.columns]
     elif counted == subject_id:
         theirs, keys = tied(other.id)
         mine, its = tied(counted, keys)
@@ -1946,7 +1980,7 @@ def rows_in(
     bound = BoundRowsIn(
         source=source,
         other=bound_table(other),
-        subject=bound_table(_table(snapshot, subject_id)),
+        subject=_as_named(_table(snapshot, subject_id), counted_table, among_its_own),
         mine=tie_of(counted_table, mine),
         theirs=whose,
         filters=tuple(_condition(snapshot, other.id, c) for c in r.filters),
@@ -1963,6 +1997,15 @@ def rows_in(
         followed=tuple(dict.fromkeys(followed)),
     )
     return things_counted_there(bound)
+
+
+def _as_named(subject: TableKnowledge, counted: TableKnowledge, own: Own | None) -> BoundTable:
+    """The subject as an answer names it: by its table; one no table is known of, whom a column of
+    the counted rows names, is not one of those rows, and is called by that column."""
+    table = bound_table(subject)
+    if own is None or subject.id != counted.id or own.columns == (own_key(counted),):
+        return table
+    return replace(table, label=", ".join(bound_column(counted, c).label for c in own.columns))
 
 
 def _kept_there(

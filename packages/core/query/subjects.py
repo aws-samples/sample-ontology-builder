@@ -1,11 +1,12 @@
 """Whose rows another table's are: the one decision of the counted rows' subject, for the compiler
 (the plan's rows_in and point.pick; the same graph-sharing as the rule graph). The subject is the
 one the question states, else the one the counted columns name, else the nearest by join path; two
-left equally near are not chosen between."""
+left equally near are not chosen between. Whose the counted table's own rows are, `whose_own`."""
 
 from collections.abc import Callable, Set
 from typing import NamedTuple
 
+from core.knowledge.counted import one_per_row
 from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.query.spec import QuerySpec
@@ -24,8 +25,18 @@ class Untied(ValueError):
 def counted_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec, base_id: str) -> set[str]:
     """The counted table's columns the question counts or breaks down by: what names its
     subject (a distinct count of players: the player)."""
+    return figures_columns(snapshot, spec) | breakdown_columns(spec, base_id)
+
+
+def breakdown_columns(spec: QuerySpec, base_id: str) -> set[str]:
+    """The counted table's columns the question breaks down by."""
+    return {d.column for d in spec.dimensions if d.table == base_id and d.column}
+
+
+def figures_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
+    """The columns the question's figures count."""
     metrics = {m.id: m for m in snapshot.metrics}
-    found = {d.column for d in spec.dimensions if d.table == base_id and d.column}
+    found: set[str] = set()
     for measure in spec.measures:
         metric = metrics.get(measure.metric or "")
         column = (
@@ -142,12 +153,86 @@ def own_key(table: TableKnowledge) -> str | None:
     return left[0] if table.key_verified and len(left) == 1 else None
 
 
-def counted_identifier(table: TableKnowledge, counted: Set[str]) -> str | None:
-    """A table of no own key's subject, for its own rows of a later period: the one
-    identifier of it the question counts or breaks down by (`counted`, counted_columns:
-    those who paid in a month, by the guid counted). None: none, or two."""
-    found = sorted(_identifiers(table) & counted)
-    return found[0] if len(found) == 1 else None
+def names_one_row(table: TableKnowledge) -> frozenset[str]:
+    """The columns each value of which names one row of a table, so that nobody they name has
+    another there: counted to be one over the whole table (counted.one_per_row); or, of a table
+    read by its newest partition, whose key was counted in that one alone, an event's own number:
+    that key less its day, where the analysis says a row is told by it and by nothing else."""
+    if not (table.temporal_partition_keys or table.latest_partition):
+        return one_per_row(table)
+    key = own_key(table)
+    if key is None or table.role != "event" or table.grain_columns != [key]:
+        return frozenset()
+    return frozenset({key})
+
+
+class Own(NamedTuple):
+    """Whose the rows of a table are among its own: the subject (`entity`, the table itself where
+    no table of them is known), and the columns of a row that name them, none where its
+    relation with the entity says by which."""
+
+    entity: str
+    columns: tuple[str, ...] = ()
+
+
+def whose_own(
+    snapshot: KnowledgeSnapshot,
+    table: TableKnowledge,
+    counted: Set[str],
+    broken_down_by: Set[str],
+    *,
+    stated: bool = False,
+) -> Own | None:
+    """Whose rows of the counted table itself a question asks of (definition table rows_in.own):
+    someone who can have several there, never the row alone. A column that names one row each
+    (names_one_row) names nobody with a row a month later, or with two: asked by it, every table
+    answered 0. So it is whom the identifiers of the row name that the question counts (`counted`)
+    or breaks down by, but for those columns: each by its value whether or not a table of them is
+    known, and by all the columns of a relation it is only a part of. Where the question names
+    nobody so, the only one the rows are known to be of: the one parent an identifier of theirs
+    refers to (by a code they hold, a region's, it would be every row of that region), or whom the
+    key of a daily snapshot, less its day, names. The table itself `stated` as the subject is whom
+    that key names, else whom an identifier counted does, else one broken down by.
+
+    None where nobody is told: refused, as two are (Untied), never chosen between."""
+    alone, own = names_one_row(table), own_key(table)
+    daily = own if own is not None and own not in alone else None
+    if stated and daily is not None:
+        return Own(table.id, (daily,))
+    relations = [j for j in snapshot.joins if j.child_table == table.id and not j.parent_conditions]
+    ids = _identifiers(table)
+    figures, breakdowns = (x & ids - alone for x in (counted, broken_down_by))
+    whose: dict[tuple[str, ...], str] = {}
+    for column in sorted(figures or breakdowns if stated else figures | breakdowns):
+        refers = [j for j in relations if column in dict(j.pairs)]
+        by_itself = [j for j in refers if len(j.pairs) == 1]
+        for j in by_itself or refers:
+            whose.setdefault(tuple(sorted(c for c, _ in j.pairs)), j.parent_table)
+        if not refers:
+            whose[(column,)] = table.id
+    if len(whose) == 1:
+        [(columns, entity)] = whose.items()
+        return Own(table.id if stated else entity, columns)
+    subjects = {*whose.values()}
+    if not whose and not stated:
+        known = [j for j in relations if not ids or any(c in ids for c, _ in j.pairs)]
+        subjects = {j.parent_table for j in known}
+        if daily is not None and not any([c for c, _ in j.pairs] == [daily] for j in known):
+            subjects.add(table.id)
+        if len(subjects) == 1:
+            [entity] = subjects
+            if entity != table.id:
+                return Own(entity)
+            # (A relation of the table to itself alone tells nobody.)
+            return Own(entity, (daily,)) if daily is not None else None
+    if len(subjects) < 2 or stated:
+        return None
+    raise Untied(
+        f"{table_label(snapshot, table.id)}의 행이 누구의 것인지 여럿입니다("
+        + ", ".join(table_label(snapshot, e) for e in sorted(subjects))
+        + "). 어느 대상 기준인지 정해 주세요.",
+        sorted(subjects),
+    )
 
 
 def own_rows_ask_nothing(counted: str, other: str, subject: str, dated: bool) -> bool:
