@@ -2467,7 +2467,9 @@ def _spec_path(
                         rule = once.placed[0]
                         if beside is None or beside.ready is None:
                             raise repeated_rows.Unheld(rule, "no plan holds it")
-                        differs = repeated_rows.differs_in(once.placed, beside.ready.sql)
+                        differs = repeated_rows.differs_in(
+                            state.snapshot, once.placed, beside.ready.sql
+                        )
                         if differs is not None:
                             raise repeated_rows.Unheld(*differs)
                         noted = repeated_rows.left_said(beside.ready.notes, made.ready.notes)

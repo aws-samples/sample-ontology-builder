@@ -32,6 +32,7 @@ from test_repeated_rows import (
     measured,
     rule,
 )
+from test_spec_edit import Edits
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import answer
@@ -203,6 +204,28 @@ def test_the_question_after_it_reads_the_spec_as_its_writer_wrote_it(language: s
         then, _ = told(spec, language=language)
     assert sorted(then.rows) == [["d1", "3"], ["d2", "3"]]
     assert of_it(then) == ["document.rows_once"]
+
+
+def test_an_edit_of_an_answer_counted_by_a_rule_is_asked_for_no_condition_of_the_code_s():
+    """Its writer keeps all it was shown and adds a breakdown: it is not sent back for the
+    condition it never saw, and nothing is said to be left out."""
+    drawn = [held("state", "D")]
+    first, _ = told(asked(count(), filters=drawn))
+    before = PreviousAnswer(
+        question=ASKED["en"], engine="queryspec", sql=first.sql, spec=first.spec
+    )
+    spec = asked(count(), filters=drawn, dimensions=[by(SHEETS, "desk_id")])
+    engine = Edits([(spec.model_dump(mode="json"), [])])
+    with following(before):
+        then, _ = told(spec, engine=engine)
+    assert len(engine.asked) == 1 and sorted(then.rows) == [["d1", "2"], ["d2", "3"]]
+    assert [n.code for n in then.notes] == ["document.rows_once"]
+    # What it does drop of what it was shown is still asked for.
+    dropped = asked(count(), dimensions=[by(SHEETS, "desk_id")])
+    engine = Edits([(dropped.model_dump(mode="json"), []), (spec.model_dump(mode="json"), [])])
+    with following(before):
+        told(spec, engine=engine)
+    assert len(engine.asked) == 2
 
 
 def test_a_spec_computed_again_is_counted_as_the_rules_given_now_say():

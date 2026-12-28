@@ -13,10 +13,12 @@ from test_query_semantics import column, join, snapshot, table
 from test_rows_alike import Asks
 
 from core.documents.evidence import GivenRule
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
 from core.knowledge.rows_alike import RowsAlike, read_alike
 from core.query.document_repeats import Repeats
+from core.query.held import HeldDefinition, held_in
 from core.query.plan import PlanRefusal, compile_plan
+from core.query.plan.held import placed as definitions_placed
 from core.query.repeated_rows import (
     Once,
     Unheld,
@@ -31,9 +33,11 @@ from core.query.repeated_rows import (
     without_once,
 )
 from core.query.spec import (
+    Between,
     ColumnRef,
     Condition,
     ConditionTree,
+    DatePoint,
     Derived,
     Dimension,
     During,
@@ -41,6 +45,8 @@ from core.query.spec import (
     Funnel,
     Gap,
     InnerQuery,
+    LabelBranch,
+    Labels,
     Measure,
     MeasureCompare,
     OneRow,
@@ -54,6 +60,7 @@ from core.query.spec import (
     Step,
     Top,
     TopPerGroup,
+    Window,
 )
 
 SHEETS, MARKS, NOTES = "svy.sheets", "svy.marks", "svy.notes"
@@ -94,7 +101,11 @@ SURVEY = snapshot(
         ),
         keyed(NOTES, ident("note_id"), ident("mark_id")),
         keyed(
-            QUERIES, ident("query_id"), ident("sheet_id"), column("minutes", "bigint", "measure")
+            QUERIES,
+            ident("query_id"),
+            ident("sheet_id"),
+            column("minutes", "bigint", "measure"),
+            column("asked_on", "date", "time"),
         ),
     ],
     [
@@ -160,7 +171,7 @@ CLEAN_MARKS = [
     (6, 6, 1, 7),
     (7, None, 1, 9),
 ]
-CLEAN_QUERIES = [(1, 1, 10), (2, 6, 20), (3, 4, 30), (4, 6, 40)]
+CLEAN_QUERIES = [(n, of, 10 * n, D(2031, 5, 3 + n)) for n, of in ((1, 1), (2, 6), (3, 4), (4, 6))]
 DESK_ROWS = [("d1", "north"), ("d2", "south")]
 
 
@@ -172,13 +183,14 @@ def rows(again: bool) -> dict[str, list[tuple]]:
         sheets.append((new, *OF[old][1:]))
         marks += [(new * 10 + m, new, q, s) for m, of, q, s in CLEAN_MARKS if of == old]
     if again:
-        queries[1], queries[3] = (2, 7, 20), (4, 7, 40)
+        queries = [(q, 7 if of == 6 else of, *said) for q, of, *said in queries]
     return {DESKS: DESK_ROWS, SHEETS: sheets, MARKS: marks, QUERIES: queries}
 
 
 ONCE, AGAIN_ROWS = rows(False), rows(True)
 SAME = OneRow(table=SHEETS, each=["form_ref"])
 DATA = read_alike(SURVEY, SHEETS, ["form_ref"], Asks(AGAIN_ROWS, SURVEY), 10**6)
+[OWN] = [h for h in DATA.hung if h.how == "own"]
 
 
 def rule(data: RowsAlike | None = DATA, document: str = "book", **said: Any) -> Upheld:
@@ -267,7 +279,19 @@ TWICE_PAGES = Measure(
     label="sides",
 )
 OVER_THREE = MeasureCompare(measure=0, op=">", value=3)
+MANY_SHEETS = LabelBranch(when=ConditionTree(figure=OVER_THREE), label="many")
+SIZED = Measure(labels=Labels(branches=[MANY_SHEETS]), label="size")
 OVER_ONE = MeasureCompare(measure=0, op=">", value=1)
+
+
+# The newest sheet of each desk: one of each desk, read in again or not.
+NEWEST = ConditionTree(one_row=OneRow(table=SHEETS, each=["desk_id"], by="day"))
+
+
+# The first desk of each area; a mark of five or more; two queries or more.
+NEAREST = ConditionTree(one_row=OneRow(table=DESKS, each=["area"], by="desk_id", earliest=True))
+HIGH, TOP = (Condition(table=MARKS, column="score", op=">=", value=n) for n in ("5", "7"))
+MADE = RowsHaving.model_validate({"aggregation": "count", "op": ">=", "value": 2})
 
 
 def with_many(having: RowsHaving | None, **more: Any) -> RowsIn:
@@ -307,12 +331,23 @@ def with_many(having: RowsHaving | None, **more: Any) -> RowsIn:
         asked(count(), count(QUERIES)),
         asked(count(), PAGES, total(QUERIES, "minutes"), dimensions=[by(SHEETS, "desk_id")]),
         asked(SCORES, count(QUERIES)),
+        # The figure of the lines before that of the sheets, and a name for its size.
+        asked(SCORES, count()),
+        asked(SCORES, dimensions=[by(SHEETS, "form_ref")]),
+        asked(count(MARKS), dimensions=[by(SHEETS, "form_ref")]),
+        asked(count(), SIZED, dimensions=[by(SHEETS, "desk_id")]),
         # The rows themselves, a list of them.
+        asked(
+            dimensions=[by(MARKS, "mark_id"), by(MARKS, "score")],
+            records_from=RecordSource(table=MARKS),
+        ),
         asked(
             dimensions=[by(SHEETS, name) for name in ("sheet_id", "form_ref", "pages")],
             records_from=RecordSource(table=SHEETS),
         ),
         asked(dimensions=[by(SHEETS, name) for name in ("sheet_id", "form_ref", "pages")]),
+        # Lines of no sheet are no sheet's twice.
+        asked(count(), count(MARKS), filters=[held("sheet_id", "", MARKS, "is not null")]),
         # Figures read of a row beside others of its own, and beside those of other groups.
         asked(DAYS_BETWEEN),
         asked(DAYS_BETWEEN, count(), dimensions=[by(SHEETS, "desk_id")]),
@@ -345,6 +380,13 @@ def with_many(having: RowsHaving | None, **more: Any) -> RowsIn:
         asked(AREAS, rows_in=[with_many(MANY, present=False)]),
         asked(count(), rows_in=[RowsIn(table=SHEETS, having=MANY, subject=DESKS, within="ever")]),
         asked(count(rows_in=[RowsIn(table=SHEETS, having=MANY, subject=DESKS, within="ever")])),
+        # Each of two sheets has the marks of the other: whether it has any, and how many.
+        asked(count(), rows_in=[RowsIn(table=MARKS, filters=[HIGH], within="ever")]),
+        asked(PAGES, rows_in=[RowsIn(table=MARKS, filters=[TOP], present=False, within="ever")]),
+        # One row kept of each thing of another table is none of these rows' to say.
+        asked(count(), filters=[NEAREST]),
+        # Beside a figure of rows of their own that reads the sheets it leaves out by their key.
+        asked(count(), count(QUERIES, filters=[held("sheet_id", "3", op="!=")])),
     ],
 )
 def test_a_survey_read_in_twice_is_answered_as_the_survey(spec: QuerySpec):
@@ -370,13 +412,34 @@ def test_a_survey_read_in_twice_is_answered_as_the_survey(spec: QuerySpec):
         # Whether a desk has any sheet is the same whichever of them are counted.
         asked(AREAS, rows_in=[with_many(None)]),
         asked(AREAS, rows_in=[with_many(None, filters=[held("state", "X")])]),
+        # The different values the rows hold are the same with each once.
+        asked(dimensions=[by(SHEETS, "form_ref")]),
+        asked(dimensions=[by(SHEETS, "pages"), by(DESKS, "area")]),
+        asked(dimensions=[by(SHEETS, "desk_id")], filters=[held("state", "D")]),
+        asked(
+            dimensions=[by(QUERIES, "query_id"), by(QUERIES, "minutes")],
+            records_from=RecordSource(table=QUERIES),
+        ),
+        # Rows that no sheet read in again has any of, told by the sheet or not.
+        asked(count(QUERIES), filters=[held("sheet_id", ["1", "4"], QUERIES, "in")]),
         # What a row named by its own key holds, read in again or not.
         asked(count(), PAGES, filters=[held("sheet_id", "6")]),
         asked(PAGES, filters=[ConditionTree(all_of=[held("sheet_id", "6")])]),
         asked(count(filters=[held("sheet_id", "6")])),
         asked(SCORES, filters=[held("sheet_id", "6", MARKS)]),
         asked(SCORES, filters=[held("sheet_id", "6")]),
-        asked(dimensions=[by(SHEETS, "pages")], filters=[held("sheet_id", "6")]),
+        asked(
+            dimensions=[by(SHEETS, "sheet_id"), by(SHEETS, "pages")],
+            filters=[held("sheet_id", "6")],
+        ),
+        # What keeps one row of each thing by itself, as a definition of a document's may.
+        asked(count(), filters=[NEWEST]),
+        asked(count(), PAGES, filters=[ConditionTree(all_of=[NEWEST, held("state", "D")])]),
+        asked(count(filters=[NEWEST])),
+        asked(
+            AREAS,
+            rows_in=[with_many(MANY.model_copy(update={"value": 1}), kept=[NEWEST])],
+        ),
     ],
 )
 def test_what_counts_none_of_those_rows_is_as_it_was(spec: QuerySpec):
@@ -399,10 +462,24 @@ def measured(again: dict[str, list[tuple]], view: KnowledgeSnapshot = SURVEY) ->
 
 
 # Queries made of one copy and of the other: whether they are one query again nothing says.
-SPREAD = AGAIN_ROWS | {QUERIES: [(1, 1, 10), (2, 7, 20), (3, 4, 30), (4, 8, 40)]}
+SPREAD = AGAIN_ROWS | {QUERIES: [(q, 8 if q == 4 else of, *r) for q, of, *r in AGAIN_ROWS[QUERIES]]}
 OF_SHEETS = During(
     column=ColumnRef(table=SHEETS, column="day"), table=SHEETS, start="day", end="day"
 )
+OF_ONE = RowsIn(table=QUERIES, within="ever")
+ASKED_ON = ColumnRef(table=QUERIES, column="asked_on")
+DAY = ColumnRef(table=SHEETS, column="day")
+SINCE_ASKED = Window(column=DAY, anchor=ASKED_ON, anchor_pick="earliest", end_days=9)
+PASSED = Measure(
+    table=SHEETS,
+    aggregation="avg",
+    between=Between(
+        start=DatePoint(table=SHEETS, column="day"),
+        end=DatePoint(table=QUERIES, column="asked_on", pick="earliest"),
+    ),
+    label="days to a query",
+)
+WHILE_ASKED = During(column=DAY, table=QUERIES, start="asked_on", end="asked_on")
 FUNNEL = Funnel(
     table=SHEETS,
     subject="desk_id",
@@ -422,14 +499,86 @@ FUNNEL = Funnel(
             asked(AREAS, rows_in=[RowsIn(table=MARKS, having=MANY, within="ever")]),
             "what rows written again come to",
         ),
-        (asked(count(), filters=[held("sheet_id", ["6", "7"], op="in")]), "one by one"),
-        (asked(SCORES, filters=[held("sheet_id", ["6", "7"], MARKS, "in")]), "one by one"),
+        (asked(SHARE, count(QUERIES)), "one side"),
+        # Of a thing whose first row they leave out, the others would be lost with it.
+        *(
+            (asked(figure, filters=[told]), "their own key")
+            for figure, told in (
+                (count(), held("sheet_id", ["6", "7"], op="in")),
+                (count(), held("sheet_id", "6", op="!=")),
+                (count(), held("sheet_id", "6", op=">")),
+                (count(), ConditionTree(any_of=[held("sheet_id", "7"), held("state", "X")])),
+                (count(), ConditionTree(none_of=[held("sheet_id", "6")])),
+                (
+                    count(),
+                    ConditionTree(
+                        any_of=[held("sheet_id", "6", op="!="), held("pages", "", op="is null")]
+                    ),
+                ),
+                (SCORES, held("sheet_id", ["6", "7"], MARKS, "in")),
+                (SCORES, held("sheet_id", "6", MARKS, "!=")),
+            )
+        ),
+        (asked(count(filters=[held("sheet_id", "6", op=">")]), count(QUERIES)), "their own key"),
+        (
+            asked(dimensions=[by(SHEETS, "sheet_id")], filters=[held("sheet_id", "6", op=">")]),
+            "their own key",
+        ),
+        (
+            asked(AREAS, rows_in=[with_many(MANY, filters=[held("sheet_id", "6", op=">")])]),
+            "their own key",
+        ),
+        (asked(count(), filters=[ConditionTree(none_of=[NEWEST])]), "picked in another way"),
+        (asked(dimensions=[by(SHEETS, "sheet_id"), by(DESKS, "area")]), "and of others"),
+        (asked(dimensions=[by(SHEETS, "form_ref"), by(MARKS, "mark_id")]), "and of others"),
+        # A query is made of one of two sheets, and the one counted here may be the other.
+        *(
+            (spec, "but one of two")
+            for spec in (
+                asked(count(), rows_in=[RowsIn(table=QUERIES, within="ever")]),
+                asked(count(), rows_in=[RowsIn(table=QUERIES, present=False, within="ever")]),
+                asked(count(rows_in=[RowsIn(table=QUERIES, having=MADE, within="ever")])),
+                asked(SCORES, rows_in=[RowsIn(table=QUERIES, subject=SHEETS, within="ever")]),
+                asked(count(MARKS), rows_in=[RowsIn(table=QUERIES, subject=MARKS, within="ever")]),
+                asked(count(), dimensions=[Dimension(table=SHEETS, label="q", rows_in=OF_ONE)]),
+                asked(count(window=SINCE_ASKED)),
+                asked(PASSED),
+                asked(count(), during=WHILE_ASKED),
+            )
+        ),
     ],
 )
 def test_what_is_not_certain_to_be_counted_right_is_handed_on(spec: QuerySpec, why: str):
     with pytest.raises(Unheld, match=why) as raised:
         with_once(TOLD, spec)
     assert raised.value.rule.id == rule().id
+
+
+def test_a_copy_named_by_its_key_is_shown_beside_what_is_counted_once():
+    """What sheet 7 holds, the second of its number, and how many sheets there are."""
+    spec = asked(count(filters=[held("sheet_id", "7")]), count())
+    once = with_once(TOLD, spec).spec
+    assert not once.filters and [len(m.filters) for m in once.measures] == [1, 1]
+    assert answered(once, AGAIN_ROWS) == [(1, 6)]
+
+
+def test_where_it_is_placed_every_figure_reads_it():
+    """In the question's own conditions where nothing else is counted, a label or a figure of
+    another figure being none; with several rules or figures, in each one's."""
+    share = Measure(derive=Derived(op="share", of=0), label="share")
+    for spec in (asked(count(), SIZED), asked(count(), share), asked(count(MARKS), count())):
+        once = with_once(TOLD, spec).spec
+        assert len(once.filters) == 1 and not any(m.filters for m in once.measures)
+    once = with_once(TOLD, asked(count(), count(QUERIES))).spec
+    assert not once.filters and [len(m.filters) for m in once.measures] == [1, 0]
+
+
+def test_rows_no_sheet_read_in_again_has_any_of_are_counted_as_they_are():
+    of_one = AGAIN_ROWS | {QUERIES: [r for r in CLEAN_QUERIES if r[1] == 4]}
+    data = measured(of_one)
+    assert [h.how for h in data.hung if h.table == QUERIES] == ["none"]
+    spec = asked(count(QUERIES))
+    assert with_once(known(rule(data)), spec) == Once(spec)
 
 
 def test_rows_tied_to_either_of_two_written_twice_are_handed_on():
@@ -452,10 +601,157 @@ def test_a_figure_of_a_column_the_rows_differ_in_is_told_by_its_sql():
         once = with_once(told, asked(figure))
         assert once.placed == (differing,)
         sql = compile_plan(told, once.spec, today_is=D(2031, 7, 1)).sql
-        assert differs_in(once.placed, sql) == (read and (differing, read))
+        assert differs_in(told, once.placed, sql) == (read and (differing, read))
         # Alike in all they say, no column of them is another's to choose.
-        assert differs_in([rule(), COPIES], sql) is None
-        assert differs_in([COPIES, differing], sql) == (read and (differing, read))
+        assert differs_in(told, [rule(), COPIES], sql) is None
+        assert differs_in(told, [COPIES, differing], sql) == (read and (differing, read))
+
+
+def test_a_figure_of_a_column_each_row_has_its_own_value_of_is_told_too():
+    """The moment each sheet was read in, no two at once: measured, it is said of no copy."""
+    view = seen(unique_sets=[["sheet_id"], ["pages"], ["day", "desk_id"]])
+    for figure, read in ((count(), None), (PAGES, "pages"), (total(SHEETS, "day", "max"), None)):
+        once = with_once(known(view=view), asked(figure))
+        sql = compile_plan(view, once.spec, today_is=D(2031, 7, 1)).sql
+        assert differs_in(view, once.placed, sql) == (read and (rule(), read))
+
+
+# ---- another way to the same row --------------------------------------------------------------
+
+PACKS = "svy.packs"
+[_SHEETS_] = [t for t in SURVEY.tables if t.id == SHEETS]
+# The pack each mark was carried in is another way from it to a sheet, that of the pack's label.
+CARRIED = snapshot(
+    [
+        *(t for t in SURVEY.tables if t.id not in (MARKS, NOTES)),
+        keyed(PACKS, ident("pack_id"), ident("sheet_id")),
+        keyed(
+            MARKS,
+            ident("mark_id"),
+            ident("sheet_id"),
+            ident("pack_id"),
+            column("score", "bigint", "measure"),
+        ),
+    ],
+    [
+        join(SHEETS, DESKS, ("desk_id", "desk_id")),
+        join(MARKS, PACKS, ("pack_id", "pack_id")),
+        join(PACKS, SHEETS, ("sheet_id", "sheet_id")),
+        join(MARKS, SHEETS, ("sheet_id", "sheet_id")),
+        join(QUERIES, SHEETS, ("sheet_id", "sheet_id")),
+    ],
+    [],
+)
+
+
+def test_the_condition_goes_by_the_relation_the_rows_were_written_again_by():
+    """The packs of the marks of a and of c, each labelled with one of the sheets of theirs."""
+    pack = {1: 1, 2: 1, 6: 2, 7: 2, 8: 2}
+
+    def packed(data: dict[str, list[tuple]]) -> dict[str, list[tuple]]:
+        marks = [(m, of, pack.get(of), score) for m, of, _, score in data[MARKS]]
+        return data | {MARKS: marks, PACKS: [(1, 2), (2, 6)]}
+
+    twice, once_only = packed(AGAIN_ROWS), packed(ONCE)
+    data = read_alike(CARRIED, SHEETS, ["form_ref"], Asks(twice, CARRIED), 10**6)
+    assert {h.table: h.how for h in data.hung} == {QUERIES: "own", MARKS: "along", PACKS: "own"}
+    told = known(rule(data), view=CARRIED)
+    for spec in (asked(SCORES), asked(SCORES, count(QUERIES)), asked(count(MARKS), SCORES)):
+        once = with_once(told, spec)
+        # Of no row or by no relation but that one, whichever of them stands first.
+        [tree] = once.spec.filters or once.spec.measures[0].filters
+        one, none = tree.any_of
+        assert one.one_row.via == none.via == [f"{MARKS}->{SHEETS}"]
+        out = differ(CARRIED, once.spec, twice)
+        assert out.kind == "match", (out.kind, out.detail, out.refusal, out.undefined)
+        want = differ(CARRIED, spec, once_only)
+        assert out.actual == want.actual
+
+
+def test_rows_whose_tie_to_those_written_twice_is_not_known_are_handed_on():
+    """Two relations to the sheet, one of which was found to be of each copy; and one that was
+    not measured."""
+    other = join(MARKS, SHEETS, ("question", "sheet_id")).model_copy(update={"id": "other"})
+    again = SURVEY.model_copy(update={"joins": [*SURVEY.joins, other]})
+    both = DATA.model_copy(update={"hung": [*DATA.hung, OWN.model_copy(update={"join": "other"})]})
+    assert {h.how for h in both.hung if h.table == MARKS or h.join == "other"} == {"along", "own"}
+    unknown = DATA.model_copy(update={"hung": [h for h in DATA.hung if h.table != QUERIES]})
+    for view, data, of in ((again, both, MARKS), (SURVEY, unknown, QUERIES)):
+        with pytest.raises(Unheld, match="tied"):
+            with_once(known(rule(data), view=view), asked(count(of)))
+
+
+def test_what_a_desk_has_is_told_of_it_by_whichever_of_its_sheets():
+    of_desks = RowsIn(table=QUERIES, subject=DESKS, having=MADE, within="ever")
+    first = Window(column=DAY, anchor=ASKED_ON, anchor_pick="earliest", per=DESKS, end_days=9)
+    for spec in (asked(count(), rows_in=[of_desks]), asked(count(window=first))):
+        assert with_once(TOLD, spec).placed == (rule(),)
+    # The date of the sheet itself, or of the one it joins to, is no row's among others.
+    plain = Window(column=DAY, anchor=ColumnRef(table=DESKS, column="day"), end_days=9)
+    assert with_once(TOLD, asked(count(window=plain))).placed == (rule(),)
+    # Where no row written twice has any there, there is none to be another's.
+    data = measured(AGAIN_ROWS | {QUERIES: [r for r in CLEAN_QUERIES if r[1] == 4]})
+    spec = asked(count(), rows_in=[OF_ONE])
+    assert with_once(known(rule(data)), spec).placed == (rule(data),)
+    # Each row that says itself that it repeats is left out with all that is its.
+    assert with_once(MARKED, spec).placed == (COPIES,)
+
+
+def test_what_names_a_row_of_another_table_names_none_of_these():
+    """A desk told by a column of the name the sheets' key has."""
+    named = join(SHEETS, "svy.trays", ("desk_id", "sheet_id"))
+    view = SURVEY.model_copy(update={"joins": [*SURVEY.joins, named]})
+    spec = asked(count(), filters=[held("desk_id", "d1", op="!=")])
+    assert with_once(known(view=view), spec).placed == (rule(),)
+
+
+def test_the_sheets_and_what_was_written_again_with_them_are_counted_by_one_condition():
+    """The sheet's own, whichever of the figures stands first."""
+    for figures in ((count(), SCORES), (SCORES, count())):
+        [tree] = with_once(TOLD, asked(*figures)).spec.filters
+        assert tree.any_of[0].one_row.via == tree.any_of[1].via == []
+
+
+def test_rows_of_rows_that_name_themselves_are_looked_through_once():
+    """A note on a note: whether its mark was read in again is asked of each table once."""
+    view = SURVEY.model_copy(
+        update={"joins": [*SURVEY.joins, join(QUERIES, QUERIES, ("query_id", "query_id"))]}
+    )
+    spec = asked(count(QUERIES))
+    assert with_once(known(view=view), spec) == Once(spec)
+
+
+def defined(**parts: Any) -> KnowledgeSnapshot:
+    """The survey with a busy desk defined, as a document's words were read."""
+    busy = HeldDefinition.model_validate(
+        {"id": "doc:aaaaaaaa", "term": "busy", "words": "busy", "whole": True, "kind": "condition"}
+        | {"table": DESKS, **parts}
+    )
+    term = TermKnowledge(
+        term="busy",
+        meaning="a desk of four sheets or more",
+        source="document:other",
+        added_by="a",
+        added_at=datetime(2031, 6, 1, tzinfo=UTC),
+        held=busy.model_dump(mode="json"),
+    )
+    return SURVEY.model_copy(update={"terms": [term]})
+
+
+def test_what_a_definition_keeps_things_by_is_of_each_row_once():
+    """A desk is busy by four sheets: only the second has as many as that, and with those read in
+    again both do."""
+    view = defined(rows_in=[with_many(MANY).model_dump(mode="json")])
+    told = known(view=view)
+    written = asked(AREAS, filters=[ConditionTree(definition="doc:aaaaaaaa")])
+    # A reference no code has placed yet holds no place for the rule's condition.
+    with pytest.raises(Unheld, match="come to"):
+        with_once(told, written)
+    placed = definitions_placed(written, held_in(view), snapshot=view).spec
+    once = with_once(told, placed)
+    assert once.placed == (rule(),) and [len(r.kept) for r in once.spec.rows_in] == [1]
+    assert answered(placed, AGAIN_ROWS) == [(2,)]
+    assert answered(once.spec, AGAIN_ROWS) == answered(placed, ONCE) == [(0,)]
 
 
 # ---- a question about the rows themselves ----------------------------------------------------
@@ -544,6 +840,18 @@ def test_a_question_about_the_rows_that_repeat_counts_them(spec: QuerySpec):
     assert with_once(MARKED, spec) == Once(spec, (), (COPIES,))
 
 
+def test_what_a_row_left_out_holds_is_shown_where_it_is_named():
+    """Sheet 3 says itself that it is blank: how many pages it has is asked of it all the same."""
+    spec = asked(PAGES, filters=[held("sheet_id", "3")])
+    assert with_once(MARKED, spec) == Once(spec) and answered(spec, ONCE) == [(6,)]
+    # A table no row of which is told by one column has no such name for one.
+    for keys in ([], ["sheet_id", "desk_id"]):
+        keyless = known(COPIES, view=seen(key_columns=keys, key_verified=False))
+        assert with_once(keyless, spec).placed == (COPIES,)
+    with pytest.raises(Unheld, match="and of others"):
+        with_once(MARKED, asked(dimensions=[by(SHEETS, "pages"), by(DESKS, "area")]))
+
+
 def test_two_rules_leave_rows_out_of_what_a_question_keeps_things_by():
     late = rule(None, row=None, left_out=held("pages", "8", op=">="), statements=["s8"])
     spec = asked(count(), rows_in=[with_many(None, subject=DESKS)])
@@ -591,6 +899,8 @@ def test_code_holds_what_was_measured_of_a_table_whose_columns_are_all_there():
         ),
         "two rules of a table": known(rule(), rule(document="other")),
         "a key not confirmed": known(view=seen(key_verified=False)),
+        "no key": known(view=seen(key_columns=[])),
+        "a key of two columns": known(view=seen(key_columns=["desk_id", "sheet_id"])),
         "a column not shown": known(
             view=seen(columns=[c for c in sheets.columns if c.name != "form_ref"])
         ),
@@ -680,7 +990,7 @@ def test_what_code_places_is_never_its_writer_s_to_write_nor_shown_it_as_its_own
 
 
 def test_the_id_of_a_rule_left_out_is_no_word_near_a_defined_one():
-    from core.knowledge.model import DefinitionCondition, DefinitionStructure, TermKnowledge
+    from core.knowledge.model import DefinitionCondition, DefinitionStructure
     from core.query.defined_concepts import with_definitions
 
     late = TermKnowledge(
@@ -704,15 +1014,9 @@ def test_the_id_of_a_rule_left_out_is_no_word_near_a_defined_one():
 
 
 CLAUSES = {
-    "en": ("Two sheets of one number are one answer; the later one is ignored.", "the later one"),
-    "ko": (
-        "번호가 같은 설문지 두 장은 한 번의 응답이다. 나중 것은 무시한다.",
-        "나중 것은 무시한다",
-    ),
-    "ja": (
-        "同じ番号の調査票が二枚あれば一回の回答とみなす。後のものは無視する。",
-        "後のものは無視する",
-    ),
+    "en": ("Two sheets of one number are one answer", "The later one is ignored."),
+    "ko": ("번호가 같은 설문지 두 장은 한 번의 응답이다", "나중 것은 무시한다."),
+    "ja": ("同じ番号の調査票が二枚あれば一回の回答とみなす", "後のものは無視する。"),
 }
 OTHERS = {
     "en": "Sheets of the closed desks are not counted.",
@@ -731,7 +1035,11 @@ def test_what_code_holds_is_no_rule_its_writer_leaves_unheld(language: str):
     for listed, left in (
         ([quote], []),
         ([which], []),
-        ([quote[:-1], "", other], [other]),
+        # A part of it, both of it, and it with what it was called by.
+        ([quote[: len(quote) // 2]], []),
+        ([f"{quote}. {which}"], []),
+        ([f"4.2 {quote}. {which}"], []),
+        ([f"{quote}.", "", other], [other]),
         ([other], [other]),
         ([f"{quote} {other}"], [f"{quote} {other}"]),
     ):

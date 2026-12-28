@@ -1051,6 +1051,11 @@ def test_a_rule_code_holds_is_given_first_with_what_code_reads_of_it(monkeypatch
     assert [g.repeats for g in found] == [[], [upheld], [upheld], []]
     # Never among what the writer reads by itself, whose bytes are as they were.
     assert found == given(book) and all(g.repeats == [] for g in given(book))
+    # Of two such rules, each statement those it says.
+    two = book._replace(repeats=(((1,), once()), ((3,), once("dw.loans", "s3"))))
+    assert [[x.repeats.statements for x in g.repeats] for g in given(two)] == [
+        [], [["s1"]], [], [["s3"]],
+    ]  # fmt: skip
     # Of a question of other tables, only what else it says.
     assert [g.repeats for g in given(held, "dw.staff")] == [[]] * 4
     # What the question comes to is asked for by it, the rule itself no less.

@@ -114,7 +114,7 @@ def sheet_of(
         repeats=tuple(
             (tuple(at[s] for s in x.statements if s in at), x)
             for x in (repeats.kept if repeats is not None else [])
-            if x.upheld and x.statements[0] in at
+            if x.upheld
         ),
     )
 
