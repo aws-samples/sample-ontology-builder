@@ -349,7 +349,8 @@ export default {
   filters: 'Decision status filters',
   pagination: 'Review pages',
   choice: { accept: 'Use proposal', reject: 'Keep current', modified: 'Edited definition' },
-  singleScope: 'This covers this proposal alone. The final selected batch is checked again.',
+  singleScope:
+    'This is for this proposal alone. Several chosen together are checked again before they are applied.',
   staleChoice:
     'A selected proposal changed. Select its current content again or remove it from the draft.',
   withdraw: 'Withdraw proposal',
@@ -367,7 +368,7 @@ export default {
   evaluationLoadFailed: 'The evaluation for these changes could not be read.',
   selected_one: '{{count}} selected · not applied yet',
   decisions_one: '{{count}} decision · ordered by meaning and table',
-  affected_one: '{{count}} affected metric, including dependent metrics',
+  affected_one: '{{count}} metric directly affected',
   preview_one: '{{count}} proposal. Review its meaning, evidence and effects together.',
   unchecked_one: '{{count}} result unchecked',
   more_one: 'Show {{count}} more',
@@ -425,8 +426,10 @@ export default {
   evidence: 'Proposal and evidence',
   modelEvidence: 'This is a proposal from analysis, not a confirmed business definition.',
   impact: 'Effect on answers',
-  affected: '{{count}} affected metrics, including dependent metrics',
-  indirect: 'The impact check below also examines indirect effects.',
+  affected: '{{count}} metrics directly affected',
+  affectedNone: 'No metric is directly affected.',
+  indirect:
+    'To see whether other metrics or past answers change, use “Check this proposal’s impact” below.',
   examine: 'Check this proposal’s impact',
   graph: 'Locate in the knowledge',
   edit: 'Edit the current definition',

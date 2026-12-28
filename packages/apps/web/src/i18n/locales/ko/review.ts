@@ -316,7 +316,8 @@ export default {
   filters: '결정 상태 필터',
   pagination: '검토 목록 페이지',
   choice: { accept: '제안 채택', reject: '현재 기준 유지', modified: '수정한 정의' },
-  singleScope: '이 제안 하나만 적용했을 때의 범위입니다. 최종 선택 묶음은 다시 확인합니다.',
+  singleScope:
+    '이 제안 하나만 적용했을 때입니다. 여러 개를 고르면 적용하기 전에 함께 다시 확인합니다.',
   staleChoice: '선택한 뒤 제안 내용이 바뀌었습니다. 해당 항목을 다시 선택하거나 초안에서 빼세요.',
   withdraw: '제안 철회',
   withdrawConfirm:
@@ -380,8 +381,10 @@ export default {
   evidence: '제안과 근거',
   modelEvidence: '분석의 제안입니다. 업무 정의의 정답을 확인한 것은 아닙니다.',
   impact: '답변에 미치는 영향',
-  affected: '의존 관계를 포함한 영향 지표 {{count}}개',
-  indirect: '간접 영향은 아래 영향 검사에서 함께 확인합니다.',
+  affected: '바로 영향을 받는 지표 {{count}}개',
+  affectedNone: '바로 영향을 받는 지표는 없습니다.',
+  indirect:
+    "다른 지표나 지난 질문의 답이 달라지는지는 아래 '이 제안의 영향 확인'에서 볼 수 있습니다.",
   examine: '이 제안의 영향 확인',
   graph: '지식에서 위치 보기',
   edit: '현재 정의 수정',

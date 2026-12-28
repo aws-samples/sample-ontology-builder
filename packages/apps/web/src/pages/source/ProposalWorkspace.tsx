@@ -563,7 +563,11 @@ function DecisionImpact({
     <section className="decision-impact" aria-label={t('impact')}>
       <h4>{t('impact')}</h4>
       <p className="field-hint">{t('singleScope')}</p>
-      <p>{t('affected', { count: decision.affectedMetrics.length })}</p>
+      <p>
+        {decision.affectedMetrics.length
+          ? t('affected', { count: decision.affectedMetrics.length })
+          : t('affectedNone')}
+      </p>
       <p className="field-hint">{t('indirect')}</p>
       <div className="decision-tools">
         <button type="button" onClick={() => setExamining(true)} disabled={examining}>

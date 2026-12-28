@@ -321,7 +321,8 @@ export default {
   filters: '判断状態のフィルター',
   pagination: 'レビューのページ',
   choice: { accept: '提案を採用', reject: '現在の定義を維持', modified: '修正した定義' },
-  singleScope: 'この提案だけを適用した場合の範囲です。最終的な選択はまとめて再確認します。',
+  singleScope:
+    'この提案だけを適用した場合です。複数選んだときは、反映する前にまとめて再確認します。',
   staleChoice: '選択した提案が変更されました。現在の内容を再選択するか下書きから外してください。',
   withdraw: '提案を撤回',
   withdrawConfirm:
@@ -385,8 +386,10 @@ export default {
   evidence: '提案と根拠',
   modelEvidence: '分析による提案です。業務上の正しさを確認したものではありません。',
   impact: '回答への影響',
-  affected: '直接関連する指標 {{count}}件',
-  indirect: '間接的な影響は、以下の影響確認でも調べます。',
+  affected: '直接影響を受ける指標 {{count}}件',
+  affectedNone: '直接影響を受ける指標はありません。',
+  indirect:
+    '他の指標や過去の質問の答えが変わるかどうかは、下の「この提案の影響を確認」で見られます。',
   examine: 'この提案の影響を確認',
   graph: '知識上の位置を表示',
   edit: '現在の定義を編集',

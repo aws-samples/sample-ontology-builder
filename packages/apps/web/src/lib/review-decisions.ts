@@ -77,6 +77,14 @@ export function decisionsOf(proposals: Proposal[], snapshot: KnowledgeSnapshot):
       )
     );
   };
+  /** Rows left out of a table are left out of every count made from it, not only of the
+   * metrics that name the marking column. */
+  const touches = (proposal: Exclude<Proposal, { kind: 'metric' | 'definition_pair' }>) => {
+    const leavesOut = proposal.kind === 'exclusion' || proposal.kind === 'exclusion_scope';
+    return snapshot.metrics.filter(
+      (m) => m.table === proposal.table.id && (leavesOut || metricUses(m, proposal.column.name)),
+    );
+  };
   return proposals
     .map((proposal): ReviewDecision => {
       const table = proposalTable(proposal);
@@ -92,9 +100,7 @@ export function decisionsOf(proposals: Proposal[], snapshot: KnowledgeSnapshot):
           ? [proposal.metric.id]
           : proposal.kind === 'definition_pair'
             ? proposal.pair.metrics
-            : snapshot.metrics
-                .filter((m) => m.table === table && metricUses(m, proposal.column.name))
-                .map((m) => m.id);
+            : touches(proposal).map((m) => m.id);
       const affected = new Set(direct);
       for (let grew = true; grew;) {
         grew = false;
