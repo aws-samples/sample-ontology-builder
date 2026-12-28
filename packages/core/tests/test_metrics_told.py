@@ -36,7 +36,13 @@ from core.query.definition_choice import (
 from core.query.document_calculation import as_read
 from core.query.document_held import document_id, minted
 from core.query.held import HeldDefinition, held_id, held_in
-from core.query.metrics_told import applied_over, repair, taken_otherwise, told_by_calculation
+from core.query.metrics_told import (
+    applied_over,
+    as_documented,
+    repair,
+    taken_otherwise,
+    told_by_calculation,
+)
 from core.query.plan.held import collapsed, referenced
 from core.query.spec import ConditionTree, QuerySpec
 from core.query.spec_attempt import read_held
@@ -1236,6 +1242,165 @@ def test_a_figure_a_structure_says_whole_is_the_documents_written_by_hand():
         view._document_definitions[0].pending = [fine.id]
         found = document_definition_notes(view, spec, question)
         assert len(found) == len(said), structure
+
+
+def computes(form: dict, *measures: dict, **more) -> bool:
+    """Whether a spec of these figures computes a document's, written by hand: asked, the spec is
+    as it was."""
+    d = defined(form, read_as_words=True)
+    view = given(known(), d, "How many damaged crates are there?")
+    [held] = view._document_definitions
+    each = [{"label": f"n{i}", **m} for i, m in enumerate(measures)]
+    spec = QuerySpec.model_validate({"answerable": True, "measures": each, **more})
+    as_written = spec.model_copy(deep=True)
+    found = as_documented(view, spec, held)
+    assert spec == as_written
+    return found
+
+
+BY_SEAL = [{"table": CRATE, "column": "seal", "label": "seal"}]
+BY_DAY = [{"table": CRATE, "column": "packed", "label": "day", "time_grain": "day"}]
+# What a question computes of a number of crates, or of that and the figure written after it.
+LATER = {
+    "a share": (BY_SEAL, lambda n, _: {"op": "share", "of": n}),
+    "a rank": (BY_SEAL, lambda n, _: {"op": "rank", "of": n, "lowest": False}),
+    "a total so far": (BY_DAY, lambda n, _: {"op": "running_total", "of": n}),
+    "the day before": (BY_DAY, lambda n, _: {"op": "previous", "of": n}),
+    "a change from it": (BY_DAY, lambda n, _: {"op": "change_rate", "of": n}),
+    "one before its parts": (BY_SEAL, lambda n, after: {"op": "ratio", "of": after, "other": n}),
+}
+
+
+@LANGUAGES
+@pytest.mark.parametrize("later", LATER)
+def test_the_documents_figure_is_told_whatever_else_is_computed_with_it(language, later):
+    """A reading with a share, a rank or a figure of another day beside the document's was lost to
+    an error, with what it could have been told: another way than the spec answered."""
+    word, meaning, question = NET[language]
+    net = TOTAL | {"filters": [of("mark", "!=", "bad")]}
+    d = defined(figure_of(net), word=word, meaning=meaning, read_as_words=True)
+    view = given(known(), d, question)
+    [held] = view._document_definitions
+    groups, derive = LATER[later]
+
+    def beside(figure: dict, at: int) -> dict:
+        """The number of crates and a figure, with what is computed of them written `at`."""
+        n, after = (0 if at else 1), (1 if at == 2 else 2)
+        measures = [COUNT, figure]
+        measures.insert(at, {"derive": derive(n, after)})
+        each = [{"label": f"n{i}", **m} for i, m in enumerate(measures)]
+        return {"answerable": True, "measures": each, "dimensions": groups}
+
+    for at in range(3):
+        for figure, told_so in ((net, True), (TOTAL, False)):
+            spec = QuerySpec.model_validate(beside(figure, at))
+            assert as_documented(view, spec, held) is told_so, (at, told_so)
+    right, wrong = beside(net, 0), beside(TOTAL, 0)
+    each = ["20.0", "30.0", "40.0"] if groups is BY_DAY else ["50.0", "40.0"]
+    for specs in ([right], [wrong, right]):
+        result, _, engine = answered(view, question, *specs)
+        assert (result.status, len(engine.asked)) == ("answered", len(specs)), result.refused_for
+        assert [row[-1] for row in result.rows] == each
+
+
+def test_a_word_a_metric_defines_otherwise_is_asked_of_whatever_else_is_computed():
+    fine = metric("fine", "sum", "kilos", ("mark", "=", "fine"))
+    not_bad = of("mark", "!=", "bad")
+    d = found_before(figure_of(TOTAL | {"filters": [not_bad]}), fine)
+    for kept, asked in ((not_bad, False), (of("mark", "=", "fine"), True)):
+        spec = wrote({"derive": {"op": "share", "of": 1}})
+        spec["measures"] += wrote(TOTAL | {"filters": [kept]})["measures"]
+        assert asks(d, fine, spec | {"dimensions": BY_SEAL}) is asked
+
+
+def test_a_figure_is_the_documents_by_what_it_is_made_of_and_no_more():
+    late, mean = TOTAL | {"column": "late_h"}, figure_of(TOTAL, COUNT, SHARE)
+
+    def made(op: str, *places: int) -> dict:
+        return {"derive": {"op": op} | dict(zip(("of", "other"), places, strict=False))}
+
+    assert computes(mean, made("ratio", 1, 2), TOTAL, COUNT)
+    assert computes(mean, COUNT, late, made("ratio", 3, 0), TOTAL)
+    assert not computes(mean, made("ratio", 2, 1), TOTAL, COUNT)
+    # Of what is told by more than its rows, of one that is not there, and of itself: not known.
+    assert not computes(mean, TOTAL | {"divide_by": f"{CRATE}.every"}, COUNT, SHARE)
+    assert not computes(mean, {"metric": f"{CRATE}.every"}, COUNT, SHARE)
+    assert not computes(mean, TOTAL, made("share", 0), made("ratio", 1, 0), dimensions=BY_SEAL)
+    assert not computes(mean, TOTAL, made("ratio", 0, 7))
+    assert not computes(mean, made("ratio", 1, 2), made("sum", 0, 2), COUNT)
+    # One that no rows made up here tell is the document's where it is written the same.
+    median = TOTAL | {"aggregation": "median"}
+    assert computes(figure_of(median), COUNT, median)
+    assert not computes(figure_of(median), COUNT, late | {"aggregation": "median"})
+
+
+def test_a_rate_of_change_between_two_is_the_formula_a_document_says():
+    """ "How much more the broken crates weigh than the whole ones, over what those weigh"."""
+    broken, whole = (TOTAL | {"filters": [of("seal", "=", x)]} for x in ("broken", "whole"))
+    more = {"op": "-", "left": {"measure": 0}, "right": {"measure": 1}}
+    formula = {"op": "/", "left": more, "right": {"measure": 1}}
+    said = figure_of(broken, whole, {"derive": {"op": "formula", "of": 0, "formula": formula}})
+    rate = {"op": "change_rate", "of": 0, "other": 1}
+    assert computes(said, broken, whole, {"derive": rate})
+    assert computes(said, {"derive": {"op": "change_rate", "of": 2, "other": 1}}, whole, broken)
+    assert not computes(said, whole, broken, {"derive": rate})
+    assert not computes(said, broken, whole, {"derive": rate | {"op": "ratio"}})
+    assert not computes(said, broken, whole, {"derive": {"op": "change_rate", "of": 0}})
+
+
+def test_a_figure_of_each_thing_is_the_documents_by_the_numbers_it_reads():
+    """The average of what each crate's lines weigh, beside the other numbers of a crate; and one
+    of what is no number of it, which was an error."""
+    weight = {"aggregation": "sum", "table": LINE, "column": "kilos", "label": "w"}
+    lines = {"aggregation": "count", "table": LINE, "label": "n"}
+    crate = {"table": LINE, "column": "crate_no", "label": "crate"}
+
+    def over(*numbers: dict, by: dict = crate) -> dict:
+        return {"over": {"measures": list(numbers), "dimensions": [by]}}
+
+    def mean(column: str, **more) -> dict:
+        return {"aggregation": "avg", "table": "over", "column": column} | more
+
+    said = figure_of(mean("m0"), table=LINE, **over(weight))
+    part = {"label": "part", "derive": {"op": "share", "of": 0}}
+    middle = weight | {"aggregation": "median"}
+    for numbers, at in (([weight, part], 0), ([lines, middle, weight], 2), ([part, weight], 1)):
+        assert computes(said, mean(f"m{at}"), **over(*numbers)), numbers
+        others = {i for i in range(len(numbers)) if i != at}
+        assert not any(computes(said, mean(f"m{i}"), **over(*numbers)) for i in others)
+    # Each crate's own ratio, wherever it is written; and by what is not computed of rows made up.
+    each = {"label": "each", "derive": {"op": "ratio", "of": 0, "other": 1}}
+    ratio = figure_of(mean("m2"), table=LINE, **over(weight, lines, each))
+    first = {"label": "each", "derive": {"op": "ratio", "of": 2, "other": 1}}
+    assert computes(ratio, mean("m0"), **over(first, lines, weight))
+    assert not computes(ratio, mean("m1"), **over(first, lines, weight))
+    median = figure_of(mean("m0", aggregation="median"), table=LINE, **over(weight))
+    assert computes(median, mean("m1", aggregation="median"), **over(lines, weight))
+    # What the things are called, a number there is none of, and things of no table.
+    named = {"table": "over", "column": "crate", "op": "=", "value": "c1"}
+    for figure in (
+        mean("d0", aggregation="count_distinct"),
+        mean("m7"),
+        mean("m0", aggregation="last", by="d0"),
+        mean("m0", filters=[named | {"column": "d0"}]),
+    ):
+        assert not computes(said, figure, **over(weight)), figure
+    for table_ in ("yard.gone", ""):
+        assert not computes(said, mean("m0"), **over(weight, by=crate | {"table": table_}))
+
+
+def test_a_condition_of_too_few_values_is_none_of_the_documents():
+    """A range with one end was an error before the writer could be told of it."""
+    word, meaning, question = NET["en"]
+    heavy, short = of("kilos", ">", "15"), of("kilos", "between", ["15"])
+    d = defined(figure_of(TOTAL | {"filters": [heavy]}), word=word, meaning=meaning)
+    view = given(known(), d.model_copy(update={"read_as_words": True}), question)
+    [held] = view._document_definitions
+    for condition in (short, short | {"value": "15"}, of("kilos", ">") | {"value": []}):
+        wrong, right = wrote(TOTAL, condition), wrote(TOTAL, heavy)
+        assert not as_documented(view, QuerySpec.model_validate(wrong), held)
+        result, _, engine = answered(view, question, wrong, right)
+        assert (result.status, result.rows, len(engine.asked)) == ("answered", [["90.0"]], 2)
 
 
 def test_the_documents_figure_of_each_group_is_computed_within():

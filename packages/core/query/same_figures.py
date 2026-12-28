@@ -1447,6 +1447,8 @@ def _condition(c: Condition, held: Value) -> bool:
     if held is None:  # in no comparison's rows, in a complement's
         return c.op in ("!=", "not in", "not like")
     values = c.value if isinstance(c.value, list) else [c.value]
+    if len(values) < (2 if c.op == "between" else 1):
+        raise Uncomputed("too few values")
     if isinstance(held, _Time):
         pairs = [(held // _DAY, _the_day(c.op, v)) for v in values]
     elif c.op in ("like", "not like"):

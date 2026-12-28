@@ -37,7 +37,8 @@ from core.query.definition_choice import defined_words, definition_said_at
 from core.query.document_calculation import _rows_counted, alike, as_read, unbound
 from core.query.document_held import document_id, document_ids
 from core.query.held import HeldDefinition, definition_of
-from core.query.plan.held import other_number, referenced
+from core.query.plan.held import _walk, other_number, referenced
+from core.query.plan.resolve_fields import of_its_group
 from core.query.same_figures import (
     conditions_alike,
     conditions_apart,
@@ -46,15 +47,20 @@ from core.query.same_figures import (
     measures_apart,
 )
 from core.query.spec import (
+    ColumnRef,
     Condition,
     ConditionTree,
+    DatePoint,
     Derived,
     Expression,
+    FigureFormula,
     InnerQuery,
+    Mapped,
     Measure,
     QuerySpec,
     column_leaves,
     condition_columns,
+    made_from,
 )
 from core.query.written_sql import OVER
 
@@ -129,7 +135,8 @@ def as_documented(
     that is the same figure (`equivalent`), or as the figure of many rows it is, written out by
     hand. The rows of that are told by the columns the document or a metric it is held `against`
     keeps them by: what else a question keeps rows by is its own (the document's net sales, of
-    one region)."""
+    one region). So is what else it computes, of that figure or beside it: each of its figures is
+    held to the document's by itself (`_each_alone`)."""
     if document_id(d.document_id, d.word) in document_ids(spec):
         return True
     queries: list[QuerySpec | InnerQuery] = [spec, *([spec.over] if spec.over else [])]
@@ -160,19 +167,103 @@ def as_documented(
     if form.over is None:
         ways = [(kept(q), None) for q in queries]
     elif (inner := spec.over) is not None:
-        # Of each thing, told by one of its breakdowns: any other is the question's own.
+        # Of each thing, told by one of its breakdowns: any other is the question's own. One by a
+        # class of the thing, or by a table there is none of, is no thing.
         shown = {x.column for x in spec.dimensions if x.table == OVER}
+        tables = {t.id for t in snapshot.tables}
         for i, thing in enumerate(inner.dimensions):
-            if {f"d{k}" for k in range(len(inner.dimensions)) if k != i} <= shown:
+            others = {f"d{k}" for k in range(len(inner.dimensions)) if k != i}
+            if thing.table in tables and others <= shown:
                 each = inner.model_copy(update={"dimensions": [thing], "measures": kept(inner)})
                 ways.append((spec.measures, each))
     view = with_field_columns(snapshot)
     return any(
-        alike(view, form.model_copy(update={"measures": measures[: i + 1], "over": each}), form)
-        for measures, each in ways
-        for i, m in enumerate(measures)
-        if not (m.metric or m.divide_by or m.gap or m.labels)
+        alike(view, form.model_copy(update={"measures": figure, "over": numbers}), form)
+        for measures, over in ways
+        for figure, numbers in _each_alone(measures, over)
     )
+
+
+def _each_alone(
+    measures: Sequence[Measure], over: InnerQuery | None
+) -> Iterator[tuple[list[Measure], InnerQuery | None]]:
+    """Each figure of a query by itself: after those it is made of and, of one of the numbers of
+    each thing (`over`), with the numbers it reads. Not one that is told by more than those
+    (`_by_itself`)."""
+    for at in range(len(measures)):
+        if (found := _by_itself(measures, at)) is None:
+            continue
+        figure = [*found.values()]
+        if over is None:
+            yield figure, None
+        elif (read := _with_its_numbers(figure, over.measures)) is not None:
+            yield read[0], over.model_copy(update={"measures": read[1]})
+
+
+def _by_itself(measures: Sequence[Measure], *at: int) -> dict[int, Measure] | None:
+    """The figures at some places and those they are made of, by the place each was written at:
+    each after the ones it reads, wherever that was, and made of them where they now stand. None
+    where one is not there, is made of itself, or is told by more than its own rows
+    (`_made_of`)."""
+    found: dict[int, Measure] = {}
+    left = sorted(made_from(measures, *at))
+    while left:
+        for place in left:
+            derive = measures[place].derive
+            if derive is None or found.keys() >= {*derive.reads()}:
+                break
+        else:
+            return None
+        made = _made_of(measures[place], [*found])
+        if made is None:
+            return None
+        found[place] = made
+        left.remove(place)
+    return found if found.keys() >= {*at} else None
+
+
+def _made_of(m: Measure, places: list[int]) -> Measure | None:
+    """A figure made of others as made of them where they now stand, in the order of the `places`
+    they had; one of rows as it is. A rate of change between two is written as the formula it is,
+    as a document's words are read (core.query.written_sql). None of a metric, of a figure over
+    one, and of what other groups of the answer tell too: a share of them all, a rank, the period
+    before."""
+    if m.metric or m.divide_by or m.gap or m.labels:
+        return None
+    if (d := m.derive) is None:
+        return m
+    if not of_its_group(d):
+        return None
+    if d.op == "change_rate" and d.other is not None:
+        now, before = FigureFormula(measure=d.of), FigureFormula(measure=d.other)
+        more = FigureFormula(op="-", left=now, right=before)
+        rate = FigureFormula(op="/", left=more, right=before)
+        d = Derived(op="formula", of=d.of, formula=rate)
+    return m.model_copy(update={"derive": d.moved(places.index)})
+
+
+def _with_its_numbers(
+    figure: Sequence[Measure], numbers: Sequence[Measure]
+) -> tuple[list[Measure], list[Measure]] | None:
+    """A figure of the numbers of each thing, and the numbers it reads: all, where it only counts
+    the things. None where one of those is not told by itself (`_by_itself`), or where it reads
+    what is none of them: a column the things are gathered by."""
+    figure = [m.model_copy(deep=True) for m in figure]
+    read = [
+        x
+        for _, x in _walk(figure)
+        if isinstance(x, Condition | ColumnRef | DatePoint | Mapped | Measure)
+        and x.table == OVER
+        and x.column
+    ]
+    named = {f"m{i}": i for i in range(len(numbers))}
+    at = [named.get(x.column or "", -1) for x in read]
+    found = _by_itself(numbers, *(at or named.values()))
+    if found is None or any(m.by for m in figure):
+        return None
+    for x, place in zip(read, at, strict=True):
+        x.column = f"m{[*found].index(place)}"
+    return figure, [*found.values()]
 
 
 def _figure_documented(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> HeldDefinition | None:

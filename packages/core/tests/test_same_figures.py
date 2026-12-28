@@ -66,6 +66,15 @@ def test_a_pattern_is_told_by_the_texts_it_keeps(one, other, alike):
     assert conditions_alike(other, one) is alike
 
 
+@pytest.mark.parametrize(("op", "value"), [("between", ["3"]), ("between", "3"), (">", [])])
+def test_a_condition_of_too_few_values_is_the_same_only_as_it_is_written(op, value):
+    """What a writer wrote is compared before the compiler refuses it."""
+    short, whole = kept(op, value), kept("between", ["3", "6"])
+    assert conditions_alike(short, kept(op, value))
+    assert not conditions_alike(short, whole) and not conditions_alike(whole, short)
+    assert not conditions_apart(short, whole)
+
+
 def test_a_class_of_the_rest_is_the_one_its_rows_are_written_for():
     told = classes(LOW, MID, HIGH)
     assert classes_alike(told, classes(LOW, MID, rest="high"))
