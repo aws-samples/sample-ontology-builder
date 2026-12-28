@@ -714,14 +714,15 @@ _ASKED_OF_A_FIGURE = (".repeats", ".when_missing")
 
 def _kept_whole(spec: QuerySpec, field: str) -> bool:
     """Whether the writer, told that `field` is not planned, could only leave out what was
-    asked: how a repeated subject counts and the one row kept of each thing (the code's to
-    say, never the writer's: spec Repeats, OneRow), a figure unknown where one of its values
-    is, a figure of every registered thing. A later path answers it as asked. Every bucket of
-    a period is read again (it may be written another way), and so is a list, whose rows are
-    all it shows."""
+    asked: how a repeated subject counts, the one row kept of each thing and what a row's
+    thing has elsewhere (the code's to say, never the writer's: spec Repeats, OneRow,
+    ConditionTree.thing_rows), a figure unknown where one of its values is, a figure of every
+    registered thing. A later path answers it as asked. Every bucket of a period is read again
+    (it may be written another way), and so is a list, whose rows are all it shows."""
     counted = [level for level in (spec, spec.over) if level is not None and level.measures]
     every = (d for level in counted for d in level.dimensions if d.fill and d.time_grain is None)
-    return field.endswith(_ASKED_OF_A_FIGURE) or "one_row" in field.split(".") or any(every)
+    ours = {"one_row", "thing_rows"}.intersection(field.split("."))
+    return field.endswith(_ASKED_OF_A_FIGURE) or bool(ours) or any(every)
 
 
 def _more_compiled(
