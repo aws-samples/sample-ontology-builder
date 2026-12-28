@@ -172,6 +172,20 @@ test('a long list is found by its words, and Enter opens the first found', async
   expect(onPick).toHaveBeenCalledWith('c7');
 });
 
+test('with no conversation yet there is nothing to search, only what will stand here', async () => {
+  const { rerender } = render(<Top conversations={[]} current={null} />);
+  expect(screen.getByText('질문하면 대화가 여기에 남습니다.')).toBeVisible();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  // The drawer begins at what can be done in it.
+  await userEvent.click(await screen.findByRole('button', { name: '사이드바 열기' }));
+  const list = screen.getByRole('dialog', { name: '대화' });
+  expect(within(list).getByRole('button', { name: '새 대화' })).toHaveFocus();
+
+  rerender(<Top />);
+  expect(within(list).getByRole('searchbox', { name: '대화 찾기' })).toBeVisible();
+  expect(within(list).queryByText('질문하면 대화가 여기에 남습니다.')).toBeNull();
+});
+
 test('even a short list offers search in the popup', async () => {
   render(<Top />);
   await userEvent.click(await screen.findByRole('button', { name: '사이드바 열기' }));

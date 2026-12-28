@@ -86,7 +86,9 @@ export function ConversationMenu({
   useLayoutEffect(() => {
     if (open) {
       const current = drawer.current?.querySelector<HTMLButtonElement>('[aria-current="true"]');
-      (current ?? drawer.current?.querySelector<HTMLInputElement>('input'))?.focus();
+      (
+        current ?? drawer.current?.querySelector<HTMLElement>('input, .sidebar-new-chat:enabled')
+      )?.focus();
       current?.scrollIntoView({ block: 'nearest' });
     } else if (wasOpen.current) trigger.current?.focus();
     wasOpen.current = open;
@@ -217,51 +219,55 @@ export function ConversationMenu({
             id={`${dialogId}-${inDrawer ? 'drawer' : 'rail'}-history`}
             hidden={!historyOpen || (collapsed && !inDrawer)}
           >
-            <label className="sidebar-history-search">
-              <Search size={14} aria-hidden="true" />
-              <input
-                type="search"
-                value={query}
-                aria-label={t('conversations.find')}
-                placeholder={t('conversations.find')}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-                  if (event.key === 'Enter' && shown[0]) {
-                    event.preventDefault();
-                    choose(shown[0].id);
-                  }
-                }}
-              />
-            </label>
-            <ul
-              className="sidebar-history-list"
-              aria-label={t('conversations.count', { count: conversations.length })}
-            >
-              {shown.map((item) => (
-                <li key={item.id} data-current={item.id === current || undefined}>
-                  <button
-                    type="button"
-                    className="sidebar-history-item"
-                    data-history-stop
-                    aria-current={item.id === current ? 'true' : undefined}
-                    onClick={() => choose(item.id)}
-                    title={item.title}
-                  >
-                    <MessageSquare size={16} aria-hidden="true" />
-                    <span>
-                      <strong>{item.title}</strong>
-                      <LastSpoken iso={item.updated_at} />
-                    </span>
-                  </button>
-                  <ConversationActions
-                    title={item.title}
-                    onRename={() => setRenaming(item)}
-                    onDelete={() => setAsked(item)}
-                  />
-                </li>
-              ))}
-            </ul>
+            {conversations.length > 0 && (
+              <label className="sidebar-history-search">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={query}
+                  aria-label={t('conversations.find')}
+                  placeholder={t('conversations.find')}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                    if (event.key === 'Enter' && shown[0]) {
+                      event.preventDefault();
+                      choose(shown[0].id);
+                    }
+                  }}
+                />
+              </label>
+            )}
+            {shown.length > 0 && (
+              <ul
+                className="sidebar-history-list"
+                aria-label={t('conversations.count', { count: conversations.length })}
+              >
+                {shown.map((item) => (
+                  <li key={item.id} data-current={item.id === current || undefined}>
+                    <button
+                      type="button"
+                      className="sidebar-history-item"
+                      data-history-stop
+                      aria-current={item.id === current ? 'true' : undefined}
+                      onClick={() => choose(item.id)}
+                      title={item.title}
+                    >
+                      <MessageSquare size={16} aria-hidden="true" />
+                      <span>
+                        <strong>{item.title}</strong>
+                        <LastSpoken iso={item.updated_at} />
+                      </span>
+                    </button>
+                    <ConversationActions
+                      title={item.title}
+                      onRename={() => setRenaming(item)}
+                      onDelete={() => setAsked(item)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
             {ready && !shown.length && (
               <p className="sidebar-history-empty">
                 {t(conversations.length ? 'conversations.none' : 'conversations.empty')}
