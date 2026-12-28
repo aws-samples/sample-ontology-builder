@@ -302,7 +302,9 @@ test('four planned queries remain unstarted until one scope submission', async (
   });
   expect(posted[0].reply_to).toBe(original.id);
   await expect.poll(() => runtimeCalls.length).toBe(1);
-  await expect(page.locator('[data-result-id]')).toHaveCount(0);
+  // One item asks back while the others are worked on: its place is there, with nothing shown in it.
+  const shownResults = page.locator('[data-result-id]').filter({ visible: true });
+  await expect(shownResults).toHaveCount(0);
   await expect(page.locator('.agent-results .question-progress')).toHaveCount(0);
   await expect(agentWorking(page)).toHaveCount(1);
   await expect(currentChoices).toHaveCount(1);
@@ -385,7 +387,7 @@ test('four planned queries remain unstarted until one scope submission', async (
   await expect(
     history.locator('input:enabled, textarea:enabled, button[role=radio]:enabled'),
   ).toHaveCount(0);
-  await expect(page.locator('[data-result-id]')).toHaveCount(0);
+  await expect(shownResults).toHaveCount(0);
   await expect(page.locator('.agent-results .question-progress')).toHaveCount(0);
   await expect(agentWorking(page)).toHaveCount(1);
   expect(posted).toHaveLength(1);
