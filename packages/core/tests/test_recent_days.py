@@ -255,3 +255,80 @@ def test_an_answer_counted_to_the_data_s_end_keeps_the_days_it_counted():
     kept = found.spec.period
     assert (kept.start, kept.end, kept.quote) == (D(2026, 6, 1), D(2026, 6, 30), None)
     assert str(kept.start) in found.sql
+
+
+def _by_the_time(column: str):
+    """The data with a time of day in `column`, whose last day is kept by the day after it."""
+
+    def timed(table):
+        columns = [
+            c.model_copy(update={"type": "timestamp"} if c.name == column else {})
+            for c in table.columns
+        ]
+        return table.model_copy(update={"columns": columns})
+
+    return ENDED.model_copy(update={"tables": [timed(t) for t in ENDED.tables]})
+
+
+def _unheld(found) -> list[str]:
+    return [n.params["number"] for n in found.notes if n.code == "told.number_unheld"]
+
+
+MAY_AND_JUNE = {"month": 5, "day": 1, "to_month": 6, "to_day": 30}
+
+
+@pytest.mark.parametrize(
+    ("reply", "days", "missing"),
+    [
+        # What its SQL writes of June 30 is the day after it: no month and no day is missing.
+        ("5월이랑 6월.", MAY_AND_JUNE, []),
+        ("5月と6月。", MAY_AND_JUNE, []),
+        ("May and June.", MAY_AND_JUNE, []),
+        ("5월 1일부터 6월 30일까지", MAY_AND_JUNE, []),
+        ("5月1日から6月30日まで", MAY_AND_JUNE, []),
+        ("From May 1 to June 30", MAY_AND_JUNE, []),
+        ("1 May to 30 June", MAY_AND_JUNE, []),
+        ("5/1 ~ 6/30", MAY_AND_JUNE, []),
+        ("2026-05-01~2026-06-30", MAY_AND_JUNE, []),
+        # What is told of something else beside them is still said to be missing.
+        ("5월이랑 6월, 77건 넘는 나라만", MAY_AND_JUNE, ["77"]),
+        ("5월이랑 6월에 6건 넘는 나라만", MAY_AND_JUNE, ["6"]),
+        ("5월이랑 6월에 매출이 30 넘는 나라만", MAY_AND_JUNE, ["30"]),
+        ("in May and June, countries with over 30 orders", MAY_AND_JUNE, ["30"]),
+    ],
+)
+def test_a_reply_s_months_and_days_are_held_by_the_period_they_say(reply, days, missing):
+    said = rel("named_range", **days)
+    found, ran = asked(
+        "최근 국가별 매출",
+        recently(said=said),
+        _by_the_time("payment_time"),
+        answered=[{"term": "최근", "meaning": reply, "asked": "meaning"}],
+    )
+    assert found.status == "answered" and "2026-06-30" not in ran[0] and "2026-07-01" in ran[0]
+    assert _unheld(found) == missing
+
+
+def test_a_number_told_is_no_day_of_the_period_the_question_itself_says():
+    spec = by_country(
+        period=Period(start=D(2026, 5, 1), end=D(2026, 6, 30), quote="2026년 5월과 6월"),
+        used_terms=["큰손"],
+    )
+    told = [{"term": "큰손", "meaning": "6건 넘게 산 나라", "asked": "meaning"}]
+    data = _by_the_time("payment_time")
+    found, _ = asked("2026년 5월과 6월 큰손 나라별 매출", spec, data, answered=told)
+    assert _unheld(found) == ["6"]
+
+
+def test_a_day_a_condition_compares_with_is_held_by_the_day_after_it():
+    till = {"table": "dw.sales", "column": "payment_time", "op": "<=", "value": "2026-05-31"}
+    for reply in ("5월 31일까지 낸 주문", "paid by May 31", "5月31日までの支払い"):
+        told = [{"term": "old orders", "meaning": reply, "asked": "meaning"}]
+        found, ran = asked(
+            "Sales of old orders by country",
+            by_country(filters=[till]),
+            _by_the_time("payment_time"),
+            answered=told,
+        )
+        assert found.status == "answered" and "2026-05-31" not in ran[0] and "2026-06-01" in ran[0]
+        assert _unheld(found) == []

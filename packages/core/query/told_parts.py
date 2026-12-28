@@ -129,6 +129,11 @@ _PART_AFTER = re.compile(
 # after it on its line ("100 sales", "100건 이상").
 _TAKEN_AS_IT_IS = re.compile("[을를を]")
 _OF_SOMETHING = re.compile(r"[^\S\n]*[^\W\d_]")
+# What stands between a month's number and its day's: signs, and one letter at most, the month's
+# own ("6월 30일", "6月30日", "6/30"); and the word written next to a number ("June 30").
+_NEXT_TO = re.compile(r"[\W_]*[^\W\d_]?[\W_]*")
+_WORD_BEFORE = re.compile(r"([A-Za-z]+)[\W_]*$")
+_WORD_AFTER = re.compile(r"[\W_]*([A-Za-z]+)")
 # A run of digits in a column's name (tempvar24h, q3_sales): what the name writes of a
 # number, its letters around it no part of it.
 _NAME_DIGITS = re.compile(r"\d+")
@@ -749,6 +754,36 @@ def _counted_in(words: str, days: Collection[date]) -> frozenset[float]:
     return frozenset(
         n for n in stated(words) if times[n] == 1 and n not in theirs and counted_by(n, days)
     )
+
+
+def _dated_in(words: str, spec: QuerySpec) -> frozenset[float]:
+    """The numbers of a definition's `words` that write a day a spec keeps rows by, whose SQL may
+    write the day after it ("May and June": before the first of July): the year and the month of
+    an end of its period, or of a day its conditions compare with, and the day beside its month
+    ("6/30", "June 30"). One written twice is left to be written itself, as only one of its places
+    may say the day ("in 5 and 6, over 6 orders"); so is one the person's questions say too, whose
+    day may be their own period's (_counted_in)."""
+    from core.query.period_coverage import _in_month
+
+    period = spec.period
+    days = {*days_kept_by(spec), *((period.start, period.end) if period is not None else ())}
+    active = unnumbered(words)
+    places = list(_NUMBER.finditer(active))
+    times = Counter(map(_value, places))
+    found = {float(n) for day in days for n in (day.year, day.month)}
+    for i, place in enumerate(places):
+        before = active[places[i - 1].end() if i else 0 : place.start()]
+        after = active[place.end() :]
+        month = _value(places[i - 1]) if i and _NEXT_TO.fullmatch(before) else None
+        names = [m[1] for m in (_WORD_BEFORE.search(before), _WORD_AFTER.match(after)) if m]
+        if any(
+            day.day == _value(place)
+            and (day.month == month or any(_in_month(name, day) for name in names))
+            for day in days
+        ):
+            found.add(_value(place))
+    theirs = {n for asked in _asked.get() for n in numbers(asked)}
+    return frozenset(n for n in found if times[n] == 1 and n not in theirs)
 
 
 def _names(item: TermKnowledge | MetricKnowledge) -> list[str]:
@@ -1632,7 +1667,8 @@ def said(
     (_named_numbers): a number told that no field of the spec could write, left as it was,
     is said not applied, never silently. `lengths`: the person's words its period's length
     was read from (relative_days.told_lengths): their number is held by the period, whose
-    days are what the SQL writes. `percentages`: it shows a share as its percentage
+    days are what the SQL writes. So are those that write a day of the spec's (_dated_in).
+    `percentages`: it shows a share as its percentage
     (readings.py): the 100 a document's definition multiplies it by (_in_percent) is held by
     that."""
     definitions = in_hand(snapshot)
@@ -1659,6 +1695,8 @@ def said(
         # the period's alone.
         if n not in stated(_without(words, d.words))
     }
+    if spec is not None:
+        of_period |= {(d.term, f"{n:g}") for d in definitions for n in _dated_in(d.words, spec)}
     if percentages:
         of_period |= {(d.term, _HUNDRED) for d in definitions if d.percent}
     found = [u for u in found if u.kind != "number" or (u.term, u.missing) not in of_period]
