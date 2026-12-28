@@ -1386,6 +1386,9 @@
   min-height: 0;
   margin: 8px 0 0;
   padding: calc(var(--thread-fade) + 16px) 10px calc(var(--thread-fade) + 16px) 4px;
+  /* With less motion every change is a transition of a frame, and a box laid out half in one
+     state and half in the other moves what its reader is at. */
+  transition-property: none;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -1406,14 +1409,25 @@
   );
 }
 
+/* The button back to the end is laid at the head of the thread and sticks from there, as far
+   down as it shows. The gap it brings is taken from the padding over it, so nothing moves
+   under a click when it comes or goes. */
 .question-thread:has(> .to-end) {
-  /* The sticky button's negative margin leaves a zero-height grid row, but its
-     gap remains. Exchange that gap for padding so hiding it cannot move a click. */
-  padding-bottom: calc(var(--thread-fade) + 16px - var(--thread-gap));
+  padding-top: calc(var(--thread-fade) + 16px - var(--thread-gap));
+  padding-bottom: 0;
+}
+/* Beside something that sticks, Firefox leaves the padding at a scroller's end out of what is
+   scrolled: that room is a row of its own while the button is there. */
+.question-thread:has(> .to-end)::after {
+  content: '';
+  height: calc(var(--thread-fade) + 16px - var(--thread-gap));
 }
 
 .question-thread > .to-end {
-  bottom: calc(var(--thread-fade) + 8px);
+  order: -1;
+  top: calc(100% - var(--thread-fade) - 8px - 34px);
+  bottom: auto;
+  margin: 0 auto -34px;
 }
 
 .question-compose-area {

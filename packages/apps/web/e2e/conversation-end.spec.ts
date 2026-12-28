@@ -92,6 +92,28 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const)
     expect((await stands(thread)).below).toBeLessThanOrEqual(1);
   });
 
+for (const reducedMotion of ['no-preference', 'reduce'] as const)
+  test(`the End key reaches the end that the button leads to (motion: ${reducedMotion})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion });
+    const thread = await opened(page);
+    const { top } = await stands(thread);
+    await wheel(page, thread, -120);
+    const back = page.getByRole('button', { name: '맨 아래로' });
+    await expect(back).toBeVisible();
+    // The button takes no room: what is scrolled is as long as it was without it.
+    const up = await stands(thread);
+    expect(Math.abs(up.top + up.below - top)).toBeLessThanOrEqual(1);
+    await thread.evaluate((node) => {
+      node.tabIndex = -1;
+      node.focus({ preventScroll: true });
+    });
+    await page.keyboard.press('End');
+    await expect(back).toHaveCount(0);
+    expect((await stands(thread)).below).toBeLessThanOrEqual(1);
+  });
+
 for (const width of [1440, 390])
   test(`a longer message under a conversation leaves its last line in sight, and moves no one reading above it, at ${width}px`, async ({
     page,
