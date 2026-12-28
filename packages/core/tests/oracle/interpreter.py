@@ -5857,7 +5857,7 @@ def _left_open(r: dict[str, Any]) -> bool:
     return r.get("within", "question") == "question" and not r.keys() & {"period", "date"}
 
 
-def _days_said(d: Any, rows: Sequence[dict[str, Any]], said: dict[str, Any], days: bool) -> None:
+def _whose_days(d: Any, rows: Sequence[dict[str, Any]], said: dict[str, Any], days: bool) -> None:
     """D51, D65: the rows each thing is told by in a definition (`rows`, as JSON), of the days
     said beside its id (`said`) where it leaves them to a question that names some (`days`)."""
     left = [r for r in rows if _left_open(r)]
@@ -5905,9 +5905,9 @@ def _kept_by_rows(level: dict[str, Any], held: Mapping[str, Any], days: bool) ->
             theirs = [r.model_dump(mode="json", exclude_defaults=True) for r in d.rows_in]
             if d.condition is not None:
                 kept.append(d.condition.model_dump(mode="json", exclude_defaults=True))
-                _days_said(d, [*theirs, *_asked_of_things(kept[-1])], said, days)
+                _whose_days(d, [*theirs, *_asked_of_things(kept[-1])], said, days)
             else:
-                _days_said(d, theirs, said, days)
+                _whose_days(d, theirs, said, days)
             rows += [
                 row | {"present": r.present != others}
                 for r, row in zip(d.rows_in, theirs, strict=True)
@@ -6006,7 +6006,7 @@ def substituted(
             if found is not None and found.kind == "classes" and "label" in value:
                 kept = {k: v for k, v in value.items() if k not in ("definition", "within")}
                 labels = plain(found.labels)
-                _days_said(found, list(_asked_of_things(labels)), value, days)
+                _whose_days(found, list(_asked_of_things(labels)), value, days)
                 return kept | {"labels": labels}
             if value.keys() - {"within"} == {"definition"}:
                 inner = found.figure if found.kind == "figure" else found.condition
@@ -6014,7 +6014,7 @@ def substituted(
                 asked = list(_asked_of_things(part))
                 if seen and any(map(_left_open, asked)):
                     raise uncovered("held.things_place", "what another definition is told by")
-                _days_said(found, asked, value, days)
+                _whose_days(found, asked, value, days)
                 return written(part, seen | {found.id})
             return {k: written(v, seen) for k, v in value.items()}
         if isinstance(value, list):
