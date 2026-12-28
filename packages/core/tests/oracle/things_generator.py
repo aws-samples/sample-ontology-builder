@@ -148,9 +148,11 @@ def _written(d: date, clock: str) -> Any:
     return d if clock == "date" else d.strftime("%Y%m%d") if clock == "compact" else d.isoformat()
 
 
-def things_world(c: Chooser, *, second: bool = False, two_dates: bool = False) -> World:
+def things_world(
+    c: Chooser, *, second: bool = False, two_dates: bool = False, one_table: bool = False
+) -> World:
     """`second`: the stays are of a hut by two relations; `two_dates`: each was asked for on a day
-    of its own."""
+    of its own; `one_table`: the chores are not kept in a partition for each day."""
     clock, ruled = c.pick(CLOCKS), c.chance(0.33)
     features = {f"things.clock.{clock}"} | ({"things.ruled"} if ruled else set())
     features |= {TWO_DATES} if two_dates else set()
@@ -242,15 +244,17 @@ def things_world(c: Chooser, *, second: bool = False, two_dates: bool = False) -
         _table(
             CHORES,
             [
-                _col("dt", "string", "time", partition_key=True),
+                _col("dt", "string", "time", partition_key=not one_table),
                 _col("chore_id", "string", "identifier"),
                 _col("hut_id", "string", "identifier"),
                 _col("kind", "string", "code"),
                 _col("cost", "double", "measure"),
             ],
-            temporal_partition_keys=["dt"],
-            latest_partition={"dt": done[-1]},
-            earliest_partition={"dt": done[0]},
+            temporal_partition_keys=[] if one_table else ["dt"],
+            latest_partition={} if one_table else {"dt": done[-1]},
+            earliest_partition={} if one_table else {"dt": done[0]},
+            newest_date=done[-1] if one_table else None,
+            earliest_date=done[0] if one_table else None,
             key_columns=["chore_id"],
             key_verified=True,
         ),
@@ -935,7 +939,10 @@ _TWO_DATES = {"bucket": 0.4, "anew": 0.4, "gap": 1.0, "stepped": 1.0}
 
 def things_question(c: Chooser, case: str) -> Example:
     two = c.chance(_TWO_DATES.get(case, 0.0))
-    w = things_world(c, second=case == "whose" and c.chance(0.6), two_dates=two)
+    # A helper of a chore of another day is met by no partition of one: mostly asked of one table.
+    second = case == "whose" and c.chance(0.6)
+    one_table = case == "whose" and not second and c.chance(0.8)
+    w = things_world(c, second=second, two_dates=two, one_table=one_table)
     feats = set(w.features) | {f"things.case.{case}"}
     spec = QuerySpec(answerable=True, **_CASES[case](c, w, feats))
     return Example(w, spec, feats)

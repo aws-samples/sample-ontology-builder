@@ -166,17 +166,16 @@ def test_a_plan_reading_a_combined_table_otherwise_than_by_its_scan_is_not_plann
         ],
     )
     pair = ("user_id", "user_id")
-    known = knowing().model_copy(
-        update={
-            "tables": [*knowing().tables, items],
-            "joins": [*knowing().joins, join("dw.items", JP, pair), join("dw.items", KR, pair)],
-        }
-    )
-    members = {KR: (known.table(JP), known.table(KR))}
 
-    def unplanned(plan):
+    def beside_items(known):
+        joins = [*known.joins, join("dw.items", JP, pair), join("dw.items", KR, pair)]
+        return known.model_copy(update={"tables": [*known.tables, items], "joins": joins})
+
+    known = beside_items(knowing())
+
+    def unplanned(plan, known=known):
         with pytest.raises(Unsupported) as error:
-            with_members(plan, members)
+            with_members(plan, {KR: (known.table(JP), known.table(KR))})
         assert (error.value.code, error.value.params) == ("plan.unplanned", {"field": "combined"})
 
     unplanned(_scan(known, JP))  # no scan of it
@@ -184,12 +183,17 @@ def test_a_plan_reading_a_combined_table_otherwise_than_by_its_scan_is_not_plann
     del period
     beside = spec(amount(), amount(JP), combined=())
     unplanned(_planned(beside, known))  # another member's scan beside it
+    # As a parent, orders kept in one table: of those in a partition for each day an item is
+    # not joined to its own day's (definition table join.snapshot_day).
+    undated = {"temporal_partition_keys": [], "latest_partition": {}, "key_columns": ["amt"]}
+    whole = beside_items(knowing(orders("orders_kr", **undated), orders("orders_jp", **undated)))
     qty = Measure(table="dw.items", aggregation="sum", column="qty", label="q")
     by_jp = Dimension(table=JP, column="status", label="s")
-    unplanned(_planned(spec(qty, combined=(), dimensions=[by_jp]), known))  # a member as parent
+    parent = _planned(spec(qty, combined=(), dimensions=[by_jp]), whole)
+    unplanned(parent, whole)  # a member as parent
     by_kr = Dimension(table=KR, column="status", label="s")
     both = spec(amount(), qty, combined=(), dimensions=[by_kr])
-    unplanned(_planned(both, known))  # its own scan, and it as a join's parent
+    unplanned(_planned(both, whole), whole)  # its own scan, and it as a join's parent
 
 
 def test_a_row_kept_of_each_thing_is_not_planned_where_members_are_read_together():

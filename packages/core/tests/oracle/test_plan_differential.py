@@ -738,9 +738,10 @@ def test_a_day_s_state_asked_of_what_happened_answers_as_the_interpreter_counts(
 def test_what_happened_beside_a_day_s_state_answers_as_the_interpreter_counts(kind):
     """Definition table sense.event_day, on the plan compiler: beside a snapshot's figure of one
     day, however its days are kept, what happened over days of its own answers as the interpreter
-    counts it; with no first day or no last, beside no such figure, beside one of several days, or
-    where one of the two is of days the question's period does not hold, it is refused by both (a
-    partition's day written as a condition of one figure by what it says to write)."""
+    counts it, or is left to another path where its data has none of those days (days.said); with
+    no first day or no last, beside no such figure, beside one of several days, or where one of the
+    two is of days the question's period does not hold, it is refused by both (a partition's day
+    written as a condition of one figure by what it says to write)."""
     kinds: Counter = Counter()
     wrong = []
     refusals = {"sense.event_period"} | ({"period.key_condition"} if kind != "alone" else set())
@@ -754,9 +755,9 @@ def test_what_happened_beside_a_day_s_state_answers_as_the_interpreter_counts(ki
         elif kind != "days" and out.refusal.partition(":")[0] not in refusals:
             wrong.append((i, "refused_apart", f"{out.refusal[:80]} != {out.undefined}"))
     print("beside a state", kind, dict(kinds))
-    assert kinds["match"] + kinds["refused_both"] == n, dict(kinds)
     if kind == "days":
-        assert kinds["match"] >= n // 2, dict(kinds)
+        assert kinds["match"] + kinds["refused_both"] + kinds["uncovered"] == n, dict(kinds)
+        assert kinds["match"] >= n // 2 and kinds["uncovered"] <= n // 10, dict(kinds)
     else:
         assert kinds["refused_both"] == n, dict(kinds)
     assert not wrong, wrong[:5]

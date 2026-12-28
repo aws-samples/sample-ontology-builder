@@ -1391,14 +1391,18 @@ def _refuse_past_the_data(data: Data, table: str, counted: Iterable[list[Any]]) 
                 None if (d := day(end)) is None else d + timedelta(days=n)
                 for end, n in zip(ends, more, strict=True)
             )
-            if first is None or last is None:
-                continue
-            within = [first + timedelta(days=n) for n in range((last - first).days + 1)]
             told = [
                 d for leaf in (x for c in days for x in _leaves(c)) for d in _days_written(leaf)
             ]
             near = {d + timedelta(days=n) for d in told for n in (-1, 0, 1)}
             some = any(all(_day_held(table, name, c, d) for c in days) for d in near)
+            # Days kept go from one written to another: one is among those held where one of
+            # these is, or the first or the last held, each as far as it is known.
+            within = {
+                d
+                for d in near | ({first, last} - {None})
+                if (first is None or first <= d) and (last is None or d <= last)
+            }
             if some and not any(all(_day_held(table, name, c, d) for c in days) for d in within):
                 raise uncovered("days.said_past", f"{table}.{name}: {first} ~ {last}")
 

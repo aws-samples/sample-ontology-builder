@@ -40,6 +40,7 @@ pytestmark = [
 LEFT = {
     "left": "where a condition on the row's thing has no plan (things_generator.LEFT_AT)",
     "anew": "whose month is asked: the question reads the rows by two dates",
+    "whose": "whose the rows a thing is told by are, by a row kept in a partition for each day",
 }
 # What the compiler sends back that the definition tables answer.
 SENT_BACK = {"rows_in.not_yet": "a day, a week or a month the data does not reach yet"}

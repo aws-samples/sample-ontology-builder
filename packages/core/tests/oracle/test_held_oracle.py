@@ -17,6 +17,7 @@ from collections import Counter
 
 import pytest
 
+from core.query.plan.errors import Unsupported
 from core.query.plan.held import collapsed, placed, referenced
 from core.query.restated_rows import BESIDE, CONSTANT, UNSETTLED, rows_read
 from core.query.spec import (
@@ -214,6 +215,9 @@ def test_a_flipped_comparison_keeps_other_rows(one, flipped):
 # What the interpreter does not answer, whatever a definition says: rows elsewhere of a row
 # that names no player of its own or no date, one figure asked twice, days before the data.
 APART = {"rows_in.subject", "rows_in.time", "measures.twice", "over.uncovered_period"}
+# Another path's: the rows a definition leaves to the question's days, where the question says
+# them by a condition on some other date and by no period (definition table days.said).
+ELSEWHERE = "days.said_elsewhere"
 # Sent back to the writer: a condition beside a calculation that leaves its figure one value,
 # or that may be one its own rows already have (query/restated_rows.py).
 SENT_BACK = {"held.rows_constant", "held.rows_unsettled"}
@@ -255,10 +259,14 @@ def test_a_definition_of_each_things_rows_answers_as_the_interpreter_reads_it(ki
         codes[code] += 1
         if (
             out.kind in ("mismatch", "compiled_undefined", "crash")
-            or (out.kind == "uncovered" and code not in APART)
+            or (out.kind == "uncovered" and code not in {*APART, ELSEWHERE})
             or (out.kind == "unsupported" and not (calculated and code in SENT_BACK))
         ):
             wrong.append((i, out.kind, code, out.detail[:200]))
+        if code == ELSEWHERE:
+            with pytest.raises(Unsupported):
+                placed(ex.spec, held)
+            continue
         found = placed(ex.spec, held)
         if found.undated:
             assert found.spec == ex.spec and out.undefined == "held.rows_undated", i
