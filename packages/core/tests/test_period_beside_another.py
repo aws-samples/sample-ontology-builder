@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from core.query.answer import _DAYS_KEPT, _RELATIVE_DAYS, Answer, answer
+from core.query.counted_days import asked_on
 from core.query.period_coverage import Unheld, unheld
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.relative_days import days_not_stated
@@ -102,6 +103,12 @@ def _period(days: tuple[str, str], quote: str | None, on: str = "received_on") -
         "quote": quote,
         "column": {"table": REQUESTS, "column": on},
     }
+
+
+def _from_now(relative: str, on: str = "received_on", **more: Any) -> dict:
+    """A period said relative to the day asked, or without its year: code finds its days."""
+    column = {"table": REQUESTS, "column": on}
+    return {"period_relative": {"relative": relative, "column": column} | more}
 
 
 def _count(label: str = "requests", **more: Any) -> dict:
@@ -458,17 +465,17 @@ def test_a_second_period_is_looked_for_wherever_a_condition_keeps_its_days(quest
 def test_a_period_only_the_agent_s_words_state_is_not_looked_for(question, march, may):
     """An agent's calculation is held to what the person said, as its own days are."""
     alone = QuerySpec.model_validate(_spec(_period(MARCH, march), march, may))
-    assert unheld(DESK, question, alone) == Unheld(periods=(may,), beside=True)
-    with asked_by_person(question.replace(may, "")):
-        assert unheld(DESK, question, alone) == Unheld()
-    with asked_by_person(f"{question} "):
-        assert unheld(DESK, question, alone).periods == (may,)
-    # Nor where a question is one of several, or its period is said relative to now.
-    parts = alone.model_copy(update={"parts": ["a", "b"]})
-    last = {"relative": "last_month", "column": {"table": REQUESTS, "column": "received_on"}}
-    relative = QuerySpec.model_validate(_spec(None, march, may) | {"period_relative": last})
-    for spec in (parts, relative):
-        assert unheld(DESK, question, spec) == Unheld()
+    of_march = _spec(None, march, may) | _from_now("named", month=3)
+    no_year = QuerySpec.model_validate(of_march)
+    assert unheld(DESK, question, alone) == Unheld(periods=(may,), beside="period")
+    assert unheld(DESK, question, no_year) == Unheld(periods=(may,), beside="period_relative")
+    for spec in (alone, no_year):
+        with asked_by_person(question.replace(may, "")):
+            assert unheld(DESK, question, spec) == Unheld()
+        with asked_by_person(f"{question} "):
+            assert unheld(DESK, question, spec).periods == (may,)
+        # Nor where a question is one of several.
+        assert unheld(DESK, question, spec.model_copy(update={"parts": ["a", "b"]})) == Unheld()
 
 
 @pytest.mark.parametrize(("question", "march", "may"), BOTH, ids=IN_THREE)
@@ -484,3 +491,194 @@ def test_the_days_are_said_where_the_agent_or_the_person_says_them(question, mar
     with asked_by_person(f"{no_year} "):
         assert days_not_stated(no_year, spec)
         assert unheld(DESK, no_year, spec) == Unheld()
+
+
+# "Received in March and finished in May", the year of neither said.
+NO_YEAR = [tuple(map(_month_alone, asked)) for asked in ((q, m, y) for q, m, y in BOTH)]
+
+
+@pytest.mark.parametrize(("question", "march", "may"), NO_YEAR, ids=IN_THREE)
+def test_a_period_said_without_its_year_leaves_the_other_to_a_condition(question, march, may):
+    """Its days are code's to find, and nothing looked for the other: with May left out, or
+    written of April, March's requests were counted and nothing was said."""
+    assert "2026" not in question
+    for own, condition in (
+        (_from_now("named", month=3), _in("finished_on", MAY)),
+        (_from_now("named", on="finished_on", month=5), _in("received_on", MARCH)),
+    ):
+        right = _spec(None, march, may, filters=[condition]) | own
+        found, given = _asked(question, right)
+        assert (found.rows, len(given)) == ([["2"]], 1), found.message
+        for filters in ([], [_in("finished_on", APRIL)]):
+            wrong = _spec(None, march, may, filters=filters) | own
+            found, given = _asked(question, wrong)
+            assert (found.rows, len(given), _refused(found)) == ([], 2, ["period.unheld"])
+            found, given = _asked(question, wrong, right)
+            assert (found.rows, len(given)) == ([["2"]], 2)
+
+
+@pytest.mark.parametrize(("question", "march", "may"), NO_YEAR, ids=IN_THREE)
+def test_the_other_is_asked_for_with_the_days_code_found(question, march, may):
+    """Its year is the writer's to say in a condition: told what the first is, and where that one
+    is written."""
+    given = _asked(question, _spec(None, march, may) | _from_now("named", month=3))[1]
+    assert f"'{may}'" in given[1] and f"'{march}'" not in given[1]
+    assert "period_relative에는 다른 기간이 적혀 있습니다" in given[1]
+    assert "period_relative의 날은 2026-03-01~2026-03-31입니다" in given[1]
+    # A period of stated days has its year in it.
+    days = _spec(_period(MARCH, "2026년 3월"), "2026년 3월", "5월")
+    given = _asked("2026년 3월에 접수해 5월에 완료한 요청은?", days)[1]
+    assert "period에는 다른 기간이" in given[1] and "의 날은" not in given[1]
+
+
+@pytest.mark.parametrize(("question", "march", "may"), NO_YEAR, ids=IN_THREE)
+def test_the_other_is_looked_for_whichever_year_the_first_is_of(question, march, may):
+    """Of a year the person is to say (the data holds several, and not this one), the other is
+    asked for before the year is; and no days are told that no one knows."""
+    years = {"earliest_date": "2021-01-01", "newest_date": "2023-12-31"}
+    dated = [t.model_copy(update=years) for t in DESK.tables]
+    held = DESK.model_copy(update={"tables": dated})
+    with asked_on(date(2026, 12, 6)):
+        for relative, own in (
+            (_from_now("named", month=3), march),
+            (
+                _from_now("named_range", month=4, day=1, to_month=6, to_day=30),
+                {"3월": "2분기", "March": "Q2", "3月": "第2四半期"}[march],
+            ),
+        ):
+            spec = QuerySpec.model_validate(_spec(None, own, may) | relative)
+            lost = unheld(held, question.replace(march, own), spec)
+            assert lost == Unheld(periods=(may,), beside="period_relative")
+
+
+@pytest.mark.parametrize(
+    ("own", "more", "words"),
+    [
+        ("last_n_months", {"n": 3, "length": 0}, ("3개월", "3 months", "3か月")),
+        ("last_n_days", {"n": 14, "length": 0}, ("2주", "2 weeks", "2週間")),
+        ("last_n_days", {"n": 14}, ("2주", "2 weeks", "2週間")),
+        ("last_n_months", {"n": 12}, ("1년", "1 year", "1年")),
+        ("last_n_months", {"n": 6, "length": 0}, ("2개 분기", "2 quarters", "2四半期")),
+        (
+            "named_range",
+            {"month": 3, "day": 1, "to_month": 3, "to_day": 15},
+            ("3월 1일~15일", "March 1 to 15", "3月1日から15日"),
+        ),
+        ("named", {"month": 3, "day": 7}, ("3월 7일", "March 7", "3月7日")),
+        (
+            "month_last_week",
+            {"month": 9},
+            ("9월 마지막 주", "the last week of September", "9月最終週"),
+        ),
+        ("today", {}, ("오늘(2026-12-06)", "today (2026-12-06)", "今日(2026-12-06)")),
+        ("this_year", {}, ("올해(2026년)", "this year (2026)", "今年(2026年)")),
+        ("last_month", {}, ("지난달(11월)", "last month (November)", "先月(11月)")),
+        ("this_month", {}, ("이번 달(12월)", "this month (December)", "今月(12月)")),
+        (
+            "this_week",
+            {},
+            (
+                "이번 주(11/30~12/6)",
+                "this week (November 30 to December 6)",
+                "今週(11/30~12/6)",
+            ),
+        ),
+    ],
+    ids=lambda x: x if isinstance(x, str) else "",
+)
+def test_the_words_of_a_period_code_finds_are_no_second_one(own, more, words):
+    """Said by the numbers it writes, by those of its length's words, or by its days."""
+    others = ("5월", "May", "5月")
+    for said, other in zip(words, others, strict=True):
+        given = more | ({"length": said} if "length" in more else {})
+        spec = QuerySpec.model_validate(_spec(None, said, other) | _from_now(own, **given))
+        with asked_on(date(2026, 12, 6)):
+            assert unheld(DESK, f"{said} / {other}", spec).periods == (other,), said
+
+
+@pytest.mark.parametrize(("asked", "april", "before", "year", "other"), MOVED, ids=IN_THREE)
+def test_a_figure_moved_from_a_period_said_without_its_year_holds_the_one_it_is_moved_to(
+    asked, april, before, year, other
+):
+    """By the days code finds for that one, as from days that are stated."""
+    del year
+    question = _month_alone(asked.format(before[0])).replace("  ", " ")
+    april, march, february = map(_month_alone, (april, before[0], other))
+    counted = [_count(), _count("before", period_shift="previous")]
+    own = _from_now("named", month=4)
+    found, given = _asked(question, _spec(None, april, march, measures=counted) | own)
+    assert (found.rows, len(given)) == ([["1", "3"]], 1), found.message
+    found, given = _asked(
+        question.replace(march, february), _spec(None, april, february, measures=counted) | own
+    )
+    assert (found.rows, len(given), _refused(found)) == ([], 2, ["period.unheld"])
+
+
+@pytest.mark.parametrize("march", ["2025년 3월", "March 2025", "2025年3月"], ids=IN_THREE)
+def test_a_month_of_a_year_is_not_the_one_code_finds_in_another(march):
+    """Written without the year it is said with, a period is of the latest March: its writer is
+    told that the one asked is another, with its days."""
+    question = f"{march}: requests"
+    written = _spec(None, march) | _from_now("named", month=3)
+    right = _spec(_period(("2025-03-01", "2025-03-31"), march), march)
+    found, given = _asked(question, written, right)
+    assert (found.rows, len(given)) == ([["1"]], 2), found.message
+    assert f"'{march}'" in given[1] and "2026-03-01~2026-03-31" in given[1]
+    this_year = march.replace("2025", "2026")
+    written = _spec(None, this_year) | _from_now("named", month=3)
+    found, given = _asked(f"{this_year}: requests", written)
+    assert (found.rows, len(given)) == ([["3"]], 1), found.message
+
+
+@pytest.mark.parametrize(("question", "march", "may"), NO_YEAR, ids=IN_THREE)
+def test_what_is_no_period_of_a_number_is_not_looked_for_beside_one_code_finds(
+    question, march, may
+):
+    """A word of no number names days code finds; a number of another kind is no period's."""
+    week = {"ko": "지난주", "en": "last week", "ja": "先週"}
+    for asked in (date(2026, 12, 6), None):
+        for quote in week.values():
+            written = _spec(None, march, quote) | _from_now("named", month=3)
+            with asked_on(asked):
+                assert unheld(DESK, f"{question} {quote}", QuerySpec.model_validate(written)) == (
+                    Unheld()
+                )
+        other = {"stated": [{"kind": "number", "quote": may}]}
+        written = _spec(None, march) | other | _from_now("named", month=3)
+        with asked_on(asked):
+            assert unheld(DESK, question, QuerySpec.model_validate(written)) == Unheld()
+
+
+@pytest.mark.parametrize(
+    ("said", "other"),
+    [
+        ("2026년 3월 5일 기준 최근 2주", "9월"),
+        ("the 2 weeks before March 5, 2026", "September"),
+        ("2026年3月5日までの2週間", "9月"),
+    ],
+    ids=IN_THREE,
+)
+def test_the_day_a_period_is_counted_from_holds_no_other(said, other):
+    """It is none of the days a condition keeps: nine months from the day asked is no September."""
+    day = {"start": "2026-03-05", "end": "2026-03-05", "quote": None}
+    own = _from_now("last_n_days", n=14, from_day=day)
+    spec = QuerySpec.model_validate(_spec(None, said, other) | own)
+    with asked_on(date(2026, 12, 6)):
+        assert unheld(DESK, f"{said} / {other}", spec).periods == (other,)
+
+
+@pytest.mark.parametrize(
+    ("said", "since"),
+    [
+        ("2026년 1월 1일 기준 지난 30일", "2026년 1월 1일"),
+        ("the 30 days before January 1, 2026", "January 1, 2026"),
+        ("2026年1月1日までの30日間", "2026年1月1日"),
+    ],
+    ids=IN_THREE,
+)
+def test_days_counted_from_a_new_year_s_day_are_said_by_its_year(said, since):
+    """The days it is counted over are all of the year before."""
+    day = {"start": "2026-01-01", "end": "2026-01-01", "quote": since}
+    own = _from_now("last_n_days", n=30, from_day=day)
+    with asked_on(date(2026, 12, 6)):
+        assert unheld(DESK, said, QuerySpec.model_validate(_spec(None, said) | own)) == Unheld()

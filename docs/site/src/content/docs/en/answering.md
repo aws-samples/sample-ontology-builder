@@ -226,6 +226,7 @@ When one period covers the whole question, the spec holds it once and the compil
 A question may also state a second period beside the one that covers every figure: "received in March and finished in May", or a month against the month before it. A spec has one period for the whole question, so the second one is looked for in the other places that keep days: the conditions on a date, those on the rows a thing has in another table (`rows_in.filters`), and the figures that the spec moves to an earlier period (`period_shift`).
 
 - When none of these can be the second period, the spec is sent back once, told that its period is another one and where the second belongs. When it is still missing, the next path is tried (`period.unheld`)
+- The first may be said without its year ("received in March and finished in May"), or relative to today. Code finds those days, and a spec sent back is told them, so that the second is written for the year that fits them
 - In a follow-up, such words may name the days of the answer before ("those 3 months"). The model is then also told to keep the days, if that is what the words mean, and to quote them
 - A second period with no number of its own ("last week") is not looked for in the conditions, because code finds those days itself. The spec is sent back to name the kind of period. "The month before" is held by a figure moved to the period before
 

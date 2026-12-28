@@ -131,6 +131,14 @@ def others_said(question: str, spec: QuerySpec) -> list[str]:
     return [quote for quote in found[0] if _numbered(quote) and all(quote in of for of in found)]
 
 
+def periods_asked(question: str, spec: QuerySpec) -> list[str]:
+    """The periods a spec lists as the question's, each in all the words it is asked in
+    (_asked_in): of one whose own days code finds (period_relative), one may be another
+    (period_coverage.unheld), as those beside stated days are (others_said)."""
+    listed, asked = [s.quote for s in spec.stated if s.kind == "period"], _asked_in(question)
+    return [quote for quote in listed if all(_quoted_at(quote, words) for words in asked)]
+
+
 # A date the model wrote beside a word it quoted ("어제(2026-07-28)"): the word, then the date.
 _WITH_ITS_DATE = re.compile(r"^(?P<word>.+?)\s*[(\[\uff08][^)\]\uff09]*[)\]\uff09]\s*$")
 

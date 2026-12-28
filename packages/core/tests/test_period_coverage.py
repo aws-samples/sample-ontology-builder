@@ -3089,7 +3089,6 @@ def test_a_spec_whose_period_is_every_figure_s_is_not_read_here():
     asked = "5월 가입자 수는?"
     of_all = (
         _spec(["5월"], figure, period=period),
-        _spec(["5월"], figure, period_relative={"relative": "last_month"}),
         _spec(["5월"], AVERAGE, over={"measures": [figure], "dimensions": [], "period": period}),
         # One of several questions, read apart.
         _spec(["5월"], figure, parts=["5월 가입자 수", "6월 가입자 수"]),
@@ -3097,6 +3096,11 @@ def test_a_spec_whose_period_is_every_figure_s_is_not_read_here():
     for spec in of_all:
         assert not unheld(SNAPSHOT, asked, spec) and not said(SNAPSHOT, spec)
     assert unheld(SNAPSHOT, asked, _spec(["5월"], figure)) == Unheld(("5월",), ())
+    # One said relative to now has no words of the question to check: its days are read here.
+    last = _spec(["5월"], figure, period_relative={"relative": "last_month"})
+    for month, lost in ((6, ()), (7, ("5월",))):
+        with asked_on(date(2026, month, 10)):
+            assert unheld(SNAPSHOT, asked, last).periods == lost and not said(SNAPSHOT, last)
     # None of a spec that answers nothing, nor words listed that the question does not say.
     nothing = QuerySpec(answerable=False, reason="없음", stated=_spec(["5월"], figure).stated)
     assert not unheld(SNAPSHOT, asked, nothing)

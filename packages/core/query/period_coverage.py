@@ -14,7 +14,9 @@ A question may state another beside the one that is every figure's: "opened in M
 May", or a month against the one before it. A spec has one period, so the other is a condition's,
 or a figure's moved to it (Measure.period_shift), and is looked for there (_beside_its_own). It was
 looked for among the words of the spec's periods alone: written right, such a question was told
-that it states no such day, and refused (the review of 2026-12-27).
+that it states no such day, and refused (the review of 2026-12-27). It was not looked for at all
+beside a period said without its year ("opened in March and closed in May"), whose days code
+finds: with the May left out, the count of all March's was answered (2026-12-28).
 
 Which words state a period is the writer's to list (QuerySpec.stated, kind period); each is checked
 to be the question's. One that writes numbers ("2026년 3월", "last 30 days") is held by days said by
@@ -71,6 +73,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from itertools import permutations
@@ -82,8 +85,9 @@ from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowl
 from core.query.counted_days import asked_day, counted, counted_by, day_written
 from core.query.held import held_of, split_tag, tag_of
 from core.query.notes import Note, note
-from core.query.plan.periods import said_in, shifted_period
-from core.query.relative_days import others_said
+from core.query.plan.errors import ResolveError
+from core.query.plan.periods import relative_days, said_in, shifted_period
+from core.query.relative_days import PeriodAsked, others_said, periods_asked, resolved
 from core.query.spec import (
     Condition,
     ConditionTree,
@@ -93,6 +97,7 @@ from core.query.spec import (
     Measure,
     Period,
     QuerySpec,
+    RelativePeriod,
     RowsIn,
     Window,
     comes_to,
@@ -139,14 +144,16 @@ class Unheld:
     """The periods of the question that the dates of no figure hold, and the figures named by one
     that their own dates do not. And those that are a metric over another, for what is told. Apart
     from both, the periods an end by itself may be (`ends`), each with that end: "until March" is
-    before April 1, and so is March with its first day left out. Whether they are said `beside`
-    a period that is every figure's."""
+    before April 1, and so is March with its first day left out. Where they are said beside a
+    period that is every figure's, the part of the spec that one is written in (`beside`), and the
+    days code found for one said relative to now (`found`)."""
 
     periods: tuple[str, ...] = ()
     figures: tuple[str, ...] = ()
     over: tuple[str, ...] = ()
     ends: tuple[tuple[str, End], ...] = ()
-    beside: bool = False
+    beside: str | None = None
+    found: Period | None = None
 
     def __bool__(self) -> bool:
         return bool(self.periods or self.figures or self.ends)
@@ -313,13 +320,13 @@ def unheld(
     that lists no period of the question. An end by itself is the period where its writer was asked
     of that end (`asked_ends`, Unheld.ends) and wrote it again."""
     listed, second = periods_said(question, spec), not _each_its_own(spec)
-    asked = _beside_its_own(question or "", spec) if second else listed
+    asked, found = _beside_its_own(snapshot, question or "", spec) if second else (listed, None)
     if not asked:
         return Unheld()
-    own_aside = {"period": None, "over": spec.over and spec.over.model_copy(update=_NO_PERIOD)}
-    dated = spec.model_copy(update=own_aside) if second else spec
+    own_aside = _NO_PERIOD | {"over": spec.over and spec.over.model_copy(update=_NO_PERIOD)}
+    dated = spec.model_copy(update=own_aside | {"period_relative": None}) if second else spec
     whole, kept = _figures(snapshot, dated, question, listed)
-    for place, days in _moved(spec).items():
+    for place, days in _moved(spec, found).items():
         _count(kept[place], days)
     numbers = {n for quote in asked for n in _numbers_said(quote)}
     measures = (spec.over or spec).measures
@@ -359,22 +366,71 @@ def unheld(
                 end == other and quote != words and _names(words, quote) for words, other in may_be
             )
         ),
-        second,
+        ("period" if spec.period_relative is None else "period_relative") if second else None,
+        found,
     )
 
 
-def _beside_its_own(question: str, spec: QuerySpec) -> list[str]:
+def _beside_its_own(
+    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec
+) -> tuple[list[str], Period | None]:
     """The periods of the question said beside the one that is every figure's: those its words do
     not say, but for one of no number ("last week"), whose days are code's to find and never a
-    condition's (relative_days). None where the question is several, each read apart."""
-    return [] if spec.parts else others_said(question, spec)
+    condition's (relative_days). None where the question is several, each read apart. And the days
+    of that one where it is said relative to now, which has no words of its own to compare: it is
+    said by those days and by the numbers it writes."""
+    if spec.parts or not spec.answerable:
+        return [], None
+    if (r := spec.period_relative) is None:
+        return others_said(question, spec), None
+    found, days, now = None, None, asked_day()
+    if now is not None:
+        with suppress(ResolveError):
+            try:
+                found = resolved(snapshot, spec, now, question)[0].period
+                days = (found.start, found.end) if found is not None else None
+            except PeriodAsked:
+                # Its year is the person's to say: its months and its days are those of any.
+                days = relative_days(r, now)
+    return [q for q in periods_asked(question, spec) if not _said_from_now(q, r, days)], found
 
 
-def _moved(spec: QuerySpec) -> dict[int, _Ends]:
-    """The days of each figure counted in the period before the one that is every figure's, or in
-    the same a year before (Measure.period_shift), by its place."""
+def _said_from_now(quote: str, r: RelativePeriod, days: tuple[date, date] | None) -> bool:
+    """Whether some words say a period that is written relative to now: any of no number, as beside
+    stated days (_beside_its_own); and one of a number by a number it writes, or by its days
+    (`days`, none where no one said which day it is): their year, the month they are all of, the
+    quarters or the months they are whole ones of, or one of the two they begin and end with. A
+    month of another year is not it, nor one by the number of a day of it ("May" where the last 3
+    months end on the 5th)."""
+    said, written = _numbers_said(quote), {r.month, r.day, r.to_month, r.to_day, r.year}
+    for words in (r.length, r.from_day and r.from_day.quote):
+        written |= _numbers_said(words or "")
+    years = {year for day in days or () for year in (day.year, day.year % 100)}
+    if years and any(_YEAR.fullmatch(str(n)) and n not in years | written for n in said):
+        return False
+    # So many weeks, months or years are written in days, and years in months.
+    each = (1, 7, 30, 365) if r.relative == "last_n_days" else (1, 12)
+    if not said or said & written or any(r.n == n * of for n in said for of in each):
+        return True
+    if days is None:
+        return False
+    first, last = days
+    of_month = {first.month} if (first.year, first.month) == (last.year, last.month) else set()
+    of_whole = _numbers(first, last) if _whole(first, last, 1) else of_month
+    return (
+        said <= years
+        or bool((said - years) & of_whole)
+        or any({day.month, day.day} <= said for day in days)
+        or _spelled(quote, days)
+    )
+
+
+def _moved(spec: QuerySpec, found: Period | None) -> dict[int, _Ends]:
+    """The days of each figure counted in the period before the one that is every figure's (`found`
+    where it is said relative to now), or in the same a year before (Measure.period_shift), by its
+    place."""
     of = spec.over or spec
-    if (own := of.period or spec.period) is None:
+    if (own := of.period or spec.period or found) is None:
         return {}
     moved = {place: m.period_shift for place, m in enumerate(of.measures) if m.derive is None}
     days = {at: shifted_period(own.start, own.end, by) for at, by in moved.items() if by}
@@ -729,12 +785,17 @@ _ABSENT = (
 # Of one said beside the period that is every figure's: in its place, of the same rows, of another
 # figure's, or against it.
 _BESIDE = (
-    "period에는 다른 기간이 적혀 있습니다. 질문이 그 기간 대신 이 기간을 물었으면 period를 고쳐 "
+    "{own}에는 다른 기간이 적혀 있습니다. 질문이 그 기간 대신 이 기간을 물었으면 {own}를 고쳐 "
     "적으세요(연도와 함께 말한 날짜는 period, 연도 없는 날짜(7월, 7월 3일)는 period_relative). 한 "
-    "행에 두 기간이 함께 걸리면(3월에 접수해 5월에 완료) period는 그대로 두고, 이 기간은 filters에 "
+    "행에 두 기간이 함께 걸리면(3월에 접수해 5월에 완료) {own}는 그대로 두고, 이 기간은 filters에 "
     "그 날짜 컬럼의 시작과 끝으로 적으세요(다른 테이블에 있는 행의 날짜면 rows_in의 filters에). "
-    "측정마다 기간이 다르면(3월 가입과 4월 가입) period를 비우고 측정마다 제 filters에 적으세요. "
+    "측정마다 기간이 다르면(3월 가입과 4월 가입) {own}를 비우고 측정마다 제 filters에 적으세요. "
     "앞 기간이나 1년 전과 견주는 수치면 그 측정의 period_shift로 적습니다."
+)
+# And beside days code finds: which they are, for the year of another said without one.
+_ITS_YEAR = (
+    " {own}의 날은 {start}~{end}입니다. 이 기간의 해를 질문이 말하지 않았으면 그 날에 맞는 해로 "
+    "적으세요."
 )
 
 
@@ -743,15 +804,15 @@ def _absent_repair(found: Unheld) -> str:
     numerator's alone."""
     words = [f"'{q}'" for q in found.periods or found.figures]
     where = "질문이 말한 기간이" if found.periods else "이름에 기간이 있는 다음 측정에 그 기간이"
-    return (
-        f"{where} 계산에 없습니다: {', '.join(words)}. {_BESIDE if found.beside else _ABSENT}"
-        + (
-            f" 지표를 지표로 나눈 측정({_quoted(found.over)})의 filters는 나뉘는 수(분자)에만 "
-            "걸립니다. 측정마다 기간이 다르면 그 측정은 분자와 분모를 각각 측정으로 적고 둘 다의 "
-            f"filters에 그 기간을 적은 뒤 derive의 ratio로 나누세요. {_NUMERATOR}"
-            if found.over
-            else ""
-        )
+    how = _BESIDE.format(own=found.beside) if found.beside else _ABSENT
+    if (days := found.found) is not None:
+        how += _ITS_YEAR.format(own=found.beside, start=days.start, end=days.end)
+    return f"{where} 계산에 없습니다: {', '.join(words)}. {how}" + (
+        f" 지표를 지표로 나눈 측정({_quoted(found.over)})의 filters는 나뉘는 수(분자)에만 "
+        "걸립니다. 측정마다 기간이 다르면 그 측정은 분자와 분모를 각각 측정으로 적고 둘 다의 "
+        f"filters에 그 기간을 적은 뒤 derive의 ratio로 나누세요. {_NUMERATOR}"
+        if found.over
+        else ""
     )
 
 
