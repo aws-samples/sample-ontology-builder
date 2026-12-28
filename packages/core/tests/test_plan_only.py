@@ -8,7 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.query.plan_only import PlanOnly, chooses_a_role, plan_only, register, relationship
+from core.query.plan_only import (
+    PlanOnly,
+    all_kept,
+    chooses_a_role,
+    plan_only,
+    register,
+    relationship,
+)
 from core.query.spec import ColumnRef, Condition, ConditionTree, Expression, Measure
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -91,7 +98,10 @@ def test_one_a_definition_names_is_its_owner_s_choice(one, written, defined):
     assert chooses_a_role(asked, one) and plan_only(asked, one) == "join.via"
     # Read again by another, it is not the reading that was kept.
     other = type(asked).model_validate_json(asked.model_dump_json().replace(PAYER, BUYER))
-    assert relationship(asked, one) != relationship(other, one)
+    kept = relationship(asked, one)
+    assert not all_kept(relationship(other, one), kept)
+    # Written out by the same one, though no definition says it there, it is.
+    assert all_kept(relationship(by().model_copy(update=written), one), kept)
 
 
 def test_one_a_document_s_rule_reads_the_column_by_is_the_document_s_choice(one):
@@ -112,6 +122,6 @@ def test_one_a_document_s_rule_reads_the_column_by_is_the_document_s_choice(one)
 
 
 def test_what_the_writer_named_is_the_same_reading_by_either_while_they_are_one(one, two):
-    named = [by(via=[role]) for role in (BUYER, PAYER)]
-    assert len({relationship(spec, one) for spec in named}) == 1
-    assert len({relationship(spec, two) for spec in named}) == 2
+    for known, same in ((one, True), (two, False)):
+        buyer, payer = (relationship(by(via=[role]), known) for role in (BUYER, PAYER))
+        assert all_kept(buyer, payer) is same and all_kept(payer, buyer) is same

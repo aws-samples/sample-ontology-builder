@@ -22,16 +22,31 @@ from test_join_choices import world
 from test_query_semantics import column, join, on_duck, snapshot, table
 
 from core.analysis.athena import QueryFailed
-from core.knowledge.model import TermKnowledge
+from core.analysis.interpret import Filter
+from core.knowledge.model import MetricKnowledge, TermKnowledge
 from core.query.answer import RELATIONSHIP_UNKEPT, Answer, _held, answer
 from core.query.engines import ReplayEngine
 from core.query.path import Path, PathAnswer
-from core.query.plan_only import all_kept, left_out_alone, relationship, with_paths_of
+from core.query.plan_only import (
+    all_kept,
+    choice_of,
+    left_out_alone,
+    relationship,
+    with_paths_of,
+)
 from core.query.refusals import SAID
 from core.query.restated_rows import RowsTold
 from core.query.review import Review
-from core.query.spec import Clarification, Condition, Dimension, Measure, QuerySpec
+from core.query.spec import (
+    Clarification,
+    Condition,
+    Dimension,
+    InnerQuery,
+    Measure,
+    QuerySpec,
+)
 from core.query.spec_attempt import SENT_BACK, AttemptState
+from core.query.spec_edit import unkept
 
 answer_module = importlib.import_module("core.query.answer")
 TODAY = date(2026, 12, 6)
@@ -563,8 +578,8 @@ def test_what_a_reading_again_keeps_is_every_path_and_membership_and_each_figure
     a, b, members = ["d.airports", "a"], ["d.airports", "b"], '{"concept": "x"}'
     flights, planes, legs = ["", "d.flights", ""], ["", "d.flights", "plane"], ["", "d.legs", ""]
 
-    def of(paths, counted, memberships=()):
-        return json.dumps([sorted(paths), sorted(memberships), sorted(counted)])
+    def of(paths, counted, memberships=(), said=()):
+        return json.dumps([sorted(paths), sorted(memberships), sorted(counted), sorted(said)])
 
     kept = of([a], [flights, planes], [members])
     assert all_kept(kept, kept) and all_kept(of([a], [flights, planes, legs], [members]), kept)
@@ -588,6 +603,19 @@ def test_what_a_reading_again_keeps_is_every_path_and_membership_and_each_figure
         of([a, b], [flights, planes]),
     ):
         assert not told(again)
+    # One said by its key is no longer named, or named now; nothing else is.
+    by_key = of([], [flights, planes], [members], [a])
+    assert all_kept(by_key, kept) and all_kept(kept, by_key)
+    assert not all_kept(of([], [flights, planes], [members], [b]), kept)
+    assert not all_kept(of([a, b], [flights, planes], [members]), by_key)
+    # The other path of the table in its place or beside it, the keys of both read: a change.
+    one, other, both = (of(p, [flights, planes], [members], [a, b]) for p in ([a], [b], [a, b]))
+    assert not all_kept(other, one) and not all_kept(both, one) and not all_kept(one, both)
+    told = partial(all_kept, unsaid={"d.airports"})
+    assert told(both, one) and not told(other, one) and not told(one, both)
+    # Of two tables, one named by its path and one by its key, each now by the other.
+    theirs = of([elsewhere], [flights, planes], [members], [a, elsewhere])
+    assert all_kept(theirs, of([a], [flights, planes], [members], [a, elsewhere]))
 
 
 DOUBT = "Units with no load recorded are left out."
@@ -784,6 +812,13 @@ def test_a_reading_sent_back_and_not_read_again_ends_with_its_cause_never_none()
     assert (failed.kind, failed.reason) == ("compile", "told")
 
 
+def as_one(one, other, known) -> bool:
+    """Each of two readings keeps what the other selects."""
+    said = [relationship(spec, known) for spec in (one, other)]
+    assert all_kept(*said) == all_kept(*reversed(said))
+    return all_kept(*said)
+
+
 def test_a_relationship_is_the_paths_chosen_the_memberships_and_what_is_counted():
     known, spec, _ = world()
     origin = spec.model_copy(
@@ -792,7 +827,7 @@ def test_a_relationship_is_the_paths_chosen_the_memberships_and_what_is_counted(
     destination = origin.model_copy(
         update={"dimensions": [origin.dimensions[0].model_copy(update={"via": ["destination"]})]}
     )
-    assert relationship(origin, known) != relationship(destination, known)
+    assert not as_one(origin, destination, known)
     # A label, a condition, an output: no relationship.
     relabelled = origin.model_copy(
         update={
@@ -811,19 +846,205 @@ def test_a_relationship_is_the_paths_chosen_the_memberships_and_what_is_counted(
             ]
         }
     )
-    assert relationship(distinct, known) != relationship(origin, known)
+    assert not as_one(distinct, origin, known)
     # A path that is the one shortest between its ends is the join taken unasked: named or
     # not, the same relationship.
     one = known.model_copy(update={"joins": [j for j in known.joins if j.id == "origin"]})
-    assert relationship(origin, one) == relationship(spec, one)
+    assert as_one(origin, spec, one) and as_one(origin, origin, known)
+
+
+# What each unit carried, a line of a log for each time: a line has the one unit, whose cabin
+# is its home or its backup.
+LOG = table(
+    "polar.load_log",
+    [
+        column("line_no", "string", "identifier"),
+        column("equip_id", "string", "identifier", label="Equipment"),
+        column("load_kg", "double", "measure", label="load"),
+    ],
+    key_columns=["line_no"],
+    key_verified=True,
+)
+OF = join(LOG.id, EQUIPMENT.id, ("equip_id", "equip_id")).model_copy(
+    update={"id": "of", "coverage": 1.0}
+)
+LOADS = MetricKnowledge(
+    id="loads", name="loads", label="Load carried", table=LOG.id, aggregation="sum",
+    target_column="load_kg", time_column=None,
+)  # fmt: skip
+LOGGED = snapshot([EQUIPMENT, CABINS, LOG], [HOME, BACKUP, OF], [LOADS])
+LINES = ROWS | {
+    LOG.id: [("1", "E1", 5.0), ("2", "E1", 7.0), ("3", "E2", 11.0), ("4", "E3", 13.0)],
+}
+CARRIED = Measure(table=LOG.id, column="load_kg", aggregation="sum", label="Load")
+
+
+def in_cabin(*via: str) -> Condition:
+    """A cabin's own code, by the relationship named."""
+    return Condition(table=CABINS.id, column="cabin_id", op="=", value="C1", via=list(via))
+
+
+def by_code(column_: str, *via: str) -> Condition:
+    """The same, by the code the unit's own row writes."""
+    return Condition(table=EQUIPMENT.id, column=column_, op="=", value="C1", via=list(via))
+
+
+def carried(*filters: Condition, via=(), figure: Measure = CARRIED, **more) -> QuerySpec:
+    by_heater = [Dimension(table=CABINS.id, column="heater", via=list(via), label="Heater")]
+    return QuerySpec(
+        answerable=True,
+        measures=[figure],
+        dimensions=by_heater if via else [],
+        filters=list(filters),
+        **more,
+    )
+
+
+def test_one_relationship_is_named_from_whichever_rows_or_by_its_key():
+    from_line, from_unit = carried(via=["of", "home"]), carried(via=["home"])
+    assert as_one(from_line, from_unit, LOGGED)
+    for backup in (carried(via=["of", "backup"]), carried(via=["backup"])):
+        assert not as_one(from_line, backup, LOGGED) and not as_one(from_unit, backup, LOGGED)
+    # A condition of the cabin's code, or of the code the unit's row writes.
+    for named in (in_cabin("of", "home"), in_cabin("home")):
+        for code in (by_code("home_cabin"), by_code("home_cabin", "of")):
+            assert as_one(carried(named), carried(code), LOGGED)
+        for other in (by_code("backup_cabin"), by_code("equip_id")):
+            assert not as_one(carried(named), carried(other), LOGGED)
+    # The other cabin's status, the home's code beside it: another relationship.
+    beside = carried(by_code("home_cabin"), via=["backup"])
+    assert not as_one(beside, carried(by_code("backup_cabin"), via=["home"]), LOGGED)
+    # A metric that is one figure of the rows, or what it computes; one of fewer rows is another.
+    metric = Measure(metric="loads", label="Load")
+    assert as_one(from_line, carried(via=["home"], figure=metric), LOGGED)
+    heavy = LOADS.model_copy(update={"filters": [Filter(column="load_kg", op=">", value="6")]})
+    fewer = LOGGED.model_copy(update={"metrics": [heavy]})
+    assert not as_one(from_line, carried(via=["home"], figure=metric), fewer)
+    # So where its figures are of an inner question's.
+    each = Measure(table="over", column="m0", aggregation="avg", label="Each")
+    inner, of_metric = (
+        QuerySpec(
+            answerable=True,
+            measures=[each],
+            over=InnerQuery(measures=[figure], dimensions=from_line.dimensions),
+        )
+        for figure in (CARRIED, metric)
+    )
+    assert as_one(inner, of_metric, LOGGED) and not as_one(inner, of_metric, fewer)
+
+
+def test_a_key_of_two_columns_is_not_said_by_one_of_them():
+    pairs = [("backup_cabin", "cabin_id"), ("snow_kg", "heater")]
+    both = BACKUP.model_copy(update={"pairs": pairs})
+    known = snapshot([EQUIPMENT, CABINS, LOG], [HOME, both, OF])
+    assert not as_one(carried(in_cabin("backup")), carried(by_code("backup_cabin")), known)
+    assert as_one(carried(in_cabin("home")), carried(by_code("home_cabin")), known)
+
+
+def test_a_path_begun_by_more_than_the_one_way_there_is_its_own():
+    """The unit a line is of, or the one it was lent to: the choice is of both."""
+    lent = column("lent_to", "string", "identifier")
+    log = LOG.model_copy(update={"columns": [*LOG.columns, lent]})
+    to = join(LOG.id, EQUIPMENT.id, ("lent_to", "equip_id")).model_copy(update={"id": "lent"})
+    known = snapshot([EQUIPMENT, CABINS, log], [HOME, BACKUP, OF, to])
+    of_its, of_lent = carried(via=["of", "home"]), carried(via=["lent", "home"])
+    assert not as_one(of_its, of_lent, known) and as_one(of_its, of_its, known)
+    for named in (of_its, of_lent):
+        assert not as_one(named, carried(via=["home"]), known)
+    code = carried(by_code("home_cabin", "lent"))
+    assert as_one(carried(in_cabin("lent", "home")), code, known)
+    assert not as_one(carried(in_cabin("of", "home")), code, known)
+    # A path of a join the knowledge does not hold says none.
+    gone = carried(in_cabin("gone"))
+    assert as_one(gone, gone, known) and not as_one(gone, carried(in_cabin("home")), known)
+    # Read on from a line's own line, whichever way there: the choice begins at the line.
+    items = table(
+        "polar.items",
+        [column("item", "string", "identifier"), column("line_no", "string", "identifier")],
+    )
+    on = join(items.id, LOG.id, ("line_no", "line_no")).model_copy(update={"id": "on"})
+    known = snapshot([EQUIPMENT, CABINS, log, items], [HOME, BACKUP, OF, to, on])
+    assert choice_of(known, ["on", "of", "home"]) == ("of", "home")
+    known = snapshot([EQUIPMENT, CABINS, log, items], [HOME, BACKUP, OF, on])
+    assert choice_of(known, ["on", "of", "home"]) == ("home",)
+    assert choice_of(known, ["on"]) == ("on",) and choice_of(known, []) == ()
+    # The long way to a unit an item names itself is no join taken unasked.
+    named = column("equip_id", "string", "identifier")
+    items = items.model_copy(update={"columns": [*items.columns, named]})
+    by_item = join(items.id, EQUIPMENT.id, ("equip_id", "equip_id")).model_copy(update={"id": "by"})
+    known = snapshot([EQUIPMENT, CABINS, log, items], [HOME, BACKUP, OF, on, by_item])
+    assert choice_of(known, ["on", "of", "home"]) == ("of", "home")
+    assert choice_of(known, ["by", "home"]) == ("home",)
+    # A path of a join the knowledge does not hold is as it is written.
+    assert choice_of(known, ["gone", "of", "home"]) == ("gone", "of", "home")
+
+
+@pytest.mark.parametrize(
+    ("again", "status"),
+    [
+        (carried(via=["home"]), "answered"),
+        (carried(by_code("home_cabin"), via=["home"]), "answered"),
+        (carried(via=["of", "backup"]), "not_answerable"),
+        (carried(via=["backup"]), "not_answerable"),
+        (carried(by_code("home_cabin"), via=["backup"]), "not_answerable"),
+    ],
+    ids=["from the unit", "its code besides", "the other", "the other from the unit", "in part"],
+)
+def test_a_reading_again_may_name_its_relationship_from_other_rows(again, status):
+    """Read again for a number told that a spec has no place for, it names from the unit the
+    cabin it had named from the line: it was refused as another relationship."""
+    first = carried(via=["of", "home"], used_terms=["load"])
+    model = Model(first, again.model_copy(update={"used_terms": ["load"]}))
+    meaning = "All it carried, added up. Round the result to 2 decimals."
+    term = TermKnowledge(
+        term="load", meaning=meaning, source="conversation:c1", added_by="person",
+        added_at=datetime(2026, 12, 6, tzinfo=UTC),
+    )  # fmt: skip
+    known = LOGGED.model_copy(update={"terms": [term]})
+    found = answer(
+        "How much load was carried, by the heater status of the home cabin?",
+        known,
+        client=model,
+        model_id="scripted",
+        today=TODAY,
+        run_sql=on_duck(known, LINES),
+        check=False,
+        answered=[{"term": "load", "asked": "formula", "meaning": meaning}],
+        later=[Path("ontop", forbidden), Path("direct", forbidden)],
+    )
+    assert len(model.calls) == 2 and found.status == status, found.message
+    if status == "answered":
+        loads = {"On": "12.0", "Off": "11.0", "Low": "13.0"}
+        assert dict(found.rows) == {
+            k: v for k, v in loads.items() if not again.filters or k == "On"
+        }
+    else:
+        assert found.refusal.code == RELATIONSHIP_UNKEPT
+
+
+def test_a_follow_up_keeps_a_relationship_it_names_from_other_rows():
+    before = carried(in_cabin("home"), via=["home"])
+    named = carried(in_cabin("of", "home"), via=["of", "home"])
+    assert unkept(before, named, [], snapshot=LOGGED) == []
+    assert unkept(named, before, [], snapshot=LOGGED) == []
+    [lost, *_] = unkept(before, carried(in_cabin("backup"), via=["home"]), [], snapshot=LOGGED)
+    assert "cabin_id" in lost
+    # Nor is one of the conditions the code read as a definition's own another by its rows.
+    bare = carried(via=["home"])
+    assert unkept(before, bare, [], said=[in_cabin("of", "home")], snapshot=LOGGED) == []
+    assert unkept(before, bare, [], said=[in_cabin("of", "backup")], snapshot=LOGGED)
+    # Neither spec given is written over.
+    assert named.dimensions[0].via == ["of", "home"] and before.filters[0].via == ["home"]
+    # Read without the knowledge, a path is as it is written.
+    assert unkept(before, named, [])
 
 
 def test_a_reading_told_it_may_leave_out_a_condition_leaves_out_its_relationship_alone():
     a, b, c = ["d.airports", "a"], ["d.airports", "b"], ["d.airports", "c"]
     flights, definition, members = ["", "d.flights", ""], ["", "", ""], '{"concept": "x"}'
 
-    def of(paths, counted, memberships=()):
-        return json.dumps([sorted(paths), sorted(memberships), sorted(counted)])
+    def of(paths, counted, memberships=(), said=()):
+        return json.dumps([sorted(paths), sorted(memberships), sorted(counted), sorted(said)])
 
     kept, least = of([a, b], [flights, definition]), of([a], [flights, definition])
     may = partial(left_out_alone, kept=kept, least=least)
@@ -836,6 +1057,9 @@ def test_a_reading_told_it_may_leave_out_a_condition_leaves_out_its_relationship
     assert not may(of([a, c], [flights, definition]))
     assert not may(of([a], [definition]))
     assert not may(of([a], [flights, definition], [members]))
+    # One it must keep may be said by its key; the other in its place is a change.
+    assert may(of([], [flights, definition], said=[a]))
+    assert not may(of([b], [flights, definition], said=[a]))
     # Told of a table it named no path to too, it names one there; each named elsewhere stays.
     told, elsewhere = partial(may, unsaid={"d.airports"}), ["d.cities", "a"]
     assert told(of([a, c], [flights, definition])) and told(least)

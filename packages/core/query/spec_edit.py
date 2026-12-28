@@ -78,6 +78,7 @@ from core.query.held import HeldDefinition, split_tag
 from core.query.over_columns import INNER_NAME
 from core.query.plan.held import canonical, referenced, tagged
 from core.query.plan.periods import Days
+from core.query.plan_only import by_choice
 from core.query.spec import (
     Condition,
     ConditionTree,
@@ -935,6 +936,10 @@ def between(
     snapshot: KnowledgeSnapshot | None,
 ) -> _Edit:
     """A spec and its edit beside each other (`unkept` has what each argument is)."""
+    if snapshot is not None:
+        # A relationship named from other rows than it was before is the same one.
+        previous, spec = by_choice(previous, snapshot), by_choice(spec, snapshot)
+        said = [by_choice(c, snapshot) for c in said]
     metrics = {m.id: m for m in snapshot.metrics} if snapshot is not None else {}
     forms = definitions_in(spec, previous)
     before, after = compared(previous, spec, forms, metrics)

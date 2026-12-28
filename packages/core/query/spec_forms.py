@@ -6,7 +6,7 @@ One form is given to
 
 - a condition or a number of the row a person or a document defined: referred to by its id, or
   written out as what it says (`written_out`);
-- a metric that is one figure of a table's rows and no more, or that figure (`_as_measured`);
+- a metric that is one figure of a table's rows and no more, or that figure (`as_measured`);
 - one number computed on each row, whatever steps it is computed in (`as_there`);
 - the columns of an inner question's rows, named by their places in it (d0, m0), which one added
   before them moves (`_read_through`, `_places`);
@@ -164,10 +164,10 @@ def _placed_as(asked: Question, places: Mapping[str, str]) -> Question:
 def _questions(
     written: QuerySpec, meant: QuerySpec, metrics: Mapping[str, MetricKnowledge]
 ) -> list[Question]:
-    meant = _as_measured(meant, metrics)
+    meant = as_measured(meant, metrics)
     if written.over is None or meant.over is None:
         return [Question(Forms(written, written, meant), written)]
-    inner = _as_measured(meant.over, metrics)
+    inner = as_measured(meant.over, metrics)
     asked = _read_through(meant.model_copy(update={"over": inner}))
     said = _read_through(written, said=True)
     within = Forms[QuerySpec | InnerQuery](written.over, written.over, inner)
@@ -269,7 +269,7 @@ def as_there[T: BaseModel](part: T, spec: QuerySpec) -> T:
     return cast(T, _rewritten(part, as_it_is_there))
 
 
-def _as_measured[S: (QuerySpec, InnerQuery)](spec: S, metrics: Mapping[str, MetricKnowledge]) -> S:
+def as_measured[S: (QuerySpec, InnerQuery)](spec: S, metrics: Mapping[str, MetricKnowledge]) -> S:
     """A spec with each metric that is one figure of a table's rows, and no more, as that
     figure: a writer names the metric or writes what it computes."""
 

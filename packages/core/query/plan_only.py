@@ -10,7 +10,7 @@ when only some of what it finds would be read otherwise by a later path, which (
 """
 
 import json
-from collections.abc import Callable, Collection, Hashable, Iterable, Iterator
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from pydantic import BaseModel
@@ -117,15 +117,26 @@ def relationship(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
     end and role); each membership it groups by; and what its figures and its record list
     count (each figure's metric or table, the column a distinct count counts; the table
     a list lists). A figure said of the figures beside it (a class of one, a ratio of two)
-    counts nothing of its own. A reading read again to mend another part of it holds them as
+    counts nothing of its own, and a metric that is one figure of a table's rows and no more
+    counts those. A reading read again to mend another part of it holds them as
     they were (answer._spec_path): a number told, a label, an output mended leave them so,
     and so does a class it adds or leaves out (BIRD-Interact m1 disaster_1: a column no one
     asked for, taken out again); a path, a membership or a population counted changed do
-    not, nor one dropped or added."""
+    not, nor one dropped or added. A path is its choice (choice_of), from whichever rows it is
+    named; and what else of the spec says one is told with them: a path that is no choice from
+    where it is named, and the key a relationship meets by, read of its own rows ("washed at
+    the plant P1" is the slip's own plant code, or the plant's by that relationship)."""
     from core.knowledge.identifiers import canonical_tables
+    from core.query.spec_forms import as_measured
 
     read = canonical_tables(spec, snapshot.table_aliases)
-    paths = sorted({(r.table, *r.via) for r in _choices(read, snapshot, picked=False)})
+    paths = sorted(
+        {(r.table, *choice_of(snapshot, r.via)) for r in _choices(read, snapshot, picked=False)}
+    )
+    metrics = {m.id: m for m in snapshot.metrics}
+    read = as_measured(read, metrics)
+    if read.over is not None:
+        read = read.model_copy(update={"over": as_measured(read.over, metrics)})
     memberships = sorted({m.model_dump_json() for m in _models(read) if isinstance(m, Membership)})
     measures = [*read.measures, *(read.over.measures if read.over is not None else [])]
     counted = {
@@ -135,7 +146,54 @@ def relationship(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
     }
     if read.records_from is not None:
         counted.add(("", read.records_from.table, ""))
-    return json.dumps([paths, memberships, sorted(counted)], ensure_ascii=False)
+    said = sorted(_said(read, snapshot))
+    return json.dumps([paths, memberships, sorted(counted), said], ensure_ascii=False)
+
+
+def choice_of(snapshot: KnowledgeSnapshot, via: Sequence[str]) -> tuple[str, ...]:
+    """A relationship path without the joins it begins with that are the one relationship there
+    is to where the rest of it starts, where nothing is chosen. A line has one order, whose
+    customer is one of two: named from the lines, or from the order it reads that of (definition
+    table path.from_elsewhere), it is one choice."""
+    from core.query.plan.resolve_tables import relationships
+
+    joins = {join.id: join for join in snapshot.joins}
+    chain = [joins[ident] for ident in via if ident in joins]
+    if len(chain) == len(via):
+        for on in range(len(chain) - 1, 0, -1):
+            ways = relationships(snapshot, chain[0].child_table, chain[on].child_table)
+            if len(ways) == 1 and tuple(chain[:on]) in ways[0]:
+                return tuple(via[on:])
+    return tuple(via)
+
+
+def by_choice[T: BaseModel](part: T, snapshot: KnowledgeSnapshot) -> T:
+    """A spec, or a part of one, with each relationship path it names as its choice (choice_of):
+    two that name one of them from other rows are alike."""
+    part = part.model_copy(deep=True)
+    for _, read in _columns_read(part):
+        if len(read.via) > 1:
+            read.via = list(choice_of(snapshot, read.via))
+    return part
+
+
+def _said(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> set[tuple[str, ...]]:
+    """Every relationship a spec says, as `relationship` tells one: by the path it names, with
+    each stretch of it to a table on the way, or by the one column a join meets another table
+    by, read of its own rows."""
+    joins = {join.id: join for join in snapshot.joins}
+    keys: dict[tuple[str, str], list[str]] = {}
+    for join in snapshot.joins:
+        if len(join.pairs) == 1:
+            keys.setdefault((join.child_table, join.pairs[0][0]), []).append(join.id)
+    found = set()
+    for _, read in _columns_read(spec):
+        ways = [read.via[:end] for end in range(1, len(read.via) + 1)]
+        ways += [[*read.via, on] for on in keys.get((read.table, read.column or ""), [])]
+        for way in ways:
+            if (last := joins.get(way[-1])) is not None:
+                found.add((last.parent_table, *choice_of(snapshot, way)))
+    return found
 
 
 def all_kept(again: str, kept: str, unsaid: Collection[str] = ()) -> bool:
@@ -145,10 +203,13 @@ def all_kept(again: str, kept: str, unsaid: Collection[str] = ()) -> bool:
     follow-up mended as it was told, with a count the answer before showed brought back, was
     refused for the count). `unsaid`: the tables it was told it named no path to for some column:
     the one it names now is what it was asked."""
-    paths, memberships, counted = json.loads(again)
-    before, as_before, figures = json.loads(kept)
-    paths = [path for path in paths if path in before or path[0] not in unsaid]
-    return paths == before and memberships == as_before and all(f in counted for f in figures)
+    _, memberships, counted, _ = json.loads(again)
+    before, as_before, figures, _ = json.loads(kept)
+    return (
+        _as_named(again, kept, before, unsaid)
+        and memberships == as_before
+        and all(figure in counted for figure in figures)
+    )
 
 
 def left_out_alone(again: str, kept: str, least: str, unsaid: Collection[str] = ()) -> bool:
@@ -157,13 +218,27 @@ def left_out_alone(again: str, kept: str, least: str, unsaid: Collection[str] = 
     one before it did (`relationship` of each; `least`: of that one with all of it left out):
     no path that one did not name (but to `unsaid`: all_kept), and each it named elsewhere; its
     memberships, and what each of its figures counts but the definition's, which names no table."""
-    paths, memberships, counted = json.loads(again)
-    before, as_before, figures = json.loads(kept)
+    _, memberships, counted, _ = json.loads(again)
+    _, as_before, figures, _ = json.loads(kept)
     return (
-        all(path in before or path[0] in unsaid for path in paths)
-        and all(path in paths for path in json.loads(least)[0])
+        _as_named(again, kept, json.loads(least)[0], unsaid)
         and memberships == as_before
         and all(figure in counted for figure in figures if any(figure))
+    )
+
+
+def _as_named(again: str, kept: str, held: list[list[str]], unsaid: Collection[str]) -> bool:
+    """Whether a reading names the paths another did (`relationship` of each; `held`: those it may
+    not leave out), or says one of them by its key where it names none to that table, or names one
+    the other said so. One path to a table in place of another, or beside it, is a change, though
+    the key of each is read too; only to a table of `unsaid` is one more named."""
+    paths, *_, said = json.loads(again)
+    before, *_, was_said = json.loads(kept)
+    named, was_named = {path[0] for path in paths}, {path[0] for path in before}
+    new = [path for path in paths if path not in before and path[0] not in unsaid]
+    gone = [path for path in held if path not in paths]
+    return all(path in was_said and path[0] not in was_named for path in new) and all(
+        path in said and path[0] not in named for path in gone
     )
 
 
