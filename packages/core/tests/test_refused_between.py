@@ -11,8 +11,11 @@ from typing import Any
 
 import pytest
 
-from core.knowledge.model import TermKnowledge, TermRef
+from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation, for_questions
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from core.query.answer import Answer, answer
+from core.query.document_held import document_id
+from core.query.held import HeldDefinition
 from core.query.linking import link
 from core.query.previous_answer import (
     _NO_RESULT,
@@ -103,8 +106,14 @@ def _edited(*also: str, **more: Any) -> dict:
     return _spec(edits_previous=True, changed=changed, **more)
 
 
-def _answered(language: str, refused: int | None, spec: dict) -> tuple[Answer, list[str]]:
-    """The answer to the third question by a writer of `spec`, and what it was told each time."""
+def _answered(
+    language: str,
+    refused: int | str | None,
+    spec: dict,
+    clinic: KnowledgeSnapshot = CLINIC,
+) -> tuple[Answer, list[str]]:
+    """The answer to the third question by a writer of `spec`, and what it was told each time,
+    after the request refused (one of ASKED's, or its words)."""
     first, between, now = ASKED[language]
     calls: list[dict] = []
 
@@ -116,11 +125,12 @@ def _answered(language: str, refused: int | None, spec: dict) -> tuple[Answer, l
                 "usage": {"inputTokens": 10, "outputTokens": 5},
             }
 
-    since = None if refused is None else UnansweredRequest(between[refused], ())
+    said = between[refused] if isinstance(refused, int) else refused
+    since = None if said is None else UnansweredRequest(said, ())
     with following(_shown(first), unanswered=since):
         found = answer(
             now,
-            CLINIC,
+            clinic,
             client=Writer(),
             model_id="m",
             run_sql=on_duck(CLINIC, ROWS),
@@ -167,6 +177,95 @@ def test_a_question_that_goes_back_to_the_answer_takes_nothing_from_the_refused_
     for refused in range(3):
         found, given = _answered(language, refused, _edited())
         assert (found.rows, len(given)) == ([["4"]], 1), found.message
+
+
+LAST_SIXTY = {
+    "ko": ("최근 60일만 보면?", "60일"),
+    "en": ("Only the last 60 days?", "60 days"),
+    "ja": ("直近60日だけだと?", "60日"),
+}
+
+
+@IN_THREE
+def test_a_length_of_days_a_refused_request_said_is_the_length_of_the_next(language):
+    """It is said, as in this question's own words. It was read as a "recently" of no length, whose
+    days are those of the answer before: November again, and nothing said."""
+    words, length = LAST_SIXTY[language]
+    sixty = {"relative": "last_n_days", "n": 60, "length": length}
+    spec = _edited("period", period=None, period_relative=sixty)
+    found, given = _answered(language, words, spec)
+    assert (found.rows, len(given)) == ([["5"]], 1), found.message
+    # Said by no one, it is no length, and the answer's days stand.
+    assert _answered(language, None, spec)[0].rows == [["4"]]
+
+
+WEIGHED = {
+    "ko": "N1은 2, S1은 3, S2는 5를 곱하면?",
+    "en": "With N1 times 2, S1 times 3 and S2 times 5?",
+    "ja": "N1は2、S1は3、S2は5を掛けると?",
+}
+
+
+@IN_THREE
+def test_the_numbers_a_refused_request_gave_its_values_are_the_person_s(language):
+    """'With N1 times 2 ...', refused, then a question on: the next was refused too, as computed
+    with numbers no question, reply or document gives."""
+    numbers = [{"value": v, "number": n} for v, n in (("N1", 2), ("S1", 3), ("S2", 5))]
+    weight = {"mapped": {"table": VISITS, "column": "ward", "numbers": numbers, "otherwise": None}}
+    weighed = {"aggregation": "sum", "table": VISITS, "expression": weight, "label": "weighed"}
+    spec = _edited("measures", measures=[weighed])
+    found, given = _answered(language, WEIGHED[language], spec)
+    assert (found.rows, len(given)) == ([["12"]], 1), found.message
+    assert _answered(language, None, spec)[0].status != "answered"
+
+
+# A document's word, what it means, and the word asked of with a limit of the person's own.
+LONG = {
+    "ko": ("긴 진료", "긴 진료는 30분을 넘은 진료이다.", "긴 진료를 40분 넘은 것으로 보면?"),
+    "en": (
+        "long visit",
+        "A long visit is one over 30 minutes.",
+        "If a long visit is over 40 minutes?",
+    ),
+    "ja": ("長い診療", "長い診療は30分を超えた診療である。", "長い診療を40分超とすると?"),
+}
+
+
+def _long_visits(language: str) -> KnowledgeSnapshot:
+    """The clinic with its document's "long visit", in hand as it is for a request that says it."""
+    word, meaning, _ = LONG[language]
+    held = HeldDefinition(
+        id=document_id("guide", word), term=word, words=meaning, whole=True, table=VISITS,
+        kind="condition", condition=_of("minutes", ">", "30")[0],
+    )  # fmt: skip
+    read = DocumentDefinition(
+        word=word, meaning=meaning, document_id="guide", document_name="guide.md",
+        quotes=[meaning], read_as_words=True,
+    )  # fmt: skip
+    read.calculation = ReadCalculation(held=held.model_dump(mode="json"))
+    clinic = CLINIC.model_copy()
+    clinic._document_definitions = for_questions(clinic, [read])
+    return clinic
+
+
+@IN_THREE
+def test_a_document_s_word_only_the_refused_request_said_is_no_part_of_another_question(language):
+    """'Only the long visits?', refused, then a question that says nothing of them: its answer was
+    said to lack the document's 30."""
+    clinic = _long_visits(language)
+    found, given = _answered(language, LONG[language][2], _edited(), clinic)
+    assert (found.rows, len(given)) == ([["4"]], 1), given[1:]
+    assert not [n.code for n in found.notes if n.code.startswith(("told.", "sent_back."))]
+
+
+@IN_THREE
+def test_a_limit_the_refused_request_set_is_kept_where_the_next_goes_on_from_it(language):
+    """'If a long visit is over 40 minutes?', refused: its 40 is the person's, and no slip of the
+    document's 30 that a writer is asked to put back."""
+    clinic, used = _long_visits(language), [LONG[language][0]]
+    spec = _edited("subject", filters=_of("minutes", ">", "40"), used_terms=used)
+    found, given = _answered(language, LONG[language][2], spec, clinic)
+    assert (found.rows, len(given)) == ([["1"]], 1), given[1:]
 
 
 @pytest.mark.parametrize("reader", ["spec", "sql", "sparql", "review"])

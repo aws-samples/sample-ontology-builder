@@ -6757,6 +6757,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     # A default the person picked every one of its kind for, asked back of this question
     # (outside_default): lifted on every path, only it.
     from core.query.outside_default import lifting
+    from core.query.previous_answer import unanswered_words
     from core.query.stated_scopes import question_read
 
     try:
@@ -6764,7 +6765,12 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             question_read(),
             told_parts.told_with(
                 options.get("answered"),
-                [question, *(str(t.get("question", "")) for t in options.get("history") or ())],
+                [
+                    question,
+                    # The request before it that got no answer is no turn of the history.
+                    *unanswered_words(),
+                    *(str(t.get("question", "")) for t in options.get("history") or ()),
+                ],
                 earlier=earlier,
             ),
             asked_on(options.get("today")),

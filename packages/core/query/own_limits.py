@@ -48,7 +48,7 @@ from core.query.plan.held import (
     one_thing,
     referenced,
 )
-from core.query.previous_answer import previous_answer
+from core.query.previous_answer import previous_answer, unanswered_words
 from core.query.spec import Condition, ConditionTree, Expression, QuerySpec, RowsIn
 
 if TYPE_CHECKING:
@@ -220,13 +220,15 @@ def _asked_before(snapshot: KnowledgeSnapshot, d: HeldDefinition) -> tuple[str, 
     limit they set it then is theirs in "by region?" too."""
     from core.query.definition_choice import definition_said_at
 
+    # The request before this one that got no answer, where it says the word.
+    since = tuple(w for w in unanswered_words() if definition_said_at(snapshot, d.term, w))
     earlier = previous_answer()
     if earlier is None or earlier.spec is None:
-        return ()
+        return since
     used = {word_key(word) for word in earlier.spec.used_terms}
     if word_key(d.term) not in used and not definition_said_at(snapshot, d.term, earlier.question):
-        return ()
-    return (earlier.question, *(stated.quote for stated in earlier.spec.stated))
+        return since
+    return (*since, earlier.question, *(stated.quote for stated in earlier.spec.stated))
 
 
 def _all[T](each: Iterable[frozenset[T]]) -> frozenset[T]:

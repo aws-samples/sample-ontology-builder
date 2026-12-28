@@ -1330,6 +1330,21 @@ def _counted_part(read: _Read, told: Told, part: ToldPart) -> frozenset[float]:
     return frozenset(n for n in stated(part.quote) if counted_by(n, days))
 
 
+def _of_a_turn_before(told: Told) -> bool:
+    """A document's definition in hand for a word that the turns before this question said (the
+    answer it follows, the request since that got none), and no reply to it does."""
+    from core.query.previous_answer import previous_answer, unanswered_words
+
+    if not told.document:
+        return False
+    before = previous_answer()
+    then = [*([before.question] if before is not None else []), *unanswered_words()]
+    replies = [newest_reply(a.meaning).words for a in _answered.get() if not a.earlier]
+    return any(_asks_for(told.term, words) for words in then) and not any(
+        _asks_for(told.term, words) for words in replies
+    )
+
+
 def _asks_for(term: str, question: str) -> bool:
     """Whether the question says a definition's word, in any form it goes by."""
     from core.query.definition_choice import word_forms
@@ -1480,7 +1495,8 @@ def _unheld(
             held = replace(read, numbers=read.numbers | _counted_part(read, told, part))
             if missing := _unwritten(held, asks, named, names_only):
                 found.append(Unheld("part", told.term, part.quote, ", ".join(missing)))
-        if told.earlier and asked and not _asks_for(told.term, asked[0]):
+        before = told.earlier or _of_a_turn_before(told)
+        if before and asked and not _asks_for(told.term, asked[0]):
             # Told in a turn before it, of a word this question does not say: what its
             # writer applies of it is checked above, the rest is no part of this question.
             continue

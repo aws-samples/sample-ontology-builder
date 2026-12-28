@@ -433,16 +433,25 @@ RECENT_DAYS = 30
 def _length_said(r: RelativePeriod, question: str | None, edits: bool) -> bool:
     """Whether the relative period's length is the question's: its n with the question's
     words for it, or the person's when it was asked back of them (_length_told), with none
-    quoted (a spec stored before they were asked, as written), or the length of the answer
-    it changes (`edits`: _carried)."""
+    quoted (a spec stored before they were asked, as written), or, of a question going on from
+    what came before it (`edits`), the length of the answer it changes (_carried) or of the
+    request since that got none (_length_since)."""
     if r.n is None:
         return False
     return (
         r.length is None
         or said_in(r.length, question)
         or _length_told(r.length)
-        or (edits and _carried(r))
+        or (edits and (_carried(r) or _length_since(r.length)))
     )
+
+
+def _length_since(words: str) -> bool:
+    """Whether the person said this length in the request before this question that got no answer
+    ("the last 14 days", refused, then "by channel?")."""
+    from core.query.previous_answer import unanswered_words
+
+    return any(said_in(words, text) for text in unanswered_words())
 
 
 def _length_told(words: str) -> bool:
@@ -529,13 +538,15 @@ def _back_from(
     question: str | None,
 ) -> date:
     """The day the last days or months of `r` are counted back from. Today, for a length the
-    question says itself, whatever the data holds. One the person replied when asked how far back
-    it goes is counted as those offered them were (_recent_clock), and that of the answer before
-    it from the data's end where that answer was."""
+    question says itself, or the request before it that got no answer, whatever the data holds.
+    One the person replied when asked how far back it goes is counted as those offered them were
+    (_recent_clock), and that of the answer before it from the data's end where that answer was."""
     if r.from_day is not None or not r.length or said_in(r.length, question):
         return today
     if _length_told(r.length):
         return _recent_clock(snapshot, spec, today)
+    if _length_since(r.length):
+        return today
     after, kept = data_clock(snapshot, spec, today) + _A_DAY, _shown_before()
     return after if kept is not None and kept.end + _A_DAY == after < today else today
 
