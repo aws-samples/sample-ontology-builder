@@ -416,6 +416,13 @@ def current_replies() -> tuple[str, ...]:
     return tuple(dict.fromkeys(reply_of(a.meaning) for a in current))
 
 
+def told_before() -> frozenset[str]:
+    """The words the person defined in the turns before this question (told_with's
+    `earlier`), as they were asked: said of another question, whose words this one may
+    replace."""
+    return frozenset(a.term for a in _answered.get() if a.earlier)
+
+
 def told_here() -> tuple[str, ...]:
     """What the person told of this question, in their own words (replies_of): in reply to what
     it asked back, or in a turn before it of a word it says. A question is recorded as first

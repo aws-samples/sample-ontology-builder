@@ -229,6 +229,29 @@ def read_of(
     return read
 
 
+# An answer the person gave about a question before the one reviewed.
+TOLD_OF = {"told_of": "an earlier question"}
+
+
+def _told_before(payload: dict[str, Any], told: list[dict[str, str]]) -> dict[str, Any]:
+    """What a follow-up's review is sent, each answer told of a question before it marked so,
+    and its rule saying what such an answer is held to (query/follow-up/told-before); as it
+    is where none was. Unmarked, each was read as told of the question reviewed: a list of
+    users asked with "total their clicks" was refused on three paths, right each time, for
+    what the person had said of the question before it, "do not total anything" (2026-12-28).
+    The rule is said where one is marked alone: said of every follow-up, it had the reviewer
+    doubt breakdowns it passes."""
+    from core.query.told_parts import told_before
+
+    before = told_before()
+    marked = [{**given, **TOLD_OF} if given.get("term") in before else given for given in told]
+    if marked == told:
+        return payload
+    previous = payload["previous_answer"]
+    rule = " ".join([previous["rule"], text("query/follow-up/told-before")])
+    return payload | {"told": marked, "previous_answer": previous | {"rule": rule}}
+
+
 def review(
     question: str,
     read: dict[str, Any],
@@ -274,7 +297,9 @@ def review(
     from core.query.previous_answer import payload as previous_payload
 
     # A follow-up keeps what it does not change of the answer before it: asked, not added.
-    payload |= previous_payload("review")
+    payload |= (previous := previous_payload("review"))
+    if told and "previous_answer" in previous:
+        payload = _told_before(payload, told)
     instructions = [
         system(),
         *([text("query/review/confirm-empty")] if require_confirmation else []),
