@@ -185,6 +185,7 @@ from core.query.document_things import (
     of_the_row,
     one_thing,
     rows_alike,
+    told_by_figures,
     told_by_name,
     told_by_numbers,
 )
@@ -194,6 +195,7 @@ from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, own_numbers, said_numbers, written_numbers
 from core.query.prompt_knowledge import description_shown, documents_say, source_says
 from core.query.same_figures import (
+    Dates,
     classes_alike,
     conditions_alike,
     dates_of,
@@ -1439,12 +1441,15 @@ def alike(view: KnowledgeSnapshot, a: HeldDefinition, b: HeldDefinition) -> bool
     if a.table != b.table or a.anew != b.anew:
         return False
     if any(any(True for _ in things_asked([x.condition, x.labels])) for x in (a, b)):
-        by_numbers = told_by_numbers(_as_conditions(a), _as_conditions(b), days)
-        if by_numbers is None:
-            return False
-        a, b = by_numbers
-    if not rows_alike(a.rows_in, b.rows_in, days):
-        return False
+        one, other = _as_conditions(a), _as_conditions(b)
+        ways = (told(one, other, days) for told in (told_by_numbers, told_by_figures))
+        return any(way is not None and _alike_by_row(*way, days) for way in ways)
+    return rows_alike(a.rows_in, b.rows_in, days) and _alike_by_row(a, b, days)
+
+
+def _alike_by_row(a: HeldDefinition, b: HeldDefinition, days: Dates) -> bool:
+    """Whether two readings say one thing of a row of their table, whatever rows elsewhere they
+    keep it by."""
     if a.rows_in and (a.condition is None or b.condition is None):
         return a.condition is b.condition
     if a.labels is not None and b.labels is not None:

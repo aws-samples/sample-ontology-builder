@@ -20,8 +20,10 @@ from test_plan_thing_rows import (
     EITHER,
     HUTS,
     IN_THE_SOUTH,
+    IS_PAID,
     KNOWN,
     MARCH,
+    PAID,
     ROWS,
     STAYS,
     asked,
@@ -31,6 +33,7 @@ from test_plan_thing_rows import (
     tree,
 )
 
+from core.query import document_calculation as dc
 from core.query.class_rows import each_class, number_places, of_two
 from core.query.held import HeldDefinition, class_id, reference
 from core.query.plan import compile_plan
@@ -401,6 +404,52 @@ def test_a_thing_of_fewer_rows_is_never_one_of_as_many(first, later, told):
     assert (both in (0, many(first)) and both < many(later)) is told
     d = classes("d", "told", ("one", first), ("other", later))
     assert bool(of_two(d.labels, NUMBERS)) is not told
+
+
+def stay(column: str, op: str, value: str) -> dict:
+    return {"table": STAYS, "column": column, "op": op, "value": value}
+
+
+# Of a hut's stays of three beds or more, half are paid or more: as a share of them, and as what is
+# left of the paid ones less half of those.
+LARGE = {"aggregation": "count", "filters": [stay("beds", ">=", "3")]}
+SHARE = {"op": "/", "left": {"measure": 0}, "right": {"measure": 1}}
+HALF_OF = {"op": "*", "left": {"number": 0.5}, "right": {"measure": 1}}
+LESS_HALF = {"op": "-", "left": {"measure": 0}, "right": HALF_OF}
+HALF = of_hut(">=", 0.5, PAID, LARGE, formula=SHARE)
+NOT_LESS = of_hut(">=", 0, PAID, LARGE, formula=LESS_HALF)
+NEVER_LESS = of_hut("<", 0, PAID, LARGE, formula=LESS_HALF, present=False)
+TWO = of_hut(">=", 2, LARGE)
+PAID_ONES = {"filters": [IS_PAID]}
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        ([TWO, HALF], [TWO, NOT_LESS], True),
+        ([HALF, TWO], [TWO, NEVER_LESS], True),
+        # Of a hut that has none so large, none of the paid is no less than half of them.
+        ([HALF], [NOT_LESS], False),
+        # Of a hut of no stay at all nothing is less.
+        ([NOT_LESS], [NEVER_LESS], False),
+        ([TWO, HALF], [TWO, of_hut(">", 0, PAID, LARGE, formula=LESS_HALF)], False),
+        ([TWO, HALF], [of_hut(">=", 3, LARGE), NOT_LESS], False),
+        ([TWO, HALF], [TWO, of_hut(">=", 0, LARGE, PAID, formula=LESS_HALF)], False),
+        # Which stays count is said of all of them, or of each number.
+        ([of_hut(">=", 2, **PAID_ONES)], [of_hut(">=", 2, PAID)], True),
+        ([of_hut("<", 2, **PAID_ONES)], [of_hut("<", 2, PAID)], False),
+        ([TWO, of_hut(">=", 2, **PAID_ONES)], [of_hut(">=", 2, PAID), TWO], True),
+    ],
+)
+def test_two_ways_of_writing_what_a_thing_comes_to_are_one_where_they_keep_the_same(
+    one, other, same
+):
+    a, b = (held("d", "half", kind="condition", condition={"all_of": x}) for x in (one, other))
+    assert dc.alike(KNOWN, a, b) is dc.alike(KNOWN, b, a) is same
+    counts = [answered(asked(HUTS, *x)) for x in (one, other)]
+    assert counts[0] == counts[1] or not same
+    apart = [classes("d", "told", ("half", {"all_of": x}), ("few", fewer(1))) for x in (one, other)]
+    assert dc.alike(KNOWN, *apart) is same
 
 
 def test_the_writer_is_told_whose_rows_tell_it():

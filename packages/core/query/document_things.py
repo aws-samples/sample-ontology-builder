@@ -55,6 +55,7 @@ from core.knowledge.document_definitions import _PARTICLES, CalculationLack, sai
 from core.knowledge.labels import labelled, name_words, note_names
 from core.knowledge.model import ColumnKnowledge, Concept, KnowledgeSnapshot
 from core.knowledge.semantics import _norm
+from core.query.held import HeldDefinition
 from core.query.plan.expression import exact
 from core.query.plan.held import _rewritten
 from core.query.same_figures import conditions_alike, measures_alike
@@ -68,10 +69,12 @@ from core.query.spec import (
     Dimension,
     ElapsedTime,
     Expression,
+    FigureFormula,
     InnerQuery,
     Labels,
     Measure,
     Moment,
+    NumbersCompared,
     QuerySpec,
     RowsHaving,
     RowsIn,
@@ -82,6 +85,7 @@ from core.query.subjects import own_key
 from core.query.written_sql import (
     _COMES_TO,
     _COUNTS,
+    _HOLDS,
     _OPPOSITE,
     OVER,
     Each,
@@ -845,17 +849,39 @@ def _one_number(a: RowsIn, b: RowsIn, days: Set[tuple[str, str]]) -> bool:
         return False
     if a.date != b.date or (a.date is not None and a.grain != b.grain):
         return False
-    if bool(a.filters) != bool(b.filters):
+    (kept, one), (others, other) = _counted(a), _counted(b)
+    if not _kept_alike(kept, others, days):
         return False
-    if a.filters:
-        one, other = (ConditionTree(all_of=list(x.filters)) for x in (a, b))
-        if not conditions_alike(one, other, days):
-            return False
-    one, other = (come_to(x.table, x.having) for x in (a, b))
-    if any(x.having is not None and x.having.aggregation == "made" for x in (a, b)):
+    if any(m.filters or m.derive or m.expression for m in (*one, *other)):
         return measures_alike(one, other, days)
     [m], [n] = one, other
     return (m.aggregation, m.column) == (n.aggregation, n.column)
+
+
+def _kept_alike(a: Sequence[Rows], b: Sequence[Rows], days: Set[tuple[str, str]]) -> bool:
+    if not a or not b:
+        return not a and not b
+    one, other = (ConditionTree(all_of=list(x)) for x in (a, b))
+    return conditions_alike(one, other, days)
+
+
+def _counted(rows: RowsIn) -> tuple[list[Rows], list[Measure]]:
+    """The conditions the rows of a thing are kept by, and what they come to, as measures of them
+    (`come_to`). Whether all of its rows are kept by a condition or each figure counts by it makes
+    no other number wherever a thing with rows and none of those passes the limit by neither ("ten
+    open days or more", not "a total of at most ten"): there each figure says it."""
+    kept, made = [*rows.filters], come_to(rows.table, rows.having)
+    if not kept or _passes(rows, of_no_row(made, _COUNTS | {"sum"})):
+        return [*kept], made
+    return [], [
+        m if m.table is None else m.model_copy(update={"filters": [*kept, *m.filters]})
+        for m in made
+    ]
+
+
+def _passes(rows: RowsIn, number: float | None) -> bool:
+    op, value = _held_to(rows)
+    return number is not None and _HOLDS[op](number, value)
 
 
 def _held_to(rows: RowsIn) -> tuple[CompareOp, float]:
@@ -914,6 +940,80 @@ def told_by_numbers[T: BaseModel](
     one, other = told(a, ours), told(b, theirs)
     more = {ours[i] for i in ours.keys() & theirs.keys() if ours[i] != theirs[i]}
     return None if len(more) > 1 else (one, other)
+
+
+def told_by_figures(
+    a: HeldDefinition, b: HeldDefinition, days: Set[tuple[str, str]] = frozenset()
+) -> tuple[HeldDefinition, HeldDefinition] | None:
+    """Two readings to compare, as `told_by_numbers` has them, with a column for each figure those
+    numbers are made of and one that says whether the thing has any such row. "Paid is half of all
+    or more" and "paid less half of all is 0 or more" are held to two numbers, which part for a
+    thing none of whose rows count: beside "ten or more of all" they keep the same things. None
+    where the numbers are of more than one kind of rows, or a figure is no number of rows: which of
+    those a thing has none of together is not told here."""
+    leaves = [*things_asked([a.condition, a.labels, b.condition, b.labels])]
+    heads = [
+        (x.model_dump(exclude={"filters", "having", "present"}), x.having and x.having.by)
+        for x in leaves
+    ]
+    counted = [_counted(x) for x in leaves]
+    figures = [m for _, made in counted for m in made if m.derive is None]
+    if any(head != heads[0] for head in heads) or any(kept for kept, _ in counted):
+        return None
+    if any(m.aggregation not in _COUNTS for m in figures):
+        return None
+    subject = leaves[0].subject or ""
+    met: list[Measure] = []
+
+    def column(m: Measure) -> ColumnRef:
+        found = (i for i, other in enumerate(met) if measures_alike([m], [other], days))
+        if (place := next(found, len(met))) == len(met):
+            met.append(m)
+        return ColumnRef(table=subject, column=f"{_ITS_ROWS} {place}")
+
+    def told(_: str, c: Expression | Rows, __: bool) -> Rows | None:
+        if not isinstance(c, ConditionTree) or (rows := c.thing_rows) is None:
+            return None
+        columns = [column(m) for m in _counted(rows)[1] if m.derive is None]
+        formula = None if rows.having is None else rows.having.formula
+        number = Expression(column=columns[-1]) if formula is None else _over(formula, columns)
+        op, value = _held_to(rows)
+        limit = ConditionTree(compared=NumbersCompared(expression=number, op=op, value=value))
+        there = Condition(table=subject, column=_ITS_ROWS, op="is not null", value="")
+        so = ConditionTree(all_of=[there, limit])
+        return so if rows.present else ConditionTree(none_of=[so])
+
+    one, other = _rewritten(a, told), _rewritten(b, told)
+    # None of them is ever under 0, and any may be 0.
+    counts = ConditionTree(
+        none_of=[
+            Condition(table=subject, column=f"{_ITS_ROWS} {i}", op="<", value="0")
+            for i in range(len(met))
+        ]
+    )
+
+    def of_these(x: HeldDefinition) -> HeldDefinition:
+        def when(c: Rows) -> Rows:
+            return ConditionTree(all_of=[counts, c])
+
+        if x.condition is not None:
+            x = x.model_copy(update={"condition": when(x.condition)})
+        if x.labels is None:
+            return x
+        each = [y.model_copy(update={"when": when(y.when)}) for y in x.labels.branches]
+        return x.model_copy(update={"labels": x.labels.model_copy(update={"branches": each})})
+
+    return of_these(one), of_these(other)
+
+
+def _over(e: FigureFormula, columns: Sequence[ColumnRef]) -> Expression:
+    """A number made of figures, each as a column of the thing."""
+    if e.measure is not None:
+        return Expression(column=columns[e.measure])
+    if e.number is not None:
+        return Expression(number=e.number)
+    assert e.left is not None and e.right is not None
+    return Expression(op=e.op, left=_over(e.left, columns), right=_over(e.right, columns))
 
 
 def come_to(rows: str, h: RowsHaving | None) -> list[Measure]:
