@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, vi } from 'vitest';
 import { AppShell } from './AppShell';
@@ -47,7 +47,7 @@ test('inside a project the sidebar gets the project title without a top bar', as
   expect(screen.queryByRole('banner')).toBeNull();
 });
 
-test('the sidebar shows no project name when the project cannot be loaded', async () => {
+test('a project that does not open has the plain header, and no name', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response(JSON.stringify({ detail: 'missing' }), { status: 404 })),
@@ -64,10 +64,19 @@ test('the sidebar shows no project name when the project cannot be loaded', asyn
     </QueryClientProvider>,
   );
 
-  // An unavailable project shows no name, never another project's or a loading text.
-  const title = await screen.findByRole('complementary');
-  await waitFor(() => expect(title.querySelector('strong')).not.toHaveAttribute('aria-busy'));
-  expect(title.querySelector('strong')).toHaveTextContent('');
+  // With no sidebar to carry them, the brand, the language and the account are in the header.
+  const header = await screen.findByRole('banner');
+  expect(within(header).getByRole('link', { name: 'Knoria 프로젝트' })).toHaveAttribute(
+    'href',
+    '/',
+  );
+  expect(within(header).getByRole('combobox')).toBeInTheDocument();
+  expect(within(header).getByRole('button', { name: /^계정:/ })).toBeInTheDocument();
+  // An unavailable project shows no name, never another project's or a loading text, and
+  // the read that failed is not made again by the header that says so.
+  expect(screen.getByRole('complementary')).toBeEmptyDOMElement();
+  expect(within(header).queryByRole('strong')).toBeNull();
+  expect(vi.mocked(fetch)).toHaveBeenCalledOnce();
 });
 
 test('the project list has no back link', () => {

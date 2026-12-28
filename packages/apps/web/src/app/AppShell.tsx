@@ -42,6 +42,16 @@ export function useProjectName(projectId: string): {
   return { name, pending, unavailable };
 }
 
+/** The project the page asked for did not open (not there, not this person's, or a failed
+ * read). Its page says so (ProjectPage); this only watches that read and never makes it. */
+function useProjectFailed(projectId: string): boolean {
+  return useQuery({
+    queryKey: keys.projectDetail(projectId),
+    queryFn: ({ signal }) => projectsApi.get(projectId, signal),
+    enabled: false,
+  }).isError;
+}
+
 /** The authorized project name and way back, in the sidebar or header. */
 function HeaderProject({
   projectId,
@@ -77,7 +87,11 @@ function HeaderProject({
 
 export function AppShell() {
   const projectId = useMatch('/projects/:projectId/*')?.params.projectId;
-  const workspace = Boolean(useMatch('/projects/:projectId'));
+  // A project that did not open has no workspace, so no sidebar to carry the brand, the
+  // language and the account: those stand in the header, as on any other page.
+  const conversation = Boolean(useMatch('/projects/:projectId'));
+  const failed = useProjectFailed(projectId ?? '') && conversation;
+  const workspace = conversation && !failed;
   const { t } = useTranslation();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   return (
@@ -105,7 +119,7 @@ export function AppShell() {
                   <KnowledgeMark drawing={false} />
                   <span>Knoria</span>
                 </Link>
-                {projectId && (
+                {projectId && !failed && (
                   <>
                     <span className="header-divider" aria-hidden="true" />
                     <HeaderProject key={projectId} projectId={projectId} />
