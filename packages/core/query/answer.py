@@ -1444,9 +1444,11 @@ def _spec_path(
     # Whether a reading was sent back for a formula the question says that it does not
     # compute (the formula gate, _what_it_asks): once, in the readings' own turns. And the
     # definitions its writer was asked of, whether it counts one or the person's own limit in
-    # its place (own_limits): what it writes then stands.
+    # its place (own_limits), and those it was told of (Uncomputed.once): what it writes then
+    # stands.
     formula_sent = False
     own_asked: set[str] = set()
+    formulas_told: set[str] = set()
     # Whether the writer was told of an answer that leaves rows out of a sum one item of which
     # they lack (empty_items), or shows a figure empty in every row (blank_figures): once,
     # whichever reading it was, the reading after it (`lacking_spent`) no other check's.
@@ -1657,11 +1659,10 @@ def _spec_path(
                     if asking is not None:
                         result.spec = spec
                         return _asked_back(result, state.snapshot, asking)
-        # Asked of a definition (own_asked), or of a period's other end (asked_ends), and written
-        # the same again: the first left out nothing.
-        same_again = (
-            bool(own_asked or asked_ends) and state.why == SENT_BACK and state.written == spec
-        )
+        # Asked of a definition (own_asked, formulas_told), or of a period's other end
+        # (asked_ends), and written the same again: the first left out nothing.
+        asked_of = bool(own_asked or formulas_told or asked_ends)
+        same_again = asked_of and state.why == SENT_BACK and state.written == spec
         state = replace(state, written=spec)
         # Kept with the answer this reading gives (a reading doubted keeps its own copy).
         result.written = spec
@@ -2240,6 +2241,7 @@ def _spec_path(
             deferred,
             narrow=_narrow(hinted, authored),
             own_asked=None if authored.replayed else own_asked,
+            formulas_told=None if authored.replayed else formulas_told,
         )
         if (
             ended is not None
@@ -2255,20 +2257,23 @@ def _spec_path(
                 *([formula_repair(uncomputed)] if uncomputed else []),
                 *([own_limits.repair(own)] if own else []),
             ]
-            again = state.mend(attempt, spec, "\n".join(asks), SENT_BACK, FORMULA_SENT_BACK)
-            if again.can_read(attempt + 1):
-                # A formula a document defines that the question says, not computed by the
-                # reading (the columns it is built on read by no part computing a number or
-                # a class, or its use unsaid), or asked back though defined: read once
-                # more, told which and what of it, never refused for the shape when a
-                # reading of the turns allowed is left (2026-12-06); read so again, a later
-                # path, writing SQL with the formula, answers.
-                if uncomputed:
-                    words = ", ".join(u.definition.word for u in uncomputed)
-                    sent_back.append(note(FORMULA_SENT_BACK, words=words))
-                own_asked.update(own)
-                formula_sent, state = True, again
-                continue
+            # A formula a document defines that the question says, not computed by the reading
+            # (the columns it is built on read by no part computing a number or a class, or its
+            # use unsaid), or asked back though defined: read once more, told which and what of
+            # it (2026-12-06); read so again, a later path, writing SQL with the formula,
+            # answers. One reading more for it, whichever this one is: one sent back for
+            # something else was told nothing of it (2026-12-28: four follow-ups of a business
+            # question refused so, none told).
+            if left := [u.definition.word for u in uncomputed if not u.once]:
+                sent_back.append(note(FORMULA_SENT_BACK, words=", ".join(left)))
+            own_asked.update(own)
+            formulas_told.update(u.id for u in uncomputed)
+            formula_sent = True
+            state = replace(
+                state.mend(attempt, spec, "\n".join(asks), SENT_BACK, FORMULA_SENT_BACK),
+                readings=max(state.readings, attempt + 2),
+            )
+            continue
         if (
             ended is not None
             and not missing_spent
@@ -2953,6 +2958,7 @@ def _what_it_asks(
     deferred: list[bool] | None = None,
     narrow: bool = False,
     own_asked: set[str] | frozenset[str] | None = frozenset(),
+    formulas_told: set[str] | frozenset[str] | None = frozenset(),
 ) -> tuple[QuerySpec, tuple[Answer, Fallthrough | None] | None]:
     """What a spec read and settled asks for before any SQL: a reply (a greeting), its
     parts, a question back, a refusal, the answer then (no path after tries but a refusal
@@ -2961,7 +2967,8 @@ def _what_it_asks(
     question are marked in `deferred` (_metric_asks). `narrow`: the catalog the spec was
     written over is narrower than a later path reads (_narrow), so its refusal for want of
     something goes on (SPEC_NARROW). `own_asked`: the definitions its writer was asked of, whether
-    it counts one or the person's own limit in its place (own_limits); None: any, of a spec kept."""
+    it counts one or the person's own limit in its place (own_limits), and `formulas_told` those it
+    was told of (Uncomputed.once); None: any, of a spec kept."""
     if (resolved_metric := answered_namesake(snapshot, spec, question)) is not spec:
         spec = resolved_metric
         result.spec = spec
@@ -2998,6 +3005,12 @@ def _what_it_asks(
         own, others = own_limits.apart(snapshot, question, spec, uncomputed)
         if own_asked is None or own.keys() <= own_asked:
             uncomputed = others
+        # One that says what a thing is stands once its writer was told.
+        uncomputed = [
+            u
+            for u in uncomputed
+            if not u.once or not (formulas_told is None or u.id in formulas_told)
+        ]
     if not spec.answerable and uncomputed:
         # A question back about a word a document defines as a formula (CCS = (1 -
         # FalsePosProb) x DecodeConf ...): never asked; sent back once (_spec_path), then a

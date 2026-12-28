@@ -1,0 +1,322 @@
+"""What a document says a word of the question means where no column and no formula binds it: the
+writer says that it read it, by any of its names. One that is no figure ("an exhibition hall is
+where visitors come in") is told of once, and what is written then stands: the gate threw away the
+answers of questions that only named one hall (2026-12-28; definition_choice.uncomputed_formulas,
+answer._what_it_asks). A figure in words, or a class whose limit the spec does not hold, is
+refused after that as before."""
+
+import sys
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    for_questions,
+    formulas,
+    together,
+)
+from core.knowledge.model import KnowledgeSnapshot, TextForm
+from core.query.answer import Answer, answer
+from core.query.definition_choice import (
+    _FORMULA_REPAIR,
+    _MEANT,
+    formula_repair,
+    uncomputed_formulas,
+)
+from core.query.engines import ReplayEngine
+from core.query.spec import QuerySpec
+
+sys.path.append(str(Path(__file__).parent))
+from test_query import told
+from test_query_semantics import column, on_duck, snapshot, table
+
+FEEDINGS = "aqua.feedings"
+HALLS = ["E1", "W1", "T1"]
+AQUARIUM = snapshot(
+    [
+        table(
+            FEEDINGS,
+            [
+                column("feeding_id", "string", "identifier"),
+                column("hall", "string", "code", values=HALLS),
+                column("litres", "bigint", "measure"),
+                column("grams", "bigint", "measure"),
+                column("fed_on", "date", "time"),
+            ],
+            key_columns=["feeding_id"],
+            key_verified=True,
+        )
+    ]
+)
+ROWS: dict[str, list[tuple]] = {
+    FEEDINGS: [
+        ("f1", HALLS[0], 900, 40, date(2026, 11, 2)),
+        ("f2", HALLS[0], 300, 10, date(2026, 11, 3)),
+        ("f3", HALLS[1], 700, 20, date(2026, 11, 4)),
+        ("f4", HALLS[2], 200, 30, date(2026, 11, 5)),
+    ]
+}
+
+
+def _written(word: str, meaning: str, kind: str = "definition", **more: Any) -> DocumentDefinition:
+    """What the guide of the aquarium says of a word: its name in English and in Japanese too."""
+    names = {
+        language: TextForm(label=label, origin="generated", basis="")
+        for language, label in zip(("en", "ja"), more.pop("names", ()), strict=False)
+    }
+    return DocumentDefinition(
+        word=word,
+        meaning=meaning,
+        kind=kind,  # type: ignore[arg-type]
+        document_id=more.pop("document", "guide"),
+        document_name="안내서",
+        i18n=names,
+        **more,
+    )
+
+
+HALL = _written(
+    "전시장",
+    "전시장은 관람객이 들어와 수조를 보는 곳이다.",
+    names=("exhibition hall", "展示場"),
+)
+FED = _written(
+    "평균 급여량",
+    "평균 급여량은 먹이를 준 날마다 준 양을 더해 그 날 수로 나눈 값이다.",
+    "metric",
+    names=("average ration", "平均給餌量"),
+)
+LARGE = _written(
+    "대형 수조", "대형 수조는 물이 500리터 넘게 드는 수조다.", names=("large tank", "大型水槽")
+)
+WELL_FED = _written(
+    "우수 사육장",
+    "우수 사육장은 평균 급여량이 가장 많은 곳이다.",
+    names=("model hall", "優良飼育場"),
+)
+IN_THREE = ["ko", "en", "ja"]
+# The feedings of one hall, by its name.
+ONE_HALL = [
+    "E1 전시장에서 먹이를 준 것은 몇 번이야?",
+    "How many feedings were there in exhibition hall E1?",
+    "E1の展示場での給餌は何回ありましたか?",
+]
+
+
+def _held(*definitions: DocumentDefinition) -> KnowledgeSnapshot:
+    shot = AQUARIUM.model_copy()
+    shot._document_definitions = for_questions(shot, [formulas(shot, d) for d in definitions])
+    return shot
+
+
+def _spec(*used: str, filters: list | None = None, **more: Any) -> dict:
+    east = {"table": FEEDINGS, "column": "hall", "op": "=", "value": HALLS[0]}
+    return {
+        "answerable": True,
+        "measures": [{"aggregation": "count", "table": FEEDINGS, "label": "feedings"}],
+        "filters": [east] if filters is None else filters,
+        "used_terms": list(used),
+    } | more
+
+
+def _misnamed(*used: str) -> dict:
+    """A reading that says it read the words and is sent back by the compiler: of a column the
+    table does not have."""
+    return _spec(*used, filters=[{"table": FEEDINGS, "column": "tank", "op": "=", "value": "E1"}])
+
+
+def _asked(
+    question: str, shot: KnowledgeSnapshot, *specs: dict, engine: Any = None
+) -> tuple[Answer, list[str]]:
+    """The answer to `question` by a writer that writes each spec in turn (the last again after),
+    and what it was told before each reading."""
+    calls: list[dict] = []
+
+    class Turns:
+        def converse(self, **request):
+            calls.append(request)
+            written = specs[min(len(calls), len(specs)) - 1]
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": written}}]}},
+                "usage": {"inputTokens": 10, "outputTokens": 5},
+            }
+
+    found = answer(
+        question,
+        shot,
+        client=Turns(),
+        model_id="m",
+        run_sql=on_duck(shot, ROWS),
+        today=date(2026, 12, 6),
+        engine=engine,
+    )
+    return found, [told(call) for call in calls]
+
+
+def _codes(found: Answer) -> list[str]:
+    return [n.code for n in found.notes]
+
+
+def _refused(found: Answer) -> list[str]:
+    return [f.code for f in found.fallthrough]
+
+
+@pytest.mark.parametrize("question", ONE_HALL, ids=IN_THREE)
+def test_a_word_that_is_no_figure_is_told_of_once_and_what_is_written_then_stands(question):
+    """The question names one hall, and the spec counts it: that the guide says what a hall is
+    changes nothing. It was refused, its writer told that it did not compute the word."""
+    shot = _held(HALL)
+    for again in (_spec(), _spec("전시장")):
+        found, given = _asked(question, shot, _spec(), again)
+        assert (found.rows, len(given), _refused(found)) == ([["2"]], 2, []), found.message
+        assert HALL.meaning in given[1] and _MEANT.split("\n")[0] in given[1]
+        assert _FORMULA_REPAIR.split("\n")[0] not in given[1]
+        # Nothing was left uncomputed, and an answer written the same again is not said to be
+        # one read again.
+        assert "sent_back.formula_uncomputed" not in _codes(found)
+        assert ("answer.retried_sent_back" in _codes(found)) == (again != _spec())
+    # One that says so is not told at all, and one kept from before is answered as it is.
+    for spec, engine in (
+        (_spec("전시장"), None),
+        (_spec(), ReplayEngine(QuerySpec.model_validate(_spec()))),
+    ):
+        found, given = _asked(question, shot, spec, engine=engine)
+        assert found.rows == [["2"]] and len(given) == (0 if engine else 1)
+
+
+@pytest.mark.parametrize("question", ONE_HALL, ids=IN_THREE)
+def test_it_is_told_whichever_reading_leaves_it_unsaid(question):
+    """A reading sent back for something else was told nothing of a definition, and the next was
+    refused for it with no reading left to say so."""
+    found, given = _asked(question, _held(HALL), _misnamed("전시장"), _spec())
+    assert (found.rows, len(given), _refused(found)) == ([["2"]], 3, []), found.message
+    assert HALL.meaning not in given[1] and _MEANT.split("\n")[0] in given[2]
+
+
+FIGURES = [
+    ("E1의 평균 급여량은?", "E1의 우수 사육장은?", "E1 대형 수조의 급여는 몇 번이야?"),
+    (
+        "What is the average ration of E1?",
+        "Which is the model hall of E1?",
+        "How many feedings did a large tank of E1 get?",
+    ),
+    ("E1の平均給餌量は?", "E1の優良飼育場は?", "E1の大型水槽の給餌は何回?"),
+]
+
+
+@pytest.mark.parametrize(("ration", "model", "large"), FIGURES, ids=IN_THREE)
+def test_a_figure_or_a_limit_left_out_is_refused_once_told(ration, model, large):
+    """Told of it, and as it is told: also where a reading before was sent back for something
+    else. A class of a figure is one of its number, and so is one its own words give a limit."""
+    shot = _held(FED, LARGE, WELL_FED)
+    for question, definition in ((ration, FED), (model, WELL_FED), (large, LARGE)):
+        for before in ([], [_misnamed(definition.word)]):
+            found, given = _asked(question, shot, *before, _spec())
+            assert (found.rows, len(given)) == ([], 2 + len(before)), question
+            assert _refused(found) == ["gate.definition.formula"]
+            assert definition.meaning in given[-1]
+            assert _FORMULA_REPAIR.split("\n")[0] in given[-1]
+            assert _MEANT.split("\n")[0] not in given[-1]
+            found, given = _asked(question, shot, *before, _spec(), _spec(definition.word))
+            assert (found.rows, len(given)) == ([["2"]], 2 + len(before)), found.message
+            assert "sent_back.formula_uncomputed" in _codes(found)
+
+
+def test_only_what_its_writer_was_told_of_stands():
+    """A definition unsaid for the first time by the reading after was never told of."""
+    keeper = _written("사육사", "사육사는 수조를 돌보고 먹이를 주는 사람이다.")
+    question = "E1 전시장에서 사육사가 먹이를 준 것은 몇 번이야?"
+    shot = _held(HALL, keeper)
+    found, given = _asked(question, shot, _spec("사육사"), _spec("전시장"))
+    assert HALL.meaning in given[1] and keeper.meaning not in given[1]
+    assert (found.rows, _refused(found)) == ([], ["gate.definition.formula"])
+    found, given = _asked(question, shot, _spec())
+    assert (found.rows, len(given)) == ([["2"]], 2)
+    assert HALL.meaning in given[1] and keeper.meaning in given[1]
+
+
+@pytest.mark.parametrize(("ration", "model", "large"), FIGURES, ids=IN_THREE)
+def test_a_spec_says_it_read_a_definition_by_any_of_its_names(ration, model, large):
+    """The word of its document, its name in another language of the project, another name the
+    document gives it, or the word beside its short form."""
+    del model, large
+    named = FED.model_copy(update={"word": "평균 급여량(ARV)"})
+    named._names = ["하루 급여"]
+
+    def unsaid(*used: str) -> bool:
+        return bool(
+            uncomputed_formulas(_held(named), ration, QuerySpec.model_validate(_spec(*used)))
+        )
+
+    for used in (
+        "평균 급여량(ARV)",
+        "평균 급여량",
+        "average ration",
+        "Average ration (ARV)",
+        "平均給餌量",
+        "하루 급여",
+        "ARV",
+    ):
+        assert not unsaid(used), used
+    # Another figure, or a word with more to it, is another name.
+    for used in ("급여량", "최대 급여량", "median ration", "하루 급여 비율", ""):
+        assert unsaid(used), used
+    assert unsaid()
+
+
+def test_a_name_of_any_statement_a_definition_is_made_of_says_it():
+    """What one passage says of the words of one concept is one definition, called by the first
+    of them: a spec that lists another of them read it."""
+    cited = {"citations": ["document:guide#analysis-1/segment-2"], "document": "guide"}
+    hall = _written("전시장", "전시장은 관람객이 들어와 수조를 보는 곳이다.", **cited)
+    room = _written("전시실", "전시실은 벽면 수조만 있는 작은 곳이다.", names=("gallery",), **cited)
+    shot = _held(hall)
+    shot._document_definitions = [together([formulas(shot, hall), formulas(shot, room)])]
+    question = "E1 전시장에서 먹이를 준 것은?"
+    for used, unsaid in (
+        ("전시실", False),
+        ("gallery", False),
+        ("전시장", False),
+        ("수조실", True),
+    ):
+        spec = QuerySpec.model_validate(_spec(used))
+        assert bool(uncomputed_formulas(shot, question, spec)) == unsaid, used
+
+
+def test_a_figure_among_the_statements_of_a_word_is_one():
+    """The first says what the place is, and the next how a number is made of it."""
+    cited = {"citations": ["document:guide#analysis-1/segment-2"]}
+    hall = _written("전시장", "전시장은 관람객이 들어와 수조를 보는 곳이다.", **cited)
+    level = _written("전시장", "전시장은 하루 관람객 수의 평균으로 나눈다.", "metric", **cited)
+    question = "E1 전시장에서 먹이를 준 것은?"
+    for statements, once in (([hall], True), ([hall, level], False)):
+        shot = _held(hall)
+        shot._document_definitions = [together([formulas(shot, d) for d in statements])]
+        found = uncomputed_formulas(shot, question, QuerySpec.model_validate(_spec()))
+        assert [u.once for u in found] == [once]
+
+
+def test_the_rules_of_a_document_are_read_by_any_of_its_names():
+    """Rules asked by the name of their document, as a formula in words is."""
+    read = {"rules": 1, "read_as_words": True}
+    rules = _written("급여 규칙", "hall이 E1인 급여만 센다.", names=("feeding rules",), **read)
+    question = "급여 규칙으로 세면 몇 번이야?"
+    for used, unsaid in (("feeding rules", False), ("급여 규칙(FR)", False), ("규칙", True)):
+        spec = QuerySpec.model_validate(_spec(used))
+        assert bool(uncomputed_formulas(_held(rules), question, spec)) == unsaid, used
+
+
+def test_what_is_told_of_a_figure_and_of_a_thing_together():
+    """Each in its own words: of the one that it was not computed, of the other what it is."""
+    shot = _held(FED, HALL)
+    question = "E1 전시장의 평균 급여량은?"
+    found = uncomputed_formulas(shot, question, QuerySpec.model_validate(_spec()))
+    assert {u.definition.word: u.once for u in found} == {"평균 급여량": False, "전시장": True}
+    said = formula_repair(found)
+    figure, thing = said.split(_MEANT.split("\n")[0])
+    assert FED.meaning in figure and HALL.meaning not in figure
+    assert HALL.meaning in thing and FED.meaning not in thing
+    assert "(used_terms)" in figure and "answerable=false" not in thing

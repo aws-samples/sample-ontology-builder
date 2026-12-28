@@ -30,12 +30,14 @@ from core.analysis.interpret import condition_key
 from core.knowledge.definition_structure import StructuredDefinition, described, places_of
 from core.knowledge.document_definitions import (
     FORMULA_NAME,
+    Canon,
     DocumentDefinition,
     _compact,
     _variants,
     called,
     canonical,
     concept_names,
+    figured,
     named,
     of_document,
     one_passage,
@@ -1112,14 +1114,25 @@ class Uncomputed:
     it: the columns it is built on that no part of the spec computing a number or a class
     reads (`unread`, one place of each name); none when it binds no column of the catalog
     and the spec does not say it read it (used_terms); or `asked`, a question back about
-    its word, which the document defines."""
+    its word, which the document defines. One the spec does not say it read that is no figure
+    is asked of `once`: it says what a thing or a class is, and nothing of the spec can show
+    that it is not followed ("the east hall", where a guide says what a hall is). What its
+    writer, given its words, writes again stands."""
 
     definition: DocumentDefinition
     unread: tuple[str, ...] = ()
     asked: bool = False
+    once: bool = False
     # Of a document's rules (DocumentDefinition.rules), the numbers they state that no part
     # of the spec holds: a spec reading their columns may still leave a rule out.
     lacking: tuple[str, ...] = ()
+
+    @property
+    def id(self) -> str:
+        """The definition's, by which its writer is known to have been told of it."""
+        from core.query.document_held import document_id
+
+        return document_id(self.definition.document_id, self.definition.word)
 
 
 def formula_question(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None) -> str:
@@ -1158,19 +1171,21 @@ def uncomputed_formulas(
     name of two or three tables' columns is read in any one of them, a JSON column by any
     of its fields. One built on no column of the catalog (a formula in words: "the fault
     prediction score of the record with the fewest upkeep due days") binds nothing the code
-    can hold the spec to: computed when the spec says it read it, its word among the
-    used_terms a reading given the document's words as a term (document_terms) lists, or
-    when it reads each JSON field its words name by its key ("engauth < 0.3 and
-    tempinteractpat = 'Automated'": _fields_named), never refused for one it does not (a
-    key is a word prose says too). One whose word is the catalog's own name of a column,
-    a JSON field or a group of fields (_describes) is the document's words on that column:
-    held to nothing. A document's rules, asked by its name (DocumentDefinition.rules), are
-    computed whole or not at all: by every column and every number they name, the spec
-    saying it read them. One the spec refers to by id (with_document_held) is computed by
-    the code as it is held, whatever else its words name (the column its rows are grouped
-    by, a table), and so is the figure it is computed as by a metric that is the same, or written
-    out by hand (metrics_told.as_documented). One whose word a metric defines otherwise,
-    undecided, is no more the word than the metric is: a spec that computes the metric, or asks
+    can hold the spec to: computed when the spec says it read it, one of its names among the
+    used_terms a reading given the document's words as a term (document_terms) lists
+    (_says_it_read), or when it reads each JSON field its words name by its key ("engauth <
+    0.3 and tempinteractpat = 'Automated'": _fields_named), never refused for one it does
+    not (a key is a word prose says too). One of those that is no figure and is built on none
+    is asked of once (Uncomputed.once), but where its words write a number, a limit of its
+    class the spec may leave out. One whose word is the catalog's own name of a column, a JSON
+    field or a group of fields (_describes) is the document's words on that column: held to
+    nothing. A document's rules, asked by its name (DocumentDefinition.rules), are computed
+    whole or not at all: by every column and every number they name, the spec saying it read
+    them. One the spec refers to by id (with_document_held) is computed by the code as it is
+    held, whatever else its words name (the column its rows are grouped by, a table), and so
+    is the figure it is computed as by a metric that is the same, or written out by hand
+    (metrics_told.as_documented). One whose word a metric defines otherwise, undecided, is no
+    more the word than the metric is: a spec that computes the metric, or asks
     which is meant, is not refused for it (definition_choice)."""
     from core.query.document_held import document_id, document_ids
     from core.query.metrics_told import as_documented
@@ -1206,7 +1221,7 @@ def uncomputed_formulas(
             # Every rule of it, or none: each column and number they name, and said so.
             unread = tuple(".".join(min(n)) for n in built if not n & read)
             lacking = tuple(f"{n:g}" for n in spec_lacks(spec, d.meaning))
-            if unread or lacking or not any(named(u, d.word, canon) for u in used):
+            if unread or lacking or not _says_it_read(used, d, canon):
                 found.append(Uncomputed(d, unread, lacking=lacking))
             continue
         if built:
@@ -1217,9 +1232,21 @@ def uncomputed_formulas(
         fields = list(dict.fromkeys(n for e in on for n in _fields_named(snapshot, e)))
         if fields and all(n & read for n in fields):
             continue
-        if not any(named(u, f, canon) for u in used for f in word_forms(d.word)):
-            found.append(Uncomputed(d))
+        if not _says_it_read(used, d, canon):
+            words = [p for e in on for p in e.parts]
+            limit = any(c.isnumeric() for p in words for c in p.meaning)
+            found.append(Uncomputed(d, once=not (limit or any(map(figured, words)))))
     return found
+
+
+def _says_it_read(used: Sequence[str], d: DocumentDefinition, canon: Canon) -> bool:
+    """Whether a spec says it read a definition: a term it lists (used_terms) is one of its names
+    by any form of either, or one of a statement it is made of (parts). A writer lists the word of
+    the question, in another language than the document's (called), or the document's beside its
+    short form ("Mean Wait Time (MWT)" for MWT)."""
+    names = [f for p in d.parts for name in called(p) for f in word_forms(name)]
+    said = [f for term in used for f in (term, *word_forms(term))]
+    return any(named(u, name, canon) for u in said for name in names)
 
 
 # What a reading sent back for a formula it does not compute is told (formula_repair): each
@@ -1240,23 +1267,44 @@ _FORMULA_UNSAID = (
     "(used_terms)."
 )
 _FORMULA_ASKED = "문서가 정의한 말이니 그 뜻을 되묻지 않습니다."
+# What it is told of a word that is no figure (Uncomputed.once): what the thing or the class is.
+_MEANT = (
+    "질문의 말 가운데 다음은 문서가 뜻을 정한 것입니다:\n"
+    "{said}\n"
+    "이 해석이 그 뜻대로 세는지 보세요. 그 뜻에 드는 것만 세야 하는데 다르게 셌으면 고치고 그 말을 "
+    "used_terms에 적습니다. 질문이 그 말로 어느 하나를 이름으로 가리킨 것처럼 이 해석이 이미 "
+    "맞으면 그대로 다시 쓰세요. 이 뜻은 되묻지 않습니다."
+)
+_MEANT_SAID = "- '{word}' (문서 '{document}'): {meaning}"
 
 
 def formula_repair(found: Sequence[Uncomputed]) -> str:
     """What a reading sent back for the formulas it does not compute (uncomputed_formulas)
     is told (answer._spec_path): each one with its document's words and what of it the
     reading left out (the columns, its use unsaid, a question back about it); to compute
-    it as written, or say the shape it cannot."""
-    said = "\n".join(
-        _FORMULA_SAID.format(
-            word=u.definition.word,
-            document=u.definition.document_name or u.definition.document_id,
-            meaning=formula_words(u.definition, None if u.definition.rules else 400),
-            why=_why_uncomputed(u),
+    it as written, or say the shape it cannot. And of a word that is no figure, what it is, for
+    its writer to say whether that was counted."""
+
+    def said(line: str, of: Iterable[Uncomputed]) -> str:
+        return "\n".join(
+            line.format(
+                word=u.definition.word,
+                document=u.definition.document_name or u.definition.document_id,
+                meaning=formula_words(u.definition, None if u.definition.rules else 400),
+                why=_why_uncomputed(u),
+            )
+            for u in of
         )
-        for u in found
+
+    figures, things = ([u for u in found if u.once is once] for once in (False, True))
+    return "\n".join(
+        told.format(said=said(line, of))
+        for told, line, of in (
+            (_FORMULA_REPAIR, _FORMULA_SAID, figures),
+            (_MEANT, _MEANT_SAID, things),
+        )
+        if of
     )
-    return _FORMULA_REPAIR.format(said=said)
 
 
 def _why_uncomputed(u: Uncomputed) -> str:
