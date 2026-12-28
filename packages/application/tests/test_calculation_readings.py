@@ -20,6 +20,7 @@ from application.documents.document_store import (
     InMemoryDocumentFiles,
     InMemoryDocumentRepository,
     load_analysis,
+    outline_key,
     save_analysis,
     save_segment,
 )
@@ -47,6 +48,8 @@ from core.documents.model import (
     DocumentSource,
     DocumentStatement,
     Evidence,
+    Outline,
+    OutlineItem,
     Segment,
     StatementShape,
 )
@@ -60,6 +63,7 @@ from core.knowledge.document_definitions import (
 from core.knowledge.model import STORED
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
+from test_calculation_rules import MOODS, moods
 from test_query_semantics import column, snapshot, table
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
@@ -2623,6 +2627,49 @@ def test_a_grade_is_read_with_what_its_page_says_is_given_none(reader, monkeypat
     far = said(*words[0], structure=FAR_ROWS, usable=True)
     reader(KNOWN, [far], InMemoryExpansionRepository())
     assert given == {words[0][0]: [words[2][1], way]}
+
+
+@pytest.mark.parametrize("lang", MOODS)
+def test_a_class_is_read_with_the_word_of_the_scale_it_is_told_under(reader, monkeypatch, lang):
+    """ "Over 20 it is lively": of what the 20 are, the sentence on moods says alone, and no word
+    of the class names it. Two of five grades were asked of so, and a third was held for what is
+    given none (2026-12-29)."""
+    page, under = moods(lang)
+    (mood, says), *classes, (none, _) = MOODS[lang][1:]
+    given: dict[str, tuple[list[str], list[str]]] = {}
+
+    def read(_client, _model, _snapshot, d, others, _shown, rules):
+        given[d.word] = [o.word for o in others], [r.says for r in rules]
+        return ReadCalculation(why="missing", detail=[d.word])
+
+    monkeypatch.setattr(module.dc, "read", read)
+    ruled(reader, "guide", {})
+    analysis = load_analysis(reader.files, "p", "guide", 1)
+    save_analysis(reader.files, analysis.model_copy(update={"statements": page}))
+    outline = Outline(
+        document_id="guide",
+        items=[OutlineItem(index=n, title=title, kind="section") for n, title in under.items()],
+    )
+    reader.files.put_json(
+        outline_key("p", "guide", analysis.content_version), outline.model_dump_json()
+    )
+    each = [said(s.term, s.text, partial=left("condition"), candidate_id=s.id) for s in page]
+    reader(KNOWN, each, registered(each))
+    last = page[3].text
+    assert given == {
+        mood: ([], [last]),
+        **{word: ([mood], [last]) for word, _ in classes},
+        none: ([mood], []),
+    }
+    # Another document's word of that name is another scale: which is meant is not asked of a
+    # class whose own words do not say it, and it is read by them as before.
+    given.clear()
+    reader.documents.put_new(published("memo"))
+    ruled(reader, "memo", {})
+    theirs = said(mood, f"{says} -", document_id="memo", candidate_id="m")
+    reader(KNOWN, each, registered([*each, theirs]))
+    read_with = {word: others for word, (others, _) in given.items()}
+    assert read_with == {word: [] for word, _ in classes}
 
 
 # Three figures of the moves, and how one drawn twice is counted.

@@ -711,6 +711,13 @@ def shape_of(item: ExtractedStatement, evidence: Evidence) -> StatementShape:
 
 # A heading's number ("3.", "3.1", "III.", "가.") before its words.
 _HEADING_NUMBER = re.compile(r"^\s*(?:#+\s*)?(?:[0-9]+(?:\.[0-9]+)*\.?|[IVXivx]+\.|[가-힣]\.)\s*")
+
+
+def heading_word(title: str) -> str:
+    """What a heading says, its number aside."""
+    return _HEADING_NUMBER.sub("", title).strip()
+
+
 # An item's own word before its definition: "[A]: …" at a line's start (a bullet's mark aside).
 _ITEM = re.compile(r"^\s*(?:[-*•\uf0b7]\s*)?([^:\uff1a\n]{1,40}?)\s*[:\uff1a]\s*\S")
 
@@ -731,7 +738,7 @@ def heading_definitions(
         title = (segment.title or "").strip()
         if segment.kind != "section" or not title:
             continue
-        word = _HEADING_NUMBER.sub("", title).strip()
+        word = heading_word(title)
         if not word or word in terms:
             continue
         items = []

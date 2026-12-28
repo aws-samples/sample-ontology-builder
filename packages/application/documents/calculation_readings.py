@@ -56,7 +56,7 @@ import logging
 import math
 import time
 from collections import defaultdict
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cache, cached_property, partial
@@ -102,6 +102,7 @@ from core.documents.definition_rules import (
     rules_on,
     rules_saying,
     rulings,
+    scales,
     words_changed,
 )
 from core.documents.given_rules import plain
@@ -462,6 +463,12 @@ class CalculationReader:
             return found
 
         @cache
+        def sections(document_id: str) -> Mapping[int, str]:
+            """What each segment of a document stands under."""
+            analysis = analysed(document_id)
+            return sections_of(self.files, analysis) if analysis is not None else {}
+
+        @cache
         def ruling() -> dict[str, list[str]]:
             """What the rules of each other document say."""
             found = {at: analysed(at) for at in there.all if at != document}
@@ -579,15 +586,17 @@ class CalculationReader:
                 # What another document rules of its own definition of a word is ruled of that
                 # word here: such a rule hangs on that definition, and seldom says it again.
                 also = () if at == document else (*itself, *built_on)
+                under = sections(at)
                 found = (
                     []
                     if bearings is None
-                    else rules_on(analysis.statements, bearings, words, said, also)
+                    else rules_on(analysis.statements, bearings, words, said, also, under)
                 )
                 # What is ruled of the rows its codes are of, no word of its own saying so.
                 its_codes = [word for by, word in sorted(coded) if by == at]
                 if bearings is not None and its_codes:
-                    more = rules_on(analysis.statements, bearings, words, said, (*also, *its_codes))
+                    of_codes_too = (*also, *its_codes)
+                    more = rules_on(analysis.statements, bearings, words, said, of_codes_too, under)
                     if more != found:
                         found = more
                         of_codes.update(its_codes)
@@ -770,7 +779,22 @@ class CalculationReader:
             if (analysis := analysed(document)) is None:
                 return {}
             at = f"{own}#analysis-{analysis.version}/segment-"
-            return {f"{at}{n}": title for n, title in sections_of(self.files, analysis).items()}
+            return {f"{at}{n}": title for n, title in sections(document).items()}
+
+        @cache
+        def scale_words() -> dict[str, str]:
+            """By each word this document defines as a class of a scale, under the scale's own
+            heading (definition_rules.scales), the scale's word."""
+            analysis = analysed(document)
+            of = scales(analysis.statements, sections(document)) if analysis is not None else []
+            return {plain(s.term): plain(x.word) for x in of for s in x.classes}
+
+        def scale_of(d: DocumentDefinition, related: list[DocumentDefinition]) -> list[str]:
+            """The word of the scale a definition is a class of: what its limits are of is said
+            of that one."""
+            of = {scale_words().get(plain(part.word)) for part in d.parts}
+            here = (o for o in related if o.document_id == document)
+            return [*dict.fromkeys(o.word for o in here if plain(o.word) in of)]
 
         asked_before = asked_relations.read_for(snapshot, [*others, *beside])
         relations = (
@@ -1105,7 +1129,11 @@ class CalculationReader:
                     by = fingerprint([dc.CHECKS, self.model, system, tool])
                 # A reading can only pin one meaning per word. Two documents' own will
                 # never bind at query time, so do not pay for either interpretation.
-                named, apart = dc.each_as_one(named_by(d, related), read_as_one, of_column)
+                scale = scale_of(d, related)
+                of = named_by(d, related, scale)
+                named, apart = dc.each_as_one(of, read_as_one, of_column)
+                if apart and scale:  # read without it, as one that says nothing of any scale
+                    named, apart = dc.each_as_one(named_by(d, related), read_as_one, of_column)
                 if apart:
                     waits_on[id(d)] = apart
                     return
@@ -1249,7 +1277,7 @@ class CalculationReader:
                     else:
                         picked[by, s.id] = said
                         answers[rule_of(s).says].append(question.said())
-            of = named_by(one.d, one.related, also)
+            of = named_by(one.d, one.related, [*also, *scale_of(one.d, one.related)])
             named, apart = dc.each_as_one(of, one_thing, of_column)
             if apart or any(r.held is None for o in named if o.word in also for r in read_of(o)):
                 return False

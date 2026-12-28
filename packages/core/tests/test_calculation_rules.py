@@ -23,6 +23,7 @@ from core.documents.definition_rules import (
     rules_of_rows,
     rules_on,
     rules_saying,
+    scales,
     words_changed,
 )
 from core.documents.given_rules import plain
@@ -337,6 +338,83 @@ def test_it_is_taken_out_of_each_class_whose_own_limit_stays(lang):
         # does not say what it does with that.
         assert rows(d, ran, rules, "computed") == ["number_unused"]
         assert rows(d, limit, rules) == ["rule_unanswered"]
+
+
+# A scale under its own heading, whose classes are cut out of one sentence: what those numbers are
+# of the heading's word alone says, and no rule tells how it goes. And what is given no class.
+MOODS = {
+    "en": (
+        "4.2 Mood",
+        ("Mood", "The mood of a hut goes by its lodgers of a month."),
+        ("Lively", "over 20 it is lively"),
+        ("Hushed", "under 5 it is hushed"),
+        ("Untold", "A hut of under 4 nights is given no mood, and is written as untold."),
+    ),
+    "ko": (
+        "4.2 분위기",
+        ("분위기", "산장의 분위기는 한 달에 묵은 사람 수로 매긴다."),
+        ("활기찬", "20명을 넘으면 활기찬 곳이고"),
+        ("한산", "5명이 안 되면 한산이다"),
+        ("미정", "나흘이 안 되는 산장은 분위기를 매기지 않고 미정이라 적는다."),
+    ),
+    "ja": (
+        "4.2 雰囲気",
+        ("雰囲気", "山小屋の雰囲気は、月の泊まりの数で付ける。"),
+        ("陽気", "20人を超えれば陽気"),
+        ("静か", "5人に満たなければ静か"),
+        ("未定", "4晩に満たない山小屋には雰囲気を付けず、未定と書く。"),
+    ),
+}
+
+
+def moods(lang: str = "en", *more: DocumentStatement, **last: Any):
+    """The section on moods, by the ids s1 to s4, and what its last sentence is otherwise."""
+    title, *words = MOODS[lang]
+    each = [defined(n, *word) for n, word in enumerate(words, 1)]
+    each[3] = defined(4, *words[3], negated=True).model_copy(update=last)
+    return [*each, *more], {1: title, 2: "5. Beds"}
+
+
+@pytest.mark.parametrize("lang", MOODS)
+def test_what_a_scale_gives_no_class_is_told_under_its_own_heading(lang):
+    page, under = moods(lang)
+    _, *words, (none, says) = MOODS[lang]
+    for word, own in words:
+        found = [r.says for r in rules_on(page, bears(), [word], [own], (), under)]
+        assert found == [says]
+        assert rules_on(page, bears(), [word], [own]) == []
+    assert rules_on(page, bears(), [none], [says], (), under) == []
+    [scale] = scales(page, under)
+    assert scale.word == words[0][0]
+    ids = [[s.id for s in of] for of in (scale.own, scale.classes, scale.none)]
+    assert ids == [["s1"], ["s2", "s3", "s4"], ["s4"]]
+
+
+@pytest.mark.parametrize(
+    ("title", "last", "more", "is_scale"),
+    [
+        ("Mood", {}, (), True),
+        ("## 4.2. mood (of a hut)", {}, (), True),
+        # A heading of more than the word, or of none it defines.
+        ("4.2 Mood and beds", {}, (), False),
+        ("4.2 Beds", {}, (), False),
+        ("", {}, (), False),
+        # It says only what it is, or is a figure, or a rule of no word.
+        ("Mood", {"shape": StatementShape()}, (), False),
+        ("Mood", {"shape": None}, (), False),
+        ("Mood", {"kind": "metric"}, (), False),
+        ("Mood", {"term": ""}, (), False),
+        # One class and what is none of it are no scale: nor is one word said twice.
+        ("Mood", {"term": "Hushed"}, (), False),
+        ("Mood", {"term": "Hushed"}, (defined(5, "Merry", "over 10 it is merry"),), True),
+        ("Mood", {"term": "lively"}, (defined(5, "Lively", "20 or more"),), False),
+        # The last stands under another heading.
+        ("Mood", {"evidence": Evidence(segment=2, start=0, end=1, quote="-")}, (), False),
+    ],
+)
+def test_a_scale_stands_whole_under_the_heading_that_is_its_word(title, last, more, is_scale):
+    page, under = moods("en", *more, **last)
+    assert bool(scales(page, under | {1: title})) is is_scale
 
 
 def test_a_class_a_page_says_twice_is_one():

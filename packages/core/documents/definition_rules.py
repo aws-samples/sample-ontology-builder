@@ -34,7 +34,10 @@ and not on the eighth, which counted those twice (2026-12-28).
 A definition is no rule, and is given to another as one where it takes rows from it (`_no_class`).
 "Good: a tenth worn at most. Worn: more than that. One that ran under 5 hours is given no grade
 but is New" are three definitions, and which rule bears on what is asked of rules: Good was read
-without the 5 hours, and held every belt that had hardly run (2026-12-27).
+without the 5 hours, and held every belt that had hardly run (2026-12-27). A handbook may say so
+under a heading that is the scale's own word, and no rule of how it goes by (`scales`): its
+classes are cut out of one sentence, "over 20 it is lively, under 5 quiet", and of what those
+numbers are the word alone says (2026-12-29).
 """
 
 import re
@@ -46,6 +49,7 @@ from types import MappingProxyType
 from typing import NamedTuple
 
 from core.documents.bearings import BEARING, DocumentBearings, Role
+from core.documents.extract import heading_word
 from core.documents.given_rules import plain
 from core.documents.model import DocumentStatement
 
@@ -93,12 +97,45 @@ class Rule(NamedTuple):
         return self[:-2]
 
 
+class Scale(NamedTuple):
+    """A word defined under the heading that is that word, and its classes: the others defined
+    there, one of them what is given none."""
+
+    word: str
+    # The statements that define it there, those that define the others, and those of them that
+    # say what is given no class.
+    own: list[DocumentStatement]
+    classes: list[DocumentStatement]
+    none: list[DocumentStatement]
+
+
+def scales(statements: Sequence[DocumentStatement], headings: Mapping[int, str]) -> list[Scale]:
+    """The scales a document tells under their own headings. `headings`: what each segment of it
+    stands under."""
+    under: dict[str, list[DocumentStatement]] = defaultdict(list)
+    for s in statements:
+        if s.term.strip() and (title := headings.get(s.evidence.segment, "").strip()):
+            under[title].append(s)
+    found = []
+    for title, those in under.items():
+        word = heading_word(title)
+        names = {plain(word), plain(word.partition("(")[0])}
+        own = [s for s in those if plain(s.term) in names]
+        classes = [s for s in those if s.kind == "definition" and plain(s.term) not in names]
+        none = [s for s in classes if s.shape is not None and s.shape.negated]
+        given = {plain(s.term) for s in classes} - {plain(s.term) for s in none}
+        if own and none and len(given) > 1:
+            found.append(Scale(own[0].term.strip(), own, classes, none))
+    return found
+
+
 def rules_on(
     statements: Sequence[DocumentStatement],
     bearings: DocumentBearings,
     words: Collection[str],
     said: Collection[str],
     beside: Collection[str] = (),
+    headings: Mapping[int, str] = MappingProxyType({}),
 ) -> list[Rule]:
     """The rules of a document that bear on what defines one of `words`, or on a rule that
     does, and those of everything it defines; with them each rule no reading placed, which may
@@ -107,9 +144,9 @@ def rules_on(
 
     `beside`: words read as another document defines them. What this one rules of its own
     definition of one is ruled of that word; the definition is no rule of the other, and which
-    of the two holds is their owner's to say."""
+    of the two holds is their owner's to say. `headings`: what each segment stands under."""
     asked, also = {plain(w) for w in words}, {plain(w) for w in beside}
-    of = _no_class(statements, bearings)
+    of = _no_class(statements, bearings, headings)
     for b in bearings.bearings:
         for thing in b.on:
             of[thing].append(b.statement)
@@ -129,12 +166,13 @@ def rules_on(
 
 
 def _no_class(
-    statements: Sequence[DocumentStatement], bearings: DocumentBearings
+    statements: Sequence[DocumentStatement], bearings: DocumentBearings, headings: Mapping[int, str]
 ) -> dict[str, list[str]]:
     """By each class of a scale, what its passage says is given no class: the definitions there
     that say something is not done. The classes of a scale are two definitions of one passage or
-    more, besides that one, that one way of computing is ruled of. (What a definition lists is
-    none: a sum lists its parts as well.)"""
+    more, besides that one, that one way of computing is ruled of, or that stand under the
+    scale's own word (`scales`), which is given it as well. (What a definition lists is none: a
+    sum lists its parts as well.)"""
     of_passage: dict[int, list[DocumentStatement]] = defaultdict(list)
     for s in statements:
         if s.kind == "definition" and s.term.strip():
@@ -151,6 +189,9 @@ def _no_class(
                 if len({plain(s.term) for s in classes}) > 1:
                     for s in classes:
                         found[s.id].append(aside.id)
+    for scale in scales(statements, headings):
+        for s in (*scale.own, *scale.classes):
+            found[s.id] += [x.id for x in scale.none if plain(x.term) != plain(s.term)]
     return found
 
 
