@@ -52,7 +52,7 @@ Each path that does not answer leaves a fall-through record, which says which pa
 | How the QuerySpec path ended | `kind` | Next path tried |
 |------------------------------|--------|-----------|
 | The model wrote in the spec (the QuerySpec it filled) that the calculation is a shape a QuerySpec cannot express | `shape` | Yes |
-| The model wrote in the spec (`rules_unheld`) what a project document says of the figure and the spec does not hold | `shape` (with the code `document.rule_unheld`) | Yes |
+| The model wrote in the spec (`rules_unheld`) what a project document says of the figure and the spec does not hold, or a document's rule on [rows written twice](#rows-written-twice) touches the figure and is not certain to hold of it | `shape` (with the code `document.rule_unheld`) | Yes |
 | The compiler refused the spec, and also the spec written when the question was read again | `compile` (with the refusal `code`) | Yes, except `path.ambiguous` and `path.invalid`, which ask back which relationship to use |
 | Which relationship to use is unclear, and there is no option to offer | `spec.route_unwritten` | Yes |
 | The query failed to run | `run` | Yes |
@@ -382,6 +382,23 @@ Three kinds are not counted, because there an empty value is right as it is: the
 The model is told in the same way, once, of a figure that has no value in any row of the result while another column has one, such as an average over a condition that no row meets. An answer that still shows the figure says so (`answer.blank_figure_kept`).
 
 If the query written again gives no answer, the first answer is kept.
+
+### Rows Written Twice
+
+A project document may say that several rows are one thing written again: two survey sheets of one number are one answer, or a sheet marked as a copy is not counted. Knoria reads such a rule once, when the document is analysed, and measures on the data whether the rows it speaks of are alike. Where they are, code counts each such thing once in every question that counts the rows of that table, or the rows that were written again with them, such as the replies on each sheet. The model that writes the query is told that code does this, and does not write it. The answer names the document (`document.rows_once`, or `document.copies_out` for rows that say themselves that they repeat).
+
+A question about the repeated rows themselves, such as how many sheets were read in twice, counts every row, and the answer says so (`document.rows_every`).
+
+What is not certain is not counted this way. The next path is given the rule's own words and writes its own query for:
+
+- A figure or a condition that reads a column in which the repeated rows were found to differ, or which has another value on every row
+- A rule that takes the last of several versions, or any other row by its order
+- A table whose key was not verified, or is made of several columns
+- A question that picks things by rows only one of the copies has, such as a query raised about one of two sheets
+
+A calculation that a document defines, such as a response rate, is read as if no row were repeated and counts on the rule. Where the rule cannot be used, because its document was deleted or the person may not read it, the definition is given to the question in its words and is not computed by that calculation.
+
+The rows are measured once. Copies written later that differ from their first row are not noticed until the rule is read again, which happens when the document is registered again after the catalog or the document changed.
 
 ### What Was Read
 
