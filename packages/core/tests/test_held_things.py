@@ -651,9 +651,9 @@ def test_a_question_of_days_is_sent_back_once_then_told_what_is_left_to_say():
     assert "[held.rows_undated]" in first.correction and first.refused is None
     again = read_held(view, spec, "hours in March of the busy presses", may_send_back=False)
     code, params = again.refused
-    assert (code, params) == ("held.rows_undated", {"term": "busy", "rows": "Runs"})
+    assert (code, params) == ("held.rows_undated", {"term": "busy"})
     for told in (KO[code].format(**params), *(to_person(code, params, x) for x in ("en", "ja"))):
-        assert told and "Runs" in told and "busy" in told
+        assert told and "busy" in told and "Runs" not in told
     said = asked(TOTAL, period=MARCH, filters=[of(BUSY, within="ever")])
     kept = read_held(view, said, "hours in March of the busy presses", may_send_back=True)
     assert kept.refused is None and kept.correction is None

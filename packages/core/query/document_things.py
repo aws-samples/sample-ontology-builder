@@ -18,8 +18,8 @@ the words as what is written in it is (`gathered`):
 - a word that ends in what a thing is called says it is one ("a busy machine", "a multi-site
   customer"): what is kept is those things, or what each of them has one of;
 - of several relations between the rows and the thing, which one is meant is the words' to
-  tell. A number made of each is told by the column's own name ("of each payer"); things kept
-  by what their rows come to are not, since rows elsewhere name no relation (spec.RowsIn).
+  tell, by the name of the column it goes by ("of each payer"), or by the word it has where
+  another's has another ("whoever decorated it": the decorating potter, not the shaping one).
   Those that have reached one row so far (plan/same_rows.py) are one, and the number is of the
   thing by its own key: once they part, which is meant is asked.
 
@@ -34,24 +34,35 @@ opposite.
 
 What stands beside such a limit is of the thing's own row. Of a value each of its many rows has
 its own of, whether one such row is enough or all have to be so is asked.
+
+A limit that not every thing has to pass is one of the conditions of the thing's row, where the
+words put it (`in_place`): one of two that are enough, one of those a class is told by. And so is
+every limit of a word told anew of each month, by that month's rows (`Anew`): which month it is of
+is said beside each, and of which month it is asked a question says (definition table held.anew).
 """
 
 import math
 import re
-from collections.abc import Iterable, Sequence, Set
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from itertools import permutations
-from typing import NamedTuple
+from os.path import commonprefix
+from typing import Literal, NamedTuple
+
+from pydantic import BaseModel
 
 from core.knowledge.counted import one_per_row
 from core.knowledge.document_definitions import _PARTICLES, CalculationLack, said_at
 from core.knowledge.labels import labelled, name_words, note_names
 from core.knowledge.model import ColumnKnowledge, Concept, KnowledgeSnapshot
 from core.knowledge.semantics import _norm
+from core.query.plan.expression import exact
+from core.query.plan.held import _rewritten
 from core.query.same_figures import conditions_alike, measures_alike
 from core.query.spec import (
     Between,
     ColumnRef,
+    CompareOp,
     Condition,
     ConditionTree,
     Derived,
@@ -59,24 +70,26 @@ from core.query.spec import (
     ElapsedTime,
     Expression,
     InnerQuery,
+    Labels,
     Measure,
     Moment,
     QuerySpec,
     RowsHaving,
     RowsIn,
     condition_columns,
+    things_asked,
 )
 from core.query.subjects import own_key
 from core.query.written_sql import (
     _COMES_TO,
     _COUNTS,
-    _HOLDS,
     _OPPOSITE,
     OVER,
     Each,
     Limit,
     any_or_none,
     formula_of,
+    limit_of,
     met_by_none,
     of_no_row,
     passes,
@@ -106,11 +119,20 @@ class Words(NamedTuple):
         return f"{self.word}\n{first}", f"{self.word}\n{self.whole}"
 
 
+class Anew(NamedTuple):
+    """Of each of which a thing is told anew, by its rows of that one alone, and by the table those
+    rows are of the date that says which one a row is of."""
+
+    each: Literal["day", "week", "month"]
+    dates: Mapping[str, str]
+
+
 @dataclass(frozen=True)
 class Gathered:
     """A calculation of the rows of each thing as a question writes it: the rows elsewhere its
-    things are kept by (`table`: whose rows the things are), or the query of each a number is
-    made over (`table`: whose rows it gathers). Where it is none there is no table, and either
+    things are kept by (`table`: whose rows the things are), one for each limit in their order,
+    or the query of each a number is made over (`table`: whose rows it gathers). Where it is none
+    there is no table, and either
     what of it does not hold to the words (`told`, each by its code), or what its owner is to
     say or no spec has (`lacks`)."""
 
@@ -128,17 +150,26 @@ def gathered(
     over: Each | None,
     made: Sequence[Measure],
     words: Words,
+    *,
+    classes: bool = False,
+    anew: Anew | None = None,
 ) -> Gathered:
-    """What a reading of the rows of each thing is: the `limits` its things pass and the
+    """What a reading of the rows of each thing is: the `limits` its things are held to and the
     condition of their `own` row beside them, or the measures `made` of the number of each
-    (`over`)."""
+    (`over`). `classes`: the limits and the conditions are of the classes the word puts the
+    things in, and no name of theirs. `anew`: of each of which the word is told anew."""
     if over is not None:
         return _made(view, over, made, words)
-    return _kept(view, limits, own, words)
+    return _kept(view, limits, own, words, classes, anew)
 
 
 def _kept(
-    view: KnowledgeSnapshot, limits: Sequence[Limit], own: Rows | None, words: Words
+    view: KnowledgeSnapshot,
+    limits: Sequence[Limit],
+    own: Rows | None,
+    words: Words,
+    classes: bool,
+    anew: Anew | None,
 ) -> Gathered:
     """The things whose rows come to what the limits say: all of them the rows of one table."""
     whose: list[str] | None = None
@@ -155,17 +186,23 @@ def _kept(
             return Gathered(lacks=CalculationLack(name=limit.of.sql, why="operation"))
     [table, *more] = whose or [""]
     many = dict.fromkeys(_rows_of(x.of) for x in limits).keys()
+    told_by: list[ColumnRef | None] = []
     for limit in limits:
-        rows = _rows_of(limit.of)
-        if more or not _by_one_relation(view, rows, limit.of.by, table):
+        rows, by = _rows_of(limit.of), limit.of.by
+        which = None if more else _relation_told(view, rows, by, table, words.nearest(words.own))
+        if more or not (which or _by_one_relation(view, rows, by, table)):
             return Gathered(lacks=_which(view, rows, table))
-    told = _of_another(view, words.word, table, many)
+        told_by.append(which)
+    told = [] if classes else _of_another(view, words.word, table, many)
     if told := [*told, *_of_many_rows(view, own, table, many)]:
         return Gathered(told=tuple(told))
     kept: list[RowsIn] = []
-    for limit in limits:
-        if (elsewhere := _rows_in(view, limit, table)) is None:
+    for limit, which in zip(limits, told_by, strict=True):
+        if (elsewhere := _rows_in(view, limit, table, which)) is None:
             return Gathered(lacks=CalculationLack(name=limit.of.sql, why="operation"))
+        if anew is not None:
+            of_one = {"date": anew.dates[elsewhere.table], "grain": anew.each, "after": 0}
+            elsewhere = elsewhere.model_copy(update=of_one)
         kept.append(elsewhere)
     return Gathered(table=table, rows_in=tuple(kept))
 
@@ -560,14 +597,111 @@ def _by_name(
     view: KnowledgeSnapshot, rows: str, by: ColumnRef, things: str, words: Sequence[str]
 ) -> bool:
     """Whether the words tell the column the rows are gathered by from the others that refer to
-    the same things, by a name none of those has ("of each payer")."""
+    the same things, by its name (told_by_name)."""
     from core.query.plan.resolve_fields import _by_own_key
 
     theirs = {j.pairs[0][0] for j in _by_own_key(view, rows, things)} - {by.column}
-    names = {c: _column_names(view, rows, c) for c in (by.column, *theirs)}
+    return told_by_name(view, rows, by.column, theirs, words)
+
+
+def _relation_told(
+    view: KnowledgeSnapshot, rows: str, by: ColumnRef, things: str, words: Sequence[str]
+) -> ColumnRef | None:
+    """The column of the rows by which each is of its thing, where several of theirs say one and
+    the words tell which is meant: the one they are gathered by, or that of the relation the
+    things' own key is read through."""
+    if _alone(view, rows, things):
+        return None
+    column = by.column if by.table == rows else _goes_by(view, by.via)
+    whose = ColumnRef(table=rows, column=column or "")
+    return whose if column and _by_name(view, rows, whose, things, words) else None
+
+
+def _goes_by(view: KnowledgeSnapshot, via: Sequence[str]) -> str | None:
+    """The one column a relation of one step goes by."""
+    pairs = [pair for j in view.joins if [j.id] == [*via] for pair in j.pairs]
+    return pairs[0][0] if len(pairs) == 1 else None
+
+
+def told_relation(view: KnowledgeSnapshot, via: Sequence[str], said: str) -> bool:
+    """Whether the words quoted for a relation tell it from the others there are between the same
+    two tables, by the name of the column it goes by (told_by_name)."""
+    column, its = _goes_by(view, via), next((j for j in view.joins if [j.id] == [*via]), None)
+    if column is None or its is None:
+        return False
+    between = (its.child_table, its.parent_table)
+    beside = [j for j in view.joins if (j.child_table, j.parent_table) == between and j != its]
+    others = {_goes_by(view, [j.id]) for j in beside} - {column}
+    if not others or None in others:
+        return False
+    return told_by_name(view, its.child_table, column, [c for c in others if c], [said])
+
+
+def told_by_name(
+    view: KnowledgeSnapshot, table: str, column: str, others: Iterable[str], words: Sequence[str]
+) -> bool:
+    """Whether the words tell a column from `others` of its table: by a name none of those has,
+    or, where they say no such name, by the one word it has where another's name has another
+    ("whoever decorated it": the decorating potter, beside the shaping potter)."""
+    names = {c: _column_names(view, table, c) for c in (column, *others)}
     shared = {w for a, b in permutations(names.values(), 2) for w in a & b}
-    said = _said(view, [each - shared for each in names.values()], words)
-    return bool(said) and said <= names[by.column]
+    if said := _said(view, [each - shared for each in names.values()], words):
+        return said <= names[column]
+    apart = [_apart(names[column], theirs) for c, theirs in names.items() if c != column]
+    for text in words:
+        each = [
+            tuple(any(_family_said(pair[side], text) for pair in pairs) for side in (0, 1))
+            for pairs in apart
+        ]
+        if any(map(any, each)):  # (told from every other: its own word, and not theirs)
+            return all(told == (True, False) for told in each)
+    return False
+
+
+# How many letters two words of a Latin script begin with alike to be of one family (decorated,
+# decorating), and how many more either may have.
+_ALIKE, _ENDING = 5, 3
+_WRITTEN_TOGETHER = re.compile(r"[가-힣ぁ-ヿ々\u3400-\u9fff\uf900-\ufaff]")
+
+
+def _apart(names: Set[str], others: Set[str]) -> set[tuple[str, str]]:
+    """The words two columns' names are told apart by, each beside the other's: of two names alike
+    in every word but one, those two, less what both begin and end with where the script writes
+    words together (도착항 and 출발항: 도착 and 출발)."""
+    found = set[tuple[str, str]]()
+    for own, theirs in ((_norm(a).split(), _norm(b).split()) for a in names for b in others):
+        if len(own) != len(theirs):
+            continue
+        differ = [(a, b) for a, b in zip(own, theirs, strict=True) if a != b]
+        if len(differ) == 1:
+            found.add(_less_alike(*differ[0]))
+    return found
+
+
+def _less_alike(a: str, b: str) -> tuple[str, str]:
+    if not (_WRITTEN_TOGETHER.search(a) and _WRITTEN_TOGETHER.search(b)):
+        return a, b
+    while min(len(a), len(b)) > 2 and a[-1] == b[-1]:
+        a, b = a[:-1], b[:-1]
+    while min(len(a), len(b)) > 2 and a[0] == b[0]:
+        a, b = a[1:], b[1:]
+    return a, b
+
+
+def _family_said(word: str, text: str) -> bool:
+    """Whether a text says a word, or in a Latin script one of its family. A letter or two of
+    one say nothing by themselves."""
+    said = _norm(text)
+    if _WRITTEN_TOGETHER.search(word):
+        return len(word) > 1 and word in "".join(said.split())
+    if len(word) < 3 or not word.isalpha():
+        return False
+    return any(_one_family(word, other) for other in re.findall(r"[^\W\d_]+", said))
+
+
+def _one_family(a: str, b: str) -> bool:
+    alike = len(commonprefix([a, b]))
+    return a == b or (alike >= _ALIKE and max(len(a), len(b)) - alike <= _ENDING)
 
 
 def _which(view: KnowledgeSnapshot, rows: str, things: str) -> CalculationLack:
@@ -603,10 +737,13 @@ def _of_many_rows(
     ]
 
 
-def _rows_in(view: KnowledgeSnapshot, limit: Limit, things: str) -> RowsIn | None:
+def _rows_in(
+    view: KnowledgeSnapshot, limit: Limit, things: str, told_by: ColumnRef | None = None
+) -> RowsIn | None:
     """The rows elsewhere a limit keeps its things by, None where no spec keeps the same. What is
     so of a thing no row is of (a number of rows under 3) is so of the things whose rows do not
-    come to its opposite; a limit that only says there is any row has no number to come to."""
+    come to its opposite; a limit that only says there is any row has no number to come to, but
+    where the words tell by which of their columns the rows are of it (`told_by`): how many."""
     each, rows = limit.of, _rows_of(limit.of)
     figures = [_of_rows(view, m) for m in each.figures()]
     # The rows the thing is told by are those every figure counts, by conditions of their own.
@@ -618,7 +755,7 @@ def _rows_in(view: KnowledgeSnapshot, limit: Limit, things: str) -> RowsIn | Non
     present, op = not none, _OPPOSITE[limit.op] if none else limit.op
     comes_to: dict[str, object] = {"op": op, "value": limit.value}
     [m, *more] = [x.model_copy(update={"filters": _but(x.filters, kept)}) for x in figures]
-    by_itself = each.measures[-1].derive is None and _tied(view, rows, things)
+    by_itself = each.measures[-1].derive is None and _tied(view, rows, things) and not told_by
     if by_itself and m.expression is None and not m.filters and m.aggregation in _COMES_TO:
         # One aggregate of a column of theirs, as a question writes it.
         aggregation, column, any_row = m.aggregation, m.column, any_or_none(limit)
@@ -636,7 +773,7 @@ def _rows_in(view: KnowledgeSnapshot, limit: Limit, things: str) -> RowsIn | Non
                 for x in (m, *more)
             ],
             "formula": None if derive is None else formula_of(derive),
-            "by": None if _tied(view, rows, things) else each.by,
+            "by": told_by or (None if _tied(view, rows, things) else each.by),
         }
     return RowsIn(
         table=rows,
@@ -646,6 +783,43 @@ def _rows_in(view: KnowledgeSnapshot, limit: Limit, things: str) -> RowsIn | Non
         within="ever" if each.ever else "question",
         having=None if having is None else RowsHaving.model_validate(having),
     )
+
+
+# What a condition of a thing, or the classes it is told by, is where there is any.
+type Told = Rows | Labels
+
+
+def in_place[T: Told | None](of: T, kept: Sequence[RowsIn]) -> T:
+    """A condition, or classes, with the rows elsewhere its limits keep things by (`gathered`), each
+    where its reader left the place of the limit (written_sql.limit_of)."""
+
+    def held(_: str, x: Expression | Rows, __: bool) -> Rows | None:
+        if not isinstance(x, ConditionTree) or x.thing_rows is None:
+            return None
+        return ConditionTree(thing_rows=kept[limit_of(x.thing_rows)])
+
+    found: T = _rewritten(of, held)
+    return found
+
+
+def by_all(of: Told | None, kept: Sequence[RowsIn]) -> list[RowsIn]:
+    """Of those rows elsewhere the ones every thing is kept by: none that has a place among other
+    conditions."""
+    placed = {limit_of(x) for x in things_asked(of)}
+    return [rows for i, rows in enumerate(kept) if i not in placed]
+
+
+def of_the_row[T: Told](of: T, table: str) -> T:
+    """A condition, or classes, of the rows of `table`, with nothing of what it asks of the rows
+    their things have elsewhere, to be walked for what it reads of a row."""
+
+    def alone(_: str, x: Expression | Rows, __: bool) -> Rows | None:
+        if not isinstance(x, ConditionTree) or x.thing_rows is None:
+            return None
+        return ConditionTree(thing_rows=RowsIn(table=table))
+
+    found: T = _rewritten(of, alone)
+    return found
 
 
 def _but(filters: Sequence[Rows], kept: Sequence[Rows]) -> list[Rows]:
@@ -756,7 +930,25 @@ def _each_alike(a: Sequence[RowsIn], b: Sequence[RowsIn], days: Set[tuple[str, s
 
 
 def _same_rows(a: RowsIn, b: RowsIn, days: Set[tuple[str, str]]) -> bool:
-    if (a.table, a.subject, a.present) != (b.table, b.subject, b.present):
+    return a.present == b.present and _held_to(a) == _held_to(b) and _one_number(a, b, days)
+
+
+def _told_by_their_own(r: RowsIn) -> str:
+    """The column of the rows themselves by which each is of its thing, where the words tell it from
+    others: told none, those are one relation so far."""
+    by = r.having.by if r.having is not None else None
+    return by.column if by is not None and by.table == r.table else ""
+
+
+def _one_number(a: RowsIn, b: RowsIn, days: Set[tuple[str, str]]) -> bool:
+    """Whether what a thing's rows come to is one number, whatever it is held to: how many there
+    are, where only that there is one is said. Of one told anew, of each of the same."""
+    if (a.table, a.subject) != (b.table, b.subject):
+        return False
+    if a.date != b.date or (a.date is not None and a.grain != b.grain):
+        return False
+    whose, theirs = _told_by_their_own(a), _told_by_their_own(b)
+    if whose and theirs and whose != theirs:
         return False
     if bool(a.filters) != bool(b.filters):
         return False
@@ -764,23 +956,76 @@ def _same_rows(a: RowsIn, b: RowsIn, days: Set[tuple[str, str]]) -> bool:
         one, other = (ConditionTree(all_of=list(x.filters)) for x in (a, b))
         if not conditions_alike(one, other, days):
             return False
-    x, y = a.having, b.having
-    if x is None or y is None:
-        return x is y
-    if "made" in (x.aggregation, y.aggregation):
-        if not measures_alike(come_to(a.table, x), come_to(b.table, y), days):
-            return False
-    elif (x.aggregation, x.column) != (y.aggregation, y.column):
-        return False
-    if any(come_to(a.table, h)[-1].aggregation not in _COUNTS for h in (x, y)):
-        return (x.op, x.value) == (y.op, y.value)
-    # "more than 3" of a number of rows is "4 or more".
-    about = {0, *(max(0, math.floor(v) + n) for v in (x.value, y.value) for n in (-1, 0, 1, 2))}
-    return all(_HOLDS[x.op](n, x.value) == _HOLDS[y.op](n, y.value) for n in about)
+    one, other = (come_to(x.table, x.having) for x in (a, b))
+    if any(x.having is not None and x.having.aggregation == "made" for x in (a, b)):
+        return measures_alike(one, other, days)
+    [m], [n] = one, other
+    return (m.aggregation, m.column) == (n.aggregation, n.column)
 
 
-def come_to(rows: str, h: RowsHaving) -> list[Measure]:
-    """What a thing's rows come to as measures of them, the last the number compared."""
+def _held_to(rows: RowsIn) -> tuple[CompareOp, float]:
+    """What the number a thing's rows come to is held to: of how many there are, in whole ones
+    ("more than 3" is "4 or more", and that there is any "1 or more")."""
+    if (h := rows.having) is None:
+        return ">=", 1
+    if come_to(rows.table, h)[-1].aggregation not in _COUNTS:
+        return h.op, h.value
+    if h.value == 0 and h.op in ("=", "!="):
+        return ("<=", 0) if h.op == "=" else (">=", 1)
+    if h.op in (">", ">="):
+        return ">=", math.floor(h.value) + 1 if h.op == ">" else math.ceil(h.value)
+    if h.op in ("<", "<="):
+        return "<=", math.ceil(h.value) - 1 if h.op == "<" else math.floor(h.value)
+    return h.op, h.value
+
+
+# A column that no catalog has: what the rows of a thing come to, one for each such number.
+_ITS_ROWS = "\x00its rows"
+
+
+def told_by_numbers[T: BaseModel](
+    a: T, b: T, days: Set[tuple[str, str]] = frozenset()
+) -> tuple[T, T] | None:
+    """Two readings to compare, with each number of a thing's rows that a condition of theirs holds
+    to something (spec.ConditionTree.thing_rows) as a column of the thing: one column for those that
+    are one, holding nothing of a thing with no such number. None where each of the two says of
+    another number than the other that every row counts, whenever it is of: one of them may leave
+    that unsaid (`rows_alike`)."""
+    met: list[RowsIn] = []
+
+    def told(x: T, ever: dict[int, bool]) -> T:
+        def column(_: str, c: Expression | Rows, __: bool) -> Rows | None:
+            if not isinstance(c, ConditionTree) or (rows := c.thing_rows) is None:
+                return None
+            at = next(
+                (i for i, other in enumerate(met) if _one_number(rows, other, days)), len(met)
+            )
+            if at == len(met):
+                met.append(rows)
+            ever[at] = ever.get(at, False) or rows.within == "ever"
+            op, value = _held_to(rows)
+            there = Condition(
+                table=rows.subject or "", column=f"{_ITS_ROWS} {at}", op="is not null", value=""
+            )
+            limit = there.model_copy(update={"op": op, "value": f"{exact(value):f}"})
+            so = ConditionTree(all_of=[there, limit])
+            return so if rows.present else ConditionTree(none_of=[so])
+
+        found: T = _rewritten(x, column)
+        return found
+
+    ours: dict[int, bool] = {}
+    theirs: dict[int, bool] = {}
+    one, other = told(a, ours), told(b, theirs)
+    more = {ours[i] for i in ours.keys() & theirs.keys() if ours[i] != theirs[i]}
+    return None if len(more) > 1 else (one, other)
+
+
+def come_to(rows: str, h: RowsHaving | None) -> list[Measure]:
+    """What a thing's rows come to as measures of them, the last the number compared: how many there
+    are, where all that is said is that there is one."""
+    if h is None:
+        return [Measure(label="", table=rows, aggregation="count")]
     if h.aggregation != "made":
         return [Measure(label="", table=rows, aggregation=h.aggregation, column=h.column)]
     figures = [Measure(label="", table=rows, **dict(f)) for f in h.figures]

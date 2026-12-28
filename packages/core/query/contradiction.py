@@ -23,7 +23,7 @@ from sqlglot import exp
 from core.knowledge.concept_inference import canonical, numeric_columns
 from core.knowledge.days import day_of
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
-from core.query.spec import Condition, ConditionTree, RowsIn
+from core.query.spec import Condition, ConditionTree, RowsIn, things_asked
 from core.query.stored_values import stored_forms
 from core.sqltree import DIALECT
 
@@ -185,8 +185,9 @@ def _figures(snapshot: KnowledgeSnapshot, spec) -> Iterator[tuple[str, list[Cond
 
 def _elsewhere(spec) -> Iterator[RowsIn]:
     """The rows of another table a question asks about, wherever it does: of what it counts, of
-    one of its figures, of what it breaks them down by."""
+    one of its figures, of what it breaks them down by, of the thing a row is of."""
     yield from spec.rows_in
+    yield from things_asked([*spec.filters, *spec.measures, *spec.dimensions])
     for m in spec.measures:
         yield from m.rows_in
     for d in spec.dimensions:

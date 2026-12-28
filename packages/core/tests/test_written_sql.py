@@ -29,6 +29,7 @@ from core.query.written_sql import (
     Through,
     any_or_none,
     formula_of,
+    limit_of,
     met_by_none,
 )
 
@@ -787,12 +788,100 @@ def test_what_stands_with_a_limit_is_a_condition_of_its_own():
     assert Reader(PLANT).things(said)[1][0].of.ever == "never yet so far"
 
 
+def places(rows) -> object:
+    """A condition as it holds: the place of each limit it holds a thing's number to, among the
+    others of the row, all of a list or what a word says of one."""
+    if isinstance(rows, Condition):
+        return f"{rows.column} {rows.op} {rows.value}"
+    if rows.thing_rows is not None:
+        return limit_of(rows.thing_rows)
+    [(kind, items)] = [(k, v) for k in ("all_of", "any_of", "none_of") if (v := getattr(rows, k))]
+    return {kind: [places(x) for x in items]}
+
+
+L1 = "machines.line = 'L1'"
+CALM = "EACH(checks.machine_id, MIN(checks.noise))"
+
+
+@pytest.mark.parametrize(
+    ("sql", "own", "held"),
+    [
+        # One of the two is enough.
+        (f"{HEAT} > 80 OR {L1}", {"any_of": [0, "line = L1"]}, ["heat > 80"]),
+        (f"{HEAT} > 80 OR {CALM} < 5", {"any_of": [0, 1]}, ["heat > 80", "noise < 5"]),
+        # What each thing passes stands beside a group as before, and has no place in it.
+        (
+            f"({CALM} < 5 OR {L1}) AND {HEAT} > 80",
+            {"any_of": [0, "line = L1"]},
+            ["noise < 5", "heat > 80"],
+        ),
+        (
+            f"{HEAT} > 80 AND machines.rated > 9 AND ({CALM} < 5 OR {L1})",
+            {"all_of": ["rated > 9", {"any_of": [1, "line = L1"]}]},
+            ["heat > 80", "noise < 5"],
+        ),
+        # A range is its two ends, and outside of one is past either.
+        (
+            f"{HEAT} BETWEEN 5 AND 10 OR {L1}",
+            {"any_of": [{"all_of": [0, 1]}, "line = L1"]},
+            ["heat >= 5", "heat <= 10"],
+        ),
+        (f"NOT ({HEAT} BETWEEN 5 AND 10)", {"any_of": [0, 1]}, ["heat < 5", "heat > 10"]),
+        (f"NOT (NOT ({HEAT} BETWEEN 5 AND 10))", None, ["heat >= 5", "heat <= 10"]),
+        # What is so of none, and of one of a group, is as it is of a number of the row.
+        (f"NOT ({HEAT} > 80 OR {L1})", {"none_of": [0, "line = L1"]}, ["heat > 80"]),
+        (
+            f"NOT ({HEAT} > 80 AND {CALM} < 5)",
+            {"none_of": [{"all_of": [0, 1]}]},
+            ["heat > 80", "noise < 5"],
+        ),
+        (f"{L1} OR NOT ({HEAT} > 80)", {"any_of": ["line = L1", 0]}, ["heat <= 80"]),
+        (f"{L1} OR {HEAT} IS NULL", {"any_of": ["line = L1", 0]}, ["heat = 0"]),
+        (f"{L1} OR 80 < {HEAT}", {"any_of": ["line = L1", 0]}, ["heat > 80"]),
+    ],
+)
+def test_a_limit_among_other_conditions_stands_in_its_place(sql, own, held):
+    """ "Three stays or more, or a key of its own": what a thing's rows come to is one of the
+    conditions of the thing, and is held where it was written."""
+    rows, found = Reader(PLANT).things(sql)
+    assert (rows is None) == (own is None) and (own is None or places(rows) == own)
+    assert [f"{x.of.measures[-1].column} {x.op} {x.value:g}" for x in found] == held
+
+
+def test_the_condition_of_a_class_holds_each_of_its_limits_in_its_place():
+    """Of classes each limit is one among those of its class, one by itself too; the places go on
+    from one class to the next."""
+    reader = Reader(PLANT)
+    assert places(reader.among(f"{HEAT} > 80")) == 0
+    assert places(reader.among(f"{HEAT} > 60 AND {L1}")) == {"all_of": [1, "line = L1"]}
+    assert places(reader.among(L1)) == "line = L1"
+    assert [(x.op, x.value) for x in reader.limits] == [(">", 80), (">", 60)]
+    # Elsewhere such a number is no condition of a row.
+    with pytest.raises(NotComputed, match="EACH"):
+        reader.rows(f"{HEAT} > 80")
+
+
 @pytest.mark.parametrize(
     "sql",
     [
-        f"{HEAT} > 80 OR checks.heat > 5",  # one of the two is enough
-        f"{HEAT} > 80 OR {HEAT} < 5",
-        f"NOT ({HEAT} BETWEEN 5 AND 10)",
+        # Which rows are gathered asks nothing of another thing's, nor does what a row comes to.
+        "EACH(checks.machine_id, COUNT(checks.*) FILTER (WHERE "
+        "EACH(moves.from_machine, COUNT(moves.*)) > 3)) > 2",
+        f"CASE WHEN {HEAT} > 80 THEN 1 ELSE 0 END = 1",
+        f"{HEAT} > machines.rated",
+        f"{HEAT} > EACH(moves.from_machine, AVG(moves.metres))",
+    ],
+)
+def test_what_no_limit_is_is_none_among_other_conditions(sql):
+    with pytest.raises(NotComputed, match=r"EACH|CASE WHEN \(AVG"):
+        Reader(PLANT).things(f"{L1} OR {sql}")
+    with pytest.raises(NotComputed, match=r"EACH|CASE WHEN \(AVG"):
+        Reader(PLANT).among(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
         # Beside a value of the thing's own row.
         f"{HEAT} > machines.rated",
         f"{HEAT} / machines.rated > 2",

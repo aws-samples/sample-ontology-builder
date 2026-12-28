@@ -7,7 +7,7 @@ its thing (cond.one_row).
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from itertools import count
@@ -27,6 +27,7 @@ from core.query.plan.bound import (
     BoundPredicate,
     BoundRule,
     BoundTable,
+    BoundThingRows,
     BoundTree,
     OwnRule,
     ParentRule,
@@ -94,6 +95,9 @@ class _Query:
     # The column that says of each row whether it is the one kept of its thing (told_apart), of
     # the rows a chain of joins reaches.
     marks: dict[tuple[tuple[str, ...], BoundOneRow], str] = field(default_factory=dict)
+    # What each condition on the thing a row is of says of the row, by the place it is written at
+    # (thing_rows.join_things): what it reads is joined beside the rows once it is asked.
+    things: dict[str, Callable[[], exp.Expr]] = field(default_factory=dict)
 
     def ref(self, column: BoundColumn) -> exp.Expr:
         """The column as these rows read it: a JSON column's field from that column
@@ -237,9 +241,9 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
     write them apart (cond.columns); every one of a group's (all_of), any (any_of), or none:
     NOT of any, COALESCEd to FALSE, so that a row any one of them is unknown on is in it, as
     each condition holds or does not (a NULL row in a complement's, §2.3). The one row kept of
-    each thing is known of a row or is not (cond.one_row): in a complement it is what it is, NULL
-    where a row is of no thing, and only the others COALESCEd. Where it is picked last, that a row
-    can be it."""
+    each thing, and what the thing has elsewhere, are known of a row or are not (cond.one_row,
+    cond.thing_rows): in a complement each is what it is, NULL where a row is of no thing, and only
+    the others COALESCEd. Where the one is picked last, that a row can be it."""
     if isinstance(c, BoundPredicate):
         return in_code_set(q, c) if c.code_set is not None else compare(c, q.ref(c.column))
     if isinstance(c, BoundCompared):
@@ -262,6 +266,10 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
         there = tuple(j.id for j in c.via)
         told = col(q.aliases[there], q.marks[(there, c.mark())])
         return exp.EQ(this=told, expression=number(1))
+    if isinstance(c, BoundThingRows):
+        if (of_its_thing := q.things.get(c.rows.source)) is None:
+            raise PlanBug("bug.node", node="JoinThings", detail=f"{c.rows.source} not read")
+        return of_its_thing()
     if isinstance(c, BoundTree):
         told_of = c.kind == "none_of" and _of_a_thing(c)
         items = [_told(q, x) if told_of else condition(q, x) for x in c.items]
@@ -283,16 +291,17 @@ def on_own_rows(names: Names, conditions: Iterable[BoundCondition]) -> list[exp.
 
 
 def _of_a_thing(c: BoundCondition) -> bool:
-    """Whether a condition holds, fails or is not known by which row is kept of each thing: it
-    asks it, or a group of it does (a number compared is one or none, whatever chose it)."""
-    return isinstance(c, BoundOneRow) or (
+    """Whether a condition holds, fails or is not known by which row is kept of each thing, or by
+    what the thing has elsewhere: it asks it, or a group of it does (a number compared is one or
+    none, whatever chose it)."""
+    return isinstance(c, BoundOneRow | BoundThingRows) or (
         isinstance(c, BoundTree) and any(_of_a_thing(x) for x in c.items)
     )
 
 
 def _told(q: _Query, c: BoundCondition) -> exp.Expr:
-    """A condition inside a complement that asks which row is kept of each thing: what it asks of
-    that in three values, every other as it holds or does not."""
+    """A condition inside a complement that asks which row is kept of each thing, or what the thing
+    has elsewhere: what it asks of that in three values, every other as it holds or does not."""
     if not _of_a_thing(c):
         return exp.func("coalesce", condition(q, c), exp.false())
     if isinstance(c, BoundTree) and c.kind != "none_of":

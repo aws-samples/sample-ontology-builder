@@ -16,6 +16,7 @@ compared (MeasureCompare leaves: Measure.labels), each in its own grain. Its wor
 question's, carried as they are written.
 """
 
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from typing import Literal
@@ -31,11 +32,12 @@ from core.query.plan.bound import (
     BoundLabels,
     BoundOneRow,
     BoundPredicate,
+    BoundThingRows,
     BoundTree,
     SpecPath,
 )
 from core.query.plan.errors import ResolveError, Unsupported
-from core.query.plan.expression import bound_condition
+from core.query.plan.expression import Things, bound_condition
 from core.query.spec import (
     CONDITION_DEPTH,
     CONDITION_NODES,
@@ -45,6 +47,7 @@ from core.query.spec import (
     MeasureCompare,
     OneRow,
     QuerySpec,
+    RowsIn,
     condition_leaves,
     tree_shape,
 )
@@ -77,6 +80,19 @@ _NOT_LABELLED = (
 _NOT_LABELLED_ROW = ("column", "via", "rows_in", "bins", "time_grain", "fill")
 
 
+def _placed(things: Things | None, field: str, at: SpecPath) -> Things | None:
+    """`things`, told where the spec writes what it binds: a condition refused by the name `field`
+    is written at `at`, and one in it, named with dots, at its place in that."""
+    if things is None:
+        return None
+
+    def placed(rows: RowsIn, name: str) -> BoundThingRows:
+        inside = re.sub(r"\.(\d+)(?=\.)", r"[\1]", name.removeprefix(field))
+        return things(rows, f"{at}{inside}")
+
+    return placed
+
+
 def row_conditions(
     snapshot: KnowledgeSnapshot,
     counted: str,
@@ -84,6 +100,7 @@ def row_conditions(
     measure: str,
     field: str,
     at: SpecPath,
+    things: Things | None = None,
 ) -> list[tuple[Condition | ConditionTree, BoundCondition, SpecPath]]:
     """Each condition a written one (at `at`) keeps every row by (`flat`), bound on a row of
     `counted`, and where the spec writes it: a column's entries (sticky) read only where it
@@ -93,10 +110,11 @@ def row_conditions(
     for c, path in _flat_at(written, at):
         # (Refused by the place of what is refused, as the spec's own fields are named.)
         within = path.removeprefix(at).replace("[", ".").replace("]", "")
-        bound = bound_condition(snapshot, counted, c, measure, f"{field}{within}")
+        name = f"{field}{within}"
+        bound = bound_condition(snapshot, counted, c, measure, name, _placed(things, name, path))
         if isinstance(c, ConditionTree):
             _no_entries(c)
-            assert isinstance(bound, BoundTree | BoundCompared | BoundOneRow)
+            assert isinstance(bound, BoundTree | BoundCompared | BoundOneRow | BoundThingRows)
             bound = replace(bound, source=path)
         found.append((c, bound, path))
     return found
@@ -207,7 +225,9 @@ def _shape_checked(c: Condition | ConditionTree, field: str) -> None:
         raise ResolveError("condition.too_many", field=field, nodes=CONDITION_NODES)
 
 
-def row_labels(snapshot: KnowledgeSnapshot, counted: str, i: int, d: Dimension) -> BoundLabels:
+def row_labels(
+    snapshot: KnowledgeSnapshot, counted: str, i: int, d: Dimension, things: Things | None = None
+) -> BoundLabels:
     """A breakdown's labels (dim.labels): each branch's condition on a row of `counted`,
     never a group's figure (that is a measure's labels)."""
     assert d.labels is not None
@@ -216,7 +236,9 @@ def row_labels(snapshot: KnowledgeSnapshot, counted: str, i: int, d: Dimension) 
         if any(True for _ in _figures(b.when)):
             raise ResolveError("labels.figure_on_row", dimension=d.label)
         field = f"dimensions.{i}.labels.{j}.when"
-        branches.append((bound_condition(snapshot, counted, b.when, d.label, field), b.label))
+        placed = _placed(things, field, f"dimensions[{i}].labels.branches[{j}].when")
+        when = bound_condition(snapshot, counted, b.when, d.label, field, placed)
+        branches.append((when, b.label))
     return BoundLabels(tuple(branches), d.labels.otherwise, source=f"dimensions[{i}]")
 
 
@@ -254,7 +276,9 @@ def _group_condition(
     label: str,
     source: str,
 ) -> BoundFigureCondition:
-    if isinstance(c, Condition) or any(x is not None for x in (c.compared, c.columns, c.one_row)):
+    if isinstance(c, Condition) or any(
+        x is not None for x in (c.compared, c.columns, c.one_row, c.thing_rows)
+    ):
         raise ResolveError("labels.row_on_group", measure=label)
     if c.figure is not None:
         return figure_compared(spec, kinds, c.figure, source)

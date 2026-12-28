@@ -335,6 +335,16 @@ OF_AN_EDITION = {
 }
 
 
+class Again(Reads):
+    """A model that writes the same again whenever something of it is asked."""
+
+    def converse(self, **request: Any) -> dict[str, Any]:
+        if len(request["messages"]) > 1:
+            self.records.insert(0, self.last)
+        self.last = self.records[0]
+        return super().converse(**request)
+
+
 @pytest.mark.parametrize("lang", OF_AN_EDITION)
 def test_whether_a_day_is_of_the_rows_of_a_thing_is_told_by_two_readings_of_three(lang):
     """2026-12-27: the day an edition of the page is of was read once as the day from which on its
@@ -344,7 +354,7 @@ def test_whether_a_day_is_of_the_rows_of_a_thing_is_told_by_two_readings_of_thre
     aside, of_edition = ({"quote": x, "why": "note"} for x in (page, edition))
 
     def reads(*wrote: dict) -> tuple[ReadCalculation, int]:
-        model = Reads(*wrote)
+        model = Again(*wrote)
         found = dc.read(model, "m", OF_STAYS, d, [], "the catalog", [rule])
         return found, len(wrote) - len(model.records)
 
@@ -368,7 +378,7 @@ def test_whether_a_day_is_of_the_rows_of_a_thing_is_told_by_two_readings_of_thre
         (dated, noted, dated, 3),
         (dated, dated, 2),
         (dated, long(missing=missing), 2),
-        (dated, noted, long(left_out=noted["left_out"], minutes=51), long(51), 4),
+        (dated, noted, long(left_out=noted["left_out"], minutes=51), 3),
     ):
         found, times = reads(*readings)
         assert (found.held, found.why, times) == (None, "open", asked)
@@ -394,7 +404,7 @@ def test_a_rule_said_not_to_be_written_beside_a_day_is_the_rule_s_to_settle():
     noted = answered("unchanged", left_out=aside)
     day = {"quote": edition, "day": DAY, "column": "stays.left_on"}
     marked = answered("unwritten", left_out=aside[1:], from_day=day)
-    model = Reads(noted, marked, noted)
+    model = Again(noted, marked, noted)
     found = dc.read(model, "m", OF_STAYS, d, [], "the catalog", rules)
     assert (found.held, found.why, len(model.records)) == (None, "open", 1)
 

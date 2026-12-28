@@ -48,6 +48,17 @@ export default {
     month: '{{n}}か月後に',
     span: '{{anchor}}から{{start}}日以上{{end}}日未満に',
   },
+  thing: {
+    comes_to: '同じ{{subject}}の{{when}}{{other}}で{{figure}} {{op}} {{value}}',
+    same_day: '同じ日の',
+    same_week: '同じ週の',
+    same_month: '同じ月の',
+    later_day: '{{n}}日後の',
+    later_week: '{{n}}週後の',
+    later_month: '{{n}}か月後の',
+    unknown:
+      '{{column}}が空の行があれば、{{other}}に何があるか分からないため、それを問う条件に当てはまる側にも当てはまらない側にも入れませんでした。',
+  },
   one_row: {
     once: '{{measure}}: {{each}}が同じ行は1回だけ数えました。',
     once_per_group:

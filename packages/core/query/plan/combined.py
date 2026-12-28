@@ -38,7 +38,7 @@ from core.query.plan.bound import BoundJoin, BoundTable
 from core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
 from core.query.plan.nodes import Filter, JoinN1, Part, Pin, Plan, RowMarks, Scan, walk
 from core.query.plan.resolve_tables import _bound_join, _followed, bound_table
-from core.query.spec import QuerySpec
+from core.query.spec import QuerySpec, things_asked
 from core.sqltree import table as table_ref
 
 if TYPE_CHECKING:
@@ -140,6 +140,7 @@ def _period_column(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str | None:
         or spec.during
         or spec.funnel
         or spec.rows_in
+        or any(True for _ in things_asked(spec))
         or spec.over is not None
     ):
         return None

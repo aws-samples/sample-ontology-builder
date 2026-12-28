@@ -43,10 +43,12 @@ from core.query.plan.bound import (
     BoundPeriod,
     BoundPredicate,
     BoundRounded,
+    BoundRowsIn,
     BoundRule,
     BoundSpec,
     BoundSquareRoot,
     BoundTable,
+    BoundThingRows,
     BoundTopShare,
     BoundTree,
     FigureOperand,
@@ -90,6 +92,7 @@ from core.query.plan.nodes import (
     InWindow,
     JoinN1,
     JoinPeriods,
+    JoinThings,
     Keep,
     Labelled,
     Limit,
@@ -348,7 +351,12 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
         grain = s.later.grain
         last = shifted_bucket(bucket_start(period.end, grain), grain, s.later.after + 1)
         last = last - timedelta(days=1)
-        if newest < last:
+        if newest < last and s.use == "condition":
+            # Of each thing's bucket of days, not of who came back in the one after.
+            first = shifted_bucket(bucket_start(period.start, grain), grain, s.later.after)
+            days = {"start": str(first), "end": str(last), "newest": str(newest)}
+            said.append(note("rows_in.period_partial", other=named, **days))
+        elif newest < last:
             said.append(note("rows_in.partial", other=named, end=str(last), newest=str(newest)))
     if s.span is not None and newest is not None:
         said.append(
@@ -360,7 +368,8 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
                 newest=str(newest),
             )
         )
-    if (not s.present or s.use == "breakdown") and any(c.nullable for c in s.mine):
+    left_out = s.use == "breakdown" or (not s.present and s.use != "condition")
+    if left_out and any(c.nullable for c in s.mine):
         said.append(
             note(
                 "rows_in.no_subject",
@@ -492,6 +501,8 @@ def _condition_text(c: BoundCondition) -> str:
         each = ", ".join(map(_column_label, c.each))
         which = f"any row per {each}" if c.every else f"the first row per {each} by {order}"
         return f"{which}{among if c.among else ''}"
+    if isinstance(c, BoundThingRows):
+        return f"[{c.rows.source}]"  # what JoinThings reads, said there
     return _group_text(c.kind, [_condition_text(x) for x in c.items])
 
 
@@ -521,6 +532,8 @@ def condition_said(
         of_a_thing: list[Note | str] = [f"{_column_label(x)} is not null" for x in c.each]
         among = [condition_said(x, False, cases) for x in c.among]
         return _group_said("all_of", of_a_thing + among, top)
+    if isinstance(c, BoundThingRows):
+        return _thing_said(c.rows, cases)
     return _group_said(c.kind, [condition_said(x, False, cases) for x in c.items], top)
 
 
@@ -538,6 +551,43 @@ def _one_row_said(c: BoundOneRow, cases: list[Apart] | None) -> Note:
         among = _group_said("all_of", [condition_said(x, False, cases) for x in c.among], True)
         first = note("having.of_rows", condition=among, figure=first)
     return note("having.made", left=_column_label(by), op="=", right=first)
+
+
+# A count that does not compare so compares so.
+_ELSE = {"=": "!=", "!=": "=", ">": "<=", ">=": "<", "<": ">=", "<=": ">"}
+
+
+def _thing_said(r: BoundRowsIn, cases: list[Apart] | None) -> Note:
+    """What the thing a row is of has elsewhere (definition table cond.thing_rows): of which of its
+    rows there, all or those of one bucket of its days, how many or what they come to."""
+    h, turned = r.having, False
+    figure: Note | str = note("having.count")
+    op, value = (">=", "1") if r.present else ("=", "0")
+    if h is not None:
+        figure, op, value = _coming_phrase(h, cases), h.op, f"{h.value:g}"
+        counts = isinstance(h, BoundComing) and h.made is None and h.figures[0].agg in _COUNTS
+        if not r.present:
+            op, turned = (_ELSE[op], False) if counts else (op, True)
+    if kept := [condition_said(c, False, cases) for c in (*r.filters, *(c for _, c in r.kept))]:
+        figure = note("having.of_rows", figure=figure, condition=_group_said("all_of", kept, True))
+    of_days: Note | str = ""
+    if r.later is not None and r.later.after:
+        of_days = note(f"thing.later_{r.later.grain}", n=r.later.after)
+    elif r.later is not None:
+        of_days = note(f"thing.same_{r.later.grain}")
+    said = note(
+        "thing.comes_to",
+        subject=r.subject.label or r.subject.name,
+        when=of_days,
+        other=r.other.label or r.other.name,
+        figure=figure,
+        op=op,
+        value=value,
+    )
+    return note("condition.not", condition=said) if turned else said
+
+
+_COUNTS = ("count", "count_distinct")
 
 
 def _figure_said(c: FigureCondition, labels: dict[str, str]) -> Note | str:
@@ -586,11 +636,18 @@ def _labels_said(branches: list[tuple[Note | str, str]], otherwise: str | None) 
 
 def _negates(c: BoundCondition) -> bool:
     """Whether a condition holds a none_of anywhere (a NULL row in it: filter.tree_null), of a
-    value: a row of no thing is no complement's of the row kept of each (cond.one_row)."""
+    value: a row of no thing is no complement's of the row kept of each, nor of what the thing has
+    elsewhere (cond.one_row, cond.thing_rows)."""
     if isinstance(c, BoundTree):
-        of_values = any(not isinstance(x, BoundOneRow) for x in c.items)
-        return (c.kind == "none_of" and of_values) or any(_negates(x) for x in c.items)
+        of_values = c.kind == "none_of" and any(_of_a_value(x) for x in c.items)
+        return of_values or any(_negates(x) for x in c.items)
     return False
+
+
+def _of_a_value(c: BoundCondition) -> bool:
+    if isinstance(c, BoundTree):
+        return any(_of_a_value(x) for x in c.items)
+    return not isinstance(c, BoundOneRow | BoundThingRows)
 
 
 def _tree_notes(
@@ -608,6 +665,14 @@ def _tree_notes(
         said.add(node, note("filter.tree", condition=condition))
     else:
         said.add(node, note("measure.filter_tree", measure=measure, condition=condition))
+    _kept_notes(said, node, c, measure, cases)
+
+
+def _kept_notes(
+    said: Said, node: Part, c: BoundCondition, measure: str | None, cases: list[Apart]
+) -> None:
+    """Which rows a condition said in words keeps that its words alone do not say, and the cases
+    its words name."""
     if _negates(c):
         said.add(node, note("filter.tree_null"))
     _by_day(said, node, [c])
@@ -749,7 +814,7 @@ def _figure_phrase(h: BoundHaving) -> Note:
     return note(f"having.{h.agg}", column=_column_label(h.column))
 
 
-def _rows_figure(m: TimelessMeasure, cases: list[Apart]) -> Note:
+def _rows_figure(m: TimelessMeasure, cases: list[Apart] | None) -> Note:
     """One figure of a subject's rows (definition table rows_in.made): what it is of, and the
     rows it counts. What a number of the row holds that has words of its own is among `cases`."""
     figure = note(f"having.{m.agg}")
@@ -765,7 +830,7 @@ def _rows_figure(m: TimelessMeasure, cases: list[Apart]) -> Note:
     return note("having.of_rows", figure=figure, condition=kept)
 
 
-def _coming_phrase(h: BoundHaving | BoundComing, cases: list[Apart]) -> Note | str:
+def _coming_phrase(h: BoundHaving | BoundComing, cases: list[Apart] | None) -> Note | str:
     """What each subject's rows come to: one aggregate, or the number made of several."""
     if isinstance(h, BoundHaving):
         return _figure_phrase(h)
@@ -847,6 +912,44 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
             and not isinstance(n.predicate, BoundPredicate)
         ):
             said.noted.add(id(n))
+
+
+def _things_notes(said: Said, n: JoinThings, plan: Plan, period: BoundPeriod | None) -> None:
+    """What the conditions on a row's thing say beside their words (_thing_said): how its rows
+    elsewhere were read, and, where one keeps the rows it fails of (a complement, a label), which
+    rows it is not known of: those of no thing, or of no day to find its days by."""
+    failing = {
+        x.rows.source
+        for at in walk(plan)
+        for c in conditions_of(at)
+        for x in _failing(c, isinstance(at, GrainKey))
+    }
+    dated = {*_period_columns(plan)}
+    said.noted.add(id(n))
+    for s in n.rows:
+        followed = [_followed_note(s.subject.label or s.subject.name, x) for x in s.followed]
+        for told in [*_read_elsewhere(s, period), *followed]:
+            said.add(n, told)
+        own = [*s.mine]
+        if s.later is not None and dated != {s.later.of}:
+            own.append(s.later.of)  # else no row of the question is of no day
+        for c in own if s.source <= failing else ():
+            if c.nullable:
+                there = s.table.label or s.table.name
+                said.add(n, note("thing.unknown", column=_column_label(c), other=there))
+        for kept in (c for x in walk_own(s.other) for c in conditions_of(x)):
+            if not isinstance(kept, BoundPredicate):
+                _kept_notes(said, n, kept, None, [])  # (its cases are the condition's)
+        _quiet(said, s.other)
+
+
+def _failing(c: BoundCondition, turned: bool) -> Iterator[BoundThingRows]:
+    """What a condition asks of a row's thing whose failing keeps a row, or tells it apart."""
+    if isinstance(c, BoundThingRows) and (turned or not c.rows.present):
+        yield c
+    elif isinstance(c, BoundTree):
+        for x in c.items:
+            yield from _failing(x, turned or c.kind == "none_of")
 
 
 def _near_notes(said: Said, node: Part, p: Nearby) -> None:
@@ -1020,6 +1123,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             _during_notes(said, n, n.inside, n.subject, "during.each")
             _quiet(said, n.other)
             continue
+        if isinstance(n, JoinThings):
+            _things_notes(said, n, plan, period)
+            continue
         if isinstance(n, Filter) and isinstance(n.predicate, InRanges):
             # The question reads only what the figures' partition ranges hold (§2.3).
             said.add(n, note("measure.partition_range"))
@@ -1106,7 +1212,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     said.add(n, note("period.on", column=_column_label(p.column)))
                 elif isinstance(p, InPeriod) and len(_own_dates(table)) > 1:
                     said.add(n, note("period.on", column=p.column.label))
-            if isinstance(p, BoundPredicate | BoundCompared | BoundOneRow | BoundTree):
+            if isinstance(
+                p, BoundPredicate | BoundCompared | BoundOneRow | BoundThingRows | BoundTree
+            ):
                 if _in_words(p):
                     _tree_notes(said, n, p, None)
                 elif isinstance(p, BoundPredicate):
@@ -1651,7 +1759,7 @@ def _predicate(p: Any) -> str:
         # A code set is named by its id (its codes are the dictionary's on the row's day).
         value = p.code_set.id if p.code_set is not None else _value(p.values)
         return f"{_column(p.column)} {p.op} {value}".strip()
-    if isinstance(p, BoundCompared | BoundOneRow | BoundTree):
+    if isinstance(p, BoundCompared | BoundOneRow | BoundThingRows | BoundTree):
         return _condition_text(p)
     if isinstance(p, InPeriod):
         return f"{_column(p.column)} in {p.start}~{p.end}"
@@ -1691,11 +1799,15 @@ def _predicate(p: Any) -> str:
             if isinstance(n, Filter) and isinstance(n.predicate, BoundPredicate)
         ]
         return "; ".join(said)
-    if isinstance(p, SemiJoin) and (p.period is not None or p.having is not None):
+    asked = isinstance(p, SemiJoin) and p.use == "condition"
+    if isinstance(p, SemiJoin) and (asked or p.period is not None or p.having is not None):
         # Definition table rows_in.period, rows_in.having: whom the population is.
         whom = "with" if p.present else "without"
         said = [f"SemiJoin {whom} {p.table.id} rows of the same {p.subject.id}"]
         said += [_predicate(c) for n in walk_own(p.other) for c in conditions_of(n)]
+        if asked and p.later is not None:
+            after = f"{p.later.after} {p.later.grain}s after {_column(p.later.of)}"
+            said.append(f"{_column(p.later.date)} {after}")
         if p.period is not None and p.period.column is not None:
             said.append(f"{_column(p.period.column)} in {p.period.start}~{p.period.end}")
         if p.having is not None:
@@ -1815,6 +1927,8 @@ def describe(node: Part) -> dict[str, Any]:
             out["rules"] = [_predicate(r) for r in node.rules if not r.hidden]
     elif isinstance(node, RowMarks):
         out["one_row"] = [_condition_text(p) for p in node.picks]
+    elif isinstance(node, JoinThings):
+        out["things"] = [f"[{', '.join(s.source)}] {_predicate(s)}" for s in node.rows]
     elif isinstance(node, MembershipRows):
         b = node.binding
         out.update(

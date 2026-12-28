@@ -11,9 +11,9 @@ it was moved from; it was paid for or not, a code. Which of these are rows of a 
 drawn, a hut now and then only where it stands north. Notes may refer to a stay, which says nothing
 of whose the stay is.
 
-What is asked stands on the question, on a figure or on a breakdown, and states nobody, the table
-itself or another one. The figures count the rows, their numbers or one of those they name, or add
-up, alone or by one of them; now and then two are named.
+What is asked stands on the question, on a figure, on a breakdown or among the conditions of a row
+(D62), and states nobody, the table itself or another one. The figures count the rows, their
+numbers or one of those they name, or add up, alone or by one of them; now and then two are named.
 """
 
 from collections.abc import Callable
@@ -24,6 +24,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.spec import (
     ColumnRef,
     Condition,
+    ConditionTree,
     Dimension,
     Measure,
     Period,
@@ -60,7 +61,7 @@ KNOWN_OF = (
     ("hut", "bunk", "first", "warden", "itself"),
 )
 ASKS = ("having", "later", "own", "range", "nothing")
-PLACES = ("question", "figure", "breakdown")
+PLACES = ("question", "figure", "breakdown", "condition")
 NAMES = ("lodger", "hut_id", "bunk_no", "first_id", "warden_id", "moved_from")
 
 DAYS = [date(2026, 2, 10), date(2026, 2, 28), date(2026, 3, 1), date(2026, 3, 15), date(2026, 4, 2)]
@@ -234,7 +235,8 @@ def _asked(c: Chooser, ask: str, w: World, feats: set[str]) -> RowsIn:
 def own_rows_example(c: Chooser, numbered: str, ask: str) -> Example:
     w = own_rows_world(c, numbered)
     feats: set[str] = set()
-    place = c.pick(PLACES)
+    # A condition on a row asks of no range of days (D63).
+    place = c.pick([p for p in PLACES if (p, ask) != ("condition", "range")])
     rows = _asked(c, ask, w, feats)
     feats.add(f"own.in.{place}")
     whom = c.pick([None, "lodger", *NAMES])
@@ -258,9 +260,13 @@ def own_rows_example(c: Chooser, numbered: str, ask: str) -> Example:
         spec["rows_in"] = [rows]
     elif place == "figure":
         figures[-1] = figures[-1].model_copy(update={"rows_in": [rows]})
-    else:
+    elif place == "breakdown":
         whose = rows.model_copy(update={"present": True})
         dimensions.append(Dimension(table=STAYS, rows_in=whose, label="has"))
+    else:
+        beside = Condition(table=STAYS, column="paid", op="=", value="n")
+        leaf = ConditionTree(thing_rows=rows)
+        spec["filters"] = [ConditionTree(any_of=[beside, leaf]) if c.chance(0.5) else leaf]
     if c.chance(0.5):
         start, end = c.pick(MONTHS)
         spec["period"] = Period(start=start, end=end)

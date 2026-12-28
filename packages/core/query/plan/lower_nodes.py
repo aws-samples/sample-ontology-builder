@@ -12,20 +12,21 @@ from typing import NamedTuple
 
 from sqlglot import exp
 
-from core.query.exact_numbers import decimal_round, double_digits
+from core.query.exact_numbers import decimal_round
 from core.query.plan.bound import (
     BoundColumn,
     BoundComing,
     BoundCompared,
     BoundCondition,
-    BoundFigure,
     BoundHaving,
     BoundOnce,
     BoundOneRow,
     BoundPredicate,
+    BoundThingRows,
     BoundTree,
     OwnRule,
     ParentRule,
+    TimelessMeasure,
 )
 from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.expression import sql_type_of
@@ -84,7 +85,6 @@ from core.query.plan.lower_values import (
     bucket,
     compare,
     expression_sql,
-    formula_sql,
     in_period,
     labelled,
     typed,
@@ -117,6 +117,7 @@ from core.query.plan.nodes import (
     InWindow,
     JoinN1,
     JoinPeriods,
+    JoinThings,
     Keep,
     Labelled,
     Limit,
@@ -146,6 +147,7 @@ from core.query.plan.nodes import (
     is_part,
     spine_of,
 )
+from core.query.plan.thing_rows import come_to, join_things, label_chosen
 from core.query.snapshot_taken import taken_columns
 from core.sqltree import (
     Key,
@@ -172,7 +174,7 @@ def _own(q: _Query, p: BoundCondition | SemiJoin | InWindow) -> exp.Expr:
 
 def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
     p = f.predicate
-    if isinstance(p, BoundPredicate | BoundCompared | BoundOneRow | BoundTree):
+    if isinstance(p, BoundPredicate | BoundCompared | BoundOneRow | BoundThingRows | BoundTree):
         return condition(q, p)
     if isinstance(p, InPeriod):
         return in_period(p.column, q.ref(p.column), p.start, p.end)
@@ -269,64 +271,90 @@ def _come_to(q: _Query, s: SemiJoin) -> exp.Expr:
     a figure of NULL compares true with nothing)."""
     having = s.having
     assert having is not None
-    inner = _Query(q.names, drop_hidden=q.drop_hidden)
-    source = _rows(inner, s.other)
     names = [f"k{i}" for i in range(len(s.theirs))]
 
     def whose(rows: _Query) -> list[tuple[str, exp.Expr]]:
         return [(n, who(rows, theirs)) for n, theirs in zip(names, s.theirs, strict=True)]
 
-    keys = whose(inner)
-    figures, medians, value = _coming(inner, having)
-    items = [*(aliased(k, n) for n, k in keys), *(aliased(f, n) for n, f in figures.items())]
-    if medians:
-        source, values = _met_by_group(inner, s.other, source, keys, whose, figures, medians)
-        keys = [(n, values[n]) for n in names]
-        rows = exp.select(*(aliased(v, n) for n, v in values.items())).from_(source)
-    else:
-        rows = _read(inner, source, items)
-    rows = rows.group_by(*(k.copy() for _, k in keys))
-    q.reads |= inner.reads
+    rows = _of_each(q, s.other, whose, lambda inner: _coming(inner, having))
     alias = q.names("h")
     on: list[exp.Expr] = [
         exp.EQ(this=col(alias, n), expression=who(q, mine))
         for n, mine in zip(names, s.mine, strict=True)
     ]
-    on.append(_HAVING[having.op](this=value(alias), expression=number(having.value)))
+    value: exp.Expr = col(alias, "v")
+    if isinstance(having, BoundComing):
+        value = come_to(having, alias, range(len(having.figures)))
+    on.append(_HAVING[having.op](this=value, expression=number(having.value)))
     kept = all_of(on)
     assert kept is not None
     return exp.Exists(this=exp.select("1").from_(subquery(rows, alias)).where(kept))
 
 
+def _of_each(
+    q: _Query,
+    plan: Plan,
+    whose: Callable[[_Query], list[tuple[str, exp.Expr]]],
+    figures_of: Callable[[_Query], tuple[dict[str, exp.Expr], list[AggMeasure]]],
+) -> exp.Select:
+    """The rows of `plan` in groups of those `whose` says are of one subject, each group one row of
+    what it is grouped by and its figures, by their names (the medians each a query of its own,
+    _met_by_group)."""
+    inner = _Query(q.names, drop_hidden=q.drop_hidden)
+    source = _rows(inner, plan)
+    keys = whose(inner)
+    figures, medians = figures_of(inner)
+    if medians:
+        source, values = _met_by_group(inner, plan, source, keys, whose, figures, medians)
+        keys = [(n, values[n]) for n, _ in keys]
+        rows = exp.select(*(aliased(v, n) for n, v in values.items())).from_(source)
+    else:
+        items = [*(aliased(k, n) for n, k in keys), *(aliased(f, n) for n, f in figures.items())]
+        rows = _read(inner, source, items)
+    q.reads |= inner.reads
+    return rows.group_by(*(k.copy() for _, k in keys))
+
+
 def _coming(
     q: _Query, having: BoundHaving | BoundComing
-) -> tuple[dict[str, exp.Expr], list[AggMeasure], Callable[[str], exp.Expr]]:
+) -> tuple[dict[str, exp.Expr], list[AggMeasure]]:
     """The figures of a group of rows that what they come to is read from, each by its name in
-    the select of the groups (the medians apart: each a query of its own, _met_by_group), and
-    the number they come to, of that select's alias. One that is computed is compared at the
-    digits a double holds, so that 7 of 100, times 100, is not above 7 (definition table
-    rows_in.made)."""
-    if isinstance(having, BoundHaving):
-        target: exp.Expr | None = None
-        if having.once is not None:
-            value = q.ref(having.column) if having.column is not None else None
-            return {"v": _things(q, having.once, None, value)}, [], lambda alias: col(alias, "v")
-        if having.column is not None:
-            ref = q.ref(having.column)
-            target = who(q, having.column) if having.agg == "count_distinct" else ref
-        read = q.type_of(having.column) if having.column is not None else ""
-        figure = _aggregate(having.agg, target, input_type=read)
-        return {"v": figure}, [], lambda alias: col(alias, "v")
+    the select of the groups, and the medians."""
+    if isinstance(having, BoundComing):
+        return _figures_by_place(q, having.figures)
+    target: exp.Expr | None = None
+    if having.once is not None:
+        value = q.ref(having.column) if having.column is not None else None
+        return {"v": _things(q, having.once, None, value)}, []
+    if having.column is not None:
+        ref = q.ref(having.column)
+        target = who(q, having.column) if having.agg == "count_distinct" else ref
+    read = q.type_of(having.column) if having.column is not None else ""
+    return {"v": _aggregate(having.agg, target, input_type=read)}, []
+
+
+def _figures_by_place(
+    q: _Query, figures: Sequence[TimelessMeasure]
+) -> tuple[dict[str, exp.Expr], list[AggMeasure]]:
+    """The figures of a subject's rows, each named by its place among them (m0, m1), and the
+    medians."""
     q.grouped = True  # a subject of no row is no group
-    of: list[AggMeasure] = [
-        TimelessAgg(name=f"m{i}", measure=m, own=m.filters) for i, m in enumerate(having.figures)
-    ]
-    figures, medians = _figures(q, of)
-    made = having.made
-    if made is None and having.figures[0].agg in ("count", "count_distinct"):
-        return figures, medians, lambda alias: col(alias, "m0")
-    number_of = made or BoundFigure(0)
-    return figures, medians, lambda alias: double_digits(formula_sql(number_of, alias))
+    of = [TimelessAgg(name=f"m{i}", measure=m, own=m.filters) for i, m in enumerate(figures)]
+    return _figures(q, of)
+
+
+def _with_things(q: _Query, n: JoinThings) -> None:
+    """What each row's thing has elsewhere, told of the row where a condition asks it
+    (plan/thing_rows.py)."""
+
+    def of_each(
+        s: SemiJoin,
+        whose: Callable[[_Query], list[tuple[str, exp.Expr]]],
+        figures: Sequence[TimelessMeasure],
+    ) -> exp.Select:
+        return _of_each(q, s.other, whose, lambda inner: _figures_by_place(inner, figures))
+
+    join_things(q, n, of_each)
 
 
 _HAVING = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
@@ -441,8 +469,7 @@ def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
     if k.who is not None:
         return who_shown(q, k.column, k.who, output_type)
     if k.labels is not None:
-        chosen = labelled(k.labels.branches, k.labels.otherwise, lambda c: condition(q, c))
-        return cast(chosen, output_type)
+        return cast(label_chosen(q, k.labels), output_type)
     ref = q.ref(k.column)
     if k.unless is not None:
         return cast(_unless(q, k.unless, ref), output_type)
@@ -682,7 +709,7 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
     below: list[Plan] = []
     node = plan
     while not isinstance(node, Scan | InnerRows | MembershipRows):
-        if not isinstance(node, JoinN1 | JoinPeriods | RowMarks | Filter | Gaps):
+        if not isinstance(node, JoinN1 | JoinPeriods | JoinThings | RowMarks | Filter | Gaps):
             raise Unsupported("plan.unplanned", field=type(node).__name__)
         below.append(node)
         node = node.input
@@ -727,10 +754,17 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
         if days is not None:
             q.days[q.base] = days
     joined: list[JoinN1] = []
+    things: list[JoinThings] = []
     for n in reversed(below):
         if isinstance(n, Gaps):
             own = all_of([_own(q, p) for p in n.among])
             source = _with_gaps(q, source, n, joined, own)
+            for asked in things:  # beside the rows as they are read from here on
+                _with_things(q, asked)
+            continue
+        if isinstance(n, JoinThings):
+            things.append(n)
+            _with_things(q, n)
             continue
         if isinstance(n, RowMarks):
             assert isinstance(node, Scan)

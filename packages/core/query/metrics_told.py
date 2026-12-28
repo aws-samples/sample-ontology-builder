@@ -61,6 +61,7 @@ from core.query.spec import (
     column_leaves,
     condition_columns,
     made_from,
+    things_asked,
 )
 from core.query.written_sql import OVER
 
@@ -426,15 +427,18 @@ def _is_one(
         counted = not metric.divide_by and _counts_rows(
             view, metric.table, metric.aggregation, metric.target_column
         )
-        ours = list(_each([form.condition] if form.condition is not None else []))
+        every = _each([form.condition] if form.condition is not None else [])
+        # (What a thing's rows elsewhere come to is told by none of its own.)
+        ours = [c for c in every if not any(True for _ in things_asked(c))]
         theirs = list(_each(figure[0].filters))
-        if not form.rows_in and _alike(ours, theirs, days):
+        by_their_rows = bool(form.of_things())
+        if not by_their_rows and _alike(ours, theirs, days):
             return alike if counted else None
         if not settled:
             ours, theirs = _met_by_both(ours, theirs)
         elif not theirs:
             return False if counted else None
-        elif form.rows_in:
+        elif by_their_rows:
             return False
         return False if ours and conditions_apart(_all(ours), _all(theirs), days) else None
     if form.kind != "measures" or not figure:

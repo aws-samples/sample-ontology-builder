@@ -1,6 +1,7 @@
-"""A spec refused for the one row a definition keeps of each thing (spec OneRow) is left to a later
-path with no second reading: the code placed it, and the writer of the spec, told that rows are
-not counted so, could only leave the definition out. Synthetic data."""
+"""A spec refused for the one row a definition keeps of each thing (spec OneRow), or for what it
+asks of a row's thing elsewhere (ConditionTree.thing_rows), is left to a later path with no second
+reading: the code placed it, and the writer of the spec, told that rows are not counted so, could
+only leave the definition out. Synthetic data."""
 
 import sys
 from datetime import date
@@ -61,6 +62,26 @@ def test_no_second_reading_is_asked_for(knowledge, kept, period, code):
     spec = {"answerable": True, "measures": [took], "filters": [one, OK]}
     if period is not None:
         spec["period"] = period | {"column": {"table": CHECKS, "column": "done_on"}}
+    left_to_a_later_path(spec, knowledge, code)
+
+
+@pytest.mark.parametrize("either", [False, True])
+def test_nor_of_what_a_rows_thing_has_elsewhere(either):
+    """Of a tool's checks a range of days before each row's own is not planned."""
+    days = {"date": "done_on", "of": {"table": CHECKS, "column": "done_on"}, "start_days": -7}
+    having = {"aggregation": "made", "figures": [{"aggregation": "count"}], "op": ">=", "value": 2}
+    often = {
+        "thing_rows": {"table": CHECKS, "within": "ever", "having": having, "end_days": 0} | days
+    }
+    took = {"table": CHECKS, "aggregation": "sum", "column": "minutes", "label": "minutes"}
+    kept = [{"any_of": [often, OK]}] if either else [often]
+    spec = {"answerable": True, "measures": [took], "filters": kept}
+    left_to_a_later_path(spec, known(**KEY), "plan.unplanned")
+
+
+def left_to_a_later_path(spec: dict, knowledge, code: str) -> None:
+    """That what refuses `spec` is told to no second reading, and the next path answers."""
+    period = spec.get("period")
     engine = Writes([spec])
     given = PathAnswer(status="answered", sql="SELECT 7 AS n", columns=["n"], rows=[["7"]])
     got = answer(

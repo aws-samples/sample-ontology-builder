@@ -46,6 +46,7 @@ from core.query.plan.bound import (
     BoundSpan,
     BoundSquareRoot,
     BoundTable,
+    BoundThingRows,
     BoundTopShare,
     BoundTree,
     FigureOperand,
@@ -211,6 +212,7 @@ _Predicates = (
     BoundPredicate
     | BoundCompared
     | BoundOneRow
+    | BoundThingRows
     | BoundTree
     | InPeriod
     | AnyInPeriod
@@ -363,7 +365,8 @@ class SemiJoin(Part):
     later, its bucket after the row's; over a range, its day within the range after the
     row's date. The `other` plan is the other table's rows as it counts them: its rules
     (I10), its conditions, its period. A row whose key is NULL is neither with rows nor
-    without. `use`: the question's rows, one measure's, or a breakdown into two groups."""
+    without. `use`: the question's rows, one measure's, a breakdown into two groups, or one
+    condition's among others on a row, read beside it (JoinThings)."""
 
     other: Plan
     table: BoundTable
@@ -371,7 +374,7 @@ class SemiJoin(Part):
     mine: tuple[BoundColumn, ...]
     theirs: tuple[BoundColumn, ...]
     present: bool
-    use: Literal["rows", "measure", "breakdown"]
+    use: Literal["rows", "measure", "breakdown", "condition"]
     label: str = ""
     later: BoundLater | None = None
     span: BoundSpan | None = None
@@ -387,7 +390,9 @@ class SemiJoin(Part):
     def __post_init__(self) -> None:
         if not self.mine or len(self.mine) != len(self.theirs):
             _refuse(self, "a subject is tied by as many columns on each side")
-        if self.having is not None and (self.later or self.span or self.inside):
+        by_bucket = self.use == "condition"  # one row for each of a thing's buckets of days
+        of_its_days = self.span or self.inside or (self.later and not by_bucket)
+        if self.having is not None and of_its_days:
             _refuse(self, "what a subject's rows come to is of its rows, not of each row's days")
         node: Any = self.other
         while not isinstance(node, Scan):
@@ -398,6 +403,22 @@ class SemiJoin(Part):
             _refuse(self, "the other rows are the other table's")
         if self.use == "breakdown" and not self.present:
             _refuse(self, "a breakdown by rows elsewhere is of those with rows and those without")
+
+
+@dataclass(frozen=True, kw_only=True)
+class JoinThings(Part):
+    """What the thing each row is of has in other tables, beside the row (definition table
+    cond.thing_rows): for each condition that asks it (`rows`, its one source the place it is
+    written at), the thing's rows there as a SemiJoin reads them, one row for each thing and each
+    bucket of its days (`later`), so that no row is multiplied. Every row stays
+    (plan/thing_rows.py)."""
+
+    input: Plan
+    rows: tuple[SemiJoin, ...]
+
+    def __post_init__(self) -> None:
+        if not self.rows or any(r.use != "condition" or len(r.source) != 1 for r in self.rows):
+            _refuse(self, "what a thing has elsewhere is asked by a condition, each by its place")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1473,6 +1494,7 @@ Plan = (
     | RowMarks
     | JoinN1
     | JoinPeriods
+    | JoinThings
     | Filter
     | Aggregate
     | Project
@@ -1571,13 +1593,13 @@ def consumed(plan: Part) -> frozenset[SpecPath]:
 # The places a tree, a case or labels holds a branch at (definition table cond.tree,
 # expression.case, dim.labels, measure.labels): an alternative's or a complement's
 # condition, numbers compared, a group's figure compared, the one row kept of each thing and
-# each condition it is picked among, a case's branch (its condition, its number) and its
-# otherwise, a label's branch (its condition, its label) and its otherwise. An all_of's
-# conditions are each where the all_of is: at a list's top it is the list written once more,
-# each of its conditions a node's own (conditions.row_conditions).
+# each condition it is picked among, what the thing has elsewhere, a case's branch (its
+# condition, its number) and its otherwise, a label's branch (its condition, its label) and its
+# otherwise. An all_of's conditions are each where the all_of is: at a list's top it is the list
+# written once more, each of its conditions a node's own (conditions.row_conditions).
 _BRANCH = re.compile(
     r"\.(?:any_of|none_of)\[\d+\]"
-    r"|\.(?:compared|figure|one_row)(?=[.\[]|$)"
+    r"|\.(?:compared|figure|one_row|thing_rows)(?=[.\[]|$)"
     r"|\.among\[\d+\]"
     r"|\.case\.branches\[\d+\]\.(?:when|then)(?=[.\[]|$)"
     r"|\.labels\.branches\[\d+\]\.(?:when|label)(?=[.\[]|$)"
@@ -1619,6 +1641,8 @@ def condition_paths(c: BoundCondition, at: SpecPath) -> Iterator[SpecPath]:
         yield f"{at}.one_row"
         for i, inner in enumerate(c.among):
             yield from condition_paths(inner, f"{at}.one_row.among[{i}]")
+    elif isinstance(c, BoundThingRows):
+        yield f"{at}.thing_rows"
     else:
         yield at
 
@@ -1696,7 +1720,7 @@ def read_paths(node: Part) -> Iterator[SpecPath]:
             for i, (figures, _) in enumerate(g.branches):
                 yield from _figure_paths(figures, f"{g.source}.labels.branches[{i}].when")
     for c in roots:
-        if isinstance(c, BoundTree | BoundCompared | BoundOneRow) and c.source:
+        if isinstance(c, BoundTree | BoundCompared | BoundOneRow | BoundThingRows) and c.source:
             yield from condition_paths(c, c.source)
 
 

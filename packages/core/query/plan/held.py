@@ -16,7 +16,9 @@ wrote by hand in their place.
   another number than the definition's is sent back (`altered`), never left out; the classes
   a definition names (kind classes) written where a breakdown stands, as its labels
   (`_with_classes`); a condition decided by the many rows of each thing written as rows
-  elsewhere beside the conditions it stands among (`_with_rows`), and a number made of each
+  elsewhere beside the conditions it stands among (`_with_rows`), where it is one of several
+  that are enough, or what classes are told by, as one of those (ConditionTree.thing_rows), by
+  the rows of the days the question says beside its id (`_days_told`), and a number made of each
   thing's own as the question over a query of each (`_of_each_thing`): each as a question
   writes the same by hand, and where a spec has no place for it so (one of several
   conditions that is enough, another figure beside it) not planned, never counted another
@@ -84,6 +86,7 @@ from core.query.held import (
     DOCUMENT_PREFIX,
     HeldDefinition,
     HeldPart,
+    days_open,
     definition_of,
     held_id,
     names_classes,
@@ -181,7 +184,8 @@ class Placed:
     back: ids no definition holds, ids written where the other kind stands (a figure's as a
     condition), those of classes written in one breakdown with another (`shared`, a month's),
     references written with another number's fields, and ids of those decided by the rows of
-    each thing with nothing said of which days, where the question has a period (`undated`)."""
+    each thing with nothing said of which days, where the question has a period, or told anew of
+    each month, where it names none (`undated`)."""
 
     spec: QuerySpec
     notes: tuple[Note, ...] = ()
@@ -279,15 +283,26 @@ def _altered_said(altered: Sequence[Altered]) -> str:
 
 
 def _undated_said(definitions: Sequence[HeldDefinition]) -> str:
-    said = [f'- {{"definition": "{d.id}"}} (\'{d.term}\'): {d.words}' for d in definitions]
-    return (
+    def said(of: Iterable[HeldDefinition]) -> str:
+        return "\n".join(f'- {{"definition": "{d.id}"}} (\'{d.term}\'): {d.words}' for d in of)
+
+    once, anew = ([d for d in definitions if (d.anew is not None) is x] for x in (False, True))
+    whole = (
         "[held.rows_undated] 대상마다 여러 행을 모아 정하는 조건입니다. 질문이 기간이나 날짜를 "
         "말하고 있어, 그 행이 어느 날의 것인지에 따라 대상이 달라집니다:\n"
-        + "\n".join(said)
+        + said(once)
         + '\n질문이나 위의 말이 정하면 그 id 옆에 "within"을 쓰세요: 질문 기간 안의 행으로 정하면 '
         '"question", 기간과 상관없이 모든 행으로 정하면 "ever". 어느 쪽인지 말하지 않으면 고르지 '
         "말고 clarify로 물으세요."
     )
+    each = (
+        "[held.rows_undated] 날·주·달마다 새로 정해지는 말입니다. 같은 대상도 달마다 다를 수 "
+        "있는데 질문의 스펙에 어느 날의 것인지가 없습니다:\n"
+        + said(anew)
+        + "\n질문이 어느 날이나 달인지 말하면 그것을 period로 쓰고, 달마다의 것을 물으면 그 달의 "
+        "기준(time_grain)을 dimensions에 쓰세요. 말하지 않으면 고르지 말고 clarify로 물으세요."
+    )
+    return "\n".join([*([whole] if once else []), *([each] if anew else [])])
 
 
 # Walking and rewriting a spec.
@@ -343,7 +358,7 @@ def _validated[T: BaseModel](model: T) -> T:
 def _reference(node: Node, definition: str) -> Expression | ConditionTree:
     if isinstance(node, Expression):
         return Expression(definition=definition)
-    return ConditionTree(definition=definition)
+    return ConditionTree(definition=definition, within=getattr(node, "within", None))
 
 
 # Where a held definition stands in a spec, by its id, and what the code expands it into.
@@ -618,6 +633,35 @@ def _says_days(spec: QuerySpec) -> bool:
     )
 
 
+def _days_told(
+    d: HeldDefinition, within: Literal["question", "ever"] | None, at: str, found: _Expanding
+) -> Literal["question", "ever"]:
+    """Which of its rows each thing is told by, where `d` leaves it to the question: those the
+    question says beside the id (`within`, at `at`), else all of them for one that names no day.
+    One that names some says which, and one that names none says of which month what is told anew
+    of each is asked: sent back where it does not (`found.undated`). Said beside the id of one that
+    leaves nothing open, it asks another (`found.altered`)."""
+    if within is not None and not d.undated:
+        found.altered.append(Altered(d.id, at, ("within",)))
+    elif (d.undated and within is None and found.dated) or (d.anew and not found.dated):
+        found.undated.append(d.id)
+    return within or ("question" if found.dated else "ever")
+
+
+def _told_by[T: BaseModel](part: T, days: Literal["question", "ever"]) -> T:
+    """`part` of a definition, each thing it asks of told by its rows of `days`, where it leaves
+    that to the question."""
+
+    def f(at: str, node: Node, tree: bool) -> Node | None:
+        if not isinstance(node, ConditionTree) or node.thing_rows is None:
+            return None
+        rows = node.thing_rows
+        within = {"thing_rows": rows.model_copy(update={"within": days})}
+        return node.model_copy(update=within) if days_open(rows) else node
+
+    return cast(T, _rewritten(part, f))
+
+
 def _with_rows(spec: QuerySpec, held: Mapping[str, HeldDefinition], found: _Expanding) -> QuerySpec:
     """`spec` with each condition decided by the rows of each thing (HeldDefinition.rows_in)
     written as those rows elsewhere, beside the conditions its reference stood among, and its
@@ -626,28 +670,24 @@ def _with_rows(spec: QuerySpec, held: Mapping[str, HeldDefinition], found: _Expa
     whose rows do not come to it, those of no row among them. A reference anywhere else is
     left, and not planned (_expanded). Where the definition does not say of which days the
     rows are, they are all of them for a question that names none; one that does says which
-    beside the id, else it is sent back (`found.undated`)."""
-    dated = _says_days(spec)
+    beside the id, else it is sent back (_days_told)."""
 
     def by_rows(c: Condition | ConditionTree) -> HeldDefinition | None:
         d = held.get(c.definition or "") if isinstance(c, ConditionTree) else None
         return d if d is not None and d.rows_in else None
 
-    def required(d: HeldDefinition, c: ConditionTree, at: str, none: bool) -> list[RowsIn]:
+    def required(
+        d: HeldDefinition, c: ConditionTree, days: Literal["question", "ever"], none: bool
+    ) -> list[RowsIn]:
         found.used.append(d.id)
-        if c.within is not None and not d.undated:
-            found.altered.append(Altered(d.id, at, ("within",)))
-        elif c.within is None and d.undated and dated:
-            found.undated.append(d.id)
         said = ({"within": c.within} if c.within else {}) | ({"none_of": True} if none else {})
         mark = Narrowed(tag=d.tag(), said=said)
-        days = c.within or ("question" if dated else "ever")
         return [
             r.model_copy(
                 update={
                     "narrowed": mark,
                     "present": r.present is not none,
-                    "within": days if r.within == "question" and r.period is None else r.within,
+                    "within": days if days_open(r) else r.within,
                 }
             )
             for r in d.rows_in
@@ -660,9 +700,10 @@ def _with_rows(spec: QuerySpec, held: Mapping[str, HeldDefinition], found: _Expa
         if isinstance(c, Condition):
             return c
         if (d := by_rows(c)) is not None:
-            rows += required(d, c, at, none=False)
+            days = _days_told(d, c.within, at, found)
+            rows += required(d, c, days, none=False)
             own = None if d.condition is None else _expanded(d.condition, held, (d.id,))
-            return None if own is None else _tagged_tree(own, d.tag())
+            return None if own is None else _tagged_tree(_told_by(own, days), d.tag())
         if c.all_of:
             kept = [left(x, f"{at}.all_of[{i}]", rows) for i, x in enumerate(c.all_of)]
             if all(a is b for a, b in zip(kept, c.all_of, strict=True)):
@@ -672,7 +713,9 @@ def _with_rows(spec: QuerySpec, held: Mapping[str, HeldDefinition], found: _Expa
         inside = c.none_of[0] if len(c.none_of) == 1 else None
         d = by_rows(inside) if inside is not None else None
         if d is not None and d.condition is None and len(d.rows_in) == 1:
-            rows += required(d, cast(ConditionTree, inside), f"{at}.none_of[0]", none=True)
+            one = cast(ConditionTree, inside)
+            days = _days_told(d, one.within, f"{at}.none_of[0]", found)
+            rows += required(d, one, days, none=True)
             return None
         return c
 
@@ -850,17 +893,19 @@ def _without_classes(dimensions: list[Dimension]) -> list[Dimension]:
     return [
         d
         if d.held is None
-        else Dimension(table=d.table, label=d.label, definition=split_tag(d.held)[0])
+        else Dimension(
+            table=d.table, label=d.label, definition=split_tag(d.held)[0], within=d.within
+        )
         for d in dimensions
     ]
 
 
 def _with_classes(
-    dimensions: list[Dimension], held: Mapping[str, HeldDefinition], found: _Expanding
+    dimensions: list[Dimension], held: Mapping[str, HeldDefinition], found: _Expanding, at: str
 ) -> list[Dimension]:
-    """`dimensions` with each reference to a definition's classes the labels it names, shown
-    as the reference says. A column the classes are told by, written with it, says no more
-    than they do; another breakdown written in the same place (a month's) is sent back,
+    """`dimensions` (the spec's `at`) with each reference to a definition's classes the labels it
+    names, shown as the reference says. A column the classes are told by, written with it, says no
+    more than they do; another breakdown written in the same place (a month's) is sent back,
     never left out."""
     if not any(d.definition for d in dimensions):
         return dimensions
@@ -877,12 +922,15 @@ def _with_classes(
             continue
         told_by = {c for b in named.labels.branches for c in condition_columns(b.when)}
         own = {"column": "", "via": []} if (d.table, d.column) in told_by else {}
-        alone = Dimension(table=d.table, label=d.label, definition=d.definition)
+        alone = Dimension(table=d.table, label=d.label, definition=d.definition, within=d.within)
         if d.model_copy(update=own) != alone:
             found.shared.append(d.definition)
             continue
         found.used.append(named.id)
-        out[i] = Dimension(table=d.table, label=d.label, labels=named.labels, held=named.tag())
+        labels = _told_by(named.labels, _days_told(named, d.within, f"{at}[{i}]", found))
+        out[i] = alone.model_copy(
+            update={"definition": None, "labels": labels, "held": named.tag()}
+        )
     return out
 
 
@@ -909,6 +957,8 @@ def _tagged_tree(inside: Condition | ConditionTree, tag: str) -> ConditionTree:
 
 @dataclass
 class _Expanding:
+    # Whether the question names some days, or tells them apart (_says_days).
+    dated: bool = False
     unknown: list[str] = field(default_factory=list)
     misplaced: list[str] = field(default_factory=list)
     shared: list[str] = field(default_factory=list)
@@ -937,14 +987,17 @@ def _expanded(
                 raise HeldRefused("held.unknown", definition=node.definition)
             found.misplaced.append(node.definition)
             return node
-        if d.rows_in:
+        if d.rows_in or (found is None and d.undated):
             # Decided by many rows, it is no condition of one: of several one of which is
-            # enough, or of a branch, a spec has no rows elsewhere (_with_rows).
+            # enough, or of a branch, a spec has no rows elsewhere (_with_rows). And what another
+            # definition is told by says nothing of which days its rows are of.
             raise Unsupported("plan.unplanned", field=at)
         if found is not None:
-            if isinstance(node, ConditionTree) and node.within is not None:
-                found.altered.append(Altered(d.id, at, ("within",)))
             found.used.append(d.id)
+            if isinstance(node, ConditionTree):
+                days = _days_told(d, node.within, at, found)
+                whole = _told_by(cast(ConditionTree, _expansion(d, held, seen)), days)
+                return whole.model_copy(update={"within": node.within})
         return _expansion(d, held, seen)
 
     return _rewritten(value, f)
@@ -1085,10 +1138,12 @@ def placed(
 
     def chosen(node: Expression | ConditionTree, d: HeldDefinition) -> bool:
         """Whether a person chose the way to the definition's things from the rows counted
-        (join_choice.apply): it is theirs, no part of the definition, and stays."""
+        (join_choice.apply): it is theirs, no part of the definition, and stays. But where the
+        rows of each thing tell it, which of them it was told by is read again (_days_told)."""
         starts = {via[0] for _, _, via in _routes_in(node)}
         joins = snapshot.joins if snapshot is not None else ()
-        if not any(j.id in starts and j.child_table != d.table for j in joins):
+        by_theirs = any(j.id in starts and j.child_table != d.table for j in joins)
+        if not by_theirs or d.of_things():
             return False
         return _by_no_way(node) == _by_no_way(expanded(d, held))
 
@@ -1136,6 +1191,7 @@ def placed(
         raise HeldRefused("held.gone", definition=gone[0])
     if beside is not None:
         spec = beside(spec)
+    found.dated = _says_days(spec)
     out = _of_each_thing(_with_rows(spec, held, found), held)
     # An outer aggregation can only read the inner result, never a source table.
     rows = out.over or out
@@ -1149,7 +1205,8 @@ def placed(
         return _with_calculations(measures, held, found, at)
 
     def divided(dimensions: list[Dimension]) -> list[Dimension]:
-        return _with_classes(dimensions, held, found)
+        inner = out.over is not None and dimensions is out.over.dimensions
+        return _with_classes(dimensions, held, found, "over.dimensions" if inner else "dimensions")
 
     out = _parts_rewritten(_parts_rewritten(out, "measures", bind), "dimensions", divided)
     out = cast(QuerySpec, _expanded(out, held, (), found))
@@ -1242,8 +1299,9 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
                 x.columns.op,
                 ("column", b.table, b.column, tuple(b.via)),
             )
-        if x.figure is not None:
-            return ("figure", x.figure.model_dump_json())
+        for name in ("figure", "one_row", "thing_rows"):
+            if (leaf := getattr(x, name)) is not None:
+                return (name, leaf.model_dump_json())
         kind = "all_of" if x.all_of else "any_of" if x.any_of else "none_of"
         return _group(kind, [canonical(c) for c in x.items])
     if x.definition is not None:
@@ -1755,7 +1813,7 @@ def _held_shapes(held: Mapping[str, HeldDefinition]) -> list[_Held]:
         # A calculation over many rows, a condition decided by them, and classes with the rows
         # of each, are no figure or condition of a row a question writes for them: it may well
         # divide its own way.
-        many = d.kind in ("measures", "classes") or d.rows_in
+        many = d.kind in ("measures", "classes") or d.of_things()
         if not d.whole or many or d.id != definition_of(d.id):
             continue
         try:

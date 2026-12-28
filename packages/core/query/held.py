@@ -16,7 +16,10 @@ A word decided by what the many rows of one thing come to ("a press is overworke
 runs add up to more than 1000 hours") is a condition on the things (`rows_in`, beside a
 `condition` of the thing's own row, or without one), and a number made of each thing's own
 ("the average of each press's total hours") is measures over a query of each (`over`): the
-structures a question writes for the same, so that they are computed as it is.
+structures a question writes for the same, so that they are computed as it is. Where it is one of
+two that are enough, or what the classes are told by, it stands among the conditions of the
+thing's row (ConditionTree.thing_rows), and may be told anew of each day, week or month of the
+thing: of which, no definition can say, for the rows a question counts do (`anew`).
 
 A document may say from which day on it counts rows so, and nothing of those before
 ("it applies to every booking made from 1 May 2031"): that day stands beside what is computed
@@ -61,6 +64,7 @@ from core.query.spec import (
     Labels,
     Measure,
     RowsIn,
+    things_asked,
 )
 
 # A conversation's definition's id: this prefix and its hash.
@@ -121,6 +125,13 @@ class Since(BaseModel):
         return self.rows.model_copy(update={"op": "<"})
 
 
+def days_open(rows: RowsIn) -> bool:
+    """Whether which days the rows a thing is told by are of is left to the question: they are not
+    all of them, nor of days of their own, nor those of each day, week or month it is told anew of
+    (definition table held.things, held.anew)."""
+    return rows.within == "question" and rows.period is None and rows.date is None
+
+
 class HeldDefinition(BaseModel):
     """A person's definition of a word, held (module doc): a figure computed on each row of
     `table`, the rows of it a condition keeps (`condition`, `rows_in`, both where there are
@@ -176,7 +187,7 @@ class HeldDefinition(BaseModel):
             # Which rows are all the others is not known while one of its classes has no limit.
             or (self.open_classes and (self.labels is None or self.labels.otherwise is not None))
             # Whose day it is, the thing's or each of its many rows', is not told.
-            or (self.since is not None and (self.over is not None or bool(self.rows_in)))
+            or (self.since is not None and (self.over is not None or bool(self.of_things())))
         ):
             raise PydanticCustomError("held_kind", "a held definition is the kind it holds")
         session = self.id.startswith(SESSION_PREFIX) and not self.id.startswith(RESERVED_PREFIXES)
@@ -206,11 +217,22 @@ class HeldDefinition(BaseModel):
         one = (self.figure, self.condition, self.labels, self.over)
         return [*(x for x in one if x is not None), *self.rows_in, *self.measures]
 
+    def of_things(self) -> list[RowsIn]:
+        """What it asks of the rows each thing has elsewhere: all of it held (`rows_in`), or one
+        condition among others, or among those of its classes (ConditionTree.thing_rows)."""
+        return [*self.rows_in, *things_asked([self.condition, self.labels])]
+
     @property
     def undated(self) -> bool:
         """Whether it is decided by the rows of each thing and does not say of which days: a
         question of a period has to."""
-        return any(r.within == "question" and r.period is None for r in self.rows_in)
+        return any(map(days_open, self.of_things()))
+
+    @property
+    def anew(self) -> Literal["day", "week", "month"] | None:
+        """Of each of which it is told of a thing anew, by the thing's rows of that one alone
+        (definition table held.anew); None: once."""
+        return next((r.grain for r in self.of_things() if r.date and r.of is None), None)
 
     def digest(self) -> str:
         """Of its structure: a definition corrected keeps its id, not its digest. One class of
@@ -418,10 +440,13 @@ def reference(
     of one that names classes, the id of the rows of each too (`every`: held_in), of one
     without a limit as of any: what is asked for it is the code's (open_classes.needs)."""
     shown: dict[str, Any] = {"definition": held.id, "reads": held.kind, "table": held.table}
-    if held.rows_in:
-        shown["by_rows_of"] = list(dict.fromkeys(r.table for r in held.rows_in))
+    if rows := held.of_things():
+        by = "by_rows_of" if held.rows_in else "told_by_rows_of"
+        shown[by] = list(dict.fromkeys(r.table for r in rows))
         if held.undated:
             shown["within"] = ["question", "ever"]
+        if held.anew is not None:
+            shown["anew"] = held.anew
     if held.over is not None:
         shown["of_each"] = [f"{d.table}.{d.column}" for d in held.over.dimensions]
     if held.not_in_it:

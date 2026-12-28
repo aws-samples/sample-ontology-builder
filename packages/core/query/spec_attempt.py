@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any
 
 from core.analysis.athena import QueryResult
 from core.knowledge.identifiers import canonical_tables
-from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot
 from core.query import open_classes, period_coverage, value_gaps
 from core.query.age_reference import age_reference
@@ -412,7 +411,7 @@ def read_held(
             if beside.unsettled and not may_tell_rows:
                 return HeldReading(spec, refused=beside.refused())
             if found.undated:
-                return HeldReading(spec, refused=_undated(snapshot, held[found.undated[0]]))
+                return HeldReading(spec, refused=_undated(held[found.undated[0]]))
             if found.altered:
                 # A document's number computed another way than it says: no figure of a spec,
                 # which refers to it or does not. A later path writes its own query, told its
@@ -497,11 +496,16 @@ def _of_this_question(
     return [m for m in found if word_key(m.term) in read_by]
 
 
-def _undated(snapshot: KnowledgeSnapshot, d: HeldDefinition) -> tuple[str, dict[str, Any]]:
-    """Why a question of a period is not counted by a definition decided by the rows of each
-    thing (HeldDefinition.undated): neither says of which days those rows are."""
-    rows = dict.fromkeys(table_label(snapshot, r.table) for r in d.rows_in)
-    return "held.rows_undated", {"term": d.term, "rows": ", ".join(rows)}
+# Of a definition told anew of each: which one the question means.
+_ANEW = {"day": "held.anew_day", "week": "held.anew_week", "month": "held.anew_month"}
+
+
+def _undated(d: HeldDefinition) -> tuple[str, dict[str, Any]]:
+    """Why nothing is counted by a definition decided by the rows of each thing where which days
+    those rows are of is left to say (Placed.undated): of a question of a period, the period's or
+    all of them; of one told anew each day, week or month, which. Said of the word, as the person
+    knows it: the table those rows stand in is a name they were never told."""
+    return "held.rows_undated" if d.anew is None else _ANEW[d.anew], {"term": d.term}
 
 
 @dataclass(frozen=True)

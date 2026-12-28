@@ -411,9 +411,24 @@ class BoundOnce:
     mixed: bool
 
 
+@dataclass(frozen=True)
+class BoundThingRows:
+    """What a condition asks of the thing a row is of (definition table cond.thing_rows): that the
+    thing has, or has not, such rows in another table, or that what they come to is so much. `rows`
+    is read as a rows_in's are, whatever else is asked of the counted row; those of one bucket of
+    the thing's days alone where they are read `later` (thing_rows.bucket: 0 buckets after the
+    row's own date, the same one). Its figures are always of `made`, one of a column too. `rows` has
+    the place the spec writes the condition at; of a row of no thing nothing is known."""
+
+    rows: BoundRowsIn
+    # Where the spec writes it, when it is a list's own condition (nodes.read_paths).
+    source: SpecPath = ""
+
+
 # A condition on each row (definition table cond.tree): on a column of the row, a number
-# computed on the row compared, that it is the one row kept of its thing, or a tree of them.
-BoundCondition = BoundPredicate | BoundCompared | BoundOneRow | BoundTree
+# computed on the row compared, that it is the one row kept of its thing, what the thing it is of
+# has elsewhere, or a tree of them.
+BoundCondition = BoundPredicate | BoundCompared | BoundOneRow | BoundThingRows | BoundTree
 
 
 @dataclass(frozen=True)

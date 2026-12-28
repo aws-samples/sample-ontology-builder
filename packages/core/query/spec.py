@@ -1017,6 +1017,19 @@ def one_rows(value: object) -> Iterator[OneRow]:
             yield from one_rows(x)
 
 
+def things_asked(value: object) -> Iterator[RowsIn]:
+    """What each condition on the thing a row is of asks (thing_rows) that a spec, or a part of one,
+    writes, wherever it does."""
+    if isinstance(value, ConditionTree) and value.thing_rows is not None:
+        yield value.thing_rows
+    if isinstance(value, BaseModel):
+        for name in type(value).model_fields:
+            yield from things_asked(getattr(value, name))
+    elif isinstance(value, list):
+        for x in value:
+            yield from things_asked(x)
+
+
 def with_columns[T](
     value: T,
     read: Callable[[str, str, list[str]], tuple[str, str, Sequence[str]]],
@@ -1024,8 +1037,9 @@ def with_columns[T](
 ) -> T:
     """A condition, a tree of them, a number computed on the row or labels, with each column of
     the row they read (its table, its name and the joins named to it) as `read` has it. The one
-    row kept of each thing is found as its table is: what it is picked by is that table's own.
-    `told`: how those of a definition placed in it are read, where that is otherwise."""
+    row kept of each thing is found as its table is: what it is picked by is that table's own. Of
+    what is asked of the thing a row is of only the date of the row its days are counted from is
+    the row's. `told`: how those of a definition placed in it are read, where that is otherwise."""
 
     def found(x: BaseModel) -> BaseModel | None:
         if told is not None and getattr(x, "held", None) is not None:
@@ -1033,6 +1047,9 @@ def with_columns[T](
         if isinstance(x, OneRow):
             table, _, via = read(x.table, x.each[0], x.via)
             return x.model_copy(update={"table": table, "via": list(via)})
+        if isinstance(x, ConditionTree) and x.thing_rows is not None:
+            own = with_columns(x.thing_rows.of, read)
+            return x.model_copy(update={"thing_rows": x.thing_rows.model_copy(update={"of": own})})
         if not isinstance(x, Condition | ColumnRef | Mapped):
             return None
         table, column, via = read(x.table, x.column, x.via)
@@ -1196,12 +1213,16 @@ class ConditionTree(BaseModel):
     )
     # The one row kept of each thing (OneRow), of a definition the code placed.
     one_row: SkipJsonSchema[OneRow | None] = Field(default=None, exclude_if=_unset)
+    # That the thing the row is of has such rows elsewhere, or rows that come to so much (RowsIn),
+    # as one condition among others (definition table cond.thing_rows): what puts a thing in a
+    # class by its own rows, or keeps it by either of two of them. Of a definition the code placed.
+    thing_rows: SkipJsonSchema[RowsIn | None] = Field(default=None, exclude_if=_unset)
     # The rows a condition a person defined in this conversation keeps, by its id
     # (query/held.py): expanded by the code as Expression.definition is.
     definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
     # Beside one decided by the rows of each thing that does not say of which days they are
     # (HeldDefinition.undated): those of the question's period, or all there are. Shown to the
-    # model only while such a one is.
+    # model only while such a one is; kept on the tree the code expands it into (`held`).
     within: SkipJsonSchema[Literal["question", "ever"] | None] = Field(
         default=None, exclude_if=_unset
     )
@@ -1210,7 +1231,7 @@ class ConditionTree(BaseModel):
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
-    def _one_node(self) -> Self:
+    def _one_node(self, info: ValidationInfo) -> Self:
         kinds = [
             bool(self.all_of),
             bool(self.any_of),
@@ -1220,6 +1241,7 @@ class ConditionTree(BaseModel):
             self.figure is not None,
             self.definition is not None,
             self.one_row is not None,
+            self.thing_rows is not None,
         ]
         if sum(kinds) != 1:
             raise PydanticCustomError(
@@ -1227,8 +1249,10 @@ class ConditionTree(BaseModel):
                 "a condition tree node is one of all_of, any_of, none_of, compared, columns, "
                 "figure, definition",
             )
-        if self.within is not None and self.definition is None:
+        if self.within is not None and self.definition is None and self.held is None:
             raise PydanticCustomError("condition_within", "within is said beside a definition")
+        if self.thing_rows is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("thing_rows_server_only", "thing_rows is server-issued")
         return self
 
     @property
@@ -1239,10 +1263,11 @@ class ConditionTree(BaseModel):
 
 def condition_leaves(
     c: Condition | ConditionTree,
-) -> Iterator[Condition | NumbersCompared | ColumnsCompared | MeasureCompare | OneRow]:
+) -> Iterator[Condition | NumbersCompared | ColumnsCompared | MeasureCompare | OneRow | RowsIn]:
     """Every leaf of a condition (itself, when it is one), in order: a held definition not
     yet expanded holds none, and the conditions a row kept of each thing is picked among
-    (OneRow.among) are that leaf's own, not conditions on the row."""
+    (OneRow.among), or that the rows its thing has elsewhere hold (thing_rows), are that
+    leaf's own, not conditions on the row."""
     if isinstance(c, Condition):
         yield c
     elif c.compared is not None:
@@ -1253,6 +1278,8 @@ def condition_leaves(
         yield c.figure
     elif c.one_row is not None:
         yield c.one_row
+    elif c.thing_rows is not None:
+        yield c.thing_rows
     else:
         for inner in c.items:
             yield from condition_leaves(inner)
@@ -1619,13 +1646,20 @@ class Dimension(BaseModel):
     # reads the spec (plan/held.placed), never compiled as written. Its schema is the model's
     # only while one is shown (intent.tool_spec), so a request without one is as before.
     definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+    # Beside one whose classes are told by the rows of each thing, as beside a condition's
+    # (ConditionTree.within).
+    within: SkipJsonSchema[Literal["question", "ever"] | None] = Field(
+        default=None, exclude_if=_unset
+    )
     # "<id>@<digest>" on a breakdown the code expanded from one. Never the model's.
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
-    def _blank_by_the_code(self, info: ValidationInfo) -> Self:
+    def _said_of_it(self, info: ValidationInfo) -> Self:
         if self.blank and (info.context or {}).get("model"):
             raise PydanticCustomError("blank_server_only", "blank is server-issued")
+        if self.within is not None and self.definition is None and self.held is None:
+            raise PydanticCustomError("dimension_within", "within is said beside a definition")
         return self
 
 

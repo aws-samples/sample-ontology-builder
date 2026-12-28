@@ -59,6 +59,18 @@ KO = {
     # combined (definition table rows_in.made).
     "having.of_rows": "{condition}인 행의 {figure}",
     "having.made": "{left} {op} {right}",
+    # What a condition on a row asks of the thing the row is of (definition table cond.thing_rows).
+    "thing.comes_to": "같은 {subject}의 {when}{other}에서 {figure} {op} {value}",
+    "thing.same_day": "같은 날 ",
+    "thing.same_week": "같은 주 ",
+    "thing.same_month": "같은 달 ",
+    "thing.later_day": "{n}일 뒤 ",
+    "thing.later_week": "{n}주 뒤 ",
+    "thing.later_month": "{n}달 뒤 ",
+    "thing.unknown": (
+        "{column}이(가) 비어 있는 행이 있다면 {other}에 무엇이 있는지 알 수 없어, 그것을 묻는 "
+        "조건에 맞는 쪽에도 아닌 쪽에도 넣지 않았습니다."
+    ),
     # The one row kept of each thing where no order says which (definition table cond.one_row).
     "one_row.once": "{measure}: {each}이(가) 같은 행은 한 번만 셌습니다.",
     "one_row.once_per_group": (
