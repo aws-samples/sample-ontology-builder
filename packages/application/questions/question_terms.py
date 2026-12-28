@@ -394,6 +394,14 @@ def _offered(
     return found
 
 
+def still_asked(turn: Question) -> bool:
+    """Whether a question back is there for its asker to answer, as they are served it
+    (answer_scope): neither withheld nor served without what it asked."""
+    if turn.withheld:
+        return False
+    return not turn.projection_scope or _asked_back([(turn, turn)]) != []
+
+
 def _asked_back(replies: Iterable[tuple[Question, Question]]) -> list[Clarification]:
     """The question back each reply answers."""
     return [

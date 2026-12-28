@@ -258,6 +258,8 @@ An answer stored before a member's scope narrowed may hold data the member may n
 
 For an answer withheld for its data the screen shows: "The data you may see changed after this was answered, so its answer is not shown. Ask a project owner if you need it." For one withheld for a document it shows "This answer cannot be shown now.", which does not say that there is a document. A redacted copy is never stored. The stored answer is unchanged, so restoring the scope or the grant shows it again. A member can also ask the question again, and it is answered with what the member may read now.
 
+A question that asked back is answered with what it asked and what the member replied, so both are given to the model. Where the member may no longer see one of the questions back, the last or one before it, no model is given any of them. The question ends with "The question that was asked back could not be found.", as for one that never was, and the member can ask it again.
+
 A conversation with the knowledge chat is sent to the model again with each message. So it is listed, opened and continued only while its person may read all it was answered with. A conversation kept before this was recorded is closed to members kept to part of the data.
 
 :::caution

@@ -75,7 +75,12 @@ from application.questions.question_store import (
     update,
     with_progress,
 )
-from application.questions.question_terms import TermLearning, answered_words, as_offered
+from application.questions.question_terms import (
+    TermLearning,
+    answered_words,
+    as_offered,
+    still_asked,
+)
 from application.questions.scoped_sql import Billed, later_sql
 from application.questions.verified_examples import (
     Asker,
@@ -536,7 +541,8 @@ class QuestionRunner(TermLearning, NewestData):
             log.exception("run failed")
             crashed = True
             # Recorded, not raised: a retried question would run its query twice.
-            finished = {"status": "failed", "error": str(error)[:1000]}
+            why = error.detail if isinstance(error, Refused) else str(error)
+            finished = {"status": "failed", "error": why[:1000]}
             # What it spent before it failed is kept with the failure (_answer's Spent).
             # Beside its error, not as an answer: every reader still reads it as a failure.
             spent = getattr(error, SPENT, None)
@@ -1051,6 +1057,15 @@ class QuestionRunner(TermLearning, NewestData):
             raise Refused(
                 409, "답변에 사용한 자료의 버전이나 판단이 바뀌었습니다. 다시 질문해 주세요."
             )
+        # One that asked back within more than its person may see now, the last of them or one
+        # before it, is not there to answer (question_intake.replied, where the reply comes after
+        # that). A model is told what each asked and what they replied, which was read by what it
+        # asked: "yes" says that, and says nothing without it.
+        if not all(
+            still_asked(within_scope(asked, scope, names))
+            for _, asked in self._replies(question, snapshot)
+        ):
+            raise LookupError("되물은 질문을 찾을 수 없습니다.")
         from application.questions.join_selection import selected_spec
 
         selected_relationship = selected_spec(question, turns, snapshot)

@@ -20,7 +20,7 @@ from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import InMemoryQuestionRepository, Question, TermAnswer
 from application.questions.scoped_sql import Billed
 from core.query.answer import answer
-from core.query.firewall import EVERYTHING
+from core.query.firewall import EVERYTHING, visible
 from core.query.path import Path as LaterPath
 from core.query.path import PathAnswer
 
@@ -81,6 +81,8 @@ class Talk:
     """One question and the replies to what it asks back, each as the runner answers it: its
     writer writes `specs` in turn; `direct`, the model's SQL behind it."""
 
+    scope = EVERYTHING  # what its asker may see as it is asked
+
     def __init__(self, language="en", *specs, reader=None, direct=False, run=None, known=None):
         self.known, self.question = known or post(language), SAID[language][3]
         self.writer, self.reader = Writes(*specs), reader or Reader()
@@ -97,7 +99,7 @@ class Talk:
             translate=lambda *_: {"sql": "SELECT 1"},
             direct=direct,
         )
-        self.runner.snapshot = lambda *_: self.known
+        self.runner.snapshot = lambda *_: visible(self.known, self.scope)
         self.runner.relations = lambda *_: lambda name: name
         later = [LaterPath("direct", self._by_sql)] if direct else []
         self.runner.later = lambda *_args, **_options: later
@@ -139,7 +141,7 @@ class Talk:
         )
         self.store.put(asked)
         made = self.runner._answered(
-            asked, EVERYTHING, None, Stop("p", asked.id, lambda: False), Billed()
+            asked, self.scope, None, Stop("p", asked.id, lambda: False), Billed()
         )
         self.store.put(self.store.get("p", asked.id).model_copy(update=made))
         self.last = made
