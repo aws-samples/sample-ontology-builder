@@ -384,7 +384,9 @@ def _dated_by_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozen
             for c in [*measure.filters, *spec.filters]
         ):
             bounded.append(index)
-    every_one_held = periods_said(None, spec) and not unheld(snapshot, None, spec)
+    # An end by itself that may be one is asked about where the periods are looked for, before this.
+    lost = unheld(snapshot, None, spec)
+    every_one_held = periods_said(None, spec) and not (lost.periods or lost.figures)
     return frozenset(own if bounded == own or (bounded and every_one_held) else ())
 
 

@@ -1417,6 +1417,9 @@ def _spec_path(
     # was meant, as one for what is said of a definition's rows does (restated_rows), so it
     # takes no other check's turn (`which_spent`).
     periods_sent = False
+    # The ends by themselves it was asked of, whether each is a period of the question's: written
+    # so again, it is.
+    asked_ends: set[period_coverage.End] = set()
     sides_told: list[period_coverage.OneSided] = []
     sides_asked: Authored | None = None
     dated_by: QuerySpec | None = None  # the one whose periods the readings after it are of
@@ -1634,8 +1637,11 @@ def _spec_path(
                     if asking is not None:
                         result.spec = spec
                         return _asked_back(result, state.snapshot, asking)
-        # Asked of a definition (own_asked) and written the same again: the first left out nothing.
-        same_again = bool(own_asked) and state.why == SENT_BACK and state.written == spec
+        # Asked of a definition (own_asked), or of a period's other end (asked_ends), and written
+        # the same again: the first left out nothing.
+        same_again = (
+            bool(own_asked or asked_ends) and state.why == SENT_BACK and state.written == spec
+        )
         state = replace(state, written=spec)
         # Kept with the answer this reading gives (a reading doubted keeps its own copy).
         result.written = spec
@@ -1851,7 +1857,10 @@ def _spec_path(
                     "untold=%d restricting=%d held=%d misbound=%d unkept=%d unmoved=%d apart=%d",
                     json.dumps(lost, ensure_ascii=False),
                     json.dumps(
-                        [*(undated.periods if undated else ()), *(r.label for r in rates)],
+                        [
+                            *((*undated.periods, *dict(undated.ends)) if undated else ()),
+                            *(r.label for r in rates),
+                        ],
                         ensure_ascii=False,
                     ),
                     len(told_lost),
@@ -1934,6 +1943,7 @@ def _spec_path(
                 )
                 quotes_sent = quotes_sent or bool(quotes_lost)
                 periods_sent = periods_sent or bool(undated)
+                asked_ends |= {end for _, end in undated.ends} if undated else set()
                 apart_sent = apart_sent or bool(apart)
                 sides_told += rates
                 sides_asked = authored if rates and len(repairs) == 1 else None
@@ -2070,7 +2080,9 @@ def _spec_path(
         if not authored.replayed:
             spec = as_carried(question, spec)
         if not authored.replayed and (
-            unheld := period_coverage.still_unheld(state.snapshot, question, spec, sides_told)
+            unheld := period_coverage.still_unheld(
+                state.snapshot, question, spec, sides_told, asked_ends
+            )
         ):
             # Read again, and still no date holds a period the question states, or a figure
             # made of two is of it on the other side alone: not answered here, for its figures

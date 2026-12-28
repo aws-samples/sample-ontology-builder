@@ -304,11 +304,6 @@ UNHELD = {
         ),
         ["3월"],
     ),
-    "all that came before the next month": (
-        "3월 가입자 수는?",
-        _spec(["3월"], _count("가입자", _on("signup_on", "<", "2026-04-01")), time_sense="period"),
-        ["3월"],
-    ),
     "a metric of every day": ("3월 매출은?", _spec(["3월"], SALES | {"label": "매출"}), ["3월"]),
     "rows of every day": ("3월 가입자 수는?", _spec(["3월"], _count("가입자")), ["3월"]),
     "rows of every day for each of two months": (
@@ -392,6 +387,196 @@ def test_a_period_lost_by_a_later_reading_is_told_as_the_first_s_is():
     found, given = _asked(question, nowhere, dropped)
     assert not found.rows and [f.kind for f in found.fallthrough] == ["period.unheld"]
     assert len(given) == 3 and told in given[2]
+
+
+# An end by itself that may be all a period asks, or the period with its other end left out: the
+# question, the period's words, the end, the condition, and what its rows come to.
+BEFORE_APRIL = _on("signup_on", "<", "2026-04-01")
+END_OF_MARCH = (date(2026, 3, 31), "till")
+ALONE: dict[str, tuple[str, str, Any, dict, str]] = {
+    "a month, ko": ("3월까지 가입한 회원 수는?", "3월까지", END_OF_MARCH, BEFORE_APRIL, "3"),
+    "a month, ja": ("3月までに登録した会員は何人?", "3月まで", END_OF_MARCH, BEFORE_APRIL, "3"),
+    "a quarter, en": (
+        "How many members had signed up by the end of Q2?",
+        "by the end of Q2",
+        (date(2026, 6, 30), "till"),
+        _on("signup_on", "<", "2026-07-01"),
+        "5",
+    ),
+    "a quarter, ko": (
+        "2분기까지 가입한 회원 수는?",
+        "2분기까지",
+        (date(2026, 6, 30), "till"),
+        _on("signup_on", "<", "2026-07-01"),
+        "5",
+    ),
+    "a year, en": (
+        "How many members had signed up by the end of 2025?",
+        "by the end of 2025",
+        (date(2025, 12, 31), "till"),
+        _on("signup_on", "<", "2026-01-01"),
+        "1",
+    ),
+    "a year, ja": (
+        "2025年までに登録した会員は何人?",
+        "2025年まで",
+        (date(2025, 12, 31), "till"),
+        _on("signup_on", "<", "2026-01-01"),
+        "1",
+    ),
+    # A year's last month and its first are said by the year alone, whichever way they are written.
+    "the last month of a year, ko": (
+        "12월까지 가입한 회원 수는?",
+        "12월까지",
+        (date(2025, 12, 31), "till"),
+        _on("signup_on", "<", "2026-01-01"),
+        "1",
+    ),
+    "the last month of a year by its last day, ja": (
+        "12月までに登録した会員は何人?",
+        "12月まで",
+        (date(2025, 12, 31), "till"),
+        _on("signup_on", "<=", "2025-12-31"),
+        "1",
+    ),
+    "the first month of a year, ko": (
+        "작년 1월부터 가입한 회원 수는?",
+        "작년 1월부터",
+        (date(2025, 1, 1), "from"),
+        _on("signup_on", ">=", "2025-01-01"),
+        "5",
+    ),
+    "the first quarter of a year, en": (
+        "How many members have signed up since Q1 of last year?",
+        "since Q1 of last year",
+        (date(2025, 1, 1), "from"),
+        _on("signup_on", ">=", "2025-01-01"),
+        "5",
+    ),
+    "the first day of a year, ja": (
+        "昨年1月1日から登録した会員は何人?",
+        "昨年1月1日から",
+        (date(2025, 1, 1), "from"),
+        _on("signup_on", ">", "2024-12-31"),
+        "5",
+    ),
+}
+ALONE_ASKED = " 없이 적어 "
+
+
+@pytest.mark.parametrize("shape", ALONE)
+def test_an_end_by_itself_is_answered_when_written_so_again(shape):
+    """ "Until March" is written right as before April 1, and so is March, its first day left out:
+    its writer is asked which, once, and the same again is what was asked (the review of
+    2026-12-27: each such question was refused, however often it was written right)."""
+    question, words, end, condition, count = ALONE[shape]
+    written = _spec([words], _count("가입자", condition), time_sense="period")
+    assert unheld(SNAPSHOT, question, written) == Unheld(ends=((words, end),))
+    found, given = _asked(question, written)
+    assert (found.status, found.rows, found.fallthrough) == ("answered", [[count]], [])
+    told = repair(Unheld(ends=((words, end),)))
+    assert [told in g for g in given] == [False, True] and "계산에 없습니다" not in given[1]
+    of = "까지" if end[1] == "till" else "부터"
+    assert _said(found) == [f"가입자: signup_on이(가) {end[0]}{of}인 행으로 계산했습니다."]
+    # The first reading left out nothing, and no condition of the question was missing from it.
+    codes = {n.code for n in found.notes}
+    assert not codes & {"sent_back.condition_dropped", "answer.retried_sent_back"}
+
+
+def test_what_is_told_of_an_end_by_itself_says_its_rows_and_how_the_other_end_is_written():
+    till, since = (
+        repair(Unheld(ends=((words, (day, side)),)))
+        for words, day, side in (
+            ("3월까지", date(2026, 3, 31), "till"),
+            ("1월부터", date(2026, 1, 1), "from"),
+        )
+    )
+    assert till == (
+        "이 스펙은 질문의 '3월까지'을(를) 시작 없이 적어 2026-03-31까지의 모든 행을 셉니다. "
+        "질문이 그날까지의 모든 행을 물었으면 이 조건을 그대로 두고, 그 기간의 행만 물었으면 "
+        "그 시작을 >=로 더 적으세요."
+    )
+    assert since == (
+        "이 스펙은 질문의 '1월부터'을(를) 끝 없이 적어 2026-01-01부터의 모든 행을 셉니다. "
+        "질문이 그날부터의 모든 행을 물었으면 이 조건을 그대로 두고, 그 기간의 행만 물었으면 "
+        "그 끝을 <=로 더 적으세요."
+    )
+
+
+@pytest.mark.parametrize(
+    ("question", "words", "left_out", "whole", "count", "days"),
+    [
+        ("3월 가입자 수는?", "3월", ("<", "2026-04-01"), MARCH, "2", "2026-03-01~2026-03-31"),
+        ("3月の登録者数は?", "3月", ("<", "2026-04-01"), MARCH, "2", "2026-03-01~2026-03-31"),
+        (
+            "How many signed up in Q4 of last year?",
+            "Q4 of last year",
+            ("<=", "2025-12-31"),
+            _on("signup_on", "between", ["2025-10-01", "2025-12-31"]),
+            "1",
+            "2025-10-01~2025-12-31",
+        ),
+        (
+            "작년 12월 가입자 수는?",
+            "작년 12월",
+            ("<=", "2025-12-31"),
+            _on("signup_on", "between", ["2025-12-01", "2025-12-31"]),
+            "1",
+            "2025-12-01~2025-12-31",
+        ),
+    ],
+)
+def test_the_other_end_of_a_period_is_written_when_asked_of_it(
+    question, words, left_out, whole, count, days
+):
+    alone = _spec([words], _count("가입자", _on("signup_on", *left_out)), time_sense="period")
+    found, given = _asked(question, alone, _spec([words], _count("가입자", whole)))
+    assert found.rows == [[count]] and [ALONE_ASKED in g for g in given] == [False, True]
+    assert _said(found) == [f"가입자: signup_on이(가) {days}인 행으로 계산했습니다."]
+    assert "answer.retried_sent_back" in {n.code for n in found.notes}
+
+
+def test_an_end_by_itself_is_not_answered_where_no_one_asked_of_it():
+    """The reading told that no date holds the period writes one, and the one asked of an end
+    writes another: which was meant is not known, and there is no reading left to ask."""
+    question = "3월까지 가입한 회원 수는?"
+
+    def read(*conditions: dict) -> QuerySpec:
+        return _spec(["3월까지"], _count("가입자", *conditions))
+
+    before, later = read(BEFORE_APRIL), read(_on("signup_on", "<", "2026-05-01"))
+    for first, again in ((read(), before), (before, later), (before, read())):
+        found, given = _asked(question, first, again)
+        assert len(given) == 2 and not found.rows
+        assert [f.kind for f in found.fallthrough] == ["period.unheld"]
+        assert "(3월까지)" in found.message
+    # Told on a later reading, as a period no date holds is, it has a reading more to say so.
+    nowhere = read(MARCH, _on("no_such_column", "=", "1"))
+    found, given = _asked(question, nowhere, before)
+    assert found.rows == [["3"]] and [ALONE_ASKED in g for g in given] == [False, False, True]
+
+
+def test_a_figure_of_every_date_beside_an_end_by_itself_is_answered_once_that_is_confirmed():
+    """Neither has a time of its own, and one no date at all: read by the period the other holds,
+    as beside a month of its own (settle)."""
+    question = "3월까지 가입한 회원과 전체 회원 수는?"
+    figures = _count("3월까지 가입", BEFORE_APRIL), _count("전체")
+    found, given = _asked(question, _spec(["3월까지"], *figures, time_sense="period"))
+    assert found.rows == [["3", "5"]] and [ALONE_ASKED in g for g in given] == [False, True]
+    assert _said(found) == [
+        "3월까지 가입: signup_on이(가) 2026-03-31까지인 행으로 계산했습니다.",
+        "전체: 날짜 조건 없이 계산했습니다.",
+    ]
+
+
+def test_the_words_of_the_period_may_be_others_when_it_is_written_again():
+    question = "올해 3월까지 가입한 회원 수는?"
+    found, given = _asked(
+        question,
+        _spec(["3월까지"], _count("가입자", BEFORE_APRIL)),
+        _spec(["올해 3월까지"], _count("3월까지 가입자", BEFORE_APRIL)),
+    )
+    assert found.rows == [["3"]] and len(given) == 2
 
 
 def test_a_period_is_not_looked_for_while_a_definition_of_it_is_written_again():
@@ -2406,6 +2591,161 @@ def test_two_periods_open_at_an_end_are_held_by_rows_kept_apart(form, language):
     question, quotes = said_so[language]
     found, given = _asked(question, _spec(quotes, *measures, **more))
     assert (found.status, found.rows, len(given)) == ("answered", rows, 1)
+
+
+BEFORE_APRIL_ORDERED = _on("ordered_on", "<", "2026-04-01", of=ORDERS)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        # Of every row, of the rows a thing has in a table, within the groups counted again, and
+        # of rows kept apart.
+        {"measures": [_count("가입자")], "filters": [BEFORE_APRIL]},
+        {"measures": [_count("회원", rows_in=[_ordering(True, BEFORE_APRIL_ORDERED)])]},
+        {
+            "measures": [{"aggregation": "avg", "table": "over", "column": "m0", "label": "평균"}],
+            "over": {
+                "measures": [_count("가입자", BEFORE_APRIL)],
+                "dimensions": [{"table": MEMBERS, "column": "grade", "label": "등급"}],
+            },
+        },
+        {"measures": [_count("회원")], "filters": [{"any_of": [BEFORE_APRIL, SINCE_JUNE]}]},
+        # By the hour a day begins with, a month kept as text, and a year.
+        {"measures": [_count("전화", _on("called_at", "<", "2026-04-01 00:00:00"))]},
+        {"measures": [_count("가입자", _on("joined_ym", "<", "202604"))]},
+    ],
+)
+def test_an_end_by_itself_is_asked_of_however_its_rows_are_kept(written):
+    known = _kept_otherwise()
+    known.tables[0].columns += [column("joined_ym", "string", "code")]
+    spec = _spec(["3월까지"], *written.pop("measures"), **written)
+    asked = unheld(known, None, spec)
+    assert asked == Unheld(ends=(("3월까지", END_OF_MARCH),))
+    assert not unheld(known, None, spec, {END_OF_MARCH})
+    # Of that end alone.
+    others = {(date(2025, 3, 31), "till"), (END_OF_MARCH[0], "from")}
+    assert unheld(known, None, spec, others) == asked
+
+
+def test_no_one_is_asked_of_an_end_that_says_no_period_or_has_another():
+    since = _on("signup_on", ">=", "2026-03-01")
+    until = _on("signup_on", "<=", "2026-03-31")
+    for held in ([since, BEFORE_APRIL], [until], [MARCH]):
+        assert not unheld(SNAPSHOT, None, _spec(["3월까지"], _count("가입자", *held)))
+    # Said by the day they end before; and by neither of the two, which no date holds.
+    assert not unheld(SNAPSHOT, None, _spec(["4월 전"], _count("가입자", BEFORE_APRIL)))
+    for other in ("5월까지", "8月まで", "through 2024", "2025년 3월까지"):
+        lost = unheld(SNAPSHOT, None, _spec([other], _count("가입자", BEFORE_APRIL)))
+        assert lost == Unheld((other,)), other
+    # Held by the figure beside it, whose name says no period.
+    both = _count("3월", MARCH), _count("누적", BEFORE_APRIL)
+    assert not unheld(SNAPSHOT, None, _spec(["3월"], *both))
+
+
+def test_an_end_by_itself_is_said_by_its_day_the_one_beside_it_and_what_each_is_of():
+    def ends(quotes: Sequence[str], *conditions: dict, **more: Any) -> tuple:
+        return unheld(SNAPSHOT, None, _spec([*quotes], _count("가입자", *conditions, **more))).ends
+
+    before, since = _on("signup_on", "<", "2026-01-01"), _on("signup_on", ">=", "2026-01-01")
+    last, first = (date(2025, 12, 31), "till"), (date(2026, 1, 1), "from")
+    for quote in ("2025년까지", "2025년 12월까지", "12月まで", "until Q4", "12월 31일까지"):
+        assert ends([quote], before) == ((quote, last),), quote
+    # The day beside it says it too: "before January", and "after December".
+    assert ends(["1월 이전"], before) == (("1월 이전", last),)
+    for quote in ("1월부터", "1月1日から", "since Q1", "12월 이후", "after Q4"):
+        assert ends([quote], since) == ((quote, first),), quote
+    # With the year said, or by a day of its own, the end is the period's as any is.
+    until = _on("signup_on", "<=", "2025-12-31")
+    for quote, end in (
+        ("2025년까지", until),
+        ("2025년 12월까지", until),
+        ("2026년 1월부터", since),
+    ):
+        assert not unheld(SNAPSHOT, None, _spec([quote], _count("가입자", end))), quote
+    for quote in ("2025년 11월까지", "11月まで", "until Q3"):
+        assert not ends([quote], before) and not ends([quote], until), quote
+    assert not ends(["7월부터"], since) and not ends(["2월부터"], since)
+    # Of two ends, each is that of the period it is said by.
+    ordered = {"rows_in": [_ordering(True, BEFORE_APRIL_ORDERED)]}
+    assert ends(["12월까지", "3월까지"], before, **ordered) == (
+        ("12월까지", last),
+        ("3월까지", END_OF_MARCH),
+    )
+
+
+def test_a_figure_named_by_its_period_is_asked_of_an_end_of_its_own():
+    """Beside one of the month itself: each period it is named by is one of its words, asked of
+    once; and another it is named by that no date of it holds is told as before."""
+    question = "3월 가입자와 3월까지의 가입자 수는?"
+    march, till = _count("3월 가입자", MARCH), _count("3월까지의 가입자", BEFORE_APRIL)
+    written = _spec(["3월", "3월까지"], march, till)
+    assert unheld(SNAPSHOT, question, written) == Unheld(ends=(("3월까지", END_OF_MARCH),))
+    found, given = _asked(question, written)
+    assert found.rows == [["2", "3"]] and [g.count(ALONE_ASKED) for g in given] == [0, 1]
+    assert _said(found) == [
+        "3월 가입자: signup_on이(가) 2026-03-01~2026-03-31인 행으로 계산했습니다.",
+        "3월까지의 가입자: signup_on이(가) 2026-03-31까지인 행으로 계산했습니다.",
+    ]
+    # One of a month no date of it holds is told beside it; written so again, it is not answered.
+    may = _count("5월 가입자", BEFORE_APRIL)
+    question = "3월까지의 가입자와 5월 가입자 수는?"
+    lost = unheld(SNAPSHOT, question, _spec(["3월까지", "5월"], till, may))
+    assert lost == Unheld(("5월",), ("5월 가입자",), ends=(("3월까지", END_OF_MARCH),))
+    absent, asked = repair(lost).split("\n")
+    assert absent == repair(Unheld(("5월",))) and asked.count("'3월까지'") == 1
+    found, _ = _asked(question, _spec(["3월까지", "5월"], till, may))
+    assert not found.rows and "(5월)" in found.message
+    # Named by both, it is told of the one and asked of the other, held by the figure beside it.
+    both = _count("5월과 3월까지의 가입자", BEFORE_APRIL)
+    lost = unheld(SNAPSHOT, None, _spec(["5월", "3월까지"], march, both))
+    assert lost == Unheld(("5월",), ("5월과 3월까지의 가입자",), ends=(("3월까지", END_OF_MARCH),))
+    # Two that end so in two years are each asked of, by what names each.
+    before = _on("signup_on", "<", "2025-04-01")
+    question = "3월까지와 작년 3월까지의 가입자 수는?"
+    years = [_count("3월까지", BEFORE_APRIL), _count("작년 3월까지", before)]
+    written = _spec(["3월까지", "작년 3월까지"], *years)
+    assert unheld(SNAPSHOT, question, written).ends == (
+        ("3월까지", END_OF_MARCH),
+        ("작년 3월까지", (date(2025, 3, 31), "till")),
+    )
+    found, given = _asked(question, written)
+    assert found.rows == [["3", "0"]] and [g.count(ALONE_ASKED) for g in given] == [0, 2]
+
+
+@pytest.mark.parametrize(
+    ("question", "words"),
+    [
+        ("전체 회원 중 3월까지 가입한 회원의 비율은?", "3월까지"),
+        ("What share of all members had signed up by the end of Q1?", "by the end of Q1"),
+        ("全会員のうち3月までに登録した会員の割合は?", "3月まで"),
+    ],
+)
+def test_a_share_of_an_end_by_itself_is_asked_of_both_at_once(question, words):
+    """Whether that is the period, and whether the other figure is of every date."""
+    written = _spec([words], _count("그때까지", BEFORE_APRIL), EVERY, RATE)
+    found, given = _asked(question, written)
+    assert found.rows == [["3", "5", "0.6"]]
+    assert [(ALONE_ASKED in g, ASKED_ABOUT in g) for g in given] == [(False, False), (True, True)]
+    assert _said(found) == [
+        "그때까지: signup_on이(가) 2026-03-31까지인 행으로 계산했습니다.",
+        "전체: 날짜 조건 없이 계산했습니다.",
+    ]
+
+
+def test_a_metric_over_another_of_an_end_by_itself_is_asked_of_both_at_once():
+    """Its own conditions are of the first alone: written so again, it is the sales until then
+    over every order. Of every row, it is answered."""
+    question = "3월까지의 객단가는?"
+    per_order = {"metric": PER_ORDER.id, "label": "객단가"}
+    alone = _spec(["3월까지"], per_order | {"filters": [BEFORE_APRIL_ORDERED]})
+    found, given = _asked(question, alone, known=OVER_KNOWN)
+    assert not found.rows and [f.kind for f in found.fallthrough] == ["period.unheld"]
+    assert [(ALONE_ASKED in g, OVER_ASKED in g) for g in given] == [(False, False), (True, True)]
+    of_all = _spec(["3월까지"], per_order, filters=[BEFORE_APRIL_ORDERED])
+    for first in (alone, of_all):
+        found, given = _asked(question, first, of_all, known=OVER_KNOWN)
+        assert (found.rows, len(given)) == ([["65.0"]], 2)
 
 
 def test_a_day_written_with_its_month_by_name_is_that_day():

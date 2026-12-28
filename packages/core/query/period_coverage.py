@@ -19,6 +19,13 @@ answer says which days it counted. A figure beside others that no date keeps may
 of time ("and all members"): it is answered, said to be of every date, unless its own name says a
 period its dates do not hold ("March sales").
 
+An end by itself may be all a period asks, or the period with its other end left out: `< 2026-04-01`
+is "until March" written right, and March without its first day. So is one on the first or the last
+day of a year, which the year says ("since January", "until December"). The writer is told which
+rows those are and asked which of the two it is, once, and what it writes so again is answered
+(Unheld.ends; the review of 2026-12-27: "until March" was refused, however often it was written
+right). Of the others ("until March" by its last day) the answer says which days it counted.
+
 A figure made of two (a rate, a change, a difference) is of the period only where both are of the
 rows it is asked of: the share of grade G in March's sign-ups, the month left out below, reads as
 March's grade G sign-ups in all members, and only the question says which. One of the two without
@@ -55,7 +62,7 @@ edition") is no date and no number of theirs.
 import calendar
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -112,17 +119,24 @@ _UNITS: tuple[tuple[Callable[[date], int], Callable[[int], set[int]], int], ...]
 )
 
 
+# An end by itself: every row there is from a day on, or till it.
+End = tuple[date, Literal["from", "till"]]
+
+
 @dataclass(frozen=True)
 class Unheld:
     """The periods of the question that the dates of no figure hold, and the figures named by one
-    that their own dates do not. And those that are a metric over another, for what is told."""
+    that their own dates do not. And those that are a metric over another, for what is told. Apart
+    from both, the periods an end by itself may be (`ends`), each with that end: "until March" is
+    before April 1, and so is March with its first day left out."""
 
     periods: tuple[str, ...] = ()
     figures: tuple[str, ...] = ()
     over: tuple[str, ...] = ()
+    ends: tuple[tuple[str, End], ...] = ()
 
     def __bool__(self) -> bool:
-        return bool(self.periods or self.figures)
+        return bool(self.periods or self.figures or self.ends)
 
 
 @dataclass(frozen=True)
@@ -167,9 +181,10 @@ _Time = tuple[date, str, date, str]
 class _Dates:
     """What dates keep a figure's rows by: whether any does, the numbers its days are said by, the
     times they are of (the first and the last day, or the one an open end is said by), those that
-    run till now (`since`, their first days), the days themselves, and the times each column keeps
-    (_times); and the words that keep them by a value of no number ("March"), and those the
-    question names beside its periods."""
+    run till now (`since`, their first days), the days themselves, the ends by themselves that may
+    be a period none of those is (`alone`, by the numbers that would say it), and the times each
+    column keeps (_times); and the words that keep them by a value of no number ("March"), and
+    those the question names beside its periods."""
 
     dated: bool = False
     numbers: set[int] = field(default_factory=set)
@@ -177,6 +192,7 @@ class _Dates:
     ends: set[date] = field(default_factory=set)
     since: set[date] = field(default_factory=set)
     days: set[date] = field(default_factory=set)
+    alone: dict[End, set[int]] = field(default_factory=dict)
     times: dict[_Place, frozenset[_Time]] = field(default_factory=dict)
     words: set[str] = field(default_factory=set)
     named: set[str] = field(default_factory=set)
@@ -210,6 +226,22 @@ class _Dates:
             or any(not _numbered(*span) for span in self.spans)
             or any(all(_written_by(day) & rest for day in time) for time in times)
         )
+
+    def end_of(self, quote: str) -> End | None:
+        """The end by itself that may be a period these do not `hold`: "until March" of rows before
+        April 1. March may be written so too, its first day left out."""
+        return next(
+            (
+                end
+                for end, numbers in sorted(self.alone.items())
+                if _Dates(dated=True, numbers=numbers).hold(quote)
+            ),
+            None,
+        )
+
+    def may_hold(self, quote: str, beside: AbstractSet[int] = frozenset()) -> bool:
+        """Whether these hold a period, or have an end by itself that may be it."""
+        return self.hold(quote, beside) or self.end_of(quote) is not None
 
     @property
     def bounded(self) -> bool:
@@ -245,34 +277,58 @@ def periods_said(question: str | None, spec: QuerySpec) -> list[str]:
     return [s.quote for s in spec.stated if s.kind == "period" and said_in(s.quote, question)]
 
 
-def unheld(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec) -> Unheld:
+def unheld(
+    snapshot: KnowledgeSnapshot,
+    question: str | None,
+    spec: QuerySpec,
+    asked_ends: Collection[End] = (),
+) -> Unheld:
     """The periods of the question the spec's dates do not hold. None of one whose period is every
     figure's (relative_days checks it), of one that answers nothing, and of one that lists no
-    period of the question."""
+    period of the question. An end by itself is the period where its writer was asked of that end
+    (`asked_ends`, Unheld.ends) and wrote it again."""
     asked = periods_said(question, spec)
     if not asked or not _each_its_own(spec):
         return Unheld()
     whole, kept = _figures(snapshot, spec, question, asked)
     numbers = {n for quote in asked for n in _numbers_said(quote)}
     measures = (spec.over or spec).measures
+    may_be: list[tuple[str, End]] = []
 
-    def held(place: int, quote: str, beside: AbstractSet[int]) -> bool:
-        """Whether a figure's own dates hold a period, or those of one it is made of, `beside`
-        the numbers of its name ("1월, 2월, 3월 가입자")."""
-        of = comes_to(measures, place)
-        return whole.hold(quote, beside) or any(kept[i].hold(quote, beside) for i in of)
+    def held(quote: str, beside: AbstractSet[int], by: Collection[_Dates]) -> bool:
+        """Whether some dates hold a period, or have an end by itself that may be it: put with
+        `may_be` unless its writer was asked of it."""
+        if any(d.hold(quote, beside) for d in by):
+            return True
+        ends = [end for d in by if (end := d.end_of(quote)) is not None]
+        if ends and not any(end in asked_ends or (quote, end) in may_be for end in ends):
+            may_be.append((quote, ends[0]))
+        return bool(ends)
 
     def lost(place: int, figure: Measure) -> bool:
+        """Whether a figure is named by a period that neither its own dates nor those of one it
+        is made of hold, beside the numbers of its name ("1월, 2월, 3월 가입자")."""
         # The figures a definition is computed of are named by it, not by what is asked of it.
         if "#" in (tag_of(figure) or ""):
             return False
         beside = _numbers_said(figure.label)
-        return any(_names(figure.label, q) and not held(place, q, beside) for q in asked)
+        own = [whole, *(kept[i] for i in comes_to(measures, place))]
+        return bool([q for q in asked if _names(figure.label, q) and not held(q, beside, own)])
 
+    # The figures first: an end is the period that names the figure of it.
+    figures = tuple(figure.label for place, figure in enumerate(measures) if lost(place, figure))
     return Unheld(
-        tuple(q for q in asked if not any(d.hold(q, numbers) for d in (whole, *kept.values()))),
-        tuple(figure.label for place, figure in enumerate(measures) if lost(place, figure)),
+        tuple(q for q in asked if not held(q, numbers, [whole, *kept.values()])),
+        figures,
         tuple(m.label for m in measures if _divided_by(snapshot, m) is not None),
+        # One said within the words of another ("3월" in "3월까지") is asked of once.
+        tuple(
+            (quote, end)
+            for quote, end in may_be
+            if not any(
+                end == other and quote != words and _names(words, quote) for words, other in may_be
+            )
+        ),
     )
 
 
@@ -316,7 +372,7 @@ def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
             lost = [
                 q
                 for q in asked
-                if kept[of].hold(q, numbers)
+                if kept[of].may_hold(q, numbers)
                 and not kept[beside].hold(q)
                 and not any(_names(name, q) for name in called)
             ]
@@ -329,7 +385,8 @@ def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
     for place, over in _over(snapshot, spec, question, asked).items():
         if over.share and whole.bounded:
             continue
-        if lost := [q for q in asked if over.above.hold(q, numbers) and not over.under.hold(q)]:
+        of_first = [q for q in asked if over.above.may_hold(q, numbers)]
+        if lost := [q for q in of_first if not over.under.may_hold(q)]:
             label, kind = measures[place].label, "share" if over.share else "rate"
             found.append(OneSided(label, tuple(lost), over.below.label, True, place, kind))
     return found
@@ -535,15 +592,20 @@ def _as_written(was: Measure, now: Measure, *but: str) -> bool:
 
 
 def still_unheld(
-    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec, told: Sequence[OneSided]
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    spec: QuerySpec,
+    told: Sequence[OneSided],
+    asked_ends: Collection[End] = (),
 ) -> tuple[str, ...]:
     """The periods (or the figures named by one) a reading does not hold when it is to answer:
-    those no date of it does; else those of a figure made of two that is of them on one side alone
-    and was not `told` of so. Written again as it was told of, it is what was asked: but for a
-    metric over another thing, which is written as two where that other is of every date."""
-    lost = unheld(snapshot, question, spec)
+    those no date of it does; those an end by itself may be, where its writer was not asked of it
+    (`asked_ends`); else those of a figure made of two that is of them on one side alone and was
+    not `told` of so. Written again as it was told of, it is what was asked: but for a metric over
+    another thing, which is written as two where that other is of every date."""
+    lost = unheld(snapshot, question, spec, asked_ends)
     if lost or not told:
-        return lost.periods or lost.figures
+        return lost.periods or lost.figures or tuple(q for q, _ in lost.ends)
     sides = one_sided(snapshot, question, spec)
     return next((s.periods for s in sides if s.kind == "rate" or not s.asked_in(told)), ())
 
@@ -592,8 +654,26 @@ def said(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = No
 
 
 def repair(found: Unheld) -> str:
-    """What the model is told of the periods its dates do not hold: of a metric over another, that
-    a condition of the figure is the numerator's alone."""
+    """What the model is told of the periods its dates do not hold, and of those an end by itself
+    may be."""
+    told = [_absent_repair(found)] if found.periods or found.figures else []
+    return "\n".join([*told, *(_end_repair(quote, *end) for quote, end in found.ends)])
+
+
+def _end_repair(quote: str, day: date, side: Literal["from", "till"]) -> str:
+    """Of an end by itself: the rows it keeps, and the two questions it may be. Which was asked is
+    its writer's to read."""
+    of, other, op = ("까지", "시작", ">=") if side == "till" else ("부터", "끝", "<=")
+    return (
+        f"이 스펙은 질문의 '{quote}'을(를) {other} 없이 적어 {day}{of}의 모든 행을 셉니다. "
+        f"질문이 그날{of}의 모든 행을 물었으면 이 조건을 그대로 두고, 그 기간의 행만 물었으면 "
+        f"그 {other}을 {op}로 더 적으세요."
+    )
+
+
+def _absent_repair(found: Unheld) -> str:
+    """Of those no date holds: of a metric over another, that a condition of the figure is the
+    numerator's alone."""
     words = [f"'{q}'" for q in found.periods or found.figures]
     where = "질문이 말한 기간이" if found.periods else "이름에 기간이 있는 다음 측정에 그 기간이"
     return (
@@ -1241,8 +1321,9 @@ def _times(kept: _Ends) -> frozenset[_Time]:
 
 def _count(found: _Dates, kept: _Ends) -> None:
     """The numbers and the times of one column's ends. An end by itself is said by its own day or
-    by the one beside it ("after 1992", from 1993-01-01), except of rows that end before a day:
-    before 2026-04-01 is every row there was till then, and no month of March."""
+    by the one beside it ("after 1992", from 1993-01-01). But for rows that end before a day:
+    before 2026-04-01 is every row there was till then, and no month of March; and for a year's
+    first or last day, which its year says, and no month. Those may be the period yet (`alone`)."""
     found.days |= kept.first | kept.last
     for clock in (*kept.starts.values(), *kept.stops.values()):
         hour, minute = map(int, clock.split(":"))
@@ -1257,11 +1338,18 @@ def _count(found: _Dates, kept: _Ends) -> None:
     for day in kept.first:
         found.numbers |= _numbers(day, None) | _numbers(None, day - _DAY)
         found.ends |= {day, day - _DAY}
+        if _whole(day, None, 12):
+            found.alone[day, "from"] = _written_by(day) | _written_by(day - _DAY)
     for day in kept.last:
         found.numbers |= _numbers(day + _DAY, None)
         found.ends.add(day + _DAY)
+        said = _numbers(None, day)
+        if _whole(None, day, 12):
+            found.alone[day, "till"] = said | _written_by(day) | _written_by(day + _DAY)
+        elif day in kept.before:
+            found.alone[day, "till"] = said
         if day not in kept.before:
-            found.numbers |= _numbers(None, day)
+            found.numbers |= said
             found.ends.add(day)
 
 
