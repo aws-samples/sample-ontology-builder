@@ -188,7 +188,21 @@ def subquery(query: exp.Query, alias: str) -> exp.Subquery:
 
 
 def render(tree: exp.Expr) -> str:
+    """`tree` as Trino SQL. sqlglot reads LOG10(x) and LOG(10, x) as one function and writes the
+    second, which the engine works out as one natural logarithm divided by another:
+    2.9999999999999996 of 1000, so that of what is 3 or more it is left out. It is written LOG10."""
+    if any(_of_ten(log) for log in tree.find_all(exp.Log)):
+        tree = exp.Paren(this=tree.copy())  # one that is the whole of it has a place too
+        for log in list(tree.find_all(exp.Log)):
+            if _of_ten(log):
+                log.replace(exp.Anonymous(this="LOG10", expressions=[log.expression]))
+        tree = tree.this
     return tree.sql(dialect=DIALECT)
+
+
+def _of_ten(log: exp.Log) -> bool:
+    base = log.this
+    return isinstance(base, exp.Literal) and base.name == "10" and log.expression is not None
 
 
 class Names:

@@ -10,6 +10,8 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.tokens import TokenType
 
+from core.sqltree import render
+
 
 def at_most(sql: str, rows: int) -> str:
     """`sql` returning at most its first `rows` rows. A query that already reads no more
@@ -40,7 +42,7 @@ def at_most(sql: str, rows: int) -> str:
         # Set on the query itself, a set operation too: sqlglot's .limit() would wrap a
         # UNION in a subquery.
         query.set("limit", exp.Limit(expression=exp.Literal.number(rows)))
-    return query.sql(dialect="trino")
+    return render(query)
 
 
 def _count(limit: exp.Expression) -> int | None:
@@ -128,4 +130,4 @@ def _counted(query: exp.Query) -> str:
     )
     if ctes is not None:
         counted.set("with_", ctes)
-    return counted.sql(dialect="trino")
+    return render(counted)

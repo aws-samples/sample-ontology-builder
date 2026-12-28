@@ -681,6 +681,9 @@ def test_it_is_of_the_rows_a_person_may_read():
     places = {t.id: (t.database, t.name) for t in KNOWN.tables}
     kept = restricted_sql(sql, places, restrictions(KNOWN, rows)[0])
     assert _ran(loaded(KNOWN, ROWS), kept) == [(3, 2)]
+    # The function the compiler wrote, for them as for everyone: LOG(10, x) of 1000 is under 3.
+    assert "LOG10(" in sql and kept.count("LOG10(") == sql.count("LOG10(")
+    assert "LOG(10" not in kept
 
 
 # ---- what it is not made of ------------------------------------------------------------

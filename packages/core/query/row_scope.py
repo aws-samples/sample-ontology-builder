@@ -34,7 +34,7 @@ from sqlglot import exp
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.names_said import Names, names_said
-from core.sqltree import read_instead
+from core.sqltree import read_instead, render
 
 
 @dataclass(frozen=True)
@@ -468,7 +468,7 @@ def restricted_sql(
         table = by_name.get((node.db.lower(), node.name.lower()))
         if table is not None:
             read_instead(kept_rows(table), node)
-    return tree.sql(dialect="trino")
+    return render(tree)
 
 
 def rows_stored(rows: Sequence[RowScope]) -> list[dict[str, object]]:

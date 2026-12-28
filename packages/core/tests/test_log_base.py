@@ -7,6 +7,8 @@ from datetime import date
 from pathlib import Path as FilePath
 
 import pytest
+import sqlglot
+from sqlglot import exp
 
 from core.analysis.athena import QueryResult
 from core.knowledge.document_definitions import DocumentDefinition
@@ -22,8 +24,10 @@ from core.query.log_base import (
     written_bases,
 )
 from core.query.notes import KO
+from core.query.row_cap import at_most
 from core.query.spec import Expression
 from core.query.told_parts import Told
+from core.sqltree import render
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_query import SNAPSHOT, FakeModel
@@ -47,6 +51,38 @@ from test_query import SNAPSHOT, FakeModel
 )
 def test_a_log_is_unbased_only_where_its_base_is_not_written(formula, unbased):
     assert unbased_log(formula) is unbased
+
+
+@pytest.mark.parametrize(
+    ("written", "again"),
+    [
+        ("SELECT LOG10(b) FROM t", "SELECT LOG10(b) FROM t"),
+        ("SELECT LOG(10, b) FROM t", "SELECT LOG10(b) FROM t"),
+        ("SELECT LOG10(LOG10(b) + 1) FROM t", "SELECT LOG10(LOG10(b) + 1) FROM t"),
+        ("SELECT a FROM t WHERE LOG10(b) >= 3", "SELECT a FROM t WHERE LOG10(b) >= 3"),
+        # Of another base, of none written, and of one a column gives: as they are.
+        ("SELECT LOG(2, b), LOG2(b), LN(b) FROM t", "SELECT LOG(2, b), LOG(2, b), LN(b) FROM t"),
+        ("SELECT LOG(a, b), LOG(b) FROM t", "SELECT LOG(a, b), LOG(b) FROM t"),
+        ("SELECT LOG(10.5, b) FROM t", "SELECT LOG(10.5, b) FROM t"),
+    ],
+)
+def test_a_logarithm_of_ten_is_written_again_as_the_one_the_engine_has(written, again):
+    """Trino's LOG(10, 1000) is one natural logarithm divided by another, 2.9999999999999996, and
+    its LOG10(1000) is 3: read and written again, LOG10 became the other."""
+    tree = sqlglot.parse_one(written, read="trino")
+    before = tree.sql(dialect="trino")
+    assert render(tree) == again
+    assert tree.sql(dialect="trino") == before  # what was given is not changed
+
+
+def test_a_logarithm_that_is_all_there_is_is_written_so_too():
+    [log] = sqlglot.parse_one("SELECT LOG10(b) FROM t", read="trino").find_all(exp.Log)
+    assert render(log) == "LOG10(b)"
+
+
+def test_a_capped_query_keeps_its_logarithm():
+    sql = "SELECT a, LOG10(b) AS s FROM t WHERE LOG10(b) >= 3 ORDER BY 2 DESC"
+    assert " ".join(at_most(sql, 5).split()) == f"{sql} LIMIT 5"
 
 
 def test_the_bases_are_read_from_the_sql_s_functions_in_order_of_first_use():
