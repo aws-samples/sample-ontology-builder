@@ -28,15 +28,14 @@ export default {
     descriptionHint:
       '何を知りたいかを書いておくと、同僚がこのプロジェクトを理解しやすくなります。あとで変更できます。',
     languages: 'ナレッジの言語',
-    languagesHint:
-      '分析が名前・説明・別名を書く言語です。意味は一度だけ分析し、他の言語は同じナレッジの翻訳として持ちます。画面の言語は各自で選びます。',
+    languagesHint: '指標や概念の名前と説明を、選んだ言語で用意します。画面の言語は各自で選べます。',
     languageRequired: '言語を1つ以上選択してください。',
     languageAll: 'すべて (韓国語・英語・日本語)',
     languageKo: '韓国語',
     languageEn: '英語',
     languageJa: '日本語',
     baseLocked:
-      '分析は最初に決めた基本言語({{language}})で書き続けます。選んだ言語はその知識から作り、画面の言語に合わせて表示します。',
+      '分析は最初に決めた基本の言語 ({{language}}) のままで、選んだ言語に訳した文も用意します。',
     nextTitle: '作成したあとは',
     next: {
       connect: {

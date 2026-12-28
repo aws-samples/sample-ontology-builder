@@ -797,8 +797,12 @@
   padding: 0;
   border: 0;
 }
+/* Said as the name and the description are: one size, one left edge with them. */
 .project-language-fields legend {
   margin-bottom: 10px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 .project-language-fields label,
 .project-language-options {
@@ -810,7 +814,9 @@
   flex-wrap: wrap;
   gap: 12px 24px;
 }
-.project-language-fields input {
+.project-language-fields input,
+.project-transcribe-field input {
+  margin: 0;
   accent-color: var(--brand);
 }
 

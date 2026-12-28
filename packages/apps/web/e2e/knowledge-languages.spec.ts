@@ -80,3 +80,30 @@ for (const selected of [
     }
   });
 }
+
+test('the languages of a project are asked in the size and on the left edge of its name', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page
+    .getByRole('button', { name: /프로젝트 만들기|새 프로젝트/ })
+    .first()
+    .click();
+  const create = page.getByRole('dialog');
+  const asked = (words: RegExp) =>
+    create
+      .locator('.create-project-label')
+      .filter({ hasText: words })
+      .evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const { fontSize, color } = getComputedStyle(element);
+        return { left: Math.round(range.getBoundingClientRect().left), fontSize, color };
+      });
+  const name = await asked(/^이름/);
+  expect(await asked(/^지식 언어/)).toEqual(name);
+  for (const choice of [/전부/, '한국어'])
+    expect(
+      Math.round((await create.getByRole('checkbox', { name: choice }).last().boundingBox())!.x),
+    ).toBe(name.left);
+});
