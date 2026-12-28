@@ -626,12 +626,15 @@ export default {
     growth: 'How the knowledge grew',
     growthLast: 'v{{version}} · {{count}} checked metrics',
     growthPoint: 'v{{version}} · {{count}} checked metrics · see what changed',
-    recent: 'New this week:',
+    recent: 'New this week: {{items}}',
+    recentAnd: ', ',
     recentKind: {
       concept: '{{count}} concepts',
+      concept_one: '{{count}} concept',
       relation_type: '{{count}} relations',
+      relation_type_one: '{{count}} relation',
       metric: '{{count}} metrics',
-      term: '{{count}} terms',
+      metric_one: '{{count}} metric',
     },
     repeated: 'Overlapping changes',
     repeatedSeed:

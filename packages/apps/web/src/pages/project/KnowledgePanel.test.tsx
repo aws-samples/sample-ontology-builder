@@ -88,6 +88,42 @@ test('a concept a person defined is counted among the concepts, as the knowledge
   ).toBeInTheDocument();
 });
 
+test('what the week brought is a sentence, a defined concept counted among the concepts', () => {
+  const recent = (
+    [
+      ['concept', 'coupon', 'added'],
+      ['term', 'regular', 'added'],
+      ['metric', 'refunds', 'added'],
+      ['metric', 'revenue', 'changed'],
+      ['column', 'shop.orders.coupon', 'added'],
+    ] as const
+  ).map(([kind, id, how]) => ({ kind, id, label: id, how, through: '' }));
+  const snapshot = initialKnowledge('p');
+  snapshot.concepts = [
+    {
+      name: 'coupon',
+      label: 'Coupon',
+      description: '',
+      synonyms: [],
+      identifiers: [],
+      bindings: [],
+      key_size: 0,
+      problems: [],
+      source: 'document:guide',
+    },
+  ];
+  panel({ snapshot, recent });
+  expect(screen.getByText('최근 7일에 개념 2개, 지표 1개가 생겼습니다')).toBeVisible();
+});
+
+test('a week that only changed what was there says nothing new', () => {
+  const recent = [
+    { kind: 'metric', id: 'revenue', label: 'Revenue', how: 'changed', through: '' } as const,
+  ];
+  panel({ snapshot: initialKnowledge('p'), recent });
+  expect(screen.queryByText(/최근 7일/)).toBeNull();
+});
+
 test('the initial read reserves the graph and figures instead of giving their space to history', () => {
   panel({ loading: true });
   const card = screen.getByRole('button', { name: '지식 그래프 보기' });

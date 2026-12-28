@@ -608,12 +608,12 @@ export default {
     growth: 'ナレッジの推移',
     growthLast: 'v{{version}} · 検証済み指標 {{count}}',
     growthPoint: 'v{{version}} · 検証済み指標 {{count}} · 変更を見る',
-    recent: '最近7日の新規',
+    recent: 'この7日間に{{items}}ができました',
+    recentAnd: '、',
     recentKind: {
-      concept: '概念 {{count}}',
-      relation_type: '関係 {{count}}',
-      metric: '指標 {{count}}',
-      term: '用語 {{count}}',
+      concept: '概念{{count}}件',
+      relation_type: '関係{{count}}件',
+      metric: '指標{{count}}件',
     },
     repeated: '重複する保留中の変更',
     repeatedSeed:

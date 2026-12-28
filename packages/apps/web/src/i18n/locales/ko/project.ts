@@ -605,12 +605,12 @@ export default {
     growth: '지식의 흐름',
     growthLast: 'v{{version}} · 검증된 지표 {{count}}',
     growthPoint: 'v{{version}} · 검증된 지표 {{count}} · 바뀐 것 보기',
-    recent: '최근 7일 새로',
+    recent: '최근 7일에 {{items}}가 생겼습니다',
+    recentAnd: ', ',
     recentKind: {
-      concept: '개념 {{count}}',
-      relation_type: '관계 {{count}}',
-      metric: '지표 {{count}}',
-      term: '용어 {{count}}',
+      concept: '개념 {{count}}개',
+      relation_type: '관계 {{count}}개',
+      metric: '지표 {{count}}개',
     },
     repeated: '겹치는 검토 대기 제안',
     repeatedSeed:

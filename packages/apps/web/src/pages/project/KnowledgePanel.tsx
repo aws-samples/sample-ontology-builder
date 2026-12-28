@@ -162,17 +162,20 @@ export function KnowledgePanel({
     () => (snapshot ? reachedNodes(recent, snapshot) : undefined),
     [recent, snapshot],
   );
-  const gained = (['concept', 'relation_type', 'metric', 'term'] as const)
-    .map((kind) => ({
-      kind,
-      count: recent.filter((r) => r.kind === kind && r.how === 'added').length,
-    }))
-    .filter((g) => g.count > 0);
-  const recentSummary = gained.length
-    ? `${t('panel.recent')} ${gained
-        .map((g) => t(`panel.recentKind.${g.kind}`, { count: g.count }))
-        .join(' · ')}`
-    : '';
+  const added = (...kinds: Reached['kind'][]) =>
+    recent.filter((r) => kinds.includes(r.kind) && r.how === 'added').length;
+  const gained = (
+    [
+      { kind: 'concept', count: added('concept', 'term') },
+      { kind: 'relation_type', count: added('relation_type') },
+      { kind: 'metric', count: added('metric') },
+    ] as const
+  ).filter((g) => g.count > 0);
+  const recentSummary = t('panel.recent', {
+    items: gained
+      .map((g) => t(`panel.recentKind.${g.kind}`, { count: g.count }))
+      .join(t('panel.recentAnd')),
+  });
   const metrics = snapshot?.metrics.filter((m) => m.status === 'valid') ?? [];
   // Counted as the knowledge screen counts them (KnowledgeLists.tsx listCount): a concept
   // a person defined is one of the project's concepts too.
