@@ -8,6 +8,7 @@ Read the question again, phrase by phrase: each thing it asks to see, which rows
 - a share, a rank or an average where a condition keeps some of the rows, or a group is split once more: whether it is taken among the rows kept or among all, of the row alone or of the group before the split;
 - a condition or a breakdown said of one figure, where others stand beside it: whether it holds for those too;
 - a length of time worked out between two dates: in what unit, and in whole ones or with the part of one;
+- a logarithm whose base no words give: which base;
 - a thing with no record where its figure is read from: whether it is listed, whether it counts, and as what;
 - a class that could be a column beside every row, or the condition that keeps only its members;
 - a word of quality, size or state that no document defines;
