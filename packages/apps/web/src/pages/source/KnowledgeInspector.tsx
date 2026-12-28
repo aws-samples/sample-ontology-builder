@@ -283,7 +283,8 @@ function GraphLegend({ scope }: { scope: KnowledgeScope }) {
           <svg width="34" height="22" aria-hidden="true">
             <circle cx="17" cy="11" r="9" className="legend-concept" />
           </svg>
-          <strong>{t('graphLegend.concepts', { count: scope.concepts.concepts.length })}</strong>
+          {/* What the shape means; how many there are is said once, above the map. */}
+          <strong>{t('graphLegend.concepts')}</strong>
           <span>{t('graphLegend.conceptsHint')}</span>
         </li>
         <li className="legend-line">

@@ -224,7 +224,7 @@ export default {
   },
   graphLegend: {
     label: 'グラフの見方',
-    concepts: '概念 {{count}}',
+    concepts: '概念',
     conceptsHint:
       'ユーザー・決済・商品のように業務で呼ぶもの。大きいほど多くのテーブルに現れます。',
     arrow: 'ある概念が別の概念を指します (決済 → ユーザー: 決済記録にユーザーが書かれている)',

@@ -53,6 +53,41 @@ test('published knowledge keeps its graph preview when document knowledge is pre
   expect(within(card).queryByText('자료 근거 지식')).toBeNull();
 });
 
+test('a concept a person defined is counted among the concepts, as the knowledge screen counts it', () => {
+  const snapshot = initialKnowledge('p');
+  snapshot.concepts = ['customer', 'order'].map((name) => ({
+    name,
+    label: name,
+    description: '',
+    synonyms: [],
+    identifiers: [],
+    bindings: [],
+    key_size: 0,
+    problems: [],
+    source: 'document:guide',
+  }));
+  snapshot.terms = [
+    {
+      term: 'regular',
+      meaning: 'Bought twice',
+      synonyms: [],
+      refers: [],
+      source: 'user',
+      added_by: 'dev',
+      added_at: '2026-12-01T00:00:00Z',
+    },
+  ];
+  panel({ snapshot });
+  const card = screen.getByRole('button', { name: '지식 그래프 보기' });
+  const figures = [...card.querySelectorAll('.deck-figure')].map((f) => f.textContent);
+  expect(figures[0]).toBe('3개념');
+  expect(figures[2]).toBe('1정의한 개념');
+  // The folded deck (a phone) says the same numbers.
+  expect(
+    screen.getByRole('button', { name: /개념 3 · 지표 0 · 정의한 개념 1/ }),
+  ).toBeInTheDocument();
+});
+
 test('the initial read reserves the graph and figures instead of giving their space to history', () => {
   panel({ loading: true });
   const card = screen.getByRole('button', { name: '지식 그래프 보기' });

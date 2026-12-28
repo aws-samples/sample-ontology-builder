@@ -286,6 +286,14 @@ test('a document concept can add its first manual mapping after database tables 
 
 const inspector = () => screen.getByRole('complementary', { name: '선택한 항목' });
 
+test('the legend says what a circle means and leaves the count to the row above the map', async () => {
+  renderView('graph');
+  expect(await screen.findByRole('button', { name: /^개념 \d+$/ })).toBeInTheDocument();
+  const legend = screen.getByRole('region', { name: '그래프 읽는 법' });
+  expect(within(legend).getByText('개념')).toBeInTheDocument();
+  expect(within(legend).queryByText(/^개념 \d/)).toBeNull();
+});
+
 test('the counts open what they count: defined concepts among the concepts, and changes to review', async () => {
   const user = userEvent.setup();
   renderView('graph');

@@ -242,7 +242,7 @@ export default {
   },
   graphLegend: {
     label: 'How to read the graph',
-    concepts: 'Concepts {{count}}',
+    concepts: 'Concept',
     conceptsHint:
       'What the business calls things, like users, payments and products. Larger means found in more tables.',
     arrow: 'One concept points at another (payment → user: a payment record names its user)',

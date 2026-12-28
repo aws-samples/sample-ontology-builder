@@ -174,6 +174,10 @@ export function KnowledgePanel({
         .join(' · ')}`
     : '';
   const metrics = snapshot?.metrics.filter((m) => m.status === 'valid') ?? [];
+  // Counted as the knowledge screen counts them (KnowledgeLists.tsx listCount): a concept
+  // a person defined is one of the project's concepts too.
+  const defined = snapshot?.terms?.length ?? 0;
+  const concepts = (graph?.concepts.length ?? 0) + defined;
 
   return (
     <aside
@@ -201,9 +205,9 @@ export function KnowledgePanel({
                   edges: sourceKnowledge.indexed.edges,
                 })
               : t('panel.counts', {
-                  concepts: graph?.concepts.length ?? 0,
+                  concepts,
                   metrics: metrics.length,
-                  terms: snapshot?.terms?.length ?? 0,
+                  terms: defined,
                 })}
           </span>
         )}
@@ -247,7 +251,7 @@ export function KnowledgePanel({
                   </span>
                   <span className="deck-figures">
                     <Figure
-                      value={hasSnapshotGraph ? graph?.concepts.length : undefined}
+                      value={hasSnapshotGraph ? concepts : undefined}
                       label={t('panel.deck.concepts')}
                     />
                     <Figure
@@ -265,7 +269,7 @@ export function KnowledgePanel({
                       )}
                     />
                     <Figure
-                      value={hasSnapshotGraph ? (snapshot?.terms?.length ?? 0) : undefined}
+                      value={hasSnapshotGraph ? defined : undefined}
                       label={t('panel.deck.terms')}
                     />
                   </span>

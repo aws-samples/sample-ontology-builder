@@ -222,7 +222,7 @@ export default {
   },
   graphLegend: {
     label: '그래프 읽는 법',
-    concepts: '개념 {{count}}',
+    concepts: '개념',
     conceptsHint: '유저·결제·상품처럼 업무에서 부르는 것. 클수록 여러 테이블에 있습니다.',
     arrow: '한 개념이 다른 개념을 가리킵니다 (결제 → 유저: 결제 기록에 유저가 적혀 있음)',
     stated: '흐린 화살표는 분석이 판단한 관계입니다 (값을 비교해 측정한 조인은 아님)',
