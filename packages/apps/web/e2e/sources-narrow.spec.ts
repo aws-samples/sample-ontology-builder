@@ -127,3 +127,19 @@ test('a document is read by its whole name on a phone, its state under it', asyn
     expect(Math.abs(state.x - box.x)).toBeLessThanOrEqual(1);
   }
 });
+
+test('what each source holds is said in one line of the list of sources', async ({ page }) => {
+  await page.goto(`/projects/${id}`);
+  await page.getByRole('button', { name: '사이드바 열기' }).click();
+  await page.locator('.conversation-sidebar-dialog[open] .deck-source-card').click();
+  const captions = page.locator('.sources-modal[open] .sources-category-caption');
+  await expect(captions).toHaveCount(3);
+  for (const caption of await captions.all()) {
+    const lines = await caption.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    });
+    expect(lines, await caption.innerText()).toBe(1);
+  }
+});

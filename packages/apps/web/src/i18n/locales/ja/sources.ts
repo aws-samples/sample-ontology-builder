@@ -56,7 +56,6 @@ export default {
     view: '{{title}}を見る',
     comingSoon: '準備中',
     connectToStart: 'データベースを接続して始めてください',
-    summary: '概要を見る',
   },
   analysis: {
     flow: {
