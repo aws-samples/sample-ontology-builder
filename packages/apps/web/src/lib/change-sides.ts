@@ -3,6 +3,8 @@ import {
   columnName,
   describeChange,
   describeMetric,
+  shown,
+  shownAliases,
   shownLabel,
   tableTitle,
   type Change,
@@ -26,6 +28,8 @@ const said = (...parts: (string | false | null | undefined)[]) => parts.filter(B
 export function changeSides(change: Change, snapshot: KnowledgeSnapshot): ChangeSides {
   const t = i18n.t.bind(i18n);
   const removed = t('review:sides.removed');
+  const alsoCalled = (names: string[]) =>
+    t('review:sides.names', { list: names.join(', ') || t('knowledge:change.none') });
   const only = (): ChangeSides => ({
     about: '',
     now: null,
@@ -56,20 +60,13 @@ export function changeSides(change: Change, snapshot: KnowledgeSnapshot): Change
       return {
         about: word,
         now: kept
-          ? said(
-              kept.meaning,
-              names &&
-                kept.synonyms.length > 0 &&
-                t('review:sides.names', { list: kept.synonyms.join(', ') }),
-            )
+          ? said(kept.meaning, names && kept.synonyms.length > 0 && alsoCalled(kept.synonyms))
           : '',
         then:
           change.kind === 'term.remove'
             ? removed
-            : said(
-                meaning ?? kept?.meaning,
-                !!names?.length && t('review:sides.names', { list: names.join(', ') }),
-              ) || describeChange(change, snapshot),
+            : said(meaning ?? kept?.meaning, !!names?.length && alsoCalled(names)) ||
+              describeChange(change, snapshot),
       };
     }
     case 'metric.update':
@@ -97,28 +94,53 @@ export function changeSides(change: Change, snapshot: KnowledgeSnapshot): Change
       const now = calculation(metric, period);
       const then = calculation(next, period);
       const words = change.kind === 'metric.update' ? change : null;
-      // Only its words move: they are the two sides, not a calculation that stays.
-      if (now === then && words)
+      const names = (list: string[] = []) =>
+        words?.synonyms ? alsoCalled(shownAliases(metric, list)) : '';
+      if (now !== then)
         return {
           about,
-          now: said(words.label && about, words.description && metric.description),
-          then: said(words.label, words.description) || describeChange(change, snapshot),
+          now: said(now, words?.description && metric.description, names(metric.synonyms)),
+          then: said(
+            then,
+            words?.label &&
+              words.label !== metric.label &&
+              t('review:sides.name', { label: words.label }),
+            words?.description,
+            names(words?.synonyms),
+          ),
         };
+      if (!words) return only();
+      // Only its words move: they are the two sides, not a calculation that stays.
       return {
         about,
-        now,
-        then: said(
-          then,
-          words?.label &&
-            words.label !== metric.label &&
-            t('review:sides.name', { label: words.label }),
+        now: said(
+          words.label && about,
+          words.description && metric.description,
+          names(metric.synonyms),
         ),
+        then:
+          said(words.label, words.description, names(words.synonyms)) ||
+          describeChange(change, snapshot),
+      };
+    }
+    case 'concept.update': {
+      const concept = snapshot.concepts?.find((found) => found.name === change.concept);
+      if (!concept) return only();
+      const { label, synonyms } = change;
+      return {
+        about: shownLabel(concept, concept.name),
+        now: said(
+          label && shownLabel(concept, concept.name),
+          synonyms && alsoCalled(shown(concept).synonyms),
+        ),
+        then: said(label, synonyms && alsoCalled(synonyms)) || describeChange(change, snapshot),
       };
     }
     case 'metric.add': {
       const { definition } = change;
+      const table = tableOf(change.table);
       return {
-        about: definition.label,
+        about: said(definition.label, table && tableTitle(table)),
         now: '',
         then: said(
           describeMetric(
@@ -137,7 +159,7 @@ export function changeSides(change: Change, snapshot: KnowledgeSnapshot): Change
               problems: [],
               proposed: null,
             },
-            tableOf(change.table),
+            table,
             snapshot.metrics,
           ),
           definition.description,
@@ -157,7 +179,12 @@ export function changeSides(change: Change, snapshot: KnowledgeSnapshot): Change
       const table = tableOf(change.table);
       const column = table?.columns.find((found) => found.name === change.column);
       const words = said(change.label, change.description);
-      if (!table || !column || !words) return only();
+      const more =
+        change.synonyms ??
+        change.value_decision ??
+        change.no_value_marker ??
+        change.declined_no_value_marker;
+      if (!table || !column || !words || more !== undefined) return only();
       return {
         about: `${tableTitle(table)} · ${shownLabel(column, column.name)}`,
         now: said(change.label && shownLabel(column, ''), change.description && column.description),

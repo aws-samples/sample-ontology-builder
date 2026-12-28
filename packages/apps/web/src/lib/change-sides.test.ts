@@ -53,6 +53,9 @@ function knowledge(): KnowledgeSnapshot {
   snapshot.terms = [
     { term: '단골', meaning: '세 번 넘게 산 손님', synonyms: ['단골손님'] },
   ] as unknown as KnowledgeSnapshot['terms'];
+  snapshot.concepts = [
+    { name: 'member', label: '회원', synonyms: [], bindings: [], identifiers: [] },
+  ] as unknown as KnowledgeSnapshot['concepts'];
   return snapshot;
 }
 const sides = (change: Change) => changeSides(change, knowledge());
@@ -94,6 +97,33 @@ test('a metric shows its whole calculation on both sides, not the name of the ed
   expect(
     sides({ kind: 'metric.update', metric: 'revenue', description: '환불을 뺀 돈의 합' }),
   ).toMatchObject({ now: '받은 돈의 합', then: '환불을 뺀 돈의 합' });
+});
+
+test('other names are compared as names, and none so far is said, not taken for no metric', () => {
+  const named = (more: object) =>
+    sides({ kind: 'metric.update', metric: 'revenue', synonyms: ['판매액'], ...more } as Change);
+  expect(named({})).toEqual({ about: '매출', now: '다른 이름: 없음', then: '다른 이름: 판매액' });
+  // With the calculation, both are read: nothing that is approved goes unsaid.
+  const both = named({ aggregation: 'avg', description: '한 건에 받은 돈' });
+  expect(both.now).toMatch(/합계.*받은 돈의 합.*다른 이름: 없음/);
+  expect(both.then).toMatch(/평균.*한 건에 받은 돈.*다른 이름: 판매액/);
+  expect(
+    sides({ kind: 'concept.update', concept: 'member', label: '가입 회원', synonyms: ['고객'] }),
+  ).toEqual({
+    about: '회원',
+    now: '회원 · 다른 이름: 없음',
+    then: '가입 회원 · 다른 이름: 고객',
+  });
+  // A column's words with a rule on its values: told whole, not by its words alone.
+  const column = sides({
+    kind: 'column.update',
+    table: 'orders',
+    column: 'status',
+    label: '진행 상태',
+    no_value_marker: '-',
+  });
+  expect(column.now).toBeNull();
+  expect(column.then).toMatch(/진행 상태.*-/);
 });
 
 test('a rule says in words which rows are counted before and after', async () => {

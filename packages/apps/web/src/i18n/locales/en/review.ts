@@ -432,8 +432,7 @@ export default {
   keep: 'Keep the current definition',
   conflicts:
     'These proposals write different values to the same knowledge. Resolve them to one definition.',
-  current: 'Current knowledge',
-  incoming: 'Proposed changes',
+  includeChange: 'Include when applying',
   newKnowledge: 'New knowledge',
   evidenceLinks: 'Evidence locations',
   documentEvidence: 'Source document',
