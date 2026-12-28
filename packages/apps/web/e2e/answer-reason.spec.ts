@@ -68,6 +68,17 @@ async function asking(page: Page, width?: number) {
   return card;
 }
 
+/** The ink of quiet words, whose contrast styles/glass-contrast.test.ts keeps. */
+const mutedInk = (page: Page) =>
+  page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--muted)';
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+
 test('how the question was read is on the answer, quiet, between the chart and the notes', async ({
   page,
 }) => {
@@ -94,15 +105,7 @@ test('how the question was read is on the answer, quiet, between the chart and t
     const box = getComputedStyle(el.parentElement!);
     return { color: s.color, border: box.borderTopWidth, background: box.backgroundColor };
   });
-  const muted = await page.evaluate(() => {
-    const probe = document.createElement('span');
-    probe.style.color = 'var(--muted)';
-    document.body.append(probe);
-    const color = getComputedStyle(probe).color;
-    probe.remove();
-    return color;
-  });
-  expect(look.color).toBe(muted);
+  expect(look.color).toBe(await mutedInk(page));
   expect(look.border).toBe('0px');
   expect(look.background).toBe('rgba(0, 0, 0, 0)');
   // Two lines, and the rest a click away.
@@ -113,6 +116,15 @@ test('how the question was read is on the answer, quiet, between the chart and t
   await card.getByRole('button', { name: '더 보기' }).click();
   await expect(card.getByRole('button', { name: '접기' })).toHaveAttribute('aria-expanded', 'true');
   if (shots) await card.screenshot({ path: `${shots}/1-card-open.png` });
+});
+
+test("a chart's numbers and times are in the ink of quiet words, not fainter", async ({ page }) => {
+  const card = await asking(page, 1440);
+  const inks = await card
+    .locator('.trend-tick-y, .trend-tick-x')
+    .evaluateAll((ticks) => ticks.map((tick) => getComputedStyle(tick).color));
+  expect(inks.length).toBeGreaterThan(4);
+  expect([...new Set(inks)]).toEqual([await mutedInk(page)]);
 });
 
 test("a chart's time labels never run into each other, the last two either", async ({ page }) => {
