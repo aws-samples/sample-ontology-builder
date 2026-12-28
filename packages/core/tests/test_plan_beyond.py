@@ -12,11 +12,21 @@ import pytest
 from oracle.engine import differ
 from test_query_semantics import column, join, snapshot, table
 
+from core.analysis.interpret import Filter
+from core.knowledge.model import MetricKnowledge
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.errors import PlanBug
 from core.query.plan.nodes import TimeSpine, walk
 from core.query.plan.periods import buckets_in
-from core.query.spec import Condition, Derived, Dimension, Measure, Period, QuerySpec
+from core.query.spec import (
+    ColumnRef,
+    Condition,
+    Derived,
+    Dimension,
+    Measure,
+    Period,
+    QuerySpec,
+)
 
 ORDERS = "d.orders"
 T = date(2026, 9, 27)
@@ -469,12 +479,40 @@ def test_a_day_no_count_was_taken_is_unknown_and_one_nothing_is_of_is_none(of, d
 # ---- a bucket of rows, none of them a figure's own ------------------------------------
 
 OVER_3 = [Condition(table=ORDERS, column="amount", op=">", value="3")]
+OF_A = MetricKnowledge(
+    id="d.orders.of_a",
+    name="of_a",
+    label="of a",
+    table=ORDERS,
+    aggregation="sum",
+    target_column="amount",
+    time_column="placed",
+    filters=[Filter(column="shop", op="=", value="a")],
+)
+PLACED = ColumnRef(table=ORDERS, column="placed")
 
 
 def two_shops() -> dict:
     """Orders of shop a in two of the weeks measured, of b in the one between and one far past."""
     held = [(7, "a", 7, 1.0), (7, "a", 22, 4.0), (7, "b", 14, 2.0), (8, "b", 12, 8.0)]
     return {ORDERS: [(*[date(2026, m, d)] * 2, shop, amount) for m, shop, d, amount in held]}
+
+
+@pytest.mark.parametrize("day", ["placed", "sent"])
+@pytest.mark.parametrize("fill", [False, True])
+def test_a_definition_takes_no_week_of_the_rows_away(day, fill):
+    """The week of August is of rows no day was measured to hold: none of them is one the
+    definition counts, as none is in the week of July 13, and it is a week of 0 the same."""
+    known = KNOWN.model_copy(update={"metrics": [OF_A]})
+    spec = asked(Measure(metric=OF_A.id, label="a"), dimensions=by("week", day, fill=fill))
+    by_week = {"2026-07-06": 1.0, "2026-07-13": 0, "2026-07-20": 4.0, "2026-08-10": 0}
+    assert answered(spec, two_shops(), known) == {k: (v,) for k, v in by_week.items()}
+    # Of a period, the same weeks up to its end.
+    weeks = Period(start=date(2026, 7, 6), end=date(2026, 7, 26), column=PLACED)
+    if day == "placed":
+        del by_week["2026-08-10"]
+        asked_of = spec.model_copy(update={"period": weeks})
+        assert answered(asked_of, two_shops(), known) == {k: (v,) for k, v in by_week.items()}
 
 
 def test_the_weeks_of_a_table_of_no_first_day_are_of_all_its_rows():

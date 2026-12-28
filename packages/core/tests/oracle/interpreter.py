@@ -587,11 +587,11 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # group's rows in that bucket, and where the group has none there, nothing (no 0, and no part of a
 # moving average). A bucket outside the calendar that rows are of is covered (D6) for the tables
 # the calendar begins with: their data begins before the day measured. A figure whose own
-# conditions keep none of its table's rows in a bucket counts 0 there, measured or not. A running
-# total is of the rows up to its own, on the calendar or not: a bucket outside it that no row of
-# the group is of is none of them, and adds no 0 where nothing before it holds a value. The
-# buckets the question's conditions leave out are none anywhere (D9): what is read back passes
-# over them.
+# conditions keep none of its table's rows in a bucket counts 0 there, measured or not. A metric's
+# own filters are such conditions, and take no bucket away. A running total is of the rows up to
+# its own, on the calendar or not: a bucket outside it that no row of the group is of is none of
+# them, and adds no 0 where nothing before it holds a value. The buckets the question's conditions
+# leave out are none anywhere (D9): what is read back passes over them.
 
 # D60 (definition table cond.one_row) A condition may keep one row of each thing: of a table's
 # rows alike in every column that says the thing (`each`), the one latest by a column (`by`), or

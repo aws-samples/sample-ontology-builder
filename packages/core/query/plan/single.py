@@ -22,7 +22,7 @@ from typing import Literal
 
 from core.knowledge.model import RowIdentity
 from core.knowledge.row_identity import row_identity_of
-from core.knowledge.sql import partition_pin, spine_range
+from core.knowledge.sql import partition_pin
 from core.query.plan.bound import (
     BoundBetween,
     BoundColumn,
@@ -461,26 +461,17 @@ def _alone(spec: BoundSpec) -> bool:
 
 
 def _prefilter_keeps_groups(spec: BoundSpec) -> bool:
-    """Phase 1's post.prefilter_keeps_groups over a bound spec: no breakdown, or a time
-    bucket alone on the figures' own date whose calendar the knowledge bounds (the
-    question's period on it, else the data's measured cover), every bucket a row
-    whatever rows are read."""
+    """Whether every group is a row whatever rows are read: no breakdown, or a time bucket
+    alone on the figures' own date, laid on the calendar of the question's period on it. With
+    no such period a row may be of a bucket outside the days its data was measured to hold
+    (definition table spine.beyond), or the calendar be of the rows: a group of the question's
+    rows either way, never of those a figure's own condition keeps (fig.own)."""
     if not spec.dimensions:
         return True
     [dimension, *more] = spec.dimensions
-    if more or dimension.grain is None or spec.inner is not None:
+    if more or dimension.grain is None or spec.inner is not None or dimension.observed:
         return False
-    if not (dimension.axis or dimension.fill) or dimension.observed:
-        # Only the buckets of rows (empty.zero): of the question's rows, never of those a
-        # figure's own condition keeps (fig.own).
-        return False
-    period = spec.period
-    on_axis = period is not None and dimension.axis
-    bounded = spine_range(
-        [t.knowledge for t in spec.tables],
-        (period.start, period.end) if on_axis and period is not None else None,
-    )
-    return bounded.start is not None and bounded.end is not None
+    return spec.period is not None and dimension.axis
 
 
 def _partition_ranges(spec: BoundSpec) -> tuple[tuple[BoundPredicate, ...], ...]:
