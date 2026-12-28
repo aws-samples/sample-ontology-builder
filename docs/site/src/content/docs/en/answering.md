@@ -311,6 +311,8 @@ An option can be answered in words ("the second one, and only this year's"). The
 
 A relationship answered in words is the one the question is then computed by. Where the question also counts the rows of a table that belong to those (the scans of the parcels), they are read by it too.
 
+A relationship picked from the options is put into the spec that asked for it, and no model writes that spec again. What the project documents say of its tables holds of it all the same: rows written twice are counted once, and a table that is to list every registered thing lists it.
+
 A reply can answer with a name the project already defines ("by the realised rate", "loyal customers only"). The question is then read with that definition, as if it had said the name itself:
 
 - A definition in a project document. Where it states a calculation the code can run, the figure is computed by it, and the answer says whose definition it used

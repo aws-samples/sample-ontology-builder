@@ -1078,6 +1078,8 @@ class QuestionRunner(TermLearning, NewestData):
                 added = self.learn(snapshot, found, read)
             else:
                 applied = KnowledgeAdded.of(found)
+        elif selected_relationship is not None:
+            snapshot, answered = self._answered_before(question, snapshot, answered)
         own_words = {t.term for t in answered}
         # Told in a turn before it: read with, never held to its reading as its own replies
         # are (told_parts.spec_unheld).
@@ -1201,7 +1203,9 @@ class QuestionRunner(TermLearning, NewestData):
                     billed=billed,
                     stop=stop,
                     response_language=question.response_language,
-                    engine=ReplayEngine(selected_relationship) if selected_relationship else None,
+                    engine=ReplayEngine(selected_relationship, resumed=True)
+                    if selected_relationship
+                    else None,
                     relationship_replay=selected_relationship is not None,
                     spec_aside=aside,
                 )
@@ -1644,14 +1648,15 @@ class QuestionRunner(TermLearning, NewestData):
         snapshot: KnowledgeSnapshot,
         tables: Any,
         texts: Sequence[str],
+        resumed: bool = False,
     ) -> KnowledgeSnapshot:
         """The knowledge an attempt over the linked `tables` is written with: those tables,
         and what the documents state about them and what is asked (`texts`: the question, the
         replies to what it asked back, then the one it follows). Every attempt is made
-        through it, the widened retry as the first: a retry without the rules computed what
-        they ruled out."""
+        through it, the widened retry as the first, and one written before that is `resumed`:
+        a retry without the rules computed what they ruled out."""
         view = linking.linked(snapshot, tables)
-        return self._with_rules(project_id, scope, view, tables, texts)
+        return self._with_rules(project_id, scope, view, tables, texts, resumed)
 
     def _with_rules(
         self,
@@ -1660,19 +1665,20 @@ class QuestionRunner(TermLearning, NewestData):
         view: KnowledgeSnapshot,
         tables: Any,
         texts: Sequence[str],
+        resumed: bool = False,
     ) -> KnowledgeSnapshot:
         """`view` with what the documents state about its tables and what is asked
         (graph_rules), for a person who reads the whole data alone (as the documents'
         evidence is): a read that fails or is late leaves it as it was. A definition that
-        counts on one of them that is not there is given as its words (computed_whole)."""
-        if self.graph_rules is None or scope != EVERYTHING:
-            return computed_whole(view)
-        order = [*tables.ranked, *sorted(set(tables.tables) - set(tables.ranked))]
-        try:
-            view._document_rules = self.graph_rules(project_id, view, order, texts)
-        except Exception:
-            log.exception("graph rules for %s could not be read", project_id)
-        return computed_whole(view)
+        counts on one of them that is not there is given as its words (computed_whole), but
+        with a spec that computes it already (`resumed`), which is handed on (with_once)."""
+        if self.graph_rules is not None and scope == EVERYTHING:
+            order = [*tables.ranked, *sorted(set(tables.tables) - set(tables.ranked))]
+            try:
+                view._document_rules = self.graph_rules(project_id, view, order, texts)
+            except Exception:
+                log.exception("graph rules for %s could not be read", project_id)
+        return view if resumed else computed_whole(view)
 
     def read_with(
         self,
@@ -1896,11 +1902,8 @@ class QuestionRunner(TermLearning, NewestData):
 
         # Only the server's selected_spec path opts in, after validating the saved
         # choice and relationship signature. Other replays keep their usual path.
-        replay_selected = (
-            relationship_replay
-            and isinstance(engine, ReplayEngine)
-            and selected_join_paths(engine.spec)
-        )
+        resumed = engine.spec if relationship_replay and isinstance(engine, ReplayEngine) else None
+        replay_selected = resumed is not None and bool(selected_join_paths(resumed))
         if relationship_replay and not replay_selected:
             raise ValueError("A verified relationship replay requires its selected spec")
         if pins is None:
@@ -2030,11 +2033,19 @@ class QuestionRunner(TermLearning, NewestData):
                 return _with_unmeasured(found, snapshot, newest)
             return _with_unmeasured(found, snapshot, kept)
 
+        # The words the person taught it, replying to its questions back: in every prompt,
+        # and what the knowledge defines of those their replies say.
+        replies = _own_words(given["meaning"] for given in answered or ())
+        # What the documents say of a reply's words is of what is asked too. And a follow-up is
+        # about what the answer before it was: "and by region?" says nothing of its figure.
+        before = previous_answer()
+        about = [text, *replies, *([] if before is None else [before.question])]
         # A question back or a refusal the knowledge alone decides is said before any
         # model call, the tables' linking too (answer.early_choice, answer.early_missing).
         # Past the target the model also picks the tables (linking.link `pick`).
         past_target = linking.needed(snapshot)
-        straight = replay_selected or not (self.select_always or past_target)
+        by_its_tables = self.select_always or past_target
+        straight = replay_selected or not by_its_tables
         if straight:
             # Its cases are picked now, beside what is read before its writer's first
             # request (a question its knowledge decides first spends that pick, unread).
@@ -2044,9 +2055,15 @@ class QuestionRunner(TermLearning, NewestData):
             or early_choice(snapshot, text, chosen) is not None
             or early_missing(snapshot, text) is not None
         ):
+            view = snapshot
+            if resumed is not None and by_its_tables:
+                # Its tables are those its spec reads. What the documents state of them was given
+                # to the one who wrote it, and what code keeps of that is not in the spec.
+                tables = linking.of_spec(snapshot, resumed, text)
+                view = self._linked_view(project_id, scope, snapshot, tables, about, True)
             # What reading its cases spent is its too, once it is read (none picked, none
             # spent; one still being read when it is answered is not waited for).
-            return unmeasured(_with_tokens(asked(snapshot), picks.tokens()))
+            return unmeasured(_with_tokens(asked(view), picks.tokens()))
         # Past the target the prompt is the question's tables in full (linking.py): the
         # person's view is what is linked, so no table they may not see is named. A
         # question those tables do not answer is linked once more with twice as many,
@@ -2064,10 +2081,7 @@ class QuestionRunner(TermLearning, NewestData):
         # their search and reading wait while it does, not after it.
         searched.append(found_items)
         picks.begin()
-        # The words the person taught it, replying to its questions back: in every prompt,
-        # and what the knowledge defines of those their replies say.
         taught = [given["term"] for given in answered or ()]
-        replies = _own_words(given["meaning"] for given in answered or ())
         with span("search.tables", attempt=1):
             tables = linking.link(
                 find_by,
@@ -2082,10 +2096,6 @@ class QuestionRunner(TermLearning, NewestData):
                 taught=taught,
                 replies=replies,
             )
-        # What the documents say of a reply's words is of what is asked too. And a follow-up is
-        # about what the answer before it was: "and by region?" says nothing of its figure.
-        before = previous_answer()
-        about = [text, *replies, *([] if before is None else [before.question])]
         if before is not None and before.tables - tables.tables:
             # A follow-up edits the answer before it: the tables that answer read are its
             # too, whatever its own words name.

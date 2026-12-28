@@ -2642,7 +2642,8 @@ def _spec_path(
             state = checked_rows.state
             lacking_told = lacking_told or state.failed == (spec, lacking)
             continue
-        if not (unavailable or authored.replayed or state.via_repair or client is None):
+        shown_before = authored.replayed and not authored.resumed
+        if not (unavailable or shown_before or state.via_repair or client is None):
             # A table of figures by registered things, where a document says which of them such a
             # table lists: every one, if it does, though no row counts it (query/whole_list.py).
             # One that lists only some of them is a later path's, given the rule's words.

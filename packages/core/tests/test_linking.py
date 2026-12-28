@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef
-from core.query.linking import Bm25, documents, expanded, restricted, tokens
+from core.query.linking import Bm25, documents, expanded, of_spec, restricted, tokens
+from core.query.spec import Condition, Dimension, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, snapshot, table
@@ -99,6 +100,20 @@ def test_what_a_chosen_table_needs_beside_it_is_sent_with_it():
     assert sent == {"dw.sales", "dw.users", "meta.codes", "dw.daily"}
     # A table only an event of another joins to is not.
     assert "dw.events" not in sent
+
+
+def test_the_tables_of_a_spec_written_already_are_those_it_reads_and_those_between_them():
+    """What it counts first, what it is broken down by or keeps to next: a spec resumed by the
+    relationship its person picked, whose tables no words are searched for."""
+    count = Measure(table="dw.sales", aggregation="count", label="n")
+    kind = Dimension(table="dw.events", column="kind", label="kind")
+    on = Condition(table="dw.events", column="kind", op="=", value="login")
+    counted = QuerySpec(answerable=True, measures=[count])
+    for more in ({"dimensions": [kind]}, {"filters": [on]}):
+        found = of_spec(KNOWLEDGE, counted.model_copy(update=more), "How many?")
+        assert found.ranked == ("dw.sales", "dw.events")
+        assert found.tables == {"dw.sales", "dw.users", "dw.events"}
+    assert of_spec(KNOWLEDGE, counted, "How many?").tables == {"dw.sales"}
 
 
 def test_the_knowledge_sent_holds_the_tables_chosen_alone():

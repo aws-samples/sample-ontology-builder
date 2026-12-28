@@ -52,6 +52,8 @@ class Authored:
     # A spec written before, given again (ReplayEngine): its days were read when it was
     # written, and are not asked of it again.
     replayed: bool = False
+    # One that was never answered: it asked back, and is answered now (ReplayEngine.resumed).
+    resumed: bool = False
     # A follow-up's record of how it edits the spec shown before it (spec_edit.SpecEdit):
     # none when there was none, or the engine writes no record.
     edit: SpecEdit | None = None
@@ -107,13 +109,15 @@ class ModelSpecEngine:
 @dataclass(frozen=True)
 class ReplayEngine:
     """A spec written before (kept in an evaluation report), given again as it was: the
-    compiler of this release over it, no model."""
+    compiler of this release over it, no model. `resumed`: the one that asked back which
+    relationship is meant, read by the one picked: its first answer, not one shown before."""
 
     spec: QuerySpec
     name: str = "replay"
+    resumed: bool = False
 
     def author(self, request: SpecRequest) -> Authored:
-        return Authored(self.spec, {}, replayed=True)
+        return Authored(self.spec, {}, replayed=True, resumed=self.resumed)
 
 
 # name -> engine, made with the model the deployment uses.

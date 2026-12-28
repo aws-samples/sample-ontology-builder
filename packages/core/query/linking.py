@@ -36,6 +36,7 @@ from core.prompts import text
 from core.query.context import ContextTooLarge, converse_within, estimated_tokens
 from core.query.names_said import SPACED
 from core.query.seeds import Seeds
+from core.query.spec import QuerySpec
 from core.query.table_pick_cache import TablePickCache, digest, request_key
 from core.untrusted import BLOCK
 
@@ -613,6 +614,17 @@ def _one_member(snapshot: KnowledgeSnapshot, tables: set[str], chosen: set[str])
         members = set(family)
         tables = (tables - members) | (members & chosen or {family[0]})
     return tables
+
+
+def of_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> Linked:
+    """The tables of a question whose spec is written already: those it reads, what it counts
+    first, and those between them."""
+    from core.query.alike_tables import _read
+    from core.query.prompt_knowledge import needed_tables
+
+    read = _read(snapshot, spec, scope_refs=True)
+    needed = frozenset(needed_tables(snapshot, read, question))
+    return Linked(needed, [], len(needed), ranked=tuple(read))
 
 
 def linked(snapshot: KnowledgeSnapshot, chosen: Linked) -> KnowledgeSnapshot:

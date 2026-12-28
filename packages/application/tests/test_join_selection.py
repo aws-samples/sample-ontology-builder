@@ -224,8 +224,9 @@ def test_verified_role_replay_skips_linking_but_compiles_and_runs_the_same_query
     assert {row[0]: int(row[1]) for row in optimized.rows} == {"CA": 2, "NY": 1}
 
     # The opt-in alone cannot turn a different engine or a role-free spec into a replay.
-    with pytest.raises(ValueError, match="selected spec"):
-        runner.ask("p", current.question, known, relationship_replay=True)
+    for other in (None, ReplayEngine(before.answer.spec)):
+        with pytest.raises(ValueError, match="selected spec"):
+            runner.ask("p", current.question, known, engine=other, relationship_replay=True)
 
 
 def test_old_role_does_not_apply_to_a_later_unrelated_question():

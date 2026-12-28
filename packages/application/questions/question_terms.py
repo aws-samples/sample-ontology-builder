@@ -268,14 +268,22 @@ class TermLearning:
                 if said is not None and said.meaning == term.meaning:
                     continue
                 _add_term(terms, term)
-        told: list[TermKnowledge] = []
-        for term in terms.values():
-            try:
-                snapshot = apply_changes(snapshot, [TermAdd(term=term)])
-            except EditError:
-                continue  # A word the knowledge defines as a concept stays as it defines it.
-            told.append(term)
-        return snapshot, told
+        return _read_with(snapshot, terms.values())
+
+    def _answered_before(
+        self,
+        question: Question,
+        snapshot: KnowledgeSnapshot,
+        inherited: Iterable[TermKnowledge] = (),
+    ) -> tuple[KnowledgeSnapshot, list[TermKnowledge]]:
+        """What its asker answered to this question before the relationship they pick now, as it
+        was read then (no model call): the spec that asked for that was written with it, and is
+        resumed with it (join_selection)."""
+        terms = {t.term: t for t in inherited}
+        for holder, asked in self._replies(question, snapshot):
+            for term in self._terms(holder, asked, snapshot, now=False):
+                _add_term(terms, term)
+        return _read_with(snapshot, terms.values())
 
     def _learn(
         self,
@@ -393,6 +401,21 @@ def _asked_back(replies: Iterable[tuple[Question, Question]]) -> list[Clarificat
         for _, asked in replies
         if asked.answer is not None and asked.answer.clarification is not None
     ]
+
+
+def _read_with(
+    snapshot: KnowledgeSnapshot, terms: Iterable[TermKnowledge]
+) -> tuple[KnowledgeSnapshot, list[TermKnowledge]]:
+    """`snapshot` with each of `terms`, and those it took: a word the knowledge defines as a
+    concept stays as it defines it."""
+    read: list[TermKnowledge] = []
+    for term in terms:
+        try:
+            snapshot = apply_changes(snapshot, [TermAdd(term=term)])
+        except EditError:
+            continue
+        read.append(term)
+    return snapshot, read
 
 
 def _add_term(terms: dict[str, TermKnowledge], term: TermKnowledge) -> None:
