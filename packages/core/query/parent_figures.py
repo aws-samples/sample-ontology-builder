@@ -39,6 +39,7 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 
 from core.query.plan.bound import (
+    BoundApplied,
     BoundArithmetic,
     BoundCase,
     BoundColumn,
@@ -91,6 +92,9 @@ def _columns(node: object) -> Iterator[BoundColumn]:
         yield from moment_columns(node.end)
     elif isinstance(node, BoundSquareRoot | BoundRounded):
         yield from _columns(node.value)
+    elif isinstance(node, BoundApplied):
+        for number in node.numbers():
+            yield from _columns(number)
     elif isinstance(node, BoundArithmetic | BoundCompared):
         yield from _columns(node.left)
         yield from _columns(node.right)

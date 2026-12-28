@@ -167,6 +167,7 @@ export default {
     mapped_unlisted:
       '{{measure}}: {{column}} read as numbers ({{numbers}}). Rows of any other value, or none, have no mapped number.',
     divided: '{{measure}}: rows that would divide by 0 have no value.',
+    undefined: '{{measure}}: rows where {{function}} is not defined have no value.',
     elapsed: '{{measure}}: {{elapsed}} is the {{between}}.',
     rounded: '{{measure}}: {{rounded}} is {{of}}, {{way}} multiple of {{unit}} on each row.',
   },

@@ -30,6 +30,7 @@ import json
 import math
 import re
 import struct
+import sys
 from calendar import monthrange
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -527,6 +528,13 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # 0). It is read as the decimal it stands for first: of a DOUBLE its 15 significant digits, and
 # of any 12 places after the point, half away from 0. What comes of it is exact, a DECIMAL of the
 # places its unit has. No number, or one of more digits than a DECIMAL holds, no value.
+
+# D71 (definition table expression.applied) A number of the row may be put through a function: its
+# logarithm to base e, 10 or 2, e to it, its size without its sign, or it to a power, a number or
+# one of the row's own. There is no number where the function has none (the logarithm of 0 or of a
+# number below it, a number below 0 to a power that is no whole one, 0 to a power below 0), where
+# it comes past every double, and where it is of no number. Without its sign a number is of the
+# kind it was (a whole one, a decimal of its places); any other function's is a double.
 
 # D54 (definition table period.parent) A period may be named on a date of another table, one whose
 # row each counted row belongs to (N:1, by the one relationship there is (D50) or the one written:
@@ -2635,7 +2643,7 @@ def _expression_reads(e: contract.Expression) -> Iterator[tuple[str, tuple[str, 
             yield from _expression_reads(b.then)
         if e.case.otherwise is not None:
             yield from _expression_reads(e.case.otherwise)
-    for x in (e.left, e.right, e.sqrt, _rounded_of(e)):
+    for x in (e.left, e.right, e.sqrt, _rounded_of(e), *_applied_to(e)):
         if x is not None:
             yield from _expression_reads(x)
 
@@ -2643,6 +2651,13 @@ def _expression_reads(e: contract.Expression) -> Iterator[tuple[str, tuple[str, 
 def _rounded_of(e: contract.Expression) -> contract.Expression | None:
     """D53: the number one brings to a multiple of its unit."""
     return e.rounded.of if e.rounded is not None else None
+
+
+def _applied_to(e: contract.Expression) -> list[contract.Expression]:
+    """D71: the numbers a function is of: one, and the power after it."""
+    if e.applied is None:
+        return []
+    return [x for x in (e.applied.of, e.applied.by) if x is not None]
 
 
 def _chosen_among(m: contract.Moment) -> list[contract.Moment]:
@@ -2712,6 +2727,8 @@ def _cases(e: contract.Expression | None) -> Iterator[contract.Case]:
         yield from _cases(e.case.otherwise)
     yield from _cases(e.sqrt)
     yield from _cases(_rounded_of(e))
+    for x in _applied_to(e):
+        yield from _cases(x)
     yield from _cases(e.left)
     yield from _cases(e.right)
 
@@ -3549,6 +3566,9 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
     if e.elapsed is not None:
         _elapsed_checked(data, table, e)
         return "integer" if e.elapsed.whole or e.elapsed.unit in _BY_DATE else "double", 0
+    if e.applied is not None:
+        kinds = [_expression_type(data, table, x) for x in _applied_to(e)]
+        return kinds[0] if e.applied.name == "abs" else ("double", 0)
     if e.rounded is not None:
         _expression_type(data, table, e.rounded.of)
         return "decimal", _places(_written(e.rounded.unit))
@@ -3725,6 +3745,9 @@ def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any
     if e.sqrt is not None:
         child = _row_value(data, table, row, e.sqrt)
         return math.sqrt(child) if child is not None and child >= 0 else None
+    if e.applied is not None:
+        of = [_row_value(data, table, row, x) for x in _applied_to(e)]
+        return None if None in of else _function(e.applied.name, of)
     if e.rounded is not None:
         child = _row_value(data, table, row, e.rounded.of)
         return None if child is None else _brought(child, e.rounded)
@@ -3745,6 +3768,39 @@ def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any
     if e.op == "-":
         return a - b
     return a * b
+
+
+# The largest number e to which is a double: past it none is.
+_MOST_EXPONENT = math.log(sys.float_info.max)
+
+
+def _function(name: str, of: list[Any]) -> Any:
+    """D71: a function of a row's numbers, by what each has a number of."""
+    if name == "abs":
+        return abs(of[0])
+    x = float(of[0])
+    if name == "power":
+        return _raised(x, float(of[1]))
+    if name == "exp":
+        return math.exp(x) if x <= _MOST_EXPONENT else None
+    if not 0 < x < math.inf:
+        return None
+    return {"ln": math.log, "log10": math.log10, "log2": math.log2}[name](x)
+
+
+def _raised(x: float, power: float) -> float | None:
+    """D71: `x` to a power. (Any number to 0 is 1, one that is none too, as an engine has it.)"""
+    if power == 0:
+        return 1.0
+    if math.isnan(x) or math.isnan(power) or (abs(x) == 1 and math.isinf(power)):
+        return None
+    if (x == 0 and power < 0) or (x < 0 and math.isfinite(power) and power % 1):
+        return None
+    try:
+        made = math.pow(x, power)
+    except OverflowError:
+        return None
+    return made if math.isfinite(made) else None
 
 
 def _brought(value: Any, to: contract.Rounded) -> Decimal | None:
@@ -7213,7 +7269,7 @@ def _columns_named(x: Any) -> list[tuple[str | None, str]]:
         return [*branches, *_columns_named(x.otherwise)]
     assert isinstance(x, contract.Expression)
     inside = (x.column, x.mapped, *_moment_columns(x), x.case, x.left, x.right, x.sqrt)
-    return [n for y in (*inside, _rounded_of(x)) for n in _columns_named(y)]
+    return [n for y in (*inside, _rounded_of(x), *_applied_to(x)) for n in _columns_named(y)]
 
 
 def _as_inner_columns(spec: QuerySpec, names: set[str]) -> QuerySpec:
@@ -8719,7 +8775,7 @@ def _expression_columns(e: contract.Expression) -> Iterator[tuple[str, str, list
         if e.case.otherwise is not None:
             yield from _expression_columns(e.case.otherwise)
     else:
-        for side in (e.left, e.right, e.sqrt, _rounded_of(e)):
+        for side in (e.left, e.right, e.sqrt, _rounded_of(e), *_applied_to(e)):
             if side is not None:
                 yield from _expression_columns(side)
 
@@ -9123,7 +9179,8 @@ def _made_ranks(spec: QuerySpec) -> int:
         e = m.expression
         if e is None or m.aggregation != shown.aggregation or not _every_row_s(m):
             continue
-        if any(x is not None for x in (e.op, e.case, e.sqrt, e.elapsed, e.rounded)):
+        worked_out = (e.op, e.case, e.sqrt, e.applied, e.elapsed, e.rounded)
+        if any(x is not None for x in worked_out):
             return i
     return first
 

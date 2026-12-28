@@ -94,11 +94,12 @@ from core.query.held import (
 )
 from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal, Unsupported
-from core.query.plan.expression import bound_condition, bound_expression, exact
+from core.query.plan.expression import MOST_POWER, bound_condition, bound_expression, exact
 from core.query.plan.resolve_tables import relationships
 from core.query.plan.same_rows import standing_for
 from core.query.spec import (
     COUNTED_BY_DATE,
+    Applied,
     Case,
     CaseBranch,
     ColumnRef,
@@ -1253,6 +1254,8 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
         return ("column", x.column.table, x.column.column, tuple(x.column.via))
     if x.sqrt is not None:
         return ("sqrt", canonical(x.sqrt))
+    if x.applied is not None:
+        return _canonical_function(x.applied)
     if x.rounded is not None:
         return ("rounded", canonical(x.rounded.of), x.rounded.way, exact(x.rounded.unit))
     if x.number is not None:
@@ -1283,6 +1286,21 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
     if x.op in ("+", "*"):
         return (x.op, _sorted(canonical(e) for e in _chain(x, x.op)))
     return (x.op, canonical(x.left), canonical(x.right))
+
+
+def _canonical_function(a: Applied) -> Hashable:
+    """A function's structure: a power written by a number is the root, the product or the
+    quotient it is (a formula's x^2 is x * x where another writes it out)."""
+    power = exact(a.by.number) if a.by is not None and a.by.number is not None else None
+    if power == Decimal("0.5"):
+        return ("sqrt", canonical(a.of))
+    if power == -1:
+        return ("/", ("number", Decimal(1)), canonical(a.of))
+    if power == 1:
+        return canonical(a.of)
+    if power is not None and power == power.to_integral_value() and 1 < power <= MOST_POWER:
+        return ("*", _sorted([canonical(e) for e in _chain(a.of, "*")] * int(power)))
+    return ("applied", a.name, *(canonical(x) for x in a.numbers()))
 
 
 def _canonical_moment(m: Moment) -> Hashable:

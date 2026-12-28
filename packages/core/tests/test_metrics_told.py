@@ -412,7 +412,13 @@ def test_a_figure_of_no_row_is_another_than_one_of_some():
 
 
 @pytest.mark.parametrize(
-    "made", [{"op": "*", "left": KILOS, "right": {"sqrt": KILOS}}, {"sqrt": KILOS}]
+    "made",
+    [
+        {"op": "*", "left": KILOS, "right": {"sqrt": KILOS}},
+        {"sqrt": KILOS},
+        {"applied": {"name": "ln", "of": KILOS}},
+        {"applied": {"name": "power", "of": {"number": 2}, "by": KILOS}},
+    ],
 )
 def test_a_figure_made_of_the_same_column_is_told(made):
     form = figure_of({"aggregation": "sum", "table": CRATE, "expression": made})
@@ -436,9 +442,16 @@ def test_a_number_a_condition_tells_is_told_by_what_the_metric_says_too():
     # The metric says nothing of the hours: whose weight it is is the document's to say.
     assert told(form, total) == ([], [], ["total"])
     inside = {"op": "*", "left": KILOS, "right": kept_by(late_one, {"number": 1})["expression"]}
-    for made in (inside, {"sqrt": inside}, kept_by(EITHER, inside)["expression"]):
+    log = {"applied": {"name": "ln", "of": inside}}
+    for made in (inside, {"sqrt": inside}, log, kept_by(EITHER, inside)["expression"]):
         within = figure_of({"aggregation": "sum", "table": CRATE, "expression": made})
         assert told(within, total) == ([], [], ["total"]), made
+    # A root or a logarithm of what both keep takes the same weight, and is another number: the
+    # hours only say which rows.
+    late_kilos = kept_by(late_one)["expression"]
+    for made in ({"sqrt": late_kilos}, {"applied": {"name": "ln", "of": late_kilos}}):
+        within = figure_of({"aggregation": "sum", "table": CRATE, "expression": made})
+        assert told(within, kept) == ([], ["late"], []), made
     # Nor of them within what both say.
     within = figure_of(kept_by(of("mark", "=", "bad"), inside))
     assert told(within, BAD_KILOS) == ([], [], ["heavy"])

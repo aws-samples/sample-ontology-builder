@@ -108,6 +108,8 @@ class Written:
             return self.mapped(e.mapped)
         if e.sqrt is not None:
             return f"SQRT({self.number(e.sqrt)})"
+        if e.applied is not None:
+            return f"{e.applied.name.upper()}({', '.join(map(self.number, e.applied_to()))})"
         if e.case is not None:
             whens = "".join(
                 f" WHEN {self.rows(b.when)} THEN {self.number(b.then)}" for b in e.case.branches

@@ -75,6 +75,8 @@ lacks, whatever the model thinks of it. What it wrote is kept only where:
   calculation is on it (`_from_day`): it stands beside what is computed (HeldDefinition.since).
   Of what the many rows of each thing come to it is left open, by two readings of three: the
   day a page was changed on is a note, and one of them may take it for such a day;
+- every logarithm it takes is to a base the words write; where they write none, which one it
+  is is asked of once (`_bases_unsaid`);
 - every class it puts rows in is called what the words call it (`_called`);
 - the compiler computes it on the catalog (`unbound`), through relations the words leave no
   choice of: of several, which one is its owner's to say (`_relations`). Of several that have
@@ -178,6 +180,7 @@ from core.query.document_things import (
 )
 from core.query.held import HeldDefinition, OpenClass, Since
 from core.query.in_force import only_from
+from core.query.log_base import computed_bases, unbased_log, written_bases
 from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, own_numbers, said_numbers, written_numbers
 from core.query.prompt_knowledge import description_shown, documents_say, source_says
@@ -1956,6 +1959,7 @@ def held_to_words(
         *_over_itself(view, reading),
         *([_ROUNDED] if any(map(digits_lost, reading.of_many())) else []),
         *([_DIVISOR_UNSAID] if _divisor_unsaid(reading, whole) else []),
+        *_bases_unsaid(reading, whole, answered),
     ]
     if held is not None and (refused := unbound(view, held)) is not None:
         if refused[0] == "condition.one_row_order":  # nothing given says which row it is
@@ -3020,6 +3024,11 @@ def _sides(figure: Expression) -> list[Expression]:
         ]
     if figure.sqrt is not None:
         return [figure.model_copy(update={"sqrt": s}) for s in _sides(figure.sqrt)]
+    if (a := figure.applied) is not None:
+        powers = [None] if a.by is None else _sides(a.by)
+        of_each = [{"of": s, "by": by} for s in _sides(a.of) for by in powers]
+        functions = [a.model_copy(update=x) for x in of_each[: _MOST_SIDES + 1]]
+        return [figure.model_copy(update={"applied": x}) for x in functions]
     if (r := figure.rounded) is not None:
         each_way = [r.model_copy(update={"of": s}) for s in _sides(r.of)]
         return [figure.model_copy(update={"rounded": x}) for x in each_way]
@@ -3077,6 +3086,8 @@ _POWER = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*\^\s*\{?\s*(-?\d{1,2})\s*\}?")
 # A number written below zero ("< - 30", "and -0.1 for"): its sign is no subtraction's,
 # written against the number and apart from what is before it, or after no operand.
 _BELOW = re.compile(r"(?:\s[-\u2212]|(?<![\w.)}\]])\s[-\u2212]\s)(\d+(?:\.\d+)?)(?!\w|\.\d)")
+# One that opens its brackets ("exp(-0.5 x)", "x^{-0.3}").
+_OPENS_BELOW = re.compile(r"(?<=[({\[])[-\u2212]\s?(\d+(?:\.\d+)?)(?!\w|\.\d)")
 # A limit, an index or a power of a name ("\sum_{i=1}^{5}", "x^{0.5}"): said by structure.
 _PLACED = re.compile(r"[_^]\s*\{?\s*(?:[a-z]\s*=\s*)?-?\d+(?:\.\d+)?\s*\}?")
 # A share: a number with the sign, or with a word after it, as each language writes one
@@ -3467,7 +3478,8 @@ def _said(words: str) -> set[Decimal]:
     """The numbers words write, however they do: a power, a share, one below zero, a scale."""
     as_said = _in_digits(_powers(words))
     every = _off_units(as_said)
-    said = said_numbers(every) | {-Decimal(n) for n in _BELOW.findall(every)}
+    below = [*_BELOW.findall(every), *_OPENS_BELOW.findall(every)]
+    said = said_numbers(every) | {-Decimal(n) for n in below}
     return said | {Decimal(n) / 100 for n in _SHARE.findall(every)} | _of_scale(as_said)
 
 
@@ -3971,6 +3983,35 @@ _DIVISOR_UNSAID = Fault(
     "where the words do not tell, ask in `missing` whether the values are all there are or some "
     "taken from more",
 )
+
+
+# What a logarithm of a base the words do not write asks (Fault.asks).
+_THE_BASE = frozenset({"log_base"})
+
+
+def _bases_unsaid(reading: Reading, whole: str, answered: Set[str]) -> list[Fault]:
+    """A logarithm computed to a base the words (`whole`) do not write. Where they write each of
+    theirs with its base it is another's, and wrong. Where they write `log` alone, or none in
+    signs, which base is meant is not the model's to choose: that is asked of once, since words
+    may name it, and an answer computed with it says which was used (log_base.base_notes)."""
+    wrote = written_bases(whole)
+    unsaid = sorted(computed_bases(*reading.parts()) - wrote)
+    if not unsaid:
+        return []
+    if wrote and not unbased_log(whole):
+        theirs = ", ".join(sorted(wrote))
+        said = (
+            f"it takes a logarithm to base {', '.join(unsaid)}, and the words write base {theirs}"
+        )
+        return [Fault("log_base", said)]
+    if answered >= _THE_BASE:
+        return []
+    said = (
+        f"it takes a logarithm to base {', '.join(unsaid)}, and the words write it with no base. "
+        "Where other words of theirs name the base, write it again with that one; where none do, "
+        "nothing is computed until its owner says: ask in `missing` which base it is"
+    )
+    return [Fault("log_base", said, _THE_BASE)]
 
 
 def _over_itself(view: KnowledgeSnapshot, reading: Reading) -> list[Fault]:

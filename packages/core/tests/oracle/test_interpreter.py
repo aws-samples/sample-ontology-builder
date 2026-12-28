@@ -1410,3 +1410,61 @@ def test_a_median_is_the_middle_value_or_the_mean_of_the_two_middle_ones():
     tiny, past = 2.0**-1074, 2.0**-1021 + 2.0**-1073
     assert median([tiny, past]) == 2.0**-1022 + 2.0**-1073  # halved first: 2.0**-1022 + 2.0**-1074
     assert math.copysign(1, median([-0.0])) == -1 and median([-0.0, 0.0]) == 0
+
+
+def test_a_function_of_a_number_of_a_row_is_its_number_or_none():
+    """D71 (definition table expression.applied): of 100, 0, -8 and none, each to 2, 0.5, -1 and
+    to none; what a function has no number of is no value, and no infinity."""
+    readings = S.table(
+        "lab.readings",
+        [
+            S.column("id", "string", "identifier"),
+            S.column("x", "double", "measure"),
+            S.column("y", "double", "measure"),
+            S.column("cost", "decimal(6,2)", "measure"),
+        ],
+        key_columns=["id"],
+    )
+    rows = {
+        "lab.readings": [
+            ("a", 100.0, 2.0, Decimal("-1.50")),
+            ("b", 0.0, -1.0, Decimal("2.00")),
+            ("c", -8.0, 0.5, None),
+            ("d", None, None, None),
+        ]
+    }
+
+    def of(name: str, column: str = "x", **by) -> list:
+        at = {"column": {"table": "lab.readings", "column": column}}
+        figure = Measure.model_validate(
+            {
+                "table": "lab.readings",
+                "aggregation": "max",
+                "label": "n",
+                "expression": {"applied": {"name": name, "of": at, **by}},
+            }
+        )
+        each = Dimension(table="lab.readings", column="id", label="id")
+        found = dict(values(S.snapshot([readings]), q(measures=[figure], dimensions=[each]), rows))
+        return [found[name] for name in "abcd"]
+
+    y = {"column": {"table": "lab.readings", "column": "y"}}
+    assert of("ln") == [pytest.approx(4.605170185988092), None, None, None]
+    assert of("log10") == [2, None, None, None]
+    assert of("log2") == [pytest.approx(6.643856189774724), None, None, None]
+    assert of("exp", "y") == [
+        pytest.approx(7.38905609893065),
+        pytest.approx(0.36787944117144233),
+        pytest.approx(1.6487212707001282),
+        None,
+    ]
+    assert of("abs") == [100, 0, 8, None]
+    # Without its sign a decimal is one still; to a power it is a double.
+    assert of("abs", "cost") == [Decimal("1.50"), Decimal("2.00"), None, None]
+    assert of("power", "cost", by={"number": 2}) == [2.25, 4.0, None, None]
+    kinds = [type(of(name, "cost", **by)[1]) for name, by in (("abs", {}), ("ln", {}))]
+    assert kinds == [Decimal, float]
+    # To 2; to -1, of 0; to a half, of a number below 0.
+    assert of("power", by=y) == [10_000, None, None, None]
+    assert of("power", by={"number": 400}) == [None, 0, None, None]  # past every double
+    assert of("power", by={"number": -1}) == [0.01, None, -0.125, None]

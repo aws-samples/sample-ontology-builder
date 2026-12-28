@@ -170,6 +170,7 @@ export default {
     mapped_unlisted:
       '{{measure}}: {{column}}의 값을 수로 읽었습니다({{numbers}}). 그 밖의 값과 값이 없는 행은 수로 대응되지 않습니다.',
     divided: '{{measure}}: 0으로 나누는 행은 값이 없는 것으로 보았습니다.',
+    undefined: '{{measure}}: {{function}} 값이 정해지지 않는 행은 값이 없는 것으로 보았습니다.',
     elapsed: '{{measure}}: {{elapsed}}은(는) {{between}}입니다.',
     rounded: '{{measure}}: {{rounded}}은(는) {{of}}을(를) 행마다 {{unit}} 단위로 {{way}} 값입니다.',
   },

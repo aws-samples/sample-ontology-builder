@@ -180,6 +180,9 @@ KO = {
         "수로 대응되지 않습니다."
     ),
     "expression.divided": "{measure}: 0으로 나누는 행은 값이 없는 것으로 보았습니다.",
+    "expression.undefined": (
+        "{measure}: {function} 값이 정해지지 않는 행은 값이 없는 것으로 보았습니다."
+    ),
     # A condition tree said in words (definition table cond.tree), a case's branches
     # (expression.case) and labels' (dim.labels, measure.labels).
     "condition.group": "({condition})",

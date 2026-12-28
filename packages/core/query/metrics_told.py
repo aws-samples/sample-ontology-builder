@@ -554,8 +554,9 @@ def _values(e: Expression | None) -> Iterator[tuple[str, str]]:
     if e is None:
         return
     if e.case is None:
-        yield from e.columns() if e.op is None and e.sqrt is None else ()
-        for part in (e.left, e.right, e.sqrt):
+        made_of = [x for x in (e.left, e.right, e.sqrt, *e.applied_to()) if x is not None]
+        yield from () if made_of else e.columns()
+        for part in made_of:
             yield from _values(part)
         return
     for branch in e.case.branches:
@@ -571,5 +572,5 @@ def _told_apart(e: Expression | None) -> Iterator[Condition | ConditionTree]:
         yield branch.when
         yield from _told_apart(branch.then)
     otherwise = e.case.otherwise if e.case is not None else None
-    for part in (e.left, e.right, e.sqrt, otherwise):
+    for part in (e.left, e.right, e.sqrt, *e.applied_to(), otherwise):
         yield from _told_apart(part)

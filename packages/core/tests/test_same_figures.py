@@ -544,6 +544,11 @@ def made(op: str, left: dict, right: dict | float) -> dict:
     return {"op": op, "left": left, "right": right}
 
 
+def through(name: str, of: dict, by: float | None = None) -> dict:
+    exponent = {} if by is None else {"by": {"number": by}}
+    return {"applied": {"name": name, "of": of, **exponent}}
+
+
 def held_to(number: dict, op: str, limit: float | dict) -> ConditionTree:
     against = {"other": limit} if isinstance(limit, dict) else {"value": limit}
     return ConditionTree.model_validate({"compared": {"expression": number, "op": op, **against}})
@@ -574,6 +579,10 @@ APART["case"]["branches"][0]["then"] = made("-", A, B)
         (made("*", A, A), (2, 2.1)),
         (made("-", A, B), (10, 10.5)),
         ({"sqrt": A}, (3, 3.1)),
+        (through("ln", A), (1, 1.01)),
+        (through("log10", made("+", A, 1)), (0.5, 0.51)),
+        (through("exp", made("/", A, 100)), (1.5, 1.51)),
+        (through("power", A, 0.3), (2, 2.01)),
         (TO_CENTS, (0.8, 0.85)),
         (APART, (7, 8)),
     ],
@@ -591,6 +600,30 @@ def test_two_limits_on_a_computed_number_are_two_however_near(number, near):
     # Nor is one that keeps what is just at it the one that does not.
     assert not conditions_alike(held_to(number, ">", low), held_to(number, ">=", low))
     assert not conditions_alike(held_to(number, "<", low), held_to(number, "<=", low))
+
+
+def test_a_function_of_a_number_is_the_one_that_gives_the_same_of_every_row():
+    def alike(one: dict, other: dict) -> bool:
+        return figures_alike(*(Expression.model_validate(e) for e in (one, other)))
+
+    log = through("ln", A)
+    same = [
+        (through("power", A, 2), made("*", A, A)),
+        (through("power", A, 0.5), {"sqrt": A}),
+        (through("power", A, -1), made("/", {"number": 1}, A)),
+        (through("power", A, 5), made("*", through("power", A, 2), through("power", A, 3))),
+        (through("log10", A), made("/", log, through("ln", {"number": 10}))),
+        (made("-", log, through("ln", B)), made("-", through("ln", B), log)),
+    ]
+    assert [alike(one, other) for one, other in same] == [True] * 5 + [False]
+    each = [log, through("log10", A), through("log2", A), through("exp", A), through("abs", A), A]
+    for i, one in enumerate(each):
+        assert [alike(one, other) for other in each] == [i == j for j in range(len(each))], one
+    # The size of a number is the number chosen by its sign.
+    below = {"when": {"compared": {"expression": A, "op": "<", "value": 0}}}
+    unsigned = {"case": {"branches": [below | {"then": made("-", {"number": 0}, A)}]}}
+    unsigned["case"]["otherwise"] = A
+    assert alike(through("abs", A), unsigned)
 
 
 def test_one_limit_on_a_number_computed_in_another_order_or_unit_is_one():

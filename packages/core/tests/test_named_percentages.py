@@ -236,6 +236,10 @@ def cut(number: Expression) -> Expression:
     return Expression(rounded=Rounded(of=number, way="down", unit=0.01))
 
 
+def through(name: str, number: Expression, by: Expression | None = None) -> Expression:
+    return Expression.model_validate({"applied": {"name": name, "of": number, "by": by}})
+
+
 def averaged(number: Expression | str, label: str = "Named (%)", **asked) -> Measure:
     return total(number, aggregation="avg").model_copy(update={"label": label, **asked})
 
@@ -274,6 +278,13 @@ def test_the_average_of_ones_and_zeros_is_a_share_whatever_it_is_named(number):
         (op("/", of("hours"), of("open_hours")), "percent"),
         (cut(op("/", of("hours"), of("open_hours"))), "percent"),
         (cut(of("score")), "number"),
+        # Without its sign a share is one still; its logarithm, its root and e to it are none.
+        (through("abs", op("/", of("hours"), of("open_hours"))), "percent"),
+        (through("abs", one_when("done")), "percent"),
+        (through("abs", of("score")), "number"),
+        (through("ln", op("/", of("hours"), of("open_hours"))), "number"),
+        (through("exp", one_when("done")), "number"),
+        (through("power", op("/", of("hours"), of("open_hours")), num(0.3)), "number"),
         (cut(op("*", one_when("done"), num(100))), "number"),
         ("tries", "number"),
         ("uptime_pct", "number"),

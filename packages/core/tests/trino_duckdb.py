@@ -51,6 +51,14 @@ test_trino_conformance.py):
   there, (?P<name> on DuckDB. As Trino 478 answers each (test_trino_duckdb.py); not yet pinned
   by a recorded Athena answer.
 
+- A logarithm of 0 is -Infinity on Trino and one of a number below 0 is NaN: DuckDB fails on
+  both. LOG10 is exact of a power of ten there; to any other base it is one natural logarithm
+  divided by another. (sqlglot reads LOG10(x) as LOG(10, x), which Trino divides too: 1000 has
+  2.9999999999999996. Which of the two was written is not known here: it is read as LOG10.)
+- 1 to a power that is no number, and 1 or -1 to one that is infinite, is NaN on Trino (Java's
+  Math.pow) and 1 on DuckDB (C's). As Trino 478 answers each of these (test_trino_duckdb.py);
+  not yet pinned by a recorded Athena answer. IS_FINITE is ISFINITE on DuckDB.
+
 Differences our SQL does not reach (integer division: every division has a DOUBLE
 operand; a month SEQUENCE from a month's end: calendars start on a bucket's first day;
 a sum, average or percentile of a date, a boolean or text, which Trino has none of and
@@ -167,6 +175,38 @@ def _put_in(text: str, groups: list[str]) -> str | None:
     return out + text[at:]
 
 
+def _logarithm(node: exp.Ln | exp.Log) -> exp.Expression:
+    """A logarithm as Trino's: -Infinity of 0, NaN of a number below it."""
+    base = None if isinstance(node, exp.Ln) else node.this
+    of = node.this if base is None else node.expression
+    if of is None:
+        return node  # LOG(x), which Trino has none of
+    x = of.sql("duckdb")
+    if base is None:
+        made = f"LN({x})"
+    elif isinstance(base, exp.Literal) and base.name == "10":
+        made = f"LOG10({x})"
+    else:
+        made = f"(LN({x}) / LN({base.sql('duckdb')}))"
+    return sqlglot.parse_one(
+        f"CASE WHEN {x} > 0 THEN {made} WHEN {x} = 0 THEN CAST('-inf' AS DOUBLE) "
+        f"WHEN {x} < 0 THEN CAST('nan' AS DOUBLE) END",
+        read="duckdb",
+    )
+
+
+def _power(node: exp.Pow) -> exp.Expression:
+    """A power as Trino's: NaN of 1 to no number, and of 1 or -1 to an infinite one."""
+    if not node.expression.find(exp.Column):
+        return node  # a number written
+    x, by = node.this.sql("duckdb"), f"CAST({node.expression.sql('duckdb')} AS DOUBLE)"
+    return sqlglot.parse_one(
+        f"CASE WHEN ISNAN({by}) OR (ABS({x}) = 1 AND ISINF({by})) THEN CAST('nan' AS DOUBLE) "
+        f"ELSE POWER({x}, {by}) END",
+        read="duckdb",
+    )
+
+
 def _rewrite(node: exp.Expression) -> exp.Expression:
     if (
         isinstance(node, exp.Struct)
@@ -233,6 +273,12 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
     if isinstance(node, exp.Array) and _asks_of_an_item(node):
         # sqlglot takes an array whose first item holds a query for ARRAY(<query>).
         return exp.Anonymous(this="LIST_VALUE", expressions=list(node.expressions))
+    if isinstance(node, exp.Ln | exp.Log):
+        return _logarithm(node)
+    if isinstance(node, exp.Pow):
+        return _power(node)
+    if isinstance(node, exp.Anonymous) and node.name.upper() == "IS_FINITE":
+        return exp.Anonymous(this="ISFINITE", expressions=node.expressions)
     if isinstance(node, exp.Format):
         return exp.Anonymous(this="PRINTF", expressions=[node.this, *node.expressions])
     if (

@@ -636,6 +636,7 @@ COMPUTED_NOTES = frozenset(
         "figure.rows_left_out",  # and what is empty in how many of the rows it read
         "figure.definition_before_day",  # and how many of them are from before its day
         "expression.divided",
+        "expression.undefined",
         # A condition tree, a case's branches and labels, said in words (their phrases
         # are parts of the notes that hold them).
         "expression.case",

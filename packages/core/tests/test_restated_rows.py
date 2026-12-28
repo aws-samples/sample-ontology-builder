@@ -2306,6 +2306,10 @@ def compared(expression, op, **to):
     return {"filters": [{"compared": {"expression": expression, "op": op, **to}}]}
 
 
+def through(name, of, **by):
+    return {"applied": {"name": name, "of": of, **by}}
+
+
 def one_row(each, **kept):
     return {"filters": [{"one_row": {"table": "plant.repairs", "each": each, **kept}}]}
 
@@ -2341,6 +2345,13 @@ def one_row(each, **kept):
             "√((hours * 0.5) + hours) < 9",
         ),
         (compared({"rounded": {"of": HALF, "way": "up"}}, ">=", value=2), "⌈hours * 0.5⌉ ≥ 2"),
+        (compared(through("log10", HOURS), ">", value=0.3), "log10(hours) > 0.3"),
+        (compared(through("ln", HALF), ">=", other=HOURS), "ln(hours * 0.5) ≥ hours"),
+        (compared(through("abs", HALF), "<", value=2), "|hours * 0.5| < 2"),
+        (
+            compared(through("power", HALF, by={"number": 1.5}), "<", value=9),
+            "(hours * 0.5) ^ (1.5) < 9",
+        ),
         (
             compared({"rounded": {"of": HOURS, "way": "down", "unit": 0.25}}, "<", value=9),
             "⌊hours⌋ [0.25] < 9",

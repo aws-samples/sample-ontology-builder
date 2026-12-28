@@ -36,9 +36,9 @@ from core.query.plan.render import formula_text
 from core.query.plan.resolve import _trees
 from core.query.row_scope import RowScope, restricted_sql, restrictions
 from core.query.spec import (
+    MOST_NESTED,
     ROUND_UNIT_DIGITS,
     ROUND_UNIT_PLACES,
-    ROUNDINGS_NESTED,
     ConditionTree,
     Expression,
     QuerySpec,
@@ -433,23 +433,23 @@ def test_so_many_one_within_another_and_no_more():
             e = rounded(op("+", e, num(1)), "down", 10**i)
         return e
 
-    deepest = Expression.model_validate(within(ROUNDINGS_NESTED))
-    assert deepest.roundings() == ROUNDINGS_NESTED
+    deepest = Expression.model_validate(within(MOST_NESTED))
+    assert deepest.nested() == MOST_NESTED
     # 1234.5 and one, cut to the whole; and one, to ten; to a hundred; to a thousand.
-    assert of_each(within(ROUNDINGS_NESTED))["w1"] == 1000
+    assert of_each(within(MOST_NESTED))["w1"] == 1000
     with pytest.raises(ValidationError) as invalid:
-        Expression.model_validate(within(ROUNDINGS_NESTED + 1))
+        Expression.model_validate(within(MOST_NESTED + 1))
     assert [e["type"] for e in invalid.value.errors()] == ["rounded_nested"]
     # One beside another is not within it, however a case or its condition holds them.
-    beside = op("+", within(ROUNDINGS_NESTED), within(ROUNDINGS_NESTED))
-    assert Expression.model_validate(beside).roundings() == ROUNDINGS_NESTED
+    beside = op("+", within(MOST_NESTED), within(MOST_NESTED))
+    assert Expression.model_validate(beside).nested() == MOST_NESTED
     by = {"when": compared(within(2), ">", 1), "then": within(3)}
     held = Expression.model_validate({"case": {"branches": [by]}})
     # The case; of its condition, two cut and one more each, and the number they begin with; of
     # what it gives, three.
-    assert held.roundings() == 3 and held.size() == 1 + (2 * 3 + 1) + (3 * 3 + 1)
+    assert held.nested() == 3 and held.size() == 1 + (2 * 3 + 1) + (3 * 3 + 1)
     by_its_condition = {"when": compared(within(3), ">", 1), "then": num(1)}
-    assert Expression.model_validate({"case": {"branches": [by_its_condition]}}).roundings() == 3
+    assert Expression.model_validate({"case": {"branches": [by_its_condition]}}).nested() == 3
     with pytest.raises(ValidationError):
         Expression.model_validate(rounded({"case": {"branches": [by | {"then": within(4)}]}}))
 
@@ -457,7 +457,7 @@ def test_so_many_one_within_another_and_no_more():
 def test_what_an_expression_of_one_holds():
     e = Expression.model_validate(op("*", rounded(op("+", col("price"), num(1)), "up"), num(2)))
     # The product, what is brought up, the sum in it, its two, the number.
-    assert e.size() == 6 and e.roundings() == 1
+    assert e.size() == 6 and e.nested() == 1
     assert e.columns() == [("wash.loads", "price")]
     assert [x.name for x in columns_of(bound(e.model_dump(exclude_defaults=True)))] == ["price"]
     # What is not said is not written: a spec as it was before there was one.

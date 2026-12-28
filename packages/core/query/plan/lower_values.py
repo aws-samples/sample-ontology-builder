@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation
 from sqlglot import exp
 
 from core.query.plan.bound import (
+    BoundApplied,
     BoundCase,
     BoundColumn,
     BoundCondition,
@@ -32,6 +33,7 @@ from core.query.plan.expression import (
     ROUNDED_DIGITS,
     ROUNDED_PLACES,
     case_kind,
+    functions_of,
     kind_of,
     numbers_kind,
     scale_of,
@@ -414,6 +416,43 @@ def _past(read: exp.Expr, e: BoundRounded) -> exp.Expr:
     return fragment(":x + sign(:x) * :far", x=read, far=_exact_literal(far, scale_of(far)))
 
 
+def _applied_sql(e: BoundApplied, of: Sequence[exp.Expr]) -> exp.Expr:
+    """Definition table expression.applied: the function of a row's numbers (`of`), each read as
+    a DOUBLE. Trino's come to NaN or to an infinity where there is no value (the logarithm of 0
+    or below, a root of a number below 0, 0 to a power below 0, a number past every DOUBLE):
+    there is none here. A number without its sign (ABS) is one wherever it is."""
+    if e.name == "abs":
+        return exp.Abs(this=of[0].copy())
+    first, *by = map(_double_sql, e.numbers(), of, strict=True)
+    made: exp.Expr
+    if e.name == "power":
+        made = exp.Pow(this=first, expression=by[0])
+    elif e.name == "log10":
+        # By its name: sqlglot writes a LOG10 as LOG(10, x), which Trino divides two natural
+        # logarithms for (2.9999999999999996 of 1000).
+        made = exp.Anonymous(this="LOG10", expressions=[first])
+    else:
+        made = fragment(f"{e.name}(:v)", v=first)
+    if not any(functions_of(x) for x in e.numbers()):
+        return fragment("IF(is_finite(:v), :v)", v=made)
+    # Of a function of another the value is written once, whatever number of them there is:
+    # Athena compares NaN unequal to itself, so each of the three is told by the engine's own
+    # spelling of it (a finite DOUBLE comes back from its text as it was).
+    text: exp.Expr = cast(made, "VARCHAR")
+    for none in ("NaN", "Infinity", "-Infinity"):
+        text = fragment(f"NULLIF(:v, CAST(CAST('{none}' AS DOUBLE) AS VARCHAR))", v=text)
+    return cast(text, "DOUBLE")
+
+
+def _double_sql(e: BoundExpression, value: exp.Expr) -> exp.Expr:
+    """A row's number (`value`, its SQL) as the DOUBLE a function takes."""
+    if isinstance(e, BoundNumber):
+        written = repr(abs(float(e.value)))
+        literal = number(written if "e" in written else f"{written}E0")
+        return exp.Neg(this=literal) if e.value < 0 else literal
+    return value if kind_of(e, "")[0] == "double" else cast(value, "DOUBLE")
+
+
 def expression_sql(
     ref: Callable[[BoundColumn], exp.Expr],
     e: BoundExpression,
@@ -430,7 +469,8 @@ def expression_sql(
     rows (contradiction.py reads those), and its numbers each cast to the type they have
     together (expression.case_kind), a decimal never a DOUBLE. The time between two moments
     (expression.elapsed) is a whole number of its unit, or a DOUBLE with a part of one. A
-    number brought to a multiple of a unit (expression.rounded) is a DECIMAL (_rounded_sql)."""
+    number brought to a multiple of a unit (expression.rounded) is a DECIMAL (_rounded_sql), a
+    function of one (expression.applied) a DOUBLE (_applied_sql)."""
     if isinstance(e, BoundColumn):
         value = ref(e)
         kind = e.type.lower()
@@ -445,6 +485,8 @@ def expression_sql(
         return _elapsed_sql(ref, e)
     if isinstance(e, BoundRounded):
         return _rounded_sql(expression_sql(ref, e.value, condition), e)
+    if isinstance(e, BoundApplied):
+        return _applied_sql(e, [expression_sql(ref, x, condition) for x in e.numbers()])
     if isinstance(e, BoundMapped):
         numbers = [n for _, n in e.numbers] + ([e.otherwise] if e.otherwise is not None else [])
         scale = numbers_kind(numbers)[1]

@@ -271,6 +271,8 @@ def _said(node: Any, terms: Mapping[str, str]) -> str:
             return "case" if mapping is None else f"case({mapping.column})"
         if node.sqrt is not None:
             return f"sqrt({_said(node.sqrt, terms)})"
+        if node.applied is not None:
+            return f"{node.applied.name}({', '.join(_said(x, terms) for x in node.applied_to())})"
         if (r := node.rounded) is not None:
             return f"round_{r.way}({_said(r.of, terms)}, {exact(r.unit)})"
         if node.elapsed is not None:

@@ -739,8 +739,11 @@ class ElapsedTime(BaseModel):
 RoundWay = Literal["down", "up", "nearest"]
 # The digits a unit is written with, at most: after its point, and before it.
 ROUND_UNIT_PLACES, ROUND_UNIT_DIGITS = 6, 13
-# How many roundings stand one within another, at most: a line's amount, its tax, their sum.
-ROUNDINGS_NESTED = 4
+# How many roundings and functions of a number of the row stand one within another, at most: a
+# line's amount, its tax, their sum. Each is SQL inside another's, and what reads the SQL back
+# goes as deep.
+MOST_NESTED = 4
+_NESTED = f"at most {MOST_NESTED} roundings and functions one within another"
 
 
 class Rounded(BaseModel):
@@ -772,11 +775,43 @@ class Rounded(BaseModel):
                 f"a unit has at most {ROUND_UNIT_DIGITS} digits before its point and "
                 f"{ROUND_UNIT_PLACES} after it",
             )
-        if self.of.roundings() >= ROUNDINGS_NESTED:
-            raise PydanticCustomError(
-                "rounded_nested", f"at most {ROUNDINGS_NESTED} roundings one within another"
-            )
+        if self.of.nested() >= MOST_NESTED:
+            raise PydanticCustomError("rounded_nested", _NESTED)
         return self
+
+
+# The functions a number of the row is put through (definition table expression.applied).
+RowFunction = Literal["ln", "log10", "log2", "exp", "abs", "power"]
+
+
+class Applied(BaseModel):
+    """A function of a number of the row (definition table expression.applied); no number where
+    it comes to none (a logarithm of 0 or below)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: RowFunction = Field(description="로그의 밑은 문서나 질문이 말한 것이다")
+    of: Expression
+    by: Expression | None = Field(
+        default=None, exclude_if=_unset, description="power의 지수. 다른 함수에는 없다"
+    )
+
+    @model_validator(mode="after")
+    def _of_its_numbers(self) -> Self:
+        if (self.by is not None) != (self.name == "power"):
+            raise PydanticCustomError("applied_by", "power takes by, its exponent, and only power")
+        if self.name != "abs" and max(e.nested() for e in self.numbers()) >= MOST_NESTED:
+            raise PydanticCustomError("applied_nested", _NESTED)
+        return self
+
+    def numbers(self) -> list[Expression]:
+        """The numbers it is of, in order."""
+        return [self.of] if self.by is None else [self.of, self.by]
+
+    def of_each(self, made: Callable[[Expression], Expression]) -> Applied:
+        """The same function of what `made` makes of each of its numbers."""
+        by = None if self.by is None else made(self.by)
+        return self.model_copy(update={"of": made(self.of), "by": by})
 
 
 # The most nodes one expression holds: a formula a person or a document writes out, each
@@ -807,6 +842,11 @@ class Expression(BaseModel):
         default=None,
         exclude_if=_unset,
         description="행마다 이 식의 제곱근. 음수이거나 값이 없으면 NULL.",
+    )
+    applied: Applied | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="행마다 이 식에 함수를 건 수: 로그, 지수, 절댓값, 거듭제곱",
     )
     case: Case | None = Field(
         default=None,
@@ -852,6 +892,7 @@ class Expression(BaseModel):
                 self.op,
                 self.case,
                 self.sqrt,
+                self.applied,
                 self.elapsed,
                 self.rounded,
                 self.definition,
@@ -860,8 +901,8 @@ class Expression(BaseModel):
         if sum(kinds) != 1:
             raise PydanticCustomError(
                 "expression_node",
-                "an expression node is one of column, number, mapped, op, case, sqrt, elapsed, "
-                "rounded, definition",
+                "an expression node is one of column, number, mapped, op, case, sqrt, applied, "
+                "elapsed, rounded, definition",
             )
         if (self.op is not None) != (self.left is not None and self.right is not None) or (
             self.op is None and (self.left is not None or self.right is not None)
@@ -874,9 +915,10 @@ class Expression(BaseModel):
         return self
 
     def inside(self) -> list[Expression]:
-        """The numbers it is made of: its operands, what is rounded or its root is of, a case's
-        branches', what is left and the numbers its conditions compare."""
-        found = [e for e in (self.left, self.right, self.sqrt) if e is not None]
+        """The numbers it is made of: its operands, what is rounded or its root or function is of,
+        a case's branches', what is left and the numbers its conditions compare."""
+        made_of = (self.left, self.right, self.sqrt, *self.applied_to())
+        found = [e for e in made_of if e is not None]
         found += [self.rounded.of] if self.rounded is not None else []
         if self.case is not None:
             found += [b.then for b in self.case.branches]
@@ -884,15 +926,21 @@ class Expression(BaseModel):
             found += [e for b in self.case.branches for e in expressions_of(b.when)]
         return found
 
+    def applied_to(self) -> list[Expression]:
+        """The numbers its function is of, in order: none of an expression that is no function."""
+        return self.applied.numbers() if self.applied is not None else []
+
     def size(self) -> int:
         """Its nodes, a case's branches' and the numbers its conditions compare too."""
         ends = (self.elapsed.start, self.elapsed.end) if self.elapsed is not None else ()
         return 1 + sum(e.size() for e in self.inside()) + sum(m.size() for m in ends)
 
-    def roundings(self) -> int:
-        """How many roundings stand one within another in it."""
-        most = max((e.roundings() for e in self.inside()), default=0)
-        return most + 1 if self.rounded is not None else most
+    def nested(self) -> int:
+        """How many roundings and functions stand one within another in it (a number without its
+        sign, abs, is one call and none of them)."""
+        most = max((e.nested() for e in self.inside()), default=0)
+        function = self.applied is not None and self.applied.name != "abs"
+        return most + 1 if function or self.rounded is not None else most
 
     def columns(self) -> list[tuple[str, str]]:
         """(table, column) of each column it reads, a mapped one's, a moment's and a case's
@@ -911,7 +959,8 @@ class Expression(BaseModel):
                 found += condition_columns(b.when)
                 found += b.then.columns()
             return found + (self.case.otherwise.columns() if self.case.otherwise else [])
-        return [c for e in (self.left, self.right, self.sqrt) if e is not None for c in e.columns()]
+        made_of = (self.left, self.right, self.sqrt, *self.applied_to())
+        return [c for e in made_of if e is not None for c in e.columns()]
 
 
 # How many figures may be made one on another, each of the one before: as many as the operations

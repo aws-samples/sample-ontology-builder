@@ -160,6 +160,7 @@ export default {
     mapped_unlisted:
       '{{measure}}: {{column}}の値を数として読みました({{numbers}})。それ以外の値と値のない行は数値に対応しません。',
     divided: '{{measure}}: 0で割る行は値がないものとしました。',
+    undefined: '{{measure}}: {{function}}の値が定まらない行は値がないものとしました。',
     elapsed: '{{measure}}: {{elapsed}}は{{between}}です。',
     rounded: '{{measure}}: {{rounded}}は{{of}}を行ごとに{{unit}}単位で{{way}}値です。',
   },
