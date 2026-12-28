@@ -84,3 +84,71 @@ def test_an_array_whose_first_item_asks_of_other_rows_is_an_array():
     item = "CASE WHEN EXISTS (SELECT 1 FROM kept AS k WHERE k.id = s.id) THEN s.n END"
     sql = f"SELECT ARRAY[{item}, s.n], ARRAY[s.n] FROM seen AS s ORDER BY s.id"
     assert db.sql(to_duckdb(sql)).fetchall() == [([5, 5], [5]), ([None, 7], [7])]
+
+
+# (the text, the pattern, the text put in, what Trino 478 gives)
+PUT_IN = [
+    ("a1b2", "([a-z])([0-9])", "$2$1", "1a2b"),
+    ("a1b2", "[0-9]", "<$0>", "a<1>b<2>"),
+    ("a1b", "([0-9])", "<$1>0", "a<1>0b"),
+    # As many digits as name a group: one group here, twelve below.
+    ("a1b", "([0-9])", "$10", "a10b"),
+    ("a1b", "([0-9])", "$01", "a1b"),
+    ("abcdefghijkl", "(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l)", "$13", "a3"),
+    ("a1b", "(?<d>[0-9])", "<${d}>", "a<1>b"),
+    ("a1b", "(a)(?<d>[0-9])", "${d}$1", "1ab"),
+    ("a1b", "(a)(?<d>[0-9])", "$1-$2", "a-1b"),
+    # A backslash keeps what follows it as it is.
+    ("a1b", "[0-9]", r"\$", "a$b"),
+    ("a1b", "[0-9]", r"\$1", "a$1b"),
+    ("a1b", "[0-9]", r"\\", r"a\b"),
+    ("a1b", "([0-9])", r"\\$1", r"a\1b"),
+    ("a1b", "([0-9])", r"\1", "a1b"),
+    # What is no group of its own, and so not counted before one that is named: an escaped (,
+    # one in a list of characters (whose first may be a ]), and (?:.
+    ("(1)", r"\((?<d>[0-9])\)", "${d}", "1"),
+    ("(b", "[(](?<d>b)", "${d}", "b"),
+    ("](b", "[](](?<d>[(b])", "${d}", "(b"),
+    ("a(b", "[^](](?<d>[(])", "${d}", "(b"),
+    ("a[b", r"[\](]?a(?<d>.)", "${d}", "[b"),
+    ("ab", "(?:a)(?<d>b)", "${d}", "b"),
+    ("a1b", r"\(?([0-9])\)?", "$1$1", "a11b"),
+    ("a1b", "[(]?([0-9])", "$1#", "a1#b"),
+    ("a]b", "[]](b)", "$1", "ab"),
+    ("a1b", "(?:[0-9])", "$0$0", "a11b"),
+    ("a1b", "(?i)(A)(?:1)", "$1", "ab"),
+    ("a1b", "(x)?1", "[$1]", "a[]b"),
+    ("a1b", "([0-9])", "", "ab"),
+    ("aaa", "x*", "-", "-a-a-a-"),
+    # A text that names no group is not read where nothing matches.
+    ("xyz", "[0-9]", "$1", "xyz"),
+]
+
+
+def _replaced(text, pattern, put):
+    said = to_duckdb(f"SELECT REGEXP_REPLACE('{text}', '{pattern}', '{put}')")
+    [(got,)] = duckdb.connect().execute(said).fetchall()
+    return got
+
+
+@pytest.mark.parametrize(("text", "pattern", "put", "given"), PUT_IN)
+def test_the_text_put_in_for_a_match_names_its_groups_as_trino_reads_them(
+    text, pattern, put, given
+):
+    assert _replaced(text, pattern, put) == given
+
+
+@pytest.mark.parametrize("put", ["$2", "$", "$x", "\\", "${e}", "${d"])
+def test_a_text_put_in_that_names_no_group_fails_as_trino_fails_it(put):
+    with pytest.raises(duckdb.Error, match="Illegal replacement sequence"):
+        _replaced("a1b", "(?<d>[0-9])", put)
+
+
+def test_a_group_duckdb_has_no_name_for_is_said_and_not_read_as_another():
+    with pytest.raises(NotImplementedError, match="past the ninth"):
+        to_duckdb("SELECT REGEXP_REPLACE(x, '(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l)', '$12$1')")
+
+
+def test_a_pattern_or_a_text_put_in_that_is_no_text_of_the_query_is_left_to_the_engine():
+    assert "p, '$1'" in to_duckdb("SELECT REGEXP_REPLACE(x, p, '$1') FROM t")
+    assert "|| '$1'" in to_duckdb("SELECT REGEXP_REPLACE(x, '(a)', y || '$1') FROM t")

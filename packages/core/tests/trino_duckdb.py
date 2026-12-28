@@ -42,12 +42,22 @@ test_trino_conformance.py):
   0.01). It is read at the most places the digits before the point leave room for, which
   holds every digit such a text writes, then rounded.
 
+- REGEXP_REPLACE names what a group matched $1 or ${name} in the text it puts in, and a
+  backslash there keeps the next character as it is: DuckDB names a group \\1, and a $1 is two
+  characters of the text to it. As many digits name a group as there is a group of (two in
+  $10, where one group is: $1 and a 0). A text that names no group of the pattern fails on
+  the first row that matches (INVALID_FUNCTION_ARGUMENT). A name is given a group as (?<name>
+  there, (?P<name> on DuckDB. As Trino 478 answers each (test_trino_duckdb.py); not yet pinned
+  by a recorded Athena answer.
+
 Differences our SQL does not reach (integer division: every division has a DOUBLE
 operand; a month SEQUENCE from a month's end: calendars start on a bucket's first day;
 a sum, average or percentile of a date, a boolean or text, which Trino has none of and
 DuckDB answers some of: the compiler refuses it, measure.not_number) are recorded in
 the conformance set too, so that reaching one fails a test, not an answer.
 """
+
+import re
 
 import sqlglot
 from sqlglot import exp
@@ -105,6 +115,57 @@ def _asks_of_an_item(node: exp.Array) -> bool:
     return first is not None and not isinstance(first, exp.Query) and bool(first.find(exp.Query))
 
 
+# What a text REGEXP_REPLACE puts in says beside its own characters: \\x (x itself), ${name},
+# $1; a $ or a \\ of none of these says nothing.
+_SAID = re.compile(r"\\(.)|\$\{(\w+)\}|\$(\d+)|[$\\]", re.DOTALL)
+
+
+def _groups(pattern: str) -> tuple[list[str], str]:
+    """The groups of a pattern that keep what they match, in order, each by its name ("" where
+    it has none), and the pattern with those names as DuckDB writes them: (?P<name>...)."""
+    found, written, at, listed = [], "", 0, 0
+    while at < len(pattern):
+        here, begun = pattern[at], at
+        at += 2 if here == "\\" else 1
+        if listed:
+            listed = 0 if here == "]" and begun > listed else listed
+        elif here == "[":
+            # A ] first in a list of characters is one of them.
+            listed = at + pattern.startswith("^", at)
+        elif here == "(":
+            named = re.match(r"\(\?<(\w+)>", pattern[begun:])
+            if named:
+                here, at = f"(?P<{named.group(1)}>", begun + named.end()
+            if named or not pattern.startswith("?", at):
+                found.append(named.group(1) if named else "")
+        written += here if here[:2] == "(?" else pattern[begun:at]
+    return found, written
+
+
+def _put_in(text: str, groups: list[str]) -> str | None:
+    """The text a REGEXP_REPLACE puts in as DuckDB says it; None where it names no group."""
+    out, at = "", 0
+    for said in _SAID.finditer(text):
+        kept, name, digits = said.groups()
+        out += text[at : said.start()]
+        at = said.end()
+        if kept is not None:
+            out += "\\\\" if kept == "\\" else kept
+            continue
+        if name is not None:
+            group, rest = groups.index(name) + 1 if name in groups else None, ""
+        else:
+            ends = [n for n in range(1, len(digits or "") + 1) if int(digits[:n]) <= len(groups)]
+            group = int(digits[: ends[-1]]) if ends else None
+            rest = digits[ends[-1] :] if ends else ""
+        if group is None:
+            return None
+        if group > 9:
+            raise NotImplementedError(f"DuckDB names no group past the ninth: {text}")
+        out += f"\\{group}{rest}"
+    return out + text[at:]
+
+
 def _rewrite(node: exp.Expression) -> exp.Expression:
     if (
         isinstance(node, exp.Struct)
@@ -116,6 +177,21 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         # Trino serializes a SQL value, including a VARCHAR containing JSON-looking text.
         # DuckDB's CAST parses that text. TO_JSON preserves the source value's type.
         return exp.Anonymous(this="TO_JSON", expressions=[node.this])
+    if isinstance(node, exp.RegexpReplace):
+        pattern, text = node.expression, node.args.get("replacement")
+        if isinstance(pattern, exp.Literal) and isinstance(text, exp.Literal):
+            groups, written = _groups(pattern.name)
+            put, pattern = _put_in(text.name, groups), exp.Literal.string(written)
+            if put is None:
+                value, like = node.this.sql("duckdb"), pattern.sql("duckdb")
+                return sqlglot.parse_one(
+                    f"CASE WHEN regexp_matches({value}, {like}) THEN error('Illegal "
+                    f"replacement sequence') ELSE {value} END",
+                    read="duckdb",
+                )
+            node.set("expression", pattern)
+            node.set("replacement", exp.Literal.string(put))
+        return node
     if isinstance(node, exp.ArgMin | exp.ArgMax):
         name = "ARG_MIN_NULL" if isinstance(node, exp.ArgMin) else "ARG_MAX_NULL"
         return exp.Anonymous(this=name, expressions=[node.this, node.expression])
