@@ -4,12 +4,15 @@ import type ko from '../ko/documents';
 export default {
   languages: {
     status: 'Document languages',
-    complete: '{{language}} complete',
-    missingCount: '{{language}}: {{count}} documents missing',
-    lastFailed: 'The last fill could not complete {{count}} documents.',
-    retry: 'Fill again',
-    started: 'Filling started',
-    incomplete: 'Filling finished with {{count}} documents left. You can try again.',
+    complete: '{{language}} translation ready',
+    missingCount: '{{count}} documents without {{language}} translation',
+    missingCount_one: '{{count}} document without {{language}} translation',
+    lastFailed: 'The last translation could not write {{count}} documents.',
+    lastFailed_one: 'The last translation could not write {{count}} document.',
+    retry: 'Write missing translations',
+    started: 'Translation started',
+    incomplete: 'Translation finished with {{count}} documents left. You can try again.',
+    incomplete_one: 'Translation finished with {{count}} document left. You can try again.',
   },
   collection: {
     noMatches: 'No documents match these filters.',

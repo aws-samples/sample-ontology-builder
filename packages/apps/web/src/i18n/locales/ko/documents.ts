@@ -1,12 +1,12 @@
 export default {
   languages: {
     status: '문서 언어',
-    complete: '{{language}} 모두 있음',
-    missingCount: '{{language}} 문서 {{count}}개 비었음',
-    lastFailed: '마지막 채우기에서 문서 {{count}}개를 채우지 못했습니다.',
-    retry: '다시 채우기',
-    started: '채우기를 시작했습니다',
-    incomplete: '채우기가 끝났지만 문서 {{count}}개가 남았습니다. 다시 시도할 수 있습니다.',
+    complete: '{{language}} 번역 완료',
+    missingCount: '{{language}} 번역이 없는 문서 {{count}}개',
+    lastFailed: '마지막 번역에서 문서 {{count}}개를 번역하지 못했습니다.',
+    retry: '빠진 번역 만들기',
+    started: '번역을 시작했습니다',
+    incomplete: '번역이 끝났지만 문서 {{count}}개가 남았습니다. 다시 시도할 수 있습니다.',
   },
   collection: {
     noMatches: '조건에 맞는 자료가 없습니다.',

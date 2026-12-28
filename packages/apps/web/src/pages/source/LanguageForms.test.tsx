@@ -134,8 +134,8 @@ test('the status says what each language misses and an editor writes it again', 
       <TranslationStatus projectId="p1" canEdit />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText('영어 2개 없음')).toBeInTheDocument();
-  expect(screen.getByText('일본어 1개 다시 확인')).toBeInTheDocument();
+  expect(await screen.findByText('영어 번역 2개 빠짐')).toBeInTheDocument();
+  expect(screen.getByText('일본어 번역 1개 다시 확인')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '빠진 번역 만들기' }));
   await waitUntil(() =>
     expect(

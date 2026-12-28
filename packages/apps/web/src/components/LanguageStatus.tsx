@@ -35,6 +35,9 @@ export function LanguageStatus({
   children?: ReactNode;
 }) {
   const missing = Object.values(counts).reduce((n, c) => n + c.missing, 0);
+  // Nothing to translate yet (no document read, no knowledge): "all done" would be said of
+  // nothing.
+  if (Object.values(counts).every((c) => !c.done && !c.missing && !c.review)) return null;
   return (
     <div className="translation-status" role="status">
       <Languages size={13} aria-hidden="true" />
