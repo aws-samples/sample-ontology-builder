@@ -132,10 +132,11 @@ def test_a_lodger_no_table_is_known_of_is_asked_of_by_the_column_that_names_them
 
 def test_the_answer_names_the_lodger_and_never_the_stays_they_are_told_by():
     of_lodgers = compile_plan(KNOWN, _of(LODGERS, **TWO_OR_MORE)).notes
-    of_huts = compile_plan(KNOWN, _of(NUMBERS, **TWO_OR_MORE)).notes
     [said] = [n.params["subject"] for n in of_lodgers if n.code == "membership.has"]
     assert said == "who slept there"
-    assert [n.params["subject"] for n in of_huts if n.code == "membership.has"] == ["huts"]
+    for counted in (NUMBERS, OF_HUTS):
+        of_huts = compile_plan(KNOWN, _of(counted, **TWO_OR_MORE)).notes
+        assert [n.params["subject"] for n in of_huts if n.code == "membership.has"] == ["huts"]
 
 
 @pytest.mark.parametrize("asked", [TWO_OR_MORE, NEXT_MONTH, IN_MARCH], ids=["many", "later", "own"])
@@ -156,6 +157,9 @@ def test_two_named_are_not_chosen_between_unless_the_question_states_one():
     assert _answered(KNOWN, _of(LODGERS, subject=HUTS, **by_hut)) == [(1, 3), (2, 2)]
     assert _answered(KNOWN, _of(LODGERS, subject=STAYS, **by_hut)) == [(1, 1), (2, 1)]
     code, _ = _refused(ALONE, _of(LODGERS, by=["hut_id"], **TWO_OR_MORE))
+    assert code == "rows_in.tie"
+    # The stays stated, two counted say no more of whose they are: it is not asked again of whom.
+    code, _ = _refused(KNOWN, _of(LODGERS, OF_HUTS, subject=STAYS, **TWO_OR_MORE))
     assert code == "rows_in.tie"
 
 
@@ -235,6 +239,17 @@ def test_a_relation_under_a_condition_or_of_rows_that_refer_to_the_stays_says_of
         assert _answered(known, _of(OF_HUTS, **TWO_OR_MORE), rows) == [(2,)]
     known = snapshot([open_huts, _stays()], [OF_A_HUT, in_the_north.model_copy(update={"id": "n"})])
     assert _answered(known, _of(COUNTED, **TWO_OR_MORE), rows) == [(6,)]
+    # Nor is whoever is told under one a second beside the hut.
+    keyed = {"key_columns": ["lodger"], "key_verified": True}
+    columns = [column("lodger", "string", "identifier"), column("side", "string", "code")]
+    from_the_north = join(STAYS, "alp.lodgers", ("lodger", "lodger")).model_copy(
+        update={"parent_conditions": [("side", "north")]}
+    )
+    known = snapshot(
+        [open_huts, table("alp.lodgers", columns, **keyed), _stays()], [OF_A_HUT, from_the_north]
+    )
+    rows["alp.lodgers"] = [("ann", "north"), ("bo", "south")]
+    assert _answered(known, _of(COUNTED, **TWO_OR_MORE), rows) == [(6,)]
 
 
 def test_of_two_relations_with_the_huts_the_one_counted_says_which():
@@ -253,16 +268,17 @@ def test_of_two_relations_with_the_huts_the_one_counted_says_which():
     assert _refused(known, _of(COUNTED, **TWO_OR_MORE), rows)[0] == "rows_in.tie"
 
 
-def test_a_bunk_is_named_with_its_hut_and_never_by_its_number_alone():
+@pytest.mark.parametrize("role", ["identifier", "code"])
+def test_a_bunk_is_named_with_its_hut_and_never_by_its_number_alone(role):
     bunks = table(
         "alp.bunks",
-        [column("hut_id", "bigint", "identifier"), column("bunk_no", "bigint", "identifier")],
+        [column("hut_id", "bigint", "identifier"), column("bunk_no", "bigint", role)],
         role="dimension",
         key_columns=["hut_id", "bunk_no"],
         key_verified=True,
     )
     in_a_bunk = join(STAYS, "alp.bunks", ("hut_id", "hut_id"), ("bunk_no", "bunk_no"))
-    known = snapshot([bunks, _stays(column("bunk_no", "bigint", "identifier"))], [in_a_bunk])
+    known = snapshot([bunks, _stays(column("bunk_no", "bigint", role))], [in_a_bunk])
     rows = {
         "alp.bunks": [(1, 1), (1, 2), (2, 1), (3, 1)],
         STAYS: [(*r, b) for r, b in zip(ROWS[STAYS], [1, 1, 2, 1, 1, 2, 1], strict=True)],
@@ -325,6 +341,8 @@ def test_a_daily_snapshot_s_rows_are_of_whom_its_key_names_or_of_their_hut_as_as
         return _answered(known, _back_the_next_day(*asked, **more), NIGHTLY_ROWS)
 
     assert back("lodger") == [(1,)]  # ann
+    [said] = compile_plan(known, _back_the_next_day("lodger")).notes
+    assert said.params["subject"] == "nights"  # called by its name: of those its key names
     assert back("hut_id") == [(1,)]  # hut 2, of cy and then of ann
     assert back(None, subject="alp.nights") == [(1,)]
     assert back(None, subject=HUTS) == [(1,)]
