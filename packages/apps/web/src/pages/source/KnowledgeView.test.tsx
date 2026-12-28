@@ -531,6 +531,12 @@ test('the knowledge graph opens a concept, then where it lives, then a table of 
   const country = await screen.findByRole('button', { name: '개념 국가' });
   await user.click(country);
   expect(within(inspector()).getByRole('heading', { name: '국가' })).toBeInTheDocument();
+  // What tells one from another: the column by the names people see, and what it means.
+  expect(within(inspector()).getByText('식별 컬럼').parentElement).toHaveTextContent('국가 · cd');
+  expect(
+    within(inspector()).getByText('이 값이 같으면 어느 테이블에서든 같은 국가입니다.'),
+  ).toBeInTheDocument();
+  expect(inspector()).not.toHaveTextContent(/IRI|entity\//);
 
   await user.click(country);
   const map = screen.getByRole('group', { name: '국가: 있는 테이블과 컬럼' });

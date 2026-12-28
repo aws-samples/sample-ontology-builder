@@ -2766,10 +2766,20 @@
   font-size: 12px;
 }
 
-.concept-key code {
-  color: var(--link);
-  font-size: 11.5px;
+.concept-key strong {
+  color: var(--ink);
+  font-weight: 500;
   overflow-wrap: anywhere;
+}
+
+.concept-key code {
+  font-size: 11.5px;
+}
+
+.concept-key small {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .concept-relation {
