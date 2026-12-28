@@ -82,3 +82,34 @@ test('a short desktop window keeps the whole deck reachable and the conversation
     await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
   }
 });
+
+for (const [width, height] of [
+  [768, 900],
+  [390, 640],
+])
+  test(`at ${width}px the open decision has all the room the list leaves`, async ({
+    page,
+    request,
+  }) => {
+    const name = `Decision room ${width}`;
+    const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+    try {
+      await page.setViewportSize({ width, height });
+      await showcase(page, id, { review: true });
+      await page.goto(`/projects/${id}`);
+      const dialog = await openKnowledgeReview(page);
+      await dialog
+        .getByRole('navigation', { name: '결정 목록' })
+        .getByRole('button')
+        .first()
+        .click();
+      const detail = (await dialog
+        .locator('.decision-inbox-workspace > :last-child')
+        .boundingBox())!;
+      const whole = (await dialog.locator('.decision-inbox-workspace').boundingBox())!;
+      expect(whole.x + whole.width - (detail.x + detail.width)).toBeLessThanOrEqual(2);
+      expect(whole.y + whole.height - (detail.y + detail.height)).toBeLessThanOrEqual(2);
+    } finally {
+      await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+    }
+  });
