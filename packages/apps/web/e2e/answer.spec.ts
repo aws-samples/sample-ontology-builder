@@ -700,6 +700,59 @@ test('how an answer was read opens in its own window from a button, and closing 
   await expect(button).toBeFocused();
 });
 
+test('the notes open at their first line, what to check before the rest, and bring what they unfold into view', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  const note = (code: string, params: Record<string, string>, text: string) => ({
+    code,
+    params,
+    text,
+  });
+  const retried = Array.from({ length: 4 }, () => note('answer.retried_compile', {}, '다시 해석'));
+  await projectWith(
+    page,
+    answered({
+      spec: null,
+      engine: 'direct',
+      columns: ['value'],
+      rows: [['1']],
+      notes: [
+        note('text', { text: '결제일을 기준으로 8월을 셌습니다.' }, '결제일을 기준으로'),
+        ...['매출', '주문 수', '반품 수', '방문자 수', '회원 수', '구매자 수', '객단가'].map(
+          (measure) =>
+            note('measure.expression', { measure, formula: '결제 금액 - 할인 금액' }, measure),
+        ),
+        ...retried,
+        note('period.covered_until', { start: '2026-08-01', newest: '2026-08-20' }, '까지만'),
+      ],
+    }),
+  );
+  await page.getByRole('button', { name: '해석 노트 13, 확인할 점 1' }).click();
+  const dialog = page.getByRole('dialog', { name: '이 답을 어떻게 읽고 셌는지' });
+  const body = dialog.locator('.answer-notes-body');
+  // What it unfolds takes no focus as the window opens, which would scroll past the rest.
+  await expect(body).toBeFocused();
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(40);
+  expect(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  const first = await dialog.getByRole('listitem').first().textContent();
+  expect(first).toContain('데이터가 2026-08-20까지만 있어');
+  // Unfolded at the end of the window, the records come into view by themselves.
+  const folded = dialog.getByText('첫 해석을 쿼리로 만들 수 없어 다시 해석했습니다.');
+  await expect(folded.first()).toBeHidden();
+  await dialog.getByText('처리 기록 4').click();
+  await expect(folded.last()).toBeVisible();
+  await expect
+    .poll(() =>
+      folded.last().evaluate((el) => {
+        const box = el.closest('.answer-notes-body')!.getBoundingClientRect();
+        return Math.round(el.getBoundingClientRect().bottom - box.bottom);
+      }),
+    )
+    .toBeLessThanOrEqual(0);
+});
+
 test('one row of figures opens on the desk as figures, each named, with nothing to search', async ({
   page,
 }) => {

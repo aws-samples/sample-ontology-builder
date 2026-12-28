@@ -1946,13 +1946,76 @@
   max-height: min(80dvh, 720px);
 }
 
+.answer-notes-body {
+  display: grid;
+  gap: 18px;
+  max-height: calc(min(80dvh, 720px) - 90px);
+  overflow-y: auto;
+  padding: 6px 20px 20px;
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+
+/* It holds the focus as the window opens: a line over the words, not a frame around them. */
+.answer-notes-body:focus-visible {
+  outline: none;
+  box-shadow: inset 0 1px 0 var(--brand);
+}
+
+/* How the question was read, the way into the rest. */
+.answer-notes-reading {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.answer-notes-body h3,
+.answer-notes-record > summary {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+}
+
+/* What was done on the way to the answer: there for whoever looks for it. */
+.answer-notes-record > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  margin-bottom: 0;
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  list-style: none;
+}
+
+.answer-notes-record > summary::-webkit-details-marker {
+  display: none;
+}
+
+.answer-notes-record > summary:hover {
+  color: var(--link);
+}
+
+.answer-notes-record > summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+.answer-notes-record[open] > summary {
+  margin-bottom: 10px;
+}
+
+.answer-notes-record[open] > summary svg {
+  transform: rotate(180deg);
+}
+
 .answer-notes-list {
   display: grid;
   gap: 12px;
-  max-height: calc(min(80dvh, 720px) - 90px);
   margin: 0;
-  overflow-y: auto;
-  padding: 6px 20px 20px;
+  padding: 0;
   list-style: none;
 }
 

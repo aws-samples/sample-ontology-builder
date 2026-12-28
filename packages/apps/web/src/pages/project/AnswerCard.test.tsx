@@ -886,7 +886,7 @@ test('how an answer was computed is said in the reader language, from its code',
   const { rerender } = render(<AnswerCard question={asked} />);
   const { default: userEvent } = await import('@testing-library/user-event');
   // Out of the answer's way: a button that says how many, opening them.
-  const toggle = screen.getByRole('button', { name: '해석 노트 2' });
+  const toggle = screen.getByRole('button', { name: '해석 노트 2, 확인할 점 1' });
   expect(screen.queryByText(/기간을 지정하지 않아/)).toBeNull();
   await userEvent.click(toggle);
   // In a window of their own: the thread does not grow for them.
