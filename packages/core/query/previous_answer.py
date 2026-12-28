@@ -29,6 +29,10 @@ model says the question edits that answer: it cannot hold SQL as its base, and r
 the question's words alone it answers another question. The path it leaves the question to
 can ask the person nothing, so its model asks first what the edit leaves open (BIRD-Interact
 lite, 2026-12-28: 48 follow-ups were left so with nothing asked, and 30 of them were wrong).
+
+A request after that answer that got none (it was refused, or its run failed) is given beside
+it with a rule of its own (`UnansweredRequest`): the question may go on from either, and its
+reader says which. What the person said in it counts as said.
 """
 
 import re
@@ -101,8 +105,33 @@ class PreviousAnswer:
 
 @dataclass(frozen=True)
 class UnansweredRequest:
+    """The last request before the question where it got no answer (refused, or its run failed):
+    what it asked, and each thing it was asked back with the reply."""
+
     question: str
     clarifications: tuple[tuple[str, str], ...]
+
+    @property
+    def said(self) -> list[str]:
+        """The person's own words of it."""
+        return [self.question, *(reply for _, reply in self.clarifications)]
+
+
+# How a model reads that request where no answer was shown before it, and where one was: then a
+# question may go on from either, and which is for its reader to say.
+_NO_RESULT = (
+    "This earlier request produced no result. If the current question extends it, retain its "
+    "requested outputs and conditions except where the person changed them in their replies or "
+    "the current question."
+)
+_NO_RESULT_SINCE = (
+    "The person asked this after previous_answer and it produced no result. If the current "
+    "question goes on from this request, retain what it asked too (its conditions, its period, "
+    "its breakdown, its unit), except where the person changed them in their replies or the "
+    "current question; where it changed previous_answer, write its change and the current "
+    "question's as one edit of that answer. If the current question goes back to previous_answer "
+    "or asks something new, take nothing from this request."
+)
 
 
 _unanswered: ContextVar[UnansweredRequest | None] = ContextVar("unanswered_request", default=None)
@@ -113,9 +142,9 @@ _previous: ContextVar[PreviousAnswer | None] = ContextVar("previous_answer", def
 def following(
     previous: PreviousAnswer | None, *, unanswered: UnansweredRequest | None = None
 ) -> Iterator[None]:
-    """Provide the last successful result or the prior request whose report failed."""
+    """Provide the last answer shown, and the request after it, or before any, that got none."""
     token = _previous.set(previous)
-    request = _unanswered.set(unanswered if previous is None else None)
+    request = _unanswered.set(unanswered)
     try:
         yield
     finally:
@@ -124,8 +153,15 @@ def following(
 
 
 def unanswered_question() -> str:
-    request = _unanswered.get()
+    """The request with no answer that a question reads on from where none was shown before it."""
+    request = _unanswered.get() if _previous.get() is None else None
     return request.question if request else ""
+
+
+def unanswered_words() -> list[str]:
+    """What the person said in the last request before this one, where it got no answer."""
+    request = _unanswered.get()
+    return request.said if request else []
 
 
 def previous_answer() -> PreviousAnswer | None:
@@ -137,31 +173,12 @@ def payload(
 ) -> dict[str, Any]:
     """What a model request says of the previous answer, beside the question: nothing for
     a question with none (its request as before). The QuerySpec writer reads its spec when
-    the QuerySpec wrote it, Ontop's its SPARQL when Ontop did; else each reads the SQL.
+    the QuerySpec wrote it, Ontop's its SPARQL when Ontop did; else each reads the SQL. And
+    of the request after it that got no answer (_unanswered_payload).
     `snapshot`: whose default filters the spec shown is without (default_filter.without_placed)."""
-    previous = _previous.get()
+    previous, since = _previous.get(), _unanswered_payload(for_literals)
     if previous is None:
-        request = _unanswered.get()
-        # The normal history summarizes the preceding assistant turns, omitting the
-        # final failed turn that holds the last clarification reply from the participant.
-        if request is None:
-            return {}
-        if for_literals:
-            # A value in a clarifying question can be an alternative the reader declined.
-            return {"previous_request": [request.question, *(r for _, r in request.clarifications)]}
-        return {
-            "previous_request": {
-                "question": request.question,
-                "clarifications": [
-                    {"question": asked, "reply": reply} for asked, reply in request.clarifications
-                ],
-                "rule": (
-                    "This earlier request produced no result. If the current question extends "
-                    "it, retain its requested outputs and conditions except where the person "
-                    "changed them in their replies or the current question."
-                ),
-            }
-        }
+        return since
     said: dict[str, Any] = {"question": previous.question}
     if reader == "spec" and previous.spec is not None:
         from core.query.default_filter import without_placed
@@ -191,7 +208,28 @@ def payload(
     if previous.columns:
         said["columns"] = list(previous.columns)
     said["rule"] = text(_RULES[reader])
-    return {"previous_answer": said}
+    return {"previous_answer": said, **since}
+
+
+def _unanswered_payload(for_literals: bool) -> dict[str, Any]:
+    """What a model request says of the last request where it got no answer. The conversation's
+    turns given beside it (history) hold those answered alone: without it, a condition the person
+    added in one that was refused is in nothing the next is read with."""
+    request = _unanswered.get()
+    if request is None:
+        return {}
+    if for_literals:
+        # A value in a clarifying question can be an alternative the reader declined.
+        return {"previous_request": request.said}
+    return {
+        "previous_request": {
+            "question": request.question,
+            "clarifications": [
+                {"question": asked, "reply": reply} for asked, reply in request.clarifications
+            ],
+            "rule": _NO_RESULT if _previous.get() is None else _NO_RESULT_SINCE,
+        }
+    }
 
 
 def edits_elsewhere(edits: object) -> PreviousAnswer | None:

@@ -12,7 +12,7 @@ from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
 from core.query.explored import rested_on
-from core.query.follow_up import continues_unanswered
+from core.query.follow_up import continues_unanswered, dismisses
 from core.query.offered_options import named
 from core.query.previous_answer import PreviousAnswer, UnansweredRequest
 from core.query.question_limit import QUESTION_CHARACTERS
@@ -101,10 +101,20 @@ def _previous_display_words(
 
 
 def unanswered_before(
-    turns: list[Question], question: Question, chain: list[tuple[Question, Question]]
+    turns: list[Question],
+    question: Question,
+    chain: list[tuple[Question, Question]],
+    *,
+    after: PreviousAnswer | None = None,
 ) -> UnansweredRequest | None:
-    """The visible request this follow-up extends when no earlier result was available."""
-    if question.parent_id or question.agent_turn_id or not continues_unanswered(question.question):
+    """The visible request right before this question where it got no answer. After an answer
+    shown (`after`) it is given whatever the question says, but that it takes it back: that answer
+    is, and which of the two the question goes on from is its reader's to say. A follow-up of a
+    refused one, given the answer before it alone, was counted without the condition the refused
+    one had added (2026-12-28). With no answer shown, only to a question that refers to it."""
+    words = question.question
+    goes_on = not dismisses(words) if after is not None else continues_unanswered(words)
+    if question.parent_id or question.agent_turn_id or not goes_on:
         return None
     first = chain[0][1] if chain else question
     if first.term_answer is not None:

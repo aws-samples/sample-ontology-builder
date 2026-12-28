@@ -1101,8 +1101,11 @@ class QuestionRunner(TermLearning, NewestData):
         told_earlier = [t.term for t in told if t.term not in own_words]
         answered = [*(t for t in told if t.term not in own_words), *answered]
         earlier = history_of(turns, question)
-        # The answer shown before it: what a follow-up edits (core.query.previous_answer).
+        # The answer shown before it: what a follow-up edits (core.query.previous_answer). And the
+        # request after it, or before any, that got none.
         previous = previous_of(turns, question)
+        chain = self._replies(question, snapshot) if question.term_answer else []
+        unanswered = unanswered_before(turns, question, chain, after=previous)
         # A member of a family the person picked earlier in the conversation (a choice
         # asked back): kept for the questions after it that name none.
         chosen = chosen_of(turns, question, found)
@@ -1118,12 +1121,13 @@ class QuestionRunner(TermLearning, NewestData):
             snapshot,
             question.question,
             prior=previous.spec if previous is not None else None,
-            replies=_own_words(term.meaning for term in answered),
+            replies=[
+                *_own_words(term.meaning for term in answered),
+                *(unanswered.said if unanswered is not None else ()),
+            ],
         )
 
-        chain = self._replies(question, snapshot) if question.term_answer else []
         replied = self._replied_before(question, snapshot, turns) if told else []
-        unanswered = unanswered_before(turns, question, chain) if previous is None else None
         entity_words = entity_replies(turns, question, chain)
         logical_task = question.agent_turn_id or (
             chain[0][1].id if chain else question.parent_id or question.id

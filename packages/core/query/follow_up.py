@@ -65,11 +65,15 @@ _EARLIER_OUTPUT = re.compile(
 )
 
 
+def dismisses(text: str) -> bool:
+    """Whether the turn takes the whole request before it back."""
+    return _DISMISS_REPORT.search(own_words(text)) is not None
+
+
 def continues_unanswered(text: str) -> bool:
     """Whether to send a failed report when the current question refers to it."""
-    words = own_words(text)
-    return not _DISMISS_REPORT.search(words) and (
-        refers_back(text) or bool(_EARLIER_OUTPUT.match(words))
+    return not dismisses(text) and (
+        refers_back(text) or bool(_EARLIER_OUTPUT.match(own_words(text)))
     )
 
 

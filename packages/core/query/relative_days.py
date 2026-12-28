@@ -272,13 +272,13 @@ def carried(spec: QuerySpec) -> bool:
 
 
 def _before(period: Period) -> bool:
-    """Whether some days are the answer's shown before this question, or its question's."""
-    from core.query.previous_answer import previous_answer
+    """Whether some days are the answer's shown before this question, or its question's, or those
+    a request since then said that got no answer."""
+    from core.query.previous_answer import previous_answer, unanswered_words
 
     before = previous_answer()
-    if before is None:
-        return False
-    return _of_the_answer_before(period) or _said_with_year(period, before.question)
+    said = [*([before.question] if before is not None else []), *unanswered_words()]
+    return _of_the_answer_before(period) or any(_said_with_year(period, w) for w in said)
 
 
 def carried_said(question: str, spec: QuerySpec) -> list[Note]:

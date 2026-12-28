@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from application.questions.conversation_state import unanswered_before
+from application.questions.conversation_state import previous_of, unanswered_before
 from application.questions.question_store import Question, TermAnswer
 from core.query.answer import Answer
 from core.query.previous_answer import following, payload
@@ -278,13 +278,141 @@ def test_runner_sends_the_prior_request_to_writers_and_review_after_a_failed_rep
 
 
 def test_successful_previous_result_still_has_priority_and_long_replies_stay_complete():
-    from core.query.previous_answer import PreviousAnswer
     from core.query.question_limit import QUESTION_CHARACTERS
 
     clarified, failed, follow = exchange()
-    data = unanswered_before([clarified, failed], follow, [])
-    assert data is not None
-    with following(PreviousAnswer("Current result", "direct", "SELECT 1"), unanswered=data):
-        assert list(payload("review")) == ["previous_answer"]
+    since = answered(2.5, "Show the authors of each book.")
+    shown = previous_of([clarified, failed, since], follow)
+    assert shown is not None and shown.question == since.question
+    assert unanswered_before([clarified, failed, since], follow, [], after=shown) is None
     failed.term_answer = TermAnswer(question_id=clarified.id, text="x" * QUESTION_CHARACTERS)
     assert unanswered_before([clarified, failed], follow, []) is None
+
+
+# What was asked and answered, then asked and refused, and then asked: with no word that refers to
+# either, and taking the refused one back.
+SOLD = {
+    "ko": (
+        "2026년에 팔린 책을 월별로 보여줘.",
+        "본점에서 팔린 것만 보면?",
+        "이번에는 월별이 아니라 출판사별로, 많이 팔린 쪽부터 보여줘.",
+        "앞선 질문은 취소합니다. 출판사별로 보여주세요.",
+    ),
+    "en": (
+        "Show the books sold in 2026 by month.",
+        "What about the ones sold at the main shop?",
+        "This time by publisher and not by month, the best sellers first.",
+        "Forget the previous question. Show the books sold by publisher.",
+    ),
+    "ja": (
+        "2026年に売れた本を月別に見せて。",
+        "本店で売れた分だけだと?",
+        "今度は月別じゃなくて出版社別に、よく売れたところから見せて。",
+        "前の質問は取り消します。出版社別に見せてください。",
+    ),
+}
+
+
+def answered(i, words):
+    from core.query.spec import QuerySpec
+
+    counted = {"aggregation": "count", "table": "shop.sales", "label": "books"}
+    return turn(
+        i,
+        "answered",
+        words,
+        answer=Answer(
+            status="answered",
+            question=words,
+            engine="queryspec",
+            sql="SELECT COUNT(*) FROM shop.sales",
+            spec=QuerySpec.model_validate({"answerable": True, "measures": [counted]}),
+            columns=["books"],
+            rows=[["9"]],
+            knowledge_version=1,
+        ),
+    )
+
+
+@pytest.mark.parametrize("status", ["not_answerable", "failed"])
+@pytest.mark.parametrize("language", list(SOLD))
+def test_a_request_refused_after_an_answer_is_given_beside_it(language, status):
+    """Whatever the question says of it: a question that goes on from the two says no more of the
+    refused one than of the answer, and only its reader can tell."""
+    asked, refused, follow, withdrawn = SOLD[language]
+    turns = [answered(1, asked), turn(2, status, refused)]
+    now = turn(3, "running", follow)
+    shown = previous_of(turns, now)
+    assert shown is not None and shown.question == asked
+    since = unanswered_before(turns, now, [], after=shown)
+    assert since is not None and (since.question, since.clarifications) == (refused, ())
+    # With no answer shown, the same words are a question of their own.
+    assert unanswered_before(turns[1:], now, []) is None
+    taken_back = now.model_copy(update={"question": withdrawn})
+    assert unanswered_before(turns, taken_back, [], after=shown) is None
+    # One asked before the answer shown is over with it, and a turn of the agent is none.
+    late = [turn(0, status, refused), answered(1, asked)]
+    assert unanswered_before(late, now, [], after=shown) is None
+    for change in ({"agent_turn_id": "worker"}, {"parent_id": "split"}):
+        assert unanswered_before(turns, now.model_copy(update=change), [], after=shown) is None
+
+
+@pytest.mark.parametrize("language", list(SOLD))
+def test_the_runner_reads_a_question_with_the_answer_and_the_request_since(language, monkeypatch):
+    """Both are given to what the question is read by, and what the refused request says is said:
+    a definition of its words is read with this question too."""
+    from application.analysis.analysis import Stop
+    from application.artifacts import InMemoryArtifactStore
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
+    from application.projects.source_store import InMemorySourceRepository
+    from application.questions.question_runner import QuestionRunner
+    from application.questions.question_store import InMemoryQuestionRepository
+    from application.questions.scoped_sql import Billed
+    from core.knowledge.model import KnowledgeSnapshot
+    from core.query.firewall import EVERYTHING
+
+    asked, refused, follow, _ = SOLD[language]
+    now = turn(3, "running", follow)
+    store = InMemoryQuestionRepository()
+    for item in (answered(1, asked), turn(2, "not_answerable", refused), now):
+        store.put(item)
+    known = KnowledgeSnapshot(
+        project_id=now.project_id,
+        version=1,
+        created_at=now.asked_at,
+        analysis_runs=[],
+        tables=[],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    runner = QuestionRunner(
+        store,
+        InMemoryKnowledgeRepository(),
+        InMemoryArtifactStore(),
+        InMemorySourceRepository(),
+        "fixed-reader",
+        model_client=lambda: None,
+        query_factory=lambda *_: None,
+    )
+    read, given = [], {}
+
+    def read_with(project, scope, knowledge, question, *, prior, replies):
+        read.append((question, prior is not None, list(replies)))
+        return knowledge
+
+    def ask(_project, question, *args, **kwargs):
+        given.update({reader: payload(reader) for reader in ("spec", "sql", "sparql", "review")})
+        return Answer(status="not_answerable", question=question, knowledge_version=1)
+
+    monkeypatch.setattr(runner, "snapshot", lambda *_: known)
+    monkeypatch.setattr(runner, "relations", lambda *_: lambda name: name)
+    monkeypatch.setattr(runner, "read_with", read_with)
+    monkeypatch.setattr(runner, "ask", ask)
+    runner._answered(now, EVERYTHING, None, Stop("books", now.id, lambda: False), Billed())
+    assert read == [(follow, True, [refused])]
+    for reader, sent in given.items():
+        assert list(sent) == ["previous_answer", "previous_request"], reader
+        assert sent["previous_answer"]["question"] == asked
+        assert sent["previous_request"]["question"] == refused
