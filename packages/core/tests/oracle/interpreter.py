@@ -150,10 +150,12 @@ AS_OF_AGGREGATIONS = frozenset({"count", "count_distinct"})
 # period is on (the visits of March by the month they were booked in): the rows of the
 # period are all there, whichever bucket they are of. Under a period of another table's
 # date (D54) a bucket of their own is read by the bucket: how far their own data goes is
-# said of that date. A sum over rows whose values are all NULL is NULL on every path
-# (decided, C5). Open, and the only loose cells: with no period, a bucket before the
-# first bucket with rows (outside the calendar) is BEFORE (0 or NULL). A derived figure
-# over a loose cell is computed both ways and either is accepted.
+# said of that date; where rows of the period are of it, a figure whose own conditions
+# keep none of them counts 0, measured or not (as in D59). A sum over rows whose values
+# are all NULL is NULL on every path (decided, C5). Open, and the only loose cells: with
+# no period, a bucket before the first bucket with rows (outside the calendar) is BEFORE
+# (0 or NULL). A derived figure over a loose cell is computed both ways and either is
+# accepted.
 ADDING = frozenset({"sum", "count", "count_distinct"})
 # D7 = R1 (decided) A funnel step is reached by the first row, at or after (>=) the time
 # of the row that reached the step before, that no step before picked (row identity); and
@@ -330,6 +332,11 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # (kind number, or text marked numeric_text) is that text read as a number: digits with an
 # optional sign, fraction and exponent, spaces around it allowed; None where it is none
 # (n/a, '', 1,000).
+# D35 (definition table measure.overall) A figure over every row of the question, or over
+# those alike in the dimensions it keeps (`within`, NULL alike), is counted afresh over those
+# rows, never from the groups' figures, its own conditions within them. It stands beside each
+# group and makes none: the groups are those the other figures make (D9), and where the
+# question asks no other, those of every row it reads, no figure's own conditions choosing.
 # D41 (definition table top.rows) A top or an offset over the groups of one table's question
 # picks rows of it when its breakdown holds the table's whole key (key_columns counted
 # unique), each a dimension of the table's own column as it is (no join, bucket, range,
@@ -648,7 +655,8 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # thing's are then those of a day in `by` no later than the last of the question's period (a row of
 # no day is not known to be); the period is asked of nothing else, and its first day is not read.
 # With no period every row can be, as without the word. The question has one period and it is of
-# the state alone: every row its figures count is one kept so. A time bucket is of several ends:
+# the state alone: every row its figures count is one kept so. A day's state asked for besides
+# (`time_sense`, D29) is that of a period of one day. A time bucket is of several ends:
 # refused as above. Not covered: a state asked where a row counted need not be it, a figure of
 # other rows beside it, or anything else the period is read by.
 # It is a condition on a row as any is (D36), of the row's own table or of one it reaches N:1, and
@@ -2011,8 +2019,8 @@ def _can_be_kept(data: Data, x: contract.OneRow, r: dict) -> bool:
     and, of the state of a day, is of a day no later than it."""
     if x.as_of:
         last = next(y.removeprefix(STATE_OF) for y in data.readings if y.startswith(STATE_OF))
-        day = r[x.by]
-        if last != "None" and (day is None or day.isoformat()[:10] > last):
+        on = day(r[x.by])
+        if last != "None" and (on is None or on.isoformat() > last):
             return False
     return all(condition_holds(data, x.table, r, c) for c in x.among)
 
@@ -5471,7 +5479,8 @@ def interpret(
         return _decimals_shown(snapshot, spec, found)
     snapshot, rows = _combined(snapshot, spec, rows)
     if any(x.as_of for x in _one_rows(spec)) and not any(r.startswith(STATE_OF) for r in readings):
-        spec, last = _state_asked(spec)
+        _read_sense(snapshot, spec)  # D29: of the period as written, before the state takes it
+        spec, last = _state_asked(spec.model_copy(update={"time_sense": "unstated"}))
         readings |= {f"{STATE_OF}{last}"}
     if any(True for _ in _one_rows(spec)) and not any(
         r.startswith(ONE_ROW_TAKEN) for r in readings
@@ -6977,7 +6986,7 @@ def _spans_read(data: Data, ctx: Context, dims: list[DimRead], f: Figure) -> set
 def _things_counted(ctx: Context, dims: list[DimRead], f: Figure, kept: Any) -> None:
     """D60: whether the figure counts the things some of its rows are kept one of each of, each
     once, by all that is asked of them, and what two of its counts may share (Figure.once).
-    `kept`: the breakdowns it is told by (None: every one, D34)."""
+    `kept`: the breakdowns it is told by (None: every one, D35)."""
     data, spec = ctx.data, said_of(ctx.data, ctx.spec, f.table)
     if not any(x.by is None for x in _one_rows([spec.filters, spec.dimensions, *_written_of(f)])):
         return
@@ -7045,15 +7054,16 @@ def aggregated_answer(ctx: Context) -> Answer:
     if not base:
         raise Undefined("measures.none", "only derived figures")
     everything = [*base, *(f.divide_by for f in base if f.divide_by)]
-    # D34: the figures over every row of the question (or of each group of the dimensions
-    # they keep) make no group; the groups are the others'.
+    # D35: the figures over every row of the question (or of each group of the dimensions
+    # they keep) make no group; the groups are the others', or with none every row's.
     keeps = {
         f.index: tuple(m.overall.within)
         for f in base
         if (m := spec.measures[f.index]).overall is not None
     }
     own_figures = [f for f in base if f.index not in keeps]
-    groups_of = [*own_figures, *(f.divide_by for f in own_figures if f.divide_by)]
+    making = own_figures or base
+    groups_of = [*making, *(f.divide_by for f in making if f.divide_by)]
     if keeps:
         times = {g.time for f in base for g in (f, f.divide_by) if g is not None}
         if len({f.table for f in base}) > 1 or len(times) > 1 or any(f.gap for f in base):
@@ -7332,11 +7342,12 @@ def aggregated_answer(ctx: Context) -> Answer:
         cover = covered(f, key)
         if (
             not cover
-            and ctx.period is None
+            and (ctx.period is None or isinstance(f.time, ParentDate))
             and not days_asked(f)
             and chosen(f, key, own=False, pick=False)
         ):
-            return 0  # D59: its table's rows are of the bucket, none of them of its own conditions
+            # D59, D54: its table's rows are of the bucket, none of them of its own conditions.
+            return 0
         if cover is None:
             return BEFORE
         return 0 if cover else None
@@ -7468,7 +7479,7 @@ def aggregated_answer(ctx: Context) -> Answer:
         raise uncovered("overall.calendar_bucket")
 
     def overall_cell(f: Figure, key: tuple) -> Any:
-        """D34: the figure over every row of the question whose kept dimensions are the
+        """D35: the figure over every row of the question whose kept dimensions are the
         group's (a group of no value with those of no value), counted afresh: never from
         the groups' figures. Its own conditions count within those rows."""
         kept = keeps[f.index]
@@ -7610,7 +7621,7 @@ def _made_in_order(derived: list[DerivedFigure]) -> list[DerivedFigure]:
 
 
 def keys_kept(keeps: dict[int, tuple[int, ...]]) -> list[tuple[int, ...]]:
-    """The dimensions each figure over more rows than its group's keeps (D34)."""
+    """The dimensions each figure over more rows than its group's keeps (D35)."""
     return list(dict.fromkeys(keeps.values()))
 
 
@@ -8050,6 +8061,9 @@ def _derived_value(
         rest = key[:t_i] + key[t_i + 1 :]
         raw = [values[k][f_index] for k in added if k[:t_i] + k[t_i + 1 :] == rest and k[t_i] <= b]
         parts = [x for x in (num(r) for r in raw) if x is not None]
+        if parts and all(isinstance(r, Decimal) for r in raw if r is not None):
+            # As one read back: a total of exact values is exact.
+            return sum(r for r in raw if r is not None)
         return _loosened(sum(parts) if parts else None, raw)
 
     def row_buckets(n):
@@ -8572,7 +8586,7 @@ def _made_ranks(spec: QuerySpec) -> int:
     for i in made:
         if i not in steps:
             return i
-    # D34: never by a figure over every row, the same in every group.
+    # D35: never by a figure over every row, the same in every group.
     return next((i for i, m in enumerate(spec.measures) if m.overall is None), 0)
 
 

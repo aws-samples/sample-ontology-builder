@@ -14,11 +14,14 @@ import pytest
 from core.query.spec import (
     ColumnRef,
     Condition,
+    ConditionTree,
     Derived,
     Dimension,
     Funnel,
     Gap,
     Measure,
+    OneRow,
+    Overall,
     Period,
     QuerySpec,
     RowsHaving,
@@ -1225,6 +1228,134 @@ def test_a_compare_reads_a_covered_empty_count_as_zero_and_an_unknown_value_as_n
     )
     answer = interpret(known, spec, rows)
     assert [(r.values, r.required) for r in answer.rows] == [(("c3", 3, 0), True)]
+
+
+# Letters by the box they were posted in, the days the letters' table holds measured from 2026.
+BOXES = S.table(
+    "post.boxes",
+    [S.column("box_id", "string", "identifier"), S.column("opened_on", "date", "time")],
+    role="dimension",
+    key_columns=["box_id"],
+    key_verified=True,
+)
+LETTERS = S.table(
+    "post.letters",
+    [
+        S.column("letter_id", "string", "identifier"),
+        S.column("box_id", "string", "identifier"),
+        S.column("posted_on", "date", "time"),
+        S.column("sort", "string", "code", values=["card", "parcel"]),
+        S.column("weight", "decimal(6,2)", "measure"),
+    ],
+    key_columns=["letter_id"],
+    key_verified=True,
+    earliest_date="2026-01-01",
+    newest_date="2026-02-28",
+)
+POSTED = S.snapshot([BOXES, LETTERS], [S.join("post.letters", "post.boxes", ["box_id", "box_id"])])
+POSTED_ROWS = {
+    "post.boxes": [("b1", date(2026, 3, 5)), ("b2", date(2026, 4, 1))],
+    "post.letters": [
+        ("l1", "b1", date(2025, 12, 30), "card", Decimal("1.10")),
+        ("l2", "b1", date(2026, 1, 10), "card", Decimal("2.20")),
+        ("l3", "b1", date(2026, 1, 20), "parcel", Decimal("3.30")),
+        ("l4", "b2", date(2026, 2, 2), "parcel", Decimal("4.40")),
+    ],
+}
+OF_BOX = Dimension(table="post.letters", column="box_id", label="상자")
+CARDS = Condition(table="post.letters", column="sort", op="=", value="card")
+PARCELS = Condition(table="post.letters", column="sort", op="=", value="parcel")
+
+
+def _letters(**extra) -> Measure:
+    return Measure(table="post.letters", aggregation="count", label="편지", **extra)
+
+
+def test_figures_over_every_row_alone_stand_beside_each_group_of_the_rows_read():
+    """D35: with no figure of the groups' own the groups are those of every row the question
+    reads, one none of whose rows the figure's own conditions keep too."""
+    cards = _letters(filters=[CARDS], overall=Overall())
+    every = q(measures=[cards], dimensions=[OF_BOX])
+    assert sorted(values(POSTED, every, POSTED_ROWS)) == [("b1", 2), ("b2", 2)]
+    # The question's own condition and period choose the rows, and so the groups.
+    light = Condition(table="post.letters", column="weight", op="<", value="4")
+    read = every.model_copy(update={"filters": [light]})
+    assert values(POSTED, read, POSTED_ROWS) == [("b1", 2)]
+    february = Period(start=date(2026, 2, 1), end=date(2026, 2, 28))
+    read = every.model_copy(update={"period": february})
+    assert values(POSTED, read, POSTED_ROWS) == [("b2", 0)]
+    # Of each box's rows, beside each sort of them.
+    sort = Dimension(table="post.letters", column="sort", label="종류")
+    within = q(measures=[_letters(overall=Overall(within=[0]))], dimensions=[OF_BOX, sort])
+    assert sorted(values(POSTED, within, POSTED_ROWS)) == [
+        ("b1", "card", 3),
+        ("b1", "parcel", 3),
+        ("b2", "parcel", 1),
+    ]
+
+
+def test_a_bucket_of_the_period_s_rows_counts_0_of_those_a_figure_s_conditions_leave_out():
+    """D6, D54: under a period on the boxes' date, the letters of a year before the first day
+    measured are of the period, none of them a parcel: 0, as with no period (D59)."""
+    year = Dimension(table="post.letters", column="posted_on", label="해", time_grain="year")
+    opened = ColumnRef(table="post.boxes", column="opened_on")
+    march = Period(start=date(2026, 3, 1), end=date(2026, 3, 31), column=opened)
+    asked = q(measures=[_letters(), _letters(filters=[PARCELS])], dimensions=[year], period=march)
+    want = [(date(2025, 1, 1), 1, 0), (date(2026, 1, 1), 2, 1)]
+    assert sorted(interpreted(asked)) == want
+    assert sorted(interpreted(asked.model_copy(update={"period": None}))) == [
+        (date(2025, 1, 1), 1, 0),
+        (date(2026, 1, 1), 3, 2),
+    ]
+
+
+def test_the_state_of_a_day_is_read_of_days_written_as_text():
+    """D60: the last letter of each box by the end of January, its day a text."""
+    written = LETTERS.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"type": "string"}) if c.name == "posted_on" else c
+                for c in LETTERS.columns
+            ]
+        }
+    )
+    known = S.snapshot([BOXES, written], POSTED.joins)
+    later = ("l5", "b1", date(2026, 2, 9), "card", Decimal("5.50"))
+    rows = [*POSTED_ROWS["post.letters"], later, ("l6", "b1", None, "card", Decimal("6.60"))]
+    said = [(*r[:2], r[2].isoformat() if r[2] else None, *r[3:]) for r in rows]
+    held = {**POSTED_ROWS, "post.letters": said}
+    last = OneRow(table="post.letters", each=["box_id"], by="posted_on", as_of=True)
+    state = ConditionTree(one_row=last)
+    weight = Measure(table="post.letters", column="weight", aggregation="sum", label="무게")
+    january = Period(start=date(2026, 1, 1), end=date(2026, 1, 31))
+    asked = q(measures=[weight, _letters()], filters=[state], period=january)
+    assert values(known, asked, held) == [(Decimal("3.30"), 1)]  # l3; b2 has none by then
+    # A period of one day, in which nothing was posted: the state at its end all the same.
+    one_day = january.model_copy(update={"start": date(2026, 1, 31)})
+    asked = asked.model_copy(update={"period": one_day})
+    assert values(known, asked, held) == [(Decimal("3.30"), 1)]
+    # Asked as a day's state besides, the same: the period is of one day (D29).
+    asked = asked.model_copy(update={"time_sense": "day_state"})
+    assert values(known, asked, held) == [(Decimal("3.30"), 1)]
+    with pytest.raises(Undefined, match=r"sense\.event_period"):
+        interpret(known, asked.model_copy(update={"period": january}), held)
+
+
+def test_a_running_total_of_exact_amounts_is_exact():
+    """D10: a total of decimals is the decimal, no floating-point number near it."""
+    month = Dimension(table="post.letters", column="posted_on", label="월", time_grain="month")
+    weight = Measure(table="post.letters", column="weight", aggregation="sum", label="무게")
+    total = Measure(label="누적", derive=Derived(op="running_total", of=0))
+    got = sorted(interpreted(q(measures=[weight, total], dimensions=[month])))
+    assert got == [
+        (date(2025, 12, 1), Decimal("1.10"), Decimal("1.10")),
+        (date(2026, 1, 1), Decimal("5.50"), Decimal("6.60")),
+        (date(2026, 2, 1), Decimal("4.40"), Decimal("11.00")),
+    ]
+
+
+def interpreted(spec):
+    return values(POSTED, spec, POSTED_ROWS)
 
 
 def test_a_median_is_the_middle_value_or_the_mean_of_the_two_middle_ones():
