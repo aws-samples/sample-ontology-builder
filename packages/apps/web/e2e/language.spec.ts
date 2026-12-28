@@ -23,3 +23,18 @@ test('another language is fetched when chosen, and kept for the next visit', asy
   await page.getByRole('combobox', { name: 'Display language' }).selectOption('ja');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
 });
+
+for (const language of ['ko', 'en', 'ja'])
+  test(`in ${language} the first page of someone without a project fits a phone`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript((value) => localStorage.setItem('knoria.language', value), language);
+    await page.goto('/');
+    const title = page.locator('.welcome-title');
+    await expect(title).toBeVisible();
+    const box = (await title.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  });

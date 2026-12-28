@@ -704,7 +704,6 @@
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.035em;
-  word-break: keep-all;
   text-wrap: balance;
 }
 
@@ -714,7 +713,6 @@
   color: var(--muted);
   font-size: 16px;
   line-height: 1.75;
-  word-break: keep-all;
   text-wrap: pretty;
 }
 
