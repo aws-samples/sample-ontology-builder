@@ -39,6 +39,7 @@ from core.query.grounding import check as grounding_check
 from core.query.lean import Lean
 from core.query.like_named import sql_misread
 from core.query.notes import note, plain, texts
+from core.query.ontop_averages import without_filled_averages
 from core.query.ontop_head import (
     PROJECTION_UNREAD,
     ProjectedResult,
@@ -416,8 +417,12 @@ def sparql_path(
             return PathAnswer(
                 status="failed", source=written.sparql, message=str(message)[:500], tokens=tokens
             )
-        # A text's containment whatever its letters' case, as the compiler reads it.
-        sql = insensitive_like(translated["sql"]) if translated["sql"] else translated["sql"]
+        # An average of no value is none, not the 0 Ontop writes for it.
+        sql, head = translated["sql"], translated.get("head")
+        if sql:
+            sql, head = without_filled_averages(written.sparql, sql, head)
+            # A text's containment whatever its letters' case, as the compiler reads it.
+            sql = insensitive_like(sql)
         if sql and snapshot._source_context:
             try:
                 missing = grounding_check(snapshot, question, read_only_tables(sql))
@@ -469,7 +474,6 @@ def sparql_path(
             )
         # The SPARQL's own columns, in its order and names, as Ontop's head makes each
         # from the native SQL's. A translator that sends no head: the native columns.
-        head = translated.get("head")
         analysis = ProjectionAnalysis(status="invalid", invalid_reason="missing_head")
         projection_result: ProjectedResult | None = None
         result_window: ResultWindow | None = None

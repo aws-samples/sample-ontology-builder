@@ -179,6 +179,53 @@ def test_the_answer_s_columns_are_the_sparql_s_variables_as_ontop_s_head_makes_t
     )
 
 
+def test_an_average_is_run_without_the_zero_ontop_writes_for_no_value():
+    """In Ontop's SQL and in the column its head makes (query/ontop_averages.py): a team
+    nobody scored has no average, and is not one that averages 0."""
+    from core.analysis.athena import QueryResult
+
+    sparql = (
+        "SELECT ?t (AVG(?v) AS ?a) WHERE { ?r <urn:x:t> ?t OPTIONAL { ?r <urn:x:v> ?v } } "
+        "GROUP BY ?t ORDER BY ?a LIMIT 3"
+    )
+    native = (
+        'SELECT AVG(r1."v") AS "avg1", r1."t" AS "t1" FROM "dw"."users" r1 GROUP BY r1."t" '
+        'ORDER BY COALESCE(AVG(r1."v"),0) NULLS FIRST LIMIT 3'
+    )
+    head = (
+        "ans1(t, a)\nCONSTRUCT [t, a] [a/RDF(DOUBLE PRECISIONToVARCHAR(COALESCE2(avg1,"
+        '"0"^^BIGINT)),IF_THEN_ELSE(IS_NOT_NULL(avg1),xsd:double,xsd:integer)), '
+        "t/RDF(t1,xsd:string)]\n   NATIVE [avg1, t1]"
+    )
+
+    class Model:
+        def converse(self, **_):
+            written = {"answerable": True, "sparql": sparql}
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": written}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    ran: list[str] = []
+
+    def run(table, sql, *checked):
+        ran.append(sql)
+        return QueryResult(["t", "a"], [["red", "3.5"], ["blue", None]], 0)
+
+    got = sparql_path(
+        project_id="p",
+        client=Model(),
+        model_id="m",
+        today=date(2026, 7, 30),
+        translate=lambda *_: {"sql": native, "head": head},
+        run_sql=lambda _: run,
+    )("평균이 낮은 팀 셋", SNAPSHOT)
+    assert got.status == "answered", got.message
+    [sql] = ran
+    assert "COALESCE" not in sql and "NULLS FIRST" not in sql
+    assert '"ontop"."avg1" AS "a"' in sql
+
+
 def test_ontop_s_sql_reads_a_containment_as_a_word_whatever_the_case():
     """A text's containment is read whatever its letters' case on every path."""
     ran: list[str] = []

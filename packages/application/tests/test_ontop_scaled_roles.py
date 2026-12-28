@@ -72,7 +72,7 @@ NATIVE = (
 )
 
 
-def run_to_public(values):
+def run_to_public(values, status="answered"):
     now = datetime.now(UTC)
     artifacts = InMemoryArtifactStore()
     artifacts.put_json("snapshot", KNOWN.model_dump_json())
@@ -180,7 +180,7 @@ def run_to_public(values):
         )
         result = runner.run({"project_id": KNOWN.project_id, "question_id": question.id})
         saved = questions.get(KNOWN.project_id, question.id)
-        assert result["status"] == saved.status == "answered", saved.answer
+        assert result["status"] == saved.status == status, saved.answer
         assert saved.lease is None and saved.pending_calculation is None
         restored = Question.model_validate_json(stored_json(saved))
         read_store = InMemoryQuestionRepository()
@@ -196,7 +196,7 @@ def run_to_public(values):
     return json.loads(public.model_dump_json()), queries, requests
 
 
-@pytest.mark.parametrize(("values", "expected"), [([60000, 120000, 180000], "2"), ([], "0")])
+@pytest.mark.parametrize(("values", "expected"), [([60000, 120000, 180000], "2"), ([0, 0], "0")])
 def test_scaling_only_adds_public_roles_through_the_complete_path(monkeypatch, values, expected):
     # The pinned old contract for this synthetic shape was unsupported. Its SQL
     # builder, runner, persistence and public read still run normally here.
@@ -230,3 +230,15 @@ def test_scaling_only_adds_public_roles_through_the_complete_path(monkeypatch, v
     assert model_result(new, 100_000) == model_result(previous_roles["answer"], 100_000)
     assert "column_schema" not in answer_view(KNOWN.project_id, after)
     assert "column_schema" not in model_result(new, 100_000)
+
+
+def test_a_scaled_average_of_no_row_is_passed_on_and_not_answered_as_zero():
+    """Ontop writes 0 for an average of nothing (query/ontop_averages.py): no figure of the
+    rows, so the path has no answer, as the compiler's has none of such an average."""
+    seen, [sql], _ = run_to_public([], status="failed")
+    assert "COALESCE" not in sql
+    assert [(f["engine"], f["kind"]) for f in seen["answer"]["fallthrough"]][-1] == (
+        "ontop",
+        "empty",
+    )
+    assert not seen["answer"]["rows"]
