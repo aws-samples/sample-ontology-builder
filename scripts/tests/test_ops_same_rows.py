@@ -36,13 +36,16 @@ from test_same_rows import (
     world,
 )
 
+import application.knowledge.same_rows_refresh as refresh
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.knowledge_store import (
+    DecisionRefused,
     InMemoryKnowledgeRepository,
     load_snapshot,
     promote_version,
     publish_version,
 )
+from core.knowledge.model import NameCollision
 from core.knowledge.same_rows import VERSION, never_read
 from core.query.firewall import guard_sql, source_columns
 from core.query.plan import compile_plan
@@ -163,6 +166,54 @@ def test_applied_the_version_knows_them_and_a_run_again_changes_nothing(deployed
     assert before.model_dump(exclude=changed) == after.model_dump(exclude=changed)
     assert "nothing to apply" in run("--apply")
     assert deployed.knowledge.active("p").version == 2
+
+
+def held_as(deployed, **fields):
+    """The active version as an earlier release published it: `fields` as it derived them."""
+    version = deployed.knowledge.active("p")
+    known = deployed.active().model_copy(update=fields)
+    deployed.artifacts.put_json(version.snapshot_key, known.model_dump_json())
+    return known
+
+
+def test_what_a_publish_derives_by_the_rules_of_today_is_not_held_against_it(deployed, run):
+    """The words several metrics are named by follow from the metrics, and are found again for
+    every version: one published by earlier rules held a word that names one figure now, and the
+    relationships of its tables were left unread for it."""
+    held_as(deployed, name_collisions=[NameCollision(word="total", metrics=["m1", "m2"])])
+    said = run()
+    assert "name_collisions: 1 held, 0 derived from it now, as by any publish" in said
+    assert "dry run: nothing written" in said
+    assert "candidate v2 made from v1" in run("--apply")
+    after = deployed.active()
+    assert (after.version, len(after.same_rows), after.name_collisions) == (2, 1, [])
+    # Derived as they are now, there is nothing of the sort to say.
+    deployed.lambdas.rows[INVOICE][7] = ("i7", "c7", "c8", "k7", 7)
+    assert "derived from it now" not in run()
+
+
+@pytest.mark.parametrize("whose", ["the reading", "the publish"])
+def test_anything_else_that_would_change_is_refused_and_nothing_is_written(
+    deployed, run, monkeypatch, whose
+):
+    if whose == "the reading":
+        measure = refresh.measure
+
+        def more(snapshot, *rest):
+            read, made = measure(snapshot, *rest)
+            return read.model_copy(update={"language": "ja"}), made
+
+        monkeypatch.setattr(refresh, "measure", more)
+    else:
+        publish_it = refresh.prepare_snapshot
+        monkeypatch.setattr(
+            refresh,
+            "prepare_snapshot",
+            lambda s, was: publish_it(s, was).model_copy(update={"language": "ja"}),
+        )
+    with pytest.raises(DecisionRefused, match=r"changes more than they are: language\."):
+        run("--apply")
+    assert [v.version for v in deployed.knowledge.list("p")] == [1]
 
 
 def test_relationships_that_part_are_asked_about_still_and_known_to_have_been_read(deployed, run):

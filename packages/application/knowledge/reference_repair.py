@@ -30,7 +30,8 @@ from core.knowledge.references import ReferenceNormalizationReport, normalize_re
 from core.knowledge.stability import blocking_drops, concept_regressions, dropped_bindings
 
 ORIGIN = "reference-repair:"
-_DERIVED = {"definition_pairs", "name_collisions"}
+# What a publish derives from the rest of the knowledge, anew for every version.
+DERIVED = {"definition_pairs", "name_collisions"}
 _VERSION = {"version", "created_at"}
 
 
@@ -74,7 +75,7 @@ def preview_snapshot(
     unexpected = sorted(
         key
         for key in was.keys() | now.keys()
-        if key not in _DERIVED | _VERSION and was.get(key) != now.get(key)
+        if key not in DERIVED | _VERSION and was.get(key) != now.get(key)
     )
     preview = ReferenceRepairPreview(
         project_id=before.project_id,

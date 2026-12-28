@@ -538,7 +538,14 @@ def read_same_rows(args: argparse.Namespace) -> None:
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.knowledge.json_field_refresh import digest_of, waiting
     from application.knowledge.knowledge_store import load_snapshot
-    from application.knowledge.same_rows_refresh import ORIGIN, learned, measure, prepare, unread
+    from application.knowledge.same_rows_refresh import (
+        ORIGIN,
+        derived_again,
+        learned,
+        measure,
+        prepare,
+        unread,
+    )
     from ops.versions import decide_version
 
     settings = deployed_settings()
@@ -575,6 +582,8 @@ def read_same_rows(args: argparse.Namespace) -> None:
         if not learned(snapshot, read):
             print("as the version already knows them: nothing to apply")
             return
+        for name, (was, now) in derived_again(snapshot).items():
+            print(f"  {name}: {was} held, {now} derived from it now, as by any publish")
         if not args.apply:
             print("dry run: nothing written (--apply makes it the active version)")
             return

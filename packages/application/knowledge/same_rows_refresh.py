@@ -4,9 +4,9 @@ Knowledge published before they were read (core.knowledge.same_rows) has a quest
 which relationship it means wherever two tables have several, though every row may reach the
 same one by each. Here they are read on the active version as a publish reads them, their
 queries run wherever the caller runs them, and the knowledge so known waits as a candidate
-version made from it (`prepare`) for whoever promotes it: nothing else of it may change, and
-a candidate already made from the same active version is taken again (json_field_refresh.
-waiting).
+version made from it (`prepare`) for whoever promotes it: nothing else of it may change but
+what any publish of it derives anew (`derived_again`), and a candidate already made from the
+same active version is taken again (json_field_refresh.waiting).
 
 The files an analysis listed (TableKnowledge.files_digest) may have changed since: what is
 read here is not said to be of them (SameRows.held), so the next analysis reads it again.
@@ -18,6 +18,7 @@ writes none.
 """
 
 from collections.abc import Callable
+from typing import Any
 
 from application.artifacts import ArtifactStore
 from application.knowledge.json_field_refresh import candidate, digest_of
@@ -27,6 +28,7 @@ from application.knowledge.knowledge_store import (
     KnowledgeVersion,
     prepare_snapshot,
 )
+from application.knowledge.reference_repair import DERIVED
 from core.analysis.athena import QueryResult
 from core.knowledge.model import KnowledgeSnapshot, SameRows
 from core.knowledge.same_rows import COUNTED, SameRowsRead, measure_same_rows
@@ -93,6 +95,26 @@ def _said(fact: SameRows) -> str:
     return fact.model_dump_json(exclude={"held", "read_on"})
 
 
+def derived_again(active: KnowledgeSnapshot) -> dict[str, tuple[int, int]]:
+    """What a publish of the active version as it stands derives otherwise than it holds, by
+    name, with how many there were and are: lists that follow from the rest of the knowledge
+    (the words several metrics are named by), found by the rules of today where the version
+    was published by earlier ones."""
+    was, now = _held(active), _held(prepare_snapshot(active, active))
+    return {
+        key: (len(was.get(key) or []), len(now.get(key) or []))
+        for key in sorted(_unlike(was, now) & DERIVED)
+    }
+
+
+def _held(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+    return snapshot.model_dump(mode="json", exclude=_VERSION)
+
+
+def _unlike(a: dict[str, Any], b: dict[str, Any]) -> set[str]:
+    return {key for key in a.keys() | b.keys() if a.get(key) != b.get(key)}
+
+
 def prepare(
     artifacts: ArtifactStore,
     knowledge: KnowledgeRepository,
@@ -100,12 +122,13 @@ def prepare(
     read: KnowledgeSnapshot,
     source_revision: int,
 ) -> KnowledgeVersion:
-    """`read` (measure) as a candidate version made from the active one, not made active."""
-    was, now = (
-        s.model_dump(mode="json", exclude=_READ | _VERSION)
-        for s in (active, prepare_snapshot(read, active))
-    )
-    if changed := sorted(key for key in was.keys() | now.keys() if was.get(key) != now.get(key)):
+    """`read` (measure) as a candidate version made from the active one, not made active.
+    Refused where it differs in anything else from the active one as a publish makes it, or
+    where that differs from the active one itself in more than what is derived."""
+    anew = _held(prepare_snapshot(active, active))
+    by_reading = _unlike(anew, _held(prepare_snapshot(read, active))) - _READ
+    by_publishing = _unlike(_held(active), anew) - DERIVED
+    if changed := sorted(by_reading | by_publishing):
         raise DecisionRefused(f"The candidate changes more than they are: {', '.join(changed)}.")
     return candidate(
         artifacts,
