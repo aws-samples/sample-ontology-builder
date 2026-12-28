@@ -59,7 +59,7 @@ test('what waits for a person is listed in the review workspace, each opened fro
     'aria-selected',
     'true',
   );
-  await expect(review.getByText('독립 결정 10건')).toBeVisible();
+  await expect(review.getByText('결정할 항목 10건')).toBeVisible();
   await expect(review.getByRole('heading', { name: 'Repeat buyer' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(review).toBeHidden();
@@ -183,7 +183,7 @@ test('analysis proposals have a filtered decision list, explicit choices and con
   await page.goto(`/projects/${id}`);
   await reviewButton(page).click();
   const inbox = reviewWorkspace(page);
-  await expect(inbox.getByText('독립 결정 10건')).toBeVisible();
+  await expect(inbox.getByText('결정할 항목 10건')).toBeVisible();
   // Whether a fraud mark leaves out the account's other rows changes what is counted: a
   // decision, opened in the analysis's review inside the workspace.
   await inbox.getByRole('button', { name: /^Reason: 제외할 범위/ }).click();

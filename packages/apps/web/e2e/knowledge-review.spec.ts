@@ -63,7 +63,7 @@ test('187 proposals are navigable as decisions, with a single readable detail an
   await routeDecisions(page, projectId, metrics.map(metricDecision));
   await page.goto(`/projects/${projectId}`);
   const inbox = await openKnowledgeReview(page);
-  await expect(inbox.getByText('독립 결정 187건')).toBeVisible();
+  await expect(inbox.getByText('결정할 항목 187건')).toBeVisible();
   // One decision's review opens in the workspace, on that decision alone.
   await inbox
     .getByRole('article')

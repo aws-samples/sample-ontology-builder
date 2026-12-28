@@ -144,8 +144,8 @@ export default {
     showAll: 'Show all decisions',
     empty: 'There are no decisions to review.',
     title: 'All decisions',
-    count: '{{count}} independent decisions',
-    count_one: '{{count}} independent decision',
+    count: '{{count}} decisions to make',
+    count_one: '{{count}} decision to make',
     budget:
       'Several important decisions remain. Unaffected sources and questions are still usable.',
     unknown: 'The effect on results has not been measured yet.',

@@ -102,7 +102,6 @@
 .decision-list-heading > span {
   margin-left: auto;
   color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 .decision-inbox-list {
   flex: 1;
@@ -668,9 +667,6 @@
   color: var(--muted);
   font-size: 10px;
   white-space: nowrap;
-}
-.decision-list-heading > .decision-update-status {
-  margin-left: 0;
 }
 .decision-update-dot {
   width: 5px;

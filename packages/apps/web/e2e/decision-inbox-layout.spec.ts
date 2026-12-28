@@ -30,7 +30,7 @@ for (const count of [1, 6]) {
         page.locator('.knowledge-deck').getByText('Decision 1', { exact: true }),
       ).toHaveCount(0);
       const dialog = await openKnowledgeReview(page);
-      await expect(dialog.getByText(`독립 결정 ${count}건`)).toBeVisible();
+      await expect(dialog.getByText(`결정할 항목 ${count}건`)).toBeVisible();
       const list = dialog.getByRole('navigation', { name: '결정 목록' });
       await expect(list.getByRole('button')).toHaveCount(count);
       await list.getByRole('button').last().click();

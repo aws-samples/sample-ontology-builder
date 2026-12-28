@@ -119,6 +119,30 @@ test('the hint to open a group and the row of pages appear only where there is o
   expect(screen.getByRole('navigation', { name: '결정 목록 페이지' })).toBeVisible();
 });
 
+test('how many there are is said once, and which of them only where there are pages', async () => {
+  let page: object = { items: [decision('one'), decision('two')], total: 2, next: null };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json(page)),
+  );
+  const show = () =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DecisionInbox projectId="p" onClose={() => {}} onOpen={() => {}} />
+      </QueryClientProvider>,
+    );
+  const { unmount } = show();
+  expect(await screen.findByText('결정할 항목 2건')).toBeInTheDocument();
+  expect(screen.queryByText('1–2 / 2')).toBeNull();
+  unmount();
+
+  page = { items: [decision('one'), decision('two')], total: 21, next: 20 };
+  show();
+  const pages = await screen.findByRole('navigation', { name: '결정 목록 페이지' });
+  expect(within(pages).getByText('1–2 / 21')).toBeInTheDocument();
+  expect(screen.getAllByText('1–2 / 21')).toHaveLength(1);
+});
+
 test('a waiting change shows what the knowledge says now beside what it would say', async () => {
   const { initialKnowledge } = await import('../../lib/knowledge');
   const snapshot = initialKnowledge('p');

@@ -442,7 +442,6 @@ function DecisionInboxSession({
             <div className="decision-inbox-sidebar">
               <div className="decision-list-heading">
                 <strong>{t(data?.grouped ? 'worklist.groups' : 'worklist.list')}</strong>
-                <span>{range}</span>
                 <span className="decision-update-status" role="status" aria-live="polite">
                   {list.isFetching && (
                     <>
