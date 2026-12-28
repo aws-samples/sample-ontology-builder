@@ -87,6 +87,7 @@ A measure uses its own event or state date. Date partition pruning is a physical
 A relationship is followed only where what is read is what was measured ([join_scope.py](../../packages/core/knowledge/join_scope.py)): the same keys, conditions and types, and the partition of its parent that was the newest then. A table that keeps a partition for each day has a newer one the day after its analysis. What was measured stands for it, as a verified key and a column's values do.
 
 - The partition measured has the same keys as the one read, names a time as finely, and is not later. Otherwise the relationship is refused (`join.unverified_scope`): the keys changed, one that names no time has another value, or the question is of a day before the analysis.
+- A parent that keeps what happened on each day in that day's partition, and is not joined day by day, is followed only on the very partition measured. A later one holds the events of its own day, not those measured as they are now.
 - A relationship joined day by day holds on the days it was checked on, from the first to the last. Where the last was its parent's newest day then, it holds until its parent's newest day now. Where it was not, or that is not known, it holds on no later day. It never holds before the first.
 - Where the members of a family are read together, a relationship by day holds as far as every member's does.
 - The mapping given to Ontop and the reference of a document's average follow the same rule. The mapping takes no relationship by day.

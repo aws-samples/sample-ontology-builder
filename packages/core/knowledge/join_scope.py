@@ -22,11 +22,14 @@ def _time(value: str) -> str:
 def holds_on_newest(join: JoinKnowledge, parent: TableKnowledge) -> bool:
     """Whether what was measured of a relationship not joined by day stands for its parent's
     newest partition, the one it is read on: measured on that one, or on one before it of the
-    same keys, each naming a time as finely as it did."""
+    same keys, each naming a time as finely as it did. A partition of what happened is of its own
+    day alone: a later one holds other rows, not those measured as they are now."""
     assert join.verification is not None
     then, now = join.verification.parent_partition, parent.latest_partition
     if then == now:
         return True
+    if parent.role == "event":
+        return False
     dated = [key for key in parent.temporal_partition_keys if key in now]
     if then.keys() != now.keys() or any(then[k] != now[k] for k in now if k not in dated):
         return False

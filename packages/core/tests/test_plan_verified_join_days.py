@@ -164,16 +164,23 @@ def test_each_later_hop_must_cover_the_original_rows_days(days):
 
 
 def held_until(
-    member_newest, region_newest, *, member_then=LAST, region_then=LAST, sales="2026-07-06"
+    member_newest,
+    region_newest,
+    *,
+    member_then=LAST,
+    region_then=LAST,
+    sales="2026-07-06",
+    role="snapshot",
 ):
     """The sales, their members and the members' regions, both relationships checked to LAST: each
-    parent's newest day now, and what it was when they were measured."""
+    parent's newest day now, and what it was when they were measured. `role`: the parents'."""
 
-    def at(source, day):
+    def at(source, day, **more):
         [key] = source.temporal_partition_keys
-        return source.model_copy(update={"latest_partition": {key: str(day)}})
+        return source.model_copy(update={"latest_partition": {key: str(day)}, **more})
 
-    members, regions = at(MEMBERS, member_newest), at(REGIONS, region_newest)
+    members = at(MEMBERS, member_newest, role=role)
+    regions = at(REGIONS, region_newest, role=role)
     return snapshot(
         [at(SALES, sales), members, regions],
         [
@@ -200,10 +207,14 @@ SINCE = {
         (FIRST, LAST, [("A", 10), ("B", 20), ("C", 30)]),
     ],
 )
-def test_the_days_since_are_read_where_the_last_checked_was_the_newest_then(start, end, expected):
+@pytest.mark.parametrize("role", ["snapshot", "event"])
+def test_the_days_since_are_read_where_the_last_checked_was_the_newest_then(
+    start, end, expected, role
+):
     """Checked until the newest day there was, a relationship by day has held on each day since: the
-    day after the analysis, a question to its newest day was refused."""
-    known = held_until(FIFTH, FIFTH)
+    day after the analysis, a question to its newest day was refused. What happened on each day is
+    met by those of that day too."""
+    known = held_until(FIFTH, FIFTH, role=role)
     planned = compile_plan(known, asked(Period(start=start, end=end)), today_is=date(2026, 7, 6))
     with loaded(known, SINCE) as db:
         assert sorted(db.execute(to_duckdb(planned.sql)).fetchall()) == expected
