@@ -2375,6 +2375,11 @@
   line-height: 1.6;
 }
 
+/* A question asking several things writes each on a line of its own. */
+.clarify-question > span {
+  white-space: pre-line;
+}
+
 .clarify-question svg {
   flex-shrink: 0;
   margin-top: 4px;

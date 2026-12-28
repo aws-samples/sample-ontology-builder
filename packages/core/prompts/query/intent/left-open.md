@@ -1,8 +1,12 @@
-Read the question again, phrase by phrase: each thing it asks to see, which rows count, how the rows are grouped, sorted and limited. Beside it, read `answered` and what the documents and the terms say. Find each choice nobody has made for you, where choosing otherwise gives other rows, other numbers or another column. Such choices are:
-- rows to be sorted, or cut to a few, with no word of by what or how many;
+Read the question again, phrase by phrase: each thing it asks to see, which rows count, what one row is, how the rows are grouped, sorted and limited. Beside it, read `answered` and what the documents and the terms say. Find each choice nobody has made for you, where choosing otherwise gives other rows, other numbers or another column. Such choices are:
+- rows to be sorted, or cut to a few, with no word of by what or how many: a word for the most or the best of them says neither;
 - a loose word for what to show (details, information, related figures) that several columns could be;
-- an identifier or a name that more than one column could be;
-- a figure that could be taken from each record or from each thing, where a thing has several records;
+- a word for the people or the things asked about that no table, value, document or term goes by: which rows they are;
+- an identifier or a name that more than one column could be: a code beside a running number, a table's own key beside another's;
+- a score, a rank, a state or a class that two things could be: two definitions of like names, or a definition and a stored column; and one the question names only in part;
+- a figure that could be taken from each record or from each thing, where a thing has several records: whether it is one row, and what its records' figures then make;
+- a share, a rank or an average where a condition keeps some of the rows, or a group is split once more: whether it is taken among the rows kept or among all, of the row alone or of the group before the split;
+- a thing with no record where its figure is read from: whether it is listed, whether it counts, and as what;
 - a class that could be a column beside every row, or the condition that keeps only its members;
 - a word of quality, size or state that no document defines;
-- a length of time with no day it is counted back from, where the data ends before today.
+- a length of time with no day it is counted back from, and days counted to today, where the data ends before today.

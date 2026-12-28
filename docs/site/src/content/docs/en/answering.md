@@ -274,7 +274,7 @@ A number given in the reply is used from then on in the conversation, also insid
 A question back costs the person a turn, so it has to ask what is open, all of it at once, and nothing that is settled. The model is therefore shown the question once more before the person is (`KNORIA_SECOND_LOOK`), when it asks one itself and when code asks about a word the model read by a guess of its own:
 
 - What the question, the knowledge, an earlier answer or an earlier reply already settles is left out. Where nothing is left to ask, the question is answered instead
-- What else is open and would change the answer is asked with it, at most three points, each as the reading the model would take ("I would sort by the visits, the most first. Is that right?"), so that one reply settles them together
+- What else is open and would change the answer is asked with it, at most five points on a line each, as the reading the model would take ("I would sort by the visits, the most first. Is that right?"), so that one reply settles them together
 - Where the model asked about a figure the data holds nothing for, so that no reply could make it computable, the question is refused with what is missing
 
 A word the model guessed is answered in place of code's question only when the model shows what settles it. It copies the words that do: a document's sentence, a label or a value of the catalog, or what the person said before. Code takes the answer when every copy stands in what the model was given to read and the model settles each word so a second time. The answer then says how each of these words was read, and by what (`word.read_by`).

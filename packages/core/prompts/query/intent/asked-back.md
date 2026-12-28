@@ -4,4 +4,4 @@ First see whether each thing you ask has to be asked at all. {{> query/intent/se
 
 Where something is open, the question has to ask everything your answer would still take from your own choice. {{> query/intent/left-open}}
 
-Write the question back again with those added. Keep what you still ask in the words you asked it, and as open as it was: a definition you ask for stays a question and does not become a reading to agree with. After it, number on: each added point is one short sentence that says how you would read it, so that a yes settles it. Add at most three, the ones that change the answer most, and list each one's words in `also`. Leave out what the question, a document, a term or an answer already says, what gives the same answer either way, and what you ask already. With nothing to add, write it again as it was.
+Write the question back again with those added. Keep what you still ask in the words you asked it, and as open as it was: a definition you ask for stays a question and does not become a reading to agree with. After it, number on. {{> query/intent/added-points}} With nothing to add, write it again as it was.

@@ -102,6 +102,7 @@
 .clarification-group-prompt {
   margin: 0 0 8px;
   line-height: 1.5;
+  white-space: pre-line;
   color: var(--ink);
   font-size: 13px;
   overflow-wrap: anywhere;
