@@ -35,6 +35,7 @@ const ROWS = [
   'top',
   'groups',
   'scan',
+  'thing',
 ];
 
 export function noteFamily(note: Note): NoteFamily {

@@ -27,6 +27,7 @@ test.each<[NoteGroup, string[]]>([
       'rows.excluded',
       'scope.default_filter',
       'answer.figure_left_out',
+      'thing.unknown',
       // A check that did not hold.
       'told.value_unheld',
       'figure.rows_left_out',
@@ -40,6 +41,7 @@ test.each<[NoteGroup, string[]]>([
       'join.selected',
       'filter.null_kept',
       'measure.expression',
+      'expression.undefined',
       'rank.rank',
       'roster.every_blank',
       'figure.repeated_once',

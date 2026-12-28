@@ -53,6 +53,7 @@ export const NOTE_GROUPS: readonly (readonly [NoteGroup, readonly RegExp[]])[] =
       /^period\.(late_rows|partition_other)$/,
       /^across\.figures_unmet$/,
       /^compare\.(unknown|none_kept)$/,
+      /^thing\.unknown$/,
       /^table\.(alike|default_scope|combined_days|partition_part)$/,
       /^held\.(changed|otherwise|same_rows)$/,
       /^filter\.(shared_name|value_unnamed)$/,
