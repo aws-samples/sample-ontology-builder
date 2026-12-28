@@ -601,6 +601,25 @@
   gap: 8px;
 }
 
+/* On a phone the ways into a source stand under its name, inside the row. */
+@media (max-width: 560px) {
+  .database-row {
+    flex-wrap: wrap;
+  }
+
+  .database-row > span {
+    flex-basis: calc(100% - 44px);
+  }
+
+  .database-row-actions {
+    flex: 1 0 100%;
+  }
+
+  .database-row-actions > .button {
+    flex: 1;
+  }
+}
+
 /* The source's gear, beside the button into it: as tall as that button, and quieter. */
 .database-row-actions .source-settings-button {
   width: 40px;
