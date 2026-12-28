@@ -284,11 +284,12 @@ export function DocumentAnalysisPanel({
                 <dt>{t('analysis.analysisTitle')}</dt>
                 <dd>
                   <span className="inspector-note">
-                    {t('analysis.readWith', {
-                      model: analysis.model,
-                      prompt: analysis.prompt_version,
-                      knowledge: analysis.knowledge_version ?? '-',
-                    })}
+                    {analysis.knowledge_version
+                      ? t('analysis.readWith', {
+                          version: analysis.version,
+                          knowledge: analysis.knowledge_version,
+                        })
+                      : t('analysis.readBefore', { version: analysis.version })}
                   </span>
                 </dd>
               </div>

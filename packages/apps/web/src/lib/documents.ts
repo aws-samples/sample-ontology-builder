@@ -1,4 +1,4 @@
-import i18n from '../i18n';
+import i18n, { locale } from '../i18n';
 import { putFile, request } from './api';
 import { pickText, type Readiness, type Worded } from './display-text';
 import { serverMessage } from './server-messages';
@@ -510,6 +510,24 @@ export function documentKind(doc: DocumentRecord): string {
   if (family === 'pdf') return 'PDF';
   if (family === 'html') return 'HTML';
   return i18n.t(`documents:kind.${family}`);
+}
+
+function fileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)}KB`;
+  return `${bytes}B`;
+}
+
+/** What a document is, in a line: its kind, its size and when it was uploaded. Its row in
+ * the list and its own window say the same. */
+export function documentFacts(doc: DocumentRecord): string {
+  const uploaded = new Intl.DateTimeFormat(locale(), {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(doc.uploaded_at));
+  return `${documentKind(doc)} · ${fileSize(doc.size)} · ${uploaded}`;
 }
 
 /**

@@ -16,7 +16,7 @@ import { refetchWhile } from '../../lib/activity';
 import {
   analysisStarted,
   asRead,
-  documentKind,
+  documentFacts,
   documentProgress,
   documentsApi,
   stageLabel,
@@ -234,15 +234,7 @@ export function DocumentDetail({
             {documentProgress(d)}
           </span>
         </div>
-        <p className="document-meta">
-          {t('detail.meta', { kind: documentKind(d), segments: d.segments })}
-          {analysis.data &&
-            t('detail.metaAnalysis', {
-              version: analysis.data.version,
-              knowledge: analysis.data.knowledge_version ?? '-',
-              model: analysis.data.model,
-            })}
-        </p>
+        <p className="document-meta">{documentFacts(d)}</p>
         {usage && (
           <p className="document-purpose-note">
             {t('list.connectionMaterial', {

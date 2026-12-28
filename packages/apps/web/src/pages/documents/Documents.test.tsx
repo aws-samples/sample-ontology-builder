@@ -128,7 +128,8 @@ function renderDocuments(
             record('d-old', 'failed', '2026-09-24T08:00:00Z'),
           ],
         });
-      if (url.endsWith('/documents/d-new')) return Response.json(record('d-new', 'analyzed', ''));
+      if (url.endsWith('/documents/d-new'))
+        return Response.json(record('d-new', 'analyzed', '2026-09-24T09:00:00Z'));
       if (url.endsWith('/documents/d-old'))
         return Response.json(record('d-old', 'failed', '2026-09-24T08:00:00Z'));
       if (url.includes('/documents/d-new/segments')) {
@@ -381,6 +382,30 @@ test('a document reads beside its analysis: a claim lights its words, a proposal
   expect(within(analysisPanel).getByText('개념 추가: 팀')).toBeInTheDocument();
 });
 
+test('an open document is described as its row is, and its reading without names of the inside', async () => {
+  renderDocuments();
+  const row = (await screen.findAllByRole('button', { name: /memo\.md/ }))[0];
+  const facts = row.querySelector('small')!.textContent!;
+  await userEvent.click(row);
+  const heading = await screen.findByRole('heading', { name: 'memo.md' });
+  const head = heading.closest('header')!;
+  expect(within(head).getByText(facts)).toBeInTheDocument();
+  expect(head).not.toHaveTextContent(/조각|claude/);
+  const panel = await screen.findByRole('complementary', { name: '분석 결과' });
+  expect(within(panel).getByText('v1 · 지식 v14의 개념·관계로 읽음')).toBeInTheDocument();
+  expect(panel).not.toHaveTextContent(/documents-extract-2|claude/);
+});
+
+test('a document read before the project knew anything says so', async () => {
+  renderDocuments((url) =>
+    url.endsWith('/documents/d-new/analysis')
+      ? Response.json({ ...analysis, knowledge_version: null })
+      : null,
+  );
+  await userEvent.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
+  expect(await screen.findByText('v1 · 지식이 생기기 전에 읽음')).toBeInTheDocument();
+});
+
 test('page reading is separate from the original and the reader can expand and restore it', async () => {
   const user = userEvent.setup();
   renderDocuments((url) => {
@@ -615,17 +640,17 @@ test('a document analysed again shows as running at once, and reads stay so unti
     if (url.endsWith('/documents/d-new/reanalyze') && init?.method === 'POST') {
       posted.push(url);
       bodies.push(JSON.parse(String(init.body)));
-      return Response.json(record('d-new', 'analyzed', ''));
+      return Response.json(record('d-new', 'analyzed', '2026-09-24T09:00:00Z'));
     }
     if (url.endsWith('/documents/d-new') && posted.length) {
       return Response.json(
         settled
           ? {
-              ...record('d-new', 'analyzed', ''),
+              ...record('d-new', 'analyzed', '2026-09-24T09:00:00Z'),
               analysis_version: 2,
               instructions: '표의 각주까지',
             }
-          : record('d-new', 'analyzed', ''),
+          : record('d-new', 'analyzed', '2026-09-24T09:00:00Z'),
       );
     }
     return null;

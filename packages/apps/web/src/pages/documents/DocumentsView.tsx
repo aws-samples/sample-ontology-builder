@@ -19,7 +19,7 @@ import { locale } from '../../i18n';
 import { refetchWhile } from '../../lib/activity';
 import {
   asRead,
-  documentKind,
+  documentFacts,
   mediaFamily,
   type MediaFamily,
   documentProgress,
@@ -44,14 +44,6 @@ import { DocumentLanguageStatus } from './DocumentLanguageStatus';
 
 // Distinct uploads remain distinct even when their file names match.
 export const PAGE_SIZE = 20;
-
-const uploadedAt = () =>
-  new Intl.DateTimeFormat(locale(), {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 
 export function useDocuments(projectId: string, enabled = true) {
   const live = useRealtimeQuery(projectId, 'document', keys.documents(projectId), '', enabled);
@@ -88,12 +80,6 @@ function KindIcon({ doc }: { doc: DocumentRecord }) {
   return <Icon size={20} aria-hidden="true" />;
 }
 
-function size(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)}KB`;
-  return `${bytes}B`;
-}
-
 /** Each upload has its own identity; an analysis retry retains that identity. */
 export function currentDocuments(documents: DocumentRecord[]): DocumentRecord[] {
   return [...documents].sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at));
@@ -123,9 +109,7 @@ function DocumentRow({
       <KindIcon doc={doc} />
       <span className="document-row-name">
         <strong title={doc.name}>{doc.name}</strong>
-        <small>
-          {documentKind(doc)} · {size(doc.size)} · {uploadedAt().format(new Date(doc.uploaded_at))}
-        </small>
+        <small>{documentFacts(doc)}</small>
         {doc.connection_material !== undefined && (
           <small className="document-purpose">
             {doc.connection_material
