@@ -3,7 +3,8 @@ by the code to a drawn spec naming no value of its column, answers as the interp
 counts the spec it made, and as the interpreter counts the drawn spec with the condition
 written by hand where the rows of that table are counted (the spec's conditions, the
 inner query's under `over`, a rows_in's or a during's own). Synthetic: the oracle's world,
-its purchases' platform and its players' country each held to a value by one term.
+its purchases' platform and its players' country each held to a value by one term. Then figures
+of several tables, one term of a share on two or three of them (D57).
 
     KNORIA_ORACLE=1 KNORIA_ORACLE_EXAMPLES=2000 mise exec -- uv run pytest \\
         packages/core/tests/oracle/test_default_filter_oracle.py -m oracle -s
@@ -19,7 +20,15 @@ from core.knowledge.model import TermKnowledge, TermRef
 from core.query.default_filter import with_default_filters
 from core.query.spec import QuerySpec
 from oracle.engine import compare, differ
-from oracle.generator import PAY, PLAYERS, RandomChooser, example
+from oracle.generator import (
+    DAILY,
+    LOGINS,
+    PAY,
+    PLAYERS,
+    RandomChooser,
+    across_example,
+    example,
+)
 from oracle.interpreter import Undefined, interpret
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
@@ -33,13 +42,19 @@ pytestmark = [
 
 
 def _term(platforms: list[str]) -> TermKnowledge:
+    return _scope(
+        [
+            TermRef(table=PAY, column="platform", values=platforms),
+            TermRef(table=PLAYERS, column="country", values=["KR"]),
+        ]
+    )
+
+
+def _scope(refers: list[TermRef]) -> TermKnowledge:
     return TermKnowledge(
         term="우리 범위",
         meaning="이 프로젝트를 쓰는 사람들의 범위",
-        refers=[
-            TermRef(table=PAY, column="platform", values=platforms),
-            TermRef(table=PLAYERS, column="country", values=["KR"]),
-        ],
+        refers=refers,
         default_filter=True,
         source="oracle",
         added_by="oracle",
@@ -82,10 +97,12 @@ def _another_value(condition: dict, ref: TermRef) -> bool:
     return not (own and values == sorted(ref.values))
 
 
-def _by_hand(snapshot, spec: QuerySpec, refs: list[TermRef]) -> QuerySpec:
+def _by_hand(snapshot, spec: QuerySpec, term: TermKnowledge) -> QuerySpec:
     """The drawn spec with each refer's condition written by hand where its table's rows
     are counted, for a refer whose column the spec reads in no condition holding another
-    value and no breakdown of a level that counts (a row list showing it is none)."""
+    value and no breakdown of a level that counts (a row list showing it is none); and said
+    to be the term's, of which each of several tables is held to its own share."""
+    refs = term.refers
     written = spec.model_dump(mode="json")
     level = written["over"] if written.get("over") else written
     places = [
@@ -130,7 +147,7 @@ def _by_hand(snapshot, spec: QuerySpec, refs: list[TermRef]) -> QuerySpec:
         for place in places:
             if place.get("table") == ref.table:
                 place["filters"] = [*place.get("filters", []), condition]
-    return QuerySpec.model_validate(written)
+    return QuerySpec.model_validate({**written, "defaulted": [term.term]})
 
 
 def _read_at(snapshot, written: dict, level: dict, places: list[dict], ref: TermRef) -> bool:
@@ -156,7 +173,7 @@ def test_a_default_filter_answers_as_the_condition_written_by_hand():
         if not applied.defaulted:
             kinds["not_applied"] += 1
             continue
-        hand = _by_hand(known, ex.spec, term.refers)
+        hand = _by_hand(known, ex.spec, term)
         out = differ(known, applied, ex.world.rows)
         kinds[out.kind] += 1
         if out.kind in ("mismatch", "compiled_undefined", "crash"):
@@ -175,4 +192,45 @@ def test_a_default_filter_answers_as_the_condition_written_by_hand():
     print("default filter:", dict(kinds))
     # Most draws read no purchases or players (the grammar's other tables): not applied.
     assert kinds["hand_match"] >= n // 8, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+# A share of one scope that each table may hold: a code of its own, or the column that names the
+# player there.
+SHARES = {
+    PAY: [("platform", ["aos"]), ("platform", ["aos", "ios"]), ("player_id", ["p1", "p2"])],
+    LOGINS: [("player_id", ["p1"]), ("player_id", ["p1", "p2"])],
+    DAILY: [("grade", ["VIP"]), ("player_id", ["p1", "p2"])],
+    PLAYERS: [("country", ["KR"]), ("country", ["KR", "JP"])],
+}
+
+
+@pytest.mark.parametrize("kind", ["own", "case", "calendar", "moved", "inner", "via"])
+def test_figures_of_several_tables_are_each_held_to_the_scope_as_the_interpreter_counts(kind):
+    """Each table's rows by the share on their own table alone, by those they reach where it has
+    none, and refused where they reach none: the figures shown, or made first and counted again."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(400, N // 5)
+    for i in range(n):
+        c = RandomChooser(SEED * 1_000_003 + i)
+        ex = across_example(c, kind)
+        # A question by player asks for every player, whom no share on them then holds.
+        named = kind not in ("inner", "via")
+        shares = {t: [s for s in x if named or s[0] != "player_id"] for t, x in SHARES.items()}
+        refers = []
+        for table in c.subset([t for t, x in shares.items() if x], 2, 3):
+            column, values = c.pick(shares[table])
+            refers.append(TermRef(table=table, column=column, values=values))
+        known = ex.world.snapshot.model_copy(update={"terms": [_scope(refers)]})
+        applied = with_default_filters(known, ex.spec, "")
+        if not applied.defaulted:
+            kinds["not_applied"] += 1
+            continue
+        out = differ(known, applied, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unsupported"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("default filter of several tables:", kind, dict(kinds))
+    assert kinds["match"] >= n // 8, dict(kinds)
     assert not wrong, wrong[:5]

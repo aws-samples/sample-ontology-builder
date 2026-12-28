@@ -12,7 +12,7 @@ The shapes the plan does not compute yet are refused here, before anything is bo
 """
 
 import re
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import partial
@@ -109,6 +109,7 @@ from core.query.spec import (
     comes_to,
     on_day,
     one_rows,
+    required,
     with_columns,
 )
 from core.query.sticky import problems as reading_problems
@@ -661,6 +662,8 @@ def _over(
         rows_in=over.rows_in,
         compare=over.compare,
         top=over.top,
+        # Whose rows are asked of is said of the whole question (scope.default_filter).
+        defaulted=spec.defaulted,
     )
     inner = resolve(snapshot, inner_spec, today=today, question=question)
     for i, m in enumerate(spec.measures):
@@ -1123,6 +1126,27 @@ def _axis_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
     return f"{table_label(snapshot, table)}.{found.label if found and found.label else column}"
 
 
+# A condition of the question, its place, and whether a definition placed there says it.
+Asked = tuple[Condition | ConditionTree, SpecPath, bool]
+
+
+def _asked_each(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Asked]:
+    """The question's conditions. A tree that every row holds each condition of is read as those
+    where one of them is a default filter's, which is not asked of every part."""
+
+    def each(c: Condition | ConditionTree, at: SpecPath, told: bool) -> Iterator[Asked]:
+        told = told or (isinstance(c, ConditionTree) and c.held is not None)
+        if isinstance(c, ConditionTree) and any(
+            defaulted_by(snapshot, spec, x) is not None for x in required([c])
+        ):
+            for k, inner in enumerate(c.all_of):
+                yield from each(inner, f"{at}.all_of[{k}]", told)
+        else:
+            yield c, at, told
+
+    return [x for i, c in enumerate(spec.filters) for x in each(c, f"filters[{i}]", False)]
+
+
 def _holds_own_default(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -1139,8 +1163,7 @@ def _holds_own_default(
         other is not condition
         and defaulted_by(snapshot, spec, other) == term
         and found_in(other.table, other.column, other.via) is not None
-        for other in spec.filters
-        if isinstance(other, Condition)
+        for other in required(spec.filters)
     )
 
 
@@ -1161,8 +1184,7 @@ def _share_held_apart(
         other is not condition
         and other.table == table
         and defaulted_by(snapshot, spec, other) == term
-        for other in spec.filters
-        if isinstance(other, Condition)
+        for other in required(spec.filters)
     )
 
 
@@ -1189,7 +1211,7 @@ def _part_spec(
     axes: list[tuple[str, str, int]],
     among: Collection[str],
     moved: Period | None = None,
-) -> tuple[QuerySpec, list[int], dict[SpecPath, OneOf]]:
+) -> tuple[QuerySpec, list[SpecPath], dict[SpecPath, OneOf]]:
     """A part as a spec of its own: its measures, the breakdown read on its table (the
     trend along its own date), the conditions its rows reach, the period (named on
     another counted table's date: read on its own, _counted_by); what is made after the parts
@@ -1265,25 +1287,25 @@ def _part_spec(
         )
     filters: list[Condition | ConditionTree] = []
     paths = []
-    for i, c in enumerate(spec.filters):
+    for c, at, told in _asked_each(snapshot, spec):
         if isinstance(c, ConditionTree):
-            filters.append(of_part(c, f"filters[{i}]"))
-            paths.append(i)
+            filters.append(of_part(c, at, told))
+            paths.append(at)
             continue
         if _share_held_apart(snapshot, spec, table, c):
             continue  # this part holds the asker's scope on its own rows
-        read_as = found_in(c.table, c.column, c.via)
+        read_as = found_in(c.table, c.column, c.via, told)
         if read_as is None and _holds_own_default(snapshot, spec, c, found_in):
             continue  # another table's share of the asker's scope: that table's part holds it
         found = reached(read_as, f"{c.table}.{c.column}")
         if found.one_of is not None:
-            followed[f"filters[{i}]"] = found.one_of
+            followed[at] = found.one_of
         filters.append(
             c.model_copy(
                 update={"table": found.table, "column": found.column, "via": list(found.via)}
             )
         )
-        paths.append(i)
+        paths.append(at)
     period: Period | RelativePeriod | None = moved or spec.period
     if period is not None and not _counted_by(snapshot, spec, table, counted):
         period = period.model_copy(update={"column": None})
@@ -1319,6 +1341,7 @@ def _met(
     axis = _axis_dimension(snapshot, spec, counted)
     axes: list[tuple[str, str, int]] = []
     parts = []
+    read: set[SpecPath] = set()
     among = {table for table, _, _ in placed}
     reading = (spec, frozenset(counted))
     for key, figures in placed.items():
@@ -1326,6 +1349,7 @@ def _met(
         moved = _moved(snapshot, spec, tables, today, shift) if shift else None
         try:
             asked, paths, followed = _part_spec(snapshot, spec, key, figures, axes, among, moved)
+            read.update(paths)
             if (twice := in_spec(snapshot, asked)) is not None:
                 # Two tables' codes of one thing asked to be two: of this part's rows, one column.
                 raise Unsupported(SPEC_CODE, column=twice)
@@ -1368,6 +1392,9 @@ def _met(
     kinds = {i: figure_kind(m) for i, m in measures.items()}
     # The bucket before a figure of another part is the whole's to read (measure.decimals).
     _decimals_of_numbers(spec, {}, kinds)
+    # The share of the asker's scope on a table read for a condition or a breakdown alone asks
+    # nothing of parts that each hold one of their own (_share_held_apart).
+    unread = tuple(f"{at}." for _, at, _ in _asked_each(snapshot, spec) if at not in read)
     period = _period(snapshot, spec, tables, today, question)
     ranked, shown_in = ranking(spec)
     dimensions = tuple(
@@ -1386,7 +1413,7 @@ def _met(
         top=spec.top.n if spec.top else None,
         lowest=bool(spec.top and spec.top.lowest),
         offset=spec.offset,
-        set_fields=set_fields(spec),
+        set_fields=frozenset(f for f in set_fields(spec) if not f.startswith(unread)),
         ranked=ranked,
         sort=shown_in,
         derived=_derived(spec, kinds),
@@ -1404,7 +1431,7 @@ def _shares(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[tuple[str, ..
     """The spec's conditions that are one default filter's shares (two or more tables it
     refers to, each its own column), as paths: one condition to the parts (I3)."""
     found: dict[str, list[str]] = {}
-    for i, c in enumerate(spec.filters):
+    for c, at, _ in _asked_each(snapshot, spec):
         if isinstance(c, Condition) and (term := defaulted_by(snapshot, spec, c)) is not None:
-            found.setdefault(term, []).append(f"filters[{i}]")
+            found.setdefault(term, []).append(at)
     return tuple(tuple(paths) for paths in found.values() if len(paths) > 1)

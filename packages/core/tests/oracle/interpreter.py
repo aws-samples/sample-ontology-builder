@@ -50,6 +50,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
+    TermRef,
 )
 from core.query.spec import (
     ColumnRef,
@@ -566,6 +567,12 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # the thing's own key, read through them; in several that are not it is refused. The codes of one
 # thing in two tables, asked to be two values, are one column of each table's rows asked to be both:
 # refused, as two of one table are.
+# A default filter (definition table scope.default_filter: the asker's own scope, such as their
+# company, said by a column of each of several tables; `defaulted`) is one scope with a share of it
+# on each table. Rows of a table with a share of its own are held to that one alone: read through a
+# relationship, another table's would keep only those of theirs that lead to a row of it in scope.
+# Rows of a table with none are held to every share they reach. Where they reach none of them,
+# whose they are is not known: refused. The rows of one table asked about alone are held to all.
 
 # D58 (definition table derive.chain) A figure made of others reads any figure of its row but a
 # label (D39), and so one made of others in its turn: each is made before what reads it and read as
@@ -2771,6 +2778,40 @@ def said_via(
     return ()
 
 
+def _share_of(c: Condition, ref: TermRef) -> bool:
+    """Whether a condition holds the column a term names there to the values it names."""
+    values = [*c.value] if isinstance(c.value, list) else [c.value]
+    return (
+        (c.table, c.column) == (ref.table, ref.column)
+        and c.op in ("=", "in")
+        and c.code_set is None
+        and sorted(values) == sorted(ref.values)
+    )
+
+
+def _shares_elsewhere(
+    data: Data, spec: QuerySpec, table_id: str, heard: Callable[[Any], Any]
+) -> set[int]:
+    """D57: the places of the question's conditions that are a default filter's share on another
+    table, none of the rows of `table_id`. `heard`: a condition as it is said of those rows."""
+    elsewhere: set[int] = set()
+    for term in data.snapshot.terms:
+        if term.term not in spec.defaulted:
+            continue
+        shares = {
+            i: c
+            for i, c in enumerate(spec.filters)
+            if isinstance(c, Condition) and any(_share_of(c, ref) for ref in term.refers)
+        }
+        held = {i for i, c in shares.items() if c.table == table_id}
+        if not held:
+            said = {i: heard(c) for i, c in shares.items()}
+            held = {i for i, x in said.items() if data.path(table_id, x.table, x.via) is not None}
+        if held:
+            elsewhere |= shares.keys() - held
+    return elsewhere
+
+
 def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
     """D57: the question's breakdowns and conditions as they are said of the rows of a table."""
 
@@ -2797,7 +2838,9 @@ def said_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
         return spec
     # Whose rows elsewhere a breakdown is by is asked of every table.
     dims = [d if d.rows_in is not None else heard(d) for d in spec.dimensions]
-    return spec.model_copy(update={"dimensions": dims, "filters": heard(spec.filters)})
+    elsewhere = _shares_elsewhere(data, spec, table_id, heard)
+    filters = [heard(c) for i, c in enumerate(spec.filters) if i not in elsewhere]
+    return spec.model_copy(update={"dimensions": dims, "filters": filters})
 
 
 def _asked_of(data: Data, spec: QuerySpec, table_id: str) -> QuerySpec:
@@ -6315,7 +6358,10 @@ def over_answer(ctx: Context) -> Answer:
         raise uncovered("dimension.bins")
     if spec.period and over.period and spec.period != over.period:
         raise Undefined("over.period", "two periods")
-    inner_spec = _as_question(over, period=over.period or spec.period)
+    # Whose rows are asked of is said of the whole question (scope.default_filter).
+    inner_spec = _as_question(over, period=over.period or spec.period).model_copy(
+        update={"defaulted": spec.defaulted}
+    )
     if over.top is not None and not 0 <= over.top.measure < len(over.measures):
         raise Undefined("order.index", "an inner figure ranked that is not")
     inner = interpret(

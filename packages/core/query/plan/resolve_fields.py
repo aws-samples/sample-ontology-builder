@@ -1166,7 +1166,7 @@ def _one(
     today: date,
     question: str | None,
     figures: Sequence[Placed] | None = None,
-    filter_paths: Sequence[int] | None = None,
+    filter_paths: Sequence[SpecPath] | None = None,
     reading: Reading | None = None,
     followed: Mapping[SpecPath, OneOf] | None = None,
 ) -> BoundSpec:
@@ -1200,8 +1200,10 @@ def _one(
     _decimals_of_numbers(spec, {f.index: f.measure for f in figures}, kinds)
     counted = [_table(snapshot, t) for t in counted_ids]
     base = counted_ids[0]
-    paths = filter_paths if filter_paths is not None else range(len(spec.filters))
-    during = _during(snapshot, spec, base, list(paths), reading)
+    paths = filter_paths
+    if paths is None:
+        paths = [f"filters[{i}]" for i in range(len(spec.filters))]
+    during = _during(snapshot, spec, base, paths, reading)
     dimensions = tuple(
         _period_dimension(snapshot, during, i, d)
         if during is not None and d.table == during.rows.other.id
@@ -1230,15 +1232,15 @@ def _one(
     )
     # A condition on the periods' table chooses the periods (definition table during), not the rows.
     kept = [
-        (i, w)
-        for i, w in zip(paths, spec.filters, strict=True)
+        (at, w)
+        for at, w in zip(paths, spec.filters, strict=True)
         if during is None or not isinstance(w, Condition) or w.table != during.rows.other.id
     ]
     written = [
         (path, c, bound)
-        for i, w in kept
+        for at, w in kept
         for c, bound, path in row_conditions(
-            snapshot, base, w, "-", f"filters.{i}", f"filters[{i}]"
+            snapshot, base, w, "-", at.replace("[", ".").replace("]", ""), at
         )
     ]
     filters = tuple(
@@ -1417,7 +1419,7 @@ def _during(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
     counted: str,
-    paths: list[int],
+    paths: Sequence[SpecPath],
     reading: Reading | None,
 ) -> BoundDuring | None:
     """Definition table during: the periods the counted rows are inside, tied to them as a rows_in's
@@ -1470,7 +1472,7 @@ def _during(
         aligned_on=None,
         evidence=JoinEvidence("1:N", None, False, False),
     )
-    read = frozenset(f"filters[{i}]" for i, c in zip(paths, spec.filters, strict=True) if c in own)
+    read = frozenset(at for at, c in zip(paths, spec.filters, strict=True) if c in own)
     return BoundDuring(
         source="during",
         rows=replace(rows, source="during"),

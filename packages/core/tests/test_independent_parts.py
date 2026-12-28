@@ -25,7 +25,15 @@ from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TermKnowledge
 from core.knowledge.scope_coverage import scope_key
 from core.query.default_filter import with_default_filters
 from core.query.plan import PartUnmet, PlanRefusal, answer_rows, compile_plan
-from core.query.spec import Condition, Measure, MeasureCompare, QuerySpec
+from core.query.spec import (
+    Condition,
+    ConditionTree,
+    Dimension,
+    InnerQuery,
+    Measure,
+    MeasureCompare,
+    QuerySpec,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _plain, _ran, column, loaded, snapshot, table
@@ -351,3 +359,110 @@ def test_a_share_another_part_borrows_is_kept_when_its_own_figure_is_left_out():
     assert [n.params["figures"] for n in given.notes if n.code == "across.figures_unmet"] == [
         LABELS[B]
     ]
+
+
+# a's and d's devices and the b device of the same number, whoever's customer that one is of. In
+# scope, a1 of b1, a2 of b2 and a4 of none; d1 of b3, d2 of b4 and d3 of none.
+LINKED_ROWS = {
+    **ROWS,
+    B: [
+        ("b1", "k1", "c-002", "M-1", "ACTIVE"),
+        ("b2", "k2", "c-001", "M-1", "IDLE"),
+        ("b3", "k5", "c-002", "M-1", "ACTIVE"),
+        ("b4", "k6", "c-001", "M-1", "ACTIVE"),
+    ],
+}
+
+
+def _linked() -> KnowledgeSnapshot:
+    joins = [_one_to_one(t, B, coverage=0.9) for t in (A, D)]
+    return _services().model_copy(update={"joins": joins})
+
+
+def _a_and_d(known: KnowledgeSnapshot, asked: QuerySpec) -> list[tuple]:
+    """The devices of a and of d, as the interpreter counts them too."""
+    from oracle.engine import differ
+
+    applied = with_default_filters(known, asked, QUESTION)
+    assert applied.defaulted == [OURS]
+    out = differ(known, applied, LINKED_ROWS)
+    assert out.kind == "match", (out.kind, out.detail)
+    return sorted(out.actual, key=str)
+
+
+COUNTS = [
+    Measure(table=t, aggregation="count_distinct", column="device_id", label=LABELS[t])
+    for t in (A, D)
+]
+STATE = Dimension(table=B, column="state", label="b의 상태")
+
+
+def test_a_share_on_a_table_read_only_for_a_condition_is_no_part_s():
+    """a's and d's devices whose b device is ACTIVE: each its own customer's, whoever b's is. b's
+    customer is asked of no figure's rows, and the plan was refused for a condition left unread."""
+    known = _linked()
+    active = Condition(table=B, column="state", op="=", value="ACTIVE")
+    asked = QuerySpec(answerable=True, measures=COUNTS, filters=[active])
+    applied = with_default_filters(known, asked, QUESTION)
+    assert {c.table for c in applied.filters} == {A, B, D}
+    assert _a_and_d(known, asked) == [(1, 2)]
+    by_state = QuerySpec(answerable=True, measures=COUNTS, dimensions=[STATE])
+    assert _a_and_d(known, by_state) == [("ACTIVE", 1, 2), ("IDLE", 1, 0), (None, 1, 1)]
+
+
+@pytest.mark.parametrize(
+    ("shares", "counts"),
+    [
+        # Of a's and of d's own customer, whoever b's is.
+        ((A, B, D), (1, 2)),
+        # d's table names no customer of its own: its rows are those of b's.
+        ((A, B), (1, 1)),
+    ],
+)
+def test_a_share_written_among_conditions_that_all_hold_is_the_scope_s_all_the_same(shares, counts):
+    """The asker's own customer said of b beside its state, as one condition that both hold: read
+    as the two of them written apart (D36)."""
+    known = _linked()
+    term = known.terms[0].model_copy(update={"refers": [_refer(t) for t in shares]})
+    known = known.model_copy(update={"terms": [term]})
+    ours = Condition(table=B, column=CUSTOMER[B], op="=", value="c-001")
+    active = Condition(table=B, column="state", op="=", value="ACTIVE")
+    for written in ([ConditionTree(all_of=[ours, active])], [ours, active]):
+        asked = QuerySpec(answerable=True, measures=COUNTS, filters=written)
+        assert _a_and_d(known, asked) == [counts]
+
+
+def test_figures_of_several_tables_asked_first_are_each_held_to_their_own_share():
+    """The devices of a and of d that each b device has, added up again: as many as the same two
+    figures alone, never those of b's customers."""
+    asked = QuerySpec(
+        answerable=True,
+        over=InnerQuery(
+            measures=COUNTS, dimensions=[Dimension(table=B, column="device_id", label="b")]
+        ),
+        measures=[
+            Measure(table="over", aggregation="sum", column=f"m{i}", label=m.label)
+            for i, m in enumerate(COUNTS)
+        ],
+    )
+    known = _linked()
+    assert _a_and_d(known, asked) == [(3, 3)]
+    assert _a_and_d(known, QuerySpec(answerable=True, measures=COUNTS)) == [(3, 3)]
+
+
+def test_an_inner_question_over_rows_the_scope_does_not_link_is_refused_as_it_is_alone():
+    """a's rows of the scope were measured to meet no b row: their figure by b's state is not
+    computable, asked alone or asked first and counted again."""
+    known = _services()
+    one = QuerySpec(answerable=True, measures=COUNTS[:1], dimensions=[STATE])
+    again = QuerySpec(
+        answerable=True,
+        over=InnerQuery(measures=COUNTS[:1], dimensions=[STATE]),
+        measures=[Measure(table="over", aggregation="max", column="m0", label="n")],
+    )
+    for asked in (one, again):
+        applied = with_default_filters(known, asked, QUESTION)
+        assert applied.defaulted == [OURS]
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(known, applied, today_is=T, question=QUESTION)
+        assert refused.value.code == "data.join_unmet_scope"
