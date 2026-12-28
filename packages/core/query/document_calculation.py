@@ -121,6 +121,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Context, Decimal
@@ -1812,8 +1813,34 @@ _TOLD = 2
 
 
 def _recorded(wrote: dict[str, Any]) -> Record:
-    """What the model wrote as a record; raises what is not of its form."""
-    return Record.model_validate(decoded(wrote, overclosed=True), context=MODEL)
+    """What the model wrote as a record; raises what is not of its form. A key the form does not
+    know and that holds nothing says nothing: no reading is told of it."""
+    record = decoded(wrote, overclosed=True)
+    try:
+        return Record.model_validate(record, context=MODEL)
+    except ValidationError as error:
+        beside = [
+            e["loc"]
+            for e in error.errors(include_url=False)
+            if e["type"] == "extra_forbidden" and e["input"] in (None, "", [], {})
+        ]
+        if not beside:
+            raise
+        return Record.model_validate(_without(record, beside), context=MODEL)
+
+
+def _without(record: Any, keys: Iterable[Sequence[int | str]]) -> Any:
+    """A record less those keys of it, each by where it stands (among the steps to it, the names
+    of the forms a part of it was held against, which are no part of it)."""
+    record = deepcopy(record)
+    for *path, key in keys:
+        at = record
+        for step in path:
+            of_it = step in at if isinstance(at, dict) else isinstance(step, int)
+            at = at[step] if of_it else at
+        if isinstance(at, dict):
+            at.pop(key, None)
+    return record
 
 
 def _open_classes(wrote: dict[str, Any]) -> list[OpenClass]:

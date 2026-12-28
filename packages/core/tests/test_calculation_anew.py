@@ -421,6 +421,20 @@ def test_what_is_said_of_a_month_is_held_to_the_words():
     assert faults(stays, total | {"anew": {"quote": "in a month", **BY_MONTH}}) == ["anew_of_none"]
 
 
+def test_a_key_of_no_form_is_told_only_where_it_says_something():
+    """A reading wrote beside the date the clause that names it, "" where the words name none, and
+    two of its turns went on that (2026-12-29)."""
+    said, two = "in a month of 2 stays or more", {"n": 1, "use": "asked", "quote": ""}
+    whole = held(FULL, full(said))
+    for nothing in ("", None, [], {}):
+        assert held(FULL, full(said, dates_note=nothing)) == whole
+        assert held(FULL, full(said) | {"note": nothing}) == whole
+        beside = {"rules": [two | {"why": nothing}]}
+        assert held(FULL, full(said) | beside, Rule("Two at a time are two.")) == whole
+    for more in ({"note": "x"}, {"note": 0}, {"note": False}, {"note": "", "of": "x"}):
+        assert faults(FULL, full(said) | more) == ["form"], more
+
+
 @pytest.mark.parametrize("each", ["quarter", "year"])
 def test_a_quarter_of_a_things_rows_is_no_calculation_yet(each):
     d = defined("Full hut", f"A hut is full in a {each} of 2 stays or more.")
