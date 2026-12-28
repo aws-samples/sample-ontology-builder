@@ -8,6 +8,10 @@ value is looked for as the part it is of (`unsaid`), and one the words write in 
 by those the reading quotes for it in `codes`, as the words that mean a code are. One said by
 neither is told back: a month's last day taken for "the stock of a month" is a guess, however
 usual, and what a week leaves out is the words' to say.
+
+A value the words do say may still stand for another than they mean, and no code can tell: "until
+six" ends at six where `HOUR(x) <= 6` keeps 06:59, "ten at night" is no hour 10, and Saturday is
+no day 7. A reading is shown what such a value is, once (`in_doubt`).
 """
 
 import re
@@ -54,19 +58,24 @@ class Kept(NamedTuple):
     op: str
     value: str
 
+    @property
+    def place(self) -> tuple[str, str, str]:
+        """What words are quoted for: the date's own column, and the value."""
+        return self.of.table, self.of.column, self.value
+
 
 @dataclass(frozen=True)
 class Said:
     """What words say, as a value is looked for among it: the numbers they write in digits, those
     told of their letters, the times of day they write to the minute, the days (and the first of
-    each month they write with its year), and the values the words quoted for them mean, each by
-    the date's own column."""
+    each month they write with its year), and those quoted for a value, by the date's own column
+    and the value."""
 
     numbers: Set[Decimal]
     letters: Set[Decimal]
     clock: Set[tuple[int, int]]
     days: Set[date]
-    quoted: Set[tuple[str, str, str]]
+    quoted: Mapping[tuple[str, str, str], str]
 
 
 # A time of day to its minute: with its colon, or each number with a mark of its own after it.
@@ -103,12 +112,37 @@ def days_of(kept: Sequence[Kept]) -> set[date]:
     return {day for k in dated for day in _its_first_days(k.of.part, k.value)}
 
 
+def in_doubt(kept: Sequence[Kept], said: Said) -> str:
+    """What those of the values the words say are, whose number may be another's: as a reading is
+    asked of them. "" where there is none.
+
+    An hour alone is kept to its last minute: `HOUR(x) <= 6` keeps 06:59, where the words may end
+    at six, and `HOUR(x) > 22` leaves 22:30 out. Not so one they write with that minute, or as the
+    hour after it alone ("before 7"). Which half of the day "10 at night" is of no list here says:
+    where every hour is one that both halves have, each is told with its own. And which day of the
+    week a number is, SQL alone says."""
+    kept = [k for k in dict.fromkeys(kept) if _said_by(k, said) is not None]
+    of_time = [int(k.value.partition(":")[0]) for k in kept if k.of.part.of_time]
+    of_both_halves = all(1 <= hour <= 12 for hour in of_time)
+    each: dict[OfDate, dict[str, None]] = {}
+    for k in kept:
+        so = [*_its_end(k, said), *_its_day(k, said)]
+        if k.of.part.of_time and of_both_halves:
+            so.append(_its_half(k.value))
+        if so:
+            each.setdefault(k.of, {}).update(dict.fromkeys(so))
+    return "; ".join(f"{of.said}: {', '.join(so)}" for of, so in each.items())
+
+
 def told(lacking: Sequence[Kept]) -> str:
     """What the model is told of the values no words say."""
     each: dict[OfDate, list[str]] = {}
     for of, _, value in lacking:
         each.setdefault(of, []).append(value)
     named = "; ".join(f"{of.said}: {', '.join(dict.fromkeys(v))}" for of, v in each.items())
+    days = dict.fromkeys(f"{k.value} is {_WEEK[k.value]}" for k in lacking if of_a_week(k))
+    if days:
+        named = f"{named} ({', '.join(days)})"
     return (
         f"rows are kept by what the words do not write in digits: {named}. For each of these "
         "give in `codes` the words that mean it, copied exactly from the definition or a rule the "
@@ -116,6 +150,11 @@ def told(lacking: Sequence[Kept]) -> str:
         "here. What no words mean is no part of the calculation: where they do not say which day "
         "or time is meant, ask it in `missing`"
     )
+
+
+def of_a_week(k: Kept) -> bool:
+    """Whether it is a day of the week, whose number SQL alone gives it."""
+    return k.of.kind == "day_of_week"
 
 
 def of_any_year(parts: Sequence[BaseModel], dates: Dates) -> list[str]:
@@ -150,6 +189,47 @@ def quoted_for(codes: Iterable[tuple[str, str, str]], dates: Dates) -> set[tuple
 
 # ---- pieces ------------------------------------------------------------------------------
 
+# Which day of the week each of SQL's numbers is, as a model is told of it.
+_WEEK = dict(
+    zip(
+        "1234567",
+        ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
+        strict=True,
+    )
+)
+
+
+def _its_end(k: Kept, said: Said) -> Iterator[str]:
+    """Where the rows end, or begin, that an hour alone keeps up to its last minute, or after it:
+    of an hour the words write, and not by that minute."""
+    if k.of.kind != "hour_of_day" or k.op not in ("<=", ">"):
+        return
+    hour = int(k.value)
+    if k.place not in said.quoted and _as_written(hour, None, said) is None:
+        return
+    if _as_written(hour, 59, said) is not None:
+        return
+    if k.op == "<=":
+        yield f"<= {hour} is until {hour:02d}:59, not until {hour:02d}:00"
+    else:
+        yield f"> {hour} is from {hour + 1:02d}:00 on, not from {hour:02d}:00"
+
+
+def _its_half(value: str) -> str:
+    """Which half of the day a time of an hour that both halves have is of, and what the other's
+    is."""
+    written_so, of, minute = value.partition(":")
+    hour = int(written_so)
+    if hour == 12:
+        return f"{value} is at noon, and at midnight it is {'00' if of else 0}{of}{minute}"
+    return f"{value} is in the morning, and in the evening it is {hour + 12}{of}{minute}"
+
+
+def _its_day(k: Kept, said: Said) -> Iterator[str]:
+    """Which day of the week a number is, beside the words quoted for it."""
+    if of_a_week(k):
+        yield f"{k.value} is {_WEEK[k.value]} ({' '.join(said.quoted[k.place].split())!r})"
+
 
 def _conditions(parts: Iterable[BaseModel]) -> Iterator[Condition]:
     return (m for p in parts for _, m in _walk(p) if isinstance(m, Condition))
@@ -174,7 +254,7 @@ def _said_by(k: Kept, said: Said) -> set[Decimal] | None:
     """The numbers of the words that say a value, none where they say it without one; None: they
     do not say it."""
     part, value = k.of.part, k.value
-    if (k.of.table, k.of.column, value) in said.quoted:
+    if k.place in said.quoted:
         return set()
     if not (part.number or part.of_time):
         return set() if _a_day_said(k, said.days) else None

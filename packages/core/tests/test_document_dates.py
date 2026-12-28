@@ -1,14 +1,17 @@
 """A definition told by hours, days and months, read onto the catalog as a calculation
 (core.query.document_dates): what the words write of a part of a date is found as what it is, by
-either clock and by its name, and what no words say is told back. In three languages, over the
-firings of a pottery (test_written_parts); the model's records are written here."""
+either clock and by its name, what no words say is told back, and one that may stand for another
+than they mean is shown once as what it is. In three languages, over the firings of a pottery
+(test_written_parts); the model's records are written here."""
 
+from collections.abc import Set
 from datetime import UTC, datetime
 
 import pytest
 from figure_sql import held_to_words
 from test_calculation_reading import left_out
 from test_calculation_things import Writes
+from test_open_classes import Reads
 from test_plan_elapsed import answered
 from test_query_semantics import TODAY, on_duck
 from test_value_gaps import NoModel, Scripted
@@ -29,12 +32,17 @@ def definition(word: str, *said: str) -> DocumentDefinition:
     return DocumentDefinition(word=word, meaning=said[0], document_id="d1", quotes=list(said))
 
 
-def read_as(d: DocumentDefinition, wrote: dict, *rules: Rule) -> ReadCalculation | list[dc.Fault]:
-    return held_to_words(POTTERY, d, (), wrote, rules)
+def read_as(
+    d: DocumentDefinition, wrote: dict, *rules: Rule, asked: Set[str] = frozenset()
+) -> ReadCalculation | list[dc.Fault]:
+    return held_to_words(POTTERY, d, (), wrote, rules, None, asked)
 
 
 def held(d: DocumentDefinition, wrote: dict, *rules: Rule) -> HeldDefinition:
+    """What is held of it, all that is only asked of it answered by the same again."""
     found = read_as(d, wrote, *rules)
+    if isinstance(found, list):
+        found = read_as(d, wrote, *rules, asked=frozenset().union(*(f.asks for f in found)))
     assert isinstance(found, ReadCalculation) and found.held, found
     return HeldDefinition.model_validate(found.held)
 
@@ -100,9 +108,13 @@ ROWS_KEPT = {
 @pytest.mark.parametrize("language", ["en", "ko", "ja"])
 @pytest.mark.parametrize("what", ROWS_KEPT, ids=lambda x: x[1])
 def test_rows_told_by_hours_days_and_months_are_held_as_the_words_tell_them(what, language):
-    d = held(definition("Firings", ROWS_KEPT[what][language]), where(what[0]))
+    said = definition("Firings", ROWS_KEPT[what][language])
+    d = held(said, where(what[0]))
     [(expected,)] = raw(f"SELECT COUNT(*) {OF} WHERE {what[0]}")
     assert expected and counted(d) == expected
+    # Of times that both halves of a day have it is asked once whether they are the morning's.
+    asked = ["date_part_meant"] if what[0] == EARLY else []
+    assert codes_of(read_as(said, where(what[0]))) == asked
 
 
 BY_NAME = {
@@ -135,8 +147,13 @@ def test_what_the_words_say_by_a_name_is_held_with_the_words_quoted_for_it(what,
     assert codes_of(found) == ["date_part_unsaid"]
     assert f"{LIT} (" in found[0].said and str(VALUES[what[0]][0]) in found[0].said
     quotes = [means(value, words) for value, words in zip(VALUES[what[0]], names, strict=True)]
-    result = read_as(d, where(what[0], codes=quotes))
+    result = read_as(d, where(what[0], codes=quotes), asked=found[0].asks)
     assert isinstance(result, ReadCalculation) and result.held, result
+    # Which day of the week each number is, it is told as the words are asked for; else once then.
+    of_a_week = what[0] == WEEKEND
+    assert ("(6 is Saturday, 7 is Sunday)" in found[0].said) is of_a_week
+    alone = codes_of(read_as(d, where(what[0], codes=quotes)))
+    assert alone == (["date_part_meant"] if of_a_week else [])
     [(expected,)] = raw(f"SELECT COUNT(*) {OF} WHERE {what[0]}")
     assert expected and counted(HeldDefinition.model_validate(result.held)) == expected
     # Whoever reviews it reads which words were taken for which day.
@@ -177,17 +194,18 @@ TWO_PLACES = {
 @pytest.mark.parametrize("language", TWO_PLACES)
 def test_a_reading_that_wrote_a_weekday_quotes_the_words_for_it_when_it_is_told(language):
     """Said in two places, one of them of what is paid: the day is told by its name, and which
-    day of SQL's that is the reading says once it is asked."""
+    day of SQL's that is the reading says once it is asked. One that says it of itself is asked
+    whether that is the day."""
     *said, (day, paid) = TWO_PLACES[language]
     d = definition("Rest-day firing", *said)
     alone = where(f"DAY_OF_WEEK({LIT}) = 7", left_out=[left_out(paid)])
     quoted = alone | {"codes": [means(7, day)]}
-    model = Writes(alone, quoted, quoted)
+    model = Writes(alone, quoted, quoted, quoted)
     found = dc.read(model, "m", POTTERY, d, [d], "the catalog")
     assert found.held is not None, found
     [(expected,)] = raw(f"SELECT COUNT(*) {OF} WHERE DAY_OF_WEEK({LIT}) = 7")
     assert expected and counted(HeldDefinition.model_validate(found.held)) == expected
-    # Told once in the first conversation; the second wrote it so from the start.
+    # Told once in each conversation: the second wrote it so from the start.
     assert model.records == []
 
 
@@ -316,7 +334,7 @@ def test_a_value_is_said_by_what_the_words_write_of_it(said, condition, so):
     found = codes_of(read_as(d, where(condition.replace("{left}", left))))
     assert ("date_part_unsaid" in found) is not so
     if so:
-        assert found == [], "every number of the words is answered for"
+        assert set(found) <= {"date_part_meant"}, "every number of the words is answered for"
 
 
 def test_midnight_and_noon_are_said_in_letters():
@@ -360,6 +378,215 @@ def test_a_number_the_words_write_beside_the_hours_is_still_asked_for():
     assert "20 (in" in fault.said and "10 (in" not in fault.said and "6 (in" not in fault.said
     whole = f"({NIGHT}) AND firings.jars >= 20"
     assert codes_of(read_as(definition("Night firing", said), where(whole))) == []
+
+
+# ---- what a value the words say is -------------------------------------------------------
+
+MEANT = {
+    # An hour alone is kept to its last minute: "until 6" ends where it begins.
+    "until an hour": (
+        f"HOUR({LIT}) < 6",
+        f"HOUR({LIT}) <= 6",
+        "<= 6 is until 06:59, not until 06:00",
+        {
+            "en": ("An early firing is one lit until 6 in the morning.",),
+            "ko": ("이른 소성은 아침 6시까지 불을 붙인 소성입니다.",),
+            "ja": ("早い焼成とは朝6時までに火を入れた焼成です。",),
+        },
+    ),
+    "after an hour": (
+        f"HOUR({LIT}) >= 22",
+        f"HOUR({LIT}) > 22",
+        "> 22 is from 23:00 on, not from 22:00",
+        {
+            "en": ("A late firing is one lit after 10 at night.",),
+            "ko": ("늦은 소성은 밤 10시 이후에 불을 붙인 소성입니다.",),
+            "ja": ("遅い焼成とは夜10時以降に火を入れた焼成です。",),
+        },
+    ),
+    # "10 at night" is the hour 22, by whatever word a language says so.
+    "of a half of the day": (
+        NIGHT,
+        f"HOUR({LIT}) >= 10 OR HOUR({LIT}) < 6",
+        "10 is in the morning, and in the evening it is 22",
+        {language: (said,) for language, said in ROWS_KEPT[NIGHT, "night"].items()},
+    ),
+    # Sunday is SQL's day 7, whatever number a reading gives it.
+    "a day of the week": (
+        WEEKEND,
+        f"DAY_OF_WEEK({LIT}) IN (7, 1)",
+        "{0!r}), 1 is Monday ({1!r})",
+        {
+            language: (said, *names)
+            for language, (said, names) in BY_NAME[WEEKEND, "a day of the week"].items()
+        },
+    ),
+}
+
+
+def as_read(sql: str, names: tuple[str, ...]) -> dict:
+    """The rows a condition keeps, the words quoted for the days of the week it names."""
+    days = {WEEKEND: (6, 7)}.get(sql, (7, 1))
+    quotes = [means(n, words) for n, words in zip(days, names, strict=True)] if names else []
+    return where(sql, codes=quotes)
+
+
+@pytest.mark.parametrize("language", ["en", "ko", "ja"])
+@pytest.mark.parametrize("what", MEANT)
+def test_a_reading_is_shown_once_what_its_hours_and_its_days_are(what, language):
+    """`HOUR(x) <= 6` for "until 6", 10 for "10 at night" and 7 for Saturday were each held, for
+    the words write the number, or were quoted for it (2026-12-28)."""
+    right, wrong, shown, said = MEANT[what]
+    words, *names = said[language]
+    d = definition("Firings", words)
+    good, bad = as_read(right, tuple(names)), as_read(wrong, tuple(names))
+    [fault] = read_as(d, bad)
+    assert fault.code == "date_part_meant" and len(fault.asks) == 1
+    assert shown.format(*names) in fault.said
+
+    def read(*records: dict) -> list:
+        """What two readings hold, by the rows it counts; and how often one was told."""
+        model = Reads(*records)
+        found = dc.read(model, "m", POTTERY, d, [d], "the catalog")
+        assert not model.records and found.held is not None, found
+        told = sum(len(messages) == 3 for messages in model.asked)
+        return [counted(HeldDefinition.model_validate(found.held)), told]
+
+    counts = {sql: raw(f"SELECT COUNT(*) {OF} WHERE {sql}")[0][0] for sql in (right, wrong)}
+    assert counts[right] and counts[right] != counts[wrong]
+    # Mended, it is what the words mean; one that writes the same again is taken at its word.
+    assert read(bad, good, bad, good) == [counts[right], 2]
+    assert read(bad, bad, bad, bad) == [counts[wrong], 2]
+
+
+CLOCK = "DATE_FORMAT(firings.lit_at, '%H:%i')"
+
+
+@pytest.mark.parametrize(
+    ("said", "condition"),
+    [
+        # No minute after the hour the words end or begin at is kept.
+        ("lit from 21:00 until 05:59", f"HOUR({LIT}) >= 21 OR HOUR({LIT}) <= 5"),
+        ("lit from 21:00, 5시 59분까지", f"HOUR({LIT}) >= 21 OR HOUR({LIT}) <= 5"),
+        ("lit from 21:00, 5時59分まで", f"HOUR({LIT}) >= 21 OR HOUR({LIT}) <= 5"),
+        ("lit from 21:00 until before 6", f"HOUR({LIT}) >= 21 OR HOUR({LIT}) <= 5"),
+        ("lit from 9:00 to 18:00", f"HOUR({LIT}) BETWEEN 9 AND 17"),
+        ("lit from 23:00 on", f"HOUR({LIT}) > 22"),
+        ("lit after 22:59", f"HOUR({LIT}) > 22"),
+        ("lit from 18:00 until midnight", f"HOUR({LIT}) BETWEEN 18 AND 23"),
+        ("lit from 21:00 until 06:00", f"{CLOCK} >= '21:00' OR {CLOCK} <= '06:00'"),
+        ("lit in the hour from 22:00", f"HOUR({LIT}) = 22"),
+        # An hour that the whole day's clock alone has tells how the others are told.
+        ("lit from 9 to 18", f"HOUR({LIT}) >= 9 AND HOUR({LIT}) < 18"),
+        ("lit from 9 in the morning to 6 in the evening", f"HOUR({LIT}) >= 9 AND HOUR({LIT}) < 18"),
+        ("lit from 0:00 on, until 4", f"HOUR({LIT}) >= 0 AND HOUR({LIT}) < 4"),
+        ("lit from 12:30 to 1:30 p.m.", f"{CLOCK} >= '12:30' AND {CLOCK} < '13:30'"),
+    ],
+)
+def test_an_hour_that_shows_what_the_words_mean_is_not_asked_of(said, condition):
+    d = definition("Such firings", f"Such a firing is one {said}.")
+    assert codes_of(read_as(d, where(condition))) == []
+
+
+@pytest.mark.parametrize(
+    ("said", "condition", "shown"),
+    [
+        ("from 9 to 5 in the evening", "HOUR(x) BETWEEN 9 AND 17", ["<= 17", "17:59", "17:00"]),
+        ("from 22:00 until 06:00", "HOUR(x) >= 22 OR HOUR(x) <= 6", ["<= 6", "06:59", "06:00"]),
+        ("from 18:00 until 11 p.m.", "HOUR(x) BETWEEN 18 AND 23", ["<= 23", "23:59", "23:00"]),
+        # So of an hour whose next one the words write as well, of another half of the day.
+        ("from 7 p.m. until 6", "HOUR(x) >= 19 OR HOUR(x) <= 6", ["<= 6", "06:59", "06:00"]),
+        # What begins after the last hour is no row at all.
+        ("after 11 at night", "HOUR(x) > 23", ["> 23", "24:00", "23:00"]),
+        # Told of what is left out as of what is kept.
+        ("but from 13 to 14", "HOUR(x) NOT BETWEEN 13 AND 14", ["<= 14", "14:59", "14:00"]),
+    ],
+)
+def test_where_an_hour_alone_ends_is_shown_by_either_clock(said, condition, shown):
+    d = definition("Such firings", f"Such a firing is one lit {said}.")
+    told = {f.code: f.said for f in read_as(d, where(condition.replace("x", LIT)))}
+    end, at, meant = shown
+    so = f"until {at}, not until" if "<=" in end else f"from {at} on, not from"
+    said_so = "the hours and the days it keeps rows by, as SQL counts them: "
+    assert told["date_part_meant"].startswith(
+        f"{said_so}{LIT} (hour, 0 to 23): {end} is {so} {meant}. Where the words mean another"
+    )
+
+
+@pytest.mark.parametrize(
+    ("said", "extra"),
+    [
+        ("An early firing is one lit until six.", {"numbers": [{"words": "six", "value": 6}]}),
+        ("이른 소성은 여섯 시까지 불을 붙인 소성입니다.", {"codes": [means(6, "여섯 시까지")]}),
+        ("早い焼成とは六時までに火を入れた焼成です。", {"codes": [means(6, "六時まで")]}),
+    ],
+)
+def test_where_an_hour_told_of_its_letters_ends_is_shown_too(said, extra):
+    [fault] = read_as(definition("Early firing", said), where(f"HOUR({LIT}) <= 6", **extra))
+    assert "<= 6 is until 06:59, not until 06:00" in fault.said
+
+
+def test_what_is_only_shown_is_said_together_and_once():
+    """By each date, the end of an hour, the half of a day and the days of a week at one time."""
+    said = "Such a firing is lit until 11 on a Saturday or a Sunday, or was due before 12."
+    d = definition("Such firings", said)
+    sql = f"(HOUR({LIT}) <= 11 AND {WEEKEND}) OR {CLOCK.replace('lit', 'due')} < '12:00'"
+    wrote = where(sql, codes=[means(6, "a  Saturday"), means(7, "a Sunday")])
+    [fault] = read_as(d, wrote)
+    assert (
+        f"{LIT} (hour, 0 to 23): <= 11 is until 11:59, not until 11:00, "
+        "11 is in the morning, and in the evening it is 23; "
+        f"{LIT} (day of the week, Monday 1 to Sunday 7): 6 is Saturday ('a Saturday'), "
+        f"7 is Sunday ('a Sunday'); {DUE} (time of day): "
+        "12:00 is at noon, and at midnight it is 00:00. Where the words mean another"
+    ) in fault.said
+    # Answered for all of them by what is written next, and not by what else was asked.
+    assert codes_of(read_as(d, wrote, asked=fault.asks)) == []
+    assert codes_of(read_as(d, wrote, asked={"classes: in turn"})) == ["date_part_meant"]
+    # A time to its minute keeps it in the other half of the day.
+    half_past = definition("Such firings", "Such a firing is one due before 10:30.")
+    [fault] = read_as(half_past, where(f"{CLOCK.replace('lit', 'due')} < '10:30'"))
+    assert "10:30 is in the morning, and in the evening it is 22:30." in fault.said
+    noon = definition("Such firings", "Such a firing is one lit before 12.")
+    [fault] = read_as(noon, where(f"HOUR({LIT}) < 12"))
+    assert "12 is at noon, and at midnight it is 0." in fault.said
+
+
+def test_no_more_is_shown_of_a_day_whose_words_were_asked_for_with_it():
+    d = definition("Such firings", "Such a firing is lit until 11 on a Sunday.")
+    sql = f"HOUR({LIT}) <= 11 AND DAY_OF_WEEK({LIT}) = 7"
+    told = read_as(d, where(sql))
+    assert [f.code for f in told] == ["date_part_unsaid", "date_part_meant"]
+    # Its number is said with what no words say yet, and not among what they do.
+    assert "(7 is Sunday). For each of these" in told[0].said and "Sunday" not in told[1].said[90:]
+    assert told[0].asks == told[1].asks
+    quoted = where(sql, codes=[means(7, "on a Sunday")])
+    assert codes_of(read_as(d, quoted, asked=told[0].asks)) == []
+    # So where the words of an hour are asked for beside those of a day.
+    late = definition("Such firings", "Such a firing is lit late on a Sunday.")
+    of_both = f"HOUR({LIT}) >= 22 AND DAY_OF_WEEK({LIT}) = 7"
+    [unsaid] = read_as(late, where(of_both))
+    quoted = where(of_both, codes=[means(22, "late"), means(7, "on a Sunday")])
+    assert codes_of(read_as(late, quoted)) == ["date_part_meant"]
+    assert codes_of(read_as(late, quoted, asked=unsaid.asks)) == []
+    # What no words write of an hour is not answered by what is written next.
+    late = definition("Such firings", "Such a firing is lit late.")
+    [unsaid] = read_as(late, where(f"HOUR({LIT}) >= 22"))
+    assert unsaid.code == "date_part_unsaid" and not unsaid.asks
+
+
+def test_a_reading_that_says_a_rule_is_not_written_is_none_for_what_is_only_shown():
+    """It was asked nothing yet: two that say the rule is carried out answer for it."""
+    d = definition("Such firings", "Such a firing is lit on a Sunday.")
+    rule = Rule("Such a firing is told of by the kiln it is in.")
+    wrote = where(f"DAY_OF_WEEK({LIT}) = 7", codes=[means(7, "on a Sunday")])
+
+    def saying(use: str) -> dict:
+        return wrote | {"rules": [{"n": 1, "use": use}]}
+
+    model = Reads(saying("unwritten"), *[saying("computed")] * 4)
+    found = dc.read(model, "m", POTTERY, d, [d], "the catalog", [rule])
+    assert found.held is not None and not model.records, found
 
 
 # ---- days written with their year --------------------------------------------------------

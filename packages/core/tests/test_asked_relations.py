@@ -144,6 +144,24 @@ def test_a_question_between_relations_that_reach_one_row_holds_nothing_back(lang
     assert run(known, dc.alone(kept), held) == [(2 * sum(i % 25 for i in range(60)) / 60,)]
 
 
+def test_a_question_between_relations_is_not_held_back_by_what_would_only_be_asked():
+    """Which half of the day "before 9" is of was asked of no reading that only asks this."""
+    lent = measured(library(), held := rows())
+    loans, *others = lent.tables
+    at = column("lent_at", "timestamp", "time")
+    loans = loans.model_copy(update={"columns": [*loans.columns, at]})
+    early = definition("Early charge", "The early charge is that of a loan lent before 9.")
+    sum_ = "SUM(loans.days * branches.rate) FILTER (WHERE HOUR(loans.lent_at) < 9)"
+    wrote = {
+        "kind": "measures",
+        "measures": [{"label": "Early charge", "sql": sum_}],
+        "missing": [which(BY_COPY, BY_DESK)],
+    }
+    assert held
+    found = once(lent.model_copy(update={"tables": [loans, *others]}), wrote, early)
+    assert found.held is not None and len(found.settled) == 1, found
+
+
 def unread(_chains):
     raise AssertionError("nothing is to be read")
 

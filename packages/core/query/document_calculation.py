@@ -1660,13 +1660,15 @@ def _but_for_relations(
 ) -> ReadCalculation:
     """What a reading holds where all it asks is which relation is meant, of relations that
     every one take each row to one row (core.query.asked_relations): what it computes is told
-    then, whichever its owner would say. Else `found`, its questions standing."""
+    then, whichever its owner would say. Else `found`, its questions standing. What it would only
+    be shown (_AS_COUNTED) it was not shown yet, and holds nothing back."""
     if found.why != "open":
         return found
     asked = _recorded(wrote).missing
     if not asked or not all(lack.ways for lack in asked):
         return found
-    whole = held_to_words(view, d, named, {**wrote, "missing": []}, rules, headings, answered)
+    known = {*answered, _AS_COUNTED}
+    whole = held_to_words(view, d, named, {**wrote, "missing": []}, rules, headings, known)
     if not isinstance(whole, ReadCalculation) or whole.held is None:
         return found
     read_by = _read_by(view, HeldDefinition.model_validate(whole.held))
@@ -1689,7 +1691,8 @@ def _but_for_its_word(
     rule (or a statement) that it changes the number and is not written, were it carried out, or
     from which day on each thing's rows are counted so, were that a note. What it says of what
     it wrote and what it wrote are then two answers; and a rule that code finds no part of there
-    (`_uncounted`, `_undated`, `_numbers_unread`) is not written, as it says."""
+    (`_uncounted`, `_undated`, `_numbers_unread`) is not written, as it says. What it would only
+    be shown (_AS_COUNTED) says nothing of that."""
     if found.why != "open":
         return ""
     record = _recorded(wrote)
@@ -1701,7 +1704,7 @@ def _but_for_its_word(
     if record.from_day is not None:
         note = LeftOut(quote=record.from_day.quote, why="note")
         done |= {"from_day": None, "left_out": [*record.left_out, note]}
-    whole = held_to_words(view, d, named, {**wrote, **done}, rules, headings)
+    whole = held_to_words(view, d, named, {**wrote, **done}, rules, headings, {_AS_COUNTED})
     if not isinstance(whole, ReadCalculation) or whole.held is None:
         return ""
     return "rule" if marked else "day"
@@ -3418,29 +3421,41 @@ def _kept_and_said(
     """The values it holds parts of dates to, and what `words` say of such."""
     kept = document_dates.kept_by(reading.parts(), reading.dates)
     if not kept:
-        return [], document_dates.Said(set(), set(), set(), set(), set())
+        return [], document_dates.Said(set(), set(), set(), set(), {})
     clock, rest = document_dates.times_written(words)
     flat = _flat(words)
-    quoted = [
-        (c.table, c.column, c.value)
+    quoted = {
+        of: c.words
         for c in reading.record.codes
         if (said := _flat(c.words)) and said in flat
-    ]
+        for of in document_dates.quoted_for([(c.table, c.column, c.value)], reading.dates)
+    }
     return kept, document_dates.Said(
         _said(rest),
         {exact(n.value) for n in _spelled(reading, words)},
         clock,
         _days_said(words),
-        document_dates.quoted_for(quoted, reading.dates),
+        quoted,
     )
 
 
 def _dates_unsaid(reading: Reading, words: str, answered: Set[str]) -> list[Fault]:
-    """The parts of dates it keeps rows by that `words` do not say, and two dates it holds
-    against each other by their month alone, which the words may mean of the same year."""
+    """The parts of dates it keeps rows by that `words` do not say, those they say whose number
+    may be another's, asked of once (document_dates.in_doubt), and two dates it holds against each
+    other by their month alone, which the words may mean of the same year."""
     faults = []
-    if lacking := document_dates.unsaid(*_kept_and_said(reading, words)):
-        faults.append(Fault("date_part_unsaid", document_dates.told(lacking)))
+    kept, said = _kept_and_said(reading, words)
+    if lacking := document_dates.unsaid(kept, said):
+        # One told which day of the week its number is quotes the words for that day.
+        shown = frozenset({_AS_COUNTED} if any(map(document_dates.of_a_week, lacking)) else ())
+        faults.append(Fault("date_part_unsaid", document_dates.told(lacking), shown))
+    if _AS_COUNTED not in answered and (doubted := document_dates.in_doubt(kept, said)):
+        told = (
+            f"the hours and the days it keeps rows by, as SQL counts them: {doubted}. Where the "
+            "words mean another hour or day, or another end of it, write that one. Where they mean "
+            "these, the record is right as it stands: write the same again"
+        )
+        faults.append(Fault("date_part_meant", told, frozenset({_AS_COUNTED})))
     alone = document_dates.of_any_year(reading.parts(), reading.dates)
     if asked := [x for x in alone if x not in answered]:
         told = (
@@ -3450,6 +3465,10 @@ def _dates_unsaid(reading: Reading, words: str, answered: Set[str]) -> list[Faul
         )
         faults.append(Fault("date_part_alone", told, frozenset(asked)))
     return faults
+
+
+# What is asked of the hours and the days of the week rows are kept by.
+_AS_COUNTED = "dates: as SQL counts them"
 
 
 def _left_out(reading: Reading) -> list[str]:
