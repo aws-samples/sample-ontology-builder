@@ -113,3 +113,24 @@ for (const [width, height] of [
       await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
     }
   });
+
+test('on a phone the button that puts a proposal off stands clear of the question below it', async ({
+  page,
+  request,
+}) => {
+  const name = 'Proposal head on a phone';
+  const { id } = await (await request.post('/api/projects', { data: { name } })).json();
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await showcase(page, id, { review: true });
+    await page.goto(`/projects/${id}`);
+    const inbox = await openKnowledgeReview(page);
+    await inbox.getByRole('button', { name: /^Reason: 제외할 범위/ }).click();
+    await inbox.getByRole('article').getByRole('button', { name: '변경 내용과 영향 검토' }).click();
+    const later = (await inbox.getByRole('button', { name: '나중에 검토' }).boundingBox())!;
+    const question = (await inbox.locator('.decision-meaning').boundingBox())!;
+    expect(question.y - (later.y + later.height)).toBeGreaterThanOrEqual(8);
+  } finally {
+    await request.delete(`/api/projects/${id}`, { data: { confirm: name } });
+  }
+});

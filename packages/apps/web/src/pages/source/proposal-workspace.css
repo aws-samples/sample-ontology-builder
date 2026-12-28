@@ -474,10 +474,12 @@
   gap: 12px;
   justify-content: space-between;
   align-items: start;
+  /* Below whatever ends the head: the title, or on a narrow screen its buttons. */
+  margin-bottom: 15px;
 }
 .decision-detail-head h3 {
   font-size: 19px;
-  margin: 5px 0 15px;
+  margin: 5px 0 0;
 }
 .decision-detail-head small {
   color: var(--muted);
@@ -547,6 +549,7 @@
   margin: 0;
 }
 .decision-impact > .decision-tools {
+  align-items: stretch;
   gap: 10px;
   margin-top: 6px;
 }
