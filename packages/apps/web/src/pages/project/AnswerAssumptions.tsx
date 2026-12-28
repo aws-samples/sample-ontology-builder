@@ -2,6 +2,7 @@ import { CircleAlert, Scale } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Answer } from '../../lib/questions';
 import { sayNote, type Note } from '../../lib/notes';
+import { WholeDates } from './WholeDates';
 
 // What an answer rests on that the reader must see beside its figures, not only in its
 // notes: a proposal the person agreed to, computed with as this analysis's assumption
@@ -31,7 +32,9 @@ export function AnswerAssumptions({ answer }: { answer: Answer }) {
           <Scale size={16} aria-hidden="true" />
           <div>
             {assumed.map((note, index) => (
-              <p key={index}>{sayNote(t, note)}</p>
+              <p key={index}>
+                <WholeDates text={sayNote(t, note)} />
+              </p>
             ))}
           </div>
         </div>
@@ -41,7 +44,9 @@ export function AnswerAssumptions({ answer }: { answer: Answer }) {
           <CircleAlert size={16} aria-hidden="true" />
           <div>
             {leftOut.map((note, index) => (
-              <p key={index}>{sayNote(t, note)}</p>
+              <p key={index}>
+                <WholeDates text={sayNote(t, note)} />
+              </p>
             ))}
           </div>
         </div>

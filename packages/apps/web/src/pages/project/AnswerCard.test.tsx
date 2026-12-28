@@ -892,17 +892,17 @@ test('how an answer was computed is said in the reader language, from its code',
   // In a window of their own: the thread does not grow for them.
   const sheet = screen.getByRole('dialog', { name: '이 답을 어떻게 읽고 셌는지' });
   expect(sheet.querySelector('[data-family="time"]')).toHaveTextContent(/기간을 지정하지 않아/);
-  expect(
-    screen.getByText('기간을 지정하지 않아 최신 데이터(base_dt=2026-07-29) 기준입니다.'),
-  ).toBeInTheDocument();
+  expect(sheet).toHaveTextContent(
+    '기간을 지정하지 않아 최신 데이터(base_dt=2026-07-29) 기준입니다.',
+  );
   // A code the screen does not know is said as the note's own Korean.
   expect(screen.getByText('이 화면이 모르는 설명')).toBeInTheDocument();
 
   await i18n.changeLanguage('en');
   rerender(<AnswerCard question={asked} />);
-  expect(
-    screen.getByText('No period was given: this is the newest data (base_dt=2026-07-29).'),
-  ).toBeInTheDocument();
+  expect(sheet).toHaveTextContent(
+    'No period was given: this is the newest data (base_dt=2026-07-29).',
+  );
   await i18n.changeLanguage('ko');
 });
 

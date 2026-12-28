@@ -1,5 +1,6 @@
 import { Fragment, type CSSProperties } from 'react';
 import { revealWords, type RevealWord } from '../../lib/reveal-words';
+import { WholeDates } from './WholeDates';
 
 /**
  * A reply's words: as written, or, when the reply has just arrived, each short group
@@ -8,7 +9,7 @@ import { revealWords, type RevealWord } from '../../lib/reveal-words';
  * motion not at all.
  */
 export function RevealWords({ text, live }: { text: string; live: boolean }) {
-  if (!live) return text;
+  if (!live) return <WholeDates text={text} />;
   return (
     <span className="reveal-words">
       <Revealed words={revealWords(text)} />
@@ -21,7 +22,7 @@ export function Revealed({ words }: { words: RevealWord[] }) {
   return words.map(({ word, space, group }, i) => (
     <Fragment key={i}>
       <span className="reveal-word" style={{ '--group': group } as CSSProperties}>
-        {word}
+        <WholeDates text={word} />
       </span>
       {space}
     </Fragment>

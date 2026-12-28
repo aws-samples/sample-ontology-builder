@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { askedParts } from '../../lib/asked-points';
 import { revealWords } from '../../lib/reveal-words';
 import { Revealed, RevealWords } from './RevealWords';
+import { WholeDates } from './WholeDates';
 import './asked-words.css';
 
 /**
@@ -38,7 +39,7 @@ export function AskedWords({ text, live = false }: { text: string; live?: boolea
             words={here.map((word, i) => (i < here.length - 1 ? word : { ...word, space: '' }))}
           />
         ) : (
-          body
+          <WholeDates text={body} />
         )}
         <span className="asked-end">{said.slice(lead.length + body.length)}</span>
       </>

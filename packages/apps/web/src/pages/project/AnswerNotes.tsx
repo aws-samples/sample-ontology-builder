@@ -6,6 +6,7 @@ import { Dialog } from '../../components/Dialog';
 import i18n from '../../i18n';
 import { sayNote, type Note } from '../../lib/notes';
 import { noteGroup, type NoteGroup } from './note-group';
+import { WholeDates } from './WholeDates';
 
 /** What a note is about, by its code: when, which rows, how the question was read, a retry. */
 export type NoteFamily = 'time' | 'rows' | 'reading' | 'retry' | 'other';
@@ -75,7 +76,9 @@ function NoteList({ notes }: { notes: Note[] }) {
             <span className="answer-note-mark" aria-hidden="true">
               <Icon size={13} />
             </span>
-            <span>{sayNote(t, note)}</span>
+            <span>
+              <WholeDates text={sayNote(t, note)} />
+            </span>
           </li>
         );
       })}
@@ -106,7 +109,7 @@ function NotesWindow({ notes }: { notes: Note[] }) {
     >
       {reading.map((note, i) => (
         <p key={i} className="answer-notes-reading">
-          {sayNote(tn, note)}
+          <WholeDates text={sayNote(tn, note)} />
         </p>
       ))}
       {check.length > 0 && (

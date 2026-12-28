@@ -6,6 +6,7 @@ import { spring } from '../../components/motion';
 import { useScrollEdges } from '../../components/useScrollEdges';
 import { cellText, figure, type ColumnFormat } from '../../lib/answer-columns';
 import type { Answer } from '../../lib/questions';
+import { WholeDates } from './WholeDates';
 import './result-table.css';
 
 // Up to this many rows move to their places when sorted; more are simply laid again.
@@ -140,6 +141,8 @@ export function ResultTable({
                 const share = top === null ? null : (figure(value, format) ?? 0) / top;
                 const text = cellText(value, format, full);
                 const every = full ? text : cellText(value, format, true);
+                // Only what a row is about goes on to a second line (result-table.css).
+                const said = i === 0 ? <WholeDates text={text} /> : text;
                 return (
                   <td
                     key={i}
@@ -155,10 +158,10 @@ export function ResultTable({
                         aria-pressed={selectedRow === at}
                         onClick={() => onSelectRow(at)}
                       >
-                        {text}
+                        {said}
                       </button>
                     ) : (
-                      text
+                      said
                     )}
                     {share !== null && (
                       <span

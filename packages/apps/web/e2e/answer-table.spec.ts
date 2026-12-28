@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { oneAnswer } from './one-answer';
 
 // How an answer's table is laid out. On a phone its card is no wider than the conversation,
@@ -150,3 +150,56 @@ for (const [figures, held] of [
     ]);
     expect(widths).toHaveLength(1);
   });
+
+/** The dates on the screen that a line break splits. */
+const splitDates = (page: Page) =>
+  page.evaluate(() => {
+    const split: string[] = [];
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const words = walk.currentNode as Text;
+      for (const date of words.data.matchAll(/\d{4}-\d{2}-\d{2}/g)) {
+        const range = document.createRange();
+        range.setStart(words, date.index);
+        range.setEnd(words, date.index + date[0].length);
+        const rows = new Set([...range.getClientRects()].map((box) => Math.round(box.bottom)));
+        if (rows.size > 1) split.push(words.data);
+      }
+    }
+    return split;
+  });
+
+test('no date goes on to a second line on a narrow screen, in a table or in its notes', async ({
+  page,
+}) => {
+  await oneAnswer(page, id, {
+    question: '최근 사흘 매출',
+    message: '**8월 29일**의 매출이 가장 높습니다.',
+    columns: ['날짜', '매출(원)', '전월 같은 날 대비 주문 수'],
+    types: ['varchar', 'bigint', 'bigint'],
+    readings: ['', 'number', 'number'],
+    figures: 2,
+    rows: [
+      ['2026-08-29', '184200000', '3120'],
+      ['2026-08-28', '142850000', '2214'],
+      ['2026-08-27', '98110000', '1893'],
+    ],
+    more: {
+      notes: [
+        {
+          code: 'period.covered_until',
+          params: { start: '2026-08-01', newest: '2026-08-29' },
+          text: '데이터가 2026-08-29까지만 있어 2026-08-01~2026-08-29의 값입니다.',
+        },
+      ],
+    },
+  });
+  const over = page.locator('.answer-availability');
+  await expect(over).toContainText('2026-08-01~2026-08-29');
+  await page.locator('.answer-notes-toggle').click();
+  await expect(page.locator('.answer-notes-body')).toContainText('2026-08-01~2026-08-29');
+  for (let width = 430; width >= 320; width -= 10) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await splitDates(page)).toEqual([]);
+  }
+});

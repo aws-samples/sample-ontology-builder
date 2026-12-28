@@ -2,6 +2,7 @@ import { CalendarRange } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Answer } from '../../lib/questions';
 import { sayNote, type Note } from '../../lib/notes';
+import { WholeDates } from './WholeDates';
 
 export function recountNote(answer: Answer): Note | undefined {
   const recorded = (note: Note) =>
@@ -33,7 +34,9 @@ export function CalculationAvailability({ answer }: { answer: Answer }) {
       <CalendarRange size={16} aria-hidden="true" />
       <div>
         {notes.map((note, index) => (
-          <p key={index}>{sayNote(t, note)}</p>
+          <p key={index}>
+            <WholeDates text={sayNote(t, note)} />
+          </p>
         ))}
       </div>
     </div>
