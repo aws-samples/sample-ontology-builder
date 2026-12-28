@@ -1861,6 +1861,7 @@ def held_to_words(
         *_how_said(view, d, reading, whole),
         *_unanswered("statement", "`stated`, one against another with its number in `of`", stated),
         *_unanswered("rule", "`rules`", use),
+        *_rows_left(view, rules, use, (d, *named), reading, answered),
         *_undated("`definition`", [(own_words(p),) * 2 for p in told], reading),
         *_undated("`rules`", [(r.words(), r.quote or r.says) for r in rules], reading),
         *_uncounted(
@@ -2529,6 +2530,42 @@ def _untold_by_day(view: KnowledgeSnapshot, held: HeldDefinition) -> str | None:
     except ValidationError:
         return "with that day it is of more conditions than one calculation holds"
     return None if refused is None else refused[1]
+
+
+def _rows_left(
+    view: KnowledgeSnapshot,
+    rules: Sequence[Rule],
+    use: Mapping[int, str],
+    defined: Sequence[DocumentDefinition],
+    reading: Reading,
+    answered: Set[str],
+) -> list[Fault]:
+    """The rules on which rows the word counts (Rule.counts) that a reading leaves to whoever
+    asks, where they name a code as the documents call it and the calculation reads no column
+    holding one of that name: that "those called off are left out" was said to be the question's
+    to say, and they were counted. Whoever asks says the period and the group, and is told of no
+    such row. The name may be said in passing all the same: a reading asked of it that says so
+    again is taken at its word."""
+    named = _codes_unread(view, defined, reading)
+    found = {
+        n: [name for name in named((r.says, r.quote)) if f"left {n}: {name}" not in answered]
+        for n, r in enumerate(rules, 1)
+        if r.counts and use[n] == "asked"
+    }
+    told = "; ".join(f"{n}: {', '.join(names)}" for n, names in found.items() if names)
+    if not told:
+        return []
+    return [
+        Fault(
+            "rows_left",
+            f"rules said to be `asked` by which the document says which rows this word counts, "
+            f"and the calculation reads no column that holds the codes named there ({told}). "
+            "Where such a rule takes rows away, whoever asks is not told of them: write it as a "
+            "condition on that column, its use `computed`. Where it takes none away from the "
+            "number, its use stays as it is",
+            frozenset(f"left {n}: {name}" for n, names in found.items() for name in names),
+        )
+    ]
 
 
 def _uncounted(

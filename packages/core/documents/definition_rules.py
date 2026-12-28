@@ -67,6 +67,9 @@ class Rule(NamedTuple):
     # The same, where each of those is the definition's word told apart ("load by the old way")
     # and the rule says the word by its own name: it may be a rule of the word itself.
     kinds: str = ""
+    # Whether its document says by it which rows the definition counts, or which of those that
+    # repeat (`of_its_rows`): whoever asks is told of no row that it takes away.
+    counts: bool = False
 
     def words(self) -> str:
         return f"{self.says}\n{self.quote}" if self.quote else self.says
@@ -150,6 +153,20 @@ def of_days(statements: Sequence[DocumentStatement], bearings: DocumentBearings)
     """What those say that put a row in a period: the day it is of, a calendar, a time zone. The
     number is the same by them until a question names a period."""
     return _said_as(statements, bearings, frozenset({"date"}))
+
+
+def of_its_rows(
+    statements: Sequence[DocumentStatement], bearings: DocumentBearings, words: Collection[str]
+) -> set[str]:
+    """What those say that are placed on a sentence defining one of `words`, and tell which rows
+    are counted or which of those that repeat. One of everything the document defines is said of
+    no figure: how a list of any is cut stands among them ("those level with the last are listed
+    too")."""
+    mine = {plain(w) for w in words}
+    defining = {s.id for s in statements if s.term.strip() and plain(s.term) in mine}
+    those = [b for b in bearings.bearings if b.role in ("counts", "once")]
+    on_it = {b.statement for b in those if not b.every and not defining.isdisjoint(b.on)}
+    return {rule_of(s).says for s in statements if s.id in on_it}
 
 
 def _said_as(

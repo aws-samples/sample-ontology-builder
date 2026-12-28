@@ -18,6 +18,7 @@ from core.documents.bearings import Bearing, DocumentBearings
 from core.documents.definition_rules import (
     Rule,
     limits_said,
+    of_its_rows,
     rules_limiting,
     rules_of_rows,
     rules_on,
@@ -356,6 +357,29 @@ def test_a_word_s_own_sentence_is_not_all_that_is_counted_of_it_where_a_rule_say
     # One of everything changes every word.
     every = bears(Bearing(statement="s0", every=True, role="once"))
     assert words_changed(BOOK, every) == {"takings", "late stay", "fill"}
+
+
+def test_the_rules_of_which_rows_a_word_counts_are_those_placed_on_it():
+    off, cot, again = (BOOK[n].text for n in (2, 6, 7))
+    # (Which of its rules says how it is made, or of which day a row is, is none of them.)
+    assert of_its_rows(BOOK, KNOWN, ["takings"]) == {off, again}
+    assert of_its_rows(BOOK, KNOWN, [" FILL "]) == {cot}
+    assert of_its_rows(BOOK, KNOWN, ["Takings", "Fill"]) == {off, again, cot}
+    assert of_its_rows(BOOK, KNOWN, ["Late stay"]) == of_its_rows(BOOK, KNOWN, ["Rooms"]) == set()
+
+    def placed(**of: Any) -> set[str]:
+        return of_its_rows(BOOK, bears(Bearing(statement="s2", **of)), ["Takings"])
+
+    assert placed(on=["s5", "s1"], role="once") == {off}
+    # Of another word, of a rule of the word, of everything, or of another kind.
+    for of in (
+        {"on": ["s5"], "role": "counts"},
+        {"on": ["s3"], "role": "counts"},
+        {"every": True, "role": "counts"},
+        {"on": ["s1"], "role": "missing"},
+        {"on": ["s1"], "role": "date"},
+    ):
+        assert placed(**of) == set()
 
 
 @pytest.mark.parametrize(
@@ -1115,6 +1139,77 @@ def test_what_was_not_asked_of_a_name_is_not_answered():
     assert read(said, said, said, said).held is not None
     found = read(said, ("computed", "unwritten"))
     assert (found.held, found.why, [x.name for x in found.lacks]) == (None, "open", [OFF.says])
+
+
+# A figure, the rule of its document on which rows it counts, what that calls their code, and one
+# that takes none away.
+WHICH_ROWS = {
+    "en": (
+        "Takings are the prices of the stays.",
+        "A stay called off is no part of them.",
+        "called off",
+        "Prices are shown without cents.",
+    ),
+    "ko": (
+        "매출은 숙박 요금의 합이다.",
+        "취소된 숙박은 넣지 않는다.",
+        "취소",
+        "요금은 끝자리 없이 적는다.",
+    ),
+    "ja": (
+        "売上は料金の合計である。",
+        "取消の宿泊は入れない。",
+        "取消",
+        "料金は端数なしで示す。",
+    ),
+}
+
+
+@pytest.mark.parametrize("language", WHICH_ROWS)
+def test_a_rule_that_takes_rows_away_is_left_to_whoever_asks_only_where_it_is_said_twice(language):
+    """Whoever asks is told of no row that is left out. The rule may name the code in passing all
+    the same: a reading that says so again is taken at its word."""
+    figure, rule, called, of_a_list = WHICH_ROWS[language]
+    view = called_so({"hotel.stays": called})
+    takings = definition("Takings", figure, kind="metric")
+    left = measures(over("sum", "Takings", column="price"), rules=uses("asked"))
+    kept = measures(
+        over("sum", "Takings", where("!=", "X"), column="price"),
+        codes=[quoted("X", called)],
+        rules=uses("computed"),
+    )
+    rows = {"hotel.stays": [stay("a", "D", price=70.0), stay("b", "X", price=20.0)]}
+
+    def read(*records: dict, says: str = rule, counts: bool = True) -> tuple[list, list[int]]:
+        model = Writes(*records)
+        of = [Rule(says, counts=counts)]
+        found = dc.read(model, "m", view, takings, [takings], "the catalog", of)
+        assert not model.records and found.held is not None, found
+        held = dc.alone(HeldDefinition.model_validate(found.held))
+        return run(view, held, rows), found.asked
+
+    [fault] = held_to_words(view, takings, [], as_written(left), [Rule(rule, counts=True)])
+    assert fault.code == "rows_left" and f"(1: {called})" in fault.said
+    assert read(left, kept, kept) == ([(70.0,)], [])
+    assert read(left, left, left, left) == ([(90.0,)], [1])
+    # One that names no code, and one its document places on no word, are so by the first word.
+    assert read(left, left, says=of_a_list) == read(left, left, counts=False) == ([(90.0,)], [1])
+
+
+def test_of_each_rule_that_takes_rows_away_a_reading_is_asked_by_the_code_it_names():
+    view = called_so({"hotel.stays": "called off"})
+    rules = [Rule(says, counts=True) for says in ("None called off.", "A cot pays.", "Called off?")]
+    left = measures(over("sum", "Takings", column="price"), rules=uses("asked", "asked", "asked"))
+    [fault] = held_to_words(view, TAKINGS, [], as_written(left), rules)
+    assert "(1: called off; 3: called off)" in fault.said
+    assert fault.asks == {"left 1: called off", "left 3: called off"}
+    # A calculation that reads the column looked at what they say.
+    kept = measures(
+        over("sum", "Takings", where("!=", "X"), column="price"),
+        codes=[quoted("X", "called off")],
+        rules=uses("computed", "asked", "asked"),
+    )
+    assert isinstance(held_to_words(view, TAKINGS, [], as_written(kept), rules), ReadCalculation)
 
 
 # A word that is two others of its document side by side, those, and what it says of them.

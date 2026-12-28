@@ -665,6 +665,41 @@ def test_what_a_document_rules_of_its_own_definition_of_the_word_is_given(
     assert given == ({} if decided else {"Reach": [memo, guide]})
 
 
+@pytest.mark.parametrize("lang", MADE_OF)
+def test_a_rule_placed_on_the_very_word_is_given_as_one_of_which_rows_it_counts(
+    reader, monkeypatch, lang
+):
+    """Read of the word, a rule of the kind is asked about where it is left to a question. One of
+    a word it is made of is that one's own; and one of everything a document defines, of the day
+    a row is in or of a value nobody wrote down is given as it was before."""
+    word, meaning, part, _, _ = MADE_OF[lang]
+    ours, theirs, memos = (f"{n} {part}?" for n in (1, 2, 3))
+    of = [definition(word, "guide", meaning), definition(word, "memo", meaning), definition(part)]
+    of = [d.model_copy(update={"candidate_id": f"c{n}"}) for n, d in enumerate(of)]
+    records = registered(of)
+    reader.documents.put_new(published("memo"))
+    given: dict[str, list[tuple[str, bool]]] = {}
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules):
+        given[d.word] = [(r.says, r.counts) for r in rules]
+        return summed(d)
+
+    monkeypatch.setattr(module.dc, "read", read)
+
+    def marked(role: str, of_memo: str, **placed: Any) -> list[tuple[str, bool]] | None:
+        ruled(reader, "guide", {ours: word, theirs: part}, meaning, role=role, **placed)
+        ruled(reader, "memo", {memos: word}, meaning, role=of_memo, **placed)
+        given.clear()
+        reader(KNOWN, [of[0], of[2]], records)
+        return given.get(word)
+
+    # The memo rules of the same word by a sentence of its own.
+    assert marked("counts", "once") == [(ours, True), (theirs, False), (memos, True)]
+    assert marked("missing", "date") == [(ours, False), (theirs, False), (memos, False)]
+    # Given the same again, it was read already.
+    assert marked("counts", "once", every=True) is None
+
+
 # A word and another, a rule of the guide's that a question has to say something for, one of a
 # memo's, one that both say, and one of the memo's other word that says this one in passing.
 TO_THE_QUESTION = {
