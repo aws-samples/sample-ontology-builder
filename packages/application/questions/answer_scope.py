@@ -541,6 +541,8 @@ COMPUTED_NOTES = frozenset(
         "membership.unclassified",
         "membership.subset_totals",
         # Phrases said inside other notes.
+        "unit.year",
+        "unit.month",
         "unit.day",
         "unit.hour",
         "unit.minute",

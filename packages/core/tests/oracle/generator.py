@@ -3649,6 +3649,7 @@ def made_example(c: Chooser, kind: str | None = None) -> Example:
 
 # The kinds drawn: between two times in any unit, between two days however written (a time, a
 # date, a text, a parent's), each end chosen among several, to the day the question is asked of,
+# in whole months or years of days far apart, months that end on other days among them,
 # within a number of the row, a share of the rows no longer than so much, the question's rows
 # kept by it, over an inner query's days; and each refusal, by both.
 ELAPSED_KINDS = (
@@ -3656,6 +3657,7 @@ ELAPSED_KINDS = (
     "days",
     "chosen",
     "today",
+    "months",
     "number",
     "share",
     "rows",
@@ -3682,12 +3684,25 @@ _APART = (
     200_000,
 )
 _TIMES = ("ordered_at", "sent_at", "fixed_at")
+# Days that tell a whole month, or year, from the one under it.
+_FAR = (
+    date(2024, 2, 29),
+    date(2025, 2, 28),
+    date(2025, 6, 30),
+    date(2026, 1, 30),
+    date(2026, 1, 31),
+    date(2026, 2, 28),
+    date(2026, 3, 31),
+    date(2026, 4, 30),
+    date(2026, 6, 30),
+    date(2026, 7, 1),
+)
 
 
-def elapsed_world(c: Chooser) -> World:
+def elapsed_world(c: Chooser, far: bool = False) -> World:
     """`expression_world`, its purchases holding three times of one order (ordered, sent,
     fixed: seconds to days apart, either way, the last two often none), a day due and a day
-    billed as text."""
+    billed as text. `far`: those days, and the orders, are months and years apart."""
     w = expression_world(c)
     form = c.pick(["iso", "compact", "iso_time"])
     write = {
@@ -3702,10 +3717,12 @@ def elapsed_world(c: Chooser) -> World:
 
     rows = []
     for r in w.rows[PAY]:
-        d = c.pick(DAYS[:6])
+        d = c.pick(_FAR if far else DAYS[:6])
         ordered = datetime(d.year, d.month, d.day, c.pick([0, 12, 23]), c.pick([0, 59]))
         due = c.pick([d, d + timedelta(days=1), d - timedelta(days=2), None])
         billed = c.pick([write(d), write(d + timedelta(days=c.pick([1, 3, -1]))), None])
+        if far:
+            due, billed = c.pick([*_FAR, None]), c.pick([*map(write, _FAR), None])
         rows.append((*r, ordered, near(ordered), near(ordered), due, billed))
     w.rows[PAY] = rows
     # How the text writes days is known where its values were sampled, else read either way.
@@ -3755,6 +3772,12 @@ def _elapsed_time(c: Chooser, kind: str) -> ElapsedTime:
             open_still = Moment(first_of=[_a_day(c), Moment(today=True)])
             ends[0] = open_still
         unit = "day"
+    elif kind == "months":
+        ends, unit = [_a_day(c), _a_day(c)], c.pick(["month", "month", "year"])
+        if c.chance(0.3):
+            ends[0] = c.pick([Moment(today=True), Moment(day=c.pick(_FAR))])
+        if c.chance(0.3):
+            ends[1] = _chosen_moment(c, lambda: _a_day(c))
     elif kind == "days" or (kind == "chosen" and c.chance(0.4)):
         ends, unit = [_a_day(c), _a_day(c)], "day"
         if kind == "chosen":
@@ -3775,6 +3798,8 @@ _LENGTHS = {
     "minute": (0, 1, 1.5, 10, 60),
     "hour": (0, 0.5, 1, 12),
     "day": (0, 1, 2),
+    "month": (0, 1, 2, 12),
+    "year": (0, 1, 2),
 }
 
 
@@ -3789,8 +3814,8 @@ def _so_long(c: Chooser, e: ElapsedTime) -> ConditionTree:
 def elapsed_example(c: Chooser, kind: str | None = None) -> Example:
     """A question whose number of each purchase, or whose purchases, are of the time from one
     of its moments to another (D48)."""
-    w = elapsed_world(c)
     kind = kind or c.pick(ELAPSED_KINDS)
+    w = elapsed_world(c, far=kind == "months")
     feats = set(w.features) | {f"elapsed.{kind}"}
     figure = lambda e, how=("sum", "avg", "min", "max"): Measure(  # noqa: E731
         table=PAY, aggregation=c.pick(list(how)), label="걸린 시간", expression=e
@@ -3867,6 +3892,8 @@ def elapsed_example(c: Chooser, kind: str | None = None) -> Example:
             spec["measures"] = [counted, *([figure(e)] if c.chance(0.4) else [])]
     else:
         spec["measures"] = [figure(e)]
+        if kind == "months" and c.chance(0.4):
+            spec["filters"] = [_so_long(c, between)]
     if kind != "rows" and c.chance(0.3):
         spec["measures"].append(counted)
     if c.chance(0.5):

@@ -188,7 +188,7 @@ PLAN = {
     ),
     "elapsed.only_days": (
         "{measure}: {column_label}은(는) 날짜만 있고 시각이 없어, 하루보다 짧은 단위({unit})로 "
-        "걸린 시간을 셀 수 없습니다. 날 수로만 셀 수 있습니다."
+        "걸린 시간을 셀 수 없습니다. 날, 달, 해로만 셀 수 있습니다."
     ),
     "elapsed.same": "{measure}: 시작과 끝이 같은 때라 걸린 시간이 늘 0입니다.",
     "expression.aggregation": (

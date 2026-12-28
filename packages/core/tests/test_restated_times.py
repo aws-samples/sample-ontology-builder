@@ -5,10 +5,12 @@ test_plan_elapsed)."""
 
 import sys
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
 from core.query.restated_rows import _Reader
+from core.query.spec import ConditionTree, ElapsedUnit
 from core.query.written_sql import Reader
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -94,3 +96,25 @@ NAMED = snapshot(
 )
 def test_a_time_between_is_read_in_any_language(sql, said):
     assert _Reader(NAMED, {})._condition_words(Reader(NAMED).rows(sql)) == said
+
+
+SIGNS = {"year": "y", "month": "mo", "day": "d", "hour": "h", "minute": "min", "second": "s"}
+
+
+@pytest.mark.parametrize("unit", get_args(ElapsedUnit))
+def test_a_time_in_every_unit_it_is_counted_in_is_read(unit):
+    """A limit in months or years, which no document's SQL is read as yet, is of a definition
+    read from the words: said beside it, it is worded as the others are."""
+    start, end = (
+        {"column": {"table": "fix.jobs", "column": name}} for name in ("opened_at", "finished_at")
+    )
+    lasted = {"elapsed": {"start": start, "end": end, "unit": unit}}
+    limit = {"compared": {"expression": lasted, "op": ">=", "value": 7}}
+    assert _words(limit) == f"Finished - Opened ≥ 7 {SIGNS[unit]}"
+    half = {"op": "/", "left": lasted, "right": {"number": 2}}
+    limit = {"compared": {"expression": half, "op": ">=", "value": 7}}
+    assert _words(limit) == f"(Finished - Opened, {SIGNS[unit]}) / 2 ≥ 7"
+
+
+def _words(limit: dict) -> str:
+    return _Reader(NAMED, {})._condition_words(ConditionTree.model_validate(limit))

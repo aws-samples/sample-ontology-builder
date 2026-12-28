@@ -3,7 +3,14 @@ import type ko from '../ko/notes';
 
 export default {
   text: '{{text}}',
-  unit: { day: 'days', hour: 'hours', minute: 'minutes', second: 'seconds' },
+  unit: {
+    year: 'full years',
+    month: 'full months',
+    day: 'days',
+    hour: 'hours',
+    minute: 'minutes',
+    second: 'seconds',
+  },
   moment: {
     first_of: 'the first of {{moments}} that has a value',
     latest_of: 'the latest of {{moments}}',

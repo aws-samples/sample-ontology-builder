@@ -23575,6 +23575,8 @@
      "unit": {
       "type": "string",
       "enum": [
+       "year",
+       "month",
        "day",
        "hour",
        "minute",
@@ -23597,7 +23599,7 @@
      "unit"
     ],
     "title": "ElapsedTime",
-    "description": "How long it is from one moment of a row to another (definition table\nexpression.elapsed), below zero where the end is before the start, and no number where\neither has no value: in days, between the two dates, whatever the hours; in hours,\nminutes or seconds, by the clock, with the part of one left over (90 minutes are 1.5\nhours)."
+    "description": "How long it is from one moment of a row to another (definition table\nexpression.elapsed), below zero where the end is before the start, and no number where\neither has no value: in days, between the two dates, whatever the hours; in months or\nyears, the whole ones between the two dates, each over on the day of the month it began\n(on the last day of a month that has none); in hours, minutes or seconds, by the clock,\nwith the part of one left over (90 minutes are 1.5 hours)."
    },
    "EmptyMeaning": {
     "properties": {

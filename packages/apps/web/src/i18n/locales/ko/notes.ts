@@ -6,6 +6,8 @@
 export default {
   text: '{{text}}',
   unit: {
+    year: '꽉 찬 해',
+    month: '꽉 찬 달',
     day: '일',
     hour: '시간',
     minute: '분',

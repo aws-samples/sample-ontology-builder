@@ -3,6 +3,7 @@ same_figures): a pattern by the texts it keeps, the classes of a row by the rows
 by how long it is from another. And whether what one computes keeps its digits."""
 
 import hashlib
+import itertools
 from collections.abc import Iterable
 from decimal import Decimal
 from typing import Any
@@ -243,6 +244,21 @@ def lasting(said: str) -> ConditionTree:
         ("made_at today day > 30", "made_at july_31 day > 30", False),
         ("made_at july_31 day > 30", "made_at july_31 day >= 31", True),
         ("made_at july_31 day > 30", "made_at july_31 day > 31", False),
+        # A month by the calendar is no number of days: four weeks from the last of January, 31
+        # days from the first of July. A year is twelve, of either told.
+        ("made_at due_at month >= 1", "made_at due_at day >= 28", False),
+        ("made_at due_at month >= 1", "made_at due_at day >= 30", False),
+        ("made_at due_at month >= 1", "made_at due_at day >= 31", False),
+        ("made_at due_at month >= 3", "made_at due_at day >= 90", False),
+        ("made_at due_at year >= 1", "made_at due_at day >= 365", False),
+        ("made_at due_at month >= 12", "made_at due_at year >= 1", True),
+        ("made_at due_at month > 0", "made_at due_at month >= 1", True),
+        ("made_at due_at month >= 1", "made_at due_at month >= 2", False),
+        ("made_at due_at month < 6", "made_at due_at month <= 6", False),
+        ("made_at due_at month <= 3", "due_at made_at month >= -3", True),
+        ("made_at due_at month <= 3", "due_at made_at month <= 3", False),
+        ("made_at due_at year >= 3", "made_at due_at year >= 4", False),
+        ("made_at today year >= 3", "made_at today year > 3", False),
         # Which moment: the first that has a value, the later, the earlier.
         ("done_at extended_else_due second >= 0", "done_at due_at second >= 0", False),
         ("done_at extended_else_due second >= 0", "done_at due_else_extended second >= 0", False),
@@ -273,6 +289,30 @@ def test_hours_made_of_minutes_are_held_against_their_own_number():
         assert conditions_alike(so_long(over(minutes, 60), "<=", 24), day_long)
         assert not conditions_alike(so_long(over(minutes, 60), "<", 24), day_long)
         assert not conditions_alike(so_long(over(minutes, 60), "<=", 25), day_long)
+
+
+def test_years_made_of_months_are_held_against_their_own_number():
+    months, years = between("made_at", "due_at", "month"), lasting("made_at due_at year >= 3")
+    assert conditions_alike(so_long(over(months, 12), ">=", 3), years)
+    assert not conditions_alike(so_long(over(months, 12), ">=", 4), years)
+    assert not conditions_alike(so_long(over(months, 12), ">", 3), years)
+
+
+def test_the_year_one_is_in_is_told_years_apart():
+    """It is the whole ones over and one more. Of the later of two dates, neither tells the two
+    apart moved alone."""
+    later = {"latest_of": [when("made_at"), when("due_at")]}
+    years = between(later, {"today": True}, "year")
+    tenth, eleventh = (
+        so_long({"op": op, "left": years, "right": {"number": 1}}, ">=", 10) for op in "+-"
+    )
+    assert conditions_alike(tenth, tenth) and not conditions_alike(tenth, eleventh)
+
+
+def test_years_further_apart_than_any_two_days_are_no_number():
+    years = between("made_at", "due_at", "year")
+    for n in (900, 5_000, 9_999):  # from a day before the first there is, or to one after the last
+        assert conditions_alike(so_long(years, ">=", n), so_long(over(years, 1), ">=", n))
 
 
 def test_two_days_side_by_side_are_the_days_between_them():
@@ -386,6 +426,35 @@ def test_a_number_of_the_row_and_a_figure_of_many_of_the_time_between():
         assert measures_alike(lasted, by_part) is (unit == "day")
     by_day, by_hour = (mean(between=ends | {"unit": unit}) for unit in ("day", "hour"))
     assert not measures_alike(by_day, by_hour)
+
+
+@pytest.mark.parametrize("days", [frozenset(), DAYS])
+@pytest.mark.parametrize("start", ["made_at", {"today": True}, {"day": "2026-01-31"}])
+def test_a_number_of_months_is_none_of_years_nor_of_the_other_way_round(start, days):
+    """Of two times a day or two apart neither a month nor a year is over: both were 0 on every
+    row, and one figure."""
+    months, years = (between(start, "due_on", unit) for unit in ("month", "year"))
+    read = [
+        months,
+        years,
+        between("due_on", start, "month"),
+        between("due_on", start, "year"),
+        over(months, 12),
+        {"op": "*", "left": years, "right": {"number": 12}},
+    ]
+    for a, b in itertools.product(read, repeat=2):
+        one, other = (Expression.model_validate(x) for x in (a, b))
+        assert figures_alike(one, other, days) is (a is b), (a, b)
+        for how in ("sum", "avg", "min", "max"):
+            of_many = [
+                [Measure(table="t.a", aggregation=how, label="x", expression=x)]
+                for x in (one, other)
+            ]
+            assert measures_alike(*of_many, days) is (a is b), (how, a, b)
+    # A twelfth of the months is no other unit of the years: the months left over are in it.
+    each = [Expression.model_validate(x) for x in (read[1], read[4])]
+    of_many = [[Measure(table="t.a", aggregation="avg", label="x", expression=x)] for x in each]
+    assert times_of(*each, days) is None and measures_apart(*of_many, days)
 
 
 @pytest.mark.parametrize("unit", ["minute", "hour", "day"])

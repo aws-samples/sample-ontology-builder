@@ -98,6 +98,7 @@ from core.query.plan.expression import bound_condition, bound_expression, exact
 from core.query.plan.resolve_tables import relationships
 from core.query.plan.same_rows import standing_for
 from core.query.spec import (
+    COUNTED_BY_DATE,
     Case,
     CaseBranch,
     ColumnRef,
@@ -1259,7 +1260,7 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
     if x.elapsed is not None:
         e = x.elapsed
         ends = (_canonical_moment(e.start), _canonical_moment(e.end))
-        return ("elapsed", *ends, e.unit, e.whole or e.unit == "day")
+        return ("elapsed", *ends, e.unit, e.whole or e.unit in COUNTED_BY_DATE)
     if x.mapped is not None:
         m = x.mapped
         return (

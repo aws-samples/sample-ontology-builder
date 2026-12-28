@@ -53,6 +53,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.plan.expression import as_written, brought_to, exact
 from core.query.plan.held import _rewritten, _walk, canonical
 from core.query.spec import (
+    COUNTED_BY_DATE,
     SPREADS,
     Between,
     Case,
@@ -113,8 +114,12 @@ _NAMING = frozenset({"=", "!=", "in", "not in"})
 # The seconds of each unit a length of time is told in.
 _DAY = 86_400
 _SECONDS = {"second": 1, "minute": 60, "hour": 3_600, "day": _DAY}
-# Of two times a calculation holds no number against, how far apart they may be: two days.
+# With them the longest a month and a year can be: by then one is over.
+_LONGEST = {**_SECONDS, "month": 31 * _DAY, "year": 366 * _DAY}
+# Of two times a calculation holds no number against, how far apart they may be: two days, and
+# where months or years are counted, some of those too, or none is over in any row.
 _APART = 2 * _DAY
+_SOME = 5
 # The day a question is asked of, on the line of all days: past any a document names.
 _TODAY = date(2222, 2, 2)
 # The share of rows whose date is moved to where a part of it is what tells its readings apart,
@@ -547,6 +552,7 @@ class _Rows:
         # The days the times of a row are about, and the seconds two of them are held apart by.
         self._about: set[date] = set()
         self._apart = {0}
+        self._far = {_APART}
         self._together: list[tuple[_Column, _Column]] = []
         # The computed numbers that are held against another.
         self._limits: list[NumbersCompared] = []
@@ -584,6 +590,8 @@ class _Rows:
             self._at(m.table, m.column).time = True
         elif isinstance(m, Moment):
             self._see_moment(m)
+        elif isinstance(m, ElapsedTime) and m.unit not in _SECONDS:
+            self._far.add(_SOME * _LONGEST[m.unit])
         elif isinstance(m, Condition) and m.op in ("is null", "is not null"):
             self._at(m.table, m.column).missing = True
         elif isinstance(m, Condition):
@@ -661,8 +669,8 @@ class _Rows:
                 told = [1.0, 2.0]
                 self._at(against.column.table, against.column.column).near |= set(told)
             alone = side is not None and side.elapsed is not None
-            units = {x.unit for x in timed} if alone else set(_SECONDS)
-            self._apart |= {round(n * _SECONDS[unit]) for n in told for unit in units}
+            units = {x.unit for x in timed} | (set() if alone else set(_SECONDS))
+            self._apart |= {round(n * _LONGEST[unit]) for n in told for unit in units}
 
     def of(self, table: str) -> list[Row]:
         """The rows of `table`: every column named in the calculations is on each (one of
@@ -895,7 +903,7 @@ class _Rows:
             return None
         if column.time:
             held = at.choice([1, -1]) * at.choice(sorted(self._apart))
-            some = at.choice([-1, 0, 1, at.randrange(-_APART, _APART)])
+            some = at.choice([-1, 0, 1, *(at.randrange(-n, n) for n in sorted(self._far))])
             times.append(at.choice(times) + held + some)
             return _Day(times[-1] // _DAY * _DAY) if key in self._days else _Time(times[-1])
         if column.words and not column.number:
@@ -1403,13 +1411,28 @@ def _at_time(held: Value) -> int | None:
 
 
 def _lasted(start: int | None, end: int | None, unit: str, whole: bool) -> float | None:
-    """How long it is from one time to another; days by their dates, `whole` units toward 0."""
+    """How long it is from one time to another; days, months and years by their dates, `whole`
+    units toward 0."""
     if start is None or end is None:
         return None
     if unit == "day":
         return float(end // _DAY - start // _DAY)
+    if unit in COUNTED_BY_DATE:
+        return _gone_by(start // _DAY, end // _DAY, 12 if unit == "year" else 1)
     apart = (end - start) / _SECONDS[unit]
     return float(math.trunc(apart)) if whole else apart
+
+
+def _gone_by(start: int, end: int, months: int) -> float | None:
+    """How many times so many months are over from one day to another, below 0 where the end is
+    first: a month on the day of the month it began, or on the last of one that has no such
+    day. None of a day before or after all a calendar has."""
+    if not date.min.toordinal() <= min(start, end) <= max(start, end) <= date.max.toordinal():
+        return None
+    a, b = (date.fromordinal(n) for n in sorted((start, end)))
+    over = b.day >= a.day or b.day == monthrange(b.year, b.month)[1]
+    n = (12 * (b.year - a.year) + b.month - a.month - (not over)) // months
+    return float(n if start <= end else -n)
 
 
 def _holds(c: Condition | ConditionTree, row: Row) -> bool:

@@ -577,13 +577,38 @@ def test_the_met_probes_are_bound_to_their_recording():
 # The time from one moment of a row to another (definition table expression.elapsed): of each
 # case, the times asked, each its two moments (START and END, what they are chosen from, or
 # back from END to START), its unit and whether whole units alone are counted. Ninety minutes,
-# thirty seconds and a half, over midnight; a third moment the row has none of.
-START, END, NONE = "opened_at", "finished_at", "redone_at"
+# thirty seconds and a half, over midnight; a third moment the row has none of. LATER is 13
+# months from START by their dates, and not yet by the clock; two days end a month of 31 days
+# and a February.
+START, END, NONE, LATER = "opened_at", "finished_at", "redone_at", "promised_at"
+OF_JANUARY, OF_FEBRUARY = "due_on", "since"
 MOMENTS_AT = {
     START: datetime(2026, 7, 1, 23, 50),
     END: datetime(2026, 7, 2, 1, 20, 30, 500_000),
     NONE: None,
+    LATER: datetime(2027, 8, 1, 0, 10),
+    OF_JANUARY: date(2026, 1, 31),
+    OF_FEBRUARY: date(2025, 2, 28),
 }
+# The months and the years that are over from one of them, or a day, to another, by hand.
+MONTHS: list[tuple[object, object, str, float | None]] = [
+    (START, LATER, "month", 13),
+    (START, LATER, "year", 1),
+    (LATER, START, "month", -13),
+    (START, END, "month", 0),
+    (OF_JANUARY, date(2026, 2, 27), "month", 0),
+    (OF_JANUARY, date(2026, 2, 28), "month", 1),
+    (OF_JANUARY, date(2026, 3, 30), "month", 1),
+    (OF_JANUARY, date(2026, 3, 31), "month", 2),
+    (date(2026, 2, 28), OF_JANUARY, "month", -1),
+    (OF_FEBRUARY, date(2025, 3, 28), "month", 1),
+    (date(2024, 2, 29), OF_FEBRUARY, "month", 12),
+    (date(2024, 2, 29), OF_FEBRUARY, "year", 1),
+    (OF_FEBRUARY, date(2024, 2, 29), "year", -1),
+    (date(2023, 1, 31), OF_JANUARY, "year", 3),
+    (date(2023, 2, 1), OF_JANUARY, "year", 2),
+    (OF_JANUARY, NONE, "month", None),
+]
 ELAPSED: dict[str, list[tuple[object, object, str, bool]]] = {
     "clock": [(START, END, unit, False) for unit in ("hour", "minute", "second")],
     "clock_back": [(END, START, unit, False) for unit in ("hour", "minute", "second")],
@@ -596,6 +621,7 @@ ELAPSED: dict[str, list[tuple[object, object, str, bool]]] = {
         for other in (START, NONE)
     ]
     + [(START, {"first_of": [NONE, END]}, "minute", False)],
+    "months": [(start, end, unit, False) for start, end, unit, _ in MONTHS],
 }
 
 
@@ -609,12 +635,16 @@ def elapsed_probes() -> dict[str, str]:
     def moment(m: object) -> dict:
         if isinstance(m, dict):
             return {kind: [moment(x) for x in among] for kind, among in m.items()}
-        return when(str(m))
+        if isinstance(m, date):
+            return {"day": m.isoformat()}
+        return when(str(m), *(["fix.shops"] if m == OF_FEBRUARY else []))
 
     def held(node: exp.Expression) -> exp.Expression:
         if not isinstance(node, exp.Column):
             return node
         at = MOMENTS_AT[node.name]
+        if at is not None and not isinstance(at, datetime):
+            return sqlglot.parse_one(f"CAST('{at.isoformat()}' AS DATE)", read="trino")
         said = "NULL" if at is None else f"'{at.isoformat(' ', 'milliseconds')}'"
         return sqlglot.parse_one(f"CAST({said} AS TIMESTAMP)", read="trino")
 
@@ -634,7 +664,10 @@ def elapsed_probes() -> dict[str, str]:
 def elapsed_defined(case: str) -> list[object]:
     """The times of a case by their definition: days between the two dates, else what the
     clock ran in the unit, below zero where the end is first, its whole units toward zero; of
-    a moment that is none, none (the latest and the earliest of two are none where one is)."""
+    a moment that is none, none (the latest and the earliest of two are none where one is);
+    months and years as they are written above."""
+    if case == "months":
+        return [None if n is None else float(n) for *_, n in MONTHS]
 
     def at(m: object) -> datetime | None:
         if not isinstance(m, dict):

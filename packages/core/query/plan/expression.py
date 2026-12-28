@@ -59,6 +59,7 @@ from core.query.plan.resolve_tables import (
 from core.query.spec import (
     CONDITION_DEPTH,
     CONDITION_NODES,
+    COUNTED_BY_DATE,
     SPREADS,
     ColumnsCompared,
     Condition,
@@ -446,7 +447,7 @@ def _elapsed(
             _measurable(c, e, measure)
             return c
         if m.day is not None:
-            if e.unit != "day":
+            if e.unit not in COUNTED_BY_DATE:
                 raise ResolveError(
                     "elapsed.only_days", measure=measure, column_label=str(m.day), unit=e.unit
                 )
@@ -460,18 +461,19 @@ def _elapsed(
     start, end = bound(e.start, f"{field}.elapsed.start"), bound(e.end, f"{field}.elapsed.end")
     if start == end:
         raise ResolveError("elapsed.same", measure=measure)
-    return BoundElapsed(start, end, e.unit, whole=e.whole or e.unit == "day")
+    return BoundElapsed(start, end, e.unit, whole=e.whole or e.unit in COUNTED_BY_DATE)
 
 
 def _measurable(c: BoundColumn, e: ElapsedTime, measure: str) -> None:
-    """A column whose values tell the unit asked: a day or a time by days; by hours or less
-    a time stored as one (a day's hours are not its midnight's, and a text's are not read)."""
+    """A column whose values tell the unit asked: a day or a time by days or more; by hours or
+    less a time stored as one (a day's hours are not its midnight's, and a text's are not
+    read)."""
     kind = _moment(c)
     if kind is None:
         raise ResolveError(
             "elapsed.not_time", measure=measure, column=c.name, column_label=c.label or c.name
         )
-    if e.unit == "day" or value_kind(c.type) == "timestamp":
+    if e.unit in COUNTED_BY_DATE or value_kind(c.type) == "timestamp":
         return
     if kind == "timestamp" or c.form == "iso_or_compact":
         raise Unsupported("plan.unplanned", field="elapsed.text_time")

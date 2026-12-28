@@ -7,10 +7,11 @@ test_trino_conformance.py):
 
 - MIN_BY/MAX_BY keep a NULL value at the smallest (largest) key: DuckDB's arg_min skips
   it, arg_min_null does not.
-- DATE_DIFF in years, days, hours, minutes, seconds or milliseconds counts complete units (a
-  day of timestamps too): DuckDB's date_diff counts the boundaries crossed, datesub complete
-  units.
-  Month-end behavior is pinned separately.
+- DATE_DIFF in years, months, days, hours, minutes, seconds or milliseconds counts complete
+  units (a day of timestamps too): DuckDB's date_diff counts the boundaries crossed, datesub
+  complete units. Of two dates both have a month over on the day it began, or on the last day of
+  a month that has no such day (every pair of the days of 2019-01-01 to 2021-03-05 was asked of
+  Trino 478 on 2026-12-28: months and years as the definition counts them).
 - An integer cast of a computed number rounds half away from zero: DuckDB's cast rounds
   half to even, its ROUND away from zero.
 - SEQUENCE holds at most 10,000 entries on Trino (INVALID_FUNCTION_ARGUMENT past it);
@@ -64,7 +65,7 @@ from sqlglot import exp
 
 SEQUENCE_MOST = 10_000  # Trino's (lower_calendar.SEQUENCE_MOST)
 EARTH_RADIUS_M = 6_371_010.0  # Trino's (GeoFunctions.EARTH_RADIUS_KM * 1000)
-_COMPLETE_UNITS = {"YEAR", "DAY", "HOUR", "MINUTE", "SECOND", "MILLISECOND"}
+_COMPLETE_UNITS = {"YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "MILLISECOND"}
 _COMPUTED = (exp.AggFunc, exp.Binary, exp.Case, exp.If, exp.Paren, exp.Neg)
 
 

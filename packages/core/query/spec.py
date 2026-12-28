@@ -656,7 +656,9 @@ class Mapped(BaseModel):
 # The most moments one of an elapsed time's ends chooses among, and how deep one is written.
 MOMENTS = 8
 MOMENT_DEPTH = 3
-ElapsedUnit = Literal["day", "hour", "minute", "second"]
+ElapsedUnit = Literal["year", "month", "day", "hour", "minute", "second"]
+# Those counted by the two dates, whatever the hours: whole ones alone.
+COUNTED_BY_DATE: frozenset[ElapsedUnit] = frozenset({"year", "month", "day"})
 
 
 class Moment(BaseModel):
@@ -713,9 +715,10 @@ class Moment(BaseModel):
 class ElapsedTime(BaseModel):
     """How long it is from one moment of a row to another (definition table
     expression.elapsed), below zero where the end is before the start, and no number where
-    either has no value: in days, between the two dates, whatever the hours; in hours,
-    minutes or seconds, by the clock, with the part of one left over (90 minutes are 1.5
-    hours)."""
+    either has no value: in days, between the two dates, whatever the hours; in months or
+    years, the whole ones between the two dates, each over on the day of the month it began
+    (on the last day of a month that has none); in hours, minutes or seconds, by the clock,
+    with the part of one left over (90 minutes are 1.5 hours)."""
 
     model_config = ConfigDict(extra="forbid")
 

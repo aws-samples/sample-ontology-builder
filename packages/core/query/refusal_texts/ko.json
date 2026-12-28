@@ -204,7 +204,7 @@
   "window.empty": "{{text}}",
   "window.unreachable": "{{table_label}}의 기록에서 기간 창의 날짜({{column_label}})에 닿지 않아 계산하지 않았습니다.",
   "elapsed.not_time": "{{measure}}: {{column_label}}({{column}})은(는) 날짜나 시각이 아니라 걸린 시간을 셀 수 없습니다.",
-  "elapsed.only_days": "{{measure}}: {{column_label}}은(는) 날짜만 있고 시각이 없어, 하루보다 짧은 단위({{unit}})로 걸린 시간을 셀 수 없습니다. 날 수로만 셀 수 있습니다.",
+  "elapsed.only_days": "{{measure}}: {{column_label}}은(는) 날짜만 있고 시각이 없어, 하루보다 짧은 단위({{unit}})로 걸린 시간을 셀 수 없습니다. 날, 달, 해로만 셀 수 있습니다.",
   "elapsed.same": "{{measure}}: 시작과 끝이 같은 때라 걸린 시간이 늘 0입니다.",
   "expression.aggregation": "{{measure}}: 행마다 계산한 값은 합계·평균·최솟값·최댓값·중앙값으로만 집계할 수 있어 계산하지 않았습니다.",
   "expression.fields": "{{measure}}: 행마다 계산하는 식과 행마다의 다른 값을 한 수치에 함께 쓸 수 없어 계산하지 않았습니다.",

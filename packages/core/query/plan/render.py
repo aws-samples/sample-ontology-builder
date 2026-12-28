@@ -123,6 +123,7 @@ from core.query.plan.nodes import (
     walk_own,
 )
 from core.query.plan.periods import bucket_start, shifted_bucket
+from core.query.spec import COUNTED_BY_DATE
 
 
 def _table_label(column: BoundColumn) -> str:
@@ -434,7 +435,7 @@ def formula_text(e: BoundExpression, top: bool = True, cases: list[Apart] | None
         cases.append(e)
         return f"[{len(cases)}]"
     if isinstance(e, BoundElapsed):
-        whole = "whole " if e.whole and e.unit != "day" else ""
+        whole = "whole " if e.whole and e.unit not in COUNTED_BY_DATE else ""
         return f"{whole}{e.unit}s({_moment_text(e.start)} -> {_moment_text(e.end)})"
     if isinstance(e, BoundCase):
         branches = [f"{_condition_text(c)} -> {formula_text(x)}" for c, x in e.branches]
