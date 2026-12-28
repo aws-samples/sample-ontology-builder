@@ -370,10 +370,10 @@ test("a steward's proposal the engine refuses says why, and stays to be applied"
   await page.setViewportSize(viewport);
   impactBlocked = false;
   await steward.getByRole('button', { name: 'Check impact again' }).click();
+  // No past answer to compare with, and it says so before asking to go ahead.
+  await expect(steward).toContainText('There are no confirmed past answers to compare.');
   await steward
-    .getByRole('checkbox', {
-      name: 'I understand the checked scope and unchecked items and want to apply this change.',
-    })
+    .getByRole('checkbox', { name: 'Apply this change without comparing past answers.' })
     .check();
   await expect(apply).toBeEnabled();
   await apply.click();

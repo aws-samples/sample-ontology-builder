@@ -2689,12 +2689,15 @@ for (const width of [1440, 390, 320]) {
         }).toPass();
       }
       await page.screenshot({ path: info.outputPath('query.png'), animations: 'disabled' });
-      const glide = await page.evaluate(
-        () =>
-          (window as unknown as { criteriaGlide: { heights: number[]; done: boolean } })
-            .criteriaGlide,
-      );
-      expect(glide.done).toBe(true);
+      // The updates above can all come within one glide (0.45 s): read it once it stands.
+      const sampled = () =>
+        page.evaluate(
+          () =>
+            (window as unknown as { criteriaGlide: { heights: number[]; done: boolean } })
+              .criteriaGlide,
+        );
+      await expect.poll(async () => (await sampled()).done).toBe(true);
+      const glide = await sampled();
       const full = glide.heights.at(-1)!;
       expect(full).toBeGreaterThan(20); // the criteria came
       // Some frame shows the block between none and its full height, however far apart the

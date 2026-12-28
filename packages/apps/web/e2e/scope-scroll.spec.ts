@@ -218,10 +218,21 @@ test('a fitting three-item review lets the conversation scroll and contains over
   const scrollMore = card.getByRole('button', { name: '다음 대상 보기' });
   await scrollMore.focus();
   const toTop = card.getByRole('button', { name: '맨 위로' });
+  // Where it comes to rest: at the end the same button turns into the way back up, and one
+  // more Enter on the way there would take it.
+  const rest = () =>
+    panel.evaluate(async (node) => {
+      for (let still = 0, top = -1; still < 10; still += 1) {
+        await new Promise(requestAnimationFrame);
+        if (node.scrollTop !== top) still = 0;
+        top = node.scrollTop;
+      }
+      return node.scrollTop;
+    });
   for (let i = 0; i < 6 && !(await toTop.count()); i++) {
-    const previous = await panel.evaluate((el) => el.scrollTop);
+    const previous = await rest();
     await page.keyboard.press('Enter');
-    await expect.poll(() => panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(previous);
+    await expect.poll(rest).toBeGreaterThan(previous);
   }
   await expect(card.getByRole('button', { name: '맨 위로' })).toBeFocused();
   await expect(panel.getByRole('listitem').last()).toBeInViewport({ ratio: 1 });
