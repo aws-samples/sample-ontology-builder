@@ -224,6 +224,23 @@ def test_a_share_of_the_rows_of_a_night_is_a_measure_of_them():
     assert counted(d) == pytest.approx(n / of)
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "The kindling hour of a firing is the hour of the day it was lit in.",
+        "소성의 점화 시는 불을 붙인 시각의 시입니다.",
+        "焼成の点火時とは、火を入れた時刻の時です。",
+    ],
+)
+def test_a_part_of_a_date_is_made_of_it_and_is_no_column_as_it_stands(said):
+    """Words that say of a column what it is are no calculation of it; the hour of a time is."""
+    d = definition("Kindling hour", said)
+    kept = held(d, {"kind": "figure", "figure": f"HOUR({LIT})"})
+    assert kept.figure is not None and kept.figure.column is not None
+    assert kept.figure.column.column == "lit_at.hour_of_day"
+    assert codes_of(read_as(d, {"kind": "figure", "figure": "firings.jars"})) == ["column"]
+
+
 def test_classes_are_told_by_hours_as_rows_are():
     said = "Shift: a firing from 6 to before 14 is morning, from 14 to before 22 late, else night."
     each = [
@@ -253,6 +270,8 @@ def test_classes_are_told_by_hours_as_rows_are():
         ("lit from 0:00 on, until 4", f"HOUR({LIT}) BETWEEN 0 AND 3", True),
         ("lit from 0:00 to 4:00", f"HOUR({LIT}) < 4", True),
         ("lit from 22:00 to 24:00", f"HOUR({LIT}) >= 22 AND HOUR({LIT}) < 24", True),
+        ("lit within the hour from 12 at night", f"HOUR({LIT}) = 0", True),
+        ("lit within the hour from 24:00", f"HOUR({LIT}) = 0", True),
         ("lit from 9:30 on", f"DATE_FORMAT({LIT}, '%H:%i') >= '09:30'", True),
         ("lit from 9:30 p.m. on", f"DATE_FORMAT({LIT}, '%H:%i') >= '21:30'", True),
         ("lit from 9 p.m. on", f"DATE_FORMAT({LIT}, '%H:%i') >= '21:00'", True),
@@ -261,6 +280,7 @@ def test_classes_are_told_by_hours_as_rows_are():
         ("lit before 6:00", f"CAST({LIT} AS TIME) < TIME '06:00'", True),
         # Another hour, one of another minute, and a minute that is no hour.
         ("lit from 10 at night until before 6", f"HOUR({LIT}) >= 21 OR HOUR({LIT}) < 6", False),
+        ("lit within the hour from 11", f"HOUR({LIT}) = 10", False),
         ("lit from 22:30 on", f"HOUR({LIT}) >= 22", False),
         ("lit from 9:10 on", f"HOUR({LIT}) >= 10", False),
         ("lit from 9:30 on", f"DATE_FORMAT({LIT}, '%H:%i') >= '09:00'", False),
