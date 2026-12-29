@@ -90,7 +90,7 @@ The two IDs in the example are placeholders for the `rental` and `customer` tabl
 
 A row rule holds whatever else the member's scope leaves out. Whose a rental is, is said by its copy and its staff, so those two tables are read for the rule even though the member may not read them.
 
-A relationship can hold for some rows of the other table only, such as the sites of one zone. It says whose a row is where the row meets one of those sites, and nothing about a row that meets none. The table's other relationships then decide, and a row that no relationship gives to the member is not shown.
+A relationship can hold for some rows of the other table only, such as the sites of one zone. It says whose a row is where the row meets one of those sites, and nothing about a row that meets none. The table's other relationships then decide, and a row that no relationship gives to the member is not shown. The key of a site outside that zone that belongs to someone else can still stand in a row the member reads, but the site itself is not shown.
 
 Some relationships do not say whose a row is: one by two columns at once, or a circle, where two tables refer to each other. A table that a rule reaches through one of those is out of the member's view, and so is every table that refers to it. A relationship of a table with itself, such as a rental that takes the place of an earlier one, hides nothing. The table's other relationships say whose its rows are, and a query that reads the table twice reads only the member's rows in both places. The key of an earlier row that belongs to someone else can still stand in the later row, whatever that key says (a number, an email address), but the earlier row itself is not shown.
 

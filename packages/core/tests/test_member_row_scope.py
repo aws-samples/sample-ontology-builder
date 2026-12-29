@@ -759,6 +759,24 @@ def test_a_join_held_under_a_condition_says_nothing_of_a_row_that_meets_no_such_
     assert _at_work(joins, ()) == list(range(11, 20))
 
 
+def test_a_row_read_can_hold_the_key_of_another_s_parent_but_nothing_that_parent_says():
+    """19 was sent to a depot of the west: the join of the shops says nothing of it, the job's
+    site that it is theirs."""
+    known = snapshot([SITE, JOB], [_site(), _site("sent_to", kind="shop")])
+    sql = restricted_sql(
+        "SELECT job_id, sent_to, zone FROM ops.job j LEFT JOIN ops.site s"
+        " ON j.sent_to = s.site_id ORDER BY 1",
+        {t.id: (t.database, t.name) for t in known.tables},
+        restrictions(known, EAST)[0],
+    )
+    assert _ran(loaded(known, AT_WORK), sql) == [
+        (11, None, None),
+        (12, 1, "east"),
+        (15, 2, "east"),
+        (19, 4, None),
+    ]
+
+
 @pytest.mark.parametrize("joins", [[_site(), _site("sent_to")], [_site(zone="west")]])
 def test_where_no_join_can_say_nothing_each_reads_its_parent_once(joins):
     """Joins of every parent row, and one alone that must say whose a row is."""
