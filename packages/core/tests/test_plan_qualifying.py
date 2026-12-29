@@ -1,0 +1,498 @@
+"""A filter selects jobs by a qualifying inspection. A fee is still one fee even when several
+inspections qualify. The joined row count and an inspection's own figures are other questions."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from core.knowledge.model import MetricKnowledge, RowIdentity
+from core.query.firewall import DataScope, Refused, guard_sql, source_columns, visible
+from core.query.plan import PlanRefusal, ResolveError, compile_plan
+from core.query.plan.nodes import SemiJoin, walk
+from core.query.read import answer_read
+from core.query.row_scope import RowScope, restricted_sql, restrictions
+from core.query.spec import QuerySpec
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import _ran, column, join, loaded, snapshot, table
+
+JOBS, FEES, CHECKS, LIMITS = ("studio." + t for t in ("jobs", "fees", "checks", "limits"))
+TOTAL = MetricKnowledge(
+    id="fees",
+    name="fees",
+    label="Fees",
+    table=FEES,
+    aggregation="sum",
+    target_column="amount",
+    time_column=None,
+)
+LINK, TESTS, READS, SENDS = "for_job", "tests", "reads", "sends"
+
+
+def knowledge(*, pair=False, near=False):
+    def keyed(t, pk, *cols):
+        return table(
+            t,
+            [column(n, "string", "identifier") for n in pk] + list(cols),
+            key_columns=list(pk),
+            key_verified=True,
+            role="dimension",
+        )
+
+    def edge(name, child, parent, *pairs):
+        j = join(child, parent, *pairs)
+        j.id = name
+        j.cardinality, j.parent_unique = "1:1", True
+        if name == TESTS and near:
+            j.cardinality, j.parent_unique, j.parent_repeats = "N:1", False, 1
+        return j
+
+    key = ("job", "site") if pair else ("job",)
+    pairs = [(k, k) for k in key]
+    fees = [(f"{k}_ref", k) for k in key]
+    fee_keys = [column(c, "string", "identifier") for c, _ in fees]
+    to_job = [column(k, "string", "identifier") for k in key]
+    return snapshot(
+        [
+            keyed(JOBS, key, column("age", "bigint", "measure")),
+            keyed(FEES, ("fee",), *fee_keys, column("amount", "bigint", "measure")),
+            keyed(
+                CHECKS,
+                ("check",),
+                *to_job,
+                column("level", "string", "identifier"),
+                column("signed", "string", "code"),
+            ),
+            keyed(
+                LIMITS,
+                ("level",),
+                column("lo", "bigint", "measure"),
+                column("hi", "bigint", "measure"),
+            ),
+        ],
+        [
+            edge(LINK, FEES, JOBS, *fees),
+            edge(TESTS, JOBS, CHECKS, *pairs),
+            edge(READS, CHECKS, LIMITS, ("level", "level")),
+            edge(SENDS, JOBS, FEES, *((p, c) for c, p in fees)),
+        ],
+        [TOTAL],
+    )
+
+
+ROWS = {
+    JOBS: [("a", 9), ("b", 4), ("c", 2), ("d", 0)],
+    FEES: [("f1", "a", 7), ("f2", "a", 7), ("f3", "b", 100), ("f4", "c", 300), ("f5", "d", 50)],
+    CHECKS: [
+        ("x", "a", "ok", "Y"),
+        ("y", "a", "ok", "Y"),
+        ("s", "b", "ok", "N"),
+        ("t", "b", "weak", "Y"),
+        ("u", "c", None, "Y"),
+        ("v", "d", "ok", "Y"),
+    ],
+    LIMITS: [("ok", 1, 8), ("weak", 2, 3)],
+}
+
+
+def selected(*, sibling=False, pair=False):
+    def number(col):
+        return {"column": {"table": LIMITS, "column": col, "via": [TESTS, READS]}}
+
+    difference = {"left": number("lo"), "op": "-", "right": number("hi")}
+    score = {"applied": {"name": "abs", "of": difference}}
+    total = {"metric": TOTAL.id, "label": "Total"}
+    if sibling:
+        amount = {"column": {"table": FEES, "column": "amount", "via": [SENDS]}}
+        total = {"table": JOBS, "aggregation": "sum", "expression": amount, "label": "Total"}
+    jobs = {"table": JOBS, "aggregation": "count_distinct", "column": "job", "label": "Jobs"}
+    return {
+        "answerable": True,
+        "measures": [total] if pair else [jobs, total],
+        "filters": [
+            {"table": JOBS, "column": "age", "op": ">", "value": "0"},
+            {"table": CHECKS, "column": "signed", "op": "=", "value": "Y", "via": [TESTS]},
+            {"compared": {"expression": score, "op": ">", "value": 5}},
+        ],
+    }
+
+
+def result(known, asked, rows=ROWS):
+    c = compile_plan(known, QuerySpec.model_validate(asked))
+    with loaded(known, rows) as db:
+        return c, _ran(db, c.sql)
+
+
+@pytest.mark.parametrize("near", [False, True])
+@pytest.mark.parametrize("sibling", [False, True])
+def test_the_same_check_must_pass_both_tests_and_fees_add_once_each(near, sibling):
+    known = knowledge(near=near)
+    c, got = result(known, selected(sibling=sibling))
+    # Job a qualifies twice. Each of its two fees still contributes 7. No one check of b
+    # satisfies both conditions, c has no matching level and d fails the job's own test.
+    assert got == [(1, 14)]
+    assert "SUM(DISTINCT" not in c.sql and "EXISTS" in c.sql
+    assert any(isinstance(n, SemiJoin) and n.table.id == CHECKS for n in walk(c.plan))
+    for part in c.bound.parts or (c.bound,):
+        (row,) = part.rows_in
+        assert row.within == "question" and row.subject.id == JOBS
+        assert tuple(j.id for j in row.mine[0].via) == (
+            () if part.tables[0].id == JOBS else (LINK,)
+        )
+    read = answer_read(known, c.sql, c.notes)
+    assert read.joins_complete and TESTS in {r.join for r in read.joins}
+    assert any(f.table == CHECKS and f.column == "signed" for f in read.filters)
+    assert "membership.has" in {n.code for n in c.notes}
+    assert "join.parent_repeats" not in {n.code for n in c.notes}
+
+
+def test_all_parts_of_the_join_key_tie_the_qualifying_rows():
+    known = knowledge(pair=True)
+    rows = {
+        JOBS: [("a", "north", 3), ("a", "south", 3)],
+        FEES: [("f1", "a", "north", 7), ("f2", "a", "south", 20)],
+        CHECKS: [("x", "a", "north", "ok", "Y"), ("y", "a", "north", "ok", "Y")],
+        LIMITS: ROWS[LIMITS],
+    }
+    c, got = result(known, selected(pair=True), rows)
+    assert got == [(7,)] and "EXISTS" in c.sql
+
+
+def test_a_requested_join_row_count_remains_a_count_of_matches():
+    spec = selected(sibling=True)
+    spec["measures"] = [{"table": JOBS, "aggregation": "count", "label": "Joined rows"}]
+    c, got = result(knowledge(), spec)
+    assert got == [(2,)] and "EXISTS" not in c.sql
+
+
+def test_an_unusable_relation_is_still_refused():
+    known = knowledge()
+    known.joins[1].parent_unique = False
+    with pytest.raises(ResolveError, match=r"path\.invalid"):
+        compile_plan(known, QuerySpec.model_validate(selected(sibling=True)))
+
+
+def test_ineligible_and_empty_rows_do_not_supply_a_fee():
+    for sibling in [False, True]:
+        c, none = result(knowledge(), selected(sibling=sibling), {**ROWS, CHECKS: []})
+        assert "EXISTS" in c.sql and none == [(0, 0)]
+        rows = {**ROWS, FEES: [("f1", "a", None), ("f2", "a", None)]}
+        assert result(knowledge(), selected(sibling=sibling), rows)[1] == [(1, None)]
+
+
+def test_the_joined_row_count_beside_a_sum_is_still_of_the_matches():
+    spec = selected()
+    spec["measures"].append({"table": JOBS, "aggregation": "count", "label": "Rows"})
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [(1, 28, 2)]
+
+
+def test_projecting_an_inspection_preserves_its_own_row():
+    spec = selected(sibling=True)
+    spec["dimensions"] = [
+        {"table": CHECKS, "column": "check", "via": [TESTS], "label": "Inspection"}
+    ]
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and sorted(got) == [("x", 1, 14), ("y", 1, 14)]
+
+
+def test_a_check_can_be_missing_under_a_negative_or_null_condition():
+    rows = {**ROWS, CHECKS: [("x", "a", "ok", "Y"), ("z", "c", None, "N")]}
+    for op, value, expected in [("is null", "", (1, 100)), ("!=", "Y", (2, 400))]:
+        spec = selected(sibling=True)
+        own, signed, _ = spec["filters"]
+        spec["filters"] = [own, dict(signed, op=op, value=value)]
+        c, got = result(knowledge(), spec, rows)
+        assert "EXISTS" not in c.sql and got == [expected]
+
+
+def test_a_disjunction_between_passing_the_job_and_the_check_is_left_alone():
+    spec = selected(sibling=True)
+    own, signed, _ = spec["filters"]
+    spec["filters"] = [{"any_of": [own, signed]}]
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [(4, 578)]
+
+
+def test_the_conditions_can_be_a_conjunction_on_one_record():
+    spec = selected()
+    own, signed, score = spec["filters"]
+    level = {"table": CHECKS, "column": "level", "via": [TESTS], "op": "=", "value": "ok"}
+    spec["filters"] = [own, {"all_of": [signed, level]}, score]
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" in c.sql and got == [(1, 14)]
+
+
+def test_no_explicit_relationship_leaves_the_join_in_place():
+    spec = selected()
+    own, signed, _ = spec["filters"]
+    spec["filters"] = [own, dict(signed, via=[])]
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [(3, 428)]
+
+
+def test_an_amount_read_on_the_condition_branch_counts_the_rows_it_read():
+    spec = selected(sibling=True)
+    number = {"table": LIMITS, "column": "hi", "via": [TESTS, READS]}
+    spec["measures"][1]["expression"] = {"column": number}
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [(1, 16)]
+
+
+@pytest.mark.parametrize("table_id", [JOBS, FEES, CHECKS, LIMITS])
+def test_missing_key_evidence_keeps_the_ordinary_read(table_id):
+    known = knowledge()
+    known.table(table_id).key_verified = False
+    c, got = result(known, selected(sibling=True))
+    assert "EXISTS" not in c.sql and got == [(1, 28)]
+
+
+def test_a_lookup_on_a_verified_key_is_left_alone():
+    known = knowledge()
+    known.table(CHECKS).key_columns = ["job"]
+    rows = {**ROWS, CHECKS: [("x", "a", "ok", "Y")]}
+    c, got = result(known, selected(), rows)
+    assert "EXISTS" not in c.sql and got == [(1, 14)]
+
+
+def test_the_lookup_does_not_acquire_a_new_filter_from_a_separate_read():
+    known = knowledge()
+    known.table(CHECKS).columns.append(
+        column("training", "string", "code", excludes_rows_when="Y", exclusion_scope="row")
+    )
+    rows = {**ROWS, CHECKS: [("x", "a", "ok", "Y", "Y")]}
+    c, got = result(known, selected(), rows)
+    assert "EXISTS" not in c.sql and got == [(1, 14)]
+
+
+def test_original_hidden_rules_are_applied_to_the_amounts_only():
+    known = knowledge()
+    known.table(FEES).columns.append(
+        column("withdrawn", "string", "code", excludes_rows_when="Y", exclusion_scope="row")
+    )
+    rows = {**ROWS, FEES: [("f1", "a", 7, "N"), ("f2", "a", 7, "Y")]}
+    scope = DataScope(denied_columns=frozenset({f"{FEES}.withdrawn"}))
+    c = compile_plan(visible(known, scope), QuerySpec.model_validate(selected()))
+    assert guard_sql(c.checked_sql, source_columns(known), scope) == set(ROWS)
+    assert "EXISTS" in c.sql and "withdrawn" in c.sql
+    assert "EXISTS" in c.checked_sql and "withdrawn" not in c.checked_sql
+    with loaded(known, rows) as db:
+        assert _ran(db, c.sql) == [(1, 7)]
+
+
+@pytest.mark.parametrize("blocked", [f"{CHECKS}.job", f"{LIMITS}.lo", f"{CHECKS}.level"])
+def test_the_related_columns_must_be_available(blocked):
+    known, spec = knowledge(), QuerySpec.model_validate(selected())
+    scope = DataScope(denied_columns=frozenset({blocked}))
+    with pytest.raises(PlanRefusal):
+        compile_plan(visible(known, scope), spec)
+    sql = compile_plan(known, spec).sql
+    with pytest.raises(Refused):
+        guard_sql(sql, source_columns(known), scope)
+
+
+@pytest.mark.parametrize("allowed,total", [("x", 14), ("s", 0)])
+def test_a_row_outside_a_members_access_cannot_qualify_a_job(allowed, total):
+    known = knowledge()
+    # Only the outbound references in this project. A cycle fences these tables out.
+    known.joins.pop()
+    rows = (RowScope(values=frozenset({allowed}), table=CHECKS, column="check"),)
+    scope = DataScope(rows=rows)
+    sql = compile_plan(visible(known, scope), QuerySpec.model_validate(selected())).sql
+    locations = {t.id: (t.database, t.name) for t in known.tables}
+    held, fenced = restrictions(known, rows)
+    assert "EXISTS" in sql and not fenced
+    guarded = restricted_sql(sql, locations, held)
+    with loaded(known, ROWS) as db:
+        assert _ran(db, guarded) == [(int(total > 0), total)]
+
+
+def test_naming_only_the_last_step_does_not_name_the_qualifying_relationship():
+    spec = selected(sibling=True)
+    own, _, score = spec["filters"]
+    difference = score["compared"]["expression"]["applied"]["of"]
+    for side in ("left", "right"):
+        difference[side]["column"]["via"] = [READS]
+    spec["filters"] = [own, score]
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [(2, 128)]
+
+
+def test_a_condition_on_the_relationship_is_preserved():
+    known = knowledge()
+    known.joins[1].parent_conditions = [("signed", "Y")]
+    spec = selected(sibling=True)
+    del spec["filters"][1]
+    c, got = result(known, spec)
+    assert "EXISTS" not in c.sql and got == [(1, 28)]
+
+
+def test_no_measured_uniqueness_or_another_unique_key_leave_the_join_alone():
+    for change in ("unmeasured", "unique"):
+        known = knowledge()
+        if change == "unmeasured":
+            known.joins[1].parent_unique = None
+        else:
+            known.table(CHECKS).unique_sets = [["job"]]
+        c = compile_plan(known, QuerySpec.model_validate(selected()))
+        assert "EXISTS" not in c.sql
+
+
+def test_a_comparison_requiring_the_job_and_the_check_cannot_move_inside():
+    spec = selected(sibling=True)
+    difference = spec["filters"][2]["compared"]["expression"]["applied"]["of"]
+    difference["left"] = {"column": {"table": JOBS, "column": "age"}}
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [(0, 0)]
+
+
+def test_a_sum_with_no_declared_grain_uses_its_existing_join():
+    spec = selected(sibling=True)
+    spec["measures"] = spec["measures"][1:]
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [(28,)]
+
+
+def test_dates_in_either_read_keep_their_original_scope():
+    for table_id, via in [(JOBS, []), (CHECKS, [TESTS])]:
+        spec, known = selected(sibling=True), knowledge()
+        known.table(table_id).columns.append(column("started", "date", "time"))
+        spec["filters"].append(
+            {"table": table_id, "column": "started", "op": ">", "value": "2025-04-01", "via": via}
+        )
+        c = compile_plan(known, QuerySpec.model_validate(spec))
+        assert "EXISTS" not in c.sql and "2025-04-01" in c.sql
+
+
+def test_snapshots_stay_on_the_partition_the_join_requires():
+    known = knowledge()
+    checks = known.table(CHECKS)
+    checks.role = "snapshot"
+    checks.columns.append(column("day", "date", "time", partition_key=True))
+    checks.temporal_partition_keys = ["day"]
+    checks.latest_partition = {"day": "2025-03-01"}
+    c = compile_plan(known, QuerySpec.model_validate(selected(sibling=True)))
+    assert "EXISTS" not in c.sql and "2025-03-01" in c.sql
+
+
+@pytest.mark.parametrize(
+    "op,threshold,expected",
+    [("<", 8, (2, 114)), ("<=", 7, (2, 114)), (">=", 7, (1, 14))],
+)
+def test_thresholds_on_a_signed_check(op, threshold, expected):
+    spec = selected()
+    spec["filters"][1].update(op="in", value=["Y"])
+    spec["filters"][2]["compared"].update(op=op, value=threshold)
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" in c.sql and got == [expected]
+
+
+def test_both_columns_compared_are_on_the_matching_row():
+    spec = selected()
+    difference = spec["filters"][2]["compared"]["expression"]["applied"]["of"]
+    spec["filters"][2] = {
+        "compared": {"expression": difference["right"], "op": ">", "other": difference["left"]}
+    }
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" in c.sql and got == [(2, 114)]
+
+
+def test_a_partial_subject_key_cannot_establish_which_job_passed():
+    known = knowledge(pair=True)
+    known.joins[1].pairs = [("job", "job")]
+    c = compile_plan(known, QuerySpec.model_validate(selected(pair=True)))
+    assert "EXISTS" not in c.sql
+
+
+def test_a_parent_in_the_comparison_must_be_read_by_its_key():
+    known = knowledge()
+    known.joins[2].parent_unique = None
+    c, got = result(known, selected())
+    assert "EXISTS" not in c.sql and got == [(1, 28)]
+
+
+def test_an_unrecognised_part_of_a_number_keeps_the_whole_test_on_the_join():
+    spec = selected()
+    difference = spec["filters"][2]["compared"]["expression"]["applied"]["of"]
+    difference["left"] = {"applied": {"name": "ln", "of": difference["left"]}}
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [(1, 28)]
+
+
+def test_different_ways_of_counting_fees_are_left_to_the_existing_plan():
+    for extra in [
+        {"when_missing": "unknown"},
+        {"filters": [{"table": FEES, "column": "amount", "op": ">", "value": "0"}]},
+        {"table": FEES, "aggregation": "sum", "column": "amount"},
+    ]:
+        spec = selected()
+        if "column" in extra:
+            del spec["measures"][1]["metric"]
+        spec["measures"][1].update(extra)
+        c, got = result(knowledge(), spec)
+        assert "EXISTS" not in c.sql and got == [(1, 28)]
+
+
+def test_a_second_independent_sum_does_not_share_the_rewrite():
+    spec = selected(sibling=True)
+    spec["measures"].append({"metric": TOTAL.id, "label": "Other"})
+    c = compile_plan(knowledge(), QuerySpec.model_validate(spec))
+    assert "EXISTS" not in c.sql
+
+
+@pytest.mark.parametrize("change", ["implicit", "multiple", "unknown"])
+def test_a_sibling_amount_requires_its_own_explicit_one_to_one_role(change):
+    spec, known = selected(sibling=True), knowledge()
+    if change == "implicit":
+        spec["measures"][1]["expression"]["column"]["via"] = []
+    elif change == "multiple":
+        known.joins[-1].cardinality = "N:1"
+    else:
+        known.joins[-1].parent_unique = None
+    c, got = result(known, spec)
+    assert "EXISTS" not in c.sql and got == [(1, 28)]
+
+
+def test_a_path_returning_to_the_start_is_left_to_the_join():
+    known = knowledge()
+    back = join(CHECKS, JOBS, ("job", "job"))
+    back.id = "back"
+    back.parent_unique = True
+    known.joins.append(back)
+    spec = selected(sibling=True)
+    spec["filters"] = [dict(spec["filters"][0], via=[TESTS, back.id])]
+    c = compile_plan(known, QuerySpec.model_validate(spec))
+    assert "EXISTS" not in c.sql
+
+
+def test_a_registered_total_requires_a_verified_record_key():
+    known = knowledge()
+    known.table(FEES).key_verified = False
+    c, got = result(known, selected())
+    assert "EXISTS" not in c.sql and got == [(1, 28)]
+
+
+def test_a_placeholder_must_not_turn_a_join_key_into_an_alternative_identifier():
+    known = knowledge()
+    known.table(CHECKS).row_identities = [RowIdentity(column="job", marker="a", instead="check")]
+    c, got = result(known, selected(sibling=True))
+    assert "EXISTS" not in c.sql and got == [(1, 28)]
+
+
+def test_only_the_selected_relationship_can_qualify_a_job():
+    known = knowledge()
+    known.table(CHECKS).columns.append(column("other", "string", "identifier"))
+    other = join(JOBS, CHECKS, ("job", "other"))
+    other.id, other.cardinality, other.parent_unique = "also_checks", "1:1", True
+    known.joins.append(other)
+    rows = {**ROWS, CHECKS: [("x", "a", "ok", "Y", "b"), ("y", "a", "ok", "Y", "b")]}
+    spec = selected(sibling=True)
+    spec["filters"] = spec["filters"][:2]
+    for role, expected in [(TESTS, 14), (other.id, 100)]:
+        spec["filters"][1]["via"] = [role]
+        c, got = result(known, spec, rows)
+        assert "EXISTS" in c.sql and got == [(1, expected)]
+    spec["filters"][1]["via"] = []
+    with pytest.raises(ResolveError, match=r"path\.ambiguous"):
+        compile_plan(known, QuerySpec.model_validate(spec))

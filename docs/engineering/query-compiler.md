@@ -226,6 +226,14 @@ The compiler applies rank, top, offset and display limits at their declared stag
 
 When a follow-up asks for a subset of a displayed top list, the previous order and limit select the input rows before the new filter is applied. If the user asks for a new top list among records meeting a revised condition, that condition applies before ranking.
 
+### Related records that qualify a sum
+
+A job may qualify for billing if it has a signed inspection that passed a threshold. One inspection must satisfy both conditions. Two qualifying inspections still leave each fee payable once. If two fees each cost 7, the sum is 14.
+
+After binding, [qualifying.py](../../packages/core/query/plan/qualifying.py) can represent that test with a single correlated `EXISTS` per aggregate (`rows_in.qualifying`, D8a). The filter must name a path from the subject’s full verified key to a reference outside the inspected table’s verified keys. A previous observation of one match per subject can become stale. Every part of a multi-table answer must reach the same reference and apply the same tests. Conditions on the inspection and its own parents stay together. The compiler still checks the specified paths, the source rules and the columns the person can read.
+
+This applies to one scalar registered sum on its own records, or to a sum of a single column reached by a separate explicit one-to-one relationship alongside a distinct count of the subject’s key. Additional measures may count distinct local columns. The ordinary plan remains in use for counts of matches, grouping by inspection, negative or mixed conditions on inspections, periods, partitioned or conditioned relationships, and cases where reading inspections independently would apply extra exclusion rules. A relationship that cannot be validated still fails during binding.
+
 ### Rows written again
 
 A document may say that several rows of a table are one thing written again. That rule is read and measured when the document is analysed ([sources and documents](./sources-and-documents.md)), and [repeated_rows.py](../../packages/core/query/repeated_rows.py) puts it on a spec after the spec has compiled as its writer wrote it. The condition is `any_of` of `one_row` and of the row naming no such thing, since a sheet with no number is a copy of nothing. The row of the least key is taken, because the rows are alike in the rest. A rule of rows that say themselves that they repeat is the complement of that condition instead.

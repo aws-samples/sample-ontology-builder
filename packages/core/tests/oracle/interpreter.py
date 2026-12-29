@@ -221,6 +221,13 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # own conditions say days (D71) of another of the table's own dates and none of that one, which
 # rows they are is said by those days: they are read as in a question of no period.
 # The counted table may be the other one too: whose its own rows are is D66's.
+# D8a (definition table rows_in.qualifying) A scalar sum over a registered record, or an
+# amount reached independently by a 1:1 path beside a distinct count of the subject key,
+# can ask which subjects have a related record passing a test. Each sum input contributes
+# once if any one related record satisfies all the tests together. Two equal inputs both
+# contribute. A count of matches and a breakdown of the related records retain their joins.
+# test_qualifying_differential compares against a loop over all those records, including
+# repeated references that an N:1 dictionary would collapse.
 # D9 (decided, §2.3 coverage and buckets) The calendar of a time bucket dimension, with
 # fill or not: every bucket of the question's period; with no period, every bucket of
 # the range the figures' tables cover (earliest_partition to the newest day; not known:

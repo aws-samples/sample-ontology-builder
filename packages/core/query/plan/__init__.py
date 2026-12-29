@@ -55,6 +55,7 @@ from core.query.plan.nodes import (
     walk,
 )
 from core.query.plan.periods import LOCAL_ZONE, today
+from core.query.plan.qualifying import qualifying_rows
 from core.query.plan.render import derive_notes, describe, explain_text
 from core.query.plan.repeats import counted_once
 from core.query.plan.resolve import resolve
@@ -295,6 +296,8 @@ def compile_plan(
     elif bound.steps:
         plan = plan_funnel(bound)
     else:
+        if not members:
+            bound = qualifying_rows(view, spec, bound)
         plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
     if members:
         plan = with_members(plan, members, snapshot)
