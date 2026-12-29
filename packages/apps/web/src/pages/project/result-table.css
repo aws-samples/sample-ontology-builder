@@ -130,6 +130,13 @@
   color: var(--ink);
 }
 
+/* The digits a number lacks for its point to stand under the others' (decimal-point.ts): the
+   room they would take, seen by no one, read by no one and copied with nothing. */
+.result-table td[data-lacks]::after {
+  content: attr(data-lacks);
+  visibility: hidden;
+}
+
 .result-table tbody tr:nth-child(even) td {
   background: rgb(var(--shine-rgb) / 2.5%);
 }
