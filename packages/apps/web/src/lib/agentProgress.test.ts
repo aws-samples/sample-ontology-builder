@@ -168,3 +168,32 @@ test('narration lines accumulate in order, a replayed line kept once', () => {
   expect(live.narration?.map((l) => l.sequence)).toEqual([1, 2]);
   expect(live.ready).toEqual([]);
 });
+
+test('a working signal updates liveness only, including while the writer is silent', async () => {
+  const question = { id: 'turn', conversation_id: 'c', status: 'running' } as Question;
+  const events = [
+    progressEvent(1, 'interpreting_question', 'SQL 작성'),
+    { type: 'working' },
+    { type: 'done', question_id: 'turn' },
+  ];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(''), {
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+    ),
+  );
+  const updates: LiveTurn[] = [];
+  await resumeAgent('p', question, {
+    changed: vi.fn(),
+    ended: vi.fn(),
+    live: (event) =>
+      updates.push(advanceLive(updates.at(-1), event, updates.length ? 16_000 : 1000)),
+  });
+  expect(updates).toHaveLength(2);
+  expect(updates[1]).toEqual({ ...updates[0], signalAt: 16_000 });
+  expect(updates[1].receivedAt).toBe(1000);
+  expect(stepMs(updates[1].progress!, updates[1].receivedAt, 23_000)).toBe(23_200);
+});

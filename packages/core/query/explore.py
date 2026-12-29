@@ -40,6 +40,7 @@ from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.prompts import text
+from core.query import path_progress
 from core.query.context import estimated_tokens
 from core.query.default_filter import required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
@@ -398,6 +399,10 @@ class Explorer:
             return None
         return max(0, int(self.scan_bytes * self.limits.scan_share) - self.scanned)
 
+    def read_count(self) -> int:
+        """Only completed intermediate reads, never refusals, failures or schema lookups."""
+        return sum(look.status == "read" for look in self.looks)
+
     def _read(self, jobs: list[_Job]) -> list[tuple[str, bool]]:
         """Each look run, all at once, and what the model is told of it."""
         if not jobs:
@@ -418,6 +423,7 @@ class Explorer:
             job.looked.ms = int((time.monotonic() - started) * 1000)
             return found
 
+        path_progress.doing("direct_explore", read=self.read_count(), running=len(jobs))
         with ThreadPoolExecutor(max_workers=len(jobs), thread_name_prefix="look") as pool:
             running = [pool.submit(copy_context().run, read, job) for job in jobs]
             found = [r.result() for r in running]
@@ -499,6 +505,8 @@ class Explorer:
         """Whether the data holds each of `premises` now (held_now), within what the
         question may still scan; one answered for it already is not asked again."""
         new = {p.check: p for p in premises if p.check not in self._checked}
+        if new:
+            path_progress.doing("direct_check", read=self.read_count())
         held, scanned = held_now(
             list(new.values()), self.snapshot, self.question, self._run, self.left()
         )

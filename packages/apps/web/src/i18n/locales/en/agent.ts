@@ -47,6 +47,30 @@ export default {
     conditions_one: '{{count}} condition',
     conditions: '{{count}} conditions',
   },
+  path: {
+    direct_write: { name: 'Writing SQL', lead: 'Preparing SQL for your calculation.' },
+    direct_explore: {
+      name: 'Checking data',
+      lead: 'Reading values for the calculation.',
+    },
+    direct_check: {
+      name: 'Assumptions',
+      lead: 'Checking assumptions against the data.',
+    },
+    direct_run: { name: 'Running SQL', lead: 'Running SQL to calculate the result.' },
+    ontop_write: { name: 'Building query', lead: 'Using the relationships in your ontology.' },
+    ontop_translate: { name: 'Translating query', lead: 'Ontop is converting the query to SQL.' },
+    ontop_run: {
+      name: 'Translated SQL',
+      lead: 'Running the SQL translated by Ontop.',
+    },
+    running: 'Queries in progress: {{number}}',
+    completed: 'Intermediate queries completed: {{number}}',
+    stepTime: 'Step {{time}}',
+    totalTime: 'Total {{time}}',
+    quiet: 'Waiting for a signal from the server.',
+    processing: 'Processing your calculation request.',
+  },
   activity: {
     understanding: 'Checking the measures and time period in your question.',
     checking_definition: 'Checking the recorded measure definitions.',

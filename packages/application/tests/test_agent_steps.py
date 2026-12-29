@@ -616,3 +616,67 @@ def test_an_answer_a_later_path_computed_is_never_said_as_the_failed_specs_plan(
         asyncio.run(loop._narrate(fresh, result))
         kinds = [line.kind for line in fresh.narration]
         assert kinds == (["rows"] if engine == "direct" else ["metric", "rows"])
+
+
+@pytest.mark.parametrize("language", ["ko", "en", "ja"])
+def test_path_steps_use_fixed_words_and_keep_old_step_codes(language):
+    turn = a_turn()
+    turn.response_language = language
+    turn.calls = [ToolCall(id="ask", name="ask", arguments={}, status="running")]
+    for path in [
+        "ontop_write",
+        "ontop_translate",
+        "ontop_run",
+        "direct_write",
+        "direct_explore:0:2",
+        "direct_write:2",
+        "direct_check:2",
+        "direct_run:2",
+    ]:
+        stage = path.split("_")[0]
+        assert turn.advance("query", "ask", stage=stage, step=path)
+        assert not turn.advance("query", "ask", stage=stage, step=path)
+    turn.advance("review", "ask", stage="direct", step="review")
+    assert [step.step for step in turn.steps] == [
+        "interpreting_question",
+        "interpreting_question",
+        "running_query",
+        "interpreting_question",
+        "running_query",
+        "interpreting_question",
+        "verifying_result",
+        "running_query",
+        "verifying_result",
+    ]
+    restored = AgentTurn.model_validate_json(turn.model_dump_json())
+    history = progress_event(restored)["history"]
+    assert all(step["finished_at"] for step in history[:-1]) and not history[-1]["finished_at"]
+    assert len({step["text"] for step in history}) == 8
+    assert history[4]["words"] == {"activity": "direct_explore", "running": 2, "reads": 0}
+    assert history[7]["words"] == {"activity": "direct_run", "reads": 2}
+    assert history[-1]["words"] == {}
+
+
+@pytest.mark.parametrize(
+    ("stage", "activity"),
+    [
+        ("queryspec", "direct_run"),
+        ("direct", "ontop_write"),
+        ("direct", "direct_write:0:1"),
+        ("direct", "direct_explore:1:0"),
+        ("direct", "direct_explore:1:2:secret"),
+        ("direct", "direct_write:secret"),
+        ("direct", "direct_write:99999999999"),
+        ("direct", "direct_write:-1"),
+        ("direct", "direct_explore"),
+        ("ontop", "ontop_translate:1"),
+    ],
+)
+def test_no_raw_progress_word_or_count_from_an_unknown_operation(stage, activity):
+    turn = a_turn()
+    turn.calls = [ToolCall(id="ask", name="ask", arguments={}, status="running")]
+    turn.advance("query", "ask", stage=stage, step=activity)
+    result = progress_event(turn)
+    assert result["step"] == "reading_data"
+    assert not result["words"]
+    assert activity not in str(result)

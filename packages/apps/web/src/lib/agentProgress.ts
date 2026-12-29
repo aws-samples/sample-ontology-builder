@@ -66,11 +66,16 @@ export type NarrationEvent = {
 
 export type LiveEvent = ProgressEvent | ResultReadyEvent | CalculationReadyEvent | NarrationEvent;
 
+/** A transport signal has no step or timing of its own. */
+export type LiveUpdate = LiveEvent | { type: 'working'; turn_id: string };
+
 /** A turn as its stream told it: the current step, when it came, and its settled parts. */
 export type LiveTurn = {
   progress?: ProgressEvent;
   /** Client clock when `progress` arrived: elapsed times count on from it, not the server's. */
   receivedAt: number;
+  /** Client clock of the latest transport signal. Does not reset the step clock. */
+  signalAt?: number;
   /** Settled parts in the order they are shown; a part once placed keeps its place. */
   ready: ResultReadyEvent[];
   previews?: CalculationReadyEvent[];
@@ -85,8 +90,9 @@ const EMPTY: LiveTurn = { receivedAt: 0, ready: [] };
  * next). A step replaces the one before it (an older sequence, as a
  * reconnect may replay, is ignored); a part is kept once, by `part_id`, in arrival order.
  */
-export function advanceLive(held: LiveTurn | undefined, event: LiveEvent, now: number): LiveTurn {
+export function advanceLive(held: LiveTurn | undefined, event: LiveUpdate, now: number): LiveTurn {
   const live = held ?? EMPTY;
+  if (event.type === 'working') return { ...live, signalAt: now };
   if (event.type === 'progress') {
     const previous = live.progress;
     if (previous && previous.sequence > event.sequence) return live;

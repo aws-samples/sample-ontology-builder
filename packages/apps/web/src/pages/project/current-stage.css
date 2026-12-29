@@ -9,6 +9,7 @@
 
 .current-stage-content {
   --stage-line: 18px;
+  container-type: inline-size;
   position: relative;
   display: flow-root;
   min-width: 0;
@@ -82,6 +83,20 @@
   color: var(--muted);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* On narrow screens use the existing height of the title row for both clocks. */
+@container (max-width: 390px) {
+  .current-stage-elapsed {
+    display: grid;
+    justify-items: end;
+    line-height: 13px;
+  }
+
+  .current-stage-divider {
+    display: none;
+  }
 }
 
 /* Beneath the name, indented to it: what the stage is checking or has read. */
@@ -217,6 +232,20 @@ button.current-stage-settled:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* When there is no detail, a longer sentence can use both reserved lines. */
+.current-stage-line:only-of-type {
+  height: auto;
+  min-height: var(--stage-line);
+  max-height: calc(2 * var(--stage-line));
+}
+
+.current-stage-line:only-of-type > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
 }
 
 /* The name's slot: one line tall, the old name rolling up out of it as the next rolls in. */

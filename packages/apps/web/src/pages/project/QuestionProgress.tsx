@@ -2,7 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { useNow } from '../../components/useNow';
 import type { Question } from '../../lib/questions';
 import { ThinkingIndicator } from '../../components/ThinkingIndicator';
-import { timeText } from './progress-trace';
+import { queryStep, timeText } from './progress-trace';
+import { questionActivity } from './path-activity';
 
 /** Initial/legacy questions use the same fixed indicator as an agent turn. */
 export function QuestionProgress({
@@ -23,7 +24,7 @@ export function QuestionProgress({
   const activity = label
     ? undefined
     : step
-      ? t(`query.${step}`)
+      ? (questionActivity(t, stage, step)?.name ?? t(`query.${queryStep(step)}`))
       : stage
         ? t('query.interpret')
         : t('phases.understand.title');

@@ -680,3 +680,60 @@ def test_what_a_path_that_did_not_answer_looked_at_stays_with_why():
     # The answer's own path says it on the answer.
     own = given.model_copy(update={"engine": "direct"})
     assert all(f.explored is None for f in _with_looks(own, {"direct": explored}).fallthrough)
+
+
+def test_live_steps_count_successful_intermediate_reads_without_changing_requests_or_sql():
+    from core.query import path_progress
+
+    one = look(REPEATED, "a", why="private explanation")
+    two = look("SELECT COUNT(*) AS n FROM shop.payments", "b")
+    plain, engine = Writer([one, two], [resting(2)]), Engine()
+    expected = ask(plain, engine)
+    writer, watching = Writer([one, two], [resting(2)]), Engine()
+    seen = []
+    with path_progress.hearing(seen.append):
+        actual = ask(writer, watching)
+    assert seen == [
+        "direct_write",
+        "direct_explore:0:2",
+        "direct_write:2",
+        "direct_check:2",
+        "direct_run:2",
+    ]
+    assert writer.sent == plain.sent
+    assert sorted(watching.asked) == sorted(engine.asked)
+    assert actual.rows == expected.rows and actual.tokens == expected.tokens
+    assert actual.scanned_bytes == expected.scanned_bytes
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("SELECT COUNT(*) AS n FROM elsewhere.t", []),
+        ("SELECT CAST(memo AS bigint) AS n FROM shop.payments", ["direct_explore:0:1"]),
+    ],
+)
+def test_neither_a_denied_look_nor_a_failed_one_counts_as_a_successful_read(sql, expected):
+    from core.query import path_progress
+
+    seen = []
+    with path_progress.hearing(seen.append):
+        assert ask(Writer([look(sql)], [record()])).status == "answered"
+    assert seen == ["direct_write", *expected, "direct_write", "direct_run"]
+
+
+def test_the_non_exploring_writer_reports_no_intermediate_query():
+    from core.query import path_progress
+
+    seen = []
+    with path_progress.hearing(seen.append):
+        got = answer_directly(
+            QUESTION,
+            SNAPSHOT,
+            client=Writer([record()]),
+            model_id="m",
+            run_sql=Engine(),
+            today=TODAY,
+        )
+    assert got.status == "answered"
+    assert seen == ["direct_write", "direct_run"]

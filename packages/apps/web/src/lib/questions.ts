@@ -266,7 +266,7 @@ export type Question = {
   response_language?: 'ko' | 'en' | 'ja' | null;
   /** Its asker stopped it while it ran: the answer loop stops at its next path or query. */
   cancel_requested?: boolean;
-  /** While it runs: the path now trying, and its step (empty while a later path runs). */
+  /** While it runs: the path currently being read and its most recent operation. */
   stage?: Engine | '';
   step?: Step | '';
   /** While it runs: the paths tried before the one now trying, that did not answer. */
@@ -331,9 +331,19 @@ export function withheldReason(code: string): 'narrowed' | 'other' {
   return WITHHELD[code] ?? 'other';
 }
 
-/** A path's step: reading the question (again, after a failed reading), querying, reviewing. */
-export type Step =
+export type QueryStep =
   'prepare' | 'search' | 'interpret' | 'retry' | 'data_clock' | 'query' | 'review' | 'evidence';
+
+/** A path's observed work. Direct SQL may include completed reads and the current batch. */
+type DirectStep = 'direct_write' | 'direct_run' | 'direct_check';
+export type Step =
+  | QueryStep
+  | 'ontop_write'
+  | 'ontop_translate'
+  | 'ontop_run'
+  | DirectStep
+  | `${DirectStep}:${number}`
+  | `direct_explore:${number}:${number}`;
 
 export type OntopRun = {
   status: 'running' | 'answered' | 'not_answerable' | 'failed';

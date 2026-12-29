@@ -220,12 +220,21 @@ export function resumeAgent(project: string, question: Question, following: Foll
   };
   following.accepted?.(question);
   state('connecting');
+  let lastSignal = Date.now();
   stream.done = invokeRuntime<AnswerEvent>(
     url,
     runtimeSession('answerer', project),
     { action: 'agent_run', project_id: project, turn_id: question.id },
     (event) => {
       if (stream.state !== 'live') state('live');
+      // A long operation can send only keepalives or a stream of text snapshots.
+      // Tell the clock the stream is alive without manufacturing progress events.
+      const now = Date.now();
+      if (event.type === 'progress') lastSignal = now;
+      else if (event.type === 'working' || now - lastSignal >= 15_000) {
+        lastSignal = now;
+        each((o) => o.live?.({ type: 'working', turn_id: question.id }));
+      }
       if (event.type === 'agent_turn') {
         stream.turn = event.turn;
         each((o) => o.agent?.(event.turn));

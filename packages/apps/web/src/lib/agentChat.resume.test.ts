@@ -80,9 +80,11 @@ function observer() {
     connection: (_q, state) => told.states.push(state),
     live: (event) =>
       told.live.push(
-        event.type === 'result_ready' || event.type === 'calculation_ready'
-          ? event.part_id
-          : `${event.type === 'progress' ? 'p' : 'n'}${event.sequence}`,
+        event.type === 'working'
+          ? 'working'
+          : event.type === 'result_ready' || event.type === 'calculation_ready'
+            ? event.part_id
+            : `${event.type === 'progress' ? 'p' : 'n'}${event.sequence}`,
       ),
   };
   return { following, told };

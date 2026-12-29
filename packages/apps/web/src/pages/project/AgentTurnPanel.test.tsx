@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import i18n from '../../i18n';
 import type { AgentTurn } from '../../lib/agentChat';
+import { sending } from '../../lib/questions';
 import type {
   LiveTurn,
   NarrationEvent,
@@ -270,7 +271,7 @@ test('what was said goes under the step it was said in; the stage view leaves it
   // sentence is its prose, drawn just above the stage, not said again in it.
   const lines = [...stage.querySelectorAll('.current-stage-line')];
   expect(lines.map((line) => line.textContent)).toEqual([
-    '정리한 기준으로 데이터를 조회하고 있습니다.',
+    '요청한 계산을 처리하고 있습니다.',
     '결과 12행을 받았습니다',
   ]);
   const rows = timelineRows(working, live);
@@ -533,4 +534,114 @@ test('a reopened turn places its stored lines under their steps by when they wer
   expect(rows[0]).toHaveTextContent('합계로 보겠습니다.');
   expect(rows[1]).toHaveTextContent('결과 3행을 받았습니다');
   expect(rows.map((row) => row.textContent).join(' ')).not.toContain('시간 없는 줄');
+});
+
+function writingProgress(language = 'ko') {
+  const writing = {
+    ...reading,
+    sequence: 3,
+    step: 'interpreting_question',
+    text: 'private text',
+    words: { activity: 'direct_write', reads: 2 },
+  };
+  return told(
+    3,
+    'private text',
+    [
+      done(1, 'interpreting_question', { activity: 'ontop_write' }),
+      done(2, 'interpreting_question', { activity: 'ontop_translate' }),
+      writing,
+    ],
+    { ...writing, language },
+  );
+}
+
+test('the stage uses the answer language, two server clocks and only host counters', async () => {
+  const live = writingProgress();
+  const before = Date.now();
+  live.receivedAt = before - 5000;
+  try {
+    await act(() => i18n.changeLanguage('en'));
+    const { container } = render(
+      <AgentTurnPanel persistent turn={turn} live={live} connection="live" onResume={vi.fn()} />,
+    );
+    const stage = container.querySelector('.current-stage-item')!;
+    expect(stage).toHaveTextContent('SQL 작성');
+    expect(stage).toHaveTextContent('중간 조회 2건 완료');
+    expect(stage).toHaveTextContent(/현재 [78]초 · 전체 1[12]초/);
+    expect(stage).not.toHaveTextContent('private text');
+    expect(screen.getByRole('status')).not.toHaveTextContent('초');
+    expect(i18n.resolvedLanguage).toBe('en');
+    const rows = timelineRows(turn, live);
+    expect(rows[0]).toHaveTextContent('Building query');
+    expect(rows[1]).toHaveTextContent('Translating query');
+    expect(rows[2]).toHaveAttribute('data-state', 'now');
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
+
+test('a quiet stream waits for a signal without inferring a failed query or a new step', () => {
+  const live = writingProgress();
+  live.receivedAt = Date.now() - 40_000;
+  const view = (input: LiveTurn) => (
+    <AgentTurnPanel persistent turn={turn} live={input} connection="live" onResume={vi.fn()} />
+  );
+  const { container, rerender } = render(view(live));
+  expect(screen.getByRole('status')).toHaveTextContent('서버에서 새 신호를 기다리고 있습니다.');
+  expect(container.querySelector('[data-response-sequence]')).toHaveAttribute(
+    'data-response-sequence',
+    '3',
+  );
+  rerender(view({ ...live, signalAt: Date.now() }));
+  expect(screen.getByRole('status')).not.toHaveTextContent('새 신호');
+  expect(screen.getByRole('status')).toHaveTextContent('중간 조회 2건 완료');
+  expect(container.querySelector('[data-response-sequence]')).toHaveAttribute(
+    'data-response-sequence',
+    '3',
+  );
+});
+
+test('path progress is hidden when the caller loses access', () => {
+  const { container } = render(
+    <AgentTurnPanel
+      persistent
+      turn={{ ...turn, withheld: 'access.narrowed' }}
+      live={writingProgress()}
+      onResume={vi.fn()}
+    />,
+  );
+  expect(container).toBeEmptyDOMElement();
+});
+
+test('a remaining question shows its own review without inheriting a settled parent clock or stale signal', () => {
+  const now = Date.now();
+  const parent = {
+    ...turn,
+    created_at: new Date(now - 75000).toISOString(),
+    status: 'completed' as const,
+    finished_at: new Date(now - 72000).toISOString(),
+  };
+  const stale = { ...writingProgress(), receivedAt: now - 70000 };
+  const work = {
+    ...sending('Summary', 'c'),
+    stage: 'direct' as const,
+    step: 'review' as const,
+    response_language: 'ko' as const,
+  };
+  const { container } = render(
+    <AgentTurnPanel
+      persistent
+      forceActive
+      turn={parent}
+      workQuestion={work}
+      live={stale}
+      connection="live"
+      onResume={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('조회 결과 확인');
+  expect(container.querySelector('.current-stage-elapsed')).toHaveTextContent(/1분 1[5-9]초/);
+  expect(container).not.toHaveTextContent('새 신호');
+  expect(container).not.toHaveTextContent('SQL 작성');
 });

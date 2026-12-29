@@ -2,7 +2,7 @@ import i18n, { locale } from '../i18n';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import type { Answer, ClarifyReply, Engine, Question, Step } from './questions';
 import type { AgentConnection, AgentTurn } from './agentChat';
-import type { LiveEvent } from './agentProgress';
+import type { LiveEvent, LiveUpdate } from './agentProgress';
 
 // A question asked of the answerer (knoria_answerer), streamed while it is answered: its
 // steps as they happen, then the answer as stored. Mirrors knoria_answerer/stream.py.
@@ -79,7 +79,7 @@ export type Following = {
   accessEpoch?: symbol;
   agent?: (turn: AgentTurn) => void;
   /** An agent turn's current step, or one of its data results settled before its words. */
-  live?: (event: LiveEvent) => void;
+  live?: (event: LiveUpdate) => void;
   connection?: (question: Question, state: AgentConnection) => void;
   /** The question as recorded, the moment the answerer takes it. */
   accepted?: (question: Question) => void;

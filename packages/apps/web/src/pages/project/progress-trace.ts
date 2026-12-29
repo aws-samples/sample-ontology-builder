@@ -1,7 +1,8 @@
 import type { TFunction } from 'i18next';
 import type { AgentTurn } from '../../lib/agentChat';
 import { durationSeconds, type LiveTurn, type ProgressStep } from '../../lib/agentProgress';
-import type { Step } from '../../lib/questions';
+import type { QueryStep } from '../../lib/questions';
+import { questionActivity, stepActivity, type PathActivity } from './path-activity';
 
 /**
  * One step of a turn's work as the screen says it, from what its stream or stored turn
@@ -14,6 +15,7 @@ export type TraceStep = {
   /** The server's step code ('' where only a phase was observed). */
   step: string;
   name: string;
+  activity?: PathActivity;
   title: string;
   state: 'done' | 'now' | 'failed';
   atMs?: number;
@@ -70,11 +72,11 @@ type ToolName = typeof toolNames extends Set<infer T> ? T : never;
 type Progress = NonNullable<AgentTurn['progress']>[number];
 type Station = Progress & { name?: ToolName; failed: boolean; count: number };
 
-const queryStep = (step: string): Step =>
+export const queryStep = (step: string): QueryStep =>
   ['prepare', 'search', 'interpret', 'retry', 'data_clock', 'query', 'review', 'evidence'].includes(
     step,
   )
-    ? (step as Step)
+    ? (step as QueryStep)
     : 'interpret';
 
 /** The phases a turn recorded, where no detailed step history reached the screen. */
@@ -100,7 +102,8 @@ function stations(turn: AgentTurn): Station[] {
       previous.call_id === step.call_id &&
       previous.phase === 'query' &&
       step.phase === 'query' &&
-      queryStep(previous.step) === queryStep(step.step)
+      previous.stage === step.stage &&
+      previous.step === step.step
     ) {
       previous.step = step.step;
       continue;
@@ -209,38 +212,56 @@ export function turnTrace(
         last && interrupted ? 'failed' : last && active && !step.finished_at ? 'now' : 'done';
       const known = step.step in FILLED;
       const slot = FILLED[step.step]?.find((s) => s in step.words);
-      const name = known
-        ? t(`steps.${step.step}.${slot ?? 'plain'}` as 'steps.understanding.plain')
-        : step.text;
+      const activity = stepActivity(t, step);
+      const name =
+        activity?.name ??
+        (known
+          ? t(`steps.${step.step}.${slot ?? 'plain'}` as 'steps.understanding.plain')
+          : step.text);
       const started = Date.parse(step.started_at);
       return {
         key: `told:${step.sequence}`,
         step: step.step,
         name,
+        activity,
         title:
           state === 'failed'
             ? t('trace.unfinished', { name })
-            : known
-              ? t(`trace.steps.${step.step}.${state}` as 'trace.steps.understanding.now')
-              : step.text,
+            : activity
+              ? state === 'now'
+                ? activity.description
+                : name
+              : known
+                ? t(`trace.steps.${step.step}.${state}` as 'trace.steps.understanding.now')
+                : step.text,
         state,
         atMs:
           Number.isNaN(started) || Number.isNaN(created)
             ? undefined
             : Math.max(0, started - created),
-        details: [...wordLines(t, step), ...(said.get(index) ?? [])],
+        details: [
+          // The current batch stops being "in progress" as soon as the step
+          // changes. Retain the cumulative read count with the resulting SQL.
+          ...(activity?.detail && (state === 'now' || activity.key === 'direct_run')
+            ? [{ text: activity.detail, source: 'host' as const }]
+            : []),
+          ...wordLines(t, step),
+          ...(said.get(index) ?? []),
+        ],
       };
     });
   }
   const found = stations(turn);
   return found.map((step, index) => {
     const last = index === found.length - 1;
-    const name = observedName(t, step);
+    const activity = questionActivity(t, step.stage, step.step);
+    const name = activity?.name ?? observedName(t, step);
     const state = active && last ? 'now' : step.failed || (interrupted && last) ? 'failed' : 'done';
     return {
       key: `phase:${step.sequence}`,
       step: step.step,
       name,
+      activity,
       title: state === 'failed' ? t('trace.unfinished', { name }) : name,
       state,
       details:
@@ -291,7 +312,7 @@ export const activityKeys = {
   checking_definition: 'activity.checking_definition',
   choosing_service: 'activity.choosing_service',
   reading_documents: 'activity.reading_documents',
-  reading_data: 'activity.running_query',
+  reading_data: 'path.processing',
   waiting_for_data: 'activity.waiting_for_data',
   reviewing_results: 'activity.reviewing_results',
   composing: 'activity.composing',

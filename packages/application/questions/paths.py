@@ -20,7 +20,7 @@ from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import ExpandError, TableAsk, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
-from core.query import given_numbers
+from core.query import given_numbers, path_progress
 from core.query.asked_outputs import (
     UNWRITTEN_FORM,
     labelled,
@@ -269,6 +269,7 @@ def sparql_path(
         repair: tuple[str, str] | None,
         preparation: Preparation | None,
     ) -> PathAnswer:
+        path_progress.doing("ontop_write")
         written, tokens = to_sparql(
             question,
             snapshot,
@@ -428,6 +429,7 @@ def sparql_path(
                 failure_code="ontop.preparation_failed",
                 tokens=tokens,
             )
+        path_progress.doing("ontop_translate")
         translated = translate(project_id, snapshot.version, written.sparql)
         if "sql" not in translated:
             message = translated.get("error", str(translated))
@@ -676,6 +678,7 @@ def sparql_path(
                     failure_code=DEFAULT_UNAPPLIED,
                     tokens=tokens,
                 )
+            path_progress.doing("ontop_run")
             found = read(where, expanded.sql, *([checked] if checked else []))
             if (result_window is None or result_window.kind == "authored") and unproved_cut(
                 expanded.sql, len(found.rows), authored_sql=sql

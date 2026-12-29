@@ -105,6 +105,27 @@ export default {
     period: '기간',
     conditions: '조건 {{count}}개',
   },
+  path: {
+    direct_write: { name: 'SQL 작성', lead: '질문에 맞는 계산식을 SQL로 작성하고 있습니다.' },
+    direct_explore: { name: '중간 조회', lead: '계산에 필요한 값을 먼저 확인하고 있습니다.' },
+    direct_check: {
+      name: '계산 전제 확인',
+      lead: '계산의 가정이 데이터와 맞는지 확인합니다.',
+    },
+    direct_run: { name: 'SQL 실행', lead: '작성한 SQL로 결과를 계산하고 있습니다.' },
+    ontop_write: {
+      name: '온톨로지 질의 작성',
+      lead: '등록된 관계를 따라 질의를 작성하고 있습니다.',
+    },
+    ontop_translate: { name: 'Ontop 변환', lead: 'Ontop이 질의를 SQL로 변환하고 있습니다.' },
+    ontop_run: { name: '변환한 SQL 실행', lead: '변환한 SQL로 결과를 계산하고 있습니다.' },
+    running: '중간 조회 {{number}}건 진행 중',
+    completed: '중간 조회 {{number}}건 완료',
+    stepTime: '현재 {{time}}',
+    totalTime: '전체 {{time}}',
+    quiet: '서버에서 새 신호를 기다리고 있습니다.',
+    processing: '요청한 계산을 처리하고 있습니다.',
+  },
   activity: {
     understanding: '질문의 지표와 기간을 확인합니다.',
     checking_definition: '등록된 지표 정의를 확인합니다.',

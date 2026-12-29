@@ -22,6 +22,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from application.questions import agent_activities
 from application.questions.agent_models import (
     AgentTurn,
     CalculationReady,
@@ -281,6 +282,8 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f\u00a0\u2028\u2029]+")
 
 def text(step: TurnStep, language: str | None) -> str:
     """The step's sentence in `language` (Korean when it has none)."""
+    if phrase := agent_activities.phrase(step.words, language):
+        return phrase
     templates = TEMPLATES[step.step]
     for slot, template in templates.get(language or "ko", templates["ko"]):
         needed = re.findall(r"{(\w+)}", template)
@@ -397,7 +400,12 @@ def step_to(
     now = now or datetime.now(UTC)
     current = turn.steps[-1] if turn.steps else None
     if current is not None and current.finished_at is None:
-        if (current.step, current.call_id) == (code, call_id):
+        # Two different path operations may share the same enclosing step. Each
+        # has its own start time. Ordinary label and split count updates stay in place.
+        same_work = (
+            "activity" not in current.words and "activity" not in (found or {})
+        ) or current.words == found
+        if same_work and (current.step, current.call_id) == (code, call_id):
             merged = {**current.words, **(found or {})}
             if merged == current.words:
                 return False
@@ -424,6 +432,9 @@ def follow(
     call = next((c for c in turn.calls if c.id == call_id), None) if call_id else None
     code = _code(phase, call)
     if call is not None and phase in {"query", "review"}:
+        if activity := agent_activities.observed(stage, step):
+            step_to(turn, activity[0], call_id, activity[1])
+            return
         observed: dict[str, StepCode] = {
             "prepare": "preparing_knowledge",
             "search": "searching_schema",

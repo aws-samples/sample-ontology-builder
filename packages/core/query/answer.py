@@ -37,6 +37,7 @@ from core.query import (
     joined_text,
     other_date,
     own_limits,
+    path_progress,
     period_coverage,
     repeated_rows,
     second_look,
@@ -5796,7 +5797,7 @@ def _cascade(
     # not wait for once it ended, all of them before a stopped or failed question is kept.
     with (
         clarified_outputs(question, first.spec),
-        _Begun(later, question, seen, periods, start_by, lean=lean) as begun,
+        _Begun(later, question, seen, periods, start_by, lean=lean, observer=on_step) as begun,
     ):
         for i, path in enumerate(asking):
             check_stopped(stopped)
@@ -6004,6 +6005,7 @@ def _cascade(
                     and path.engine == "direct"
                     and _none_met(got)
                 ):
+                    step("review")
                     verdict, spent = review(
                         question,
                         {"path": path.engine, "empty_result": True},
@@ -6635,6 +6637,7 @@ class _Begun:
         start_by: float | None,
         *,
         lean: bool = False,
+        observer: path_progress.Observer | None = None,
     ) -> None:
         self._read: set[int] = set()
         self._engines = [path.engine for path in later]
@@ -6644,15 +6647,17 @@ class _Begun:
         self._unwanted = threading.Event()
         answered = threading.Event()
 
-        def run(path: Path) -> tuple[PathAnswer, str, int]:
-            with span("path", path=path.engine) as record:
+        def run(
+            path: Path, tell: path_progress.Observer | None = observer
+        ) -> tuple[PathAnswer, str, int]:
+            with path_progress.hearing(tell), span("path", path=path.engine) as record:
                 ran = _ran(path, question, seen, periods)
                 record["outcome"] = ran[0].status
                 return ran
 
-        def beside(path: Path) -> tuple[PathAnswer, str, int]:
+        def beside(path: Path, tell: path_progress.Observer) -> tuple[PathAnswer, str, int]:
             with unless_unwanted(self._unwanted):
-                ran = run(path)
+                ran = run(path, tell)
             if ran[0].status == "answered":
                 answered.set()
             return ran
@@ -6667,10 +6672,12 @@ class _Begun:
             self._runs = [partial(run, path) for path in later]
             return
         pool = ThreadPoolExecutor(max_workers=len(later) - 1, thread_name_prefix="later-path")
+        self._runs = [partial(ahead, later[0])]
         for i, path in enumerate(later[1:], start=1):
-            self._begun[i] = pool.submit(copy_context().run, beside, path)
+            events = path_progress.Beside(observer)
+            self._begun[i] = pool.submit(copy_context().run, beside, path, events.record)
+            self._runs.append(partial(events.wait, self._begun[i]))
         pool.shutdown(wait=False)
-        self._runs = [partial(ahead, later[0]), *(f.result for f in self._begun.values())]
 
     def add(self, path: Path) -> None:
         """A path asked after these, for what one of them said: run when it is read."""

@@ -5,11 +5,19 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useNow } from '../../components/useNow';
 import { locale } from '../../i18n';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
-import type { LiveTurn } from '../../lib/agentProgress';
+import { stepMs, type LiveTurn } from '../../lib/agentProgress';
+import { questionActivity } from './path-activity';
 import { ThinkingIndicator } from '../../components/ThinkingIndicator';
 import { CurrentCalculation, completedCalculationPlans } from './CurrentCalculation';
 import { CurrentStage, type StageItem } from './CurrentStage';
-import { activityKeys, phaseActivity, timeText, turnTime, turnTrace } from './progress-trace';
+import {
+  activityKeys,
+  phaseActivity,
+  queryStep,
+  timeText,
+  turnTime,
+  turnTrace,
+} from './progress-trace';
 import type { Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import './agent-turn.css';
@@ -49,24 +57,33 @@ export function AgentTurnPanel({
   /** What can be done with the answer, on the row of the settled turn's one line. */
   beside?: ReactNode;
 }) {
-  const { t } = useTranslation('agent');
   const active =
     (forceActive || ['queued', 'running'].includes(turn.status)) && !turn.cancel_requested;
+  const told = workQuestion ? undefined : (turn.progress_detail ?? live?.progress);
+  const language = workQuestion?.response_language ?? told?.language;
+  const lng =
+    active && (language === 'ko' || language === 'ja' || language === 'en') ? language : undefined;
+  const { t } = useTranslation('agent', { lng, useSuspense: false });
   const now = useNow(active);
-  if (turn.withheld) return null;
-  const seconds = Math.max(
-    0,
-    Math.round(
-      ((turn.finished_at ? Date.parse(turn.finished_at) : now) - Date.parse(turn.created_at)) /
-        1000,
-    ),
-  );
+  if (turn.withheld || workQuestion?.withheld) return null;
+  // After a split, a child can still be running when its parent has ended.
+  const endedAt = !workQuestion && turn.finished_at ? Date.parse(turn.finished_at) : now;
+  const seconds = Math.max(0, Math.round((endedAt - Date.parse(turn.created_at)) / 1000));
   const reconnect = active && connection === 'disconnected';
-  const told = turn.progress_detail ?? live?.progress;
-  const currentStep =
-    workQuestion?.step ?? told?.history.at(-1)?.step ?? told?.step ?? turn.progress?.at(-1)?.step;
-  const steps = turnTrace(t, turn, live, active, locale());
-  const current = steps.at(-1);
+  const currentStep = workQuestion
+    ? workQuestion.step
+    : (told?.history.at(-1)?.step ?? told?.step ?? turn.progress?.at(-1)?.step);
+  const steps = turnTrace(t, turn, live, active, lng ?? locale());
+  const current = workQuestion ? undefined : steps.at(-1);
+  const path = awaitingResults
+    ? undefined
+    : workQuestion
+      ? questionActivity(t, workQuestion.stage, workQuestion.step)
+      : current?.activity;
+  // A keepalive proves connectivity only. It never resets a step or advances it.
+  const lastSignal = Math.max(live?.signalAt ?? 0, live?.receivedAt ?? 0);
+  const quiet =
+    !workQuestion && connection === 'live' && lastSignal > 0 && now - lastSignal > 35_000;
   const interrupted = turn.cancel_requested || ['failed', 'cancelled'].includes(turn.status);
   const status = interrupted
     ? turn.cancel_requested || turn.status === 'cancelled'
@@ -102,23 +119,55 @@ export function AgentTurnPanel({
         ? activityKeys[currentStep as keyof typeof activityKeys]
         : (phaseActivity[turn.progress?.at(-1)?.phase as keyof typeof phaseActivity] ??
           'activity.understanding');
-    const description = awaitingResults ? t('work.loadingResults') : t(activity);
-    const name = current?.name ?? t('steps.understanding.plain');
+    const description = awaitingResults
+      ? t('work.loadingResults')
+      : (path?.description ?? t(activity));
+    const name =
+      path?.name ??
+      current?.name ??
+      (workQuestion?.step
+        ? t(`query.${queryStep(workQuestion.step)}`)
+        : t('steps.understanding.plain'));
+    // Count from the server's elapsed values on receipt, not from the difference
+    // between the machine's wall clock and a timestamp from a different clock.
+    const timed =
+      !awaitingResults &&
+      live &&
+      told === live.progress &&
+      told &&
+      !told.finished &&
+      !told.finished_at &&
+      told.turn_id === turn.id;
+    const elapsed = timed
+      ? t('path.stepTime', {
+          time: timeText(t, Math.floor(stepMs(told, live.receivedAt, now) / 1000)),
+        })
+      : timeText(t, seconds);
+    const total = timed
+      ? t('path.totalTime', {
+          time: timeText(
+            t,
+            Math.floor((told.turn_elapsed_ms + Math.max(0, now - live.receivedAt)) / 1000),
+          ),
+        })
+      : undefined;
     // At most two lines beneath the name, each kept to one line: what the stage is for,
     // and the latest it read or a data result reported. What the agent said of this work
     // is its prose, drawn just above the stage (AnswerCard), not said again here.
     const read = (current?.details ?? []).filter((line) => line.source !== 'agent').at(-1);
+    const detail = quiet ? t('path.quiet') : path ? path.detail : read?.text;
     const shown: StageItem = active
       ? {
           kind: 'stage',
-          key: current?.key ?? 'start',
+          key: current?.key ?? path?.key ?? workQuestion?.step ?? 'start',
           state: 'now',
           name,
           lines: [
             { text: description, tone: 'lead' as const },
-            ...(read ? [{ text: read.text }] : []),
+            ...(detail ? [{ text: detail }] : []),
           ],
-          elapsed: timeText(t, seconds),
+          elapsed,
+          total,
         }
       : settled;
     return (
@@ -126,12 +175,17 @@ export function AgentTurnPanel({
         className="agent-turn agent-workspace"
         aria-label={t('work.title')}
         data-active={active || undefined}
+        data-response-operation={active ? path?.key : undefined}
         data-response-step={active ? (currentStep ?? turn.progress?.at(-1)?.step) : undefined}
         data-response-sequence={active ? told?.sequence : undefined}
       >
         <CurrentStage
           shown={shown}
-          announce={shown.kind === 'stage' ? `${name} · ${description}` : settled.text}
+          announce={
+            shown.kind === 'stage'
+              ? [name, description, ...(quiet || path ? [detail] : [])].filter(Boolean).join(' · ')
+              : settled.text
+          }
           beside={beside}
         />
         {active && previewContent && <CheckedCalculations>{previewContent}</CheckedCalculations>}
@@ -150,13 +204,17 @@ export function AgentTurnPanel({
       {active ? (
         <>
           <ThinkingIndicator
-            activity={current?.name}
-            detail={current?.details.find((line) => line.source === 'read')?.text}
+            activity={path?.name ?? current?.name}
+            detail={
+              quiet
+                ? t('path.quiet')
+                : (path?.detail ?? current?.details.find((line) => line.source === 'read')?.text)
+            }
             elapsed={seconds >= 8 ? timeText(t, seconds) : undefined}
           />
-          {currentStep && currentStep in activityKeys && (
+          {(path || (currentStep && currentStep in activityKeys)) && (
             <p className="agent-work-note" aria-live="polite" aria-atomic="true">
-              {t(activityKeys[currentStep as keyof typeof activityKeys])}
+              {path?.description ?? t(activityKeys[currentStep as keyof typeof activityKeys])}
             </p>
           )}
           <CurrentCalculation plans={turn.current_plans ?? []} />

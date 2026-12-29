@@ -17,6 +17,8 @@ export type StageItem =
       /** At most two, each kept to one line. */
       lines: { text: string; tone?: 'lead' | 'said' }[];
       elapsed?: string;
+      /** When the server timed this step, the turn clock is shown separately. */
+      total?: string;
     }
   | {
       kind: 'settled';
@@ -192,7 +194,13 @@ export function CurrentStage({
                   </span>
                   {view.elapsed && (
                     <small className="current-stage-elapsed" aria-hidden="true">
-                      {view.elapsed}
+                      <span>{view.elapsed}</span>
+                      {view.total && (
+                        <>
+                          <span className="current-stage-divider"> · </span>
+                          <span>{view.total}</span>
+                        </>
+                      )}
                     </small>
                   )}
                 </div>

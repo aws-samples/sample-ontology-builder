@@ -418,3 +418,19 @@ def test_sparql_metadata_repair_reuses_one_preparation(database, monkeypatch, po
     assert len(prepared) == 1 and len(translated_queries) == 2
     assert translated_queries[0] == translated_queries[1]
     assert len(received) == len(executed) == 1
+
+
+def test_ontop_progress_only_marks_operations_reached(database, monkeypatch):
+    from core.query import path_progress
+
+    seen = []
+    with path_progress.hearing(seen.append):
+        actual = run_path(monkeypatch, database, translated)
+    assert actual[0].status == "answered"
+    assert seen == ["ontop_write", "ontop_translate", "ontop_run"]
+
+    seen.clear()
+    with path_progress.hearing(seen.append):
+        refused = run_path(monkeypatch, database, lambda *_: {"error": "private body"})
+    assert refused[0].status != "answered"
+    assert seen == ["ontop_write", "ontop_translate"]

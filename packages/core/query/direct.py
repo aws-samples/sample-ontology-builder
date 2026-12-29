@@ -66,7 +66,7 @@ from core.knowledge.sql import (
     with_row_rules,
 )
 from core.prompts import text, without
-from core.query import blank_figures, empty_items, given_numbers, uncounted_unread
+from core.query import blank_figures, empty_items, given_numbers, path_progress, uncounted_unread
 from core.query.asked_outputs import (
     OUTPUTS_FIELD,
     UNSHOWN_SAID,
@@ -819,6 +819,7 @@ def write_sql(
             explorer.talk.begin(messages)
         return _explored(explorer, client, model_id, system, lean=lean)
     tool = with_edit_fields(tool_spec(), SqlEdit)
+    path_progress.doing("direct_write")
     response, spent = one_call(
         partial(converse_within, client, "direct"),
         {
@@ -884,6 +885,7 @@ def _explored(
         # What it is told next has room in the prompt, its own turn beside it.
         explorer.room = TARGET_TOKENS - ROOM_KEPT - estimated_tokens(prompt_text(request))
         try:
+            path_progress.doing("direct_write", read=explorer.read_count())
             response = _waited(explorer.client or client, client, request)
         except (ContextTooLarge, ModelBusy) as error:
             raise DirectError(str(error), error.code, spent) from error
@@ -1566,6 +1568,7 @@ def _answer_once(
             if why := unmet(explorer.held):
                 premise_told = True
                 raise PremiseUnmet(why)
+            path_progress.doing("direct_run", read=explorer.read_count())
             queried = run_sql(base, sql, **explorer.options())
             scanned_bytes += queried.scanned_bytes
             if (window is None or window.kind == "authored") and unproved_cut(
