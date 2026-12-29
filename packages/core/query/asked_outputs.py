@@ -170,11 +170,14 @@ def joins_as_asked(output: AskedOutput, written: str) -> bool:
 
 
 def _at(columns: Sequence[str], name: str) -> int | None:
-    """The position of the output named `name` (as SQL reads an unquoted name: its case
-    aside), None when none or more than one is."""
-    wanted = name.strip().casefold()
-    found = [i for i, c in enumerate(columns) if c.casefold() == wanted]
-    return found[0] if wanted and len(found) == 1 else None
+    """The position of the output named `name`, as SQL reads a name written without quotation
+    marks: its case aside, and where none is written so, the space around it. None when none or
+    more than one is: " a " and "A" are two outputs."""
+    alike = [i for i, c in enumerate(columns) if c.casefold() == name.casefold()]
+    if name not in columns:
+        wanted = name.strip().casefold()
+        alike = [i for i, c in enumerate(columns) if c.strip().casefold() == wanted]
+    return alike[0] if name.strip() and len(alike) == 1 else None
 
 
 def _object(value: str) -> dict[str, object] | None:
@@ -192,14 +195,15 @@ def _json_list(value: str) -> bool:
         return False
 
 
-def _unjoined(output: AskedOutput, kind: str, held: list[str], joined: JoinedBy) -> Why | None:
+def _unjoined(
+    output: AskedOutput, name: str, kind: str, held: list[str], joined: JoinedBy
+) -> Why | None:
     """Why the column does not hold the values joined into one text by the separator
     asked; None when it does, or when neither its type, its values nor its query tell."""
     if kind and not kind.startswith(_TEXT_TYPES):
         return "form"  # JSON, the engine's array, a map: never text joined
     if not kind and held and all(_json_list(v) or _object(v) is not None for v in held):
         return "form"
-    name = output.column.strip().casefold()
     if name not in joined:
         return None
     by = joined[name]
@@ -208,16 +212,19 @@ def _unjoined(output: AskedOutput, kind: str, held: list[str], joined: JoinedBy)
     return None if joins_as_asked(output, by) else "separator"
 
 
-def _why(output: AskedOutput, type_: str, values: list[str], joined: JoinedBy) -> Why | None:
-    """Why the column does not hold `output` in its form; None when it does, or when
-    neither its type, its values nor its query tell (no rows, no type, not read)."""
+def _why(
+    output: AskedOutput, name: str, type_: str, values: list[str], joined: JoinedBy
+) -> Why | None:
+    """Why the column (`name`: as its query writes it, casefolded) does not hold `output` in
+    its form; None when it does, or when neither its type, its values nor its query tell (no
+    rows, no type, not read)."""
     if output.form == "value":
         return None
     kind = type_.strip().lower()
     held = [v.strip() for v in values]
     if output.form == "joined":
-        return _unjoined(output, kind, held, joined)
-    if joined.get(output.column.strip().casefold()) is not None:
+        return _unjoined(output, name, kind, held, joined)
+    if joined.get(name) is not None:
         # Its query joins the values into one text where one JSON value was asked.
         return "form"
     if output.form == "list":
@@ -272,9 +279,10 @@ def unshown(
             continue
         type_ = types[at] if typed else ""
         values = [r[at] for r in rows if at < len(r) and r[at] is not None]
-        why = _why(output, type_, [str(v) for v in values], read)
+        name = columns[at].casefold()
+        why = _why(output, name, type_, [str(v) for v in values], read)
         if why is not None:
-            by = read.get(output.column.strip().casefold()) if why == "separator" else None
+            by = read.get(name) if why == "separator" else None
             found.append(Unshown(output, why, type_, by or ""))
     return found
 

@@ -37,9 +37,9 @@ def full_sql(answer: Answer) -> str | None:
             return None
     elif limit is None:
         return answer.sql
-    elif answer.total_rows is None:
+    elif answer.total_rows is None or answer.total_rows <= len(answer.rows):
         # A later path's SQL is stored as it ran, under its runner's cap (scoped_sql.later_sql).
-        # Only rows counted past that cap prove the screen alone cut them: a limit its writer
+        # Only rows counted past those shown prove the screen alone cut them: a limit its writer
         # wrote, or the newest rows chosen inside it, is never counted (answer._later_counter).
         return None
     if limit is None or str(limit.expression) not in {str(ROWS_SHOWN), str(ROWS_SHOWN + 1)}:

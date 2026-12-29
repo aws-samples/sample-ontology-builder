@@ -121,6 +121,10 @@ def test_check_verdict_transitions_do_not_require_comparable_digests(before, aft
         (" LIMIT 1001", 1100, "SELECT a FROM dw.t ORDER BY a"),
         # Not counted: its writer's own limit, the newest rows chosen inside it, a count failed.
         (" LIMIT 1001", None, None),
+        # Said to be no more than the row shown: a record that counts nothing past it.
+        (" LIMIT 1001", 1, None),
+        (" LIMIT 1001", 0, None),
+        (" LIMIT 1001", 2, "SELECT a FROM dw.t ORDER BY a"),
         (" LIMIT 500", 1100, None),
         ("", None, "SELECT a FROM dw.t ORDER BY a"),
     ],

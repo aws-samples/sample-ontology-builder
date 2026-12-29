@@ -9,7 +9,7 @@ from test_asked_outputs import _through, out
 from test_display_outputs import authored, get
 
 from core.query.answer import Answer
-from core.query.asked_outputs import AskedOutput, asked_at
+from core.query.asked_outputs import AskedOutput, asked_at, unshown
 
 COLUMNS = ["Station", "Batch", "Measured", "Share"]
 
@@ -37,6 +37,32 @@ def test_one_left_out_and_said_so_leaves_the_rest_known():
     assert asked_at([out("the share", "Share"), needs], COLUMNS) == [3]
     twice = ["Station", "station", "Measured"]
     assert asked_at([out("the station", "Station"), out("it", "Measured")], twice) == []
+
+
+@pytest.mark.parametrize(
+    ("columns", "asked", "at"),
+    [
+        ([" a ", "A"], " a ", [0]),  # two names, each as it is written
+        ([" a ", "A"], "A", [1]),
+        ([" a ", "A"], "a", []),  # either of them
+        ([" a ", "b"], "A", [0]),
+        (["a", "A", "b"], "a", []),  # one name to SQL, whichever is written
+        ([" ", "b"], " ", []),
+    ],
+)
+def test_two_columns_told_apart_by_a_space_are_two(columns, asked, at):
+    """SELECT 10 AS " a ", 99 AS "A": the first was asked and the second pointed at."""
+    assert asked_at([out("the amount", asked)], columns) == at
+
+
+def test_the_form_of_a_column_is_read_of_that_column():
+    joined = {" a ": ", ", "a": None}
+    for column, why in ((" a ", []), ("A", ["form"])):
+        asked = [out("the names", column, "joined", separator=",")]
+        missed = unshown(asked, [" a ", "A"], ("varchar", "varchar"), [["x, y", "x"]], joined)
+        assert [u.why for u in missed] == why
+    [other] = unshown([out("the names", " a ", "joined", separator=";")], [" a "], (), (), joined)
+    assert (other.why, other.by) == ("separator", ", ")
 
 
 def _asking(*columns):
