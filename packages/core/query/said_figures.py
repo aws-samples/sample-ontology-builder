@@ -452,7 +452,7 @@ def _of_another_row(
             section = bisect_left(cuts, u.start)
             if section_sources[section] and any(t.reference for t in tables):
                 cited[u.start] = sources[section]
-    yield from _written_tables(read, tables, cited)
+    yield from _written_tables(read, tables, cited, text)
     for unit in read:
         if unit.headings or unit.said.lstrip().startswith("|"):
             continue
@@ -692,15 +692,18 @@ def _scope_in(heading: str, question: str) -> bool:
     return bool(phrase) and any(at(i) for i in range(len(words)))
 
 
-def _caption_sources(caption: str, tables: Sequence[Table]) -> set[int]:
-    """A heading can narrow a section which cites several results. Resolve
-    numbered headings without treating their list number as a data condition."""
-    phrases = [
+def _caption_phrases(caption: str) -> list[str]:
+    return [
         caption,
         *re.findall(r"[(\uff08]([^()\uff08\uff09]+)[)\uff09]", caption),
         re.split(r"[:\uff1a]", caption)[-1].strip(),
     ]
-    for phrase in dict.fromkeys(phrases):
+
+
+def _caption_sources(caption: str, tables: Sequence[Table]) -> set[int]:
+    """A heading can narrow a section which cites several results. Resolve
+    numbered headings without treating their list number as a data condition."""
+    for phrase in dict.fromkeys(_caption_phrases(caption)):
         found = {i for i, t in enumerate(tables) if t.question and _scope_in(phrase, t.question)}
         if found and len(found) < len(tables):
             return found
@@ -794,23 +797,97 @@ def _candidates(checks: Sequence[_RowCheck], tables: Sequence[Table]) -> dict[st
     return {"candidates": candidates}
 
 
+def _complete_copy(table: Table, headings: tuple[str, ...], block: Sequence[_Unit]) -> bool:
+    """A single citation settles the rows only for a complete, unchanged table.
+    Allow thousands separators only in numeric columns."""
+    if (
+        not table.whole
+        or not table.question
+        or headings != tuple(table.columns)
+        or len(block) != len(table.rows) + 1
+        or not table_rule(block[0].said)
+    ):
+        return False
+    for line, row in zip(block[1:], table.rows, strict=True):
+        cells = _cells(line.said)
+        if len(cells) != len(headings) or len(row) != len(cells):
+            return False
+        for i, (cell, value) in enumerate(zip(cells, row, strict=True)):
+            if value is not None and cell == str(value).strip():
+                continue
+            if (
+                i not in table.values
+                or not re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?", cell)
+                or cell.replace(",", "") != str(value)
+            ):
+                return False
+    return True
+
+
+def _opposed_caption(caption: str, source: int, tables: Sequence[Table]) -> bool:
+    """Test only explicit conditions. A list number never selects a source."""
+    for separator in (") ", " - ", " \u2013 ", " \u2014 "):
+        prefix, sep, rest = caption.partition(separator)
+        parts = prefix.split()
+        if (
+            sep
+            and parts
+            and parts[-1].isdecimal()
+            and 1 <= int(parts[-1]) <= len(tables)
+            and all(p.isalpha() for p in parts[:-1])
+        ):
+            caption = rest
+            named = _caption_sources(caption, tables)
+            if named:
+                return source not in named
+            break
+    # Change just one explicit inequality, keeping the field and signed
+    # bound fixed. Neither translate comparison words nor guess among filters.
+    question = tables[source].question.replace("≤", "<=").replace("≥", ">=")
+    operators = {"<", ">", "<=", ">="}
+    expected = [w for w in _scope_words(question) if w in operators]
+    if len(expected) != 1:
+        return False
+    for phrase in _caption_phrases(caption):
+        label = _scope_words(phrase.replace("≤", "<=").replace("≥", ">="))
+        comparisons = [i for i, word in enumerate(label) if word in operators]
+        if len(comparisons) != 1:
+            continue
+        at = comparisons[0]
+        if not at or not label[at - 1].isalpha() or label[at] == expected[0]:
+            continue
+        bound = at + 1
+        if bound < len(label) and label[bound] in {"+", "-"}:
+            bound += 1
+        if bound < len(label) and label[bound][0].isdecimal():
+            label[at] = expected[0]
+            if _scope_in(" ".join(label), question):
+                return True
+    return False
+
+
 def _written_tables(
     read: list[_Unit],
     tables: Sequence[Table],
     citations: dict[int, set[int]],
+    text: str,
 ) -> Iterator[Doubt]:
     """Check a Markdown table as a unit. Never choose a new source for each cell."""
-    caption = ""
+    title: _Unit | None = None
     for headings, block in groupby(read, key=lambda u: u.headings):
         units_in_block = list(block)
         if not headings:
             # The non-table line immediately before a Markdown header may
             # identify the scope by a literal condition in the original ask.
-            caption = ""
+            title = None
             if len(units_in_block) > 1 and "|" in units_in_block[-1].said:
-                line = units_in_block[-2].said
-                if "|" not in line and len(line) <= 240:
-                    caption = _label(line.strip("*# "))
+                line, header = units_in_block[-2:]
+                if (
+                    "|" not in line.said
+                    and len(line.said) <= 240
+                    and "\x1e" not in text[line.end : header.start]
+                ):
+                    title = line
         lines = [
             u
             for u in units_in_block
@@ -819,12 +896,24 @@ def _written_tables(
         if not lines:
             continue
         cited = citations.get(lines[0].start, set())
+        caption = _label(title.said.strip("*# ")) if title and headings else ""
         named = (
             _caption_sources(caption, tables) if headings and caption and len(tables) > 1 else set()
         )
         allowed = named & cited if named and cited else named or cited
-        # A heading can disagree even when every cell was copied correctly.
-        # A changed operator on an existing bound is not a new valid scope.
+        # A contradictory heading on an exact copy needs correction itself.
+        # Reviewing each of the correct rows cannot repair that heading.
+        copied = False
+        if title and caption and len(cited) == 1:
+            source = next(iter(cited))
+            table = tables[source]
+            copied = _complete_copy(table, headings, units_in_block)
+            if copied and (
+                (named and not allowed) or (not named and _opposed_caption(caption, source, tables))
+            ):
+                facts = {"candidates": [{"question": table.question[:300]}]}
+                yield Doubt(title.start, title.end, "paired", title.said, facts)
+                allowed = cited
         literal = set(re.findall(r"\d+(?:\.\d+)?", caption)) if caption else set()
         # A number also occurs in captions about the length of a result,
         # or in a sentence explaining two totals. Only a competing table
@@ -832,6 +921,7 @@ def _written_tables(
         sources = {i for u in lines for i, matches in enumerate(u.rows) if matches}
         uncertain = bool(
             not named
+            and not copied
             and literal
             and len(tables) > 1
             and any(

@@ -236,3 +236,160 @@ def test_repetition_in_an_earlier_table_cannot_hide_a_single_wrong_row_in_a_late
             d for d in results.doubts(start + show(b).replace("452", "224")) if d.kind == "paired"
         ]
         assert len(paired) == 1 and paired[0].start >= len(start)
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "기준 {i}: 온도 {bound} 측정",
+        "기준 {i} \u2013 온도 {bound} 측정",
+        "기준 {i} - 온도 {bound} 측정",
+        "기준 {i}. 온도 {bound} 측정",
+        "{i}. 온도 {bound} 측정",
+        "{i}) 온도 {bound} 측정",
+        "기준 {i} (온도 {bound} 측정)",
+        "온도 {bound} 측정",
+        "{bound} 측정",
+        "온도 {unit} 측정",
+        "온도가 {bound}인 측정",
+        "온도 {bound} 측정의 Line별 합계",
+        "온도 {operator}",
+        "기준 {i}",
+        "",
+    ],
+)
+def test_one_citation_and_an_exact_table_survive_an_abbreviated_title(form):
+    a = replace(LOW, question="온도가 30 미만인 측정의 합계", reference="a")
+    b = replace(HIGH, question="온도가 90 이상인 측정의 합계", reference="b")
+
+    def section(table, i, bound, unit, operator):
+        title = form.format(i=i, bound=bound, unit=unit, operator=operator)
+        return ("**" + title + "**\n\n" if title else "") + show(table)
+
+    text = (
+        section(a, 1, "30 미만", "30도 미만", "< 30")
+        + "\n\x1e\n"
+        + section(b, 2, "90 이상", "90도 이상", "≥ 90")
+    )
+    for tables in permutations([a, b]):
+        results = Results(
+            tables,
+            asked=a.question + " / " + b.question,
+            section_sources=(frozenset({"a"}), frozenset({"b"})),
+        )
+        assert not results.doubts(text)
+        for wrong in (text.replace("765", "334"), text.replace(show(b), show(a))):
+            assert any(
+                d.kind == "paired" and wrong[d.start : d.end].startswith("|")
+                for d in results.doubts(wrong)
+            )
+
+
+@pytest.mark.parametrize(
+    ("caption", "own", "other"),
+    [
+        ("기준 1 \u2013 온도 90 이상 측정", "온도가 30 미만인 측정", "온도가 90 이상인 측정"),
+        ("1) 온도 90 이상 측정", "온도가 30 미만인 측정", "온도가 90 이상인 측정"),
+        ("over 90", "under 30", "over 90"),
+        ("temperature > 30", "total where temperature < 30", "total where temperature >= 90"),
+        ("temperature ≥ 30", "temperature < 30", "temperature >= 90"),
+        ("temperature < 30", "temperature <= 30", "temperature <= 90"),
+        ("temperature <= 30", "temperature > 30", "temperature > 90"),
+        ("기준 1 - 온도 ≥ 30", "온도 < 30", "온도 ≥ 90"),
+        ("Group 1: temperature > 30", "temperature < 30", "temperature > 90"),
+        ("Group 1 (temperature > 30)", "temperature < 30", "temperature > 90"),
+        ("温度 ≥ 30", "温度 < 30", "温度 ≥ 90"),
+        ("rate > -3.5%", "rate <= -3.5%", "rate >= 9%"),
+    ],
+)
+def test_a_conflict_on_a_cited_copy_questions_the_caption_not_the_rows(caption, own, other):
+    a = replace(LOW, question=own, reference="a")
+    b = replace(HIGH, question=other, reference="b")
+    marked = "**" + caption + "**"
+    text = show(b) + "\n\x1e\n" + marked + "\n\n" + show(a)
+    for tables in permutations([a, b]):
+        results = Results(
+            tables,
+            asked=own + " / " + other,
+            section_sources=(frozenset({"b"}), frozenset({"a"})),
+        )
+        [doubt] = results.doubts(text)
+        assert doubt.kind == "paired"
+        assert text[doubt.start : doubt.end] == marked
+        assert doubt.facts["candidates"] == [{"question": own}]
+
+
+@pytest.mark.parametrize("title", ["temperature ≤ 30", "30 ≥ temperature", "Temperature <= 30"])
+def test_equivalent_comparisons_do_not_conflict(title):
+    a = replace(LOW, reference="a", question="temperature <= 30")
+    b = replace(HIGH, reference="b", question="temperature > 90")
+    r = Results([a, b], asked=a.question + " / " + b.question, section_sources=(frozenset({"a"}),))
+    assert not r.doubts(title + "\n\n" + show(a))
+
+
+def test_a_title_cannot_cross_a_section_boundary():
+    a = replace(LOW, question="under 30", reference="a")
+    b = replace(HIGH, question="over 90", reference="b")
+    r = Results(
+        [a, b], asked="under 30 / over 90", section_sources=(frozenset({"b"}), frozenset({"a"}))
+    )
+    assert not r.doubts("over 90\n\x1e\n" + show(a))
+
+
+def test_separator_grouping_is_allowed_only_on_intact_rows():
+    a = replace(source(["1234.56", "765", "453"]), question="under 30", reference="a")
+    b = replace(HIGH, question="over 90", reference="b")
+    r = Results([a, b], asked="under 30 / over 90", section_sources=(frozenset({"a"}),))
+    text = "over 90\n\n" + show(a)
+    [doubt] = r.doubts(text.replace("1234.56", "1,234.56"))
+    assert doubt.said == "over 90"
+    for changed in ("12,34.56", "1,234.56%", "-1,234.56", "1,234.55"):
+        wrong = text.replace("1234.56", changed)
+        assert any(wrong[d.start : d.end].startswith("|") for d in r.doubts(wrong))
+
+
+@pytest.mark.parametrize("refs", [(), ("a", "b"), ("missing",)])
+def test_uncertain_title_still_needs_review_without_a_unique_cited_result(refs):
+    a = replace(LOW, question="temperature < 30", reference="a")
+    b = replace(HIGH, question="temperature >= 90", reference="b")
+    result = Results(
+        [a, b], asked=a.question + " / " + b.question, section_sources=(frozenset(refs),)
+    )
+    text = "temperature > 30\n\n" + show(a)
+    assert any(text[d.start : d.end].startswith("|") for d in result.doubts(text))
+
+
+def test_incomplete_copies_do_not_bypass_ambiguous_scope_review():
+    a = replace(LOW, question="temperature < 30", reference="a")
+    b = replace(HIGH, question="temperature >= 90", reference="b")
+    text = "temperature > 30\n\n" + show(a)
+    for table, written in (
+        (a, text.rsplit("\n", 1)[0]),
+        (a, text.replace("Line", "Shop")),
+        (a, text.replace("Birch", "Cedar")),
+        (replace(a, whole=False), text),
+    ):
+        result = Results(
+            [table, b], asked=a.question + " / " + b.question, section_sources=(frozenset({"a"}),)
+        )
+        assert any(written[d.start : d.end].startswith("|") for d in result.doubts(written))
+
+
+@pytest.mark.parametrize(
+    ("title", "own"),
+    [
+        ("% > 30", "temperature < 30"),
+        ("cost > 30", "temperature < 30"),
+        ("temperature > 30", "temperature < -30"),
+        ("temperature > 30", "temperature < 30 and cost > 90"),
+        ("temperature < 30", "temperature < 30 and cost > 90"),
+        ("1) temperature < 30", "temperature < 30"),
+    ],
+)
+def test_do_not_infer_a_changed_operator_without_the_same_field_and_single_bound(title, own):
+    a = replace(LOW, question=own, reference="a")
+    b = replace(HIGH, question="temperature >= 90", reference="b")
+    result = Results(
+        [a, b], asked=a.question + " / " + b.question, section_sources=(frozenset({"a"}),)
+    )
+    assert not result.doubts(title + "\n\n" + show(a))
