@@ -221,12 +221,11 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # own conditions say days (D71) of another of the table's own dates and none of that one, which
 # rows they are is said by those days: they are read as in a question of no period.
 # The counted table may be the other one too: whose its own rows are is D66's.
-# D8a (definition table rows_in.qualifying) A registered sum over the rows of a table, or an
-# amount of rows that each name one of those by its entire key beside a distinct count of
-# them, can ask which subjects have a related record passing a test. Each input contributes
-# once if any one related record satisfies all the tests together. The tests must fail on
-# an absent row, as both an inclusive range and a non-null test do. Two equal inputs both
-# contribute. Whatever else the answer reads (its
+# D8a (definition table rows_in.qualifying) A sum over the rows of a table, or over rows that
+# each name one of those by its entire key, can ask which subjects have a related record
+# passing a test. Each input contributes once if any one related record satisfies all the
+# tests together. The tests must fail on an absent row, as both an inclusive range and a
+# non-null test do. Two equal inputs both contribute. Whatever else the answer reads (its
 # breakdown in any unit, a period, a figure's own condition) is one value of each input: its
 # own, or that of a row it reaches by the key of another table. The groups then add up to the
 # total, and a share, a rank, a running total or a condition on the sum is made from inputs

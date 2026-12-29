@@ -164,11 +164,32 @@ AGE = {"column": {"table": JOBS, "column": "age", "via": [LINK]}}
 
 
 def test_every_breakdown_adds_each_fee_once():
-    """Up to three breakdowns at once, some limited to days or kept by what they come to."""
+    """Up to three breakdowns at once, of sums registered or not, some limited to days or kept by
+    what they come to."""
     rng = random.Random(SEED)
     counts = Counter()
     sums = {
         "metric": ({"metric": TOTAL.id}, lambda fee: fee["amount"]),
+        "column": (
+            {"table": FEES, "aggregation": "sum", "column": "amount"},
+            lambda fee: fee["amount"],
+        ),
+        "doubled": (
+            {
+                "table": FEES,
+                "aggregation": "sum",
+                "expression": {"left": AMOUNT, "op": "*", "right": {"number": 2}},
+            },
+            lambda fee: None if fee["amount"] is None else fee["amount"] * 2,
+        ),
+        "with the job's age": (
+            {
+                "table": FEES,
+                "aggregation": "sum",
+                "expression": {"left": AMOUNT, "op": "+", "right": AGE},
+            },
+            lambda fee: None if fee["amount"] is None else fee["amount"] + fee["age"],
+        ),
     }
     for i in range(N):
         pair, near, signature = (rng.choice([False, True]) for _ in range(3))

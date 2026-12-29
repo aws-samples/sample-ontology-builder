@@ -176,12 +176,6 @@ def _record(base: BoundTable, figures: Iterable[BoundMeasure]) -> Path | None:
     that table's own rows. It can be one relationship to a table whose rows each name one of them
     by its entire key: however many name the same one, each of those is joined once. None where
     the sums are of neither, or not all of the same records."""
-    whose = {m.target.name for m in figures if m.agg == "count_distinct" and m.target is not None}
-    for m in figures:
-        # No metric says what it adds: known only beside a count of the things it is of.
-        told = isinstance(m.expression, BoundColumn) and m.expression.via and _key(base) <= whose
-        if m.agg == "sum" and not (m.metric or told):
-            return None
     sums = [_amounts(m) for m in figures if m.agg == "sum"]
     if not all(sums):
         return None  # A number alone, added for each row, counts the rows.

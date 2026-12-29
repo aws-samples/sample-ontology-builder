@@ -247,3 +247,68 @@ def test_a_default_condition_each_table_holds_on_its_own_adds_a_fee_once():
     with loaded(known, rows) as db:
         # f1, f3, f4 and f5 for both jobs that passed, and job a.
         assert _ran(db, c.sql) == [(105, 1)]
+
+
+def of_jobs(*columns, op="+"):
+    """A sum over the jobs of what each names elsewhere: (table, column, path), added together."""
+    numbers = [{"column": {"table": t, "column": c, "via": via}} for t, c, via in columns]
+    number = (
+        numbers[0] if len(numbers) == 1 else {"left": numbers[0], "op": op, "right": numbers[1]}
+    )
+    return {"table": JOBS, "aggregation": "sum", "expression": number, "label": "Sum"}
+
+
+FEE_OF_JOB = (FEES, "amount", [SENDS])
+
+
+@pytest.mark.parametrize("together", [False, True])
+def test_the_sums_of_two_tables_a_job_names_keep_the_join(together):
+    """A job's fees are read once for each of its prices, and its prices once for each fee."""
+    known, spec, _ = world(measures=[of_jobs(FEE_OF_JOB)])
+    assert not kept(known, spec)
+    known.table(TERMS).columns.append(column("price", "bigint", "measure"))
+    related(known, "holds", JOBS, TERMS, ("job", "job"))
+    price = (TERMS, "price", ["holds"])
+    sums = [of_jobs(FEE_OF_JOB, price)] if together else [of_jobs(FEE_OF_JOB), of_jobs(price)]
+    assert kept(known, {**spec, "measures": sums})
+
+
+def test_a_fee_named_by_another_column_of_the_job_than_its_key_keeps_the_join():
+    known, spec, _ = world(measures=[of_jobs(FEE_OF_JOB)])
+    known.table(JOBS).columns.append(column("code", "string", "identifier"))
+    next(j for j in known.joins if j.id == SENDS).pairs = [("code", "job_ref")]
+    assert kept(known, spec)
+
+
+def test_what_a_fee_is_multiplied_by_has_to_be_reached_by_a_key():
+    rate = (RATES, "times", [SENDS, "rated"])
+    known, spec, rows = world(measures=[of_jobs(FEE_OF_JOB, rate, op="*")])
+    assert kept(known, spec)
+    known.table(RATES).key_columns = ["kind"]
+    # The fee of no channel has no rate.
+    assert not kept(known, spec) and result(known, spec, rows)[1] == [(114,)]
+
+
+def test_two_sums_of_which_one_names_no_relationship_keep_the_join():
+    known, spec, _ = world(measures=[of_jobs(FEE_OF_JOB), of_jobs((FEES, "amount", []))])
+    assert kept(known, spec)
+
+
+@pytest.mark.parametrize("asked_as", ["a test", "a condition"])
+def test_the_table_of_the_fees_can_be_asked_of_by_a_relationship_of_its_own(asked_as):
+    """Which fees qualify a job is one thing, and which are added for it is another."""
+    known, spec, rows = world(measures=[JOB_COUNT, of_jobs(FEE_OF_JOB)])
+    large = {"table": FEES, "column": "amount", "op": ">", "value": "5"}
+    known.table(FEES).columns.append(column("payer", "string", "identifier"))
+    known.table(JOBS).columns.append(column("first", "string", "identifier"))
+    rows[FEES] = [(*fee, "b" if fee[1] == "a" else "a") for fee in rows[FEES]]
+    rows[JOBS] = [(*job, {"a": "f1", "b": "f3"}.get(job[0])) for job in rows[JOBS]]
+    if asked_as == "a test":
+        related(known, "pays", JOBS, FEES, ("job", "payer"))
+        spec["filters"] = [OLD, {**large, "via": ["pays"]}]
+        wanted = (2, 112)  # b pays two fees over 5 and a pays one
+    else:
+        related(known, "starts_with", JOBS, FEES, ("first", "fee"))
+        spec["filters"].append({**large, "via": ["starts_with"]})
+        wanted = (1, 12)  # the first fee of b is -2
+    assert not kept(known, spec) and result(known, spec, rows)[1] == [wanted]

@@ -393,11 +393,11 @@ def test_a_comparison_requiring_the_job_and_the_check_cannot_move_inside():
     assert "EXISTS" not in c.sql and got == [(0, 0)]
 
 
-def test_a_sum_with_no_declared_grain_uses_its_existing_join():
+def test_fees_that_each_name_one_job_need_no_count_of_the_jobs():
     spec = selected(sibling=True)
     spec["measures"] = spec["measures"][1:]
     c, got = result(knowledge(), spec)
-    assert "EXISTS" not in c.sql and got == [(28,)]
+    assert "EXISTS" in c.sql and got == [(14,)]
 
 
 @pytest.mark.parametrize("day, wanted", [("2025-04-01", (1, 14)), ("2025-04-03", (0, 0))])
@@ -484,18 +484,30 @@ def test_an_unsupported_operand_without_a_column_still_keeps_the_comparison(nest
     assert "EXISTS" not in c.sql and got == [expected]
 
 
+def amount_of(**expression):
+    """A sum no one registered, of a number worked out on each fee."""
+    return {"table": FEES, "aggregation": "sum", "expression": expression, "label": "Total"}
+
+
+FEE = {"column": {"table": FEES, "column": "amount"}}
+AGE = {"column": {"table": JOBS, "column": "age", "via": [LINK]}}
 PAID = {"table": FEES, "column": "amount", "op": ">", "value": "5"}
 
 
 @pytest.mark.parametrize(
     "total, wanted",
     [
+        ({"table": FEES, "aggregation": "sum", "column": "amount", "label": "Total"}, 14),
         ({"metric": TOTAL.id, "label": "Total", "when_missing": "unknown"}, 14),
         ({"metric": TOTAL.id, "label": "Total", "filters": [PAID]}, 14),
+        (amount_of(op="*", left=FEE, right={"number": 3}), 42),
+        (amount_of(op="+", left=FEE, right=AGE), 32),
+        (amount_of(column=AGE["column"]), 18),
+        (amount_of(case={"branches": [{"when": PAID, "then": {"number": 1}}]}), 2),
     ],
 )
-def test_a_registered_amount_is_added_once_as_the_question_asks_it(total, wanted):
-    """Both fees of job a are 7. Two of its checks qualify it."""
+def test_a_number_of_each_fee_is_added_once_whoever_registered_it(total, wanted):
+    """Both fees of job a are 7 and the job is 9 years old. Two of its checks qualify it."""
     spec = selected()
     spec["measures"][1] = total
     c, got = result(knowledge(), spec)
@@ -534,12 +546,11 @@ def test_what_depends_on_how_often_a_fee_is_read_leaves_the_sum_with_it(aggregat
     assert "EXISTS" not in c.sql and got[0][0] == 28
 
 
-def test_a_sum_no_metric_registers_is_left_to_the_existing_plan():
-    spec = selected()
-    amounts = {"table": FEES, "aggregation": "sum", "column": "amount", "label": "Total"}
-    spec["measures"][1] = amounts
+def test_a_number_that_reads_no_column_counts_the_joined_rows():
+    spec = selected(pair=True)
+    spec["measures"] = [amount_of(number=1)]
     c, got = result(knowledge(), spec)
-    assert "EXISTS" not in c.sql and got == [(1, 28)]
+    assert "EXISTS" not in c.sql and got == [(4,)]
 
 
 def test_sums_of_the_same_fees_from_either_table_agree():
