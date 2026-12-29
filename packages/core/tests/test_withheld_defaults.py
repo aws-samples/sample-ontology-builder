@@ -272,9 +272,11 @@ def test_a_part_of_it_they_see_is_said_by_its_words_and_the_whole_is_held():
         assert {*codes(noted)} == {"scope.default_filter", APPLIED}
         theirs, _ = read(reader, both, question)
         assert counted(part, asked) == counted(reader, theirs) == [(1,)]
-    # Of what they see alone, all of it is said.
+    # Of what they see alone, all of it is said, and left to what says so of any default.
     asked, noted = read(part, TICKETS_COUNTED, "티켓 수")
     assert codes(noted) == ["scope.default_filter"] and names(asked) == []
+    loose = "SELECT count(*) AS n FROM dw.tickets"
+    assert held_sql(part, "티켓 수", {TICKETS}, loose) == loose
     # Its words are those they see: turned away, they lift it for them as for anyone.
     for word in (WORD, "우리쪽"):
         turned = both.model_copy(update={"scopes": [left_out(word, f"{word} 제외")]})
@@ -383,6 +385,17 @@ def test_beside_one_they_may_read_it_is_held_where_it_is_for_who_reads_both(spec
     assert said == ["scope.default_filter"] * 2 and noted == ["scope.default_filter", APPLIED]
     # What is shown holds the one they may read.
     assert "'done'" in plan.checked_sql and "c-001" not in plan.checked_sql
+
+
+def test_a_condition_of_the_question_s_own_that_another_says_too_is_read_as_its_own():
+    """The done orders' lines, asked for: that a default says so too takes nothing from where the
+    order is read."""
+    known = orders_and_lines(DONE, OURS_ALONE)
+    for view in (seen_by(known, reads=True), seen_by(known)):
+        asked, noted = read(view, lines_of(filters=[IS_DONE]), "끝난 주문의 줄은?")
+        plan = compile_plan(view, asked, today_is=T)
+        assert _ran(loaded(known, ORDER_ROWS), plan.sql) == [(2,)]
+    assert codes(noted) == ["scope.default_filter", APPLIED]
 
 
 # The question after it.
@@ -807,6 +820,15 @@ OF_ORDERS = [
     "shop.items i JOIN shop.orders o ON o.id = i.order_id) x ON x.good_id = g.id GROUP BY g.id",
     "WITH w AS (SELECT id FROM shop.orders) SELECT count(*) AS n, count(g.id) AS m FROM w JOIN "
     "shop.items i ON i.order_id = w.id LEFT JOIN shop.goods g ON g.id = i.good_id",
+    "SELECT count(*) AS n FROM (shop.stores s LEFT JOIN shop.orders o ON o.store_id = s.id)",
+    "SELECT (SELECT max(amount) FROM shop.orders) AS m, count(*) AS n FROM shop.goods g FULL JOIN "
+    "shop.items i ON i.good_id = g.id",
+    "SELECT count(*) AS n FROM shop.stores s LEFT SEMI JOIN shop.orders o ON o.store_id = s.id",
+    "WITH RECURSIVE r(n) AS (SELECT id FROM shop.orders WHERE id < 5 UNION ALL SELECT n + 1 FROM r "
+    "WHERE n < 6) SELECT count(*) AS n FROM r",
+    # Another's column of its name, asked of in a query inside the one that reads that.
+    "SELECT count(*) AS n FROM shop.stores s WHERE EXISTS (SELECT 1 FROM shop.orders o WHERE "
+    "o.store_id = s.id AND s.region = 'S')",
     # Alike in two reads of it, it is held to nothing.
     "SELECT count(*) AS n FROM shop.orders a JOIN shop.orders b ON b.store_id = a.store_id "
     "WHERE a.region = b.region",
@@ -880,6 +902,9 @@ def test_sql_that_counts_rows_whoever_s_they_are_does_not_run(sql):
         "WHERE w.r = 'S'",
         "SELECT w.r, count(*) AS n FROM (SELECT 'x' AS r, id AS i FROM shop.goods UNION ALL "
         "SELECT region, id FROM shop.orders) w GROUP BY w.r",
+        # Asked of it in a query inside the one that reads it, too.
+        "SELECT count(*) AS n FROM shop.orders o WHERE EXISTS (SELECT 1 FROM shop.stores s WHERE "
+        "s.id = o.store_id AND o.region = 'S')",
     ],
 )
 def test_sql_that_reads_other_values_of_its_column_is_as_its_writer_wrote_it(sql):
@@ -892,6 +917,10 @@ def test_sql_that_reads_other_values_of_its_column_is_as_its_writer_wrote_it(sql
     ("question", "sql"),
     [
         ("c-002의 디바이스 수", "SELECT count(*) AS n FROM dw.devices"),
+        (
+            "c-002의 디바이스와 티켓 수",
+            "SELECT (SELECT count(*) FROM dw.devices) AS d, (SELECT count(*) FROM dw.tickets) AS t",
+        ),
         # Asked of one of its tables, it is of every one.
         (
             "디바이스 수",
@@ -903,6 +932,13 @@ def test_sql_that_reads_other_values_of_its_column_is_as_its_writer_wrote_it(sql
 def test_sql_of_a_question_that_asks_for_others_is_as_its_writer_wrote_it(question, sql):
     assert held_sql(ASKER, question, {DEVICES, TICKETS}, sql) == sql
     assert not unheld_in(ASKER, question, {DEVICES, TICKETS}, sql)
+
+
+def test_its_table_is_known_by_its_whole_name_too():
+    runs = held_sql(
+        shop(ORDERS), "매출은?", {ORDERS}, "SELECT count(*) AS n FROM awsdatacatalog.shop.orders"
+    )
+    assert "'N'" in runs and "awsdatacatalog.shop.orders" in runs
 
 
 def test_one_of_several_values_holds_each_of_them():
@@ -1091,9 +1127,30 @@ def test_one_they_may_read_is_held_and_said_as_it_was_on_the_tables_it_reaches()
     assert codes(noted) == ["scope.default_filter"] and asked.defaulted == [OUR_COMPANY]
     assert asked == with_default_filters(seen_by(known), sold, "매출은?")
     # SQL another path writes without it is refused by what they are told of it, as anyone's is.
-    loose = "SELECT sum(amount) AS s FROM shop.orders"
-    assert held_sql(view, "매출은?", {ORDERS}, loose) == loose
+    for loose in ("SELECT sum(amount) AS s FROM shop.orders", "SELECT sum(x) FROM shop.orders"):
+        assert held_sql(view, "매출은?", {ORDERS}, loose) == loose
     assert ORDERS not in withheld_defaults.to_writer(view, {ORDERS, STORES})
+
+
+@pytest.mark.parametrize("reads_document", [False, True])
+def test_rows_of_a_table_it_does_not_reach_are_counted_where_the_question_says_whose(
+    reads_document,
+):
+    """By the row they name (the sales of a store of N), or by another column of its kind."""
+    sold = SOLD_BY_STORE.model_copy(update={"dimensions": []})
+    of_n = Condition(table=STORES, column="region", op="=", value="N")
+    known = {"terms": [ours(refers=shop_refers(STORES))], "concepts": [KINDS]}
+    view = seen_by(of_policy(SHOP.model_copy(update=known)), reads=reads_document)
+    asked, _ = read(view, sold.model_copy(update={"filters": [of_n]}), "지역이 N인 매장의 매출")
+    assert _ran(loaded(SHOP, SOLD), compile_plan(view, asked, today_is=T).sql) == [(30,)]
+    kinds = KINDS.model_copy(
+        update={"bindings": [*KINDS.bindings, ConceptBinding(table=STORES, columns=["id"])]}
+    )
+    first = Condition(table=STORES, column="id", op="=", value="1")
+    known = {"terms": [ours(refers=shop_refers(ORDERS))], "concepts": [kinds]}
+    view = seen_by(of_policy(SHOP.model_copy(update=known)), reads=reads_document)
+    asked, _ = read(view, STORES_COUNTED.model_copy(update={"filters": [first]}), "1번 매장 수")
+    assert _ran(loaded(SHOP, SOLD), compile_plan(view, asked, today_is=T).sql) == [(1,)]
 
 
 def test_another_they_may_read_that_does_not_reach_a_table_is_asked_of_as_it_was():

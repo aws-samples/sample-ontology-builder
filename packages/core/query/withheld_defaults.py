@@ -521,6 +521,8 @@ def _own_column_alone(
     name = (ref.column or "").lower()
     for scope in scopes:
         for column in scope.columns:
+            if column.table not in scope.sources:
+                continue  # of a query around this one: read there, among its own columns
             if _of_it(column, scope, names, name):
                 column.set("this", exp.to_identifier(ref.column, quoted=True))
             elif column.name.lower() == name:
@@ -538,11 +540,8 @@ def _of_it(
     if not isinstance(source, Scope) or depth > 32:
         return False
     branches = _branches(source)
-    called = [shown.alias_or_name for shown in branches[0].expression.selects]
-    if column.name not in called:
-        return False
     # The branches of a union are read by the names of its first, each by the place it is at.
-    at = called.index(column.name)
+    at = [shown.alias_or_name for shown in branches[0].expression.selects].index(column.name)
     for branch in branches:
         made = branch.expression.selects[at].unalias()
         if isinstance(made, exp.Column) and _of_it(made, branch, names, name, depth + 1):
@@ -655,11 +654,10 @@ def _hold(tree: exp.Expr, known: KnowledgeSnapshot, ref: TermRef, own: Collectio
     if not (reads := _reads_of(tree, _names(known, ref.table or ""))):
         raise Unreached
     table = known.table(ref.table or "")
-    op, value = ("=", ref.values[0]) if len(ref.values) == 1 else ("in", list(ref.values))
 
     def held(alias: str) -> exp.Expr:
         column = exp.column(ref.column or "", table=alias, quoted=True)
-        return condition(table, ref.column or "", op, value, column)
+        return condition(table, ref.column or "", "in", list(ref.values), column)
 
     for read in reads:
         select = read.parent_select
