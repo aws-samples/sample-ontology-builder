@@ -1,5 +1,6 @@
 import { Children, Fragment, isValidElement, type ReactNode } from 'react';
 import { answerColumns, cellText } from '../../lib/answer-columns';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
 import { resultForm } from './result-form';
 
@@ -127,9 +128,38 @@ function countBasis(answer: Answer, label: string) {
   ]);
 }
 
+// A plain integer carries no scale. Preserve the counter in a localized
+// count label, never a currency or multiplier supplied only by the prose.
+function countUnit(answer: Answer, unit: string, snapshot?: KnowledgeSnapshot) {
+  if (!unit) return true;
+  const label = answer.columns[1];
+  const counter = /(?:^|\s)(건)수$|(件)数$/u.exec(label);
+  if (!counter || unit !== (counter[1] ?? counter[2]) || answer.read?.ratios?.length) return false;
+  if (!answer.spec) return true;
+  const measures = answer.spec.measures.filter((m) => m.label === label);
+  if (measures.length !== 1) return false;
+  const [measure] = measures;
+  // The denominator affects the basis for combining a breakdown with
+  // a total. It does not itself convert an integer counter into a percent.
+  if (measure.derive) return false;
+  const metric =
+    snapshot?.version === answer.knowledge_version
+      ? snapshot.metrics.find((m) => m.id === measure.metric)
+      : undefined;
+  const aggregation = metric?.aggregation ?? measure.aggregation;
+  return (
+    !metric?.divide_by &&
+    (!aggregation || aggregation === 'count' || aggregation === 'count_distinct')
+  );
+}
+
 // Keep the author's category order. A chart may only replace a plain list
 // when one visible result has exactly the same keys and unscaled counts.
-export function distribution({ title, body }: Block, results: Question[]) {
+export function distribution(
+  { title, body }: Block,
+  results: Question[],
+  snapshot?: KnowledgeSnapshot,
+) {
   if (body.length !== 1 || tag(body[0]) !== 'ul') return null;
   const items = parts(body[0]);
   if (items.length < 2 || items.length > 8) return null;
@@ -150,7 +180,7 @@ export function distribution({ title, body }: Block, results: Question[]) {
       answer &&
       answer.columns.length === 2 &&
       answer.columns[1] &&
-      title.includes(answer.columns[1]) &&
+      title.trimEnd().endsWith(answer.columns[1]) &&
       answer.rows.length === data.length &&
       data.every(({ label, count }) =>
         answer.rows.some(([key, value]) => label === key && count === value),
@@ -158,8 +188,14 @@ export function distribution({ title, body }: Block, results: Question[]) {
   );
   const answer = matches.length === 1 ? matches[0].answer : null;
   if (!answer || !data.some((d) => Number(d.count) > 0)) return null;
-  const format = answerColumns(answer)[1];
-  if (answer.column_readings?.[1] === 'percent' || format.reading !== 'number' || format.decimals)
+  const format = answerColumns(answer, snapshot)[1];
+  const reading = answer.column_readings?.[1];
+  if (
+    (reading && reading !== 'number') ||
+    format.reading !== 'number' ||
+    format.decimals ||
+    !countUnit(answer, data[0].unit, snapshot)
+  )
     return null;
   const measure = answer.columns[1];
   return { id: matches[0].id, measure, data, basis: countBasis(answer, measure) };

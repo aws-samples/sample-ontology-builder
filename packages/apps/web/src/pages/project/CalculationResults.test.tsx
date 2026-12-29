@@ -662,3 +662,175 @@ test('when a translated answer is pending, show the results regardless of the so
   reply.question.response_language = 'en';
   expect((await viewReport(reply)).querySelector('.stored-report')).toHaveTextContent(/상반기12/);
 });
+
+function paired() {
+  const reply = completed();
+  reply.results = reply.results.slice(0, 2);
+  reply.turn.question_ids = reply.results.map(({ id }) => id);
+  const [sales, costs] = reply.results;
+  sales.question = '1월 매출';
+  sales.answer!.columns = ['지점', '매출'];
+  sales.answer!.rows = [
+    ['서부', '12'],
+    ['동부', '14'],
+  ];
+  costs.question = '1월 비용';
+  costs.answer!.columns = ['지점', '비용'];
+  costs.answer!.rows = [
+    ['서부', '8'],
+    ['동부', '5'],
+  ];
+  return reply;
+}
+
+const monthly = '|지점|매출|비용|\n|---|---|---|\n|서부|12|8|\n|동부|14|5|';
+const reportBody = (rows: string) =>
+  ['지점별 결과입니다.', '## 월계', rows, '## 기준', '전체 지점 기준입니다.'].join('\n\n');
+
+test('a summary can show sibling measures together on the same unique key', async () => {
+  const reply = paired();
+  reply.question.answer!.message = reportBody(monthly);
+  const view = await viewReport(reply);
+  expect(view.querySelector('.stored-report')).toBeNull();
+  expect(view.querySelector('.report-section table')).toHaveTextContent(/서부128.*동부145/);
+});
+
+test.each([
+  ['plain', '|지점|매출|비용|추정액|\n|---|---|---|---|\n|서부|12|8|731|\n|동부|14|5|826|'],
+  [
+    'compact',
+    reportBody(
+      '|지점|매출|비용|합계|매출(원)|\n|---|---|---|---|---|\n|서부|12|8|20|731|\n|동부|14|5|19|826|',
+    ),
+  ],
+  [
+    'conflicting siblings',
+    '## 매출\n\n|지점|매출|\n|---|---|\n|서부|12|\n|동부|14|\n\n## 비용\n\n|지점|비용|매출|\n|---|---|---|\n|서부|8|731|\n|동부|5|826|',
+  ],
+])('an unsupported column cannot replace either source in %s markdown', async (_, table) => {
+  const reply = paired();
+  reply.question.answer!.message = '결과입니다.\n\n' + table;
+  const view = await viewReport(reply);
+  const originals = view.querySelectorAll('.stored-report-result');
+  expect(originals).toHaveLength(2);
+  expect(originals[0]).toHaveTextContent(/1월 매출.*서부12.*동부14/);
+  expect(originals[1]).toHaveTextContent(/1월 비용.*서부8.*동부5/);
+  expect(view.querySelector('.report-table-compact')).toBeNull();
+});
+
+test('matching row positions do not relate accounts to branches', async () => {
+  const reply = paired();
+  const account = reply.results[1];
+  account.question = '전사 계좌 잔액';
+  account.answer!.columns = ['계좌', '잔액'];
+  account.answer!.rows = [
+    ['P87', '8'],
+    ['P55', '5'],
+  ];
+  reply.question.answer!.message = reportBody(
+    '|지점|매출|계좌|잔액|\n|---|---|---|---|\n|서부|12|P87|8|\n|동부|14|P55|5|',
+  );
+  const report = (await viewReport(reply)).querySelector('.stored-report')!;
+  expect(report).toHaveTextContent(/1월 매출.*서부12.*전사 계좌 잔액.*P878/);
+});
+
+test('one source cannot adopt a projected copy of a different result', async () => {
+  const reply = paired();
+  const [sales, costs] = reply.results;
+  sales.answer!.columns.push('담당자');
+  sales.answer!.rows[0].push('A');
+  sales.answer!.rows[1].push('B');
+  costs.question = '2월 매출';
+  costs.answer!.columns = ['지점', '매출'];
+  costs.answer!.rows = [
+    ['서부', '12'],
+    ['동부', '14'],
+  ];
+  reply.question.answer!.message = reportBody('|지점|매출|\n|---|---|\n|서부|12|\n|동부|14|');
+  const report = (await viewReport(reply)).querySelector('.stored-report')!;
+  expect(report).toHaveTextContent(/1월 매출.*서부12A.*2월 매출.*서부12/);
+});
+
+test.each(['만', '달러', '건'])(
+  'a list suffix %s cannot change a returned amount',
+  async (suffix) => {
+    const reply = paired();
+    reply.question.answer!.message = [
+      '결과입니다.',
+      '## 지점별 매출',
+      '- 서부: 12' + suffix + '\n- 동부: 14' + suffix,
+      '## 비용',
+      '|지점|비용|\n|---|---|\n|서부|8|\n|동부|5|',
+    ].join('\n\n');
+    const view = await viewReport(reply);
+    expect(view.querySelector('.report-bars')).toBeNull();
+    expect(view.querySelector('.stored-report')).toHaveTextContent(/서부12.*동부14/);
+    expect(view).toHaveTextContent('서부: 12' + suffix);
+  },
+);
+
+test('ordinary unscaled counts remain a chart with the exact source integers', async () => {
+  const reply = paired();
+  reply.results[0].answer!.columns[1] = '주문 수';
+  reply.question.answer!.message = [
+    '결과입니다.',
+    '## 지점별 주문 수',
+    '- 서부: 12\n- 동부: 14',
+    '## 비용',
+    '|지점|비용|\n|---|---|\n|서부|8|\n|동부|5|',
+  ].join('\n\n');
+  const view = await viewReport(reply);
+  expect(view.querySelector('.report-bars')).toHaveTextContent(/서부12.*동부14/);
+  expect(view.querySelector('.stored-report')).toBeNull();
+});
+
+test.each(['period', 'group', 'repeat', 'condition'])(
+  'separate results keep their own scope for a conflicting %s',
+  async (reason) => {
+    const reply = paired();
+    const [sales, costs] = reply.results;
+    reply.question.answer!.message = reportBody(monthly);
+    if (reason === 'condition') {
+      costs.question = '2월 비용';
+    } else if (reason === 'repeat') {
+      for (const item of reply.results) item.answer!.rows[1][0] = '서부';
+      reply.question.answer!.message = reportBody(monthly.replace('동부', '서부'));
+    } else {
+      for (const item of [sales, costs]) {
+        const other = item === costs;
+        const column = reason === 'group' && other ? 'account' : 'office';
+        item.answer!.spec = {
+          reason: '',
+          dimensions: [{ label: '지점', table: 'sales', column, time_grain: null }],
+          measures: [{ metric: 'amount', label: item.answer!.columns[1], divide_by: null }],
+          period: reason === 'period' && other ? { start: '2026-02-01', end: '2026-02-28' } : null,
+        };
+      }
+    }
+    expect((await viewReport(reply)).querySelectorAll('.stored-report-result')).toHaveLength(2);
+  },
+);
+
+test('an explicit count can retain its counter but a sum cannot inherit it from prose', async () => {
+  const reply = paired();
+  reply.question.answer!.message = [
+    '결과입니다.',
+    '## 지점별 처리 건수',
+    '- 서부: 12건\n- 동부: 14건',
+    '## 비용',
+    '|지점|비용|\n|---|---|\n|서부|8|\n|동부|5|',
+  ].join('\n\n');
+  const answer = reply.results[0].answer!;
+  answer.columns[1] = '처리 건수';
+  answer.spec = {
+    reason: '',
+    dimensions: [{ label: '지점', table: 'orders', column: 'office', time_grain: null }],
+    measures: [{ metric: null, label: '처리 건수', divide_by: null, aggregation: 'count' }],
+    period: null,
+  };
+  expect((await viewReport(reply)).querySelector('.report-bars')).toHaveTextContent('서부12건');
+  answer.spec.measures[0].aggregation = 'sum';
+  const conflicting = await viewReport(reply);
+  expect(conflicting.querySelector('.report-bars')).toBeNull();
+  expect(conflicting.querySelector('.stored-report')).toHaveTextContent(/서부12.*동부14/);
+});

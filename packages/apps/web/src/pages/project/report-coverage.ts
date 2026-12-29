@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { answerColumns, cellText } from '../../lib/answer-columns';
 import { answerTrend } from '../../lib/answer-trend';
+import { returnedRole } from '../../lib/answer-values';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
 import { comparisonRanks, supportedRanks } from './comparison-ranks';
@@ -53,12 +54,9 @@ function extraFields(answer: Answer, key: number, shown: number[], values: strin
   };
 }
 
-function match(
-  answer: Answer,
-  table: Table,
-  rich: boolean,
-  values: string[][],
-): boolean | ExtraFields {
+type Match = { columns: number[] | null; extra: ExtraFields | true };
+
+function match(answer: Answer, table: Table, rich: boolean, values: string[][]): Match | false {
   if (
     answer.rows.length !== table.rows.length ||
     new Set(table.headers).size !== table.headers.length
@@ -81,7 +79,10 @@ function match(
       ]),
     ];
     if (shown.includes(-1)) return false;
-    return extraFields(answer, key, shown, values);
+    const extra = extraFields(answer, key, shown, values);
+    // A score and its annotated rank together occupy one cell. This layout
+    // is already verified as a whole and cannot be shared between queries.
+    return extra && { columns: null, extra };
   }
 
   const columns = projections(answer, table, rich);
@@ -94,7 +95,70 @@ function match(
       if (answer.rows[row][i] === null || cells[j] !== values[row][i]) return false;
     }
   }
-  return extraFields(answer, columns[0], columns, values);
+  const extra = extraFields(answer, columns[0], columns, values);
+  return extra && { columns, extra };
+}
+
+type Claim = { answer: Answer; question: string; match: Match };
+
+// With no recorded scope, accept only parallel questions which differ by
+// their returned measure label. Never infer a join from the order of rows.
+function grouping({ answer, question }: Claim) {
+  const { spec, read } = answer;
+  return JSON.stringify([
+    answer.scope_selection,
+    spec?.dimensions,
+    spec?.filters,
+    spec?.period,
+    spec?.records_from,
+    spec?.measures.map((m) => [m.filters, m.rows_in]),
+    read?.tables,
+    read?.joins,
+    read?.periods,
+    read?.filters,
+    read?.population,
+    read?.membership,
+    read?.rules,
+    !spec && !read ? question.replace(answer.columns[1], '').trim() : null,
+  ]);
+}
+
+function covered(claims: Claim[], table: Table) {
+  const [first] = claims;
+  if (claims.length === 1) return !first.match.columns?.includes(-1);
+
+  // A combined table must show a shared, unambiguous row key, and each
+  // other field must be supplied by exactly one of the separate results.
+  if (new Set(table.rows.map((row) => row[0])).size !== table.rows.length) return false;
+  const scope = grouping(first);
+  const keys = first.answer.rows.map((row) => row[0]);
+  if (keys.some((key) => !key) || new Set(keys).size !== keys.length) return false;
+  const owners = new Set<number>();
+  for (const claim of claims) {
+    const { answer, match } = claim;
+    const { columns } = match;
+    if (
+      !columns ||
+      columns[0] !== 0 ||
+      match.extra !== true ||
+      answer.columns.length < 2 ||
+      answer.columns[0] !== first.answer.columns[0] ||
+      returnedRole(answer, 0) === 'measure' ||
+      (answer.spec &&
+        (answer.spec.dimensions.length !== 1 ||
+          answer.spec.dimensions[0].label !== answer.columns[0])) ||
+      answer.read?.joins_complete === false ||
+      answer.rows.some((row, i) => row[0] !== keys[i]) ||
+      grouping(claim) !== scope
+    )
+      return false;
+    for (let j = 1; j < columns.length; j++) {
+      if (columns[j] < 0) continue;
+      if (owners.has(j)) return false;
+      owners.add(j);
+    }
+  }
+  return owners.size === table.headers.length - 1;
 }
 
 /** Only a rendered table can replace a table. The successful match includes
@@ -111,8 +175,8 @@ export function reportCoverage(
     return table ? [{ node, table }] : [];
   });
   const signatures = new Set<string>();
-  const extras = new Map<ReactNode, ExtraFields>();
-  for (const { answer, id } of results) {
+  const claims = new Map<ReactNode, Claim[]>();
+  for (const { answer, id, question } of results) {
     if (!answer) return null;
     const signature = JSON.stringify(
       answer.columns.map((s) => s.trim().normalize().toLowerCase()).sort(),
@@ -138,10 +202,16 @@ export function reportCoverage(
     });
     if (matched.length !== 1) return null;
     const { node, detail } = matched[0];
-    if (typeof detail !== 'boolean') {
-      if (extras.has(node)) return null;
-      extras.set(node, detail);
-    }
+    const uses = claims.get(node) ?? [];
+    uses.push({ answer, question, match: detail });
+    claims.set(node, uses);
+  }
+  const extras = new Map<ReactNode, ExtraFields>();
+  for (const { node, table } of tables) {
+    const uses = claims.get(node);
+    if (!uses || !covered(uses, table)) return null;
+    const { extra } = uses[0].match;
+    if (extra !== true) extras.set(node, extra);
   }
   return extras;
 }

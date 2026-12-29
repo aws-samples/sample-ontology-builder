@@ -190,7 +190,7 @@ export function AnswerReport({ children }: { children: ReactNode }) {
   const figures = headline(results);
   const glossary = isGlossary(blocks[0], results) ? blocks[0] : undefined;
   const first = blocks[glossary ? 1 : 0];
-  const bars = distribution(first, results);
+  const bars = distribution(first, results, source?.snapshot);
   const overview = new Set(figures.map((figure) => figure.id));
   if (bars) overview.add(bars.id);
   const extras =
