@@ -387,3 +387,16 @@ def test_a_verbatim_copy_cannot_resolve_conflicting_sources_or_an_unexplained_se
     assert any(d.kind == "chosen" for d in Results([source]).doubts(words))
     for tables in permutations([source, conflict]):
         assert any(d.kind == "paired" for d in Results(tables).doubts(words))
+
+
+def test_a_sentence_break_inside_a_cell_keeps_later_values_with_their_row():
+    data = Table(
+        ["box", "comment", "qty"], [["Blue", "Fragile. Use care.", 730], ["Red", "OK", 840]]
+    )
+    header = "| box | comment | qty |\n|---|---|---|\n"
+    row = "| Blue | Fragile. Use care. | 730 |"
+    assert not Results([data]).doubts(header + row)
+    changed = row.replace("730", "840")
+    text = header + changed
+    found = Results([data]).doubts(text)
+    assert any(d.kind == "paired" and text[d.start : d.end] == changed for d in found)

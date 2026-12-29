@@ -194,11 +194,17 @@ def shown_number(value: Any) -> float | None:
 
 
 def units(text: str) -> list[tuple[int, int]]:
-    """What is said at once: each sentence of each line, its list mark aside."""
+    """One Markdown row or a sentence of a line, its list mark aside."""
     found = []
     at = 0
     for line in text.split("\n"):
         end = at + len(line)
+        # A sentence break inside a cell cannot separate later values from
+        # their identifiers, or leave half a row when a value is withheld.
+        if line.lstrip().startswith("|") and line.count("|") > 1:
+            found.append((at, end))
+            at = end + 1
+            continue
         mark = _MARK.match(line)
         start = at + (mark.end() if mark else 0)
         for cut in _SENTENCE_END.finditer(text, start, end):
