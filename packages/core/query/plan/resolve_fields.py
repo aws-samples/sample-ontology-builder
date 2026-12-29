@@ -1042,7 +1042,7 @@ def _named_column(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: list[str]
 ) -> BoundColumn | None:
     """The date a period is named on: a date of the counted rows, or of the row each of
-    them belongs to (_parents)."""
+    them belongs to (way_to_date)."""
     ref = _period_column(spec)
     if ref is None:
         return None
@@ -1051,10 +1051,23 @@ def _named_column(
     table = _table(snapshot, ref.table)
     path: tuple[BoundJoin, ...] = ()
     if ref.table not in counted:
-        path = _parents(snapshot, spec, ref, counted)
+        path = way_to_date(snapshot, spec, ref, counted)
     elif ref.via:
-        raise Unsupported("plan.unplanned", field="period.column.via")
-    return bound_column(table, _a_date(table, ref.column), path, via_selected=bool(ref.via))
+        # Said of the rows another table counts beside its own, which are dated so (dated_by).
+        rows = dated_by(snapshot, ref)
+        if rows not in counted or rows == ref.table:
+            raise Unsupported("plan.unplanned", field="period.column.via")
+        way_to_date(snapshot, spec, ref, [rows])
+    return bound_column(
+        table, _a_date(table, ref.column), path, via_selected=bool(path and ref.via)
+    )
+
+
+def dated_by(snapshot: KnowledgeSnapshot, on: ColumnRef) -> str | None:
+    """The table whose rows the way named to the date of a period is said of: the one it starts
+    from (definition table period.parent). None where none is named."""
+    first = next((j for j in snapshot.joins if on.via and j.id == on.via[0]), None)
+    return first.child_table if first is not None else None
 
 
 def _a_date(table: TableKnowledge, name: str) -> str:
@@ -1072,7 +1085,7 @@ def _a_date(table: TableKnowledge, name: str) -> str:
     return known.name
 
 
-def _parents(
+def way_to_date(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: ColumnRef, counted: list[str]
 ) -> tuple[BoundJoin, ...]:
     """Definition table period.parent: the joins from the counted rows to the one row each

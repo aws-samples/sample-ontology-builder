@@ -45,6 +45,7 @@ from core.query import (
     told_parts,
     uncounted_rows,
     whole_list,
+    whose_date,
     withheld_defaults,
 )
 from core.query import plan as plan_compiler
@@ -1520,6 +1521,9 @@ def _spec_path(
     # Whether one was for a column left on the nearest relationship where the same table is read
     # by a named one (paths_apart): once, whichever reading it was.
     apart_sent = False
+    # Whether one was for rows whose date is left unsaid beside the one the period is named on
+    # (whose_date): once, whichever reading it was.
+    dates_sent = False
     # Whether one was for days the question does not state (relative_days): once, whichever
     # reading it was.
     days_sent = False
@@ -1902,7 +1906,8 @@ def _spec_path(
             if looked and not apart_sent
             else []
         )
-        sent = quotes_lost or undated or rates or held.correction or apart
+        dated = whose_date.own_dated(state.snapshot, spec) if looked and not dates_sent else None
+        sent = quotes_lost or undated or rates or held.correction or apart or dated
         if (checked or sent) and state.via_repair is None:
             # A condition the question states by a number that the spec holds nowhere, or
             # a number of the person's answer to what it asked back (told_parts): read once
@@ -1972,10 +1977,12 @@ def _spec_path(
                 or held_repair
                 or misbound
                 or apart
+                or dated
             ):
                 log.info(
                     "spec.condition_dropped %s periods=%s told=%d mapping=%d unasked=%d "
-                    "untold=%d restricting=%d held=%d misbound=%d unkept=%d unmoved=%d apart=%d",
+                    "untold=%d restricting=%d held=%d misbound=%d unkept=%d unmoved=%d apart=%d "
+                    "dated=%d",
                     json.dumps(lost, ensure_ascii=False),
                     json.dumps(
                         [
@@ -1994,6 +2001,7 @@ def _spec_path(
                     len(edit_lost),
                     int(unmoved),
                     len(apart),
+                    int(dated is not None),
                 )
                 rules = state.snapshot._document_rules
                 repairs = [
@@ -2004,6 +2012,7 @@ def _spec_path(
                     *([held_repair] if held_repair else []),
                     *([binding.repair(misbound)] if misbound else []),
                     *([paths_apart_repair(state.snapshot, apart)] if apart else []),
+                    *([whose_date.repair(state.snapshot, dated)] if dated else []),
                     *([spec_edit.unkept_message(edit_lost)] if edit_lost else []),
                     *([spec_edit.UNMOVED] if unmoved else []),
                     *([told_parts.spec_mapping_repair(unsourced)] if unsourced else []),
@@ -2042,6 +2051,7 @@ def _spec_path(
                             ("held.unapplied", held_repair),
                             ("told.misbound", misbound),
                             ("path.unsaid", apart),
+                            ("period.whose_date", dated),
                             ("sent_back.unkept", edit_lost),
                             ("period.unstated", unmoved),
                             ("sent_back.mapping_unsourced", unsourced),
@@ -2066,6 +2076,7 @@ def _spec_path(
                 periods_sent = periods_sent or bool(undated)
                 asked_ends |= {end for _, end in undated.ends} if undated else set()
                 apart_sent = apart_sent or bool(apart)
+                dates_sent = dates_sent or dated is not None
                 sides_told += rates
                 sides_asked = authored if rates and len(repairs) == 1 else None
                 if rates or held.rows_told is not None:

@@ -59,6 +59,7 @@ from core.query.plan.resolve_fields import (
     _period,
     _time_columns,
     _top_per_group,
+    dated_by,
     figure_kind,
     incomplete,
     of_its_group,
@@ -781,11 +782,18 @@ def _part_of(
     axis: Dimension | None,
 ) -> tuple[str, str | None]:
     """Where a figure is aggregated: its table, and along a trend the date it is bucketed
-    by: its metric's own date, else the trend's when of its table, else its own time."""
+    by: its metric's own date, else the trend's when of its table, else its own time. None of its
+    table's where its rows are dated by those they belong to (_counted_by): they are bucketed by
+    that date too, where the trend is of it."""
     if axis is None:
         return table_id, None
     if metric_time:
         return table_id, metric_time
+    on = spec.period.column if spec.period is not None else None
+    if on is not None and dated_by(snapshot, on) == table_id:
+        if (axis.table, axis.column) != (on.table, on.column):
+            raise Unsupported("plan.unplanned", field="period.column.via")
+        return table_id, None
     if axis.table == table_id:
         return table_id, axis.column
     table = _table(snapshot, table_id)
@@ -910,6 +918,17 @@ def _onward(
     return ()
 
 
+def tables_counted(snapshot: KnowledgeSnapshot, level: QuerySpec | InnerQuery) -> list[str]:
+    """The tables whose rows the figures of a level count, those they are divided by with them."""
+    counted: list[str | None] = []
+    for m in level.measures:
+        metric = _metric(snapshot, m.metric) if m.metric else None
+        counted.append(metric.table if metric else m.table)
+        if (below := _denominator(snapshot, m, metric)) is not None:
+            counted.append(_metric(snapshot, below).table)
+    return [t for t in dict.fromkeys(counted) if t]
+
+
 def read_beside(
     snapshot: KnowledgeSnapshot,
     level: QuerySpec | InnerQuery,
@@ -921,13 +940,7 @@ def read_beside(
     nothing of (_said_of) and which come to the column otherwise than by what is left of it. Not
     one a note tells of already (join.same_rows), nor of rows that are not asked for the column
     (_share_held_apart)."""
-    counted: list[str | None] = []
-    for m in level.measures:
-        metric = _metric(snapshot, m.metric) if m.metric else None
-        counted.append(metric.table if metric else m.table)
-        if (below := _denominator(snapshot, m, metric)) is not None:
-            counted.append(_metric(snapshot, below).table)
-    tables = [t for t in dict.fromkeys(counted) if t]
+    tables = tables_counted(snapshot, level)
     found = []
     for part in tables:
         if _said_of(snapshot, part, tables, ref.table, ref.via, told):
@@ -1192,12 +1205,15 @@ def _counted_by(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, table: str, counted: list[str]
 ) -> bool:
     """Whether a part's rows are counted by the date the period is named on. One of a table
-    that is counted too is that table's own, each other table counted by its own (D12): but a
-    table of no one date of its own (none, or several and none of them said), whose rows belong
-    to one of that table's in one way, by that row's, the only date said (definition table
-    period.parent). One of no counted table is every part's."""
+    that is counted too is that table's own, each other table counted by its own (D12): but the
+    rows a way to it is named from by that of the row each belongs to, and so those of a table of
+    no one date of its own (none, or several and none of them said) that belong to one of that
+    table's in one way, by the only date said (definition table period.parent). One of no counted
+    table is every part's."""
     on = spec.period.column if spec.period is not None else None
     if on is None or on.table == table or on.table not in counted:
+        return True
+    if dated_by(snapshot, on) == table:
         return True
     own, _ = time_of(spec, _table(snapshot, table), None)
     return own is None and len(relationships(snapshot, table, on.table)) == 1
@@ -1225,6 +1241,8 @@ def _part_spec(
     )
     dimensions = []
     followed: dict[SpecPath, OneOf] = {}
+    on = spec.period.column if spec.period is not None else None
+    theirs = on is not None and dated_by(snapshot, on) == table
 
     def found_in(of: str, column: str, via: Sequence[str], told: bool = False) -> _Found | None:
         said = _said_of(snapshot, table, among, of, via, told)
@@ -1277,6 +1295,10 @@ def _part_spec(
             column = d.column if d.table == table and not own_dated else along
             dimensions.append(d.model_copy(update={"table": table, "column": column}))
             continue
+        if timed and theirs and on is not None and (d.table, d.column) == (on.table, on.column):
+            # The bucket of the date its rows are counted by: of the row each belongs to.
+            dimensions.append(d.model_copy(update={"via": list(on.via)}))
+            continue
         found = reached(found_in(d.table, d.column, d.via), d.label)
         if found.one_of is not None:
             followed[f"dimensions[{i}]"] = found.one_of
@@ -1309,6 +1331,9 @@ def _part_spec(
     period: Period | RelativePeriod | None = moved or spec.period
     if period is not None and not _counted_by(snapshot, spec, table, counted):
         period = period.model_copy(update={"column": None})
+    elif period is not None and on is not None and on.via and on.table in counted and not theirs:
+        # The way named is said of another table's rows.
+        period = period.model_copy(update={"column": on.model_copy(update={"via": []})})
     asked = spec.model_copy(
         update={
             "measures": [f.measure for f in figures],

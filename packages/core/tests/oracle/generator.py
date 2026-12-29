@@ -6203,7 +6203,8 @@ def joined_day_example(c: Chooser, kind: str | None = None, shape: str | None = 
 # date of their own, by their head's day or its player's; beside their heads' own figures; lines
 # of a date of their own as well, or cut by the day they were loaded; heads cut by day, met whole
 # or each by the line's own day; a table of dates two ways lead to, one written; the period of an
-# inner query; one moved back; and each refusal, by both.
+# inner query; one moved back; beside their heads' own figures again, whatever date they have, the
+# way to their head named with the period's date; and each refusal, by both.
 PARENT_DATE_KINDS = (
     "grammar",
     "undated",
@@ -6215,6 +6216,7 @@ PARENT_DATE_KINDS = (
     "inner",
     "shifted",
     "refused",
+    "named",
 )
 HEADS, LINES = "o.heads", "o.lines"
 HEAD_IDS = ["h1", "h2", "h3", "h4", "h5"]
@@ -6606,13 +6608,15 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
             spec["period"] = Period(start=start, end=end, column=on)
     else:
         dated = kind == "dated" or (kind in ("beside", "shifted", "inner") and c.chance(0.4))
+        dated = dated or (kind == "named" and c.chance(0.8))
         loaded = kind == "loaded" or (kind == "shifted" and c.chance(0.2))
         w = lines_world(c, dated=dated, loaded=loaded)
         if dated:
             own.append((LINES, "made_on"))
         elif loaded:
             own.append((LINES, "load_dt"))
-        spec["period"] = _dated_by_parent(c, on_heads if kind == "beside" else None)
+        named = on_heads.model_copy(update={"via": [w.snapshot.joins[0].id]})
+        spec["period"] = _dated_by_parent(c, {"beside": on_heads, "named": named}.get(kind))
     spec["measures"] = [_line_figure(c)]
     if kind == "inner":
         each = c.pick(
@@ -6647,7 +6651,7 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
             rate = Derived(op=c.pick(["change_rate", "difference"]), of=0, other=1)
             spec["measures"].append(Measure(label="증감", derive=rate))
         spec["dimensions"] = [d for d in _line_groups(c, most=1) if not d.time_grain]
-    elif kind == "beside":
+    elif kind in ("beside", "named"):
         heads = c.pick(
             [
                 Measure(table=HEADS, aggregation="count", label="주문"),
@@ -6665,12 +6669,18 @@ def parent_date_example(c: Chooser, kind: str | None = None) -> Example:
             Dimension(table=PLAYERS, column="country", label="국가"),
         ]
         spec["dimensions"] = c.subset(both, 0, 2)
-        if own and c.chance(0.5):
+        if kind == "named" and c.chance(0.5):  # along the one date both are read by
+            grain = c.pick(["month", "week", "day"])
+            along = Dimension(table=HEADS, column="paid_on", label="기간", time_grain=grain)
+            spec["dimensions"] = [along, *spec["dimensions"][:1]]
+        elif own and kind == "beside" and c.chance(0.5):
             day_kept = c.pick([(HEADS, "paid_on"), (LINES, "made_on")])
             grain = c.pick(["month", "week", "day"])
             spec["dimensions"] = [
                 Dimension(table=day_kept[0], column=day_kept[1], label="기간", time_grain=grain)
             ]
+        if own and kind == "named" and c.chance(0.1):  # of a date of its own: read by no other
+            spec["measures"].append(Measure(metric="o.lines.made", label="제작"))
         if c.chance(0.3):
             made = Derived(op=c.pick(["ratio", "difference"]), of=0, other=1)
             spec["measures"].append(Measure(label="주문당", derive=made))

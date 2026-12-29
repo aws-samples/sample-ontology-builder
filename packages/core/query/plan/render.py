@@ -56,6 +56,7 @@ from core.query.plan.bound import (
     OneOf,
     OwnRule,
     ParentRule,
+    TimedMeasure,
     TimelessMeasure,
     keeps_its_own,
 )
@@ -1090,6 +1091,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     }
     # The dates of a parent's row the period is on for some figure (period.parent).
     theirs = {(c.table.id, c.name) for c in _period_columns(plan) if c.via}
+    dates = _each_on(spec.inner or spec, period)
     for moved in (p.period for p in (spec.parts or (spec,))):
         if moved is not None and moved.shift is not None:
             # Definition table shift.period: the days a moved figure was counted over.
@@ -1238,12 +1240,10 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 parts = [p] if isinstance(p, InPeriod) else list(p.parts)
                 for part in parts:
                     _unmeasured(said, n, part.column)
-                if isinstance(p, InPeriod) and (p.column.table.id, p.column.name) in theirs:
-                    # The date of the row each belongs to, named with its table
-                    # (period.parent): by one name for the rows it is of too, met beside.
-                    said.add(n, note("period.on", column=_column_label(p.column)))
-                elif isinstance(p, InPeriod) and len(_own_dates(table)) > 1:
-                    said.add(n, note("period.on", column=p.column.label))
+                for each in dates:
+                    said.add(n, each)
+                if isinstance(p, InPeriod) and not dates:
+                    _period_on(said, n, p.column, theirs, table)
             if isinstance(
                 p, BoundPredicate | BoundCompared | BoundOneRow | BoundThingRows | BoundTree
             ):
@@ -1775,6 +1775,46 @@ def _own_dates(table: BoundTable) -> list[str]:
         if (c.role == "time" or c.type.lower().startswith(("date", "timestamp")))
         and not c.partition_key
         and c.name not in known.temporal_partition_keys
+    ]
+
+
+def _period_on(
+    said: Said, node: Part, date: BoundColumn, theirs: set[tuple[str, str]], table: BoundTable
+) -> None:
+    """The date every figure is counted on: that of the row each belongs to, named with its table
+    (period.parent), by one name for the rows it is of too, met beside; else one of several the
+    table has."""
+    if (date.table.id, date.name) in theirs:
+        said.add(node, note("period.on", column=_column_label(date)))
+    elif len(_own_dates(table)) > 1:
+        said.add(node, note("period.on", column=date.label))
+
+
+def _each_on(spec: BoundSpec, period: BoundPeriod | None) -> list[Note]:
+    """The date each figure is counted on, where figures of several tables or dates are counted on
+    several (definition table across.time): of a period named on one of them, and where a table has
+    others it could have been on. None where every figure is counted on one."""
+    on: dict[tuple[str, str], tuple[BoundColumn, list[Note | str]]] = {}
+    several = period is not None and period.column is not None
+    for m in (m for part in spec.parts for m in part.measures):
+        if not isinstance(m, TimedMeasure):
+            continue
+        whole = m.label.removesuffix("/")
+        side = {"above": "ratio.numerator", "below": "ratio.denominator"}.get(m.name.split("_")[-1])
+        named = note(side, measure=whole) if side is not None else whole
+        on.setdefault((m.time.table.id, m.time.name), (m.time, []))[1].append(named)
+        several = several or len(_own_dates(m.table)) > 1
+    if period is None or len(on) < 2 or not several:
+        return []
+    alike = len({date.label for date, _ in on.values()}) < len(on)
+    return [
+        note(
+            "measure.period_on",
+            measure=each,
+            column=_column_label(date) if date.via or alike else date.label,
+        )
+        for date, figures in on.values()
+        for each in figures
     ]
 
 

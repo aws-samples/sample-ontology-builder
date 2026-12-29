@@ -1027,6 +1027,121 @@ def test_tables_that_both_belong_to_the_dated_one_are_both_counted_by_it():
     assert said == [{"column": "주문.결제일"}]
 
 
+# The way from a line to its order, named with the period's date beside a figure of the orders.
+NAMED = PAID | {"via": ["d.lines->d.heads"]}
+ORDERS = counted("주문 수", "d.heads")
+
+
+@pytest.mark.parametrize("figures", [(ORDERS, total()), (total(), ORDERS)])
+def test_rows_of_a_date_of_their_own_are_dated_by_their_order_where_the_way_is_named(figures):
+    """The amount of the orders paid in June, not of the lines shipped in it: 190, and not 1090."""
+    asked = spec(*figures, on=NAMED)
+    [row] = answered(asked)
+    assert sorted(row) == [2, 190]
+    assert differ(KNOWN, asked, ROWS).kind == "match"
+    # One date, said once and of every figure.
+    said = noted(asked)
+    assert said["period.on"] == [{"column": "주문.결제일"}] and "measure.period_on" not in said
+
+
+def test_each_figure_says_the_date_it_is_counted_on_where_they_are_counted_on_two():
+    each = [{"measure": "주문 수", "column": "결제일"}, {"measure": "합계", "column": "출고일"}]
+    said = noted(spec(ORDERS, total()))
+    assert said["measure.period_on"] == each and "period.on" not in said
+    # Whichever is written first (2026-12-30: with the lines first, nothing was said of it).
+    assert noted(spec(total(), ORDERS))["measure.period_on"] == each[::-1]
+    # Dates of one name are told apart by their tables.
+    alike = lines()
+    alike = alike.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"label": "결제일"}) if c.name == "shipped_on" else c
+                for c in alike.columns
+            ]
+        }
+    )
+    named = noted(spec(ORDERS, total()), shop(line=alike))["measure.period_on"]
+    assert [n["column"] for n in named] == ["주문.결제일", "주문 줄.결제일"]
+
+
+def test_the_two_sides_of_a_ratio_say_each_its_date():
+    metrics = [metric("placed", "d.heads", "count", time="placed_on")]
+    known = shop(metrics=metrics)
+    per = {**total(label="주문당 금액"), "divide_by": "placed"}
+    said = noted(spec(per, on=None), known)["measure.period_on"]
+    assert [(n["measure"].text, n["column"]) for n in said] == [
+        ("주문당 금액의 분자", "출고일"),
+        ("주문당 금액의 분모", "주문일"),
+    ]
+
+
+def test_nothing_is_said_of_dates_that_are_the_only_ones_there_are():
+    """The visits and the lines have one date each, and none was named: which is no question."""
+    visits = table("d.visits", [column("v", "bigint", "identifier"), column("on", "date", "time")])
+    known = snapshot([lines(), visits], [])
+    said = noted(spec(total(), counted("방문", "d.visits"), on=None), known)
+    assert not {"measure.period_on", "period.on"} & said.keys()
+
+
+def test_the_way_named_is_said_of_the_rows_it_starts_from_and_of_no_others():
+    fees = total("d.fees", "fee", label="수수료")
+    # The fees have no date but their order's; the lines are by the order's where it is said.
+    assert answered(spec(ORDERS, total(), fees, on=NAMED)) == [(2, 190, 5)]
+    of_fees = PAID | {"via": ["d.fees->d.heads"]}
+    assert answered(spec(ORDERS, total(), fees, on=of_fees)) == [(2, 1090, 5)]
+    for on in (NAMED, of_fees):
+        assert differ(KNOWN, spec(ORDERS, total(), fees, on=on), ROWS).kind == "match"
+    # Of the orders alone, no other rows are there for it to be said of.
+    assert refused(spec(ORDERS, on=NAMED)).params["field"] == "period.column.via"
+    assert refused(spec(ORDERS, fees, on=NAMED)).params["field"] == "period.column.via"
+
+
+def test_of_two_ways_to_the_order_the_one_named_is_followed():
+    """By neither where none is (test_a_table_of_no_date_with_two_ways…)."""
+    own = FEES.model_copy(update={"columns": [*FEES.columns, column("swap_id", "bigint", "code")]})
+    swap = join("d.fees", "d.heads", ("swap_id", "id")).model_copy(update={"id": "swap"})
+    known = snapshot([heads(), own], [OF_HEAD[1], swap])
+    # Swapped, the fees of orders 2 and 1 are those of the orders paid in July and in June.
+    rows = {"d.heads": ROWS["d.heads"], "d.fees": [(1, 1, 1, 2), (2, 2, 2, 1), (3, 4, 4, None)]}
+    fees = total("d.fees", "fee", label="수수료")
+    for way, amount in (("d.fees->d.heads", 5), ("swap", 2)):
+        asked = spec(ORDERS, fees, on=PAID | {"via": [way]})
+        assert answered(asked, known, rows) == [(2, amount)]
+        assert differ(known, asked, rows).kind == "match"
+
+
+def test_a_trend_of_the_date_named_is_of_the_order_s_too():
+    month = by("d.heads", "paid_on", "월", time_grain="month")
+    wide = {"start": "2026-05-01", "end": "2026-08-31"}
+    asked = spec(ORDERS, total(), on=NAMED, period=wide, dimensions=[month])
+    assert sorted(answered(asked)) == [(day("06-01"), 2, 190), (day("07-01"), 1, 40)]
+    assert differ(KNOWN, asked, ROWS).kind == "match"
+    assert "measure.bucket_on" not in noted(asked)
+    # Unnamed, the lines are laid on the months they were shipped in.
+    apart = spec(ORDERS, total(), period=wide, dimensions=[month])
+    assert sorted(answered(apart)) == [(day("06-01"), 2, 1090), (day("07-01"), 1, 180)]
+    # A trend of another date than the one both are read by has no one bucket for them.
+    for other in (("d.lines", "shipped_on"), ("d.heads", "placed_on")):
+        along = by(*other, "월", time_grain="month")
+        said = refused(spec(ORDERS, total(), on=NAMED, period=wide, dimensions=[along]))
+        assert (said.code, said.params["field"]) == ("plan.unplanned", "period.column.via")
+
+
+def test_a_metric_s_own_date_is_no_other_s_whatever_way_is_named():
+    known = shop(metrics=[metric("shipped", "d.lines", "sum", "amount", "shipped_on")])
+    sent = {"metric": "shipped", "label": "출고 금액"}
+    assert refused(spec(ORDERS, sent, on=NAMED), known).code == "period.column_unused"
+    assert answered(spec(ORDERS, sent), known) == [(2, 1090)]
+
+
+def test_a_way_that_leads_elsewhere_or_is_none_dates_nothing():
+    for via in (["d.heads->d.lines"], ["d.fees->d.heads", "d.lines->d.heads"]):
+        assert refused(spec(ORDERS, total(), on=PAID | {"via": via})).code in {
+            "plan.unplanned",
+            "path.invalid",
+        }
+
+
 # ======================================================================================
 # What the data covers
 # ======================================================================================

@@ -58757,11 +58757,12 @@
     ],
     "notes": [
      {
-      "code": "period.on",
+      "code": "measure.period_on",
       "params": {
-       "column": "ordered_on"
+       "measure": "가입",
+       "column": "joined_on"
       },
-      "text": "기간은 ordered_on 기준으로 셌습니다."
+      "text": "가입: 기간을 joined_on 기준으로 셌습니다."
      },
      {
       "code": "measure.period_on",
@@ -58770,6 +58771,14 @@
        "column": "left_on"
       },
       "text": "탈퇴: 기간을 left_on 기준으로 셌습니다."
+     },
+     {
+      "code": "measure.period_on",
+      "params": {
+       "measure": "주문",
+       "column": "ordered_on"
+      },
+      "text": "주문: 기간을 ordered_on 기준으로 셌습니다."
      },
      {
       "code": "period.snapshot_last",
@@ -58790,21 +58799,6 @@
        "text": "가입일이 비어 있는 행의 뜻은 확인되지 않았습니다"
       },
       "text": "가입: 가입일이 비어 있는 행의 뜻은 확인되지 않았습니다"
-     },
-     {
-      "code": "measure.period_on",
-      "params": {
-       "measure": "가입",
-       "column": "joined_on"
-      },
-      "text": "가입: 기간을 joined_on 기준으로 셌습니다."
-     },
-     {
-      "code": "period.on",
-      "params": {
-       "column": "base_dt"
-      },
-      "text": "기간은 base_dt 기준으로 셌습니다."
      },
      {
       "code": "across.met",

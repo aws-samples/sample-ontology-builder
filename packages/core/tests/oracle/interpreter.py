@@ -591,11 +591,14 @@ SPREADS = frozenset({"var_pop", "var_samp", "stddev_pop", "stddev_samp"})
 # bucket of one is of its own column, and the calendar of no period on another date. Beside a
 # figure of the table the date is of, a table is counted by its own date (D12), and by that one
 # only where it has no one date of its own (none, or several and none of them said) and one way
-# there. A group no counted row is of is read as D6
-# says, covered where the data of both tables, the counted one's and the date's, holds a day of
-# the period. Refused: a metric or a denominator of its own date (D18), a table no way leads to,
-# two ways and none written, the rows of a daily snapshot (a day's state), a funnel's steps, and a
-# table on the way that is read on its newest partition alone (D30), unless that holds every row
+# there, or where the way there is written for it: the way named with the period's date is said of
+# the rows of the table it starts from, whatever dates they have, and of no other's. A bucket of
+# that date then groups them by it too, a group like any other and the calendar of no period; one
+# of another date is of none that both are read by: not covered. A group no counted row is of is
+# read as D6 says, covered where the data of both tables, the counted one's and the date's, holds a
+# day of the period. Refused: a metric or a denominator of its own date (D18), a table no way leads
+# to, two ways and none written, the rows of a daily snapshot (a day's state), a funnel's steps, and
+# a table on the way that is read on its newest partition alone (D30), unless that holds every row
 # of it there is (a dimension's or a dictionary's) and the date is not the partition's own, one
 # value there.
 
@@ -3690,9 +3693,12 @@ def belongs_on(
     data.column(ref.table, ref.column)
     # Every table the question counts, a part of it moved in time (D26) asked by itself too.
     counted = data.among or counted_tables(data, spec)
-    if ref.table in counted and (own[0] is not None or not data.reaches(table_id, ref.table)):
-        return None  # beside the figure the date is of, by its own (D12)
-    chain = data.path(table_id, ref.table, ref.via)
+    via = tuple(ref.via)
+    if ref.table in counted and _way_from(data, via) != table_id:
+        if own[0] is not None or not data.reaches(table_id, ref.table):
+            return None  # beside the figure the date is of, by its own (D12)
+        via = ()  # said of another table's rows, if of any
+    chain = data.path(table_id, ref.table, via)
     named = f"{ref.table}.{ref.column}"
     if chain is None or snapshot_day(data.table(table_id)):
         raise Undefined("period.column_elsewhere", named)
@@ -3705,7 +3711,12 @@ def belongs_on(
         its_partition = ref.table == parent.id and ref.column in parent.temporal_partition_keys
         if its_partition or parent.role not in ("dimension", "dictionary"):
             raise Undefined("period.column_one_day", f"{named}: the newest partition alone")
-    return ParentDate(ref.table, ref.column, tuple(ref.via))
+    return ParentDate(ref.table, ref.column, via)
+
+
+def _way_from(data: Data, via: Sequence[str]) -> str | None:
+    """The table whose rows a way named is said of: the one it starts from."""
+    return next((j.child_table for j in data.snapshot.joins if via and j.id == via[0]), None)
 
 
 def row_day(data: Data, f: Figure, row: dict) -> date | None:
@@ -6203,7 +6214,11 @@ def _own_bucketed(data: Data, dims: list[DimRead], t_i: int, figures: list[Figur
     if dr.kind == "bucket":
         bucketed = {(dr.dim.table, dr.dim.column, tuple(dr.dim.via))}
     else:
-        bucketed = {(f.table, on, ()) for f in figures if (on := _own_time_column(data, dr, f))}
+        bucketed = {
+            _bucketed_by(data, dr, f)
+            for f in figures
+            if _with_their_rows(data, dr, f) or _own_time_column(data, dr, f)
+        }
     return any(
         i != t_i and r.kind == "plain" and (r.dim.table, r.dim.column, tuple(r.dim.via)) in bucketed
         for i, r in enumerate(dims)
@@ -6446,9 +6461,9 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         p = presence[id(dr)].of(c.row)
         return None if p is None else ("있음" if p else "없음")
     if dr.kind == "own_time":
-        # D12 (B1): each figure on its own date.
-        on = _own_time_column(data, dr, f) or need_own_time(f)
-        v = day(c.row.get(on))
+        # D12 (B1): each figure on its own date, or that of the row each of its rows belongs to.
+        table, column, via = _bucketed_by(data, dr, f)
+        v = day(data.value(f.table, c.row, table, column, via))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column, d.via)
     found = row_identity(data.table(d.table), d.column) if d.table == f.table else None
@@ -8546,7 +8561,8 @@ def _check_period_column(ctx: Context, figures: list[Figure]) -> None:
         return
     ref = period.column
     counted = any(f.table == ref.table for f in figures)
-    if ref.via and counted:
+    beside = {f.table for f in figures} - {ref.table}
+    if ref.via and counted and _way_from(ctx.data, ref.via) not in beside:
         raise Undefined("period.column.via_unsupported", "a way to a figure's own date")
     col = ctx.data.column(ref.table, ref.column)
     if not (col.role == "time" or col.type in ("date", "timestamp")):
@@ -8569,7 +8585,9 @@ def _spans_read(data: Data, ctx: Context, dims: list[DimRead], f: Figure) -> set
         on = f.time
         read.append((on.table, on.column) if isinstance(on, ParentDate) else (f.table, on))
     for dr in dims:
-        if dr.kind == "own_time" and (column := _own_time_column(data, dr, f)) is not None:
+        if dr.kind == "own_time" and _with_their_rows(data, dr, f):
+            read.append((dr.dim.table, dr.dim.column))
+        elif dr.kind == "own_time" and (column := _own_time_column(data, dr, f)) is not None:
             read.append((f.table, column))
         elif dr.kind == "bucket":
             read.append((dr.dim.table, dr.dim.column))
@@ -8597,7 +8615,7 @@ def _things_counted(ctx: Context, dims: list[DimRead], f: Figure, kept: Any) -> 
         elif dr.kind == "rows_in":
             groups += Presence(ctx, f.table, d.rows_in).asked_of(f.table)
         elif dr.kind == "own_time":
-            groups.append((f.table, _own_time_column(data, dr, f) or need_own_time(f), ()))
+            groups.append(_bucketed_by(data, dr, f))
         else:
             groups.append((d.table, d.column, d.via))
             who = row_identity(data.table(d.table), d.column) if dr.kind == "plain" else None
@@ -8758,7 +8776,7 @@ def aggregated_answer(ctx: Context) -> Answer:
     if t_i is not None and any(
         _broken_by_days(data.table(f.table), d, [on])
         for f in groups_of
-        if (on := _own_time_column(data, dims[t_i], f))
+        if not _with_their_rows(data, dims[t_i], f) and (on := _own_time_column(data, dims[t_i], f))
         for i, d in enumerate(spec.dimensions)
         if i != t_i
     ):
@@ -8796,7 +8814,8 @@ def aggregated_answer(ctx: Context) -> Answer:
             and (ctx.period or calendar_walked)
         ):
             need_time(f)
-            if _bucket_column(dims[t_i], f, data.readings) is None:
+            theirs = _with_their_rows(data, dims[t_i], f)
+            if not theirs and _bucket_column(dims[t_i], f, data.readings) is None:
                 need_own_time(f)  # counted by its parent's date (D54), and met on none
             if calendar_walked and _bucket_column(dims[t_i], f, data.readings) != f.time:
                 # A calendar over one date, the period over another: not defined here.
@@ -8934,6 +8953,7 @@ def aggregated_answer(ctx: Context) -> Answer:
             t_i is not None
             and key[t_i] is not None
             and _bucket_column(dims[t_i], f, data.readings) is not None
+            and not _with_their_rows(data, dims[t_i], f)
         )
 
     def of_the_period(f: Figure) -> bool:
@@ -9299,6 +9319,26 @@ def _same_reading(a: Any, b: Any) -> bool:
     if isinstance(a, Loose) or isinstance(b, Loose):
         return a is b
     return abs(float(a) - float(b)) < 1e-12
+
+
+def _with_their_rows(data: Data, dr: DimRead, f: Figure) -> bool:
+    """D54: whether a time bucket groups a figure's rows by the date of the row each belongs to:
+    that date itself, where the way to it is named with the period's from these rows beside a
+    figure of its table's. A bucket of any other date is of none both are read by."""
+    on = f.time
+    if not isinstance(on, ParentDate) or not on.via or on.table not in data.among:
+        return False
+    if (dr.dim.table, dr.dim.column) != (on.table, on.column):
+        raise uncovered("plan.unplanned", "a bucket of another date than the rows are read by")
+    return True
+
+
+def _bucketed_by(data: Data, dr: DimRead, f: Figure) -> tuple[str, str, tuple[str, ...]]:
+    """The column an own-time bucket groups a figure's rows by, with the way to it from them."""
+    if _with_their_rows(data, dr, f):
+        assert isinstance(f.time, ParentDate)
+        return f.time.table, f.time.column, f.time.via
+    return f.table, _own_time_column(data, dr, f) or need_own_time(f), ()
 
 
 def _own_time_column(data: Data, dr: DimRead, f: Figure) -> str | None:
