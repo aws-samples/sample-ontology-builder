@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { locale } from '../../i18n';
@@ -8,7 +8,8 @@ import type { Question } from '../../lib/questions';
 import type { LiveTurn } from '../../lib/agentProgress';
 import type { AgentConnection, AgentTurn } from '../../lib/agentChat';
 import type { Exchange } from './agent-thread';
-import { ReportResults } from './AnswerReport';
+import { needsWording } from './AnswerWording';
+import { ReportResults, ReportSource } from './AnswerReport';
 import { AnswerCopy } from './AnswerCopy';
 import type { AnswerParts } from './answer-copy';
 import { AnswerSlot } from './AnswerSlot';
@@ -26,7 +27,7 @@ import { useResponseTiming } from './useResponseTiming';
 import { calculationPreviews } from './calculation-previews';
 import { CalculationPreview } from './CalculationPreview';
 import { StoredReport } from './StoredReport';
-import { CalculationResults, showsRows } from './CalculationResults';
+import { CalculationResults } from './CalculationResults';
 import { usePreviewClock } from './usePreviewClock';
 import { draftIsConsumed, publicNarration } from './AgentResponse';
 import { documentAnswerPassages } from './document-references';
@@ -298,10 +299,16 @@ export function AgentExchange({
   );
   // When there is no readable summary, keep each answer attached to its
   // question. The same column labels can stand for different conditions.
-  const originalTables = useMemo(
-    () => fold && !showsRows(proseBelow, results),
-    [fold, proseBelow, results],
-  );
+  const originalTables =
+    fold &&
+    Boolean(
+      !proseBelow.includes('|') ||
+      needsWording(question, locale()) ||
+      (question.response_language && question.response_language !== locale()) ||
+      turn?.published_sections?.length ||
+      repeated.hostNote ||
+      repeated.hostRefusal,
+    );
   const labelResults =
     fold ||
     (readable &&
@@ -512,7 +519,9 @@ export function AgentExchange({
             {response}
           </>
         ) : (
-          <ReportResults.Provider value={results}>{response}</ReportResults.Provider>
+          <ReportSource.Provider value={{ snapshot: shared.snapshot }}>
+            <ReportResults.Provider value={results}>{response}</ReportResults.Provider>
+          </ReportSource.Provider>
         ))}
       {shown.length > 0 && (
         <CalculationResults

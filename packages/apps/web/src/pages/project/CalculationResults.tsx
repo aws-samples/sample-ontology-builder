@@ -2,8 +2,7 @@ import { ChevronDown, Table2 } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { resultForm } from './result-form';
-import { answerColumns, cellText } from '../../lib/answer-columns';
-import { answerTrend } from '../../lib/answer-trend';
+import { answerColumns } from '../../lib/answer-columns';
 import { relatedRecordsPopulation } from '../../lib/answer-population';
 import { outcomeOfAnswer } from '../../lib/answer-quality';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
@@ -14,110 +13,6 @@ import { availabilityNotes } from './CalculationAvailability';
 import { noteGroup } from './note-group';
 import { DocumentsSay, sharedDocuments } from './DocumentsSay';
 import type { ConversationProgress } from './conversation-progress';
-
-function cells(line: string) {
-  return line
-    .trim()
-    .replace(/^\||\|$/g, '')
-    .split('|')
-    .map((s) => s.trim());
-}
-
-/** A conservative display check, never a recalculation. If the writer left
- * only headings or criteria, display the original tables inside the report.
- * Two identically headed result sets cannot be assigned by their headings. */
-export function showsRows(message: string, results: Question[]) {
-  if (!results.some(({ answer }) => (answer?.rows.length ?? 0) > 1)) return false;
-  const headers = new Set<string>();
-  for (const { answer } of results) {
-    if (!answer) return false;
-    const key = JSON.stringify(
-      answer.columns.map((s) => s.trim().normalize().toLowerCase()).sort(),
-    );
-    if (headers.has(key)) return false;
-    headers.add(key);
-  }
-
-  const lines = message.split('\n');
-  if (lines.some((line) => /^\s*(?:```|~~~)/.test(line))) return false;
-  // Keep row boundaries across separate tables and category lists.
-  const lists: string[][] = [];
-  const tables: string[][][] = [];
-  for (const line of lines) {
-    const item = /^\s*[-*+]\s+([^\s:：][^:：]*)[:：]\s*(\d+)[\p{L}]*\s*$/u.exec(line);
-    if (item) lists.push([item[1].trim(), item[2]]);
-  }
-  if (lists.length) tables.push(lists);
-  for (let i = 1; i < lines.length; i++) {
-    if (!lines[i].includes('|') || !lines[i - 1].includes('|')) continue;
-    const rule = cells(lines[i]);
-    if (rule.length < 2 || !rule.every((cell) => /^:?-+:?$/.test(cell))) continue;
-    if (cells(lines[i - 1]).length !== rule.length) return false;
-    const rows: string[][] = [];
-    for (let j = i + 1; j < lines.length && lines[j].includes('|'); j++) {
-      const row = cells(lines[j]);
-      if (row.length !== rule.length || !row.some((s) => /^[*`\s]*[+−-]?\d/.test(s))) break;
-      rows.push(row.map((s) => s.replace(/^[*`]{1,3}|[*`]{1,3}$/g, '')));
-    }
-    if (!rows.length) return false;
-    tables.push(rows);
-    i += rows.length;
-  }
-  const tokens = (line: string) =>
-    new Set(
-      (line.replaceAll('−', '-').match(/[+-]?\d+(?:,\d{3})*(?:\.\d+)?%?/gu) ?? []).map((n) =>
-        n
-          .replaceAll(',', '')
-          .replace(/(\.\d*?)0+(?=%?$)/u, '$1')
-          .replace(/\.(?=%?$)/u, ''),
-      ),
-    );
-  const prose = tokens(lines.filter((l) => !l.includes('|')).join(' '));
-  const printed = tables.map((table) =>
-    table.map((row) => ({ row, values: tokens(row.join(' ')) })),
-  );
-  return results.every(({ answer }) => {
-    if (!answer) return false;
-    const formats = answerColumns(answer);
-    const measured = formats.findIndex((f) => f.kind === 'measure');
-    if (answerTrend(answer, formats, measured)) return false;
-    const numeric = answer.rows.map((row) =>
-      row.map((value, i) => {
-        if (!value || !/^[+-]?\d+(?:\.\d+)?$/u.test(value)) return null;
-        const f = formats[i];
-        return [...tokens(cellText(value, f, f.decimals == null))][0];
-      }),
-    );
-    if (answer.rows.length === 1) return numeric[0].every((n) => n && prose.has(n));
-    // A shared label in a shortened answer is not coverage. Use one
-    // distinct text column and verify its numbers on the same printed row.
-    const keys = answer.columns
-      .map((_, i) => i)
-      .filter(
-        (i) =>
-          new Set(answer.rows.map((r) => r[i])).size === answer.rows.length &&
-          numeric.every((r) => !r[i]),
-      );
-    if (!keys.length) return false;
-    const stable = numeric[0].map((n, i) => n && prose.has(n) && numeric.every((r) => r[i] === n));
-    return printed.some(
-      (table) =>
-        table.length >= answer.rows.length &&
-        keys.some((key) =>
-          answer.rows.every((row, i) => {
-            const name = row[key]?.trim();
-            if (!name) return false;
-            const match = table.filter((t) => t.row.includes(name));
-            return (
-              match.length === 1 &&
-              numeric[i].some(Boolean) &&
-              numeric[i].every((n, j) => !n || stable[j] || match[0].values.has(n))
-            );
-          }),
-        ),
-    );
-  });
-}
 
 /** A compact report can present the original cells even if the explanation
  * contains no table. A collapsed panel is then only a duplicate of those

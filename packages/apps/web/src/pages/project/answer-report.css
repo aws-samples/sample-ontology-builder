@@ -414,3 +414,16 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
+.report-extra {
+  margin-block: 8px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.report-extra > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.answer-report .report-extra .report-table-original {
+  display: block;
+  margin-block-start: 8px;
+}

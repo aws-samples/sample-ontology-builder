@@ -8,7 +8,7 @@ import './report-table.css';
 // a figure. Never parse or round the displayed text.
 const figure = /^[+−-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?%?$/u;
 
-function ScrollTable({ children }: { children: ReactNode }) {
+export function ScrollTable({ children }: { children: ReactNode }) {
   const { t } = useTranslation('project');
   const ref = useRef<HTMLDivElement>(null);
   const edges = useScrollEdges(ref);

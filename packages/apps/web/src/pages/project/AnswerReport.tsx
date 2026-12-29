@@ -5,15 +5,26 @@ import {
   FileText,
   LayoutDashboard,
 } from 'lucide-react';
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { StoredReport } from './StoredReport';
+import { reportCoverage, type ExtraFields } from './report-coverage';
 import type { Question } from '../../lib/questions';
 import { comparisonRanks, supportedRanks } from './comparison-ranks';
 import { RankComparison } from './RankComparison';
-import { ReportTable } from './ReportTable';
-import { distribution, headline, isGlossary, plainTable, reportBlocks } from './report-blocks';
+import { ReportTable, ScrollTable } from './ReportTable';
+import {
+  distribution,
+  headline,
+  isGlossary,
+  plainTable,
+  reportBlocks,
+  reportNodes,
+} from './report-blocks';
 import './answer-report.css';
 
+export const ReportSource = createContext<{ snapshot?: KnowledgeSnapshot } | null>(null);
 export const ReportResults = createContext<Question[] | null>(null);
 
 function TableBlock({ node }: { node: ReactNode }) {
@@ -42,6 +53,36 @@ function TableBlock({ node }: { node: ReactNode }) {
     return <RankComparison comparison={checked}>{node}</RankComparison>;
   }
   return <ReportTable {...table}>{node}</ReportTable>;
+}
+
+function ExtraTable({ data }: { data: ExtraFields }) {
+  return (
+    <details className="report-extra">
+      <summary>{data.headers.join(' · ')}</summary>
+      <ScrollTable>
+        <table>
+          <thead>
+            <tr>
+              {[data.key, ...data.headers].map((name) => (
+                <th key={name} scope="col">
+                  {name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {data.rows.map((row) => (
+              <tr key={row[0]}>
+                {row.map((cell, i) => (
+                  <td key={i}>{cell}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </ScrollTable>
+    </details>
+  );
 }
 
 type Series = NonNullable<ReturnType<typeof distribution>>['data'];
@@ -133,12 +174,34 @@ export function AnswerReport({ children }: { children: ReactNode }) {
   const { t } = useTranslation('agent');
   const [original, setOriginal] = useState(false);
   const report = useMemo(() => results && reportBlocks(children), [children, results]);
-  if (!results || !report) return children;
+  const source = useContext(ReportSource);
+  if (!results) return children;
+  const fallback = (
+    <>
+      <StoredReport results={results} snapshot={source?.snapshot} />
+      {children}
+    </>
+  );
+  if (!report)
+    return source && !reportCoverage(reportNodes(children), results, source.snapshot)
+      ? fallback
+      : children;
   const { intro, blocks } = report;
   const figures = headline(results);
   const glossary = isGlossary(blocks[0], results) ? blocks[0] : undefined;
   const first = blocks[glossary ? 1 : 0];
   const bars = distribution(first, results);
+  const overview = new Set(figures.map((figure) => figure.id));
+  if (bars) overview.add(bars.id);
+  const extras =
+    source &&
+    reportCoverage(
+      blocks.flatMap((block) => block.body),
+      results,
+      source.snapshot,
+      overview,
+    );
+  if (source && !extras) return fallback;
   const total = bars?.data.reduce((n, item) => n + Number(item.count), 0);
   const breakdown =
     bars && total && bars.data.length <= 4 && bars.data.every((item) => Number(item.count) > 0)
@@ -219,7 +282,10 @@ export function AnswerReport({ children }: { children: ReactNode }) {
               <section className="report-section" key={i}>
                 <h3>{block.title}</h3>
                 {block.body.map((node, j) => (
-                  <TableBlock key={j} node={node} />
+                  <Fragment key={j}>
+                    <TableBlock node={node} />
+                    {extras?.has(node) && <ExtraTable data={extras.get(node)!} />}
+                  </Fragment>
                 ))}
               </section>
             );

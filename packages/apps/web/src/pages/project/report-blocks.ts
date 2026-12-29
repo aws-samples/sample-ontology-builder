@@ -28,8 +28,11 @@ function label(node: ReactNode) {
 }
 
 export type Block = { title: string; body: ReactNode[] };
+export function reportNodes(tree: ReactNode) {
+  return element(tree)?.type === Fragment ? parts(tree) : Children.toArray(tree);
+}
 export function reportBlocks(tree: ReactNode) {
-  const nodes = element(tree)?.type === Fragment ? parts(tree) : Children.toArray(tree);
+  const nodes = reportNodes(tree);
   const intro: ReactNode[] = [];
   const blocks: Block[] = [];
   for (const node of nodes) {
@@ -66,7 +69,7 @@ export function plainTable(table: ReactNode) {
 
 // A single unambiguous result of measures, never a first row picked out of a list.
 export function headline(results: Question[]) {
-  const figures = results.flatMap(({ answer, question }) => {
+  const figures = results.flatMap(({ answer, question, id }) => {
     if (!answer || answer.rows.length !== 1 || answer.spec?.dimensions.length) return [];
     const formats = answerColumns(answer);
     if (
@@ -80,6 +83,7 @@ export function headline(results: Question[]) {
     return [
       answer.columns.map((label, i) => ({
         label,
+        id,
         scope: question,
         basis: countBasis(answer, label),
         raw: answer.rows[0][i],
@@ -158,7 +162,7 @@ export function distribution({ title, body }: Block, results: Question[]) {
   if (answer.column_readings?.[1] === 'percent' || format.reading !== 'number' || format.decimals)
     return null;
   const measure = answer.columns[1];
-  return { measure, data, basis: countBasis(answer, measure) };
+  return { id: matches[0].id, measure, data, basis: countBasis(answer, measure) };
 }
 
 // Only the opening glossary is collapsible. Do not infer a glossary from

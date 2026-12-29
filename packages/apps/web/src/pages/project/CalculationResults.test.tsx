@@ -1,11 +1,11 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { AgentTurn } from '../../lib/agentChat';
 import type { Answer, Question } from '../../lib/questions';
 import { AgentExchange } from './AgentExchange';
 import type { SlotActions } from './AnswerSlot';
-import { CalculationResults, canSummarize, showsRows } from './CalculationResults';
+import { CalculationResults, canSummarize } from './CalculationResults';
 import { exchangesOf, type Exchange } from './agent-thread';
 import { conversationProgress } from './conversation-progress';
 
@@ -311,20 +311,69 @@ test('show the number of checks beside the folded tables without counting repair
   expect(screen.getByText('원본')).not.toBeVisible();
 });
 
-test('a saved explanation with only the headings keeps the actual results in sight', () => {
+async function viewReport(exchange: Exchange) {
+  const { container } = render(
+    <AgentExchange
+      exchange={exchange}
+      summaryResults={exchange.results}
+      suggestions={[]}
+      replying={false}
+      canEdit={false}
+      act={actions}
+      snapshot={undefined}
+    />,
+  );
+  await waitFor(() => expect(container.querySelector('.model-md-waiting')).toBeNull());
+  return container;
+}
+
+test('a complete table can reorder the columns when their headers and values move together', async () => {
   const reply = completed();
-  reply.question.answer!.message = '비교\n\n|지역|금액|\n|---|---:|\n\n추가 설명';
-  expect(showsRows(reply.question.answer!.message, reply.results)).toBe(false);
-  reply.question.answer!.message = '지역 | 금액\n--- | ---:\n동부 | 12\n서부 | 14';
-  expect(showsRows(reply.question.answer!.message, reply.results)).toBe(false);
-  reply.question.answer!.message = '지역 | 금액\n--- | ---:\n상반기 | 12\n하반기 | 14';
-  expect(showsRows(reply.question.answer!.message, reply.results)).toBe(true);
+  expect((await viewReport(reply)).querySelector('.stored-report')).toBeNull();
   reply.results[1].answer!.rows[0][1] = '14';
   reply.results[1].answer!.rows[1][1] = '12';
-  expect(showsRows(reply.question.answer!.message, reply.results)).toBe(false);
+  reply.question.answer!.message =
+    '직영점 실적입니다.\n\n|지역|north|east|south|west|\n|---|---|---|---|---|\n|상반기|12|12|12|14|\n|하반기|14|14|14|12|';
+  expect((await viewReport(reply)).querySelector('.stored-report')).toBeNull();
 });
 
 test.each([
+  ['exchanged headings', '서울 | 8 | 12'],
+  ['a different unit', '서울 | 12만 | 8'],
+  ['a number in an identifier', '서울 | WH12 | 8'],
+  ['links with hidden numbers', '서울 | 12 | [설명](#8)'],
+  ['a changed exponent', '서울 | 12e3 | 8'],
+])('show source cells for %s', async (_, row) => {
+  const reply = completed();
+  reply.results = reply.results.slice(0, 2);
+  reply.turn.question_ids = reply.results.map((q) => q.id);
+  for (const [index, result] of reply.results.entries()) {
+    result.answer!.columns = ['지점', index === 0 ? '매출' : '비용'];
+    result.answer!.rows = [
+      ['서울', index === 0 ? '12' : '8'],
+      ['부산', index === 0 ? '14' : '5'],
+    ];
+  }
+  reply.question.answer!.message = [
+    '집계 결과',
+    '',
+    '지점 | 매출 | 비용',
+    '---|---|---',
+    row,
+    '부산 | 14 | 5',
+  ].join('\n');
+  const report = (await viewReport(reply)).querySelector('.stored-report')!;
+  expect(report).toHaveTextContent(/서울12.*서울8/);
+});
+
+test.each([
+  ['a different heading', '지역 | 금액\n--- | ---:\n상반기 | 12\n하반기 | 14'],
+  [
+    'an omitted column',
+    '지역 | east | north | south\n---|---|---|---\n상반기|12|12|12\n하반기|14|14|14',
+  ],
+  ['hidden markdown', '<!--\n\n' + completed().question.answer!.message + '\n\n-->'],
+  ['malformed headings', '비교\n\n|지역|금액|\n|---|---:|\n\n추가 설명'],
   ['no data', '네 지점의 합계를 비교했습니다.'],
   ['criterion numbers only', '**1. 경과 10일 이하**\n\n**2. 경과 20일 이상**'],
   ['a heading only', '월별 실적\n\n| 지역 | 건수 |\n| --- | --- |'],
@@ -336,10 +385,10 @@ test.each([
     'a second table missing its rows',
     '지역 | 잔액\n--- | ---\n동부 | 12\n서부 | 14\n\n기타 | 지출\n--- | ---',
   ],
-])('retain the result tables for %s in the final message', (_, message) => {
+])('retain the result tables for %s in the final message', async (_, message) => {
   const reply = completed();
   reply.question.answer!.message = message;
-  expect(showsRows(reply.question.answer!.message, reply.results)).toBe(false);
+  expect((await viewReport(reply)).querySelector('.stored-report')).toBeVisible();
 });
 
 test('identical headers cannot identify two different scopes, even with a complete looking table', async () => {
@@ -349,7 +398,6 @@ test('identical headers cannot identify two different scopes, even with a comple
   second.answer!.rows[1][1] = '86';
   const { question, turn, results } = reply;
   const [exchange] = exchangesOf([question, ...results], [turn]);
-  expect(showsRows(exchange.question.answer!.message, exchange.results)).toBe(false);
   const { container } = render(
     <AgentExchange
       exchange={exchange}
@@ -535,7 +583,6 @@ test('show two differently scoped single numbers even if the writer only gave th
     answer!.rows = [[String(45 + 7 * index)]];
   }
   expect(canSummarize(exchange, progress(exchange))).toBe(true);
-  expect(showsRows(exchange.question.answer!.message, exchange.results)).toBe(false);
   const { container } = render(
     <AgentExchange
       exchange={exchange}
@@ -567,4 +614,51 @@ test('fold only harmless prose spacing in citations, preserving notation and the
   const modal = screen.getByRole('dialog');
   expect(modal.querySelectorAll('.answer-document')).toHaveLength(5);
   expect(modal.querySelector('blockquote')?.textContent).toBe('Keep  these rows.');
+});
+
+test('keep fields missing from the prose with their own key in a structured report', async () => {
+  const reply = completed();
+  reply.results = reply.results.slice(0, 2);
+  reply.turn.question_ids = reply.results.map((q) => q.id);
+  const [sales, stock] = reply.results;
+  sales.answer!.columns = ['지점', '담당자', '매출'];
+  sales.answer!.rows = [
+    ['서울', 'A-001', '12'],
+    ['부산', 'B-310', '14'],
+  ];
+  stock.answer!.columns = ['지점', '재고'];
+  stock.answer!.rows = [
+    ['서울', '4'],
+    ['부산', '7'],
+  ];
+  reply.question.answer!.message = [
+    '전체 기간 기준입니다.',
+    '',
+    '## 실적',
+    '',
+    '| 지점 | 매출 |',
+    '|---|---|',
+    '| 서울 | 12 |',
+    '| 부산 | 14 |',
+    '',
+    '## 재고',
+    '',
+    '| 지점 | 재고 |',
+    '|---|---|',
+    '| 서울 | 4 |',
+    '| 부산 | 7 |',
+  ].join('\n');
+  const view = await viewReport(reply);
+  const more = view.querySelector('.report-extra')!;
+  expect(more.querySelector('summary')).toHaveTextContent('담당자');
+  await userEvent.click(more.querySelector('summary')!);
+  expect(more.querySelector('table')).toBeVisible();
+  expect(more.querySelector('table')).toHaveTextContent(/지점담당자서울A-001부산B-310/);
+  expect(view.querySelectorAll('.report-extra')).toHaveLength(1);
+});
+
+test('when a translated answer is pending, show the results regardless of the source wording', async () => {
+  const reply = completed();
+  reply.question.response_language = 'en';
+  expect((await viewReport(reply)).querySelector('.stored-report')).toHaveTextContent(/상반기12/);
 });
