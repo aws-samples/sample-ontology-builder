@@ -28,6 +28,7 @@ question routes, the conversation's history, the answerer's stream, the steward'
 opening on a question, the turns a follow-up is read in the light of.
 """
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -40,6 +41,8 @@ from pydantic import BaseModel
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from application.artifacts import ArtifactStore
+from application.knowledge.views import view_of
 from application.projects.access import reads_within
 from application.questions.question_store import AnsweredScope, OntopRun, Question, as_served
 from core.knowledge.identifiers import column_parts, physical_ids
@@ -48,7 +51,7 @@ from core.query.answer import Answer
 from core.query.column_schema import read_schema
 from core.query.definitions_read import UNVERIFIABLE, field_sources_current
 from core.query.execution_trace import fingerprint
-from core.query.firewall import EVERYTHING, DataScope, Refused, _check_bound, visible
+from core.query.firewall import EVERYTHING, DataScope, Refused, _check_bound
 from core.query.notes import Note
 from core.query.path import Fallthrough
 from core.query.row_scope import row_view, rows_stored, unheld
@@ -130,8 +133,10 @@ class _Catalog:
         return self.read()[1](name)
 
 
-def relations(snapshot: KnowledgeSnapshot | None) -> Relations:
-    return lazily(lambda: snapshot)
+def relations(
+    snapshot: KnowledgeSnapshot | None, *, artifacts: ArtifactStore | None = None
+) -> Relations:
+    return lazily(lambda: snapshot, artifacts=artifacts)
 
 
 def _names(snapshot: KnowledgeSnapshot | None) -> Relations:
@@ -147,7 +152,9 @@ def _names(snapshot: KnowledgeSnapshot | None) -> Relations:
     return lambda relation: named.get(relation.lower())
 
 
-def lazily(load: Callable[[], KnowledgeSnapshot | None]) -> Relations:
+def lazily(
+    load: Callable[[], KnowledgeSnapshot | None], *, artifacts: ArtifactStore | None = None
+) -> Relations:
     """`relations` of the snapshot `load` reads, read once, when a relation is first
     asked: a question with no SQL (a greeting, a choice asked back) reads none."""
     found: list[tuple[KnowledgeSnapshot | None, Relations]] = []
@@ -170,7 +177,7 @@ def lazily(load: Callable[[], KnowledgeSnapshot | None]) -> Relations:
         nonlocal last
         with row_lock:
             if last is None or last[0] is not scope:
-                last = (scope, _predicate_catalog(resolve()[0], scope))
+                last = (scope, _predicate_catalog(resolve()[0], scope, artifacts))
             return last[1]
 
     return _Catalog(resolve, predicates)
@@ -232,16 +239,18 @@ class _Predicates:
     columns: dict[str, set[str]]
     allowed: dict[str, frozenset[str]]
     guarded: set[tuple[str, str]]
-    display: Callable[[], KnowledgeSnapshot]
+    display: Callable[[], KnowledgeSnapshot | None]
 
     @cached_property
-    def shown(self) -> KnowledgeSnapshot:
+    def shown(self) -> KnowledgeSnapshot | None:
         return self.display()
 
     @cached_property
     def defaults(self) -> set[tuple[str, str]]:
         # Apply document, table and column permissions before considering
         # a shared default. It is public only for that precise field.
+        if self.shown is None:
+            return set()
         return {
             (f"{ref.table}.{ref.column.lower()}", value)
             for term in self.shown.terms
@@ -252,7 +261,9 @@ class _Predicates:
         }
 
 
-def _predicate_catalog(snapshot: KnowledgeSnapshot | None, scope: DataScope) -> _Predicates | None:
+def _predicate_catalog(
+    snapshot: KnowledgeSnapshot | None, scope: DataScope, artifacts: ArtifactStore | None
+) -> _Predicates | None:
     if snapshot is None:
         return None
     rows = scope.translated(snapshot.table_aliases).rows
@@ -270,9 +281,23 @@ def _predicate_catalog(snapshot: KnowledgeSnapshot | None, scope: DataScope) -> 
     }
     known = physical_ids(snapshot)
     columns = {t.id: {c.name.lower() for c in t.columns} for t in snapshot.tables}
-    return _Predicates(
-        known, columns, allowed, guarded, lambda: visible(snapshot, scope, for_display=True)
-    )
+
+    def display() -> KnowledgeSnapshot | None:
+        # Names alone suffice to check a physical read. A shared default or
+        # a relationship choice needs the evidence for this exact version.
+        if artifacts is None:
+            return None
+        try:
+            return view_of(artifacts, snapshot, scope)
+        except Exception as error:
+            # Do not turn failure to establish one exception into permission,
+            # or prevent the other questions in this batch from being read.
+            logging.getLogger(__name__).warning(
+                "question.display_unavailable type=%s", type(error).__name__
+            )
+            return None
+
+    return _Predicates(known, columns, allowed, guarded, display)
 
 
 def _predicates(names: Relations, scope: DataScope) -> _Predicates | None:
@@ -507,7 +532,8 @@ def _withheld(question: Question, scope: DataScope, names: Relations) -> str:
         if paths:
             policy = _predicates(names, scope)
             # A saved choice can name a private value in the path id alone.
-            shown = {j.id for j in policy.shown.joins} if policy else set()
+            view = policy.shown if policy else None
+            shown = {j.id for j in view.joins} if view else set()
             if any(not path.via or not shown.issuperset(path.via) for path in paths):
                 return CONDITION
     asked = _asked_filters(question) if scope.rows and said else None

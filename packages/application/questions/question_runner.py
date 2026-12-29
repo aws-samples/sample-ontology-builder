@@ -1438,7 +1438,7 @@ class QuestionRunner(TermLearning, NewestData):
         the tables a stored answer's SQL read (answer_scope.within_scope): read when a
         relation is first asked, as its reader may see none of it. With it, what of the
         knowledge an answer was read with is a document's (QuestionReads)."""
-        names = lazily(lambda: self._whole(project_id))
+        names = lazily(lambda: self._whole(project_id), artifacts=self.artifacts)
         told: dict[tuple[int, DataScope], bool] = {}
 
         def spoken(version: int, scope: DataScope) -> bool:
@@ -1583,7 +1583,7 @@ class QuestionRunner(TermLearning, NewestData):
         tables, _ = snapshot._hidden or (frozenset(), frozenset())
         try:
             index = ExampleIndex(self.knowledge_search.index_records, self.knowledge_search.embed)
-            names = lazily(lambda: now().knowledge)
+            names = lazily(lambda: now().knowledge, artifacts=self.artifacts)
             asker = Asker(scope, names, conversation_definitions(snapshot))
             with span("search.examples"):
                 return VerifiedExamples(self.verified, index).picked(

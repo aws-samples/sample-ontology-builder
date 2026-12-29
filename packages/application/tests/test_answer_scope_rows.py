@@ -4,6 +4,7 @@ every row to a reader kept to store 3's (answer_scope._covers, B2)."""
 
 import pytest
 
+from application.artifacts import InMemoryArtifactStore
 from application.questions.answer_scope import _covers
 from application.questions.question_store import AnsweredScope
 from core.query.firewall import EVERYTHING, DataScope
@@ -324,7 +325,9 @@ def test_only_a_visible_project_default_for_the_same_column_keeps_an_implicit_fi
             added_by="owner",
             source=source,
         )
-        names = relations(_knowledge().model_copy(update={"terms": [term]}))
+        whole = _knowledge().model_copy(update={"terms": [term]})
+        assert within_scope(query, east, relations(whole)).withheld == CONDITION
+        names = relations(whole, artifacts=InMemoryArtifactStore())
         served = within_scope(query, east, names)
         assert (served.answer is not None) == shown
         assert served.withheld == ("" if shown else CONDITION)
@@ -353,10 +356,52 @@ def test_a_saved_relationship_choice_is_checked_even_without_sql():
     ask.answer.clarification = Clarification(
         kind="choice", term="Path", question="Which?", options=[option]
     )
-    names = relations(_knowledge())
+    names = relations(_knowledge(), artifacts=InMemoryArtifactStore())
     assert within_scope(ask, region, names).withheld == CONDITION
     both = _region("East", "West")
     assert within_scope(ask, both, names).answer is not None
     assert within_scope(ask, region, names).withheld == CONDITION
-    removed = relations(_knowledge().model_copy(update={"joins": []}))
+    removed = relations(
+        _knowledge().model_copy(update={"joins": []}), artifacts=InMemoryArtifactStore()
+    )
     assert within_scope(ask, both, removed).withheld == CONDITION
+
+
+def test_words_from_a_withdrawn_document_cannot_authorize_a_default_from_a_conversation():
+    from dataclasses import replace
+
+    from application.knowledge import evidence
+    from application.questions.answer_scope import CONDITION, relations, within_scope
+    from core.knowledge.model import TermKnowledge, TermRef
+    from core.knowledge.wording import mark, target_of
+
+    east = _region("East")
+    query = _question("SELECT COUNT(*) FROM db.notes WHERE region IN ('East', 'West')", east)
+    term = TermKnowledge(
+        term="Service area",
+        meaning="Covered areas",
+        default_filter=True,
+        refers=[TermRef(table="db.notes", column="region", values=["East", "West"])],
+        added_at=query.asked_at,
+        added_by="owner",
+        source="conversation:x",
+    )
+    whole = _knowledge().model_copy(update={"terms": [term]})
+    artifacts = InMemoryArtifactStore()
+    doc = "document:scope"
+    ledger = evidence.EvidenceLedger(
+        project_id=whole.project_id,
+        version=whole.version,
+        words={target_of("term", term.term): {mark(term.meaning): [[doc]]}},
+    )
+    artifacts.put_json(evidence.key(whole.project_id, whole.version), ledger.model_dump_json())
+    names = relations(whole, artifacts=artifacts)
+    granted = replace(east, documents=frozenset({doc}))
+    assert within_scope(query, east, names).withheld == CONDITION
+    assert within_scope(query, granted, names).answer is not None
+    assert within_scope(query, east, names).withheld == CONDITION
+
+    # An unreadable receipt cannot grant access, even with permission on the document.
+    artifacts.put_json(evidence.key(whole.project_id, whole.version), "{")
+    unread = relations(whole, artifacts=artifacts)
+    assert within_scope(query, granted, unread).withheld == CONDITION

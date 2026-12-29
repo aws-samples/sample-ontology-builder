@@ -657,7 +657,9 @@ def verify(
         principal.sub,
         datetime.now(UTC),
         then,
-        relations(then) if then is not None else runner.relations(project_id),
+        relations(then, artifacts=runner.artifacts)
+        if then is not None
+        else runner.relations(project_id),
         partial(view_of, runner.artifacts),
         _collected(projects, question),
     )
