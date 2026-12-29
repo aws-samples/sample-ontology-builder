@@ -1437,9 +1437,9 @@ class CalculationReader:
         def tell_rows() -> None:
             """Reads once more each definition left open that a rule leaves rows out of, with which
             rows those are where the rule was read to them by itself. One still held to nothing
-            asks what it asks then."""
+            asks what it asks then; where that is nothing, what it asked before."""
             nonlocal failed
-            again: list[_Asked] = []
+            again: list[tuple[_Asked, ReadCalculation]] = []
             for one in asked:
                 was = readings.get(id(one.d.parts[0]))
                 if was is None or was.why != "open" or not one.key or not rows_out():
@@ -1447,16 +1447,18 @@ class CalculationReader:
                 try:
                     one.told, one.stood = True, None
                     if prepared(one) is None and one.key and with_rules[id(one.d)].kept.rows:
-                        again.append(one)
+                        again.append((one, was))
                 except Exception as error:
                     failed += 1
                     log.warning("document.rows_failed error=%s", type(error).__name__)
-            to_read.extend(one for one in again if settled(one, kept_of(one)) is False)
+            to_read.extend(one for one, _ in again if settled(one, kept_of(one)) is False)
             read_all()
             held = 0
-            for one in again:
+            for one, was in again:
                 now = readings[id(one.d.parts[0])]
                 if now.held is None:
+                    if now.why != "open" or not any(lack.asks for lack in now.lacks):
+                        keep(one.d, was)
                     continue
                 held += 1
                 inside = {rule.says for rule in now.in_it}

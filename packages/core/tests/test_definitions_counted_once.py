@@ -289,6 +289,45 @@ def test_a_definition_nothing_of_which_code_holds_is_asked_as_it_was():
     assert given == json.loads(plain["content"][0]["text"]) and len(message["content"]) == 2
 
 
+# A rule of rows in no figure, and those it was read to by itself.
+RULED = {
+    "en": ("Sheets", "The sheets of a desk are its answers.", "A trial sheet is in no figure."),
+    "ko": ("답안지", "책상의 답안지는 그 책상의 답이다.",
+           "시험 삼아 쓴 답안지는 집계에 넣지 않는다."),
+    "ja": ("用紙", "机の用紙はその机の答えである。",
+           "試し書きの用紙はどの集計にも入れない。"),
+}  # fmt: skip
+TRIAL = "sheets.copy_of IS NOT NULL"
+
+
+@pytest.mark.parametrize("language", list(RULED))
+def test_the_rows_a_rule_was_read_to_are_told_beside_it_and_how_they_are_settled(language: str):
+    word, says, ruled = RULED[language]
+    rules = [Rule(ruled), Rule("Blank sheets count too.")]
+    readers = Readers(counting(says, "unchanged", "unchanged"))
+    read(readers, definition(word, says), rules, kept=KeptByCode(rows=[(ruled, TRIAL)]))
+    assert readers.asked
+    for [message] in readers.asked:
+        given, told = message["content"]
+        assert told == {"text": text("knowledge/calculation/ruled-rows")}
+        given = json.loads(given["text"])
+        assert [r.get("rows") for r in given["rules"]] == [TRIAL, None]
+        assert "kept_by_code" not in json.dumps(given)
+    # Told alone, nothing else of what is asked changes; beside what code holds, each is told.
+    before = Readers(counting(says, "unchanged", "unchanged"))
+    read(before, definition(word, says), rules)
+    [[plain]], [[message], *_] = before.asked[:1], readers.asked
+    given = json.loads(message["content"][0]["text"])
+    del given["rules"][0]["rows"]
+    assert given == json.loads(plain["content"][0]["text"])
+    both = Readers(counting(says, "unchanged", "unchanged"))
+    kept = KeptByCode([rules[1].says], [], [(ruled, TRIAL)])
+    read(both, definition(word, says), rules, kept=kept)
+    pieces = [text(f"knowledge/calculation/{name}") for name in ("kept-rules", "ruled-rows")]
+    assert [b["text"] for b in both.asked[0][0]["content"][1:]] == pieces == dc.kept_told(kept)
+    assert dc.kept_told(KeptByCode()) == []
+
+
 def test_what_it_counts_on_is_stored_only_where_there_is_some():
     read_so = ReadCalculation(held={"x": 1})
     assert "leans_on" not in read_so.model_dump_json()

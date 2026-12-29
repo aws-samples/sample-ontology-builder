@@ -100,7 +100,8 @@ class Left:
     # The rules to ask the model of, by their places among the statements.
     places: tuple[int, ...] = ()
     # What the calculations hold of each rule kept before, by its statement, and what is to be
-    # compared with it; the rules, by what they say, that a definition left open is ruled by.
+    # compared with it; the rules, by what they say, that a definition left open is ruled by, or
+    # was before it was told their rows.
     held: Mapping[str, Carried | None] = field(default_factory=dict)
     moved: bool = False
     waited: Collection[str] = ()
@@ -153,6 +154,8 @@ def left_of(
     if before is None or before.basis != basis:
         return Left(before, tuple(places), {}, bool(before), waited, *of)
     texts = {s.id: s.text for s in analysis.statements}
+    # Told once, its rows are told on: what is held by them is read with them each time.
+    waited |= {texts[x.statement] for x in before.kept if x.told and x.statement in texts}
     # One kept before the words it was read to were is read again where they are waited for.
     unsaid = {x.statement for x in before.kept if not x.said and texts.get(x.statement) in waited}
     known = {*before.kinds, *before.apart} - unsaid

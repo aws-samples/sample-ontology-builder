@@ -17,7 +17,7 @@ from core.query import uncounted_evidence as module
 from core.query.document_uncounted import Counted, RowsOut
 from core.query.held import HeldDefinition
 from core.query.spec import Condition, ConditionTree
-from core.query.uncounted_evidence import Carried, carried, read_out, read_with
+from core.query.uncounted_evidence import Carried, carried, read_out, read_with, waited_for
 
 DESKS, SHEETS, MARKS, PAIRS = "svy.desks", "svy.sheets", "svy.marks", "svy.pairs"
 FIRST = join(PAIRS, SHEETS, ("first_id", "sheet_id"))
@@ -124,6 +124,29 @@ def test_the_calculations_that_carry_the_statement_out_are_each_taken_once():
     assert read_with(given, "d", SAID) == [("Answers", ANSWERS), ("Pages", PAGES)]
     assert [word for word, _ in read_with(given, "e", SAID)] == ["Pages", "Done", "Score"]
     assert read_with(given, "g", SAID) == []
+
+
+def left_open(*rules: RuleLeft, why: str = "open", **more: Any) -> DocumentDefinition:
+    given = definition(None, *rules, **more)
+    assert given.calculation is not None
+    asks = given.calculation.model_copy(update={"why": why})
+    return given.model_copy(update={"calculation": asks})
+
+
+def test_a_rule_is_waited_for_by_a_definition_it_rules_that_was_left_open():
+    ours, theirs = RuleLeft(says=f" {SAID.upper()} "), RuleLeft(says=SAID, of=["e"])
+    assert waited_for([definition(ANSWERS, ours), left_open(ours)], "d", SAID)
+    # Another document's rule is that one's.
+    assert waited_for([left_open(theirs)], "e", SAID)
+    assert not waited_for([left_open(theirs)], "d", SAID)
+    held_or_not = [
+        definition(ANSWERS, ours),
+        left_open(ours, why="readings_apart"),
+        left_open(RuleLeft(says="Blank sheets are thrown away.")),
+        left_open(),
+        DocumentDefinition(word="never read", meaning="m", document_id="d"),
+    ]
+    assert not waited_for(held_or_not, "d", SAID)
 
 
 def test_a_number_of_each_row_and_the_names_of_some_count_no_rows():
@@ -274,6 +297,21 @@ def test_of_a_rule_that_leaves_no_row_out_nothing_is_told():
     found = told(ANSWERS, asks=asks)
     assert (found.rows, found.out, found.borne_out, len(asks.asked)) == (3, 0, False, 1)
     assert told(ANSWERS, rows=[]).rows == 0
+
+
+def test_of_a_rule_that_too_few_carry_out_how_many_rows_there_are_is_read_alone():
+    """Nothing is asked of what other rules leave out, or of the columns that those rows fill."""
+    asks = Asks({SHEETS: SHEET_ROWS}, SURVEY)
+    found = read_out(SURVEY, OUT, None, [state("P")], asks, 10**6, read_on=DAY)
+    assert found == RowsOut(rows=5, out=2, scanned_bytes=10, read_on=DAY)
+    [(asked, _)] = asks.asked
+    assert asked.count("COUNT(") == 2 and "'P'" not in asked
+    # What it may cost and how it may fail are as of any other.
+    broken = Asks({SHEETS: SHEET_ROWS}, SURVEY, fails=(1,))
+    found = read_out(SURVEY, OUT, None, [], broken, 10**6, read_on=DAY)
+    assert (found.outcome, found.rows, found.out) == ("failed", 0, 0)
+    late = read_out(SURVEY, OUT, None, [], asks, 10**6, time_left=lambda: 0.0, read_on=DAY)
+    assert late.outcome == "over_time" and len(asks.asked) == 1
 
 
 def test_calculations_of_rows_that_exclude_one_another_are_asked_of_together():
