@@ -2,6 +2,7 @@
 the model is asked, what is answered and what is kept are what they are without it, however
 the agent asks and whichever worker comes to the question first."""
 
+import asyncio
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +11,7 @@ import pytest
 
 from adapters.models.observed import ObservedClient
 from application.questions import ahead, cost_metrics
-from application.questions.agent_loop import ModelReply
+from application.questions.agent_loop import AgentLoop, ModelReply
 from application.questions.agent_models import AgentLimits
 from packages.apps.answerer.tests.test_agent import Model, create, run, tool
 from packages.apps.answerer.tests.test_answerer import CLARIFY, COUNTED
@@ -369,14 +370,76 @@ def test_a_slow_invocation_acknowledgment_does_not_delay_admission(chat, worker,
     assert len(chat.requests()) == len(chat.queries.sql) == 1
 
 
-def test_agent_can_ask_the_original_once_without_changing_its_transcript(chat, worker):
+def _ask_original(chat, worker, monkeypatch, *, late_ack):
+    """Run the real workers. Control which side of admission the acknowledgment reaches."""
+    planned = asyncio.Event()
+    sent, admitted = threading.Event(), threading.Event()
+    plan, complete = AgentLoop._plan_ahead, Model.complete
+    converse, ask = chat.model.converse, ahead.ask
+
+    async def acknowledge(loop, turn):
+        accepted = await plan(loop, turn)
+        assert accepted
+        if late_ack:
+            assert await asyncio.to_thread(admitted.wait, 5)
+        planned.set()
+        return accepted
+
+    def rehearse(**request):
+        response = converse(**request)
+        sent.set()
+        return response
+
+    async def reply(model, *args, **kwargs):
+        if not model.requests:
+            # A fast fake model must not race the worker's first request.
+            assert await asyncio.to_thread(sent.wait, 5)
+        # In the late case the receipt reaches the agent between its two replies.
+        if model.requests or not late_ack:
+            await planned.wait()
+        return await complete(model, *args, **kwargs)
+
+    def ordinary(runner, event):
+        admitted.set()
+        if not late_ack:
+            # Deliver this job second, regardless of the host scheduler.
+            worker.begun[0].result(5)
+        return ask(runner, event)
+
+    monkeypatch.setattr(AgentLoop, "_plan_ahead", acknowledge)
+    monkeypatch.setattr(chat.model, "converse", rehearse)
+    monkeypatch.setattr(Model, "complete", reply)
+    monkeypatch.setattr(ahead, "ask", ordinary)
     first = chat.turn(tool("ask", {"use_original": True}), SAID)
-    assert chat.questions(first)[0].question == WORDS
+    assert planned.is_set()
+    [kept] = chat.questions(first)
+    assert kept.status == "answered" and kept.question == WORDS
     assert first.calls[0].arguments == {"question": WORDS}
     raw = next(b["toolUse"] for m in first.messages for b in m["content"] if "toolUse" in b)
     assert raw["input"]["use_original"] is True and "question" not in raw["input"]
-    assert worker.ended()[0] == ["answered"]
+    return first
+
+
+def test_agent_can_ask_the_original_once_without_changing_its_transcript(
+    chat, worker, monkeypatch, unread
+):
+    first = _ask_original(chat, worker, monkeypatch, late_ack=False)
+    assert first.question_ids == [first.first_question_id]
+    assert worker.ended() == (["answered"], ["answered"])
     assert len(chat.requests()) == len(chat.queries.sql) == 1
+    assert unread == []
+
+
+def test_late_acknowledgment_keeps_the_original_and_leaves_the_early_reply_unread(
+    chat, worker, monkeypatch, unread
+):
+    first = _ask_original(chat, worker, monkeypatch, late_ack=True)
+    assert first.question_ids == [first.question_id_for("call-1")]
+    assert worker.ended() == (["unasked"], ["answered"])
+    early, ordinary = chat.requests()
+    assert early == ordinary
+    assert len(chat.queries.sql) == 1
+    assert [(tokens["input"], tokens["output"]) for tokens in unread] == [(1, 1)]
 
 
 def test_original_reference_cannot_replace_an_explicit_question(chat, worker):
