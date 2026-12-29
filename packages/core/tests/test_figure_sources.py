@@ -61,8 +61,8 @@ def test_ambiguous_single_row_presents_both_sources_to_reviewer():
         }
 
 
-@pytest.mark.parametrize("said", ["-12.5%", "\u201312.5%", "\u25bc12.5%", "(12.5%)", "12.5% 감소"])
-def test_downward_or_described_change(said):
+@pytest.mark.parametrize("said", ["-12.5%", "\u201312.5%", "\u25bc12.5%", "(12.5%)"])
+def test_explicit_negative_change(said):
     r = Results([Table(["Line", "Change"], [["Cedar", "-12.5"]])])
     assert not r.doubts("|Line|Change|\n|---|---|\n|Cedar|" + said + "|")
 
@@ -106,6 +106,8 @@ def test_put_two_questions_beside_the_same_unique_key():
             text.replace("452", "-452"),
             text.replace("90 이상", "30 미만"),
             text.replace("Line", "Depot"),
+            text.replace("30 미만 Amount", "30 미만 Weight"),
+            text.replace("90 이상 Amount", "90 이상 Rate"),
         ):
             assert any(d.kind == "paired" for d in r.doubts(changed))
     assert any(
@@ -131,3 +133,69 @@ def test_whole_table_from_the_wrong_period_is_not_a_valid_copy():
     assert not r.doubts(text)
     changed = text.replace(show(HIGH), show(LOW))
     assert sum(d.kind == "paired" for d in r.doubts(changed)) == 3
+
+
+@pytest.mark.parametrize("suffix", ["increase", "증가", "増加", "감소"])
+def test_words_after_a_magnitude_cannot_establish_a_negative_sign(suffix):
+    r = Results([Table(["Line", "Change"], [["Cedar", "-12.5"]])])
+    text = "|Line|Change|\n|---|---|\n|Cedar|12.5% " + suffix + "|"
+    assert any(d.kind == "paired" for d in r.doubts(text))
+
+
+@pytest.mark.parametrize("both", [True, False])
+@pytest.mark.parametrize(
+    ("title", "first", "second"),
+    [
+        ("조건 2: 점수 90 이상", "점수 30 미만인 매출", "점수 90 이상인 매출"),
+        ("B (over 90)", "Revenue under 30", "Revenue over 90"),
+        ("Group 2: risk >=90", "Revenue for risk < 30", "Revenue for risk >= 90"),
+        ("基準2\uff1aスコア90以上", "スコア30未満の合計", "スコア90以上の合計"),
+        ("September 2026", "Revenue for March 2026", "Revenue for September 2026"),
+        ("Unapproved orders", "Approved orders", "Unapproved orders"),
+    ],
+)
+def test_section_scope_can_be_narrower_than_its_two_citations(both, title, first, second):
+    a = replace(LOW, question=first, reference="a")
+    b = replace(HIGH, question=second, reference="b")
+    refs = (frozenset({"a", "b"}),) if both else ()
+    for ordered in permutations([a, b]):
+        results = Results(ordered, asked=first + " / " + second, section_sources=refs)
+        assert not results.doubts(title + "\n\n" + show(b))
+        assert any(d.kind == "paired" for d in results.doubts(title + "\n\n" + show(a)))
+
+
+def test_contradictory_single_reference_needs_review_even_for_an_exact_copy():
+    a = replace(LOW, question="under 30", reference="a")
+    b = replace(HIGH, question="over 90", reference="b")
+    r = Results([a, b], asked="under 30 / over 90", section_sources=(frozenset({"a"}),))
+    assert r.doubts("over 90\n\n" + show(a))
+    assert r.doubts("over 90\n\n" + show(b))
+
+
+@pytest.mark.parametrize("suffix", ["만", " million", "%", "M", "万"])
+def test_side_by_side_values_retain_their_original_scale(suffix):
+    a = replace(LOW, question="under 30")
+    b = replace(HIGH, question="over 90")
+    r = Results([a, b], asked="under 30 / over 90")
+    text = "|Line|under 30 Amount|over 90 Amount|\n|---|---|---|\n|Cedar|224|452|"
+    assert not r.doubts(text)
+    assert r.doubts(text.replace("224", "224" + suffix))
+
+
+def test_followup_can_omit_only_the_shared_prefix_of_a_bound():
+    a = replace(LOW, question="전체의 위험 점수가 30 미만인 경우")
+    b = replace(HIGH, question="90 이상인 것은요?")
+    r = Results([a, b], asked=a.question + " " + b.question)
+    text = "|Line|위험 점수 30 미만|위험 점수 90 이상|\n|---|---|---|\n|Cedar|224|452|"
+    assert not r.doubts(text)
+    assert r.doubts(text.replace("90 이상", "90 이상 순위"))
+    assert r.doubts(text.replace("점수 90", "개수 90"))
+
+
+def test_numerical_bound_in_an_unresolved_title_cannot_be_silently_changed():
+    one = replace(LOW, question="risk score < 30")
+    two = replace(HIGH, question="risk score >= 90")
+    r = Results([one, two], asked=one.question + " / " + two.question)
+    assert not r.doubts("score >= 90\n\n" + show(two))
+    assert r.doubts("score > 90\n\n" + show(two))
+    assert r.doubts("score > 90\n\n" + show(one))

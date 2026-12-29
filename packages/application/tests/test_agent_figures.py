@@ -359,3 +359,50 @@ def test_follow_up_can_name_each_visible_result_by_its_original_bound():
     asyncio.run(hold(said, replace(read(msg), tables=[second, first]), writer))
     assert not writer.requests
     assert "115" in said.text and "255" in said.text
+
+
+def test_suppressed_section_does_not_reassign_other_results_to_a_document():
+    msg = transcript(
+        *[
+            answer_view(
+                "p", question(columns=["Line", "Total"], rows=[["Birch", a], ["Cedar", b]], id=i)
+            )
+            for i, a, b in (("x", "234", "942"), ("y", "345", "412"))
+        ]
+    )
+    section = {
+        "kinds": ["project"],
+        "references": [{"id": "policy", "kind": "project"}],
+        "text": "|Line|Total|\n|---|---|\n|Birch|234|\n|Cedar|942|",
+    }
+    said = turn("", msg, answer_sections=[section], response_language="en")
+    writer = Writer(None)
+    asyncio.run(hold(said, read(msg), writer))
+    assert writer.requests
+    assert not said.answer_sections
+    assert said.text == UNSAID["en"]
+
+
+def test_reference_to_a_parent_expands_only_its_own_parts():
+    def data(key, a, b):
+        return answer_view(
+            "p", question(columns=["Line", "Total"], rows=[["Birch", a], ["Cedar", b]], id=key)
+        )
+
+    parent = {
+        "question_id": "both",
+        "status": "split",
+        "part_results": [data("a", "234", "942"), data("b", "345", "412")],
+    }
+    msg = transcript(parent, data("c", "525", "643"))
+    for values, correct in ((("234", "942"), True), (("525", "643"), False)):
+        section = {
+            "kinds": ["calculation"],
+            "references": [{"id": "both", "kind": "calculation"}],
+            "text": f"|Line|Total|\n|---|---|\n|Birch|{values[0]}|\n|Cedar|{values[1]}|",
+        }
+        said = turn("", msg, answer_sections=[section])
+        writer = Writer(None)
+        asyncio.run(hold(said, read(msg), writer))
+        assert bool(writer.requests) is not correct
+        assert bool(said.answer_sections) is correct

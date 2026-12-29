@@ -449,7 +449,10 @@ def _of_another_row(
             {i for i, t in enumerate(tables) if t.reference and t.reference in refs}
             for refs in section_sources
         ]
-        cited = {u.start: sources[bisect_left(cuts, u.start)] for u in read}
+        for u in read:
+            section = bisect_left(cuts, u.start)
+            if section_sources[section] and any(t.reference for t in tables):
+                cited[u.start] = sources[section]
     yield from _written_tables(read, tables, cited)
     for unit in read:
         if unit.headings or unit.said.lstrip().startswith("|"):
@@ -458,7 +461,7 @@ def _of_another_row(
             continue
         present = [i for i, matched in enumerate(unit.rows) if matched]
         allowed = cited.get(unit.start)
-        eligible = [i for i in present if not allowed or i in allowed]
+        eligible = [i for i in present if allowed is None or i in allowed]
         if not eligible:
             # A mention alone may be a comparison. A named amount supported
             # exclusively by an uncited result needs review.
@@ -605,12 +608,10 @@ def _cell_direction(unit: _Unit, n: Number) -> int:
         return -1
     prefix = unit.said[:start].rsplit("|", 1)[-1].strip(" *`")
     tail = unit.said[end:].split("|", 1)[0].strip(" *`")
-    if prefix == "(" and tail == ")":
+    if prefix.rstrip(" $¥₩€£") == "(" and tail == ")":
         return -1
-    # A change described in words gives its size, as in prose. A bare
-    # numeric cell and an explicitly signed quantity still assert a sign.
-    if n.percent and not prefix and tail.isalpha() and not tail.isupper():
-        return 0
+    # A suffix alone does not establish the sign of an unsigned percentage.
+    # If its row is negative, the writer has to justify the wording in review.
     return 1
 
 
@@ -622,9 +623,7 @@ def _row_checks(unit: _Unit, tables: Sequence[Table]) -> list[_RowCheck]:
     directions = {n: _cell_direction(unit, n) for n in unit.numbers}
 
     def matches_value(n: Number, value: float) -> bool:
-        return n.says(value) and (
-            not n.value or directions[n] == 0 or (directions[n] < 0) == (value < 0)
-        )
+        return n.says(value) and (not n.value or (directions[n] < 0) == (value < 0))
 
     def check(t: int, row: int) -> tuple[int, list[Number]]:
         table = tables[t]
@@ -660,19 +659,53 @@ def _row_checks(unit: _Unit, tables: Sequence[Table]) -> list[_RowCheck]:
     return [_RowCheck(t, row, *check(t, row)) for t, rows in enumerate(unit.rows) for row in rows]
 
 
+def _scope_words(text: str) -> list[str]:
+    # Compare the complete label, including comparison operators and signs.
+    # A number elsewhere in the question is not by itself a scope.
+    return re.findall(r"[<>]=?|[≤≥%+-]|\d+(?:\.\d+)?|[^\W\d_]+", _label(text))
+
+
 def _scope_in(heading: str, question: str) -> bool:
-    """Match the literal bound in a heading to an operand in the writer's request.
-    Do not deduce scope from output order or from the size of a result."""
-    bound = re.search(
-        r"(?<!\d)(?:[<>]=?|[\u2264\u2265])?\s*\d+(?:\.\d+)?(?:\s*[^\W\d_]+)?", heading
-    )
-    if not bound:
+    """Match the whole caption, starting at a token boundary. An abbreviated
+    label may omit spacing or a grammatical ending, never a sign or a digit."""
+    if not 1 < len(heading) <= 240 or not any(c.isalnum() for c in heading):
         return False
-    phrase = bound[0].strip()
-    # If the operator precedes the number, keep it with the bound.
-    if re.fullmatch(r"\d+(?:\.\d+)?", phrase):
-        phrase = heading.strip()
-    return bool(re.search(r"(?<![\d.])" + re.escape(phrase) + r"(?![\d.])", _label(question)))
+    phrase = _scope_words(heading)
+    words = _scope_words(question)
+
+    def at(start: int) -> bool:
+        for token in phrase:
+            if start == len(words):
+                return False
+            word = words[start]
+            start += 1
+            if word == token:
+                continue
+            if not "\u3040" <= token[-1] <= "\ud7a3":
+                return False
+            while start < len(words) and len(word) < len(token) and token.startswith(word):
+                word += words[start]
+                start += 1
+            if not word.startswith(token):
+                return False
+        return True
+
+    return bool(phrase) and any(at(i) for i in range(len(words)))
+
+
+def _caption_sources(caption: str, tables: Sequence[Table]) -> set[int]:
+    """A heading can narrow a section which cites several results. Resolve
+    numbered headings without treating their list number as a data condition."""
+    phrases = [
+        caption,
+        *re.findall(r"[(\uff08]([^()\uff08\uff09]+)[)\uff09]", caption),
+        re.split(r"[:\uff1a]", caption)[-1].strip(),
+    ]
+    for phrase in dict.fromkeys(phrases):
+        found = {i for i, t in enumerate(tables) if t.question and _scope_in(phrase, t.question)}
+        if found and len(found) < len(tables):
+            return found
+    return set()
 
 
 def _beside(unit: _Unit, tables: Sequence[Table], cited: set[int]) -> bool:
@@ -704,23 +737,45 @@ def _beside(unit: _Unit, tables: Sequence[Table], cited: set[int]) -> bool:
     if len(eligible) != 2 or any(len(t.words.get(key, {}).get(0, ())) != 1 for t in eligible):
         return False
     labels = [_label(t.columns[1]) for t in eligible]
+    headings = [_label(h) for h in unit.headings[1:]]
+    scopes = [h.removesuffix(" " + labels[0]) for h in headings]
+    # An elliptical follow-up may repeat only the bound. The part left out must
+    # be common to both labels and stated by the other source.
+    anchors = [_scope_words(scope) for scope in scopes]
+    shared = 0
+    for x, y in zip(*anchors, strict=False):
+        if x != y or not x.isalpha():
+            break
+        shared += 1
     used = set()
-    for heading, n in zip(unit.headings[1:], (left, right), strict=True):
-        title = _label(heading)
+    for side, n in enumerate((left, right)):
+        title = headings[side]
         if labels[0] != labels[1]:
             options = [i for i, label in enumerate(labels) if title == label]
         else:
-            prefix = title.removesuffix(" " + labels[0])
-            options = [i for i, t in enumerate(eligible) if _scope_in(prefix, t.question)]
+            options = [i for i, t in enumerate(eligible) if _scope_in(scopes[side], t.question)]
+            rest = anchors[side][shared:]
+            if not options and shared and rest and rest[0].isdigit():
+                options = [
+                    i
+                    for i, t in enumerate(eligible)
+                    if _scope_in(scopes[1 - side], eligible[1 - i].question)
+                    and _scope_in(" ".join(rest), t.question)
+                ]
         if len(options) != 1 or options[0] in used:
             return False
         used.add(options[0])
         source = eligible[options[0]]
         idx = next(iter(source.words[key][0]))
         value = source.values[1].get(idx)
+        # Unlike prose, a mapped cell cannot use the unscaled digits of a
+        # quantity or introduce a percentage unit absent from the source.
+        amount, tolerance = n.readings[0]
+        percent = "%" in str(source.rows[idx][1]) or "%" in source.columns[1]
         if (
             value is None
-            or not n.says(value)
+            or n.percent != percent
+            or abs(abs(value) - amount) > tolerance
             or (n.value and _cell_direction(unit, n) != (-1 if value < 0 else 1))
         ):
             return False
@@ -752,24 +807,39 @@ def _written_tables(
         if not lines:
             continue
         cited = citations.get(lines[0].start, set())
-        rows = [(u, _row_checks(u, tables)) for u in lines if not u.verbatim or cited]
+        named = (
+            _caption_sources(caption, tables) if headings and caption and len(tables) > 1 else set()
+        )
+        allowed = named & cited if named and cited else named or cited
+        # A heading can disagree even when every cell was copied correctly.
+        # A changed operator on an existing bound is not a new valid scope.
+        literal = set(re.findall(r"\d+(?:\.\d+)?", caption)) if caption else set()
+        uncertain = bool(
+            not named
+            and literal
+            and len(tables) > 1
+            and any(literal.intersection(_scope_words(t.question)) for t in tables)
+        )
+        conflict = (
+            uncertain
+            or (lines[0].start in citations and not cited)
+            or bool(named and cited and not allowed)
+        )
+        rows = [
+            (u, _row_checks(u, tables))
+            for u in lines
+            if not u.verbatim or cited or named or conflict
+        ]
         if not rows:
             continue
-        allowed = cited
-        if headings and caption and not cited and len(tables) > 1:
-            named = {
-                i for i, t in enumerate(tables) if t.question and _scope_in(caption, t.question)
-            }
-            if len(named) == 1:
-                allowed = named
-        if len(tables) > 1 and len(allowed) != 1 and len(lines) > 1 and headings:
+        if not conflict and len(tables) > 1 and len(allowed) != 1 and len(lines) > 1 and headings:
             # With no unique citation, require a single source that explains
             # every row. A lone ambiguous row still needs review.
             shared = set.intersection(
                 *({c.source for c in checks if c.matches} for _, checks in rows)
             )
-            if cited:
-                shared &= cited
+            if allowed:
+                shared &= allowed
             if len(shared) == 1:
                 origin = next(iter(shared))
                 seen = {
@@ -778,9 +848,11 @@ def _written_tables(
                 if len(seen) > 1:
                     allowed = shared
         for unit, choices in rows:
-            if len(tables) > 1 and _beside(unit, tables, cited):
+            if not conflict and len(tables) > 1 and _beside(unit, tables, allowed):
                 continue
-            if allowed:
+            if conflict:
+                choices = []
+            elif allowed:
                 choices = [c for c in choices if c.source in allowed]
             if unit.verbatim and choices:
                 continue

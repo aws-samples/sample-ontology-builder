@@ -326,10 +326,26 @@ async def hold(
             if len(returned) == 1 and (key := returned[0].get("question_id")):
                 questions.setdefault(key, str(previous.get("question") or ""))
     if sections or questions:
+        # A split parent refers to its own returned parts, not every result
+        # the conversation contains. Keep unrelated citations out of scope.
+        children = {
+            str(given["question_id"]): [
+                str(part["question_id"])
+                for part in given["part_results"]
+                if isinstance(part, dict) and part.get("question_id")
+            ]
+            for given in tool_results(turn.messages)
+            if isinstance(given, dict) and given.get("question_id") and given.get("part_results")
+        }
         results = replace(
             results,
             section_sources=tuple(
-                frozenset(ref["id"] for ref in s.get("references", []) if ref.get("id"))
+                frozenset(
+                    key
+                    for ref in s.get("references", [])
+                    if ref.get("id")
+                    for key in [ref["id"], *children.get(ref["id"], [])]
+                )
                 for s in sections
             ),
             tables=[
@@ -353,16 +369,18 @@ async def hold(
         left_out,
         kinds,
     )
-    if not re.search(r"\w", held):
-        # Nothing else was said: the results in their own words.
+    if not re.search(r"\w", held) or (sections and len(held.split(BETWEEN)) != len(sections)):
+        # Never put unrelated fallback figures under the first section's citations.
         language = (turn.response_language or "ko")[:2]
+        if sections:
+            turn.answer_sections = []
+            turn.text = UNSAID.get(language, UNSAID["en"])
+            return
         held = "\n\n".join(gathered(turn.messages)) or UNSAID.get(language, UNSAID["en"])
     if not sections:
         turn.text = held.strip()
         return
     texts = held.split(BETWEEN)
-    if len(texts) != len(sections):
-        texts = [held, *[""] * (len(sections) - 1)]
     turn.answer_sections = [
         {**section, "text": said.strip()}
         for section, said in zip(sections, texts, strict=True)
