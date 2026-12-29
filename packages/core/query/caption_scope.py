@@ -12,7 +12,7 @@ fits no other result. What the words around a number mean is never guessed at.
 
 import re
 import unicodedata
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from decimal import Decimal
 from functools import lru_cache
 from typing import TYPE_CHECKING, NamedTuple
@@ -107,24 +107,31 @@ def heading_of(caption: str, tables: Sequence[Table], shown: int) -> Heading | N
     return None if own and sum(t.reference == own for t in tables) > 1 else found[0]
 
 
-def rows_said(caption: str, table: Table, tables: Sequence[Table], shown: int) -> bool | None:
+def rows_said(
+    caption: str, headings: Sequence[str], table: Table, tables: Sequence[Table], shown: int
+) -> bool | None:
     """Of words above rows that can only be `table`'s, whether they say how many of its rows
     are shown and nothing else that it does not bear out. None when a number of theirs is
     neither the question's in the same words nor the count of its rows, or when they say one
     condition of the question and leave another out. A date may be left out, and so may how
-    many rows were asked for."""
+    many rows were asked for. Beside other results, None as well when these words or those
+    of the columns' `headings` may say that the rows are another's (_of_another)."""
     question = _plain(table.question)
     asked, dates = _words(question), calendar_spans(question)
     dated = {question[a:b].replace(" ", "") for a, b in dates}
     limits: set[int] = set()
     counted, plain = False, True
-    parts = _parts(_unnumbered(caption, tables))
+    others = [t for t in tables if t is not table]
+    text = _unnumbered(caption, tables)
+    parts = _parts(text)
+    unread: list[str] = []  # words of the caption that nothing here has read
     for k, part in enumerate(parts):
         said = _words(part)
-        if k == 0 and len(parts) > 1 and _LISTING.fullmatch(part.strip()):
+        if not others and k == 0 and len(parts) > 1 and _LISTING.fullmatch(part.strip()):
             continue
         if not any(w.text[0].isdigit() for w in said):
             plain = plain and _measured(part, said, asked, table)
+            unread += [w.text for w in said]
         elif limited := _repeated(said, asked, part) or _compared(said, asked, table):
             limits |= limited
         elif (count := _counts(said, table, shown)) is not None:
@@ -132,11 +139,13 @@ def rows_said(caption: str, table: Table, tables: Sequence[Table], shown: int) -
         else:
             here = calendar_spans(part)
             same = [(a, b) for a, b in here if part[a:b].replace(" ", "") in dated]
-            among = _numbers_said([w for w in said if not _within(w, same)], asked)
+            rest = [w for w in said if not _within(w, same)]
+            among = _numbers_said(rest, asked)
             if among is None:
                 return None
             limits |= among
             plain = False
+            unread += [w.text for w in rest]
     conditions = {
         at
         for at, w in enumerate(asked)
@@ -144,7 +153,51 @@ def rows_said(caption: str, table: Table, tables: Sequence[Table], shown: int) -
         and w.text != str(len(table.rows))
         and not (_YEAR.fullmatch(w.text) or _within(w, dates))
     }
-    return None if limits & conditions and conditions - limits else counted and plain
+    if limits & conditions and conditions - limits:
+        return None
+    numbered = text != _plain(caption)
+    if others and _of_another(text, unread, headings, numbered, table, others):
+        return None
+    return counted and plain
+
+
+def _of_another(
+    text: str,
+    unread: Sequence[str],
+    headings: Sequence[str],
+    numbered: bool,
+    table: Table,
+    others: Sequence[Table],
+) -> bool:
+    """Whether what is written may say that `table`'s rows are another result's: by a word
+    of the caption that is not its own ("November" over the rows of October, whichever way
+    the questions say the months), or by a word of a column's heading that is another's. A
+    heading in nobody's words ("Rank", "November rank") and a number before the caption
+    ("Q4: Shipped value") say nothing only where the caption tells this result from every
+    other."""
+    own, theirs = _vocabulary(table), [_vocabulary(t) for t in others]
+    above = [w.text for w in _words(text)]
+    told = all(any(own(word) and not other(word) for word in above) for other in theirs)
+    strange = [w.text for heading in headings for w in _words(_plain(heading)) if not own(w.text)]
+    return (
+        not all(map(own, unread))
+        or any(other(word) for other in theirs for word in strange)
+        or (bool(strange or numbered) and not told)
+    )
+
+
+def _vocabulary(table: Table) -> Callable[[str], bool]:
+    """Whether a word is one of the question's or of a column's name. Where a script may
+    leave out spaces, each letter has to stand beside another as it does there."""
+    text = " ".join(_plain(str(said)) for said in (table.question, *table.columns))
+    words = {m[0] for m in _WORD.finditer(text)}
+
+    def says(word: str) -> bool:
+        pairs = [word[k : k + 2] in text for k in range(len(word) - 1)]
+        beside = zip([False, *pairs], [*pairs, False], strict=True)
+        return word in words or (not word.isascii() and all(a or b for a, b in beside))
+
+    return says
 
 
 def _numbers_said(said: Sequence[_Word], asked: Sequence[_Word]) -> set[int] | None:
@@ -271,10 +324,12 @@ def _borne_out(text: str, source: int, tables: Sequence[Table], shown: int) -> b
 
 
 def _contexts(words: Sequence[_Word]) -> dict[int, tuple[str, ...]]:
-    """Each number with the two words on either side of it."""
+    """Each number with the two words on either side of it. Another number among those is
+    any: what it is is asked of it by itself ("2026년 10월", "2026년 11월")."""
     texts = [w.text for w in words]
+    beside = ["#" if text[0].isdigit() else text for text in texts]
     return {
-        at: tuple(texts[max(0, at - 2) : at + 3])
+        at: (*beside[max(0, at - 2) : at], text, *beside[at + 1 : at + 3])
         for at, text in enumerate(texts)
         if text[0].isdigit()
     }

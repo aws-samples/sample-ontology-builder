@@ -62,7 +62,7 @@ def read_back(
     proved, meant = _rows(table, headings, lines, of)
     figures = [i for i in of.values() if i in table.values]
     if unknown := set(range(len(headings))) - of.keys():
-        if unknown != {0}:
+        if unknown != {0} or _numbered(headings[0]):
             return NOTHING
         # The one column that may be nobody's: the rows' places, before them.
         proved &= _in_their_places(table, figures, {n: lines[n][0] for n in meant}, meant)
@@ -89,7 +89,7 @@ def _columns(
         alike = [i for i, name in enumerate(names) if name == said] or [
             i for i in range(len(names)) if _reworded(table, i, said, cells, caption)
         ]
-        if not alike:
+        if not alike and not _numbered(heading):
             alike = [
                 i
                 for i, held in table.names.items()
@@ -130,6 +130,12 @@ def _reworded(table: Table, i: int, said: str, cells: Sequence[str], caption: st
     phrase = " ".join(word for word in _WORD.findall(said) if word not in units)
     named = {piece for column in table.columns for piece in _pieces(folded(str(column)))}
     return not words or (phrase_in(phrase, table.question) and not named & _pieces(words))
+
+
+def _numbered(heading: str) -> bool:
+    """Whether a heading that is no column's name says a number: which rows these are, it
+    may be ("11월 순위"), and nothing here reads it."""
+    return any(c.isdigit() for c in heading)
 
 
 def _is_unit(word: str, unit: str, percent: bool) -> bool:

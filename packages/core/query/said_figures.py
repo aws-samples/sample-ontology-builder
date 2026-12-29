@@ -982,7 +982,7 @@ def _source(written: _WrittenTable, tables: Sequence[Table], shown: int) -> Head
     if len(only) != 1:
         return None
     [source] = only
-    counted = rows_said(written.caption, tables[source], tables, shown)
+    counted = rows_said(written.caption, written.headings, tables[source], tables, shown)
     return None if counted is None else Heading(source, counted)
 
 

@@ -900,3 +900,70 @@ def test_the_first_of_the_only_result_are_said_to_be_so():
     wrong = ("Bottom 12", "Bottom 12 of 14", "Lowest by value (12 of 14)")
     for title in (*wrong, "Top 12", "Value by Depot", "Value: 12 of 15", "delay at least 12"):
         assert beyond_ten(title, range(12)) == {10}, title
+
+
+@pytest.mark.parametrize("heading", ["11월 순위", "Rank 2", "\u2461", "2026"])
+def test_a_heading_that_is_no_column_s_name_says_no_number(heading):
+    lines = [[str(k), *DEPOT[r]] for k, r in enumerate((1, 3, 0, 2), 1)]
+    assert lines_read(VALUE, DEPOT, ["Rank", *VALUE], lines).lines == {0, 1, 2, 3}
+    assert lines_read(VALUE, DEPOT, [heading, *VALUE], lines) == NOTHING
+    # Nor over the names, which are known by themselves under any other word.
+    assert lines_read(VALUE, DEPOT, ["Site", "Value"], DEPOT).lines == {0, 1, 2, 3}
+    assert lines_read(VALUE, DEPOT, [heading, "Value"], DEPOT) == NOTHING
+
+
+def by_month(asked, *when):
+    """The depots' result of each period asked about, no two alike."""
+    return [
+        Table(
+            ["Depot", "Value"],
+            [[name, str(int(value) - 100 * n)] for name, value in DEPOTS],
+            reference="ab"[n],
+            question=asked.format(w=w),
+        )
+        for n, w in enumerate(when)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("asked", "when", "right", "wrong"),
+    [
+        (
+            "{w}의 Depot별 Value",
+            ("2026년 10월", "2026년 11월"),
+            ("10월", "2026년 10월", "기준 1 - 10월", "10월 Depot별 Value", "10월 (14개 Depot)"),
+            ("11월", "2026년 11월", "기준 2 - 11월", "2025년 10월", "1월", "지난달", "11월 순위"),
+        ),
+        (
+            "{w}のDepot別のValue",
+            ("2026年10月", "2026年11月"),
+            ("10月", "2026年10月", "条件1 - 10月", "10月のDepot別のValue"),
+            ("11月", "2026年11月", "条件2 - 11月", "2025年10月", "先月"),
+        ),
+        (
+            "Value by Depot for {w}",
+            ("October 2026", "November 2026"),
+            ("October", "October 2026", "Group 1 - October 2026", "Value by Depot, October"),
+            ("November", "November 2026", "Group 2 - November", "October 2025", "Last month"),
+        ),
+        (
+            "Value by Depot from {w}",
+            ("2026-10-01 to 2026-10-31", "2026-11-01 to 2026-11-30"),
+            ("2026-10-01 to 2026-10-31",),
+            ("November", "Value by Depot, November", "2026-11-01 to 2026-11-30", "Q4: Value"),
+        ),
+    ],
+)
+def test_the_rows_of_a_month_stay_under_it_and_never_under_another(asked, when, right, wrong):
+    tables = by_month(asked, *when)
+    rows = [[str(k), *row] for k, row in enumerate(tables[0].rows, 1)]
+    head, said = ["Rank", "Depot", "Value"], Said("en")
+    for title in right:
+        assert not said.doubted(title, rows, head, tables=tables), title
+        assert said.doubted(title, changed(rows, 9, 2, "8,837"), head, tables=tables) == {9}
+    # By which month they are, or by none: what was doubted of them before is so still.
+    for title in wrong:
+        assert said.doubted(title, rows, head, tables=tables) >= {10, 11, 12}, title
+    # The place may stand under the month as well, and over the rows of the other.
+    for heading in (f"Rank, {right[0]}", f"Rank, {wrong[0]}"):
+        assert said.doubted("", rows, [heading, *head[1:]], tables=tables) >= {10, 11, 12}

@@ -423,7 +423,7 @@ REGIONS = Table(
 def test_a_number_above_the_only_result_is_its_question_s_or_a_count(
     table, caption, shown, counted
 ):
-    assert rows_said(caption, table, [table], shown) is counted
+    assert rows_said(caption, [], table, [table], shown) is counted
 
 
 @pytest.mark.parametrize(
@@ -441,7 +441,7 @@ def test_a_number_above_the_only_result_is_its_question_s_or_a_count(
 )
 def test_a_number_is_said_with_its_sign_and_what_scales_it(question, caption, said):
     table = replace(ONLY, question=question)
-    assert rows_said(caption, table, [table], 14) is said
+    assert rows_said(caption, [], table, [table], 14) is said
     other = replace(ONLY, question="Value by Depot, 80 or less", reference="b")
     assert (heading_of(caption, [table, other], 14) is None) is (said is None)
 
@@ -461,7 +461,7 @@ def test_a_number_is_said_with_its_sign_and_what_scales_it(question, caption, sa
 )
 def test_a_sign_stands_for_the_words_between_a_name_and_its_number(question, said):
     table = replace(SIGNED, question=question)
-    assert rows_said("Risk < 50", table, [table], 14) is said
+    assert rows_said("Risk < 50", [], table, [table], 14) is said
     # A percentage is said as one, whatever comes after it; and a number may be one digit.
     for number, caption in (
         ("50% in all", "Risk < 50%"),
@@ -472,7 +472,7 @@ def test_a_sign_stands_for_the_words_between_a_name_and_its_number(question, sai
         sql = SQL.format(condition=f"< {number.partition('%')[0].replace(',', '')}")
         table = replace(SIGNED, question=question.replace("50", number, 1), sql=sql)
         if question.endswith("50"):
-            assert rows_said(caption, table, [table], 14) is said
+            assert rows_said(caption, [], table, [table], 14) is said
 
 
 @pytest.mark.parametrize(
@@ -654,3 +654,141 @@ def test_where_in_the_sql_a_comparison_keeps_the_rows(sql, signs):
 def test_a_sql_that_does_not_parse_compares_nothing():
     assert comparisons("") == comparisons("not a query (") == {}
     assert comparisons("SELECT 1 FROM t WHERE s = 'x' AND r < 50") == {50: {"<"}}
+
+
+# --- The results of several months --------------------------------------------------------
+
+PERIODS = {
+    "ko": (["창고", "출고 금액"], "{w}의 창고별 출고 금액", ("2026년 10월", "2026년 11월")),
+    "ja": (["倉庫", "出荷金額"], "{w}の倉庫別の出荷金額の合計", ("2026年10月", "2026年11月")),
+    "en": (["Depot", "Value"], "Value by Depot for {w}", ("October 2026", "November 2026")),
+    "days": (
+        ["Depot", "Value"],
+        "Value by Depot from {w}",
+        ("2026-10-01 to 2026-10-31", "2026-11-01 to 2026-11-30"),
+    ),
+}
+
+
+def periods(language, *others):
+    """One breakdown of two periods, a result each, and of `others`."""
+    columns, asked, two = PERIODS[language]
+    return [result(w, columns, asked.format(w=w), "") for w in (*two, *others)]
+
+
+@pytest.mark.parametrize(
+    ("language", "caption"),
+    [
+        ("ko", "기준 2 - 11월"),
+        ("ko", "11월 (14개 창고)"),
+        ("ko", "11월: 출고 금액"),
+        ("ja", "条件2 - 11月"),
+        ("ja", "出荷金額(11月)"),
+    ],
+)
+def test_a_month_tells_two_results_of_one_year_apart(language, caption):
+    october, november = periods(language)
+    assert heading_of(caption, [october, november], 14) == (1, False)
+    first = caption.replace("11", "10")
+    assert heading_of(first, [october, november], 14) == (0, False)
+    # Which November it is it does not say, where there are two.
+    before = replace(november, question=november.question.replace("2026", "2025"), reference="c")
+    assert heading_of(caption, [october, november, before], 14) is None
+    assert heading_of(caption, [before, november], 14) is None
+    # Nor what else tells the two apart.
+    limited = [
+        replace(t, question=f"{t.question}, 7 {way}")
+        for t, way in ((october, "이상"), (november, "미만"))
+    ]
+    assert heading_of(caption, limited, 14) is None
+
+
+@pytest.mark.parametrize(
+    ("language", "caption", "said"),
+    [
+        # Every word is its question's or its columns', with or without the spaces.
+        ("ko", "", False),
+        ("ko", "창고별 출고 금액", False),
+        ("ko", "창고별출고금액", False),
+        ("ko", "10월 창고별 출고금액", False),
+        ("ko", "창고별 출고 금액 (14개 중 5개)", True),
+        ("ja", "倉庫別出荷金額", False),
+        ("ja", "10月の倉庫別出荷金額", False),
+        ("en", "October", False),
+        ("en", "Value by Depot, October", False),
+        ("en", "Value for Depot, 2026", False),
+        ("days", "Value by Depot", False),
+        # One that is not may say that the rows are of the other month, or of any.
+        ("ko", "지난달 출고 금액", None),
+        ("ko", "창고별 출고 현황", None),
+        ("ko", "10월 창고별 출고 현황", None),
+        ("ko", "출고 금", None),
+        ("ko", "출고 금액 금", None),
+        ("ko", "출고 금액의", None),
+        ("ja", "先月の出荷金額", None),
+        ("en", "November", None),
+        ("en", "Oct", None),
+        ("en", "Value in 2026", None),
+        ("en", "Value by Depot, last month", None),
+        ("days", "October", None),
+        ("days", "November", None),
+        ("days", "Value by Depot (November)", None),
+        ("days", "Q4: Value by Depot", None),
+        ("days", "Table 7 - Value by Depot", None),
+        # The number before it is the writer's, and may say whose they are when nothing else does.
+        ("ko", "기준 1 - 10월 출고금액", False),
+        ("ko", "기준 2 - 창고별 출고 금액", None),
+        ("en", "Quarter 2: Value by Depot", None),
+        ("en", "Quarter 2: October", False),
+        ("en", "\u2461 Value by Depot", None),
+    ],
+)
+def test_beside_other_results_every_word_above_the_rows_is_their_own(language, caption, said):
+    tables = periods(language)
+    shown = 5 if said else 14
+    assert rows_said(caption, tables[0].columns, tables[0], tables, shown) is said
+    assert rows_said(caption, tables[0].columns, tables[0], tables[::-1], shown) is said
+
+
+@pytest.mark.parametrize(
+    ("language", "heading", "caption", "said"),
+    [
+        # A heading in nobody's words, where the caption tells which result it is, or not.
+        ("ko", "순위", "10월 출고금액", False),
+        ("ko", "순위", "창고별 출고 금액", None),
+        ("ko", "순위", "", None),
+        ("en", "Rank", "October", False),
+        ("en", "Rank", "Value by Depot", None),
+        ("en", "Rank", "Value, 2026", None),
+        ("days", "November rank", "Value by Depot", None),
+        ("days", "November rank", "", None),
+        # In the words of the other's it is refused, whatever the caption says.
+        ("en", "November", "October", None),
+        ("en", "Rank in November", "October", None),
+        ("en", "October", "", False),
+    ],
+)
+def test_beside_other_results_a_column_is_in_words_of_their_own(language, heading, caption, said):
+    tables = periods(language)
+    headings = [heading, *tables[0].columns]
+    assert rows_said(caption, headings, tables[0], tables, 14) is said
+    # In the only result there is it says nothing of another.
+    assert rows_said(caption, headings, tables[0], tables[:1], 14) is False
+
+
+def test_a_caption_tells_a_result_from_every_other_or_from_none():
+    refunds = result("r", ["Reason", "Refund"], "Refund by Reason in October 2026", "")
+    value, november = periods("en")
+    headings = ["Rank", *value.columns]
+    for caption, tables, said in (
+        ("1. Value by Depot", [value, refunds], False),
+        ("Value by Depot", [value, refunds], False),
+        ("October", [value, refunds], None),
+        ("October", [value, november], False),
+        ("Value by Depot", [value, refunds, november], None),
+        ("October", [value, refunds, november], None),
+        # Each by another of its words.
+        ("October: Value by Depot", [value, refunds, november], False),
+        ("October: Value by Depot", [value, november, refunds], False),
+    ):
+        assert rows_said(caption, headings, value, tables, 14) is said, (caption, len(tables))
