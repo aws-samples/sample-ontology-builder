@@ -136,6 +136,11 @@ def _types(annotation: object) -> list[object]:
 
 
 def _language(text: str) -> str:
+    # A local name in a sentence does not choose the language of the explanation.
+    # Outside a question there is no reader, even though READER defaults to Korean.
+    reader = READER.get(None)
+    if reader in _SAID:
+        return reader
     if re.search("[ぁ-んァ-ン]", text):
         return "ja"
     return "ko" if re.search("[가-힣]", text) else "en"

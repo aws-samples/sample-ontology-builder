@@ -361,3 +361,20 @@ def test_a_reason_is_shown_to_its_last_sentence(lang):
 def test_a_reason_past_what_is_shown_says_it_was_cut():
     got = shown("표에 적힌 값을 읽었습니다. " * 200)
     assert len(got) == MOST_SHOWN and got.endswith("…")
+
+
+def test_english_prose_with_a_local_name_still_uses_the_readers_language():
+    from core.query.asked_words import READER
+
+    dates = {"start": "2026-05-01", "end": "2026-05-31"}
+    reading = READER.set("en")
+    try:
+        for name in ("봄", "はる"):
+            text = f"The reason is unclear for {name}. The data do not show how {name} was named."
+            assert shown(text, period=dates) == text
+            assert shown(f"{text} Used QuerySpec.filters.", period=dates) == text
+            assert shown(f"{name} was counted through data_until.") == (
+                f"{name} was counted through the last day with data."
+            )
+    finally:
+        READER.reset(reading)
