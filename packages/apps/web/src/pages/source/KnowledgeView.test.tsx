@@ -711,9 +711,18 @@ test('a count opened lights what it counts on the map, and says so', async () =>
 
 test('an analysis without published knowledge shows live progress until the graph arrives', async () => {
   let ready = false;
+  let graphStatus = 404;
+  let releaseGraph!: () => void;
+  const graphReady = new Promise<void>((resolve) => {
+    releaseGraph = resolve;
+  });
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      if (url.includes('/knowledge/project-graph')) {
+        await graphReady;
+        return Response.json({ detail: 'Graph unavailable' }, { status: graphStatus });
+      }
       if (url.endsWith('/knowledge/pages')) {
         return ready
           ? knowledgePage({ version: { version: 4 }, snapshot })
@@ -747,8 +756,30 @@ test('an analysis without published knowledge shows live progress until the grap
       <KnowledgeView projectId="p1" mode="graph" running={running} />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText('분석 중 · 의미 해석 8/17')).toBeInTheDocument();
-  expect(screen.getByText('지식을 연결하고 있습니다')).toBeInTheDocument();
+  // A completed empty read can replace the loading element. Check the current
+  // document on each side of that transition, before publishing the graph.
+  const expectProgress = () => {
+    expect(screen.getByText('분석 중 · 의미 해석 8/17')).toBeInTheDocument();
+    expect(screen.getByText('지식을 연결하고 있습니다')).toBeInTheDocument();
+  };
+  expectProgress();
+  await waitFor(() => {
+    expect(client.getQueryData(keys.knowledge.active('p1'))).toBeNull();
+    expectProgress();
+  });
+  const graph = { queryKey: keys.projectGraph('p1') };
+  releaseGraph();
+  await waitFor(() => {
+    expect(client.isFetching(graph)).toBe(0);
+    expectProgress();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  graphStatus = 500;
+  await client.invalidateQueries(graph);
+  expect(await screen.findByRole('alert')).toBeInTheDocument();
+  graphStatus = 404;
+  await client.invalidateQueries(graph);
+  await waitFor(expectProgress);
   ready = true;
   await client.invalidateQueries({ queryKey: keys.knowledge.active('p1') });
   expect(await screen.findByRole('button', { name: /^지표 \d+/ })).toBeInTheDocument();

@@ -453,9 +453,13 @@ export function CanonicalKnowledgeView({
     return <LoadError error={knowledge.error} onRetry={() => void knowledge.refetch()} />;
   }
   if (knowledge.isError || !scope) {
-    if (!past && mode === 'graph' && projectGraph.isPending) return <KnowledgeLoading />;
-    if (!past && mode === 'graph' && projectGraph.isError)
-      return <LoadError error={projectGraph.error} onRetry={() => void projectGraph.refetch()} />;
+    // Keep reporting an active analysis while its first graph is pending
+    // or absent. A failed or forbidden graph read still needs its own retry.
+    if (!past && mode === 'graph') {
+      if (projectGraph.isPending) return <KnowledgeLoading running={running} />;
+      if (projectGraph.isError && !(running && isAbsent(projectGraph.error)))
+        return <LoadError error={projectGraph.error} onRetry={() => void projectGraph.refetch()} />;
+    }
     if (!past && running) return <KnowledgeLoading running={running} />;
     if (!past && mode === 'graph')
       return (
