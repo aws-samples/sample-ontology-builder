@@ -194,3 +194,83 @@ def test_the_owner_is_told_of_a_rule_the_knowledge_no_longer_holds(
     assert kept["status"] == "failed", kept
     assert "소유자" in kept["error"] and "store" not in kept["error"]
     assert not source_queries.sql
+
+
+def test_a_join_kept_for_row_enforcement_is_not_a_disclosure_in_knowledge(
+    app, client, project_id, as_user
+):
+    from application.knowledge.knowledge_store import publish_version
+    from core.knowledge.model import (
+        ColumnKnowledge,
+        JoinKnowledge,
+        KnowledgeSnapshot,
+        TableKnowledge,
+    )
+    from core.query.row_scope import restrictions
+
+    def table(name, *columns):
+        return TableKnowledge(
+            id=f"db.{name}",
+            database="db",
+            source_id="source",
+            name=name,
+            columns=[ColumnKnowledge(name=c, type="string") for c in columns],
+        )
+
+    join = JoinKnowledge(
+        id="notes_by_region",
+        child_table="db.jobs",
+        parent_table="db.notes",
+        pairs=[("job_id", "job_ref")],
+        parent_conditions=[("region", "WestZone")],
+        cardinality="1:1",
+        inner_safe=False,
+    )
+    snapshot = KnowledgeSnapshot(
+        project_id=project_id,
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[table("jobs", "job_id"), table("notes", "job_ref", "region")],
+        joins=[join],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    state = app.state
+    publish_version(
+        state.artifacts, state.knowledge, snapshot, origin="test", applied="approved", replaces=None
+    )
+    state.projects.add_member(project_id, "vera", Role.VIEWER)
+    base = f"/projects/{project_id}/knowledge"
+
+    def read(path, user="vera"):
+        response = client.get(base + path, headers=as_user(user))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    for region in ("EastZone", "WestZone", "EastZone"):
+        rule = {"table": "db.notes", "column": "region", "values": [region]}
+        result = _put(client, project_id, as_user, [rule])
+        assert result.status_code == 200, result.text
+        scope = state.projects.scope_of(project_id, "vera")
+        active = state.question_runner.snapshot(project_id, "vera")
+        assert active.joins == [join]
+        expected = restrictions(snapshot, scope.rows)
+        assert expected[0]["db.jobs"].via[0][-1] == (("region", "WestZone"),)
+
+        shown = read("/pages")["data"]
+        history = read("/versions")["versions"][0]
+        changes = read("/versions/1/changes")
+        if region == "EastZone":
+            assert shown["snapshot"]["joins"] == []
+            assert shown["version"]["joins"] == history["joins"] == 0
+            assert "WestZone" not in str([shown, history, changes])
+        else:
+            assert shown["snapshot"]["joins"][0]["parent_conditions"] == [["region", "WestZone"]]
+            assert shown["version"]["joins"] == history["joins"] == 1
+        # The original condition is still part of the owner's knowledge and
+        # the member's inherited row restrictions after the view is served.
+        assert read("/pages", "alice")["data"]["version"]["joins"] == 1
+        assert restrictions(active, scope.rows) == expected
+        assert state.projects.scope_of(project_id, "vera") == scope

@@ -49,6 +49,7 @@ from core.knowledge.model import (
     CodeSet,
     ColumnKnowledge,
     Individual,
+    JoinKnowledge,
     KnowledgeSnapshot,
     Meaning,
     MetricComputation,
@@ -119,6 +120,16 @@ def values_kept(names: RowNames, table: str, column: str, values: Iterable[str])
     if place in names.kept:
         return all(v in names.kept[place] for v in values)
     return place not in names.naming or not any(True for _ in values)
+
+
+def join_values_kept(view: RowView | None, join: JoinKnowledge) -> bool:
+    """Only offer a relationship if every condition on its parent may be shown.
+    Dropping one condition would turn it into a different relationship.
+    """
+    return view is None or all(
+        values_kept(view.names, join.parent_table, column, [value])
+        for column, value in join.parent_conditions
+    )
 
 
 def _said_values(part: Any, table: str = "") -> Iterable[tuple[str, str, list[str]]]:

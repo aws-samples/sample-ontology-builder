@@ -44,7 +44,7 @@ def view_of(
         return whole
     kept = evidence.read(artifacts, whole.project_id, whole.version)
     words, own = evidence.words_of(kept, whole), evidence.persons(kept)
-    view = visible(whole, scope, words=words, own=own)
+    view = visible(whole, scope, words=words, own=own, for_display=not asking)
     return view if asking else as_shown(_identities_told(view))
 
 

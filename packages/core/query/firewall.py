@@ -40,7 +40,14 @@ from core.knowledge.term_labels import labelled_as_seen
 from core.knowledge.wording import Words, target_of, unread, without
 from core.query.recursive_with import named_by_list
 from core.query.row_scope import RowScope, row_view
-from core.query.row_values import individual_kept, knowing, metric_kept, rows_kept, terms_kept
+from core.query.row_values import (
+    individual_kept,
+    join_values_kept,
+    knowing,
+    metric_kept,
+    rows_kept,
+    terms_kept,
+)
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 from core.sqltree import made_by_with
 
@@ -670,6 +677,7 @@ def visible(
     *,
     words: Words | None = None,
     own: Collection[str] = (),
+    for_display: bool = False,
 ) -> KnowledgeSnapshot:
     """The knowledge as one person may see it: without the tables and columns their
     scope keeps them from, and everything built on them (joins, metrics and what was
@@ -680,7 +688,9 @@ def visible(
     thing it introduced. Every field is decided here, none passed through: the log of
     edits, which describes any table in words of its own, is not shown. What they are
     asked is planned on this, so no answer is written over what they cannot read;
-    guard_sql still checks the SQL.
+    guard_sql still checks the SQL. A view for display also omits joins whose
+    parent conditions name values kept from the reader. Row restrictions still
+    come from the full set of relationships, including those joins.
 
     Whose what it says is, the version's evidence tells (application.knowledge.evidence).
     `words`: which documents each text a document put in an item is of (core.knowledge.
@@ -772,6 +782,7 @@ def visible(
         for j in snapshot.joins
         if ok(j.child_table, *(c for c, _ in j.pairs), *(j.aligned_on or ()))
         and ok(j.parent_table, *(p for _, p in j.pairs), *(c for c, _ in j.parent_conditions))
+        and (not for_display or join_values_kept(held, j))
     ]
     join_ids = {j.id for j in joins}
 

@@ -4,7 +4,10 @@ import json
 from datetime import UTC, date, datetime
 
 from core.knowledge.model import ColumnKnowledge, JoinKnowledge, KnowledgeSnapshot, TableKnowledge
-from core.query.intent import catalog, to_spec, tool_spec
+from core.query.firewall import DataScope, visible
+from core.query.intent import catalog, fitted_catalog, to_spec, tool_spec
+from core.query.linking import Linked, linked
+from core.query.row_scope import RowScope
 
 
 def knowledge():
@@ -89,6 +92,50 @@ def test_catalog_preserves_both_roles_ids_columns_and_parent_conditions():
         == catalog(snapshot.model_copy(update={"joins": list(reversed(snapshot.joins))}))["joins"]
     )
     assert snapshot.model_dump_json() == before
+
+
+def _with_state_scope(state):
+    whole = knowledge()
+    # The first condition is visible. The second depends on the reader's scope.
+    whole.joins[0].parent_conditions.append(("state", "SouthCounty"))
+    scope = DataScope(
+        rows=(RowScope(table="db.airports", column="state", values=frozenset({state})),)
+    )
+    return visible(whole, scope)
+
+
+def test_row_scope_hides_the_whole_join_from_the_writer_without_changing_its_execution():
+    snapshot = _with_state_scope("NorthCounty")
+    before = snapshot.model_dump_json()
+    row_view = snapshot._row_view
+    assert [j.id for j in snapshot.joins] == ["departure_airport", "arrival_airport"]
+    assert [j["id"] for j in catalog(snapshot)["joins"]] == ["arrival_airport"]
+    chosen = linked(snapshot, Linked(frozenset(t.id for t in snapshot.tables), [], 2))
+    for prompt in (snapshot, chosen):
+        for membership in (False, True):
+            fitted = fitted_catalog(prompt, membership=membership)
+            sent = json.dumps(fitted.blocks())
+            assert "SouthCounty" not in sent
+            assert "departure_airport" not in sent
+            assert "arrival_airport" in sent
+            assert fitted.shown is not None
+            assert [j.id for j in fitted.shown.joins] == ["arrival_airport"]
+
+    assert snapshot.model_dump_json() == before
+    assert snapshot._row_view is row_view
+    assert ("state", "SouthCounty") in snapshot.joins[0].parent_conditions
+
+
+def test_a_scoped_writer_still_gets_the_join_with_all_its_permitted_conditions():
+    snapshot = _with_state_scope("SouthCounty")
+    expected = [["kind", "airport"], ["state", "SouthCounty"]]
+    assert catalog(snapshot)["joins"][1]["parent_conditions"] == expected
+    for membership in (False, True):
+        fitted = fitted_catalog(snapshot, membership=membership)
+        assert (
+            json.loads(fitted.text.removeprefix("CATALOG "))["joins"][1]["parent_conditions"]
+            == expected
+        )
 
 
 def test_model_request_carries_join_ids_and_the_rule_for_unstated_roles():

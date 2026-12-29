@@ -46,6 +46,7 @@ from core.query.held import shown as shown_held
 from core.query.observation_order import writer_system
 from core.query.prompt_knowledge import description_shown, source_says
 from core.query.repeated_rows import carried_out, shown_rules
+from core.query.row_values import join_values_kept
 from core.query.rules_unheld import as_listed
 from core.query.rules_unheld import asked_of as asks_rules_unheld
 from core.query.second_look import Given, LookAgain
@@ -156,6 +157,20 @@ def _newest_data(snapshot: KnowledgeSnapshot) -> str:
 VALUELESS_ROLES = frozenset({"time", "measure"})
 
 
+def _writer_view(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """A join naming a value outside the reader's rows stays out of the prompt.
+    Dropping only the condition would offer a different join. Keep the original
+    snapshot intact for row restrictions and execution.
+    """
+    view = snapshot._row_view
+    if view is None:
+        return snapshot
+    offered = [join for join in snapshot.joins if join_values_kept(view, join)]
+    if len(offered) == len(snapshot.joins):
+        return snapshot
+    return snapshot.model_copy(update={"joins": offered})
+
+
 def catalog(
     snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True, source_words: bool = False
 ) -> dict[str, Any]:
@@ -167,6 +182,7 @@ def catalog(
     `source_words`: each column with what its source says of it (source_says)."""
     from core.query.join_choice import nothing_to_choose
 
+    snapshot = _writer_view(snapshot)
     tables = []
     shown_labels = table_labels(snapshot)  # alike labels told apart (labels.py)
     sets_of = code_sets_of(snapshot)
@@ -528,6 +544,8 @@ def fitted_catalog(
     """The CATALOG block the model is sent: cut toward the target when past it (trim.py), what
     the sources say of their columns (`source_words`) before anything else."""
     from core.query.membership_authoring import annotate, rules
+
+    snapshot = _writer_view(snapshot)
 
     def shown_catalog(shown: KnowledgeSnapshot, taken: frozenset[str]) -> str:
         value = catalog(
