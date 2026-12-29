@@ -456,6 +456,36 @@ D_DATED = D_KNOWN.model_copy(
 BY_KIND = Dimension(table="g.events", column="kind", label="이벤트")
 
 
+@pytest.mark.parametrize("by_period", [False, True])
+def test_measured_repeated_keys_are_said_only_when_each_matching_period_is_counted(by_period):
+    # The first payment belongs to two periods of the same player.
+    direct = join("g.pay", "g.events", ("player_id", "player_id"))
+    direct.parent_unique, direct.parent_repeats = False, 1
+    known = snapshot([D_PAY, D_EVENTS], joins=[direct])
+    spec = QuerySpec(
+        answerable=True, measures=[TOTAL], dimensions=[BY_KIND] if by_period else [], during=DURING
+    )
+    c = compile_plan(known, spec, today_is=T)
+    rows = sorted(_ran(loaded(known, D_ROWS), c.sql))
+    warnings = [n.params for n in c.notes if n.code == "join.parent_repeats"]
+    if by_period:
+        assert rows == [("pass", 10.0), ("sale", 30.0)]
+        assert warnings == [{"table": "events", "keys": 1}]
+    else:
+        assert rows == [(30.0,)]
+        assert not warnings
+
+
+def test_a_measurement_on_the_shared_subject_does_not_describe_the_periods():
+    # Payments and events share a player key, but the query never joins player rows.
+    known = D_KNOWN.model_copy(deep=True)
+    for edge in known.joins:
+        edge.parent_unique, edge.parent_repeats = False, 1
+    spec = QuerySpec(answerable=True, measures=[TOTAL], dimensions=[BY_KIND], during=DURING)
+    compiled = compile_plan(known, spec, today_is=T)
+    assert [n.code for n in compiled.notes] == ["during.each"]
+
+
 @pytest.mark.parametrize("dimensions,said", [([], "during.once"), ([BY_KIND], "during.each")])
 def test_a_dated_periods_table_s_every_partition_is_said_by_the_during_note(dimensions, said):
     # The periods are read from every partition of their table, once or each: said by

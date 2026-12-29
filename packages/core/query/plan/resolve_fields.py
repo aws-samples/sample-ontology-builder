@@ -1500,14 +1500,24 @@ def _during(
         start=bound_column(periods, asked.start),
         end=bound_column(periods, asked.end),
     )
+    pairs = tuple((m.name, t.name) for m, t in zip(rows.mine, rows.theirs, strict=True))
+    each = any(d.table == periods.id for d in spec.dimensions)
+    # Only a direct tie to the periods can carry a measurement of these keys.
+    # A shared subject's repeated keys say nothing about the periods themselves.
+    repeats = 0
+    if each and rows.subject.id == periods.id:
+        for edge in _joins_n1(snapshot, counted):
+            if edge.parent_table == periods.id and sorted(edge.pairs) == sorted(pairs):
+                repeats = edge.parent_repeats
+                break
     join = BoundJoin(
         id="during",
         child=counted,
         parent=rows.other,
-        pairs=tuple((m.name, t.name) for m, t in zip(rows.mine, rows.theirs, strict=True)),
+        pairs=pairs,
         parent_conditions=(),
         aligned_on=None,
-        evidence=JoinEvidence("1:N", None, False, False),
+        evidence=JoinEvidence("1:N", None, False, False, parent_repeats=repeats),
     )
     read = frozenset(at for at, c in zip(paths, spec.filters, strict=True) if c in own)
     return BoundDuring(
@@ -1515,7 +1525,7 @@ def _during(
         rows=replace(rows, source="during"),
         inside=inside,
         join=join,
-        each=any(d.table == periods.id for d in spec.dimensions),
+        each=each,
         conditions=read,
     )
 

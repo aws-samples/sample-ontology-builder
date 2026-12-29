@@ -200,7 +200,12 @@ def test_projecting_an_inspection_preserves_its_own_row():
 
 def test_a_check_can_be_missing_under_a_negative_or_null_condition():
     rows = {**ROWS, CHECKS: [("x", "a", "ok", "Y"), ("z", "c", None, "N")]}
-    for op, value, expected in [("is null", "", (1, 100)), ("!=", "Y", (2, 400))]:
+    for op, value, expected in [
+        ("is null", "", (1, 100)),
+        ("!=", "Y", (2, 400)),
+        ("not in", ["Y"], (2, 400)),
+        ("not like", "Y%", (2, 400)),
+    ]:
         spec = selected(sibling=True)
         own, signed, _ = spec["filters"]
         spec["filters"] = [own, dict(signed, op=op, value=value)]

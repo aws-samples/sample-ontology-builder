@@ -1146,6 +1146,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             continue
         if isinstance(n, JoinPeriods):
             _during_notes(said, n, n.inside, n.subject, "during.each")
+            if keys := n.join.evidence.parent_repeats:
+                parent = n.join.parent
+                said.add(
+                    n, note("join.parent_repeats", table=parent.label or parent.name, keys=keys)
+                )
             _quiet(said, n.other)
             continue
         if isinstance(n, JoinThings):
