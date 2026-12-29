@@ -28,6 +28,7 @@ export type ShownRow = { cells: (string | null)[]; at: number };
  */
 export function ResultTable({
   className,
+  labelledBy,
   answer,
   formats,
   rows,
@@ -42,6 +43,7 @@ export function ResultTable({
 }: {
   /** The host's own frame (how tall it may be). */
   className: string;
+  labelledBy?: string;
   answer: Answer;
   formats: ColumnFormat[];
   rows?: ShownRow[];
@@ -88,7 +90,7 @@ export function ResultTable({
       data-more-left={more.left || undefined}
       data-more-right={more.right || undefined}
     >
-      <table className="result-table" data-grown={grown || undefined}>
+      <table className="result-table" data-grown={grown || undefined} aria-labelledby={labelledBy}>
         <thead>
           <tr>
             {answer.columns.map((column, i) => (

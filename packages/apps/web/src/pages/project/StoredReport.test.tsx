@@ -1,5 +1,5 @@
 import userEvent from '@testing-library/user-event';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, test } from 'vitest';
 import { answerColumns, cellText, csvCell } from '../../lib/answer-columns';
 import type { Answer, Measure, Question } from '../../lib/questions';
@@ -186,6 +186,35 @@ test('compare like periods on separate scales, then inspect both complete tables
   await user.click(screen.getByRole('button', { name: '추세' }));
   expect(container.querySelectorAll('.trend-plot')).toHaveLength(2);
   expect(container.querySelector('.trend-crosshair')).toBeNull();
+});
+
+test('each aligned table follows the other in time only, within its report', async () => {
+  const user = userEvent.setup();
+  render(<StoredReport results={seriesPair()} />);
+  await user.click(screen.getByRole('button', { name: '표' }));
+  const left = screen.getByRole('table', { name: 'Units' }).parentElement!;
+  const right = screen.getByRole('table', { name: 'Revenue' }).parentElement!;
+  for (const frame of [left, right]) {
+    Object.defineProperty(frame, 'scrollHeight', { value: 500, configurable: true });
+    Object.defineProperty(frame, 'clientHeight', { value: 200 });
+  }
+  left.scrollLeft = 45;
+  left.scrollTop = 150;
+  fireEvent.scroll(left);
+  expect(right.scrollTop).toBe(150);
+  expect(right.scrollLeft).toBe(0);
+  // The first frame is already moving when the reflected scroll event arrives.
+  left.scrollTop = 175;
+  fireEvent.scroll(right);
+  expect(left.scrollTop).toBe(175);
+  right.scrollTop = 75;
+  fireEvent.scroll(right);
+  expect(left.scrollTop).toBe(75);
+  expect(left.scrollLeft).toBe(45);
+  Object.defineProperty(right, 'scrollHeight', { value: 520 });
+  right.scrollTop = 110;
+  fireEvent.scroll(right);
+  expect(left.scrollTop).toBe(75);
 });
 
 test('preserve both tables for different periods, ambiguous axes, missing or unsafe values', () => {

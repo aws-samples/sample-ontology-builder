@@ -1,5 +1,5 @@
 import { ChartNoAxesCombined, ChartSpline, Table2 } from 'lucide-react';
-import { memo, useId, useState } from 'react';
+import { memo, useId, useState, type UIEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { answerColumns, cellText, engineNumber, type ColumnFormat } from '../../lib/answer-columns';
 import { answerTrend, pairedTrends } from '../../lib/answer-trend';
@@ -47,6 +47,30 @@ function tableFormats(answer: Answer, formats: ColumnFormat[]): ColumnFormat[] {
     }
     return places ? { ...format, decimals: places } : format;
   });
+}
+
+// A programmatic scroll arrives on the next frame, when the initiating table
+// may already be farther along. Never feed the old offset back into it.
+const mirrored = new WeakMap<HTMLElement, number>();
+
+/** Keep the same dates in view without coupling the horizontal scroll of
+ * different measures. Leave unequal frames alone, including during resize. */
+function followDates({ currentTarget, target }: UIEvent<HTMLDivElement>) {
+  if (!(target instanceof HTMLElement) || !target.matches('.answer-table-wrap')) return;
+  const applied = mirrored.get(target);
+  mirrored.delete(target);
+  if (applied === target.scrollTop) return;
+  const frames = currentTarget.querySelectorAll<HTMLElement>('.answer-table-wrap');
+  if (frames.length !== 2) return;
+  const other = target === frames[0] ? frames[1] : frames[0];
+  if (
+    other.scrollTop !== target.scrollTop &&
+    other.scrollHeight === target.scrollHeight &&
+    other.clientHeight === target.clientHeight
+  ) {
+    other.scrollTop = target.scrollTop;
+    mirrored.set(other, other.scrollTop);
+  }
 }
 
 /** A report is a presentation of the completed results. Never infer a relationship
@@ -98,7 +122,11 @@ export const StoredReport = memo(function StoredReport({
           </div>
         )}
       </div>
-      <div className="stored-report-grid" id={id}>
+      <div
+        className="stored-report-grid"
+        id={id}
+        onScrollCapture={paired && table ? followDates : undefined}
+      >
         {results.map((question, index) => {
           const { answer } = question;
           if (!answer) return null;
@@ -170,6 +198,7 @@ export const StoredReport = memo(function StoredReport({
                   {!charts && (
                     <ResultTable
                       className="answer-table-wrap"
+                      labelledBy={paired ? `${id}-${index}` : undefined}
                       answer={answer}
                       formats={displayed}
                       full
