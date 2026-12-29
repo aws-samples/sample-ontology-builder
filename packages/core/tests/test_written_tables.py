@@ -323,6 +323,7 @@ def test_a_place_is_by_the_figure_the_result_is_ordered_by():
         ("Rate", "0.3442", "34.42%", False),
         ("Delay days", "3", "3 days", True),
         ("Delay days", "3", "3 hours", False),
+        ("#", "3", "3건", False),
         ("체류 시간", "3", "3시간", True),
         ("체류 시간(분)", "3", "3분", True),
         ("체류 시간(분)", "3", "3시간", False),
@@ -543,6 +544,7 @@ AMOUNTS = [["Cedar", "$1,234.50"], ["Birch", "$80.00"], ["Willow", None]]
         ("시간(분)", [["Cedar", "12"], ["Birch", "9"]], "시간", ["12", "9"], "3분기 시간", "", 0),
         ("시간(분)", [["Cedar", "12"], ["Birch", "9"]], "시간", ["12", "9"], "시간, 분", "", 2),
         ("시간(평균)", [["Cedar", "12"], ["Birch", "9"]], "시간", ["12", "9"], "평균은", "", 2),
+        ("시간(평균)", [["Cedar", "12"], ["Birch", "9"]], "시간", ["12", "9"], "그 평균은", "", 2),
         ("Value (net)", [["Cedar", "12"], ["Birch", "9"]], "Value", ["12", "9"], "Network", "", 0),
         (
             "Value (net)",
@@ -821,7 +823,7 @@ def beyond_ten(title, which, table=ONLY, cells=None):
     [
         "Value by Depot",
         "Value, risk under 50",
-        "Group 2 - risk under 50",
+        "2. Value, risk under 50",
         "Value in 2026",
         "14 depots",
         "All 14 depots",
@@ -847,6 +849,8 @@ def test_a_place_past_the_tenth_stays_in_the_only_result_there_is(title):
         "Top 12",
         "risk under 14",
         "Value 14",
+        "Group 2 - risk under 50",
+        "Zone 1 - Value",
     ],
 )
 def test_a_number_above_them_that_is_not_the_result_s_leaves_them_as_they_were(title):

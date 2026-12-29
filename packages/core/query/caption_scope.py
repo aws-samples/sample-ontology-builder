@@ -15,6 +15,7 @@ import unicodedata
 from collections.abc import Callable, Iterator, Sequence
 from decimal import Decimal
 from functools import lru_cache
+from itertools import pairwise, takewhile
 from typing import TYPE_CHECKING, NamedTuple
 
 from sqlglot import exp, parse_one
@@ -74,10 +75,11 @@ class Heading(NamedTuple):
 
 # Between the parts of a heading; a comma within a number is gone by then (_plain).
 _CUT = re.compile(r"\s[-\u2013\u2014]\s|[:;,()\[\]|·、「」]")
+# A number and what is before it, no Latin letter right at it: "Q4" is no fourth of a list.
 _ORDINAL = re.compile(
-    r"((?:[^\W\d_]+\s)*[^\W\d_]*\s?(\d{1,2}))(?:(?:\s[-\u2013\u2014]|[:.)])\s|\s?(?=\())"
+    r"((?:[^\W\d_]+\s)*[^\W\d_]*)\s?(?<![a-z])(\d{1,2})"
+    r"(?:(\s[-\u2013\u2014]|[:.)])\s|\s?(?=\())"
 )
-_LISTING = re.compile(r"[^\W\d_]*\s?\d")
 _LISTED = re.compile(r"^[\u2460-\u2473]\s*")
 _WRITTEN_SIGN = str.maketrans({"≤": "<=", "≦": "<=", "≥": ">=", "≧": ">=", "\u2212": "-"})
 # In Japanese a word ends where its kana ending does: 倉庫別の, then 出荷金額の, then 合計.
@@ -123,12 +125,9 @@ def rows_said(
     counted, plain = False, True
     others = [t for t in tables if t is not table]
     text = _unnumbered(caption, tables)
-    parts = _parts(text)
     unread: list[str] = []  # words of the caption that nothing here has read
-    for k, part in enumerate(parts):
+    for part in _parts(text):
         said = _words(part)
-        if not others and k == 0 and len(parts) > 1 and _LISTING.fullmatch(part.strip()):
-            continue
         if not any(w.text[0].isdigit() for w in said):
             plain = plain and _measured(part, said, asked, table)
             unread += [w.text for w in said]
@@ -136,10 +135,11 @@ def rows_said(
             limits |= limited
         elif (count := _counts(said, table, shown)) is not None:
             counted = counted or count
+            unread += [w.text for w in takewhile(lambda w: not w.text[0].isdigit(), said)]
         else:
             here = calendar_spans(part)
             same = [(a, b) for a, b in here if part[a:b].replace(" ", "") in dated]
-            rest = [w for w in said if not _within(w, same)]
+            rest = _outside(said, same, asked)
             among = _numbers_said(rest, asked)
             if among is None:
                 return None
@@ -227,12 +227,34 @@ def _around(texts: Sequence[str], at: int) -> Sequence[str]:
 
 
 def _unnumbered(caption: str, tables: Sequence[Table]) -> str:
-    """The heading without its own number among the others ("기준 1", "②")."""
+    """The heading without its own number among the others: "3." by its mark; "2 -" and
+    "기준 2:" where there are as many results. Words before a number may say what it is a
+    number of ("Zone 2", "November 1"): they are a label only among several results, when no
+    question has a number of the same, and never with a month."""
     text = _plain(_LISTED.sub("", caption))
     numbered = _ORDINAL.match(text)
-    if numbered and 1 <= int(numbered[2]) <= len(tables):
-        return text[numbered.end() :]
-    return text
+    if numbered is None:
+        return text
+    label, number, mark = numbered[1].split(), int(numbered[2]), numbered[3]
+    among = 1 <= number <= len(tables)
+    if label:
+        among = (
+            among
+            and len(tables) > 1
+            and MONTHS.isdisjoint(label)
+            and not any(_has_a_number(label[-1], table) for table in tables)
+        )
+    return text[numbered.end() :] if among or (mark in {".", ")"} and not label) else text
+
+
+def _has_a_number(word: str, table: Table) -> bool:
+    """Whether the question says a number, no date, right behind the word ("구역 3")."""
+    question = _plain(table.question)
+    dates = calendar_spans(question)
+    return any(
+        a.text == word and b.text[0].isdigit() and not _within(b, dates)
+        for a, b in pairwise(_words(question))
+    )
 
 
 def _parts(text: str) -> list[str]:
@@ -253,6 +275,22 @@ class _Word(NamedTuple):
 
 def _within(word: _Word, spans: Sequence[tuple[int, int]]) -> bool:
     return any(a < word.end and word.start < b for a, b in spans)
+
+
+def _outside(
+    words: Sequence[_Word], dates: Sequence[tuple[int, int]], asked: Sequence[_Word]
+) -> list[_Word]:
+    """The words outside the dates, and what goes on behind one in the same word (10月 and
+    返品金額), unless the question has that word (10월의)."""
+    own = {w.text for w in asked}
+    found = []
+    for word in words:
+        end = max((b for a, b in dates if a < word.end and word.start < b), default=word.start)
+        if end == word.start:
+            found.append(word)
+        elif end < word.end and word.text not in own:
+            found.append(_Word(word.text[end - word.start :], end, word.end))
+    return found
 
 
 def _words(text: str) -> list[_Word]:

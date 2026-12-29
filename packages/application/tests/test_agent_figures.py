@@ -435,6 +435,9 @@ def test_a_row_withheld_from_a_table_is_told_by_a_line_of_dots():
     # A row said again right stays, though the one beside it is not said again.
     back = [(east, ""), ("", "")]
     assert left(wrong_east, wrong_south, north, back=back) == [east, DOTS, north]
+    # Nor does a row have to end in a bar.
+    bare = wrong_east.removesuffix(" |")
+    assert left(bare, south, north) == [DOTS.removesuffix("|"), south, north]
     # A bar written within a cell does not make it two.
     results = [["북부 창고", "a|b", "5"], ["남부 창고", "c", "7"]]
     shown = Results([Table(["창고", "비고", "금액"], results)])
