@@ -362,3 +362,28 @@ def test_a_pipe_inside_a_cell_does_not_move_the_next_figure():
     text = "|sku|comment|cost|net|\n|--|--|--|--|\n|AC8|a\\|b|20|-30|"
     assert kinds(text, Results([data])) == []
     assert kinds(text.replace("20|-30", "-30|20"), Results([data]))
+
+
+@pytest.mark.parametrize(
+    "value,changed",
+    [
+        ('[{"id":201,"volume":8743.12345}]', '[{"id":201,"volume":8744.12345}]'),
+        ("-3.7712345e-07", "3.7712345e-07"),
+    ],
+)
+def test_the_complete_row_verifies_numbers_inside_one_literal_cell(value, changed):
+    result = Table(["box", "reading", "price"], [["Purple   ", value, "572.12"]])
+    words = "| box | reading | price |\n|---|---|---|\n" + f"| Purple | {value} | 572.12 |"
+    assert not Results([result]).doubts(words)
+    for edited in (words.replace(value, changed), words.replace("572.12", "8732.01")):
+        assert any(d.kind == "paired" for d in Results([result]).doubts(edited))
+
+
+def test_a_verbatim_copy_cannot_resolve_conflicting_sources_or_an_unexplained_selection():
+    rows = [["Anise", "27"], ["Cumin", "56"], ["Mint", "29"], ["Basil", "31"]]
+    source = Table(["plant", "leaves"], rows)
+    conflict = Table(source.columns, [["Mint", "72"]])
+    words = "| plant | leaves |\n| --- | --- |\n| Mint | 29 |"
+    assert any(d.kind == "chosen" for d in Results([source]).doubts(words))
+    for tables in permutations([source, conflict]):
+        assert any(d.kind == "paired" for d in Results(tables).doubts(words))

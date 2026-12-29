@@ -196,6 +196,7 @@ class _Unit:
     names: list[list[tuple[int, int, str]]]
     rows: list[list[int]]
     headings: tuple[str, ...] = ()
+    verbatim: bool = False
 
 
 def _pointed(names: Sequence[tuple[int, int, str]], table: Table) -> list[int]:
@@ -228,6 +229,26 @@ def _cells(line: str) -> tuple[str, ...]:
     return tuple(c.strip().strip("*`") for c in cells)
 
 
+def _verbatim_row(
+    line: str, headings: tuple[str, ...], tables: Sequence[Table], rows: list[list[int]]
+) -> bool:
+    """Verify a complete copy before interpreting digits inside a cell as separate figures.
+    A list of readings or a decimal with an exponent can contain several such fragments.
+    Keep the usual checks for ambiguous sources, any edit, and all partial projections."""
+    if not headings or sum(map(len, rows)) != 1:
+        return False
+    t = next(i for i, matches in enumerate(rows) if matches)
+    table = tables[t]
+    if headings != tuple(table.columns):
+        return False
+    row = table.rows[rows[t][0]]
+    if len(row) != len(headings) or any(value is None for value in row):
+        return False
+    cells = _PIPE.split(line.strip().removeprefix("|").removesuffix("|"))
+    # A Markdown cell drops its outer spacing, including fixed-width column padding.
+    return [cell.strip(" \t") for cell in cells] == [str(value).strip(" \t") for value in row]
+
+
 def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
     names = [named(text, table.words) for table in tables]
     aside = [(a, b) for each in names for a, b, _ in each] + calendar_spans(text)
@@ -245,7 +266,8 @@ def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
         ):
             # A missing alignment rule must not turn a labelled row into prose.
             headings = _cells(found[-1].said)
-        found.append(_Unit(start, end, line, said, within, rows, headings))
+        verbatim = _verbatim_row(line, headings, tables, rows)
+        found.append(_Unit(start, end, line, said, within, rows, headings, verbatim))
     return found
 
 
@@ -398,7 +420,7 @@ def _of_another_row(
     """A number said of a row that it does not hold: another's, or, of a row written out in
     a table or beside its name alone, any."""
     for unit in read:
-        if not unit.numbers or not any(unit.rows):
+        if unit.verbatim or not unit.numbers or not any(unit.rows):
             continue
         if unit.headings or unit.said.lstrip().startswith("|"):
             table, row, wrong = _written_row(unit, tables)
@@ -648,6 +670,8 @@ def _held_by_nothing(
     ]
     borne = [[n for n in unit.numbers if _borne(n, tables, given)] for unit in read]
     for at, unit in enumerate(read):
+        if unit.verbatim:
+            continue
         near = [n for each in borne[max(0, at - 1) : at + 2] for n in each]
         rows = [(table, r) for table, each in zip(tables, unit.rows, strict=True) for r in each]
         for number in unit.numbers:
