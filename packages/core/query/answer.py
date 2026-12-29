@@ -248,6 +248,7 @@ from core.query.spec import (
     QuerySpec,
     column_leaves,
     condition_columns,
+    left_for_its_shape,
 )
 from core.query.spec_attempt import ROLES_KEPT, SENT_BACK, AttemptState
 from core.query.spec_result import all_empty as _all_empty
@@ -3207,11 +3208,10 @@ def _what_it_asks(
         )
         return spec, (asked, None)
     if not spec.answerable:
-        # A calculation these fields cannot say, the data holding every input (its shape
-        # named, or its writer saying so in refused_for), goes on to a later path, however
-        # wide the catalog it was written over; what the catalog lacks is final.
-        inexpressible = bool(spec.unsupported) or spec.refused_for == "shape"
-        kind = "shape" if inexpressible else "not_answerable"
+        # A calculation these fields cannot say, the data holding every input, goes on to a
+        # later path, however wide the catalog it was written over; what the catalog lacks is
+        # final.
+        kind = "shape" if left_for_its_shape(spec) else "not_answerable"
         # Said to the person in their words; a reason all of the spec's own words is
         # never an empty refusal: the refusal's kind is said then.
         said = shown_reason(spec.reason, spec, snapshot) or asked_sentence(

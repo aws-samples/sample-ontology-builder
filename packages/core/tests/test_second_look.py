@@ -22,6 +22,8 @@ from core.query.assumed_words import READ_AS, READ_BY
 from core.query.computed_terms import as_asked
 from core.query.context import ModelBusy
 from core.query.engines import ReplayEngine
+from core.query.path import Path as LaterPath
+from core.query.path import PathAnswer
 from core.query.second_look import guessed_back, look_again, looked, stands
 from core.query.spec import Clarification, QuerySpec
 from core.stopping import Cancelled
@@ -342,6 +344,40 @@ def test_the_code_s_question_stands_where_nothing_given_settles_the_word(second,
 
 
 SETTLES = _by(f"«{SAYS}»")
+# The same reading, of a calculation the spec's fields cannot say.
+LEFT = {"answerable": False, "unsupported": "a list in one cell"}
+LEFT_ON_A_GUESS = LEFT | {"assumed_terms": GUESS["assumed_terms"]}
+LEFT_SETTLED = LEFT | {"assumed_terms": SETTLES["assumed_terms"]}
+
+
+@pytest.mark.parametrize(
+    ("replies", "status", "why"),
+    [
+        ((LEFT_ON_A_GUESS, LEFT_SETTLED, LEFT_SETTLED), "answered by sql", "settled twice"),
+        ((GUESS, LEFT_SETTLED, LEFT_SETTLED), "answered by sql", "and found to be of no field"),
+        ((LEFT_ON_A_GUESS, SETTLES, SETTLES), "answered", "settled, and of these fields"),
+        ((LEFT_ON_A_GUESS, SETTLES, LEFT_SETTLED), "answered", "settled twice, each its way"),
+        ((LEFT_ON_A_GUESS, LEFT_SETTLED, LEFT_ON_A_GUESS), "asked", "settled once"),
+        ((LEFT_ON_A_GUESS, LEFT_ON_A_GUESS), "asked", "settles nothing"),
+        ((LEFT_ON_A_GUESS, LEFT), "asked", "the word left out unsaid"),
+    ],
+)
+def test_a_guess_of_a_question_left_to_another_path_is_settled_or_asked_alike(replies, status, why):
+    asked_of = []
+
+    def direct(question, _seen, _periods):
+        asked_of.append(question)
+        return PathAnswer(status="answered", sql="SELECT 1", columns=["n"], rows=[["1"]])
+
+    found, model, _ = _asked_of_the_code(*replies, later=[LaterPath("direct", direct)])
+    assert len(model.calls) == len(replies), why
+    if status == "asked":
+        assert (found.status, found.message) == ("needs_clarification", CODE_S), why
+        assert asked_of == [] and found.fallthrough == []
+        return
+    assert found.status == "answered", (why, found.message)
+    by_sql = status.endswith("sql")
+    assert found.engine == ("direct" if by_sql else "queryspec") and len(asked_of) == by_sql
 
 
 def _read_as(*columns, meaning=f"«{SAYS}»"):
