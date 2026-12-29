@@ -83,6 +83,7 @@ def table_of(result: Mapping[str, Any]) -> Table | None:
     return Table(
         reference=str(result.get("question_id") or ""),
         question=str(result.get("part_question") or ""),
+        sql="" if result.get("sql_truncated") else str(result.get("sql") or ""),
         columns=result.get("columns") or [],
         rows=rows,
         extremes=result.get("column_extremes") or [],
