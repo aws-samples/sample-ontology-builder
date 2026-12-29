@@ -77,7 +77,7 @@ class Heading(NamedTuple):
 _CUT = re.compile(r"\s[-\u2013\u2014]\s|[:;,()\[\]|·、「」]")
 # A number and what is before it, no Latin letter right at it: "Q4" is no fourth of a list.
 _ORDINAL = re.compile(
-    r"((?:[^\W\d_]+\s)*[^\W\d_]*)\s?(?<![a-z])(\d{1,2})"
+    r"((?:[^\W\d_]+\s)*[^\W\d_]*)(?<![a-z])(\d{1,2})"
     r"(?:(\s[-\u2013\u2014]|[:.)])\s|\s?(?=\())"
 )
 _LISTED = re.compile(r"^[\u2460-\u2473]\s*")
@@ -200,6 +200,17 @@ def _of_another(
             and any(all(other(word) for word in above if own(word)) for other in theirs)
         )
     )
+
+
+def of_others(heading: str, table: Table, tables: Sequence[Table], asked_for: str) -> bool:
+    """Whether a heading farther above `table`'s rows says a month, or a word of another
+    result's or of the person's, that its question has not. Its own words may be any: what
+    stands right above the rows says whose they are."""
+    own = _vocabulary(table.question, *table.columns)
+    texts = [(asked_for,), *((t.question, *t.columns) for t in tables if t is not table)]
+    theirs = [_vocabulary(*each) for each in texts]
+    foreign = [w.text for w in _words(_unnumbered(heading, tables)) if not own(w.text)]
+    return any(word in MONTHS or any(other(word) for other in theirs) for word in foreign)
 
 
 def _vocabulary(*texts: object) -> Callable[[str], bool]:

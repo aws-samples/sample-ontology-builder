@@ -41,6 +41,7 @@ from core.query.caption_scope import (
     Heading,
     folded,
     heading_of,
+    of_others,
     rows_said,
     scope_in,
     scope_words,
@@ -884,6 +885,7 @@ class _WrittenTable:
 
     title: _Unit | None
     caption: str
+    over: tuple[str, ...]  # the headings farther above (_over)
     headings: tuple[str, ...]
     units: list[_Unit]
     lines: list[_Unit]  # those saying a number of a row
@@ -907,10 +909,12 @@ def _written(
     read: list[_Unit], tables: Sequence[Table], citations: dict[int, set[int]], text: str
 ) -> list[_WrittenTable]:
     title: _Unit | None = None
+    top = 0  # where the header of the next table stands
     found = []
     for headings, block in groupby(read, key=lambda u: u.headings):
         units_in_block = list(block)
         if not headings:
+            top = units_in_block[-1].start
             # The non-table line immediately before a Markdown header may
             # identify the scope by a literal condition in the original ask.
             title = None
@@ -961,6 +965,7 @@ def _written(
             _WrittenTable(
                 above,
                 caption,
+                _over(text[text.rfind("\x1e", 0, top) + 1 : top]) if headings else (),
                 headings,
                 units_in_block,
                 lines,
@@ -972,6 +977,25 @@ def _written(
             )
         )
     return found
+
+
+def _over(before: str) -> tuple[str, ...]:
+    """The headings a table stands under, but for the line right above it: each ranks higher
+    than the ones below it. `before`: its section, up to its header."""
+    lines = [line for line in before.split("\n") if line.strip()]
+    found, rank = [], _rank(lines[-1]) if lines else 0
+    for line in reversed(lines[:-1]):
+        if (higher := _rank(line)) < rank:
+            found.append(line)
+            rank = higher
+    return tuple(found)
+
+
+def _rank(line: str) -> int:
+    """How high a line stands as a heading: by its marks, next a line in bold, last any."""
+    if marks := re.match(r"\s*(#{1,6})\s", line):
+        return len(marks[1])
+    return 7 if re.fullmatch(r"\s*\*\*[^*]+\*\*:?\s*", line) else 8
 
 
 def _source(
@@ -1001,6 +1025,7 @@ def _proved(
         or not table_rule(written.units[0].said)
         or not doubted.intersection(u.start for u in lines)
         or not (of := _source(written, tables, sum(any(u.rows) for u in lines), asked))
+        or any(of_others(each, tables[of.source], tables, asked) for each in written.over)
     ):
         return set()
     cells = [_cells(u.said) for u in lines]

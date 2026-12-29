@@ -1,5 +1,6 @@
 """What the words above a table say of the results it may be of, part by part (caption_scope)."""
 
+import calendar
 from dataclasses import replace
 
 import pytest
@@ -296,6 +297,9 @@ ONLY = result(
 BOTH_SAID = replace(
     ONLY, question="Shipped value by Depot, risk score at least 50 and delay under 3 in 2026"
 )
+FAR_APART = replace(
+    ONLY, question="Shipped value by Depot, risk score at least 50 and the mean of delay under 3"
+)
 ASKED_FOR = replace(KOREAN, question="위험 점수가 50 이상인 건의 출고 금액 상위 14개 창고")
 
 
@@ -334,6 +338,8 @@ REGIONS = Table(
         (BOTH_SAID, "Value for risk score at least 50", 14, None),
         (BOTH_SAID, "Value for risk score at least 50 and delay under 3", 14, False),
         (BOTH_SAID, "Risk score at least 50, delay under 3 in all", 14, False),
+        (FAR_APART, "Value for risk score at least 50 and the mean of delay under 3", 14, False),
+        (FAR_APART, "Value for risk score at least 50", 14, None),
         (BOTH_SAID, "Risk score >= 50", 14, None),
         (BOTH_SAID, "Delay under 3 in 2026", 14, None),
         (ASKED_FOR, "위험 점수 50 이상", 14, False),
@@ -362,6 +368,8 @@ REGIONS = Table(
         (ONLY, "Risk 50 < high", 14, None),
         (ONLY, "Shipped value in 2026", 14, False),
         (ONLY, "Shipped value in 2025", 14, None),
+        (ONLY, "Refunds 2026", 14, None),
+        (ONLY, "2026 refunds", 14, None),
         (BOTH_SAID, "Turnover in 2026 and later", 14, False),
         (ONLY, "Value 2026 October", 14, None),
         (replace(ONLY, question="Value 2026"), "2026 Value", 14, False),
@@ -389,6 +397,19 @@ REGIONS = Table(
         (SPACED, "출고 금액 11월", 14, False),
         (SPACED, "위험 점수 50 이상", 14, False),
         (SPACED, "출고 금액 11월, 위험 점수 60 이상", 14, None),
+        # A condition left out is no date, whichever side of one it is on.
+        (
+            replace(DATED, question="2026년 11월, 점수 50 이상, 지연 3 이상"),
+            "지연 3 이상",
+            14,
+            None,
+        ),
+        (
+            replace(DATED, question="점수 50 이상, 지연 3 이상, 2026년 11월"),
+            "지연 3 이상",
+            14,
+            None,
+        ),
         (DATED, "2026년 출고 금액", 14, False),
         (DATED, "2026년 1월 출고 금액", 14, None),
         (DATED, "10월 창고별 출고 금액", 10, None),
@@ -449,6 +470,7 @@ REGIONS = Table(
         (KOREAN, "전체 14개 중 5개 창고", 5, True),
         (KOREAN, "전체 14개 창고", 14, False),
         (KOREAN, "합해서 14개 창고", 14, False),
+        (KOREAN, "전체 창고 14개 창고", 14, False),
         (KOREAN, "14개 중의 5개", 5, None),
         (KOREAN, "창고 14개", 14, False),
         (KOREAN, "반품 창고 14개", 14, None),
@@ -606,7 +628,8 @@ def test_a_name_stands_apart_from_the_words_beside_it(name, words, rest):
         ("체류 시간 50 초과", "체류 시간이 50시간 초과인 건", True),
         ("체류 시간 50시간 초과", "체류 시간이 50 미만인 건", False),
         # What goes on behind a unit is no unit again, and what a number begins with is its own.
-        ("이용 점수 50점 점수", "이용 점수가 50 이상인 건", False),
+        ("이용 점수 50점 점수 이상", "이용 점수가 50 이상인 건", False),
+        ("위험 점수 50", "비중 %, 위험 점수가 50 이상인 건", True),
         ("50 이상", "50 이상인 건의 비율, %", True),
         ("KPI점수 50", "KPI점수가 50 이상인 건", True),
         ("초과 근무 40 초과", "초과 근무가 40 초과인 건", True),
@@ -796,6 +819,8 @@ def test_a_month_tells_two_results_of_one_year_apart(language, caption):
         ("ja", "10月出荷金額", False),
         ("ja", "10月返品金額", None),
         ("ja", "10月の返品金額", None),
+        ("ja", "返品10月", None),
+        ("ko", "지난달: 창고 14개", None),
         ("en", "Last month: Value by Depot", None),
         ("en", "Last month: Value for Depot, 2026", None),
         ("ko", "출고 금액의", None),
@@ -851,6 +876,47 @@ def test_beside_other_results_a_column_is_in_words_of_their_own(language, headin
     # In the only result there is it says nothing of another, unless it is of another month.
     alone = rows_said(caption, headings, first, tables[:1], 14, first.question)
     assert alone is (None if "November" in heading else False)
+
+
+def test_a_word_is_a_column_s_as_well_and_another_result_s_in_no_heading():
+    columns = ["Depot", "Shipped value"]
+    paris, lyon = (
+        result(city, columns, f"Turnover by site in {city}", "") for city in ("Paris", "Lyon")
+    )
+    for caption, headings, said in (
+        ("Shipped value, Paris", columns, False),
+        ("Shipped amount, Paris", columns, None),
+        ("Paris", ["Rank", *columns], False),
+        ("Paris", ["Lyon rank", *columns], None),
+        ("Paris", ["Rank", *columns[:1], "Lyon"], None),
+    ):
+        assert rows_said(caption, headings, paris, [paris, lyon], 14, "") is said, caption
+
+
+@pytest.mark.parametrize("name", [*calendar.month_name[1:], *calendar.month_abbr[1:]])
+def test_every_month_is_said_to_be_one(name):
+    said = rows_said(f"Shipped value, {name}", [], ONLY, [ONLY], 14, "")
+    assert said is (False if name == "November" else None)
+
+
+def test_a_number_before_a_heading_is_what_a_question_counts_by():
+    asked = "{where}의 창고별 출고 금액"
+    zones = [
+        result(str(n), ["창고", "출고 금액"], asked.format(where=f"구역 {n}"), "") for n in (1, 2)
+    ]
+    refunds = result("r", ["사유", "환불 금액"], "사유별 환불 금액", "")
+    for tables in (zones, [*zones, refunds]):
+        assert heading_of("구역 2 - 출고 금액", tables, 14) == (1, False)
+        assert heading_of("구역 1: 출고 금액", tables, 14) == (0, False)
+        assert heading_of("기준 1: 구역 2", tables, 14) == (1, False)
+    # What a date follows is a label as well as any.
+    months = [
+        replace(
+            zones[0], question=asked.format(where=f"출고일 기준 2026년 {m}월"), reference=str(m)
+        )
+        for m in (10, 11)
+    ]
+    assert heading_of("기준 2 - 11월", months, 14) == (1, False)
 
 
 def test_a_caption_tells_a_result_from_every_other_or_from_none():

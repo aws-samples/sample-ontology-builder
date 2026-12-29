@@ -103,16 +103,16 @@ class Said:
         head = [self.words["rank"], *self.columns]
         return head, [[p, *row] for p, row in zip(places, self.rows, strict=True)]
 
-    def doubted(self, title, rows, head=None, refs=("a",), tables=None):
-        """The table's lines (their places) that are in doubt."""
+    def doubted(self, title, rows, head=None, refs=("a",), tables=None, above="**{}**", asked=None):
+        """The table's lines (their places) that are in doubt, under `above` with its title."""
         head = head or self.columns
         lines = [f"| {' | '.join(row)} |" for row in [head, ["---"] * len(head), *rows]]
-        text = "\n".join([f"**{title}**", "", *lines])
+        text = "\n".join([above.format(title), "", *lines])
         tables = tables or [self.a, self.b]
         results = Results(
             tables,
-            asked=" / ".join(t.question for t in tables),
-            section_sources=(frozenset(refs),),
+            asked=asked or " / ".join(t.question for t in tables),
+            section_sources=(frozenset(refs),) * (text.count("\x1e") + 1),
         )
         starts, at = {}, len(text) - len("\n".join(lines[2:]))
         for n, line in enumerate(lines[2:]):
@@ -968,6 +968,52 @@ def test_the_rows_of_a_month_stay_under_it_and_never_under_another(asked, when, 
     # By which month they are, or by none: what was doubted of them before is so still.
     for title in wrong:
         assert said.doubted(title, rows, head, tables=tables) >= {10, 11, 12}, title
+    # Farther above, a month is said of what stands under it, until another heading is.
+    mine, others = right[0], wrong[0]
+    for above, held in (
+        (f"## {others}\n\n**{{}}**", False),
+        (f"## {others}\n\n### Value\n\n**{{}}**", False),
+        (f"## {others}\n\nNone.\n\n### {{}}", False),
+        (f"## {others}\n\nNone.\n\n## {{}}", True),
+        (f"### {others}\n\nNone.\n\n## {{}}", True),
+        (f"**{others}**\n\nNone.\n\n**{{}}**", True),
+        (f"## {mine}\n\n**{{}}**", True),
+        ("## 1. Results\n\n**{}**", True),
+        (f"{others}: none.\n\n**{{}}**", True),
+    ):
+        doubted = said.doubted(mine, rows, head, tables=tables, above=above)
+        assert (not doubted) if held else (doubted >= {10, 11, 12}), above
     # The place may stand under the month as well, and over the rows of the other.
     for heading in (f"Rank, {right[0]}", f"Rank, {wrong[0]}"):
         assert said.doubted("", rows, [heading, *head[1:]], tables=tables) >= {10, 11, 12}
+
+
+@pytest.mark.parametrize(
+    ("above", "held"),
+    [
+        ("### Paris\n\n{}", True),
+        ("### Lyon\n\n{}", False),
+        ("### Lyon and Paris\n\n{}", False),
+        ("**Lyon**\n\n{}", False),
+        ("**Lyon**:\n\nIn all:\n\n{}", False),
+        ("# Paris\n\n### Lyon\n\n{}", False),
+        ("# Lyon\n\n### Paris\n\n{}", False),
+        ("#Lyon\n\n{}", True),
+        ("### Lyon\n\nNone.\n\n### Paris\n\n{}", True),
+        ("### Lyon\n\nNone.\n\x1e\n{}", True),
+        ("### Rows\n\n{}", True),
+        ("There are none of **Lyon**.\n\n{}", True),
+        ("{}", True),
+    ],
+)
+def test_the_only_result_is_under_no_heading_of_what_else_was_asked_for(above, held):
+    table = replace(ONLY, question="Value by Depot in Paris")
+    rows = [[str(k), *row] for k, row in enumerate(DEPOTS, 1)]
+    head, asked = ["Rank", "Depot", "Value"], "Compare the value by Depot of Paris with Lyon"
+    # A table before it stands under the same heading, and is none itself.
+    before = "\n".join(["| Depot | Value |", "|---|---|", *(f"| {a} | {b} |" for a, b in DEPOTS)])
+    for over in (above, above.replace("{}", f"{before}\n\n{{}}")):
+        found = Said("en").doubted(
+            "Highest first.", rows, head, tables=[table], above=over, asked=asked
+        )
+        assert found == (set() if held else {10, 11, 12}), over
