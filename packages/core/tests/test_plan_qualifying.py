@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from core.analysis.interpret import Filter
 from core.knowledge.model import MetricKnowledge, RowIdentity
 from core.query.firewall import DataScope, Refused, guard_sql, source_columns, visible
 from core.query.plan import PlanRefusal, ResolveError, compile_plan
@@ -137,7 +138,7 @@ def test_the_same_check_must_pass_both_tests_and_fees_add_once_each(near, siblin
     assert any(isinstance(n, SemiJoin) and n.table.id == CHECKS for n in walk(c.plan))
     for part in c.bound.parts or (c.bound,):
         (row,) = part.rows_in
-        assert row.within == "question" and row.subject.id == JOBS
+        assert row.within == "ever" and row.subject.id == JOBS
         assert tuple(j.id for j in row.mine[0].via) == (
             () if part.tables[0].id == JOBS else (LINK,)
         )
@@ -399,15 +400,17 @@ def test_a_sum_with_no_declared_grain_uses_its_existing_join():
     assert "EXISTS" not in c.sql and got == [(28,)]
 
 
-def test_dates_in_either_read_keep_their_original_scope():
-    for table_id, via in [(JOBS, []), (CHECKS, [TESTS])]:
-        spec, known = selected(sibling=True), knowledge()
-        known.table(table_id).columns.append(column("started", "date", "time"))
-        spec["filters"].append(
-            {"table": table_id, "column": "started", "op": ">", "value": "2025-04-01", "via": via}
-        )
-        c = compile_plan(known, QuerySpec.model_validate(spec))
-        assert "EXISTS" not in c.sql and "2025-04-01" in c.sql
+@pytest.mark.parametrize("day, wanted", [("2025-04-01", (1, 14)), ("2025-04-03", (0, 0))])
+@pytest.mark.parametrize("table_id, via", [(JOBS, []), (CHECKS, [TESTS])])
+def test_a_date_of_the_job_or_of_the_check_is_held_where_it_is_said(table_id, via, day, wanted):
+    spec, known = selected(sibling=True), knowledge()
+    known.table(table_id).columns.append(column("started", "date", "time"))
+    rows = {**ROWS, table_id: [(*r, "2025-04-02") for r in ROWS[table_id]]}
+    spec["filters"].append(
+        {"table": table_id, "column": "started", "op": ">", "value": day, "via": via}
+    )
+    c, got = result(known, spec, rows)
+    assert "EXISTS" in c.sql and got == [wanted]
 
 
 def test_snapshots_stay_on_the_partition_the_join_requires():
@@ -481,25 +484,77 @@ def test_an_unsupported_operand_without_a_column_still_keeps_the_comparison(nest
     assert "EXISTS" not in c.sql and got == [expected]
 
 
-def test_different_ways_of_counting_fees_are_left_to_the_existing_plan():
-    for extra in [
-        {"when_missing": "unknown"},
-        {"filters": [{"table": FEES, "column": "amount", "op": ">", "value": "0"}]},
-        {"table": FEES, "aggregation": "sum", "column": "amount"},
-    ]:
+PAID = {"table": FEES, "column": "amount", "op": ">", "value": "5"}
+
+
+@pytest.mark.parametrize(
+    "total, wanted",
+    [
+        ({"metric": TOTAL.id, "label": "Total", "when_missing": "unknown"}, 14),
+        ({"metric": TOTAL.id, "label": "Total", "filters": [PAID]}, 14),
+    ],
+)
+def test_a_registered_amount_is_added_once_as_the_question_asks_it(total, wanted):
+    """Both fees of job a are 7. Two of its checks qualify it."""
+    spec = selected()
+    spec["measures"][1] = total
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" in c.sql and got == [(1, wanted)]
+
+
+def test_a_metric_of_its_own_condition_and_a_ratio_of_two_sums_count_a_fee_once():
+    known = knowledge()
+    known.table(FEES).columns.append(column("tax", "bigint", "measure"))
+    known.metrics += [
+        TOTAL.model_copy(update={"id": "large", "filters": [Filter(**LARGE)]}),
+        TOTAL.model_copy(update={"id": "taxes", "target_column": "tax"}),
+        TOTAL.model_copy(update={"id": "rate", "target_column": "tax", "divide_by": "fees"}),
+    ]
+    rows = {
+        **ROWS,
+        CHECKS: [("s", "b", "ok", "Y") if c[0] == "s" else c for c in ROWS[CHECKS]],
+        FEES: [("f1", "a", 7, 1), ("f2", "a", 20, 2), ("f3", "b", 100, 9)],
+    }
+    for metric, wanted in [("large", 120), ("taxes", 12), ("rate", 12 / 127)]:
         spec = selected()
-        if "column" in extra:
-            del spec["measures"][1]["metric"]
-        spec["measures"][1].update(extra)
-        c, got = result(knowledge(), spec)
-        assert "EXISTS" not in c.sql and got == [(1, 28)]
+        spec["measures"] = [{"metric": metric, "label": metric}]
+        c, got = result(known, spec, rows)
+        assert "EXISTS" in c.sql and got == [(pytest.approx(wanted),)], metric
 
 
-def test_a_second_independent_sum_does_not_share_the_rewrite():
+LARGE = {"column": "amount", "op": ">", "value": "10"}
+
+
+@pytest.mark.parametrize("aggregation", ["avg", "count", "stddev_samp", "list"])
+def test_what_depends_on_how_often_a_fee_is_read_leaves_the_sum_with_it(aggregation):
+    spec = selected(pair=True)
+    beside = {"table": FEES, "aggregation": aggregation, "label": "Beside"}
+    spec["measures"].append(beside if aggregation == "count" else {**beside, "column": "amount"})
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got[0][0] == 28
+
+
+def test_a_sum_no_metric_registers_is_left_to_the_existing_plan():
+    spec = selected()
+    amounts = {"table": FEES, "aggregation": "sum", "column": "amount", "label": "Total"}
+    spec["measures"][1] = amounts
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [(1, 28)]
+
+
+def test_sums_of_the_same_fees_from_either_table_agree():
     spec = selected(sibling=True)
     spec["measures"].append({"metric": TOTAL.id, "label": "Other"})
-    c = compile_plan(knowledge(), QuerySpec.model_validate(spec))
-    assert "EXISTS" not in c.sql
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" in c.sql and got == [(1, 14, 14)]
+
+
+def test_a_sum_of_the_jobs_beside_one_of_their_fees_keeps_the_join():
+    """A job is read once for each of its fees, so its own number is not added once here."""
+    spec = selected(sibling=True)
+    spec["measures"].append({"table": JOBS, "aggregation": "sum", "column": "age", "label": "Age"})
+    c, got = result(knowledge(), spec)
+    assert "EXISTS" not in c.sql and got == [(1, 28, 36)]
 
 
 @pytest.mark.parametrize("change", ["implicit", "multiple", "unknown"])
@@ -515,12 +570,14 @@ def test_a_sibling_amount_requires_its_own_explicit_one_to_one_role(change):
     assert "EXISTS" not in c.sql and got == [(1, 28)]
 
 
-def test_a_condition_on_the_sibling_amount_preserves_the_matching_rows():
+def test_a_relationship_that_names_the_fee_reads_that_one_for_its_job():
     known = knowledge()
     known.joins[-1].parent_conditions = [("fee", "f1")]
     c, got = result(known, selected(sibling=True))
-    # Only f1 contributes, once for each of the two signed checks that pass.
-    assert "EXISTS" not in c.sql and got == [(1, 14)]
+    # Only f1 contributes, once, whichever of the two signed checks passes.
+    assert "EXISTS" in c.sql and got == [(1, 7)]
+    known.joins[-1].parent_conditions = [("amount", "7")]
+    assert "EXISTS" not in compile_plan(known, QuerySpec.model_validate(selected(sibling=True))).sql
 
 
 def test_a_path_returning_to_the_start_is_left_to_the_join():

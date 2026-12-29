@@ -230,11 +230,21 @@ When a follow-up asks for a subset of a displayed top list, the previous order a
 
 A job may qualify for billing if it has a signed inspection that passed a threshold. One inspection must satisfy both conditions. Two qualifying inspections still leave each fee payable once. If two fees each cost 7, the sum is 14.
 
-After binding, [qualifying.py](../../packages/core/query/plan/qualifying.py) can represent that test with a single correlated `EXISTS` per aggregate (`rows_in.qualifying`, D8a). The filter must name a path from the subject’s full verified key to a reference outside the inspected table’s verified keys. A previous observation of one match per subject can become stale. Every part of a multi-table answer must reach the same reference and apply the same tests. Conditions on the inspection and its own parents stay together. The compiler still checks the specified paths, the source rules and the columns the person can read.
+After binding, [qualifying.py](../../packages/core/query/plan/qualifying.py) can represent that test with a single correlated `EXISTS` per aggregate (`rows_in.qualifying`, D8a). The filter must name a path from the subject's full verified key to a reference outside the inspected table's verified keys. A previous observation of one match per subject can become stale. In an answer made from several tables, the conditions must name the relationship that each table goes through, or all of them keep their ordinary plan. Conditions on the inspection and its own parents stay together. The compiler still checks the specified paths, the source rules and the columns the person can read.
 
-This applies to one scalar registered sum on its own records, or to a sum of a single column reached by a separate explicit one-to-one relationship alongside a distinct count of the subject’s key. Additional measures may count distinct local columns. The ordinary plan remains in use for counts of matches, grouping by inspection, negative or mixed conditions on inspections, periods, partitioned or conditioned relationships, and cases where reading inspections independently would apply extra exclusion rules. A relationship that cannot be validated still fails during binding.
+The sum has to say which records it adds, and it says so by keys. A registered sum adds the rows of its table. Beside a distinct count of the subject's key, a sum of one column can instead add rows that each name one subject by its whole verified key through a separate explicit one-to-one relationship, as a payment names its job. Several payments of one job are then several records, each added once.
 
-A registered sum alone can also use this test when grouped by one column of the records being summed. For example, each fee contributes once to its payment channel. The grouping must use the column directly, without a lookup, an accompanying name, a substitute identity or a derived label. A monthly breakdown can use the observed months of a native DATE on that same record when the metric uses that date or has no date of its own. Filling missing months, grouping through other tables or combining several dimensions retains the ordinary plan.
+Everything else the answer reads must have one value for each record: a column of its own, or of a row it reaches through the verified keys of other tables. Under that condition the breakdown does not matter. The same fees by day, week, month, quarter or year, by branch and month together, with missing months filled, or by the client's region add up to the same total. Shares, ranks, running totals, a condition on the sum, the top fees of each branch and a comparison with the previous period are made from those sums and inherit the count. A period, a condition on a date and a figure's own condition apply to the record. Dates said of the fees do not limit the inspections, because the relationship reads every row it reaches. Distinct counts, minimums and maximums may stand beside the sum, since repeating a record does not change them.
+
+The ordinary plan remains in use, with the warning about repeated keys where they were measured, for:
+
+- A count of matches or an average beside the sum.
+- A breakdown, a period or a figure's own condition that reads the inspection, or a row reached by a relationship that was only measured to be unique.
+- Negative or mixed conditions on inspections, a comparison of an inspection with a row of another table, and tests on two such relationships.
+- A partitioned or conditioned relationship, a fee table read by partitions, and an inspection table with exclusion rules of its own, which an independent read would apply.
+- Windows, gaps, the periods of another table, rows required elsewhere, every registered item (`fill`), and a breakdown that shows a substitute identity.
+
+A relationship that cannot be validated still fails during binding.
 
 ### Rows written again
 

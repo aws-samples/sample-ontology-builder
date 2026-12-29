@@ -221,14 +221,17 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # own conditions say days (D71) of another of the table's own dates and none of that one, which
 # rows they are is said by those days: they are read as in a question of no period.
 # The counted table may be the other one too: whose its own rows are is D66's.
-# D8a (definition table rows_in.qualifying) A scalar sum over a registered record, or an
-# amount reached independently by a 1:1 path beside a distinct count of the subject key,
-# can ask which subjects have a related record passing a test. Each sum input contributes
-# once if any one related record satisfies all the tests together. The tests must fail
-# on an absent row, as both an inclusive range and a non-null test do. Two equal
-# inputs both contribute. A registered sum alone can also be grouped by one column of
-# the same record, including the observed month of its own DATE. A count of matches and a
-# breakdown of the related records retain their joins.
+# D8a (definition table rows_in.qualifying) A registered sum over the rows of a table, or an
+# amount of rows that each name one of those by its entire key beside a distinct count of
+# them, can ask which subjects have a related record passing a test. Each input contributes
+# once if any one related record satisfies all the tests together. The tests must fail on
+# an absent row, as both an inclusive range and a non-null test do. Two equal inputs both
+# contribute. Whatever else the answer reads (its
+# breakdown in any unit, a period, a figure's own condition) is one value of each input: its
+# own, or that of a row it reaches by the key of another table. The groups then add up to the
+# total, and a share, a rank, a running total or a condition on the sum is made from inputs
+# added once. A distinct count, a minimum and a maximum can stand beside the sum. A count of
+# matches, an average over them and a breakdown of the related records retain their joins.
 # test_qualifying_differential compares against a loop over all those records, including
 # repeated references that an N:1 dictionary would collapse.
 # D9 (decided, §2.3 coverage and buckets) The calendar of a time bucket dimension, with
