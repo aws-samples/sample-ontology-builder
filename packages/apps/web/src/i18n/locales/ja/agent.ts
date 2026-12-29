@@ -21,6 +21,10 @@ export default {
     order: '表にある項目だけを順位順に表示します。',
   },
   results: {
+    tables: '計算結果 {{count}} 件',
+    filter: '計算で絞り込む',
+    all: 'すべて',
+    related: '関連する計算 {{count}} 件',
     summary: '計算結果 {{count}} 件と根拠',
     direct: '直接 SQL を含む',
   },

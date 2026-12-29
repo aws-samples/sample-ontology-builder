@@ -2,6 +2,7 @@ import { useState, type ComponentProps, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { locale } from '../../i18n';
+import { outcomeOfAnswer } from '../../lib/answer-quality';
 import { ChevronDown, MessageSquareReply } from 'lucide-react';
 import type { Question } from '../../lib/questions';
 import type { LiveTurn } from '../../lib/agentProgress';
@@ -293,6 +294,24 @@ export function AgentExchange({
     responseHost === undefined &&
     shown.length === results.length,
   );
+  // When there is no readable summary, keep each answer attached to its
+  // question. The same column labels can stand for different conditions.
+  const labelResults =
+    fold ||
+    (readable &&
+      proseBelow.trim() &&
+      !holdResults &&
+      responseHost === undefined &&
+      shown.length > 1 &&
+      shown.every(
+        (q) =>
+          q.status === 'answered' &&
+          q.answer?.status === 'answered' &&
+          outcomeOfAnswer(q.answer) === 'answered' &&
+          !q.withheld &&
+          !q.projection_scope &&
+          !q.cancel_requested,
+      ));
   const resultSlot = (result: Question) => (
     <AnswerSlot
       {...shared}
@@ -484,6 +503,7 @@ export function AgentExchange({
       {shown.length > 0 && (
         <CalculationResults
           fold={fold}
+          snapshot={shared.snapshot}
           results={shown}
           basis={<CompletedCalculation questions={shown} snapshot={shared.snapshot} />}
         >
@@ -529,7 +549,7 @@ export function AgentExchange({
                     data-result-id={result.id}
                     data-certified-result={certifiedIds.has(result.id) || undefined}
                   >
-                    {fold && (
+                    {labelResults && (
                       <h3 className="request-result-title">
                         {questionLabels(result.question, shared.snapshot)}
                       </h3>

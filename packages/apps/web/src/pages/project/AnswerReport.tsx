@@ -143,6 +143,8 @@ export function AnswerReport({ children }: { children: ReactNode }) {
       ? figures.find(
           (f) =>
             f.label === bars.measure &&
+            bars.basis !== null &&
+            f.basis === bars.basis &&
             f.raw === String(total) &&
             f.label.length <= 10 &&
             f.value.length <= 6,

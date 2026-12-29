@@ -19,6 +19,10 @@ export default {
     order: '표에 나온 항목만 순위순으로 표시합니다.',
   },
   results: {
+    tables: '계산 결과 {{count}}개',
+    filter: '계산별 보기',
+    all: '전체',
+    related: '관련 계산 {{count}}개',
     summary: '계산 결과 {{count}}개와 근거',
     direct: '직접 SQL 포함',
   },

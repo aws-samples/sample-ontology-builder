@@ -1,6 +1,6 @@
 import { Children, Fragment, isValidElement, type ReactNode } from 'react';
 import { answerColumns, cellText } from '../../lib/answer-columns';
-import type { Question } from '../../lib/questions';
+import type { Answer, Question } from '../../lib/questions';
 import { resultForm } from './result-form';
 
 // Work on the existing safe markdown tree. Text outside the narrow shapes
@@ -80,12 +80,46 @@ export function headline(results: Question[]) {
     return [
       answer.columns.map((label, i) => ({
         label,
+        basis: countBasis(answer, label),
         raw: answer.rows[0][i],
         value: cellText(answer.rows[0][i], formats[i], true),
       })),
     ];
   });
   return figures.length === 1 ? figures[0] : [];
+}
+
+// A shared name and an equal sum alone are not a link between two results.
+// When the visible measure or population differs, keep separate bars and total.
+function countBasis(answer: Answer, label: string) {
+  const { spec, read } = answer;
+  const matches = spec?.measures.filter((m) => m.label === label);
+  if (!spec || matches?.length !== 1 || spec.top || read?.ratios?.length) return null;
+  const [measure] = matches;
+  if (
+    measure.divide_by ||
+    measure.derive ||
+    (measure.aggregation && !['count', 'count_distinct'].includes(measure.aggregation))
+  )
+    return null;
+  return JSON.stringify([
+    answer.knowledge_version,
+    answer.scope_selection,
+    measure.metric,
+    measure.aggregation,
+    measure.table,
+    measure.column,
+    measure.filters ?? [],
+    measure.rows_in ?? [],
+    spec.period,
+    spec.filters ?? [],
+    spec.records_from,
+    read?.periods,
+    read?.filters,
+    read?.population,
+    read?.membership,
+    read?.rules,
+  ]);
 }
 
 // Keep the author's category order. A chart may only replace a plain list
@@ -117,9 +151,13 @@ export function distribution({ title, body }: Block, results: Question[]) {
         answer.rows.some(([key, value]) => label === key && count === value),
       ),
   );
-  return matches.length === 1 && data.some((item) => Number(item.count) > 0)
-    ? { measure: matches[0].answer!.columns[1], data }
-    : null;
+  const answer = matches.length === 1 ? matches[0].answer : null;
+  if (!answer || !data.some((d) => Number(d.count) > 0)) return null;
+  const format = answerColumns(answer)[1];
+  if (answer.column_readings?.[1] === 'percent' || format.reading !== 'number' || format.decimals)
+    return null;
+  const measure = answer.columns[1];
+  return { measure, data, basis: countBasis(answer, measure) };
 }
 
 // Only the opening glossary is collapsible. Do not infer a glossary from

@@ -42,7 +42,9 @@
 .rank-endpoints {
   display: grid;
   gap: 0;
-  grid-auto-rows: 3rem;
+  /* All endpoints need the same row height for their connecting lines.
+     Let longer labels grow every track together. */
+  grid-auto-rows: minmax(3rem, 1fr);
 }
 .rank-endpoints button {
   display: grid;
@@ -131,7 +133,7 @@
 }
 @container answer-report (max-width: 720px) {
   .rank-endpoints {
-    grid-auto-rows: 4rem;
+    grid-auto-rows: minmax(4rem, 1fr);
   }
   .rank-plot {
     grid-template-columns: minmax(0, 1fr) 25% minmax(0, 1fr);
@@ -142,7 +144,7 @@
   }
   .rank-endpoints button,
   .rank-endpoints[data-side='b'] button {
-    grid-template-columns: 24px minmax(0, 1fr);
+    grid-template-columns: minmax(22px, max-content) minmax(0, 1fr);
     grid-template-areas: 'rank label' 'rank value';
     gap: 0 5px;
     padding: 0 3px;
@@ -151,14 +153,8 @@
     align-content: center;
   }
   .rank-endpoints[data-side='b'] button {
-    grid-template-columns: minmax(0, 1fr) 24px;
+    grid-template-columns: minmax(0, 1fr) minmax(22px, max-content);
     grid-template-areas: 'label rank' 'value rank';
-  }
-  .rank-label,
-  .rank-value {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 }
 @container answer-report (max-width: 370px) {
@@ -167,6 +163,17 @@
   }
   .rank-comparison {
     padding: 9px 6px;
+  }
+}
+@container answer-report (max-width: 330px) {
+  .rank-endpoints button,
+  .rank-endpoints[data-side='b'] button {
+    padding-inline: 1px;
+    column-gap: 3px;
+    grid-template-areas: 'rank label' 'value value';
+  }
+  .rank-endpoints[data-side='b'] button {
+    grid-template-areas: 'label rank' 'value value';
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -187,9 +194,13 @@
   margin-inline: 6px;
 }
 
-.rank-number,
-.rank-value {
+.rank-number {
   white-space: nowrap;
+}
+.rank-axis b,
+.rank-value,
+.rank-label {
+  overflow-wrap: anywhere;
 }
 .rank-label {
   line-height: 1.35;

@@ -10,7 +10,14 @@ import { exchangesOf, type Exchange } from './agent-thread';
 import { conversationProgress } from './conversation-progress';
 
 function completed() {
-  const message = '네 지점의 합계를 비교했습니다.';
+  const message = [
+    '네 지점의 합계를 비교했습니다.',
+    '',
+    '| 지역 | east | west | north | south |',
+    '|---|---|---|---|---|',
+    '| 상반기 | 12 | 12 | 12 | 12 |',
+    '| 하반기 | 14 | 14 | 14 | 14 |',
+  ].join('\n');
   const parent: Question = {
     id: 'turn',
     conversation_id: 'c',
@@ -49,10 +56,10 @@ function completed() {
       engine: i === 3 ? 'direct' : 'queryspec',
       sql: 'SELECT location, amount FROM totals',
       message: '',
-      columns: ['지역', '금액'],
+      columns: ['지역', id],
       rows: [
-        [id, '12'],
-        [id, '14'],
+        ['상반기', '12'],
+        ['하반기', '14'],
       ],
     },
   }));
@@ -109,22 +116,23 @@ test('one finished reply leads with its prose and one disclosure for four tables
       act={actions}
     />,
   );
-  const prose = await screen.findByText(question.answer!.message);
+  const lead = question.answer!.message.split('\n')[0];
+  const prose = await screen.findByText(lead);
   const toggle = screen.getByRole('button', { name: /계산 결과 4개와 근거/ });
   expect(prose).toBeVisible();
   expect(prose.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(toggle).toHaveTextContent('직접 SQL 포함');
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.getAllByRole('table')).toHaveLength(1);
   const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
   expect(panel).not.toBeVisible();
   await user.click(toggle);
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
   expect(panel).toBeVisible();
-  expect(screen.getAllByRole('table')).toHaveLength(4);
+  expect(screen.getAllByRole('table')).toHaveLength(5);
   await user.click(toggle);
-  expect(screen.queryByRole('table')).toBeNull();
-  expect(screen.getAllByText(question.answer!.message)).toHaveLength(1);
+  expect(screen.getAllByRole('table')).toHaveLength(1);
+  expect(screen.getAllByText(lead)).toHaveLength(1);
 });
 
 test.each(['keyboard', 'pointer'])(
@@ -168,7 +176,7 @@ test('a partial family, missing prose or access change cannot be folded', () => 
   expect(canSummarize(partial, progress(partial))).toBe(false);
   reply.question.answer!.message = '  ';
   expect(canSummarize(reply, full)).toBe(false);
-  reply.question.answer!.message = '완료';
+  reply.question.answer!.message = completed().question.answer!.message;
   reply.turn.withheld = 'access.narrowed';
   expect(canSummarize(reply, full)).toBe(false);
   reply.turn.withheld = '';
@@ -194,6 +202,9 @@ test.each([
   'word.read_by',
   'service.assumed',
   'join.parent_repeats',
+  'membership.overlap',
+  'membership.unclassified',
+  'membership.subset_totals',
   'rows_in.partial',
   'rows_in.period_partial',
   'rows_in.range_partial',
@@ -304,6 +315,149 @@ test('a saved explanation with only the headings keeps the actual results in sig
   const reply = completed();
   reply.question.answer!.message = '비교\n\n|지역|금액|\n|---|---:|\n\n추가 설명';
   expect(canSummarize(reply, progress(reply))).toBe(false);
-  reply.question.answer!.message = '지역 | 금액\n--- | ---:\n동부 | 12';
+  reply.question.answer!.message = '지역 | 금액\n--- | ---:\n동부 | 12\n서부 | 14';
   expect(canSummarize(reply, progress(reply))).toBe(true);
+});
+
+test.each([
+  ['no data', '네 지점의 합계를 비교했습니다.'],
+  ['criterion numbers only', '**1. 경과 10일 이하**\n\n**2. 경과 20일 이상**'],
+  ['a heading only', '월별 실적\n\n| 지역 | 건수 |\n| --- | --- |'],
+  ['only words', '지역 | 상태\n--- | ---\n동부 | 완료\n서부 | 완료'],
+  ['unrelated table of the same length', '고객 | 순위\n--- | ---\nKim | 1\nHeo | 2'],
+  ['a partial table', '지역 | 잔액\n--- | ---\n서부 | 14'],
+  ['a code sample', '```\n지역 | 잔액\n--- | ---\n동부 | 12\n서부 | 14\n```'],
+  [
+    'a second table missing its rows',
+    '지역 | 잔액\n--- | ---\n동부 | 12\n서부 | 14\n\n기타 | 지출\n--- | ---',
+  ],
+])('retain the result tables for %s in the final message', (_, message) => {
+  const reply = completed();
+  reply.question.answer!.message = message;
+  expect(canSummarize(reply, progress(reply))).toBe(false);
+});
+
+test('identical headers cannot identify two different scopes, even with a complete looking table', async () => {
+  const reply = completed();
+  const [first, second] = reply.results;
+  second.answer!.columns = [...first.answer!.columns];
+  second.answer!.rows[1][1] = '86';
+  const { question, turn, results } = reply;
+  const [exchange] = exchangesOf([question, ...results], [turn]);
+  expect(canSummarize(exchange, progress(exchange))).toBe(false);
+  const { container } = render(
+    <AgentExchange
+      exchange={exchange}
+      consolidated={{ resultIds: new Set(), conditionIds: new Set() }}
+      snapshot={undefined}
+      canEdit={false}
+      replying={false}
+      suggestions={[]}
+      act={actions}
+    />,
+  );
+  const panel = container.querySelector('[data-result-id="west"]')!;
+  expect(panel.querySelector('h3')).toHaveTextContent('west');
+  expect(panel.querySelector('table')).toBeVisible();
+  expect(panel.querySelector('table')).toHaveTextContent('86');
+  expect(container.querySelector('[data-result-id="east"] h3')).toHaveTextContent('east');
+});
+
+test.each([
+  ['a different turn', { agent_turn_id: 'elsewhere' }],
+  ['a projected result', { projection_scope: 'filtered' }],
+  ['a different project', { project_id: 'another' }],
+])('keep the tables separate with %s', (_, change) => {
+  const reply = completed();
+  const full = progress(reply);
+  reply.results[0] = { ...reply.results[0], ...change };
+  expect(canSummarize(reply, full)).toBe(false);
+});
+
+function documented() {
+  const { results } = completed();
+  const common = {
+    about: '반품',
+    kind: 'rule' as const,
+    quote: 'N > 2',
+    text: '반품 횟수가 2를 초과합니다.',
+    document_id: 'returns',
+    document: '반품 처리',
+    segment: 0,
+  };
+  results[0].answer!.evidence = [common, { ...common, about: '반품 횟수', kind: 'metric' }];
+  results[1].answer!.evidence = [
+    common,
+    { ...common, quote: 'N < 2', text: '반품 횟수가 2 미만입니다.' },
+  ];
+  results[2].answer!.evidence = [{ ...common, segment: 1 }];
+  results[3].answer!.evidence = [{ ...common, document_id: 'other' }];
+  return results;
+}
+
+function documentPanel(results: Question[], fold = true) {
+  return (
+    <CalculationResults results={results} fold={fold}>
+      <span>집계 표</span>
+    </CalculationResults>
+  );
+}
+
+test('review the original passages once, then filter by calculation without opening the tables', async () => {
+  const user = userEvent.setup();
+  render(documentPanel(documented()));
+  const button = screen.getByRole('button', { name: '문서 근거 4' });
+  expect(screen.getByText('집계 표')).not.toBeVisible();
+  expect(screen.queryByText('N > 2')).toBeNull();
+  await user.click(button);
+  const modal = screen.getByRole('dialog');
+  expect(modal.querySelectorAll('.answer-document')).toHaveLength(4);
+  const shared = modal.querySelector('.answer-document')!;
+  expect(shared).toHaveTextContent('반품 횟수');
+  expect(shared.querySelectorAll('blockquote')).toHaveLength(1);
+  await user.click(screen.getByText('관련 계산 2개'));
+  expect(shared.querySelectorAll('li')).toHaveLength(2);
+  const filter = screen.getByRole('combobox', { name: /계산별 보기/ });
+  await user.selectOptions(filter, 'east');
+  expect(modal.querySelectorAll('.answer-document')).toHaveLength(1);
+  expect(modal).toHaveTextContent('N > 2');
+  expect(modal).not.toHaveTextContent('N < 2');
+  await user.selectOptions(filter, 'west');
+  expect(modal.querySelectorAll('.answer-document')).toHaveLength(2);
+  expect(modal).toHaveTextContent('N < 2');
+  await user.click(screen.getByRole('button', { name: '닫기' }));
+  expect(screen.getByText('집계 표')).not.toBeVisible();
+  await user.click(button);
+  expect(screen.getByRole('combobox')).toHaveValue('');
+});
+
+test.each([
+  ['withdrawn', { withheld: 'access.narrowed' }],
+  ['cancelled', { cancel_requested: true }],
+  ['pending', { status: 'running' as const }],
+  ['missing', { answer: null }],
+  ['another thread', { conversation_id: 'outside' }],
+  ['another turn', { agent_turn_id: 'elsewhere' }],
+  ['another project', { project_id: 'outside' }],
+  ['projected', { projection_scope: 'limited' }],
+])('an open document comparison disappears when a part is %s', async (_, patch) => {
+  const results = documented();
+  const { rerender } = render(documentPanel(results));
+  await userEvent.click(screen.getByRole('button', { name: '문서 근거 4' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('N < 2');
+  rerender(documentPanel([{ ...results[0], ...patch }, ...results.slice(1)]));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('N < 2')).toBeNull();
+  expect(screen.queryByRole('button', { name: /문서 근거/ })).toBeNull();
+});
+
+test('single citations, version conflicts and an unfinished reply stay on the individual cards', () => {
+  const results = documented();
+  const { rerender } = render(documentPanel(results, false));
+  expect(screen.queryByRole('button', { name: /문서 근거/ })).toBeNull();
+  const changed = { ...results[0], answer: { ...results[0].answer!, knowledge_version: 2 } };
+  rerender(documentPanel([changed, ...results.slice(1)]));
+  expect(screen.queryByRole('button', { name: /문서 근거/ })).toBeNull();
+  rerender(documentPanel([results[0], completed().results[1]]));
+  expect(screen.queryByRole('button', { name: /문서 근거/ })).toBeNull();
 });

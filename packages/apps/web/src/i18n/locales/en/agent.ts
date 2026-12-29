@@ -21,6 +21,10 @@ export default {
     order: 'Only the items in the table are shown, in rank order.',
   },
   results: {
+    tables: '{{count}} calculation results',
+    filter: 'Filter by calculation',
+    all: 'All calculations',
+    related: 'Related calculations ({{count}})',
     summary: '{{count}} calculation results and sources',
     direct: 'Includes direct SQL',
   },

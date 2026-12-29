@@ -490,6 +490,16 @@ test('memoized results use changed catalog labels and remove a newly withheld re
   } as unknown as KnowledgeSnapshot;
   const { rerender } = render(<RequestResults {...shared} plan={plan} snapshot={snapshot} />);
   expect(screen.getByRole('heading', { name: 'Original catalog label' })).toBeVisible();
+  const paired = { ...item, id: 'next', question: 'Requested device records after repair' };
+  rerender(
+    <RequestResults
+      {...shared}
+      plan={{ ...plan, questions: [item, paired], resultIds: new Set([item.id, paired.id]) }}
+      snapshot={snapshot}
+    />,
+  );
+  expect(screen.getByRole('heading', { name: item.question })).toBeVisible();
+  expect(screen.getByRole('heading', { name: paired.question })).toBeVisible();
   const updated = {
     ...snapshot,
     tables: [{ ...snapshot.tables[0], label: 'Authorized catalog label' }],
@@ -508,6 +518,7 @@ test('memoized results use changed catalog labels and remove a newly withheld re
     <RequestResults {...shared} plan={{ ...plan, questions: [withheld] }} snapshot={updated} />,
   );
   expect(screen.queryByText('catalog-result value')).toBeNull();
+  expect(screen.queryByRole('heading', { name: item.question })).toBeNull();
 });
 
 test('interleaved empty answers keep their rendered request order and individual detail actions', async () => {

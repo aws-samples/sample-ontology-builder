@@ -28,6 +28,13 @@ function RequestResultsContent({
   const empty = new Map(
     emptyResultItems(plan.questions, shared.snapshot).map((item) => [item.question.id, item]),
   );
+  // Two queries on the same table often differ only in their conditions.
+  // Keep both scopes visible when the catalogue would give them the same title.
+  const titles = plan.questions.map((q) =>
+    q.withheld || q.cancel_requested || (q.answer && outcomeOfAnswer(q.answer) === 'unconfirmed')
+      ? null
+      : resultTitle(q, shared.snapshot),
+  );
   const card = (question: Question) => (
     <AnswerSlot
       {...shared}
@@ -90,8 +97,14 @@ function RequestResultsContent({
         }
         return (
           <section className="request-result" data-result-id={question.id} key={question.id}>
-            {(!question.answer || outcomeOfAnswer(question.answer) !== 'unconfirmed') && (
-              <h3 className="request-result-title">{resultTitle(question, shared.snapshot)}</h3>
+            {titles[index] && (
+              <h3 className="request-result-title">
+                {titles.indexOf(titles[index]) !== titles.lastIndexOf(titles[index]) &&
+                !question.projection_scope &&
+                question.question.trim()
+                  ? questionLabels(question.question, shared.snapshot)
+                  : titles[index]}
+              </h3>
             )}
             {card(question)}
           </section>

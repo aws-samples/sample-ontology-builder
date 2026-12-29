@@ -64,6 +64,14 @@ const byArea = result(
     ['서부', '17'],
     ['동부', '21'],
   ],
+  {
+    spec: {
+      dimensions: [{ label: '창고', table: 'dispatch', column: 'area', time_grain: null }],
+      measures: [{ label: '배송 건수', metric: '배송 건수', divide_by: null }],
+      period: null,
+      reason: '',
+    },
+  },
 );
 const ranked = result(
   'ranks',
@@ -272,4 +280,44 @@ test('selecting one segment leaves every count visible and changing the total re
   rerender(report(message, [makeTotals('39'), byArea, ranked]));
   expect(container.querySelector('.report-wheel')).toBeNull();
   expect(container.querySelector('.report-bars')).toHaveTextContent('동부21건');
+});
+
+test('the same amount with another denominator, origin, scope or no calculation basis keeps the bars and total separate', async () => {
+  const label = '배송 건수';
+  const single = result('all', [label, measures[0]], [['38', '10']], {
+    spec: {
+      ...totals.answer!.spec!,
+      measures: [...byArea.answer!.spec!.measures, totals.answer!.spec!.measures[0]],
+    },
+  });
+  const body = text.replace(/\*\*계산 기준\*\*[\s\S]*?## 창고/, '## 창고');
+  const { container, rerender } = await show(body, [single, byArea, ranked]);
+  expect(container.querySelector('.report-wheel')).toHaveTextContent('38');
+  const spec = byArea.answer!.spec!;
+  const [measure] = spec.measures;
+  for (const other of [
+    null,
+    { ...spec, measures: [{ ...measure, divide_by: 'drivers' }] },
+    { ...spec, measures: [{ ...measure, metric: 'dispatch_count' }] },
+    { ...spec, filters: [{ table: 'dispatch', column: 'verified', op: '=', value: 'yes' }] },
+    { ...spec, period: { start: '2026-11-01', end: '2026-11-30' } },
+    { ...spec, top: { n: 2, lowest: false } },
+  ]) {
+    rerender(
+      report(body, [single, { ...byArea, answer: { ...byArea.answer!, spec: other } }, ranked]),
+    );
+    expect(container.querySelector('.report-wheel')).toBeNull();
+    expect(container.querySelector('.report-bars')).toHaveTextContent('동부21건');
+    expect(container.querySelector('.report-figures')).toHaveTextContent('배송 건수38');
+  }
+});
+
+test('a percent result cannot substantiate a list of unscaled counts', async () => {
+  const { container } = await show(text, [
+    totals,
+    { ...byArea, answer: { ...byArea.answer!, column_readings: ['', 'percent'] } },
+    ranked,
+  ]);
+  expect(container.querySelector('.report-bars')).toBeNull();
+  expect(container).toHaveTextContent('동부: 21건');
 });
