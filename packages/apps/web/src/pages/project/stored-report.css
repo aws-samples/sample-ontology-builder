@@ -94,7 +94,7 @@
 }
 
 .stored-report[data-paired] .answer-table-wrap {
-  max-height: min(38vh, 320px);
+  max-height: min(38vh, 320px, max(84px, var(--thread-clear, 320px)));
   /* Scroll offsets must use the current row viewport even on the first resize frame. */
   transition-property: none;
   scrollbar-width: thin;

@@ -2264,33 +2264,58 @@ test('numbers a query worked out stand to the right, their points in line, and a
   }
 });
 
+/** An answer of `count` rows under its question, and the frame of its table. */
+async function longTable(page: Page, count: number) {
+  const c = await conversation(page, '매장별 평점과 주문 수를 모두 보여줘');
+  const rows = Array.from({ length: count }, (_, i): [string, string, string, string] => [
+    `매장 ${i + 1}`,
+    String(10_000 + i),
+    '4.5',
+    String(900 - i),
+  ]);
+  const listed = { ...c.child, answer: { ...c.child.answer, ...written(rows) } };
+  const frame = page.locator('.answer-table-wrap');
+  try {
+    await c.progress({ question_ids: [listed.id] });
+    await c.finish([listed], '매장을 모두 담았습니다.');
+    await expect(frame).toBeVisible();
+  } catch (error) {
+    await c.clean();
+    throw error;
+  }
+  const head = frame.getByRole('columnheader', { name: '매장', exact: true });
+  const last = frame.getByText(`매장 ${count}`, { exact: true });
+  // The rows under its head and over where the thread fades out.
+  const clear = () =>
+    frame.evaluate((el) => {
+      const thread = el.closest('.question-thread')!;
+      const fade = parseFloat(getComputedStyle(thread).getPropertyValue('--thread-fade'));
+      const from = el.querySelector('th')!.getBoundingClientRect().bottom - 1;
+      const to = thread.getBoundingClientRect().bottom - fade + 1;
+      return [...el.querySelectorAll('tbody tr')]
+        .map((row) => row.getBoundingClientRect())
+        .filter((row) => row.top >= from && row.bottom <= to).length;
+    });
+  return { clean: c.clean, frame, head, last, clear };
+}
+
 for (const count of [8, 120])
   test(`a table of ${count} rows can be read to its end in a window of any height`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width: 844, height: 390 });
-    const c = await conversation(page, '매장별 평점과 주문 수를 모두 보여줘');
+    const { clean, frame, head, last, clear } = await longTable(page, count);
     try {
-      const rows = Array.from({ length: count }, (_, i): [string, string, string, string] => [
-        `매장 ${i + 1}`,
-        String(10_000 + i),
-        '4.5',
-        String(900 - i),
-      ]);
-      const listed = { ...c.child, answer: { ...c.child.answer, ...written(rows) } };
-      await c.progress({ question_ids: [listed.id] });
-      await c.finish([listed], '매장을 모두 담았습니다.');
-      const frame = page.locator('.answer-table-wrap');
-      // A phone on its side, one with a bar over its thread, an upright one and a desk.
-      for (const [width, height, tall] of [
-        [844, 390, 190],
-        [667, 375, 124],
-        [390, 844, 420],
-        [1250, 900, 420],
+      // A phone on its side, two with a bar over their thread, an upright one and a desk.
+      for (const [width, height, tall, rowsClear] of [
+        [844, 390, 210, 3],
+        [667, 375, 143, 2],
+        [568, 320, 88, 1],
+        [390, 844, 420, 9],
+        [1250, 900, 420, 9],
       ]) {
         await page.setViewportSize({ width, height });
         const inside = () => frame.evaluate((el) => [el.clientHeight + 2, el.scrollHeight + 2]);
-        const last = frame.getByText(`매장 ${count}`, { exact: true });
         if (count === 8) {
           // Few enough rows: the frame holds them all, and only the page moves.
           await expect.poll(async () => (await inside())[0]).toBeGreaterThan(300);
@@ -2299,19 +2324,57 @@ for (const count of [8, 120])
         } else {
           await expect.poll(async () => (await inside())[0]).toBe(tall);
           await frame.evaluate((el) => {
-            el.scrollIntoView({ block: 'center' });
-            el.scrollTo(0, el.scrollHeight);
+            el.scrollTo(0, 0);
+            el.scrollIntoView({ block: 'start' });
           });
-          const head = frame.getByRole('columnheader', { name: '매장', exact: true });
+          expect(await clear()).toBeGreaterThanOrEqual(rowsClear);
+          await page.screenshot({
+            path: info.outputPath(`${width}-start.png`),
+            animations: 'disabled',
+          });
+          await frame.evaluate((el) => el.scrollTo(0, el.scrollHeight));
           await expect(head).toBeInViewport({ ratio: 1 });
         }
         await expect(last).toBeInViewport({ ratio: 1 });
         await page.screenshot({ path: info.outputPath(`${width}.png`), animations: 'disabled' });
       }
     } finally {
-      await c.clean();
+      await clean();
     }
   });
+
+test('in the lowest window a wheel over a long table reaches its last row, then moves the page', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  const { clean, frame, head, last } = await longTable(page, 120);
+  try {
+    const thread = page.locator('.question-thread');
+    const paged = () => thread.evaluate((el) => el.scrollTop);
+    await frame.evaluate(async (el) => {
+      el.scrollIntoView({ block: 'start' });
+      el.scrollTo(0, el.scrollHeight - el.clientHeight - 30);
+      // Drawn there first: Firefox's wheel goes past what is not drawn yet.
+      for (let drawn = 0; drawn < 2; drawn++) await new Promise(requestAnimationFrame);
+    });
+    const at = await paged();
+    const box = (await frame.boundingBox())!;
+    await page.mouse.move(box.x + 24, box.y + 60);
+    for (let step = 0; step < 2; step++) await page.mouse.wheel(0, 20);
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(head).toBeInViewport({ ratio: 1 });
+    expect(await paged()).toBe(at);
+    // Nobody is held inside.
+    await expect
+      .poll(async () => {
+        await page.mouse.wheel(0, 20);
+        return paged();
+      })
+      .toBeGreaterThan(at);
+  } finally {
+    await clean();
+  }
+});
 
 test('a small grouped answer reads plainly: one footer row, no repeated reason, a flat explorer', async ({
   page,

@@ -1380,6 +1380,8 @@
 .question-thread {
   --thread-fade: 40px;
   --thread-gap: 36px;
+  /* What it shows clearly, over a composer at rest: 160px with the room around that. */
+  --thread-clear: calc(100dvh - var(--workspace-top, 0px) - 160px - var(--thread-fade));
   /* The scroller is the containing block of what is positioned inside it: a screen
      reader's hidden text (.visually-hidden, absolute) otherwise hangs from the column
      outside, at its place far down a long thread, and makes the whole page scroll. */
@@ -1412,6 +1414,15 @@
     #000 calc(100% - var(--thread-fade)),
     transparent 100%
   );
+}
+
+/* A phone on its side has a hundred pixels or two for the conversation. With half the fade, and
+   less left over what is brought into view, a table's head and a row of it stand clear. */
+@media (max-height: 480px) {
+  .question-thread {
+    --thread-fade: 20px;
+    scroll-padding-block: 8px max(8px, var(--thread-fade));
+  }
 }
 
 /* The button back to the end is laid at the head of the thread and sticks from there, as far
@@ -1780,11 +1791,11 @@
 }
 
 /* A table of more rows than that holds scrolls inside its frame. In a short window (a phone on
-   its side) the frame is no taller than what the composer and the fade above it leave of the
-   thread: else its head and its last row are never seen together, and a finger that starts
-   inside finds no page around it to move. Never less than a head and two rows. */
+   its side) the frame is no taller than the thread shows clearly: else its head and its last
+   row are never seen together, and a finger that starts inside finds no page around it to
+   move. Never less than a head and a row. */
 .answer-table-wrap:where(:has(tbody > :nth-child(9))) {
-  max-height: clamp(124px, 100dvh - var(--workspace-top, 0px) - 200px, 420px);
+  max-height: clamp(84px, var(--thread-clear, 420px), 420px);
 }
 
 .answer-empty,
