@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, vi } from 'vitest';
 import { loadConfig } from './config';
 
@@ -16,6 +17,13 @@ const cognito = {
   clientId: 'client',
   cognitoDomain: 'https://knoria.auth.ap-northeast-2.amazoncognito.com',
 };
+
+test('the bundled development defaults need no account or machine settings', async () => {
+  const defaults = JSON.parse(readFileSync('public/config.json', 'utf8'));
+  expect(Object.keys(defaults).sort()).toEqual(['answerTranslation', 'auth', 'realtime']);
+  serve(defaults);
+  expect(await loadConfig()).toEqual({ auth: 'dev', realtime: true, answerTranslation: true });
+});
 
 test('dev config', async () => {
   serve({ auth: 'dev' });
