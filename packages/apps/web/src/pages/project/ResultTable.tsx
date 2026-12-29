@@ -98,6 +98,7 @@ export function ResultTable({
                 key={column}
                 data-numeric={formats[i].numeric || undefined}
                 data-kind={formats[i].kind}
+                data-amount={formats[i].amount}
                 aria-sort={sort?.at === i ? (sort.up ? 'ascending' : 'descending') : undefined}
               >
                 {onSort ? (
@@ -154,6 +155,7 @@ export function ResultTable({
                     key={i}
                     data-numeric={format.numeric || undefined}
                     data-kind={format.kind}
+                    data-amount={format.amount}
                     title={every !== text ? every : undefined}
                   >
                     {i === 0 && onSelectRow ? (
