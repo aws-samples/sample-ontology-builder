@@ -31,6 +31,12 @@ analysis reads those it compares: with the source's own access, stopped at what 
 query of a document may scan, the columns the tables are joined by alone. What is found is kept
 with the calculation, and serves the next one that asks between the same.
 
+A rule that leaves rows out of every figure ("the two machines of the workshop are in none") and
+does not say by what they are told holds back every definition it rules. It is read by itself for
+which rows those are (application/documents/statement_uncounted.py), once these are; and where the
+data has such rows, each definition left open that it rules is read once more with them
+(`tell_rows`), on the next round.
+
 What a reading leaves open is looked for once in what else the documents say (application/
 documents/open_questions.py), after all of this document's are read. Where every question of a
 definition is answered it is read once more with the statements that do, and is held as any
@@ -83,6 +89,7 @@ from application.documents.passages import Passages
 from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings, sections_of
 from application.documents.statement_repeats import load_repeats
+from application.documents.statement_uncounted import load_uncounted
 from application.knowledge.document_definitions import (
     MEASURE_SCAN_BYTES,
     as_written,
@@ -291,6 +298,8 @@ class _Asked:
     limits: frozenset[LimitSaid] = frozenset()
     picked: tuple[Said, ...] = ()
     answers: dict[str, str] = field(default_factory=dict)
+    # Whether it is read with which rows its rules leave out, where those were read to that.
+    told: bool = False
     key: str = ""
     # What it was held to with fewer rules, and with which: of the codes, rows and limits of that
     # reading more are ruled.
@@ -320,8 +329,9 @@ class _Ruled(NamedTuple):
 
     @property
     def given(self) -> list[Any]:
-        """What the model is given besides where code holds some of them."""
-        return [self.kept, text("knowledge/calculation/kept-rules")] if self.once else []
+        """What the model is given besides where code holds some of them, or their rows are told."""
+        rows = [self.kept.rows] if self.kept.rows else []
+        return [*([self.kept[:2]] if self.once else []), *rows, *dc.kept_told(self.kept)]
 
 
 @dataclass
@@ -1074,6 +1084,34 @@ class CalculationReader:
                         clauses |= dict.fromkeys(own)
             return its._replace(once=once, kept=dc.KeptByCode([*kept], [*clauses]))
 
+        @cache
+        def rows_out() -> dict[str, dict[str, str]]:
+            """By each document, the rows that a rule of it leaves out of every figure, by what the
+            rule says, where they are told to whom it holds back (Uncounted.told)."""
+            found: dict[str, dict[str, str]] = {}
+            for at in there.all:
+                analysis = analysed(at)
+                read = analysis and load_uncounted(self.files, project, at, analysis.version)
+                if analysis is None or read is None:
+                    continue
+                says = {s.id: rule_of(s).says for s in analysis.statements}
+                told = {says[x.statement]: x.said for x in read.kept if x.told}
+                if told:
+                    found[at] = told
+            return found
+
+        def with_rows(one: _Asked, its: _Ruled) -> _Ruled:
+            """The rules of one that is read with them (`told`) with the rows each leaves out."""
+            if not one.told:
+                return its
+            rows = {
+                rule.says: said
+                for rule, by in zip(its.rules, its.said_by, strict=True)
+                for at in by or [document]
+                if (said := rows_out().get(at, {}).get(rule.says)) is not None
+            }
+            return its._replace(kept=its.kept._replace(rows=sorted(rows.items())))
+
         def prepared(one: _Asked) -> ReadCalculation | None:
             """Finds the rules a definition is read with, and where what is read of all that is
             kept. Why it is read with none, where it is not to be read; its key empty, where
@@ -1082,7 +1120,7 @@ class CalculationReader:
             if found is None or isinstance(found, ReadCalculation):
                 one.key = ""
                 return found
-            its = with_rules[id(one.d)] = with_once(one, with_picked(one, found))
+            its = with_rules[id(one.d)] = with_rows(one, with_once(one, with_picked(one, found)))
             rules, looked_for = its.rules, its.looked_for
             words = [
                 (o.document_id, o.word, o.meaning, o.formula, dc.own_words(o))
@@ -1325,7 +1363,7 @@ class CalculationReader:
             its = with_rules[id(d)]
             rules, looked_for = its.rules, its.looked_for
             more: dict[str, Any] = {"headings": at} if (at := headings()) else {}
-            if its.once:
+            if its.once or its.kept.rows:
                 more["kept"] = its.kept
             unread: list[str] = []
             if relations is not None:
@@ -1395,6 +1433,45 @@ class CalculationReader:
             these, read_as_one = still, one_thing
         for d in these:
             keep(d, ReadCalculation(why="ambiguous_dependency", detail=waits_on[id(d)]))
+
+        def tell_rows() -> None:
+            """Reads once more each definition left open that a rule leaves rows out of, with which
+            rows those are where the rule was read to them by itself. One still held to nothing
+            asks what it asks then; where that is nothing, what it asked before."""
+            nonlocal failed
+            again: list[tuple[_Asked, ReadCalculation]] = []
+            for one in asked:
+                was = readings.get(id(one.d.parts[0]))
+                if was is None or was.why != "open" or not one.key or not rows_out():
+                    continue
+                try:
+                    one.told, one.stood = True, None
+                    if prepared(one) is None and one.key and with_rules[id(one.d)].kept.rows:
+                        again.append((one, was))
+                except Exception as error:
+                    failed += 1
+                    log.warning("document.rows_failed error=%s", type(error).__name__)
+            to_read.extend(one for one, _ in again if settled(one, kept_of(one)) is False)
+            read_all()
+            held = 0
+            for one, was in again:
+                now = readings[id(one.d.parts[0])]
+                if now.held is None:
+                    if now.why != "open" or not any(lack.asks for lack in now.lacks):
+                        keep(one.d, was)
+                    continue
+                held += 1
+                inside = {rule.says for rule in now.in_it}
+                rows = [
+                    f"{says}: {said}"
+                    for says, said in with_rules[id(one.d)].kept.rows
+                    if says in inside
+                ]
+                keep(one.d, now.model_copy(update={"grounds": [*now.grounds, *rows]}))
+            if again:
+                log.info("document.rows_told asked=%d held=%d", len(again), held)
+
+        tell_rows()
 
         def said_elsewhere() -> Pool:
             """What the documents say, this one's own and those of the others that are used."""

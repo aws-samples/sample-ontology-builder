@@ -88,6 +88,8 @@ def test_the_rows_a_rule_leaves_out_of_every_figure_are_kept_with_its_clause(lan
     assert (kept.table, kept.by, kept.tables, kept.data) == (SHEETS, [], [], None)
     assert found == Read([kept], {"s0": "uncounted", "s1": "other"}, {}, {}, [])
     assert len(model.asked) == READINGS and model.told == []
+    # As its reader wrote it: what a definition that waits for those rows is told.
+    assert kept.said == X
 
 
 @EACH_LANGUAGE
@@ -238,12 +240,43 @@ def test_code_carries_out_what_two_calculations_and_the_data_bear_out(
     assert not Uncounted.model_validate({**of, "by": words[1:]}).upheld
 
 
+@pytest.mark.parametrize(
+    ("data", "is_told"),
+    [
+        (None, False),
+        (RowsOut(rows=900, out=2), True),
+        # The data has no such row, or no other.
+        (RowsOut(rows=900, out=0), False),
+        (RowsOut(rows=900, out=900), False),
+        (RowsOut(rows=0, out=0), False),
+        # A calculation that carries the rule out counts one of them; that one leaves others out
+        # says nothing of these.
+        (RowsOut(rows=900, out=2, counted=1), False),
+        (RowsOut(rows=900, out=2, unsaid=5), True),
+        (RowsOut(outcome="failed", rows=900, out=2), False),
+        (RowsOut(outcome="over_time", rows=900, out=2), False),
+    ],
+)
+def test_the_rows_are_told_to_what_waits_for_them_where_the_data_has_some_and_others(
+    data: RowsOut | None, is_told: bool
+):
+    of = {"statement": "s0", "quote": "q", "out": BLANKS, "data": data}
+    kept = Uncounted.model_validate({**of, "said": X})
+    # Whether or not a calculation bears the rule out.
+    assert kept.told is is_told and not kept.upheld
+    assert kept.model_copy(update={"by": ["a", "b"]}).told is is_told
+    # What was kept before the words were is not told, and is written as it was.
+    before = Uncounted.model_validate(of)
+    assert not before.told and '"said"' not in before.model_dump_json()
+
+
 def test_what_is_kept_reads_back_as_it_was():
     data = RowsOut(rows=900, out=20, only=["voided_on"])
     tables = [Counted(table=SHEETS), Counted(table="svy.marks", via=["svy.marks_sheets"])]
     tree = ConditionTree(any_of=[BLANKS, A_COPY])
     for kept in (
         Uncounted(statement="s0", quote="q", out=BLANKS),
+        Uncounted(statement="s0", quote="q", out=BLANKS, said=X),
         Uncounted(statement="s0", quote="q", out=tree, by=["a"], tables=tables, data=data, on="x"),
     ):
         assert Uncounted.model_validate_json(kept.model_dump_json()) == kept
