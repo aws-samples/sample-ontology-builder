@@ -362,6 +362,62 @@ def test_a_code_or_a_part_of_a_longer_name_does_not_reveal_the_stored_value(valu
     assert shown.withheld == CONDITION and shown.answer is None
 
 
+def test_a_missing_row_rule_column_withholds_evidence_even_on_a_surviving_column():
+    from application.questions.answer_scope import CONDITION, case_readable, relations, within_scope
+
+    scope = _region("East")
+    item = _question("SELECT count(*) FROM db.notes WHERE ref = '42'", scope)
+    knowledge = _knowledge()
+    knowledge.joins = []
+    assert within_scope(item, scope, relations(knowledge)).answer == item.answer
+
+    # The query still names a real column, but the row rule no longer does.
+    notes = knowledge.tables[1]
+    notes.columns = [c for c in notes.columns if c.name != "region"]
+    names = relations(knowledge)
+    shown = within_scope(item, scope, names)
+    assert shown.withheld == CONDITION and shown.answer is None
+    assert not case_readable(item.answer.sql, item.answered_within, scope, names)
+
+
+def test_a_private_relationship_guards_its_row_key_but_not_an_ordinary_detail_lookup():
+    from application.questions.answer_scope import CONDITION, case_readable, relations, within_scope
+    from core.knowledge.model import ColumnKnowledge
+
+    scope = _region("East")
+    knowledge = _knowledge()
+    notes = knowledge.tables[1]
+    notes.columns.append(ColumnKnowledge(name="note_id", type="string"))
+    notes.key_columns = ["note_id"]
+    knowledge.joins[0].parent_conditions = [("note_id", "note-17")]
+    names = relations(knowledge)
+    item = _question(_sql("n.note_id = 'note-17'"), scope)
+    shown = within_scope(item, scope, names)
+    assert shown.withheld == CONDITION and shown.answer is None
+    assert "note-17" not in shown.model_dump_json()
+    assert not case_readable(item.answer.sql, item.answered_within, scope, names)
+
+    other = _question("SELECT count(*) FROM db.notes WHERE note_id = 'note-42'", scope)
+    assert within_scope(other, scope, names).answer == other.answer
+
+
+@pytest.mark.parametrize(
+    "op,value,predicate",
+    [
+        ("!=", "West", "NOT (region = 'West')"),
+        ("not in", ["West"], "region NOT IN ('West')"),
+    ],
+)
+def test_an_exclusion_is_not_a_request_to_show_the_excluded_filter(op, value, predicate):
+    from application.questions.answer_scope import CONDITION, relations, within_scope
+    from core.query.spec import Condition
+
+    item = _requested("SELECT count(*) FROM db.notes WHERE " + predicate, "Count except West")
+    item.answer.spec.filters = [Condition(table="db.notes", column="region", op=op, value=value)]
+    shown = within_scope(item, _region("East"), relations(_knowledge()))
+    assert shown.withheld == CONDITION and shown.answer is None
+
+
 def test_only_a_visible_project_default_for_the_same_column_keeps_an_implicit_filter():
     from application.questions.answer_scope import CONDITION, relations, within_scope
     from core.knowledge.model import TermKnowledge, TermRef
