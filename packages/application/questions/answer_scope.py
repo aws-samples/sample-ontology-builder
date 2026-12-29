@@ -46,9 +46,12 @@ from core.query.answer import Answer
 from core.query.column_schema import read_schema
 from core.query.definitions_read import UNVERIFIABLE, field_sources_current
 from core.query.execution_trace import fingerprint
-from core.query.firewall import EVERYTHING, DataScope
+from core.query.firewall import EVERYTHING, DataScope, Refused, _check_bound
 from core.query.notes import Note
-from core.query.row_scope import rows_stored
+from core.query.path import Fallthrough
+from core.query.row_scope import row_view, rows_stored, unheld
+from core.query.row_values import values_kept
+from core.query.sql_reads import _origin
 from core.sqltree import made_by_with
 
 # Why an answer is not shown: its reader's scope no longer covers what it read.
@@ -111,7 +114,21 @@ def fields_readable(recorded: dict[str, str] | None, scope: DataScope, names: Re
     )
 
 
+@dataclass(frozen=True)
+class _Catalog:
+    """One knowledge reading for both physical names and the row values a reader sees."""
+
+    read: Callable[[], tuple[KnowledgeSnapshot | None, Relations]]
+
+    def __call__(self, name: str) -> str | None:
+        return self.read()[1](name)
+
+
 def relations(snapshot: KnowledgeSnapshot | None) -> Relations:
+    return lazily(lambda: snapshot)
+
+
+def _names(snapshot: KnowledgeSnapshot | None) -> Relations:
     """How `snapshot`, the project's whole knowledge (not a reader's view of it: a table
     they may not see must still be found, to be one they may not read), names what SQL
     reads. Legacy knowledge names a table by its physical name; scoped, by a registry id,
@@ -127,20 +144,21 @@ def relations(snapshot: KnowledgeSnapshot | None) -> Relations:
 def lazily(load: Callable[[], KnowledgeSnapshot | None]) -> Relations:
     """`relations` of the snapshot `load` reads, read once, when a relation is first
     asked: a question with no SQL (a greeting, a choice asked back) reads none."""
-    found: list[Relations] = []
+    found: list[tuple[KnowledgeSnapshot | None, Relations]] = []
     lock = Lock()
 
-    def resolve(relation: str) -> str | None:
+    def resolve() -> tuple[KnowledgeSnapshot | None, Relations]:
         if not found:
             with lock:
                 if not found:
-                    found.append(relations(load()))
-        return found[0](relation)
+                    snapshot = load()
+                    found.append((snapshot, _names(snapshot)))
+        return found[0]
 
-    return resolve
+    return _Catalog(resolve)
 
 
-def _read_by(sql: str) -> tuple[set[str], set[str]] | None:
+def _read_by(sql: str) -> tuple[set[str], set[str], exp.Expr] | None:
     """The tables (database.table) `sql` reads and the column names it reads them by
     ("*": all of a table's); None when it cannot be read (never an answer's SQL: it ran,
     held to the firewall)."""
@@ -162,7 +180,79 @@ def _read_by(sql: str) -> tuple[set[str], set[str]] | None:
     # A star read as a row's columns (SELECT *, t.*), not a count's (COUNT(*)).
     if any(isinstance(s.parent, exp.Select | exp.Column) for s in statement.find_all(exp.Star)):
         columns.add("*")
-    return tables, columns
+    return tables, columns, statement
+
+
+def _matched_values(column: exp.Column) -> list[str]:
+    """Literal equality matches in the evidence, in either order and inside casts."""
+    side: exp.Expr = column
+    while isinstance(side.parent, exp.Cast | exp.Paren):
+        side = side.parent
+    compare = side.parent
+    if isinstance(compare, exp.EQ):
+        candidates = [compare.expression if compare.this is side else compare.this]
+    elif isinstance(compare, exp.In) and compare.this is side:
+        candidates = compare.expressions
+    else:
+        return []
+    values = []
+    for value in candidates:
+        while isinstance(value, exp.Cast | exp.Paren):
+            value = value.this
+        if isinstance(value, exp.Neg) and isinstance(value.this, exp.Literal):
+            values.append("-" + str(value.this.this))
+        elif isinstance(value, exp.Boolean):
+            values.append(str(value.this).lower())
+        elif isinstance(value, exp.Literal):
+            values.append(str(value.this))
+    return values
+
+
+def _row_values_shown(statement: exp.Expr, scope: DataScope, names: Relations) -> bool:
+    """A join can name a private parent value in its SQL even with no rows.
+    Trace literals to their actual columns, including through aliases. Check
+    ruled columns even after a relationship has been removed.
+    """
+    if not any(_matched_values(c) for c in statement.find_all(exp.Column)):
+        return True
+    while isinstance(names, QuestionReads):
+        names = names.names
+    if not isinstance(names, _Catalog) or (snapshot := names.read()[0]) is None:
+        return False
+    rows = scope.translated(snapshot.table_aliases).rows
+    held = row_view(snapshot, rows)
+    if held is None or unheld(snapshot, rows) or not isinstance(statement, exp.Query):
+        return False
+    allowed = {f"{t}.{c.lower()}": vs for (t, c), vs in held.names.kept.items()}
+    # Keep ordinary detail lookups on row identifiers. Only the private values
+    # a relationship supplies on those columns are guarded here.
+    guarded = {
+        (f"{j.parent_table}.{c.lower()}", v)
+        for j in snapshot.joins
+        for c, v in j.parent_conditions
+        if not values_kept(held.names, j.parent_table, c, [v])
+    }
+    known = physical_ids(snapshot)
+    columns = {t.id: {c.name.lower() for c in t.columns} for t in snapshot.tables}
+    try:
+        levels = _check_bound(statement, known, columns, scope)
+    except Refused, SqlglotError, ValueError, KeyError:
+        return False
+    for level in levels:
+        for column in level.columns:
+            values = _matched_values(column)
+            if not values:
+                continue
+            place = _origin(level, column, known)
+            if place is None:
+                # An expression can hide the origin of a named relationship value.
+                if any(v in values for _, v in guarded):
+                    return False
+            elif (place in allowed and not allowed[place].issuperset(values)) or any(
+                (place, v) in guarded for v in values
+            ):
+                return False
+    return True
 
 
 def _sql_said(question: Question) -> list[str]:
@@ -178,11 +268,13 @@ def _reads_within(sql: str, scope: DataScope, names: Relations) -> bool:
     read = _read_by(sql)
     if read is None:
         return False
-    relations, columns = read
+    relations, columns, statement = read
     tables = [names(relation) for relation in relations]
     if any(table is None for table in tables):
         return False
-    return reads_within(scope, [t for t in tables if t is not None], columns)
+    if not reads_within(scope, [t for t in tables if t is not None], columns):
+        return False
+    return not scope.rows or _row_values_shown(statement, scope, names)
 
 
 def _covers(now: DataScope, then: DataScope) -> bool:
@@ -302,6 +394,13 @@ def _readable(question: Question, scope: DataScope, names: Relations) -> bool:
     question, a choice asked back) is all it shows: held to the scope it was made within;
     one answered before that was kept has nothing to hold it to, and is withheld."""
     said = _sql_said(question)
+    if (
+        scope.rows
+        and question.answer
+        and (pretty := question.answer.sql_pretty)
+        and pretty not in said
+    ):
+        said.append(pretty)
     if not all(_reads_within(sql, scope, names) for sql in said):
         return False
     # A reader kept to some rows (scope.rows) is shown rows made within rules theirs
@@ -1135,11 +1234,16 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
         if answer.evidence:
             kept["evidence"] = []
         # A path passed on whose SQL (one the firewall refused, or one read before the
-        # scope narrowed) reads outside `scope` is shown without it.
+        # scope narrowed) reads outside `scope` is shown without it. For a row
+        # restriction remove its free text too, which may repeat the value.
         passed = [
             f
             if not f.sql or _reads_within(f.sql, scope, names)
-            else f.model_copy(update={"sql": ""})
+            else (
+                Fallthrough(engine=f.engine, kind=f.kind, code=f.code, reason="")
+                if scope.rows
+                else f.model_copy(update={"sql": ""})
+            )
             for f in answer.fallthrough
         ]
         if passed != answer.fallthrough:

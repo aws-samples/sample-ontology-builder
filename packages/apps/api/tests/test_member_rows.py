@@ -274,3 +274,78 @@ def test_a_join_kept_for_row_enforcement_is_not_a_disclosure_in_knowledge(
         assert read("/pages", "alice")["data"]["version"]["joins"] == 1
         assert restrictions(active, scope.rows) == expected
         assert state.projects.scope_of(project_id, "vera") == scope
+
+
+def test_a_member_cannot_read_private_matches_in_stored_sql_even_without_returned_rows(
+    app, client, project_id, as_user
+):
+    from application.questions.answer_scope import NARROWED
+    from application.questions.question_store import AnsweredScope, Conversation, Question
+    from core.query.answer import Answer
+
+    connected(client, project_id, as_user)
+    state = app.state
+    state.projects.add_member(project_id, "vera", Role.VIEWER)
+    table = _table(app, project_id)
+    column = table.columns[0].name
+
+    def allow(*values):
+        rule = {"table": table.id, "column": column, "values": list(values)}
+        response = _put(client, project_id, as_user, [rule])
+        assert response.status_code == 200, response.text
+
+    allow("7")
+    now = datetime.now(UTC)
+    scope = state.projects.scope_of(project_id, "vera")
+    state.conversations.put(
+        Conversation(
+            id="one",
+            title="Records",
+            project_id=project_id,
+            created_by="vera",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    source = f'"{table.database}"."{table.name}"'
+    sql = f'SELECT n."{column}" FROM {source} n WHERE n."{column}" = \'13839\''
+    state.questions.put(
+        Question(
+            id="q1",
+            project_id=project_id,
+            conversation_id="one",
+            question="Records",
+            asked_by="vera",
+            asked_at=now,
+            status="answered",
+            answered_within=AnsweredScope.of(scope),
+            answer=Answer(
+                question="Records",
+                status="answered",
+                knowledge_version=1,
+                sql=sql,
+                columns=["n"],
+                rows=[],
+                document_definitions={},
+            ),
+        )
+    )
+
+    def shown(path):
+        response = client.get(f"/projects/{project_id}/{path}", headers=as_user("vera"))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    for permitted in [False, True, False]:
+        if permitted:
+            allow("7", "13839")
+        else:
+            allow("7")
+        one = shown("questions/q1")
+        all_in_conversation = shown("conversations/one/questions")
+        if permitted:
+            assert one["answer"]["sql"] == sql and "13839" in str(all_in_conversation)
+        else:
+            assert one["withheld"] == NARROWED
+            assert "13839" not in str([one, all_in_conversation])
+        assert state.questions.get(project_id, "q1").answer.sql == sql
