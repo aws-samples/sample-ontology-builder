@@ -76,6 +76,15 @@ def keeps(document: str, written: str) -> bool:
     return 2 * sum(b.size for b in blocks if b.size >= run) >= shorter
 
 
+def taken_from(text: str, written: str) -> bool:
+    """Whether what was written says a text's own words: half of it, or more, is runs of the
+    text's letters, in the text's order."""
+    one, other = plain(text), plain(written)
+    run = min(_RUN, len(other))
+    blocks = SequenceMatcher(None, one, other, autojunk=False).get_matching_blocks()
+    return bool(other) and 2 * sum(b.size for b in blocks if b.size >= run) >= len(other)
+
+
 def names_alike(document: str, written: str) -> bool:
     """Whether a name written in the place of a document's is that name still: more or less of
     it said, or a letter or two corrected. Names of like things share their nouns ("active

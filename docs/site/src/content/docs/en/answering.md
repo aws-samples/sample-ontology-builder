@@ -298,6 +298,9 @@ Code also reads the spec itself. If the model calls a word another name but work
 - A word whose definition is named in its initials ("Vendor Network Centrality" read by the "VNC score")
 - A limit that the question, the conversation, a document or the catalog writes, in figures, in words or in another unit ("over two hours" as 120 minutes), and 0, which only parts what is above it from what is below
 - A word that only the person's reply to a question back said
+- A word the person explains as they ask with it ("Large markets are the countries that sold 500 or more. List the large markets"), where the model read it as those words say
+
+These words are asked before a question goes on to a later path too, because that path would read them by a guess of its own. Only words the person wrote are asked there, since no figure of the spec rests on them, and none is where the spec also says that the data lacks something the question needs.
 
 Code reads the SQL of the answer as well, whichever path wrote it. Where it counts each value of a column as a number set for it (a weight, a score, a multiplier), rows of a value with no number would be left out of the sum or the average without a word. One query counts those rows, only among the rows the answer reads and never reading more than the answer did, and the person is asked what number the value counts as. Knoria never assumes one. It is not asked when any of these holds; the answer then says how many rows were left out (`figure.values_unnumbered`):
 

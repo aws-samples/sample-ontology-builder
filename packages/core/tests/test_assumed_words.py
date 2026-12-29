@@ -266,6 +266,98 @@ def test_a_guess_is_asked_before_the_calculation_is_left_to_another_path(left):
     assert len(asked_of) == 2
 
 
+def left(word: str, meaning: str, **why) -> QuerySpec:
+    """A spec that leaves the calculation to another path, its writer having read a word so."""
+    guess = AssumedTerm(term=word, meaning=meaning, refers=[AMOUNT], needs_rule=True)
+    why = {"answerable": False} | (why or {"refused_for": "shape"})
+    return by_country(assumed_terms=[guess], **why)
+
+
+def terms(spec: QuerySpec, *texts: str) -> list[str]:
+    question, *before = texts
+    said = person_said(question, [{"question": text} for text in before], None)
+    return [w.term for w in unasked(SNAPSHOT, spec, None, said)]
+
+
+def test_a_word_the_person_never_wrote_is_not_asked_where_no_figure_rests_on_it():
+    """The path the question goes on to reads the question itself, where the word is not."""
+    spec = left("큰 시장", "매출 500 이상인 나라")
+    assert terms(spec, "국가별 매출을 목록으로 보여 줘") == []
+    assert terms(spec, "큰 시장의 매출을 목록으로 보여 줘") == ["큰 시장"]
+    assert terms(spec, "목록으로 보여 줘", "큰 시장의 매출은?") == ["큰 시장"]
+    # Where this spec's figure rests on it, the person is told of nothing else.
+    answers = spec.model_copy(update={"answerable": True, "refused_for": ""})
+    assert terms(answers, "국가별 매출을 목록으로 보여 줘") == ["큰 시장"]
+
+
+def test_no_word_is_asked_where_the_data_lacks_what_the_question_needs():
+    """What the word means would not give it, whatever shape the calculation also has."""
+    for why in ({"refused_for": "data"}, {"refused_for": "data", "unsupported": "한 칸의 목록"}):
+        assert terms(left("큰 시장", "매출 500 이상인 나라", **why), "큰 시장의 매출은?") == []
+    assert terms(left("큰 시장", "m", unsupported="한 칸의 목록"), "큰 시장의 매출은?")
+
+
+EXPLAINED = {
+    "the sentence before": (
+        "큰 시장",
+        "매출이 500 이상인 나라로 읽었다",
+        "큰 시장은 매출 500 이상인 나라입니다. 큰 시장을 국가별로 모아서 보여 줘",
+    ),
+    "the clause before": (
+        "큰 시장",
+        "매출 500 이상인 나라",
+        "매출 500 이상인 나라를 큰 시장이라고 할 때, 큰 시장은 몇 개인가요?",
+    ),
+    "in English": (
+        "large markets",
+        "Countries with sales of 500 or more",
+        "Large markets are the countries with 500 or more in sales. List the large markets.",
+    ),
+    "in Japanese": (
+        "大きな市場",
+        "売上が1,000以上の国",
+        "大きな市場は売上が1,000以上の国です。大きな市場は何か国ですか?",
+    ),
+    "an aside": (
+        "large markets",
+        "countries with sales of at least 500",
+        "Sales by month in large markets (countries with sales of at least 500)?",
+    ),
+    "without a number": (
+        "단골",
+        "지난달에 주문이 있는 고객",
+        "단골은 지난달에 주문이 있는 고객이에요. 단골이 가장 많은 나라는?",
+    ),
+}
+
+
+@pytest.mark.parametrize("how", EXPLAINED)
+def test_a_word_the_person_explains_as_they_ask_with_it_is_not_asked(how):
+    word, meaning, question = EXPLAINED[how]
+    for spec in (left(word, meaning), left(word, meaning, answerable=True, refused_for="")):
+        assert terms(spec, question) == []
+        assert terms(spec, f"{word}?", question) == []
+        # Another reading than theirs is the writer's own.
+        other = spec.assumed_terms[0].model_copy(update={"meaning": "가장 최근에 가입한 7곳"})
+        assert terms(spec.model_copy(update={"assumed_terms": [other]}), question) == [word]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "큰 시장은 몇 개인가요?",
+        "큰 시장의 매출은 얼마이고, 큰 시장의 고객은 몇 명인가요?",
+        # The number is of something else, or another number.
+        "큰 시장은 몇 개인가요? 매출 500 이상인 나라는요?",
+        "큰 시장은 매출 300 이상인 나라입니다. 큰 시장은 몇 개인가요?",
+        # Said once, with what it is asked with.
+        "큰 시장 중 매출 500 이상인 나라는?",
+    ],
+)
+def test_a_word_said_twice_or_beside_a_number_is_still_theirs_to_explain(question):
+    assert terms(left("큰 시장", "매출 500 이상인 나라"), question) == ["큰 시장"]
+
+
 def test_the_question_back_is_said_in_the_reader_s_language():
     token = READER.set("en")
     try:

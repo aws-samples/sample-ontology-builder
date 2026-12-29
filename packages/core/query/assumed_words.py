@@ -60,7 +60,13 @@ Which path computes the figure changes none of this. A spec whose fields cannot 
 calculation leaves it to a path that writes SQL, and its guess went with it unasked: that path
 reads the word for itself, by a guess as good. So the word is asked before the question goes on
 ("topic" as the category of an article, its writer naming two other columns it could be, of a
-question of a list in one cell: BIRD-Interact, 2026-12-30).
+question of a list in one cell: BIRD-Interact, 2026-12-30). No figure of this spec's rests on the
+guess then, so only a word the person wrote is asked, and none where the spec also says that the
+data lacks an input: what the word means would not give it.
+
+Nor is a word asked whose meaning the person gives as they ask with it ("large markets are the
+countries that sold 500 or more. List the large markets by region"), though its writer lists it
+as its own reading (_explained).
 """
 
 import re
@@ -72,6 +78,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from core.knowledge.document_definitions import called, said_at
 from core.knowledge.labels import labelled, table_label
+from core.knowledge.likeness import taken_from
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge, TermRef
 from core.knowledge.name_collisions import _initials
 from core.knowledge.semantics import _norm
@@ -80,7 +87,7 @@ from core.query.asked_words import asked, quoted_words
 from core.query.computed_terms import ASKED_TOGETHER
 from core.query.condition_coverage import dropped, numbers
 from core.query.definition_choice import definition_said_at
-from core.query.document_statements import said, statements
+from core.query.document_statements import folded, said, statements
 from core.query.held import class_names, held_in
 from core.query.notes import Note, note
 from core.query.previous_answer import previous_answer
@@ -610,6 +617,30 @@ def read_as(
     ]
 
 
+# Where one statement of what a person wrote ends: not at the point or the comma of a number.
+_ENDS = re.compile(rf"(?:[!?;\n{_CLOSES}\u3002\uff01\uff1f\uff1b\uff0c\u3001]|[.,:](?!\d))+")
+
+
+def _explained(
+    snapshot: KnowledgeSnapshot, word: AssumedTerm, person: Sequence[str] | None
+) -> bool:
+    """Whether the person says what a word means as they ask with it: they write it twice, or an
+    aside right after it, and one statement of theirs that writes it holds what the word was read
+    as: half of that letter by letter (taken_from), and every number of it."""
+    from core.query.told_parts import numbers as read
+
+    bare = folded(_bare(word))
+    reading = folded(word.meaning).replace(bare, " ")
+    here = [folded(text) for text in person or () if _said_by([text], snapshot, bare)]
+    says = [s for text in here for s in _ENDS.split(text) if _said_by([s], snapshot, bare)]
+    aside = re.compile(rf"{re.escape(bare)}\s*[{_OPENS}]")
+    if len(says) < 2 and not any(map(aside.search, here)):
+        return False
+    return any(
+        {*read(reading)} <= {*read(s)} and taken_from(s.replace(bare, " "), reading) for s in says
+    )
+
+
 def _guesses(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -618,9 +649,12 @@ def _guesses(
 ) -> list[AssumedTerm]:
     """The words a spec reads by its writer's guess that no one answered in this conversation and
     the knowledge does not name, each once, in the writer's order: of one that answers, or leaves
-    the calculation to a later path for its shape (left_for_its_shape). `person`: what the person
-    wrote in it (person_said); a word of a document's own that they did not is none of these."""
-    if spec.clarify is not None or not (spec.answerable or left_for_its_shape(spec)):
+    the calculation to a later path for its shape alone (left_for_its_shape). `person`: what the
+    person wrote in it (person_said). A word whose meaning they give there (_explained) is none of
+    these, nor one of a document's own that they did not write, nor, where the calculation is left
+    to another path, any word they did not."""
+    leaves = left_for_its_shape(spec) and spec.refused_for != "data"
+    if spec.clarify is not None or not (spec.answerable or leaves):
         return []
     given = {_key(str(g.get("term", ""))) for g in answered or ()}
     known = known_words(snapshot)
@@ -637,6 +671,8 @@ def _guesses(
             and not (period and key in period)
             and not _named_otherwise(snapshot, word.term, known)
             and not (person is not None and _a_document_s_own(snapshot, word, person))
+            and not (leaves and person and not _said_by(person, snapshot, _bare(word)))
+            and not _explained(snapshot, word, person)
             and not _declared_output(snapshot, spec, word)
         ):
             found.setdefault(key, word)
