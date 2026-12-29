@@ -188,6 +188,28 @@ test('compare like periods on separate scales, then inspect both complete tables
   expect(container.querySelector('.trend-crosshair')).toBeNull();
 });
 
+test('the shared date survives focus moving between plots but not leaving the report', async () => {
+  const user = userEvent.setup();
+  const { container } = render(
+    <>
+      <StoredReport results={seriesPair()} />
+      <StoredReport results={seriesPair()} />
+    </>,
+  );
+  const plots = container.querySelectorAll<HTMLElement>('.trend-plot');
+  plots[0].focus();
+  await user.keyboard('{Home}{ArrowRight}');
+  // On touch the new date is selected before the previous plot loses focus.
+  await user.tab();
+  expect(plots[1]).toHaveFocus();
+  expect(container.querySelectorAll('.trend-crosshair')).toHaveLength(2);
+  await user.keyboard('{ArrowRight}');
+  expect(plots[0].parentElement!.querySelector('figcaption')).toHaveTextContent('48');
+  expect(plots[1].parentElement!.querySelector('figcaption')).toHaveTextContent('22,000.80');
+  await user.tab();
+  expect(container.querySelector('.trend-crosshair')).toBeNull();
+});
+
 test('each aligned table follows the other in time only, within its report', async () => {
   const user = userEvent.setup();
   render(<StoredReport results={seriesPair()} />);

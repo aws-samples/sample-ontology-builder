@@ -126,6 +126,11 @@ export const StoredReport = memo(function StoredReport({
         className="stored-report-grid"
         id={id}
         onScrollCapture={paired && table ? followDates : undefined}
+        onBlur={(event) => {
+          // A tap selects a point before the other plot blurs. Clear the shared
+          // date only when focus leaves this pair, including for another report.
+          if (charts && !event.currentTarget.contains(event.relatedTarget)) setAt(null);
+        }}
       >
         {results.map((question, index) => {
           const { answer } = question;

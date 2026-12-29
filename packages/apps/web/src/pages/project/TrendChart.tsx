@@ -187,7 +187,7 @@ export function TrendChart({
               }
             : undefined
         }
-        onBlur={() => setAt(null)}
+        onBlur={linked ? undefined : () => setAt(null)}
       >
         <canvas ref={canvas} className="trend-canvas" aria-hidden="true" />
         <div className="trend-axis" aria-hidden="true">
