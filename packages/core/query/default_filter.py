@@ -9,22 +9,23 @@ question names no game, and nothing here reads a term not so marked.
 A spec reading a table a default filter refers to, of a question naming no value of that column, is
 counted with the column held to those values (the definition table's scope.default_filter): the
 condition is added where the rows of that table are counted (the spec's conditions, the inner
-query's under `over`, a rows_in's or a during's own for the other table they read), and the plan
-compiles it as any condition; the spec keeps the term (QuerySpec.defaulted), which a note says
-(scope.default_filter). The question names a value when it has a condition on the column holding it
-to another value (one holding it to the default's own values is the asker's scope said again: the
-default still holds), a term or a value of the column its words say or its spec used, a breakdown by
-the column (or by the table the column joins to), or asks for all of them ("전체 고객", "every
-customer"). Then nothing is added: it asked for another scope, and the answer says the default was
-lifted (scope.default_filter_lifted), never silently. A breakdown is a level that counts (its
-measures) grouped by the column; a list of rows showing the column is no breakdown. All of another
-kind ("전체 지역", alike_tables.all_scopes: every member of a family of tables) is not all of the
-column's: the default still holds. Figures of several such tables aggregated apart (a family's
-members, each with its own column) are each held to their own table's share
-(plan/resolve._part_spec); a spec the plan refuses only with the default is never answered without
-it (answer.py: a later path, or a refusal that says so, scope.default_filter_unreached). A table
-read only for a number of each counted row (a price) is held where nothing else says whose those
-rows are, and no figure of other rows is read against theirs (_numbered).
+query's under `over`, those of rows elsewhere, of a during or of what the counted rows are near, for
+the other table they read), and the plan compiles it as any condition; the spec keeps the term
+(QuerySpec.defaulted), which a note says (scope.default_filter). The question names a value when it
+has a condition on the column holding it to another value (one holding it to the default's own
+values is the asker's scope said again: the default still holds), a term or a value of the column
+its words say or its spec used, a breakdown by the column (or by the table the column joins to), or
+asks for all of them ("전체 고객", "every customer"). Then nothing is added: it asked for another
+scope, and the answer says the default was lifted (scope.default_filter_lifted), never silently. A
+breakdown is a level that counts (its measures) grouped by the column; a list of rows showing the
+column is no breakdown. All of another kind ("전체 지역", alike_tables.all_scopes: every member of a
+family of tables) is not all of the column's: the default still holds. Figures of several such
+tables aggregated apart (a family's members, each with its own column) are each held to their own
+table's share (plan/resolve._part_spec); a spec the plan refuses only with the default is never
+answered without it (answer.py: a later path, or a refusal that says so,
+scope.default_filter_unreached). A table read only for a number of each counted row (a price) is
+held where nothing else says whose those rows are, and no figure of other rows is read against
+theirs (_numbered).
 
 A path writing its own SQL (Ontop, the model's SQL) is not rewritten here: SQL leaving a
 column the default holds unconditioned (unapplied_defaults; held to its values only
@@ -180,6 +181,13 @@ def _own(condition: Condition, ref: TermRef) -> bool:
         and condition.code_set is None
         and _values(condition) == sorted(ref.values)
     )
+
+
+def _reads(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
+    """The tables an answer of `spec` reads rows of: its figures', its groups' and its conditions'
+    (alike_tables._read), and those its rows are counted near (Near.target). Which table that is a
+    person's definition says, so it is none a question chooses among a family's."""
+    return {*_read(snapshot, spec, scope_refs=True), *(n.target for n in spec.near)}
 
 
 def _parents(snapshot: KnowledgeSnapshot, ref: TermRef) -> set[str]:
@@ -551,13 +559,13 @@ def _places(
     """Where in `written` (spec as JSON) the rows of the default's table are counted, with the
     path its condition is on there: the level that counts them (the spec, or its inner query),
     else each figure whose own conditions read the table, or whose number of each row does
-    (_numbered); each row elsewhere asked of a thing (_rows_elsewhere) and during of it. Of rows
-    the term says nothing of, those whose they are is said by a row of the table each belongs to
-    (RowsHaving.by) are its own: the plan holds no condition of that row there, so the question is
-    left to a later path that does, as any the default cannot reach. The one set of places a
-    default is both decided by and placed at (decided on what the spec reads and placed on its
-    levels only, a figure's own condition on the table would be noted scoped and counted
-    unscoped)."""
+    (_numbered); each row elsewhere asked of a thing (_rows_elsewhere), during of it, and the rows
+    the counted ones are near (Near.target). Of rows elsewhere the term says nothing of, those
+    whose they are is said by a row of the table each belongs to (RowsHaving.by) are its own: the
+    plan holds no condition of that row there, so the question is left to a later path that does,
+    as any the default cannot reach. The one set of places a default is both decided by and placed
+    at (decided on what the spec reads and placed on its levels only, a figure's own condition on
+    the table would be noted scoped and counted unscoped)."""
     found: list[tuple[dict[str, Any], list[str]]] = []
     level, at = (spec.over, written["over"]) if spec.over is not None else (spec, written)
     if level is not None and ref.table in _level_tables(snapshot, level):
@@ -577,6 +585,7 @@ def _places(
             found.append((r, []))
     if written.get("during") and written["during"].get("table") == ref.table:
         found.append((written["during"], []))
+    found += [(n, []) for n in written.get("near") or [] if n["target"] == ref.table]
     return found
 
 
@@ -636,7 +645,7 @@ def _decided(
     defaults = default_filters(snapshot)
     if not defaults or not spec.answerable:
         return []
-    read = set(_read(snapshot, spec, scope_refs=True))
+    read = _reads(snapshot, spec)
     decided = []
     for term, ref in defaults:
         if ref.table not in read or not _has_place(snapshot, spec, term, ref):
@@ -667,7 +676,7 @@ def _decided(
 def counted_without(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozenset[str]:
     """The default filters an answer's spec was counted without, on a table it reads: its
     question, or one before it that it edits, asked for another scope."""
-    read = set(_read(snapshot, spec, scope_refs=True))
+    read = _reads(snapshot, spec)
     return frozenset(
         term.term
         for term, ref in default_filters(snapshot)
@@ -711,7 +720,7 @@ def without_placed(
         if any((c.table, c.column) in own for m in figures for c in required(m.filters)):
             continue
         bare = without_default(spec, term)
-        read = _read(snapshot, bare, scope_refs=True)
+        read = _reads(snapshot, bare)
         if all(ref.table in read for t, ref in filters if t.term == term.term):
             spec = bare
     return spec
@@ -874,7 +883,7 @@ def uncovered_reads(
     (the uploads' figures every customer's, said beside them)."""
     defaults = kept_defaults(snapshot, question or "", spec, widened)
     kept = {term.term: term for term, _ in defaults}
-    read = set(_read(snapshot, spec, scope_refs=True))
+    read = _reads(snapshot, spec)
     return [
         (term, r)
         for term in kept.values()
@@ -1178,8 +1187,9 @@ def held_defaults(
 
 def without_default(spec: QuerySpec, term: TermKnowledge) -> QuerySpec:
     """`spec` without the conditions holding a column of `term` to its values, wherever
-    with_default_filters placed them (the spec's, its figures', its inner query's, a
-    rows_in's or a during's): the spec as its question reads with that default lifted."""
+    with_default_filters placed them (the spec's, its figures', its inner query's, those of rows
+    elsewhere, of a during or of what its rows are near): the spec as its question reads with that
+    default lifted."""
     refs = [r for r in term.refers if r.table and r.column and r.values]
 
     def own(condition: dict[str, Any]) -> bool:

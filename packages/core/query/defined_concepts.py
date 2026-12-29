@@ -72,6 +72,7 @@ from core.knowledge.model import (
 )
 from core.knowledge.sql import date_form
 from core.query.contradiction import unnamed
+from core.query.default_filter import without_default
 from core.query.defined_near import DefinitionTarget, Reading, realized
 from core.query.notes import Note, note
 from core.query.rules_unheld import KEPT_ID
@@ -610,6 +611,19 @@ def _unplaced(spec: QuerySpec) -> QuerySpec:
     return spec
 
 
+def _placed_near(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Near]:
+    """What definitions placed in `spec` its rows near before, by which a distance the person
+    answered is found again (defined_near): each as it is, and as its definition wrote it, without
+    the asker's scope the code has held the target's rows to since (default_filter)."""
+    if not spec.near:
+        return []
+    bare = spec
+    for term in snapshot.terms:
+        if term.term in spec.defaulted:
+            bare = without_default(bare, term)
+    return [n for s in (spec, bare) for n in s.near if n.defined is not None]
+
+
 def _placeable(filters: list[Condition | ConditionTree]) -> list[Condition]:
     """The filters a definition may have placed: its conditions alone, never a tree."""
     return [c for c in filters if isinstance(c, Condition)]
@@ -827,7 +841,7 @@ def with_definitions(
     ]
     if not found:
         return Defined(held if held != spec else spec, unlisted)
-    before = [n for n in spec.near if n.defined is not None]
+    before = _placed_near(snapshot, spec)
     spec = held
     said: list[Note] = list(unlisted)
     end = _end(spec, today)

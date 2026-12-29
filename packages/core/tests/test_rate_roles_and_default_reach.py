@@ -20,7 +20,7 @@ from core.knowledge.model import Concept, ConceptBinding, RoleBinding, TermRef
 from core.query.answer import answer
 from core.query.default_filter import uncovered, uncovered_reads, uncovered_tables
 from core.query.ratio_keys import counted_apart_ratio
-from core.query.spec import Condition, Derived, Measure, QuerySpec, StatedScope
+from core.query.spec import Condition, Derived, Measure, Near, QuerySpec, StatedScope
 from core.query.stated_scopes import reading
 
 # --- Rates against the role's outcomes -------------------------------------------------
@@ -169,6 +169,13 @@ def test_a_default_filter_s_unreached_column_is_asked_before_anything_is_counted
         }
     )
     assert uncovered_reads(data, joined, "티켓 수") == []
+    # Nor is it known which of them what is counted is near (Near.target).
+    of_devices = Measure(table=DEVICES, aggregation="count", label="n")
+    near = Near(table=DEVICES, target=TICKETS, within_m=100)
+    close = QuerySpec(answerable=True, measures=[of_devices], near=[near])
+    assert uncovered_reads(data, close, "디바이스 수") == [(found, ref)]
+    by_hand = near.model_copy(update={"filters": held.filters})
+    assert uncovered_reads(data, close.model_copy(update={"near": [by_hand]}), "디바이스 수") == []
     # A condition on another column holds nothing of it: still unknown.
     other = tickets.model_copy(
         update={"filters": [Condition(table=TICKETS, column="ticket_id", op="=", value="c-001")]}

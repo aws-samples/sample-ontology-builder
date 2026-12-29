@@ -22,7 +22,15 @@ import pytest
 
 from core.analysis.athena import QueryResult
 from core.knowledge.edit import EditError, TermAdd, TermUpdate, apply_change
-from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
+from core.knowledge.model import (
+    Concept,
+    ConceptBinding,
+    DefinitionCondition,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TermKnowledge,
+    TermRef,
+)
 from core.query.answer import answer
 from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
@@ -34,6 +42,7 @@ from core.query.default_filter import (
     with_default_filters,
     without_placed,
 )
+from core.query.defined_concepts import with_definitions
 from core.query.held import HeldDefinition
 from core.query.path import PathAnswer
 from core.query.plan import answer_rows, compile_plan
@@ -62,6 +71,8 @@ from core.query.spec_edit import SpecChange, SpecEdit
 from core.query.stated_scopes import reading
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_defined_near import HOMES, NEAR, STORES, brand, relation
+from test_defined_near import term as defined_by
 from test_held_answer import NoModel
 from test_held_things import term
 from test_query_semantics import _plain, _ran, column, join, loaded, on_duck, snapshot, table
@@ -148,9 +159,9 @@ def devices(*filters: Condition, **fields) -> QuerySpec:
     return QuerySpec(answerable=True, measures=[measure], filters=[SVC_X, *filters], **fields)
 
 
-def counted(known: KnowledgeSnapshot, spec: QuerySpec) -> list[tuple]:
+def counted(known: KnowledgeSnapshot, spec: QuerySpec, rows: dict = ROWS) -> list[tuple]:
     compiled = compile_plan(known, spec, today_is=T)
-    ran = [list(r) for r in _ran(loaded(known, ROWS), compiled.sql)]
+    ran = [list(r) for r in _ran(loaded(known, rows), compiled.sql)]
     own, _ = answer_rows(compiled, ran)
     return sorted(tuple(_plain(v) for v in r) for r in own)
 
@@ -467,11 +478,148 @@ def test_no_place_a_thing_s_rows_are_asked_at_is_left_to_every_customer(spec):
     assert without_placed(known, applied) == spec
 
 
-def test_the_rows_of_a_table_near_another_s_are_none_a_thing_has_elsewhere():
-    """What is near is said of the target's rows, which no column of the counted table is of."""
+# Homes near a store, as a person defines them (Near): each store is a customer's, no home is. Of
+# c-001 is the one beside h1 alone, of c-002 those beside h2 and h3; h4 is near none, and where h5
+# is nobody knows.
+A_HOME = {"table": "re.homes", "aggregation": "count", "label": "n"}
+DISTRICT = {"table": "re.homes", "column": "district", "label": "district"}
+OF_STORES = TermRef(table="re.stores", column="customer_id", values=["c-001"])
+OUR_STORES = Condition(table="re.stores", column="customer_id", op="=", value="c-001")
+OF_E, OF_S = ({"table": "re.stores", "column": "brand", "op": "=", "value": b} for b in "ES")
+PLACES = {
+    "re.homes": [
+        ("h1", 37.5, 127.0, "north"),
+        ("h2", 37.6, 127.0, "north"),
+        ("h3", 37.7, 127.0, "south"),
+        ("h4", 38.9, 127.0, "south"),
+        ("h5", None, 127.0, "south"),
+    ],
+    "re.stores": [
+        ("e1", "E", 37.5, 127.001, "c-001"),
+        ("e2", "E", 37.6, 127.001, "c-002"),
+        ("s3", "S", 37.7, 127.001, "c-002"),
+    ],
+}
+
+
+def homes_and_stores(*terms: TermKnowledge, label: str = "고객사") -> KnowledgeSnapshot:
+    whose = column("customer_id", "string", "identifier", label=label, values=["c-001", "c-002"])
+    homes = [*HOMES.columns, column("district", "string", "code", values=["north", "south"])]
+    tables = [
+        HOMES.model_copy(update={"columns": homes}),
+        STORES.model_copy(update={"columns": [*STORES.columns, whose]}),
+    ]
+    is_a_store = ConceptBinding(table="re.stores", columns=["store_id"], identity=True)
+    store = Concept(name="store", label="매장", bindings=[is_a_store])
+    known = snapshot(tables, relation_types=[NEAR], terms=list(terms))
+    return known.model_copy(update={"concepts": [store]})
+
+
+def of_homes(*near: dict, **said) -> QuerySpec:
+    close = [{"table": "re.homes", "target": "re.stores", "within_m": 500, **n} for n in near]
+    return QuerySpec.model_validate(
+        {"answerable": True, "measures": [A_HOME], "near": close, **said}
+    )
+
+
+@pytest.mark.parametrize(
+    ("near", "of_ours", "of_everyone"),
+    [
+        ([{}], 1, 3),
+        ([{"present": False}], 3, 1),
+        ([{"filters": [OF_E]}], 1, 2),
+        ([{"filters": [OF_S]}], 0, 1),
+        ([{}, {"filters": [OF_S], "present": False}], 1, 2),
+    ],
+    ids=["near one", "near none", "of a brand", "of a brand none of ours is", "two at once"],
+)
+def test_what_the_counted_rows_are_near_is_the_asker_s(near, of_ours, of_everyone):
+    """The homes near a store were those near any customer's, and the answer said nothing of it
+    (2026-12-29: what the counted rows are near was no table the spec was held to read)."""
+    known = homes_and_stores(ours(refers=[OF_STORES]))
+    spec, question = of_homes(*near), "매장이 가까운 집 수"
+    applied = with_default_filters(known, spec, question)
+    assert applied.defaulted == [OURS]
+    assert [n.filters[-1] for n in applied.near] == [OUR_STORES] * len(near)
+    assert counted(known, applied, PLACES) == [(of_ours,)]
+    assert counted(known, spec, PLACES) == [(of_everyone,)]
+    [said] = default_filter_notes(known, applied)
+    assert (said.code, said.params["values"]) == ("scope.default_filter", "c-001")
+    # Placed once however often, and taken off as it was placed.
+    assert with_default_filters(known, applied, question) == applied
+    assert without_placed(known, applied) == spec
+
+
+def test_what_the_counted_rows_are_near_is_the_asker_s_beside_their_own():
+    """Each table's rows by its own column, once: what is near is none a thing has elsewhere."""
     near = of_devices(near=[{"table": DEVICES, "target": TICKETS, "within_m": 100}])
     applied = with_default_filters(knowing(), near, "디바이스 수")
-    assert applied.filters == [OWN] and applied.near == near.near
+    assert applied.filters == [OWN] and [n.filters for n in applied.near] == [[OURS_THERE]]
+    # Of a default that names the counted rows' customer alone, only those are held.
+    alone = with_default_filters(ours_on(ours().refers[0]), near, "디바이스 수")
+    assert alone.filters == [OWN] and alone.near == near.near
+
+
+@pytest.mark.parametrize(
+    ("question", "scopes"),
+    [
+        ("c-002의 매장이 가까운 집 수", []),
+        ("전체 고객사의 매장이 가까운 집 수", [every("고객사", "전체 고객사")]),
+        ("homes near a store of any customer", [every("customer", "any customer")]),
+        ("우리 회사 제외 매장이 가까운 집 수", [left_out(OURS, "우리 회사 제외")]),
+    ],
+)
+def test_what_the_counted_rows_are_near_is_of_whom_the_question_says(question, scopes):
+    known, spec = homes_and_stores(ours(refers=[OF_STORES])), of_homes({}, scopes=scopes)
+    assert with_default_filters(known, spec, question) == spec
+    [said] = lifted_notes(known, spec, question)
+    assert said.code == "scope.default_filter_lifted"
+    assert counted_without(known, spec) == {OURS}
+    # A definition that names another's stores itself asks for theirs.
+    theirs = OUR_STORES.model_copy(update={"value": "c-002"}).model_dump()
+    of_theirs = of_homes({"filters": [theirs]})
+    assert with_default_filters(known, of_theirs, "매장이 가까운 집 수") == of_theirs
+
+
+UNSAID = {"value": None, "op": None}
+OF_ANY = relation("store", "concept", **UNSAID)
+OF_A_BRAND = relation("별마트", conditions=[brand("E")], **UNSAID)
+ITS_CUSTOMER = DefinitionCondition(table="re.stores", column="customer_id", op="=", value="c-001")
+OF_OURS = relation("우리 매장", conditions=[ITS_CUSTOMER], **UNSAID)
+OUR_BRAND = ours(refers=[TermRef(table="re.stores", column="brand", values=["E"])])
+OUR_BRAND.term = "우리 브랜드"
+
+
+@pytest.mark.parametrize(
+    ("near", "defaults"),
+    [
+        ([OF_ANY], [ours(refers=[OF_STORES])]),
+        ([OF_A_BRAND], [ours(refers=[OF_STORES])]),
+        ([OF_OURS], [ours(refers=[OF_STORES])]),
+        ([OF_A_BRAND, OF_ANY], [ours(refers=[OF_STORES])]),
+        ([OF_ANY], [ours(refers=[OF_STORES]), OUR_BRAND]),
+    ],
+    ids=["any store", "of a brand", "ours by the definition", "two distances", "two defaults"],
+)
+def test_a_distance_a_person_answered_is_not_asked_again_once_the_default_is_placed(near, defaults):
+    """A definition that says no distance asks one, and an answer kept has the distance of what the
+    definition names: a default the code placed there is none of the definition's."""
+    known = homes_and_stores(*defaults, defined_by("역세권", *near))
+    spec, question = of_homes(used_terms=["역세권"]), "역세권 집 수"
+    metres = [120.0, 500.0][: len(near)]
+    said = [
+        {"term": f"역세권 · {r.target} 근처", "meaning": f"{m:g}m"}
+        for r, m in zip(near, metres, strict=True)
+    ]
+    placed = with_definitions(known, spec, question, T, answered=said).spec
+    assert [(n.within_m, n.answered) for n in placed.near] == [(m, True) for m in metres]
+    kept = with_default_filters(known, placed, question)
+    assert all(OUR_STORES in n.filters for n in kept.near)
+    assert kept.defaulted == [t.term for t in defaults]
+    again = with_definitions(known, kept, question, T)
+    assert (again.asking, again.refused) == (None, None)
+    assert again.spec.near == placed.near
+    assert with_default_filters(known, again.spec, question) == kept
 
 
 @pytest.mark.parametrize(
@@ -2423,6 +2571,60 @@ def test_a_definition_the_default_was_placed_in_is_the_document_s_still_when_rea
     assert talk.ask(said["wide"], wide=True, **by_service) == (everyone_s, LIFTED, 1)
     [asked] = things_asked(talk.previous.spec)
     assert asked.filters == [] and tagged(talk.previous.spec) == [talk.watched.tag()]
+
+
+# A person's definition of the homes near a store, the default on the stores alone.
+OF_NEARBY = {
+    "ko": {
+        "word": "우리 고객사", "column": "고객사", "every": "모든 고객사", "term": "매장 생활권",
+        "first": "매장 생활권 집은 몇 채야?", "by": "지역별로는?", "wide": "모든 고객사로 보면?",
+        "sum": "지역 구분 없이 합치면?",
+    },
+    "en": {
+        "word": "our customer", "column": "customer", "every": "all customers",
+        "term": "store catchment", "first": "How many homes are in the store catchment?",
+        "by": "By district?", "wide": "And for all customers?",
+        "sum": "And without the districts?",
+    },
+    "ja": {
+        "word": "自社の顧客", "column": "顧客", "every": "すべての顧客", "term": "店舗生活圏",
+        "first": "店舗生活圏の家は何軒?", "by": "地区別では?", "wide": "すべての顧客では?",
+        "sum": "地区に分けずに合計すると?",
+    },
+}  # fmt: skip
+
+
+class _Nearby(_Talk):
+    """A conversation over the homes near a store, as a person defined them."""
+
+    rows = PLACES
+
+    def __init__(self, said: dict[str, str]):
+        its_word = ours(refers=[OF_STORES]).model_copy(update={"term": said["word"]})
+        nearby = defined_by(said["term"], relation("store", "concept"))
+        self.known = homes_and_stores(its_word, nearby, label=said["column"])
+        self.column, self.every = said["column"], said["every"]
+        self.previous: PreviousAnswer | None = None
+        self.shown: dict = {}
+
+
+@pytest.mark.parametrize("language", list(OF_NEARBY))
+def test_what_a_person_defines_by_what_is_near_is_the_asker_s_in_a_conversation(language):
+    said = OF_NEARBY[language]
+    talk = _Nearby(said)
+    nearby = {"measures": [A_HOME], "used_terms": [said["term"]]}
+    assert talk.ask(said["first"], **nearby) == ([["1"]], KEPT, 1)
+    assert talk.previous is not None and talk.previous.spec is not None
+    assert [n.filters for n in talk.previous.spec.near] == [[OUR_STORES]]
+    by_district = nearby | {"dimensions": [DISTRICT]}
+    assert talk.ask(said["by"], **by_district) == ([["north", "1"]], KEPT, 1)
+    # Its writer is shown none of what the code placed.
+    assert OUR_STORES.value not in str(talk.shown["previous_answer"]["spec"])
+    assert "defaulted" not in talk.shown["previous_answer"]["spec"]
+    of_everyone = [["north", "2"], ["south", "1"]]
+    assert talk.ask(said["wide"], wide=True, **by_district) == (of_everyone, LIFTED, 1)
+    # What is asked next of an answer of every customer is of them all still.
+    assert talk.ask(said["sum"], ("grain", "district"), **nearby) == ([["3"]], LIFTED, 1)
 
 
 # A default on a table the answer read only to break its figures down: a follow-up that asks for
