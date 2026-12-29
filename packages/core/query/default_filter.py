@@ -10,22 +10,23 @@ A spec reading a table a default filter refers to, of a question naming no value
 counted with the column held to those values (the definition table's scope.default_filter): the
 condition is added where the rows of that table are counted (the spec's conditions, the inner
 query's under `over`, those of rows elsewhere, of a during or of what the counted rows are near, for
-the other table they read), and the plan compiles it as any condition; the spec keeps the term
-(QuerySpec.defaulted), which a note says (scope.default_filter). The question names a value when it
-has a condition on the column holding it to another value (one holding it to the default's own
-values is the asker's scope said again: the default still holds), a term or a value of the column
-its words say or its spec used, a breakdown by the column (or by the table the column joins to), or
-asks for all of them ("전체 고객", "every customer"). Then nothing is added: it asked for another
-scope, and the answer says the default was lifted (scope.default_filter_lifted), never silently. A
-breakdown is a level that counts (its measures) grouped by the column; a list of rows showing the
-column is no breakdown. All of another kind ("전체 지역", alike_tables.all_scopes: every member of a
-family of tables) is not all of the column's: the default still holds. Figures of several such
-tables aggregated apart (a family's members, each with its own column) are each held to their own
-table's share (plan/resolve._part_spec); a spec the plan refuses only with the default is never
-answered without it (answer.py: a later path, or a refusal that says so,
-scope.default_filter_unreached). A table read only for a number of each counted row (a price) is
-held where nothing else says whose those rows are, and no figure of other rows is read against
-theirs (_numbered).
+the other table they read), or where rows with no column of its own to say whose they are are asked
+by the row of that table each names (the lines of the orders of June), and the plan compiles it as
+any condition (_places); the spec keeps the term (QuerySpec.defaulted), which a note says
+(scope.default_filter). The question names a value when it has a condition on the column holding it
+to another value (one holding it to the default's own values is the asker's scope said again: the
+default still holds), a term or a value of the column its words say or its spec used, a breakdown by
+the column (or by the table the column joins to), or asks for all of them ("전체 고객", "every
+customer"). Then nothing is added: it asked for another scope, and the answer says the default was
+lifted (scope.default_filter_lifted), never silently. A breakdown is a level that counts (its
+measures) grouped by the column; a list of rows showing the column is no breakdown. All of another
+kind ("전체 지역", alike_tables.all_scopes: every member of a family of tables) is not all of the
+column's: the default still holds. Figures of several such tables aggregated apart (a family's
+members, each with its own column) are each held to their own table's share
+(plan/resolve._part_spec); a spec the plan refuses only with the default is never answered without
+it (answer.py: a later path, or a refusal that says so, scope.default_filter_unreached). A table
+read only for a number of each counted row (a price) is held where nothing else says whose those
+rows are, and no figure of other rows is read against theirs (_numbered).
 
 A path writing its own SQL (Ontop, the model's SQL) is not rewritten here: SQL leaving a
 column the default holds unconditioned (unapplied_defaults; held to its values only
@@ -389,23 +390,27 @@ def _counts(metrics: dict[str, MetricKnowledge], m: Measure) -> tuple[str, str |
     return metric.table if metric else m.table or "", below.table if below else None
 
 
+def _counted_tables(metrics: dict[str, MetricKnowledge], level: QuerySpec | InnerQuery) -> set[str]:
+    """The tables whose own rows a query level counts, whatever it reads of the rows those name:
+    its figures' and their denominators', its funnel's, or those it lists."""
+    found = {table for m in level.measures for table in _counts(metrics, m) if table}
+    if isinstance(level, QuerySpec) and level.records_from is not None:
+        found.add(level.records_from.table)
+    if isinstance(level, QuerySpec) and level.funnel is not None:
+        found |= {level.funnel.table, *(s.table for s in level.funnel.steps if s.table)}
+    return (found or {d.table for d in level.dimensions}) - {"over"}
+
+
 def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
     """The tables whose rows a query level (the spec, or its inner query) counts: its
     figures' (and their denominators'), its breakdowns', its conditions', its funnel's and
-    the dates its during and windows read. One a figure's number of each row alone is read of
-    (measure.expression) counts none: _numbered."""
-    metrics = {m.id: m for m in snapshot.metrics}
-    found: set[str] = set()
-    for m in level.measures:
-        found |= {table for table in _counts(metrics, m) if table}
+    the dates its during and windows read. One read only by the row that each counted one names,
+    a date of it or what a label is told by, is none of them (_row_parts), nor is one a figure's
+    number of each row alone is read of (_numbered)."""
+    found = _counted_tables({m.id: m for m in snapshot.metrics}, level)
     found |= {d.table for d in level.dimensions}
     found |= {table for c in level.filters for table, _ in condition_columns(c)}
     if isinstance(level, QuerySpec):
-        if level.records_from is not None:
-            found.add(level.records_from.table)
-        if level.funnel is not None:
-            found.add(level.funnel.table)
-            found |= {s.table for s in level.funnel.steps if s.table}
         if level.during is not None:
             found.add(level.during.column.table)
         found |= {w.column.table for w in level.windows}
@@ -431,16 +436,21 @@ def _is_rows_in(written: dict[str, Any]) -> bool:
     return "having" in written
 
 
-def _rows_elsewhere(written: Any) -> list[dict[str, Any]]:
-    """Every row elsewhere a spec written as JSON asks of the thing a row is of (RowsIn), wherever
-    it stands: each rows_in (_rows_ins), and what a condition asks (ConditionTree.thing_rows),
-    alone or among others, of a figure, in a label or a case, of an inner query."""
+def _asked(written: Any) -> list[dict[str, Any]]:
+    """The rows elsewhere a part of a spec written as JSON asks of the thing a row is of (RowsIn),
+    none of those that such rows ask of in turn."""
     if isinstance(written, list):
-        return [r for child in written for r in _rows_elsewhere(child)]
+        return [r for child in written for r in _asked(child)]
     if not isinstance(written, dict):
         return []
-    own = [written] if _is_rows_in(written) else []
-    return own + [r for child in written.values() for r in _rows_elsewhere(child)]
+    return [written] if _is_rows_in(written) else _asked([*written.values()])
+
+
+def _rows_elsewhere(written: Any) -> list[dict[str, Any]]:
+    """Every row elsewhere a spec written as JSON asks of (_asked), wherever it stands: each
+    rows_in (_rows_ins), and what a condition asks (ConditionTree.thing_rows), alone or among
+    others, of a figure, in a label or a case, of an inner query, of other rows elsewhere."""
+    return [x for r in _asked(written) for x in [r, *_rows_elsewhere([*r.values()])]]
 
 
 def _paths_read(number: Any, table: str) -> list[list[str]]:
@@ -458,6 +468,40 @@ def _paths_read(number: Any, table: str) -> list[list[str]]:
     return [path for i, path in enumerate(found) if path not in found[:i]]
 
 
+def _row_of(table: str | None) -> dict[str, Any]:
+    """The row of `table` that a counted one names, said by the table alone: any column of it."""
+    return {"table": table, "column": "*"}
+
+
+def _paths_told(parts: Any, table: str) -> list[list[str]]:
+    """The paths on which `parts` of a spec written as JSON, asked of each row, read `table`: its
+    columns' (_paths_read), and those of the thing whose rows elsewhere they ask of
+    (RowsIn.subject) and of the date they are asked from (RowsIn.of)."""
+    asked = [[_row_of(r["subject"]), r["of"]] for r in _asked(parts)]
+    return _paths_read(parts, table) + _paths_read(asked, table)
+
+
+def _window_parts(windows: list[dict[str, Any] | None]) -> list[Any]:
+    """What windows written as JSON ask of each row: its own date, and the one they are counted
+    from, or the thing among whose rows that one is picked (Window.per)."""
+    told = [w for w in windows if w is not None]
+    return [
+        [w["column"], w["anchor"] if w["anchor_pick"] is None else _row_of(w["per"])] for w in told
+    ]
+
+
+def _row_parts(written: dict[str, Any], at: dict[str, Any]) -> list[Any]:
+    """What of a spec written as JSON says which rows its level that counts (`at`) counts, and what
+    group each is of, by another row than those the level counts (_level_tables): the date its
+    period is of, what a window or a during asks of each, what a label is chosen by, the thing whose
+    memberships a breakdown is by (Membership.entity), and whose rows elsewhere a breakdown, the
+    question or a condition of it asks of."""
+    groups = [[d["labels"], d["rows_in"], d.get("membership")] for d in at["dimensions"]]
+    lasting = _row_of((written["during"] or {}).get("per"))
+    dates = [written["period"], at["period"], _window_parts(at["windows"]), lasting]
+    return [dates, groups, at["rows_in"], at["filters"]]
+
+
 def _named_rows(snapshot: KnowledgeSnapshot, table: str, but: str) -> set[str]:
     """`table`, and the tables one row of it names a row of by the published joins (N:1),
     however far (a line's sale, and the sale's shop), none of them by way of `but`."""
@@ -467,6 +511,25 @@ def _named_rows(snapshot: KnowledgeSnapshot, table: str, but: str) -> set[str]:
         found |= new
         new = {j.parent_table for j in snapshot.joins if j.child_table in new} - found - {but}
     return found
+
+
+def _kept_by(level: QuerySpec | InnerQuery) -> set[str]:
+    """The tables whose rows the rows a query level counts are kept by: rows elsewhere it asks
+    that there be, and those of its during."""
+    kept = {r.table for r in level.rows_in if r.present}
+    if isinstance(level, QuerySpec) and level.during is not None:
+        kept.add(level.during.table)
+    return kept
+
+
+def _number(measure: dict[str, Any]) -> list[Any]:
+    """What the number a figure written as JSON takes of each row is worked out from: its
+    expression, and the two dates it is the time between, or the thing among whose rows one of them
+    is picked (DatePoint.per)."""
+    dates = [(measure["between"] or {}).get(end) for end in ("start", "end")]
+    return [measure["expression"]] + [
+        date if date["pick"] is None else _row_of(date["per"]) for date in dates if date
+    ]
 
 
 def _against(level: QuerySpec | InnerQuery) -> list[set[int]]:
@@ -491,9 +554,9 @@ def _numbered(
     """Where the default's table is read by the number figures compute on each row and nothing
     else (the price of the product a sale names), with the path it is read on; `at`: the level
     that counts, as JSON. Rows another table of the term says whose they are of are the asker's
-    by it, whoever owns what they name (its sale of a shared product): the sales themselves, the
-    lines each of a sale, whether the sales are read or not, and rows kept for theirs elsewhere
-    (rows_in, a figure's own or the question's, during). None is left out for the price's. Of
+    by it, whoever owns what they name (its sale of a shared product): the lines each of a sale,
+    whether the sales are read or not, and those a figure's own rows_in keeps for theirs (what
+    the level itself says so by, _places looks at). None is left out for the price's. Of
     rows the term says nothing else of, the ones naming a thing of the asker's are counted, alike
     by every figure of those rows (an amount and the count beside it), and by no figure of other
     rows: so not where one is read against theirs (an amount over the number of orders), whose two
@@ -501,11 +564,6 @@ def _numbered(
     asked over it averages and counts its rows, those of the other figures among them."""
     level: QuerySpec | InnerQuery = spec if spec.over is None else spec.over
     held = {r.table for t, r in default_filters(snapshot) if t.term == term.term}
-    kept = {r.table for r in level.rows_in if r.present}
-    if isinstance(level, QuerySpec) and level.during is not None:
-        kept.add(level.during.table)
-    if held & (_level_tables(snapshot, level) | kept):
-        return []
     metrics = {m.id: m for m in snapshot.metrics}
     sides = {
         i: _counts(metrics, m)
@@ -518,8 +576,7 @@ def _numbered(
     read = {
         i: paths
         for i in sides
-        if i not in told
-        and (paths := _paths_read(at["measures"][i].get("expression"), ref.table or ""))
+        if i not in told and (paths := _paths_read(_number(at["measures"][i]), ref.table or ""))
     }
     on: dict[int, list[list[str]]] = {}
     for table in dict.fromkeys(sides[i][0] for i in read):
@@ -556,33 +613,44 @@ def _places(
     term: TermKnowledge,
     ref: TermRef,
 ) -> list[tuple[dict[str, Any], list[str]]]:
-    """Where in `written` (spec as JSON) the rows of the default's table are counted, with the
-    path its condition is on there: the level that counts them (the spec, or its inner query),
-    else each figure whose own conditions read the table, or whose number of each row does
-    (_numbered); each row elsewhere asked of a thing (_rows_elsewhere), during of it, and the rows
-    the counted ones are near (Near.target). Of rows elsewhere the term says nothing of, those
-    whose they are is said by a row of the table each belongs to (RowsHaving.by) are its own: the
-    plan holds no condition of that row there, so the question is left to a later path that does,
-    as any the default cannot reach. The one set of places a default is both decided by and placed
-    at (decided on what the spec reads and placed on its levels only, a figure's own condition on
-    the table would be noted scoped and counted unscoped)."""
+    """Where in `written` (spec as JSON) the default holds, with the path its condition is on
+    there: the level (the spec, or its inner query) that counts rows of its table; each row
+    elsewhere asked of a thing (_rows_elsewhere), during of it, and the rows the counted ones are
+    near (Near.target). Rows whose own table the term says nothing of are its own by the row of its
+    table that each names, wherever that row is read (_paths_told): the level's by what it asks of
+    every row (_row_parts), a figure's by its own conditions, rows elsewhere and window or by its
+    number of each row (_numbered), rows elsewhere by theirs. The plan holds no condition of such a
+    row on rows elsewhere, so that question is left to a later path that does, as any the default
+    cannot reach. The one set of places a default is both decided by and placed at (decided on what
+    the spec reads and placed on its levels only, a figure's own condition on the table would be
+    noted scoped and counted unscoped)."""
     found: list[tuple[dict[str, Any], list[str]]] = []
-    level, at = (spec.over, written["over"]) if spec.over is not None else (spec, written)
-    if level is not None and ref.table in _level_tables(snapshot, level):
+    table = ref.table or ""
+    level: QuerySpec | InnerQuery = spec if spec.over is None else spec.over
+    at = written if spec.over is None else written["over"]
+    held = {r.table or "" for t, r in default_filters(snapshot) if t.term == term.term}
+    parts = _row_parts(written, at)
+    metrics = {m.id: m for m in snapshot.metrics}
+    if table in (tables := _level_tables(snapshot, level)):
         found.append((at, []))
-    elif level is not None:
-        found += _numbered(snapshot, spec, at, term, ref)
+    elif not _counted_tables(metrics, level) <= held and (paths := _paths_told(parts, table)):
+        found += [(at, path) for path in paths]
+    else:
+        said = held & (tables | _kept_by(level))
+        found += [] if said else _numbered(snapshot, spec, at, term, ref)
         if not any(where is at for where, _ in found):
-            found += [
-                (own, [])
-                for own, m in zip(at["measures"], level.measures, strict=True)
-                if any(table == ref.table for c in m.filters for table, _ in condition_columns(c))
-            ]
-    held = {r.table for t, r in default_filters(snapshot) if t.term == term.term}
+            for own, m in zip(at["measures"], level.measures, strict=True):
+                if any(t == table for c in m.filters for t, _ in condition_columns(c)):
+                    found.append((own, []))
+                elif _counts(metrics, m)[0] not in held:
+                    of_it = [own["filters"], own["rows_in"], _window_parts([own["window"]])]
+                    found += [(own, path) for path in _paths_told(of_it, table)]
     for r in _rows_elsewhere(written):
-        whose = ((r["having"] or {}).get("by") or {}).get("table")
-        if r["table"] == ref.table or (whose == ref.table and r["table"] not in held):
+        if r["table"] == table:
             found.append((r, []))
+        elif r["table"] not in held:
+            of_them = [r["filters"], r.get("kept"), r["having"], r["period"]]
+            found += [(r, path) for path in _paths_told(of_them, table)]
     if written.get("during") and written["during"].get("table") == ref.table:
         found.append((written["during"], []))
     found += [(n, []) for n in written.get("near") or [] if n["target"] == ref.table]
@@ -703,6 +771,17 @@ def left_behind(
     return [(term, ref) for term, ref in counted if term.term in kept and ref.table in named]
 
 
+def _placed_by_code(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, bare: QuerySpec, term: TermKnowledge
+) -> bool:
+    """Whether `spec` is what the code makes of `bare`, the same without the term's conditions."""
+    placed = bare
+    for t, ref in default_filters(snapshot):
+        if t.term == term.term:
+            placed = _placed(snapshot, placed, t, ref, bare)
+    return placed.model_copy(update={"defaulted": spec.defaulted}) == spec
+
+
 def without_placed(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, but: Collection[str] = ()
 ) -> QuerySpec:
@@ -710,16 +789,17 @@ def without_placed(
     writer wrote it, and as the writer of the question after it is shown it. The code places them
     on every question that keeps them. Shown as one of the spec's own, one was copied into "and
     for all regions?", which counted one region and said that it had not. A default whose column
-    a figure holds by a condition of its own ("the share of Seoul") is left as it is, and so is
-    one on a table that nothing else of the spec reads: the code places none there, its writer
-    did. `but`: terms left as they are."""
+    a figure holds by a condition of its own ("the share of Seoul"), one the code does not place
+    there, is left as it is, and so is one on a table that nothing else of the spec reads: its
+    writer placed it. `but`: terms left as they are."""
     filters = placed_refs(snapshot, spec)
     for term in {t.term: t for t, _ in filters if t.term not in but}.values():
+        bare = without_default(spec, term)
         own = {(r.table, r.column) for r in term.refers}
         figures = [*spec.measures, *(spec.over.measures if spec.over else ())]
-        if any((c.table, c.column) in own for m in figures for c in required(m.filters)):
+        held = any((c.table, c.column) in own for m in figures for c in required(m.filters))
+        if held and not _placed_by_code(snapshot, spec, bare, term):
             continue
-        bare = without_default(spec, term)
         read = _reads(snapshot, bare)
         if all(ref.table in read for t, ref in filters if t.term == term.term):
             spec = bare

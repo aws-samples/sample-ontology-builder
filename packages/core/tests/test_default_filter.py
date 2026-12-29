@@ -75,6 +75,11 @@ from test_defined_near import HOMES, NEAR, STORES, brand, relation
 from test_defined_near import term as defined_by
 from test_held_answer import NoModel
 from test_held_things import term
+from test_plan_membership import E as THINGS
+from test_plan_membership import asked as by_memberships
+from test_plan_membership import counts as of_each
+from test_plan_membership import ran as counted_by_memberships
+from test_plan_membership import world as with_memberships
 from test_query_semantics import _plain, _ran, column, join, loaded, on_duck, snapshot, table
 from test_spec_edit import Edits
 
@@ -476,6 +481,382 @@ def test_no_place_a_thing_s_rows_are_asked_at_is_left_to_every_customer(spec):
     assert asked.filters == [OURS_THERE] and applied.defaulted == [OURS]
     assert with_default_filters(known, applied, "디바이스 수") == applied
     assert without_placed(known, applied) == spec
+
+
+# The lines of orders: whose a line is its order alone says. Of c-001 are o1 (June, done) and o2
+# (July, open), of c-002 o3 (June, done) and o4 (July, open); o1, o3 and o4 have a note.
+ORDER, LINE, NOTE = "sales.orders", "sales.lines", "sales.notes"
+THEIR_ORDERS = TermRef(table=ORDER, column="customer_id", values=["c-001"])
+OUR_ORDER = {"table": ORDER, "column": "customer_id", "op": "=", "value": "c-001"}
+ORDER_ROWS = {
+    ORDER: [
+        ("o1", "c-001", date(2026, 6, 1), "done", 10.0),
+        ("o2", "c-001", date(2026, 7, 1), "open", 20.0),
+        ("o3", "c-002", date(2026, 6, 2), "done", 30.0),
+        ("o4", "c-002", date(2026, 7, 2), "open", 40.0),
+    ],
+    LINE: [
+        ("l1", "o1", "o3", "p", 1.0, date(2026, 6, 4)),
+        ("l2", "o1", "o3", "q", 2.0, date(2026, 6, 9)),
+        ("l3", "o2", "o4", "p", 3.0, date(2026, 7, 3)),
+        ("l4", "o3", "o1", "p", 4.0, date(2026, 6, 3)),
+        ("l5", "o3", "o1", "q", 5.0, date(2026, 6, 9)),
+        ("l6", "o4", "o2", "q", 6.0, date(2026, 7, 5)),
+    ],
+    NOTE: [
+        ("n1", "o1", "c-001", date(2026, 6, 4)),
+        ("n2", "o3", "c-002", date(2026, 6, 5)),
+        ("n3", "o4", "c-002", date(2026, 8, 1)),
+    ],
+}
+
+
+# Notes say whose they are themselves: c-001 has one on an order of c-002's too.
+THEIR_NOTES = TermRef(table=NOTE, column="customer_id", values=["c-001"])
+MORE_NOTED = [*ORDER_ROWS[NOTE], ("n4", "o3", "c-001", date(2026, 6, 6))]
+# The relation by which a line names the order it was moved to, where the catalog knows two.
+MOVED = f"{LINE}->{ORDER}=moved"
+
+
+def orders_and_lines(
+    *terms: TermKnowledge, twice: bool = False, label: str = "고객사"
+) -> KnowledgeSnapshot:
+    """`twice`: a line names an order by either of two relations."""
+    whose = column("customer_id", "string", "identifier", label=label, values=["c-001", "c-002"])
+    orders = [
+        column("order_id", "string", "identifier"),
+        whose,
+        column("ordered_at", "date", "time"),
+        column("status", "string", "code", values=["done", "open"]),
+        column("amount", "double", "measure"),
+    ]
+    lines = [
+        column("line_id", "string", "identifier"),
+        column("order_id", "string", "identifier"),
+        column("moved_to", "string", "identifier"),
+        column("product", "string", "code"),
+        column("qty", "double", "measure"),
+        column("shipped_at", "date", "time"),
+    ]
+    notes = [
+        column("note_id", "string", "identifier"),
+        column("order_id", "string", "identifier"),
+        column("customer_id", "string", "identifier", label=label),
+        column("noted_at", "date", "time"),
+    ]
+    tables = [
+        table(name, columns, key_columns=[columns[0].name], key_verified=True)
+        for name, columns in ((ORDER, orders), (LINE, lines), (NOTE, notes))
+    ]
+    joins = [join(LINE, ORDER, ("order_id", "order_id")), join(NOTE, ORDER, ("order_id",) * 2)]
+    if twice:
+        moved = join(LINE, ORDER, ("moved_to", "order_id"))
+        joins.append(moved.model_copy(update={"id": MOVED}))
+    return snapshot(tables, joins, terms=list(terms) or [ours(refers=[THEIR_ORDERS])])
+
+
+A_LINE = {"table": LINE, "aggregation": "count", "label": "n"}
+OF_QTY = {"table": LINE, "aggregation": "sum", "column": "qty", "label": "q"}
+ORDERED, SHIPPED = (
+    {"table": ORDER, "column": "ordered_at"},
+    {"table": LINE, "column": "shipped_at"},
+)
+ORDERED_IN_JUNE = {"start": "2026-06-01", "end": "2026-06-30", "column": ORDERED}
+DAYS_OF_JUNE = [
+    ORDERED | {"op": ">=", "value": "2026-06-01"},
+    ORDERED | {"op": "<", "value": "2026-07-01"},
+]
+IS_DONE = {"table": ORDER, "column": "status", "op": "=", "value": "done"}
+NOTED = {"table": NOTE, "subject": ORDER, "within": "ever"}
+SOON_NOTED = {"table": NOTE, "date": "noted_at", "of": ORDERED, "start_days": 0, "end_days": 5}
+SOON_SHIPPED = {"column": SHIPPED, "anchor": ORDERED, "end_days": 4}
+JUST_ORDERED = {"column": ORDERED, "anchor": SHIPPED, "start_days": -3, "end_days": 1}
+# Within days of the first note of its order: the order is said by its table alone.
+FIRST_NOTE = {"table": NOTE, "column": "noted_at", "pick": "earliest", "per": ORDER}
+SHIPPED_AS_NOTED = {
+    "column": SHIPPED,
+    "anchor": {"table": NOTE, "column": "noted_at"},
+    "anchor_pick": "earliest",
+    "per": ORDER,
+    "end_days": 5,
+}
+A_PRODUCT = {"table": LINE, "column": "product", "label": "p"}
+NO_PRODUCT = {"table": LINE, "column": "product", "op": "=", "value": "z"}
+DAYS_TO_SHIP = {
+    "table": LINE,
+    "aggregation": "max",
+    "label": "d",
+    "between": {"start": ORDERED, "end": SHIPPED},
+}
+
+
+def lines_of(**said) -> QuerySpec:
+    return QuerySpec.model_validate({"answerable": True, "measures": [A_LINE], **said})
+
+
+def classed(when: dict) -> dict:
+    labels = {"branches": [{"label": "with", "when": when}], "otherwise": "without"}
+    return {"table": LINE, "label": "class", "labels": labels}
+
+
+def each_product(**said) -> QuerySpec:
+    """The quantity of each product, as `said`, and what they come to."""
+    inner = {"measures": [OF_QTY], "dimensions": [A_PRODUCT], **said}
+    return lines_of(over=inner, measures=[{**OF_QTY, "table": "over", "column": "m0"}])
+
+
+NAMED_BY_A_LINE: dict[str, tuple[QuerySpec, list, list]] = {
+    "the period's date": (lines_of(period=ORDERED_IN_JUNE), [(2,)], [(4,)]),
+    "its days as conditions": (lines_of(filters=DAYS_OF_JUNE), [(2,)], [(4,)]),
+    "a list's": (
+        lines_of(
+            measures=[],
+            dimensions=[{"table": LINE, "column": "line_id", "label": "line"}],
+            period=ORDERED_IN_JUNE,
+        ),
+        [("l1",), ("l2",)],
+        [("l1",), ("l2",), ("l4",), ("l5",)],
+    ),
+    "a label's column": (
+        lines_of(dimensions=[classed(IS_DONE)]),
+        [("with", 2), ("without", 1)],
+        [("with", 4), ("without", 2)],
+    ),
+    "whose rows elsewhere a label asks of": (
+        lines_of(dimensions=[classed({"thing_rows": NOTED})]),
+        [("with", 2), ("without", 1)],
+        [("with", 5), ("without", 1)],
+    ),
+    "whose rows elsewhere are asked": (lines_of(rows_in=[NOTED]), [(2,)], [(5,)]),
+    "whose rows elsewhere are none": (
+        lines_of(rows_in=[NOTED | {"present": False}]),
+        [(1,)],
+        [(1,)],
+    ),
+    "whose rows elsewhere a condition asks of": (
+        lines_of(filters=[{"any_of": [{"thing_rows": NOTED}, NO_PRODUCT]}]),
+        [(2,)],
+        [(5,)],
+    ),
+    "the date rows elsewhere are asked from": (lines_of(rows_in=[SOON_NOTED]), [(2,)], [(4,)]),
+    "a breakdown's rows elsewhere": (
+        lines_of(dimensions=[{"table": NOTE, "label": "noted", "rows_in": NOTED}]),
+        [("없음", 1), ("있음", 2)],
+        [("없음", 1), ("있음", 5)],
+    ),
+    "the date a window starts from": (lines_of(windows=[SOON_SHIPPED]), [(2,)], [(4,)]),
+    "a window's own date": (lines_of(windows=[JUST_ORDERED]), [(2,)], [(4,)]),
+    "whose rows a window starts from": (lines_of(windows=[SHIPPED_AS_NOTED]), [(1,)], [(2,)]),
+    "the date a time is counted from": (lines_of(measures=[DAYS_TO_SHIP]), [(8.0,)], [(8.0,)]),
+    "whose rows a time is counted from": (
+        lines_of(
+            measures=[
+                DAYS_TO_SHIP
+                | {"aggregation": "min", "between": {"start": FIRST_NOTE, "end": SHIPPED}}
+            ]
+        ),
+        [(0,)],
+        [(-27,)],
+    ),
+    "the date a time is counted to": (
+        lines_of(measures=[DAYS_TO_SHIP | {"between": {"start": SHIPPED, "end": ORDERED}}]),
+        [(-2,)],
+        [(-1,)],
+    ),
+    "that time beside a count": (
+        lines_of(measures=[A_LINE, DAYS_TO_SHIP | {"aggregation": "sum"}]),
+        [(3, 13.0)],
+        [(6, 24.0)],
+    ),
+    "a figure's own rows elsewhere": (
+        lines_of(measures=[A_LINE | {"rows_in": [NOTED]}]),
+        [(2,)],
+        [(5,)],
+    ),
+    "a figure's own window": (
+        lines_of(measures=[A_LINE | {"window": SOON_SHIPPED}]),
+        [(2,)],
+        [(4,)],
+    ),
+    "a figure's own window of that date": (
+        lines_of(measures=[A_LINE | {"window": JUST_ORDERED}]),
+        [(2,)],
+        [(4,)],
+    ),
+    "a figure's own window from its rows": (
+        lines_of(measures=[A_LINE | {"window": SHIPPED_AS_NOTED}]),
+        [(1,)],
+        [(2,)],
+    ),
+    "a figure's own condition's": (
+        lines_of(measures=[A_LINE | {"filters": [{"none_of": [{"thing_rows": NOTED}]}]}]),
+        [(1,)],
+        [(1,)],
+    ),
+    "an inner query's by the period": (
+        each_product().model_copy(update={"period": lines_of(period=ORDERED_IN_JUNE).period}),
+        [(3.0,)],
+        [(12.0,)],
+    ),
+    "an inner query's own period": (each_product(period=ORDERED_IN_JUNE), [(3.0,)], [(12.0,)]),
+    "an inner query's window": (each_product(windows=[SOON_SHIPPED]), [(4.0,)], [(14.0,)]),
+    "an inner query's window of that date": (
+        each_product(windows=[JUST_ORDERED]),
+        [(4.0,)],
+        [(14.0,)],
+    ),
+    "an inner query's rows elsewhere": (each_product(rows_in=[NOTED]), [(3.0,)], [(18.0,)]),
+}
+
+
+@pytest.mark.parametrize("read", list(NAMED_BY_A_LINE))
+def test_a_row_of_no_customer_is_the_asker_s_by_the_row_it_names_wherever_that_is_read(read):
+    """The lines ordered in June were those of every customer's orders, and the answer said nothing
+    of it (2026-12-29: of what reads a line's order, a column that filters the lines or breaks them
+    down was a place, and a date, a label or whose notes are asked of was none)."""
+    spec, of_ours, of_everyone = NAMED_BY_A_LINE[read]
+    known, question = orders_and_lines(), "줄은 몇 개야?"
+    applied = with_default_filters(known, spec, question)
+    assert applied.defaulted == [OURS]
+    assert counted(known, applied, ORDER_ROWS) == of_ours
+    assert counted(known, spec, ORDER_ROWS) == of_everyone
+    [said] = default_filter_notes(known, applied)
+    assert (said.code, said.params["values"]) == ("scope.default_filter", "c-001")
+    assert with_default_filters(known, applied, question) == applied
+    assert without_placed(known, applied) == spec
+    assert counted_without(known, spec) == {OURS}
+
+
+def test_the_asker_s_scope_is_taken_off_wherever_among_the_conditions_it_stands():
+    """An answer's condition written after the scope's: what is asked next is shown it alone."""
+    known = orders_and_lines()
+    of_product = Condition(table=LINE, column="product", op="=", value="p")
+    spec = lines_of(filters=[OUR_ORDER, of_product], period=ORDERED_IN_JUNE, defaulted=[OURS])
+    assert without_placed(known, spec) == lines_of(filters=[of_product], period=ORDERED_IN_JUNE)
+
+
+def test_a_row_is_the_asker_s_by_the_one_it_names_on_the_relation_that_is_read():
+    known = orders_and_lines(twice=True)
+    moved_on = ORDERED | {"via": [MOVED]}
+    moved = ORDERED_IN_JUNE | {"column": moved_on}
+    applied = with_default_filters(known, lines_of(period=moved), "줄은 몇 개야?")
+    assert [(c.table, c.via) for c in applied.filters] == [(ORDER, [MOVED])]
+    # l4 and l5 were moved to c-001's order of June.
+    assert counted(known, applied, ORDER_ROWS) == [(2,)]
+    # A figure's own window by it holds that figure's rows by it, l5 a day past the window.
+    soon = A_LINE | {"label": "soon", "window": SOON_SHIPPED | {"anchor": moved_on}}
+    one = with_default_filters(known, lines_of(measures=[A_LINE, soon]), "줄은 몇 개야?")
+    assert [(c.table, c.via) for c in one.measures[1].filters] == [(ORDER, [MOVED])]
+    assert counted(known, one, ORDER_ROWS)[0][1] == 1
+    # Read by both, it is theirs by both: l7 alone was theirs before it was moved to one of theirs.
+    first = classed(IS_DONE | {"via": [f"{LINE}->{ORDER}"]})
+    both = with_default_filters(known, lines_of(period=moved, dimensions=[first]), "줄은 몇 개야?")
+    assert [c.via for c in both.filters] == [[MOVED], [f"{LINE}->{ORDER}"]]
+    l7 = ("l7", "o2", "o1", "p", 7.0, date(2026, 7, 8))
+    assert counted(known, both, ORDER_ROWS | {LINE: [*ORDER_ROWS[LINE], l7]}) == [("without", 1)]
+
+
+def test_a_row_counted_while_another_of_its_thing_s_lasts_is_the_asker_s_by_that_thing():
+    """Lines shipped on a day their order was noted on: whose the order is says whose they are."""
+    on_the_day = {"table": NOTE, "start": "noted_at", "end": "noted_at", "per": ORDER}
+    known, spec = orders_and_lines(), lines_of(during=on_the_day | {"column": SHIPPED})
+    applied = with_default_filters(known, spec, "줄은 몇 개야?")
+    assert [c.table for c in applied.filters] == [ORDER]
+    again = ("n5", "o3", "c-002", date(2026, 6, 9))
+    rows = ORDER_ROWS | {NOTE: [*ORDER_ROWS[NOTE], again]}
+    assert counted(known, applied, rows) == [(1,)] and counted(known, spec, rows) == [(2,)]
+
+
+def test_what_a_breakdown_by_memberships_counts_is_the_asker_s_by_the_thing_it_is_of():
+    """Facts by the categories of the thing each is of: two of e1's, in both, and e2's in one."""
+    of_e1 = TermRef(table=THINGS, column="alias", values=["alias-one"])
+    known = with_memberships().model_copy(update={"terms": [ours(refers=[of_e1])]})
+    applied = with_default_filters(known, by_memberships(), "분류별로 몇 건이야?")
+    assert [(c.table, c.via) for c in applied.filters] == [
+        (THINGS, by_memberships().dimensions[0].membership.entity.via)
+    ]
+    assert of_each(counted_by_memberships(known, applied)[1]) == {"a": 2, "b": 2}
+    assert of_each(counted_by_memberships(known, by_memberships())[1]) == {"a": 3, "b": 2}
+
+
+def test_a_funnel_s_rows_are_the_asker_s():
+    """The orders noted, and noted again: o3 is by both customers, and by each once."""
+    funnel = {"table": NOTE, "subject": "order_id", "time": "noted_at"}
+    funnel["steps"] = [{"label": "noted"}, {"label": "again"}]
+    known, spec = orders_and_lines(ours(refers=[THEIR_NOTES])), lines_of(measures=[], funnel=funnel)
+    applied = with_default_filters(known, spec, "메모가 두 번 달린 주문은?")
+    assert [c.table for c in applied.filters] == [NOTE]
+    rows = ORDER_ROWS | {NOTE: MORE_NOTED}
+    assert [n for _, _, n, _ in counted(known, applied, rows)] == [2, 0]
+    assert [n for _, _, n, _ in counted(known, spec, rows)] == [3, 1]
+
+
+def test_a_row_whose_own_table_says_whose_it_is_is_held_by_that_alone():
+    """c-001's ticket on whatever device is its ticket, by the class of the device too."""
+    of_svc_x = {"table": DEVICES, "column": "service", "op": "=", "value": "svc-x"}
+    label = classed(of_svc_x) | {"table": TICKETS}
+    a_ticket = A_DEVICE | {"table": TICKETS}
+    applied = with_default_filters(
+        knowing(), of_devices(measures=[a_ticket], dimensions=[label]), "티켓 수"
+    )
+    assert applied.filters == [OURS_THERE]
+    # And in a figure's own window from its order's date.
+    known = orders_and_lines(ours(refers=[THEIR_ORDERS, THEIR_NOTES]))
+    soon = {"column": {"table": NOTE, "column": "noted_at"}, "anchor": ORDERED, "end_days": 5}
+    spec = lines_of(measures=[A_LINE | {"table": NOTE, "window": soon}])
+    applied = with_default_filters(known, spec, "메모는 몇 개야?")
+    assert [c.table for c in applied.filters] == [NOTE] and applied.measures == spec.measures
+    # Broken down by a row that is no one's, it is theirs by its own column alone still.
+    tag = [column("note_id", "string", "identifier"), column("word", "string", "code")]
+    tags = table("sales.tags", tag, key_columns=["note_id"], key_verified=True)
+    tagged = {"tables": [*known.tables, tags]}
+    tagged["joins"] = [*known.joins, join(NOTE, "sales.tags", ("note_id", "note_id"))]
+    by_word = {"table": "sales.tags", "column": "word", "label": "word"}
+    known, a_note = known.model_copy(update=tagged), A_LINE | {"table": NOTE}
+    spec = lines_of(measures=[a_note], dimensions=[by_word], period=ORDERED_IN_JUNE)
+    applied = with_default_filters(known, spec, "메모는 몇 개야?")
+    assert [c.table for c in applied.filters] == [NOTE]
+    rows = ORDER_ROWS | {NOTE: MORE_NOTED, "sales.tags": [("n1", "x"), ("n2", "x"), ("n4", "y")]}
+    assert counted(known, applied, rows) == [("x", 1), ("y", 1)]
+
+
+@pytest.mark.parametrize(("present", "of_ours"), [(True, 2), (False, 1)])
+def test_a_row_is_whose_the_one_it_names_is_beside_rows_elsewhere_that_say_whose_they_are(
+    present, of_ours
+):
+    """The lines of c-002's order are none of c-001's, whoever's the notes on it are."""
+    known = orders_and_lines(ours(refers=[THEIR_ORDERS, THEIR_NOTES]))
+    asked = lines_of(rows_in=[NOTED | {"present": present}])
+    applied = with_default_filters(known, asked, "줄은 몇 개야?")
+    assert [c.table for c in applied.filters] == [ORDER]
+    assert [c.table for c in applied.rows_in[0].filters] == [NOTE]
+    assert counted(known, applied, ORDER_ROWS | {NOTE: MORE_NOTED}) == [(of_ours,)]
+
+
+def test_figures_of_rows_of_a_customer_and_of_none_are_each_the_asker_s_by_what_says_so():
+    """Of the orders of June: the lines of c-001's order, and every note of c-001's."""
+    known = orders_and_lines(ours(refers=[THEIR_ORDERS, THEIR_NOTES]))
+    spec = lines_of(measures=[A_LINE, A_LINE | {"table": NOTE}], period=ORDERED_IN_JUNE)
+    applied = with_default_filters(known, spec, "줄과 메모는 몇 개야?")
+    assert [c.table for c in applied.filters] == [ORDER, NOTE]
+    assert counted(known, applied, ORDER_ROWS | {NOTE: MORE_NOTED}) == [(2, 2)]
+    assert counted(known, spec, ORDER_ROWS | {NOTE: MORE_NOTED}) == [(4, 3)]
+
+
+@pytest.mark.parametrize(
+    ("question", "scopes"),
+    [
+        ("c-002의 6월 줄 수", []),
+        ("전체 고객사의 6월 줄 수", [every("고객사", "전체 고객사")]),
+        ("lines ordered in June, of all customers", [every("customers", "all customers")]),
+        ("우리 회사 제외 6월 줄 수", [left_out(OURS, "우리 회사 제외")]),
+    ],
+)
+def test_a_row_of_no_customer_is_of_whom_the_question_says(question, scopes):
+    known, spec = orders_and_lines(), lines_of(period=ORDERED_IN_JUNE, scopes=scopes)
+    assert with_default_filters(known, spec, question) == spec
+    [said] = lifted_notes(known, spec, question)
+    assert said.code == "scope.default_filter_lifted"
 
 
 # Homes near a store, as a person defines them (Near): each store is a customer's, no home is. Of
@@ -2089,8 +2470,113 @@ def test_other_rows_beside_them_are_counted_as_they_are_alone():
     assert rows == [(30, 1)]
 
 
+OF_ONE = {"table": SALES, "column": "qty", "op": ">=", "value": "1"}
+SOME_SOLD = {"aggregation": "made", **SOME}
+
+
+OF_SOME = {"aggregation": "count", "filters": [OF_ONE]}
+ITS_QTY = {"aggregation": "sum", "expression": {"column": {"table": SALES, "column": "qty"}}}
+ITS_SALE = [f"{LINES}->{SALES}"]
+
+
+@pytest.mark.parametrize(
+    ("asked", "via"),
+    [
+        ({"having": SOME_SOLD | {"figures": [OF_SOME]}}, []),
+        ({"having": SOME_SOLD | {"figures": [ITS_QTY]}}, []),
+        ({"filters": [OF_ONE | {"via": ITS_SALE}]}, ITS_SALE),
+        ({"kept": [{"any_of": [OF_ONE]}]}, []),
+    ],
+    ids=["a figure's condition", "a figure's number", "a condition", "one of several"],
+)
+def test_what_rows_elsewhere_read_of_the_row_each_is_of_is_not_left_to_every_customer(asked, via):
+    """Goods with a line of a sale of one or more: whose the lines are their sales alone say. No
+    plan holds a condition of a sale on them, so the question is a later path's to answer."""
+    known = _priced(SALES)
+    lines = {"table": LINES, "subject": GOODS, "within": "ever", **asked}
+    a_good = {"table": GOODS, "aggregation": "count", "label": "n"}
+    said = {"answerable": True, "measures": [a_good], "rows_in": [lines]}
+    spec = QuerySpec.model_validate(said)
+    held = with_default_filters(known, spec, "몇 가지야?")
+    assert held.defaulted == [OURS] and held.filters == []
+    placed = Condition(table=SALES, column="customer_id", op="=", value="c-001", via=via)
+    assert held.rows_in[0].filters == [*spec.rows_in[0].filters, placed]
+    with pytest.raises(ResolveError):
+        compile_plan(known, held, today_is=T)
+    assert without_placed(known, held) == spec
+
+
+def test_rows_elsewhere_by_the_date_of_the_row_each_names_are_not_left_to_every_customer():
+    """The products with a line ordered in June, by the date of the order the line is of."""
+    known, products = orders_and_lines(), "sales.products"
+    sold = [column("product", "string", "identifier"), column("kind", "string", "code")]
+    sold = table(products, sold, key_columns=["product"], key_verified=True)
+    names = join(LINE, products, ("product", "product"))
+    known = known.model_copy(
+        update={"tables": [*known.tables, sold], "joins": [*known.joins, names]}
+    )
+    lines = {"table": LINE, "subject": products, "period": ORDERED_IN_JUNE}
+    spec = lines_of(measures=[A_LINE | {"table": products}], rows_in=[lines])
+    assert counted(known, spec, ORDER_ROWS | {products: [("p", "x"), ("q", "x")]}) == [(2,)]
+    held = with_default_filters(known, spec, "몇 가지야?")
+    assert held.filters == [] and [c.table for c in held.rows_in[0].filters] == [ORDER]
+    with pytest.raises(ResolveError):
+        compile_plan(known, held, today_is=T)
+
+
+def test_a_line_of_a_sale_that_is_read_is_whose_that_is_whoever_s_the_thing_sold_is():
+    """A class told by the sale says whose the line is, as a breakdown by the sale does: none is
+    left out for the owner of the thing whose price it is multiplied by."""
+    known = _priced(SALES, GOODS)
+    label = Dimension.model_validate(classed(OF_ONE) | {"table": LINES})
+    held, rows = _asked(known, _worth(LINES, f"{LINES}->{GOODS}"), dimensions=[label])
+    assert [c.table for c in held.filters] == [SALES] and rows == [("with", 200)]
+
+
 # The goods a line names, not those its sale does.
 SOLD = f"{LINES}->{GOODS}"
+
+
+def test_a_list_is_of_the_asker_s_lines_whatever_it_shows_of_what_they_name():
+    """A list of lines that shows the goods alone: whose the lines are is asked of their sales."""
+    goods = {"table": GOODS, "column": "sku", "label": "sku", "via": [SOLD]}
+    of_sales = {"table": LINES, "subject": SALES, "within": "ever"}
+    listed = {"records_from": {"table": LINES}, "dimensions": [goods], "rows_in": [of_sales]}
+    spec = QuerySpec.model_validate({"answerable": True, **listed})
+    held = with_default_filters(_priced(SALES, GOODS), spec, "줄 목록")
+    assert [c.table for c in held.filters] == [SALES, GOODS]
+
+
+def test_an_amount_s_own_condition_of_the_thing_sold_is_held_with_every_row_of_it():
+    """Where all the lines are held by the thing sold, a figure's own condition of it is as it was:
+    read on the relation it names, of two."""
+    known = _priced(GOODS)
+    dear = Condition(table=GOODS, column="price", op=">=", value="1", via=[SOLD])
+    dear = _worth(LINES, SOLD).model_copy(update={"filters": [dear], "label": "dear"})
+    held, rows = _asked(known, _count(LINES), _worth(LINES, SOLD), dear)
+    assert [(c.table, c.via) for c in held.filters] == [(GOODS, [SOLD])]
+    assert held.measures[2] == dear and rows == [(1, 10, 10)]
+
+
+def test_what_a_thing_s_price_is_read_for_beside_sales_of_a_customer_s_is_left_as_it_is():
+    """Sales say whose they are, stock does not: whose thing is in stock is no part of the amount
+    where the asker's sales are counted beside it."""
+    known = _priced(SALES, GOODS)
+    asked = QuerySpec(answerable=True, measures=[_count(), _worth(STOCK)])
+    held = with_default_filters(known, asked, "판매 건수와 재고 금액은?")
+    assert [c.table for c in held.filters] == [SALES] and held.measures == asked.measures
+
+
+def test_a_line_is_of_the_asker_s_sale_beside_a_condition_of_the_thing_sold():
+    """Of the goods of a price or more, the lines of c-002's sales were c-001's by the goods."""
+    known = _priced(SALES, GOODS)
+    priced = Condition(table=GOODS, column="price", op=">=", value="1", via=[SOLD])
+    label = Dimension.model_validate(classed(OF_ONE) | {"table": LINES})
+    data = PRICED | {LINES: [*PRICED[LINES], ("l3", "s1", "own", 1.0)]}
+    held, rows = _asked(known, _count(LINES), dimensions=[label], filters=[priced], data=data)
+    assert [c.table for c in held.filters[1:]] == [SALES, GOODS] and rows == [("with", 1)]
+
+
 BY_SALE = Dimension(table=SALES, column="sale_id", label="sale")
 
 
@@ -2625,6 +3111,57 @@ def test_what_a_person_defines_by_what_is_near_is_the_asker_s_in_a_conversation(
     assert talk.ask(said["wide"], wide=True, **by_district) == (of_everyone, LIFTED, 1)
     # What is asked next of an answer of every customer is of them all still.
     assert talk.ask(said["sum"], ("grain", "district"), **nearby) == ([["3"]], LIFTED, 1)
+
+
+# The lines of the orders of June, the customer on the orders alone.
+OF_JUNE = {
+    "ko": {
+        "word": "우리 고객사", "column": "고객사", "every": "모든 고객사",
+        "first": "2026년 6월에 주문된 줄은 몇 개야?", "by": "제품별로는?",
+        "wide": "모든 고객사로 보면?", "sum": "제품 구분 없이 합치면?",
+    },
+    "en": {
+        "word": "our customer", "column": "customer", "every": "all customers",
+        "first": "How many lines were ordered in June 2026?", "by": "By product?",
+        "wide": "And for all customers?", "sum": "And without the products?",
+    },
+    "ja": {
+        "word": "自社の顧客", "column": "顧客", "every": "すべての顧客",
+        "first": "2026年6月に注文された明細は何件?", "by": "製品別では?",
+        "wide": "すべての顧客では?", "sum": "製品に分けずに合計すると?",
+    },
+}  # fmt: skip
+JUNE_SAID = {"ko": "2026년 6월", "en": "June 2026", "ja": "2026年6月"}
+
+
+class _Ordered(_Talk):
+    """A conversation over the lines of orders, by the date each was ordered on."""
+
+    rows = ORDER_ROWS
+
+    def __init__(self, said: dict[str, str]):
+        its_word = ours(refers=[THEIR_ORDERS]).model_copy(update={"term": said["word"]})
+        self.known = orders_and_lines(its_word, label=said["column"])
+        self.column, self.every = said["column"], said["every"]
+        self.previous: PreviousAnswer | None = None
+        self.shown: dict = {}
+
+
+@pytest.mark.parametrize("language", list(OF_JUNE))
+def test_lines_by_the_date_of_their_orders_are_the_asker_s_in_a_conversation(language):
+    said = OF_JUNE[language]
+    talk = _Ordered(said)
+    june = {"measures": [A_LINE], "period": ORDERED_IN_JUNE | {"quote": JUNE_SAID[language]}}
+    assert talk.ask(said["first"], **june) == ([["2"]], KEPT, 1)
+    by_product = june | {"dimensions": [A_PRODUCT]}
+    assert talk.ask(said["by"], **by_product) == ([["p", "1"], ["q", "1"]], KEPT, 1)
+    # Its writer is shown none of what the code placed.
+    assert "filters" not in talk.shown["previous_answer"]["spec"]
+    assert "defaulted" not in talk.shown["previous_answer"]["spec"]
+    of_everyone = [["p", "2"], ["q", "2"]]
+    assert talk.ask(said["wide"], wide=True, **by_product) == (of_everyone, LIFTED, 1)
+    # What is asked next of an answer of every customer is of them all still.
+    assert talk.ask(said["sum"], ("grain", "product"), **june) == ([["4"]], LIFTED, 1)
 
 
 # A default on a table the answer read only to break its figures down: a follow-up that asks for

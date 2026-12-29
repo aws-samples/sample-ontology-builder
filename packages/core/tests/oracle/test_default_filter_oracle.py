@@ -4,7 +4,9 @@ counts the spec it made, and as the interpreter counts the drawn spec with the c
 written by hand where the rows of that table are counted (the spec's conditions, the
 inner query's under `over`, a rows_in's or a during's own). Synthetic: the oracle's world,
 its purchases' platform and its players' country each held to a value by one term. Then figures
-of several tables, one term of a share on two or three of them (D57).
+of several tables, one term of a share on two or three of them (D57). Then rows that no share is on,
+which name a row of the table one is on: held by it wherever a question reads that row, a date of it
+too, or what a label is told by.
 
     KNORIA_ORACLE=1 KNORIA_ORACLE_EXAMPLES=2000 mise exec -- uv run pytest \\
         packages/core/tests/oracle/test_default_filter_oracle.py -m oracle -s
@@ -22,12 +24,17 @@ from core.query.spec import QuerySpec
 from oracle.engine import compare, differ
 from oracle.generator import (
     DAILY,
+    HEADS,
     LOGINS,
     PAY,
     PLAYERS,
     RandomChooser,
     across_example,
+    condition_example,
     example,
+    parent_date_example,
+    ranged_example,
+    shaped_example,
 )
 from oracle.interpreter import Undefined, interpret
 
@@ -71,15 +78,70 @@ def _conditions(written) -> list[dict]:
     return []
 
 
+def _of(snapshot, measure: dict) -> str:
+    """The table whose rows a figure written as JSON counts (a metric's own)."""
+    metrics = {m.id: m.table for m in snapshot.metrics}
+    return metrics.get(measure.get("metric") or "", measure.get("table") or "")
+
+
 def _counted(snapshot, level: dict) -> set[str]:
     """The tables a query level written as JSON counts rows of: its figures' (a metric's
     table), its breakdowns', its conditions' and its funnel's."""
-    metrics = {m.id: m.table for m in snapshot.metrics}
-    found = {metrics.get(m.get("metric") or "", m.get("table") or "") for m in level["measures"]}
-    found |= {d["table"] for d in level["dimensions"]} | {f["table"] for f in level["filters"]}
+    found = {_of(snapshot, m) for m in level["measures"]}
+    found |= {d["table"] for d in level["dimensions"]} | {f.get("table") for f in level["filters"]}
     if level.get("funnel"):
         found |= {level["funnel"]["table"], *(s["table"] for s in level["funnel"]["steps"])}
     return found
+
+
+def _reads_one(part, table: str) -> bool:
+    """Whether a part of a spec written as JSON reads a column of `table`'s row, or asks for rows
+    elsewhere (a RowsIn, which alone has a `having`) of that row or from a date of it."""
+    if isinstance(part, list):
+        return any(_reads_one(v, table) for v in part)
+    if not isinstance(part, dict):
+        return False
+    if "having" in part:
+        return part["subject"] == table or _reads_one(part["of"], table)
+    read = part.get("table") == table and bool(part.get("column"))
+    return read or any(_reads_one(v, table) for v in part.values())
+
+
+def _names(snapshot, child: str, parent: str) -> bool:
+    """Whether a row of one table names a row of another, however far (N:1)."""
+    return any(
+        j.parent_table == parent or _names(snapshot, j.parent_table, parent)
+        for j in snapshot.joins
+        if j.child_table == child
+    )
+
+
+def _named_by(snapshot, written: dict, level: dict, table: str, shares: set[str]) -> list[dict]:
+    """Where a level asks its rows by the row of `table` that each of them names, other than by a
+    column it filters them or breaks them down by: the level itself, by the date of its period or
+    of a window's start, by what a label is told by or rows elsewhere are asked from, by the time
+    between two dates; else each figure that alone does. Never rows with a share of their own."""
+
+    def dated(date: dict, pick: str | None, per: str | None) -> dict:
+        """A date of the row named, or the row among whose own one is picked."""
+        return date if pick is None else {"table": per, "column": "any"}
+
+    def lasts(window) -> list:
+        w = window or {}
+        return [w["column"], dated(w["anchor"], w["anchor_pick"], w["per"])] if w else []
+
+    whole = [written["period"], level.get("period"), level["rows_in"]]
+    whole += [[d["labels"], d["rows_in"]] for d in level["dimensions"]]
+    whole += [lasts(w) for w in level["windows"]]
+    # The time between two dates is a number of each row counted.
+    dates = [d for m in level["measures"] if m["between"] for d in m["between"].values()]
+    whole += [dated(d, d["pick"], d["per"]) for d in dates if isinstance(d, dict)]
+    own = {_of(snapshot, m) for m in level["measures"]} or {d["table"] for d in level["dimensions"]}
+    its = {t for t in own - shares if _names(snapshot, t, table)}
+    if its and _reads_one(whole, table):
+        return [level]
+    parts = [(m, [m["rows_in"], m["filters"], lasts(m["window"])]) for m in level["measures"]]
+    return [m for m, asks in parts if _of(snapshot, m) in its and _reads_one(asks, table)]
 
 
 def _another_value(condition: dict, ref: TermRef) -> bool:
@@ -99,10 +161,11 @@ def _another_value(condition: dict, ref: TermRef) -> bool:
 
 def _by_hand(snapshot, spec: QuerySpec, term: TermKnowledge) -> QuerySpec:
     """The drawn spec with each refer's condition written by hand where its table's rows
-    are counted, for a refer whose column the spec reads in no condition holding another
-    value and no breakdown of a level that counts (a row list showing it is none); and said
-    to be the term's, of which each of several tables is held to its own share."""
+    are counted or named (_named_by), for a refer whose column the spec reads in no condition
+    holding another value and no breakdown of a level that counts (a row list showing it is none);
+    and said to be the term's, of which each of several tables is held to its own share."""
     refs = term.refers
+    shares = {ref.table for ref in refs}
     written = spec.model_dump(mode="json")
     level = written["over"] if written.get("over") else written
     places = [
@@ -129,20 +192,23 @@ def _by_hand(snapshot, spec: QuerySpec, term: TermKnowledge) -> QuerySpec:
         on_it = [c for c in conditions if (c["table"], c["column"]) == (ref.table, ref.column)]
         return (ref.table, ref.column) in named or any(_another_value(c, ref) for c in on_it)
 
+    named_by = {r.table: _named_by(snapshot, written, level, r.table, shares) for r in refs}
+    read = [r for r in refs if named_by[r.table] or _read_at(snapshot, written, level, places, r)]
     # One term: lifted on any of its columns, lifted on all (F4).
-    if any(lifted(ref) for ref in refs if _read_at(snapshot, written, level, places, ref)):
+    if not read or any(lifted(ref) for ref in read):
         return QuerySpec.model_validate(written)
     for ref in refs:
         values = list(ref.values)
         condition = {"table": ref.table, "column": ref.column, "op": "in", "value": values}
         if len(values) == 1:
             condition = {**condition, "op": "=", "value": values[0]}
-        if ref.table in _counted(snapshot, level):
+        if ref.table in _counted(snapshot, level) or level in named_by[ref.table]:
             level["filters"] = [*level["filters"], condition]
         else:
             # A figure's own condition on the table counts its rows there (F3).
             for m in level["measures"]:
-                if any(f["table"] == ref.table for f in m.get("filters") or []):
+                own = any(f.get("table") == ref.table for f in m.get("filters") or [])
+                if own or m in named_by[ref.table]:
                     m["filters"] = [*m["filters"], condition]
         for place in places:
             if place.get("table") == ref.table:
@@ -155,7 +221,9 @@ def _read_at(snapshot, written: dict, level: dict, places: list[dict], ref: Term
     figure's own condition, a rows_in or a during (the default's places)."""
     return (
         ref.table in _counted(snapshot, level)
-        or any(f["table"] == ref.table for m in level["measures"] for f in m.get("filters") or [])
+        or any(
+            f.get("table") == ref.table for m in level["measures"] for f in m.get("filters") or []
+        )
         or any(p.get("table") == ref.table for p in places)
     )
 
@@ -234,3 +302,65 @@ def test_figures_of_several_tables_are_each_held_to_the_scope_as_the_interpreter
     print("default filter of several tables:", kind, dict(kinds))
     assert kinds["match"] >= n // 8, dict(kinds)
     assert not wrong, wrong[:5]
+
+
+# What reads a row that each counted one names, by other than a column those are filtered or broken
+# down by: the date its period is of, a window starts from, a time is counted from or rows
+# elsewhere are asked from, and what its labels are told by.
+READ_ON = {
+    "period": parent_date_example,
+    "labels": lambda c: condition_example(c, "row_labels"),
+    "window": lambda c: shaped_example(c, "window"),
+    "between": lambda c: shaped_example(c, "between"),
+    "elsewhere": ranged_example,
+}
+NAMED = {
+    PLAYERS: ("country", ["KR", "JP"]),
+    HEADS: ("state", ["P", "Q"]),
+    PAY: ("platform", ["aos", "ios"]),
+}
+
+
+@pytest.mark.parametrize("kind", list(READ_ON))
+def test_rows_no_share_is_on_are_held_by_the_row_they_name_wherever_it_is_read(kind):
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(400, N // 5)
+    for i in range(n):
+        c = RandomChooser(SEED * 1_000_003 + i)
+        ex = READ_ON[kind](c)
+        there = [t for t in NAMED if any(x.id == t for x in ex.world.snapshot.tables)]
+        if not there:  # A world of other tables, drawn where a period is refused.
+            continue
+        refers = []
+        for table in c.subset(there, 1, 2):
+            column, values = NAMED[table]
+            refers.append(TermRef(table=table, column=column, values=values[: c.int(1, 2)]))
+        term = _scope(refers)
+        known = ex.world.snapshot.model_copy(update={"terms": [term]})
+        hand, applied = _by_hand(known, ex.spec, term), with_default_filters(known, ex.spec, "")
+        out = differ(known, applied, ex.world.rows)
+        kinds[out.kind if applied.defaulted else "not_applied"] += 1
+        if out.kind == "match" and applied.defaulted != hand.defaulted:
+            wrong.append((i, "placed", hand.model_dump_json(exclude_defaults=True)))
+        if not applied.defaulted or out.kind == "refused_both":
+            continue
+        refused = out.kind == "unsupported" and differ(known, ex.spec, ex.world.rows).kind
+        if out.kind in ("mismatch", "compiled_undefined", "crash") or refused == "match":
+            wrong.append((i, out.kind, out.detail[:200]))
+        if out.kind == "match":
+            if problem := compare(interpret(known, hand, ex.world.rows), out.actual):
+                spec = applied.model_dump_json(exclude_defaults=True)
+                wrong.append((i, "hand", problem[:200], spec))
+            kinds["named"] += any(_named_alone(known, ex.spec, r.table, term) for r in refers)
+    print("default filter by the row named:", kind, dict(kinds))
+    assert kinds["named"] >= n // 20, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+def _named_alone(snapshot, spec: QuerySpec, table: str, term: TermKnowledge) -> bool:
+    """Whether the drawn spec reads the table by the row named, and counts none of its rows."""
+    written = spec.model_dump(mode="json")
+    level = written["over"] if written.get("over") else written
+    named = _named_by(snapshot, written, level, table, {r.table for r in term.refers})
+    return bool(named) and table not in _counted(snapshot, level)
