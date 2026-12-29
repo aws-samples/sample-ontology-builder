@@ -50,7 +50,7 @@ from typing import TYPE_CHECKING
 from core.prompts import text
 from core.query.computed_terms import asking_words, words_asked
 from core.query.previous_answer import FOLLOWS_ELSEWHERE
-from core.query.spec import AlsoAsked, Clarification, QuerySpec
+from core.query.spec import AlsoAsked, Clarification, QuerySpec, left_for_its_shape
 
 if TYPE_CHECKING:
     from core.query.answer import Answer
@@ -109,7 +109,7 @@ def looked(given: Answer, author: Callable[[], Authored], *, guessed: bool = Fal
     try:
         seen.append(author())
         look = _of_guesses(first, seen[0]) if guessed else _of_its_own(first, seen[0])
-        if guessed and look.authored is not None and look.authored.spec.answerable:
+        if guessed and look.authored is not None and _asks_nothing(look.authored.spec):
             # Settled when it says so twice: a word it settles now and then is a guess of it.
             once, look = look, Looked()
             seen.append(author())
@@ -136,7 +136,15 @@ def _outcome(taken: Authored | None) -> str:
         return "kept"
     if taken.spec.answerable:
         return "answered"
+    if left_for_its_shape(taken.spec):
+        return "left"
     return "asked" if taken.spec.clarify is not None else "refused"
+
+
+def _asks_nothing(spec: QuerySpec) -> bool:
+    """Whether a reading needs nothing more of the person: it answers the question, or leaves the
+    calculation to a later path for its shape alone."""
+    return spec.answerable or left_for_its_shape(spec)
 
 
 def _of_its_own(first: QuerySpec | None, again: Authored) -> Looked:
@@ -153,11 +161,11 @@ def stands(first: QuerySpec, again: QuerySpec) -> bool:
 
 def _of_guesses(first: QuerySpec | None, again: Authored) -> Looked:
     """The reading to take in place of the code's question about its writer's guesses: an
-    answer once each word asked is settled; a question back with every word asked that is not,
-    those it leaves out put in again; none of any other."""
+    answer, or one left for its shape, once each word asked is settled; a question back with every
+    word asked that is not, those it leaves out put in again; none of any other."""
     settled = _settled(again)
     left = [w for w in _words(first) if not any(same_term(w.term, s) for s in settled)]
-    if again.spec.answerable:
+    if _asks_nothing(again.spec):
         return Looked() if left or first is None else Looked(again, settled)
     asking = again.spec.clarify
     if asking is None:
@@ -177,7 +185,7 @@ def _twice(first: QuerySpec | None, once: Looked, again: Looked) -> Looked:
     where the other settles each word too and reads it as the same thing; what the other asks
     where it asks; none otherwise."""
     one, other = once.authored, again.authored
-    if one is None or other is None or not other.spec.answerable:
+    if one is None or other is None or not _asks_nothing(other.spec):
         return again
     alike = all(_read_alike(word.term, one.spec, other.spec) for word in _words(first))
     return once if alike else Looked()

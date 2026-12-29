@@ -27,6 +27,8 @@ from core.query.assumed_words import (
 )
 from core.query.computed_terms import ASKED_TOGETHER
 from core.query.intent import tool_spec
+from core.query.path import Path as LaterPath
+from core.query.path import PathAnswer
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.restricting_words import Restricting
 from core.query.spec import (
@@ -226,6 +228,42 @@ def test_only_an_answer_resting_on_a_guess_is_asked():
     assert assumed_asked(SNAPSHOT, plain, None) is plain
     refused = guessed("큰 시장").model_copy(update={"answerable": False})
     assert assumed_asked(SNAPSHOT, refused, None) is refused
+    lacking = refused.model_copy(update={"refused_for": "data", "lacks": ["dw.sales.size"]})
+    assert assumed_asked(SNAPSHOT, lacking, None) is lacking
+
+
+@pytest.mark.parametrize("left", [{"unsupported": "한 칸의 목록"}, {"refused_for": "shape"}])
+def test_a_guess_is_asked_before_the_calculation_is_left_to_another_path(left):
+    """Another path that computes the figure takes the word for something by a guess of its own."""
+    asked_of = []
+
+    def direct(question, _seen, _periods):
+        asked_of.append(question)
+        return PathAnswer(status="answered", sql="SELECT 1", columns=["n"], rows=[["1"]])
+
+    def given(spec, answered=None):
+        return answer(
+            "큰 시장의 국가별 매출",
+            SNAPSHOT,
+            client=FakeModel(spec.model_dump(mode="json")),
+            model_id="m",
+            run_sql=lambda *_: result_rows(),
+            today=date(2026, 9, 24),
+            answered=answered,
+            later=[LaterPath("direct", direct)],
+        )
+
+    spec = guessed("큰 시장").model_copy(update={"answerable": False} | left)
+    got = given(spec)
+    assert got.status == "needs_clarification" and got.clarification.term == "큰 시장"
+    assert asked_of == [] and got.fallthrough == []
+    # Told what it means, the question goes on, and the word is not asked again.
+    told = given(spec, [{"term": "큰 시장", "meaning": "매출이 큰 나라"}])
+    assert (told.status, told.engine) == ("answered", "direct") and len(asked_of) == 1
+    assert [f.kind for f in told.fallthrough] == ["shape"]
+    # One that guesses nothing goes on at once.
+    given(spec.model_copy(update={"assumed_terms": []}))
+    assert len(asked_of) == 2
 
 
 def test_the_question_back_is_said_in_the_reader_s_language():

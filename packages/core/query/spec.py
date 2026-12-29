@@ -2524,6 +2524,14 @@ class QuerySpec(BaseModel):
         return picked + (self.sort.by_measures if self.sort else [])
 
 
+def left_for_its_shape(spec: QuerySpec) -> bool:
+    """Whether a spec leaves its question to a later path for its shape alone: a calculation its
+    fields cannot say (its shape named, or its writer saying so) over data that holds every input.
+    It has read the question all the same, each word of it by what it says it read it as."""
+    unsaid = bool(spec.unsupported) or spec.refused_for == "shape"
+    return not spec.answerable and spec.clarify is None and unsaid
+
+
 class PlanSpec(QuerySpec):
     """A QuerySpec as the plan compiler reads it: its period may be relative, found on
     the calendar by the compiler. The model's schema and the API's read QuerySpec, whose

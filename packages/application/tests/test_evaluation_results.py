@@ -2,10 +2,15 @@ import pytest
 
 from application.knowledge.evaluation_checks import check_answer, overall
 from application.knowledge.evaluation_models import EvaluationAnswer, EvaluationCheck
-from application.knowledge.evaluation_results import answer_digest, exact_answer_digest
+from application.knowledge.evaluation_results import (
+    answer_digest,
+    exact_answer_digest,
+    full_sql,
+)
 from application.knowledge.evaluation_runner import outcome
 from core.analysis.athena import QueryResult
 from core.query.answer import Answer
+from core.query.notes import note
 
 
 def evaluated(rows, types=("varchar",)):
@@ -106,3 +111,31 @@ def test_check_verdict_transitions_do_not_require_comparable_digests(before, aft
     old = EvaluationAnswer(status="answered", verdict=before)
     new = EvaluationAnswer(status="answered", verdict=after)
     assert outcome(old, new) == expected
+
+
+@pytest.mark.parametrize("engine", ["direct", "ontop"])
+@pytest.mark.parametrize(
+    ("limit", "total", "whole"),
+    [
+        # Counted past the runner's cap: the screen alone cut it, its order kept.
+        (" LIMIT 1001", 1100, "SELECT a FROM dw.t ORDER BY a"),
+        # Not counted: its writer's own limit, the newest rows chosen inside it, a count failed.
+        (" LIMIT 1001", None, None),
+        (" LIMIT 500", 1100, None),
+        ("", None, "SELECT a FROM dw.t ORDER BY a"),
+    ],
+)
+def test_only_the_runners_cap_is_taken_off_a_later_paths_sql(engine, limit, total, whole):
+    cut = Answer(
+        question="Values",
+        knowledge_version=1,
+        status="answered",
+        engine=engine,
+        sql=f"SELECT a FROM dw.t ORDER BY a{limit}",
+        columns=["a"],
+        rows=[["1"]],
+        total_rows=total,
+        notes=[note("answer.truncated", limit=1000)],
+    )
+    assert full_sql(cut) == whole
+    assert full_sql(cut.model_copy(update={"notes": []})) is None

@@ -55,6 +55,12 @@ of it itself ("the gap between the news score and the social score"), one read a
 things each shown by itself, or one a definition names in its initials ("Vendor Network
 Centrality" read by the "VNC score"). A word only their reply said came with what they had
 just explained, and is read as any other name is.
+
+Which path computes the figure changes none of this. A spec whose fields cannot say the
+calculation leaves it to a path that writes SQL, and its guess went with it unasked: that path
+reads the word for itself, by a guess as good. So the word is asked before the question goes on
+("topic" as the category of an article, its writer naming two other columns it could be, of a
+question of a list in one cell: BIRD-Interact, 2026-12-30).
 """
 
 import re
@@ -80,7 +86,14 @@ from core.query.notes import Note, note
 from core.query.previous_answer import previous_answer
 from core.query.proposals import columns_of
 from core.query.restricting_words import _named, made_up
-from core.query.spec import AlsoAsked, AssumedTerm, Clarification, Option, QuerySpec
+from core.query.spec import (
+    AlsoAsked,
+    AssumedTerm,
+    Clarification,
+    Option,
+    QuerySpec,
+    left_for_its_shape,
+)
 from core.query.spec_edit import parts_on
 from core.query.worked_out import worked_out
 
@@ -567,7 +580,7 @@ def unasked(
     settled: Iterable[str] = (),
     limited: Iterable[str] = (),
 ) -> list[AssumedTerm]:
-    """The words an answerable spec reads by its writer's guess that are the person's to say
+    """The words a spec reads by its writer's guess that are the person's to say
     the meaning of (_guesses), each once, in the writer's order: none of those `settled` by
     what the writer was given (second_look). `limited`: those it keeps rows by a limit of its
     own for (by_own_limits)."""
@@ -603,11 +616,11 @@ def _guesses(
     answered: Sequence[Mapping[str, str]] | None,
     person: Sequence[str] | None,
 ) -> list[AssumedTerm]:
-    """The words an answerable spec reads by its writer's guess that no one answered in this
-    conversation and the knowledge does not name, each once, in the writer's order. `person`:
-    what the person wrote in it (person_said); a word of a document's own that they did not is
-    none of these."""
-    if not spec.answerable or spec.clarify is not None:
+    """The words a spec reads by its writer's guess that no one answered in this conversation and
+    the knowledge does not name, each once, in the writer's order: of one that answers, or leaves
+    the calculation to a later path for its shape (left_for_its_shape). `person`: what the person
+    wrote in it (person_said); a word of a document's own that they did not is none of these."""
+    if spec.clarify is not None or not (spec.answerable or left_for_its_shape(spec)):
         return []
     given = {_key(str(g.get("term", ""))) for g in answered or ()}
     known = known_words(snapshot)

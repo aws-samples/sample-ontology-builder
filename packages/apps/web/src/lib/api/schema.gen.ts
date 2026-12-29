@@ -4291,6 +4291,11 @@ export interface components {
              */
             column_readings: string[];
             /**
+             * Asked Columns
+             * @default []
+             */
+            asked_columns: number[];
+            /**
              * Rows
              * @default []
              */

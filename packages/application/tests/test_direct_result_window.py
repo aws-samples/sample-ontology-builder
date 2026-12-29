@@ -7,6 +7,7 @@ import duckdb
 import pytest
 import sqlglot
 
+from application.knowledge.evaluation_results import full_sql
 from application.questions.question_runner import QuestionRunner
 from core.analysis.athena import QueryResult
 from core.knowledge.model import (
@@ -201,6 +202,42 @@ def test_authored_order_offset_and_limit_keep_selection_without_inventing_a_tota
     assert any(note.code == "answer.truncated" for note in got.notes) is (limit > 1000)
     assert any(note.code == "answer.selection_uncounted" for note in got.notes) is (limit == 1000)
     assert got._count_rows is None
+
+
+@pytest.mark.parametrize(
+    ("tail", "time_axis", "whole"),
+    [
+        ("", None, 1100),
+        (" ORDER BY day DESC", None, 1100),
+        # The rows its writer or the newest-first window chose are the answer: never undone.
+        (" ORDER BY day LIMIT 1050", None, None),
+        ("", "day", None),
+    ],
+)
+def test_an_evaluation_reads_a_cut_answer_whole_only_when_the_screen_cut_it(
+    database, monkeypatch, tail, time_axis, whole
+):
+    start = date(2020, 1, 1)
+    database.executemany(
+        "INSERT INTO dw.sales VALUES (?, ?, ?, 'N')",
+        [(start + timedelta(days=i), "a", i) for i in range(1100)],
+    )
+    got, _ = run(
+        database,
+        monkeypatch,
+        f"SELECT day AS day, SUM(amount) AS total FROM dw.sales GROUP BY day{tail}",
+        time_axis=time_axis,
+        count_queries=whole is not None,
+    )
+    assert got.status == "answered" and got.engine == "direct" and len(got.rows) == 1000
+    assert got.total_rows == whole
+    sql = full_sql(got)
+    if whole is None:
+        assert sql is None
+        return
+    read = database.execute(sqlglot.transpile(sql, read="trino", write="duckdb")[0]).fetchall()
+    shown = [[None if value is None else str(value) for value in row] for row in read]
+    assert len(shown) == whole and shown[:1000] == got.rows
 
 
 def copy_knowledge():

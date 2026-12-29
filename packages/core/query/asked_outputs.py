@@ -364,6 +364,19 @@ def labelled(outputs: Sequence[AskedOutput], columns: Sequence[str]) -> set[int]
     return {at for o in outputs if not o.identifier and (at := _at(columns, o.column)) is not None}
 
 
+def asked_at(outputs: Sequence[AskedOutput], columns: Sequence[str]) -> list[int]:
+    """The positions of the columns that show what was asked, in the order it was asked. The
+    others are beside them to read them by: what tells the rows apart, what a rate is of. Empty
+    where those are every column as they stand, or are not known: nothing recorded, or one of them
+    (but one left out and said so: left_out) shown by no column of its name."""
+    kept_out = left_out(outputs)
+    found = [_at(columns, o.column) for o in outputs if o not in kept_out]
+    shown = list(dict.fromkeys(at for at in found if at is not None))
+    if None in found or shown == list(range(len(columns))):
+        return []
+    return shown
+
+
 def requests_entity(outputs: Sequence[AskedOutput], columns: Sequence[str], index: int) -> bool:
     """A single unambiguous output asks for the entity shown at this column."""
     matches = [output for output in outputs if _at(columns, output.column) == index]

@@ -30,13 +30,18 @@ def full_sql(answer: Answer) -> str | None:
     """Remove only a proven screen cap, never a user's top-N limit."""
     if not result_of(answer).truncated or not answer.sql:
         return None
-    if answer.engine != "queryspec":
-        # The later runner adds its cap after storing this original SQL.
-        return answer.sql
-    if answer.spec is None or answer.spec.top is not None:
-        return None
     query = parse_one(answer.sql, read=DIALECT)
     limit = query.args.get("limit")
+    if answer.engine == "queryspec":
+        if answer.spec is None or answer.spec.top is not None:
+            return None
+    elif limit is None:
+        return answer.sql
+    elif answer.total_rows is None:
+        # A later path's SQL is stored as it ran, under its runner's cap (scoped_sql.later_sql).
+        # Only rows counted past that cap prove the screen alone cut them: a limit its writer
+        # wrote, or the newest rows chosen inside it, is never counted (answer._later_counter).
+        return None
     if limit is None or str(limit.expression) not in {str(ROWS_SHOWN), str(ROWS_SHOWN + 1)}:
         return None
     query.set("limit", None)
