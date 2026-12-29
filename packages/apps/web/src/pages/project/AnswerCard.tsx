@@ -357,6 +357,8 @@ function AnswerCardContent({
   const documentDialogId = useId();
   const termsId = useId();
   const [termsOpen, setTermsOpen] = useState(false);
+  // Where the reader writes what an answer was missing (AnswerFeedback): under its buttons.
+  const [feedbackRow, setFeedbackRow] = useState<HTMLElement | null>(null);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [lastDraft, setLastDraft] = useState(draft);
   if (draft && draft !== lastDraft) setLastDraft(draft);
@@ -612,11 +614,12 @@ function AnswerCardContent({
                 </div>
                 {(onDiscuss || fixable || question.project_id) && (
                   <div className="answer-actions" role="group" aria-label={t('answer.actions')}>
-                    <AnswerFeedback question={question} />
+                    <AnswerFeedback question={question} row={feedbackRow} />
                     {fixable && <AnswerFix question={question} snapshot={snapshot!} />}
                     {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
                   </div>
                 )}
+                <div className="answer-feedback-row" ref={setFeedbackRow} />
               </footer>
               {assumed.length > 0 && (
                 <div id={termsId} className="answer-term-review" hidden={!termsOpen}>

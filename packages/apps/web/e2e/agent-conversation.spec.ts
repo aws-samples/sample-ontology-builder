@@ -2140,6 +2140,58 @@ test('progress opens the calculation in the answer explorer, on how it was made,
   }
 });
 
+for (const [width, height] of [
+  [320, 640],
+  [390, 844],
+  [844, 390],
+  [1250, 900],
+])
+  test(`what an answer was missing is written inside the card and over no button at ${width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height });
+    const c = await conversation(page);
+    try {
+      const sent: unknown[] = [];
+      await page.route('**/questions/*/feedback', (route) => {
+        sent.push(route.request().postDataJSON());
+        return route.fulfill({ json: { helpful: false } });
+      });
+      await c.progress({ question_ids: [c.child.id] });
+      await c.finish([{ ...c.child, project_id: c.id }]);
+      const card = page.locator(`.answer-slot[data-question-id="${c.child.id}"]`);
+      const toggle = card.getByRole('button', { name: '도움이 안 됐어요' });
+      await toggle.click();
+      const field = card.getByLabel('무엇이 아쉬웠나요? (선택)');
+      await expect(field).toBeFocused();
+      const send = card.getByRole('button', { name: '알리기' });
+      await expect(send).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: info.outputPath('feedback.png'), animations: 'disabled' });
+      const inside = (await card.boundingBox())!;
+      const form = (await card.locator('form').boundingBox())!;
+      expect(form.x).toBeGreaterThanOrEqual(Math.max(0, inside.x));
+      expect(form.x + form.width).toBeLessThanOrEqual(Math.min(width, inside.x + inside.width));
+      // Each button is still what a finger on it meets.
+      const covered = await card.getByRole('button').evaluateAll((buttons) =>
+        buttons
+          .filter((button) => {
+            button.scrollIntoView({ block: 'nearest' });
+            const box = button.getBoundingClientRect();
+            const met = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return !met || !button.contains(met);
+          })
+          .map((button) => button.textContent || button.getAttribute('aria-label')),
+      );
+      expect(covered).toEqual([]);
+      await field.fill('취소한 주문이 섞였어요');
+      await field.press('Enter');
+      await expect(card.getByRole('status')).toContainText('고맙습니다');
+      expect(sent).toEqual([{ helpful: false, reason: '취소한 주문이 섞였어요' }]);
+    } finally {
+      await c.clean();
+    }
+  });
+
 test('a small grouped answer reads plainly: one footer row, no repeated reason, a flat explorer', async ({
   page,
 }, info) => {
