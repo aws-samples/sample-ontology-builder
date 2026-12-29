@@ -361,6 +361,10 @@ class Answer(BaseModel):
     # whole, "usd" a dollar amount displayed to cents, "number", or "" when unknown.
     # Display metadata never changes the raw returned cells.
     column_readings: list[str] = []
+    # Of the columns, those that show what the question asks for, by their positions in the order
+    # it asks for them (asked_outputs.asked_at); the others are beside them to read them by. Empty:
+    # every column as it stands, or not known (an answer stored before this was kept).
+    asked_columns: list[int] = Field(default=[], exclude_if=lambda value: not value)
     rows: list[list[str | None]] = []
     # Of rows cut at those shown (answer.truncated): how many its SQL returns in all, as
     # counted (_row_total). None: rows not cut (all shown are all there are), or cut and
@@ -463,6 +467,8 @@ class Answer(BaseModel):
         parallel_types(self.columns, self.column_types)
         if self.status != "answered":
             self.column_schema = None
+        if not {*self.asked_columns} <= {*range(len(self.columns))}:
+            self.asked_columns = []
         return self
 
     def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
@@ -474,6 +480,8 @@ class Answer(BaseModel):
         explicitly supplied metadata too, without making legacy answers unreadable.
         """
         result = super().model_copy(update=update, deep=deep)
+        if "asked_columns" not in (update or {}) and result.columns != self.columns:
+            result.asked_columns = []  # positions among other columns
         if result.status != "answered":
             result.column_schema = None
             return result
@@ -6998,7 +7006,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             allowed = {j.id for j in snapshot.joins if join_values_kept(snapshot._row_view, j)}
             found = found.model_copy(update={"read": found.read.with_join_ids(allowed)})
         if found.spec is None or not found.spec.outputs:
-            return found
+            return _with_asked_columns(found)
         words = [
             *(str(t.get("question", "")) for t in options.get("history") or ()),
             person_words() or found.question,
@@ -7006,7 +7014,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         words.extend(
             told_parts.reply_of(str(a.get("meaning", ""))) for a in options.get("answered") or ()
         )
-        return requested(found, words)
+        return _with_asked_columns(requested(found, words))
 
     if given.clarification is not None:
         update["clarification"] = _clarification_checked(given.clarification, checked)
@@ -7143,6 +7151,15 @@ def _read_as(snapshot: KnowledgeSnapshot, found: Answer) -> Answer:
     return found.model_copy(
         update={"column_readings": with_usd(readings, len(found.columns), dollars)}
     )
+
+
+def _with_asked_columns(found: Answer) -> Answer:
+    """The answer with which of its columns the question asks for, as its writer recorded it: the
+    spec's, or that of the later path that answered."""
+    own = found.spec.outputs if found.spec is not None else []
+    outputs = own if found.engine == "queryspec" else found._outputs
+    asked_for = asked_outputs.asked_at(outputs, found.columns) if found.status == "answered" else []
+    return found.model_copy(update={"asked_columns": asked_for})
 
 
 def _clarification_checked(asked: Clarification, checked: Callable[[str], str]) -> Clarification:

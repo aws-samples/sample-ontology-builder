@@ -577,6 +577,7 @@ COMPUTED_ANSWER = frozenset(
         "column_types",
         "column_schema",  # output roles only; no names, knowledge IDs, or values
         "column_readings",  # how each column is shown, of its measures or its SQL
+        "asked_columns",  # positions alone
         "rows",
         "total_rows",  # how many rows its SQL returns, counted over that SQL
         "notes",  # those of COMPUTED_NOTES alone, below

@@ -14718,6 +14718,14 @@
       "title": "Column Readings",
       "default": []
      },
+     "asked_columns": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Asked Columns",
+      "default": []
+     },
      "rows": {
       "items": {
        "items": {
