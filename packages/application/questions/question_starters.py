@@ -5,8 +5,10 @@ its comparison through Ontop, the graph a knowledge version is loaded into.
 import logging
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import copy_context
+from threading import BoundedSemaphore
 from typing import Any, Protocol
 
+from application.questions.agent_store import TurnRepository
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import OntopRun, Question, update
 
@@ -61,20 +63,47 @@ class InlineQuestionStarter:
 class BackgroundQuestionStarter(InlineQuestionStarter):
     """Local development: keep a slow query run outside the MCP request timeout."""
 
-    def __init__(self, runner: QuestionRunner) -> None:
+    def __init__(self, runner: QuestionRunner, *, turns: TurnRepository | None = None) -> None:
         super().__init__(runner)
+        self._turns = turns
+        # Never queue speculative work behind earlier turns or occupy the workers a
+        # split needs for its own calculations. A busy worker means a regular ask.
+        self._slot = BoundedSemaphore(1)
+        self._early = ThreadPoolExecutor(max_workers=1, thread_name_prefix="local-planning")
         # Match the local runner's bounded split fan-out. A smaller pool queues
         # already-started siblings behind the first two and consumes their deadline.
         self._pool = ThreadPoolExecutor(
             max_workers=runner.parts_at_once, thread_name_prefix="local-question"
         )
 
+    def ahead(self, project_id: str, turn_id: str) -> bool:
+        from application.questions.ahead import begin
+
+        if self._turns is None or not self._slot.acquire(blocking=False):
+            return False
+        try:
+            job = self._early.submit(
+                copy_context().run,
+                begin,
+                self._runner,
+                self._turns,
+                {"project_id": project_id, "turn_id": turn_id},
+            )
+        except Exception:
+            self._slot.release()
+            raise
+        job.add_done_callback(lambda _: self._slot.release())
+        job.add_done_callback(self._finished)
+        return True
+
     def start(self, question: Question) -> None:
-        future = self._pool.submit(
-            copy_context().run,
-            self._runner.run,
-            {"project_id": question.project_id, "question_id": question.id},
-        )
+        event = {"project_id": question.project_id, "question_id": question.id}
+        if self._turns is None:
+            future = self._pool.submit(copy_context().run, self._runner.run, event)
+        else:
+            from application.questions.ahead import ask
+
+            future = self._pool.submit(copy_context().run, ask, self._runner, event)
         future.add_done_callback(self._finished)
 
     @staticmethod
@@ -85,4 +114,5 @@ class BackgroundQuestionStarter(InlineQuestionStarter):
             )
 
     def close(self, *, wait: bool = True) -> None:
+        self._early.shutdown(wait=wait, cancel_futures=True)
         self._pool.shutdown(wait=wait, cancel_futures=True)

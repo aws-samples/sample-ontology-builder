@@ -1,12 +1,17 @@
 """The MCP question worker admits only server-stored question IDs, never analysis/erase actions,
-and being woken for a project before one of its questions comes."""
+being woken for a project before one of its questions comes, and a stored turn's ID, whose
+first question it begins before the turn's agent asks it."""
 
 from typing import Any
 
 from knoria_worker.analysis_worker import handler as run
 
 # What each action it admits is told, all of it and nothing else.
-_ADMITTED = {"ask": ("project_id", "question_id"), "wake": ("project_id",)}
+_ADMITTED = {
+    "ask": ("project_id", "question_id"),
+    "ahead": ("project_id", "turn_id"),
+    "wake": ("project_id",),
+}
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:

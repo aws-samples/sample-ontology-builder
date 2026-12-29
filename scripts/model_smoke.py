@@ -152,9 +152,11 @@ CLIENT = ROOT / "packages" / "adapters" / "models" / "forced_tool.py"
 CLIENTS = {
     CLIENT,
     ROOT / "packages" / "application" / "documents" / "counted_client.py",
-    # Pass-throughs every question's client is wrapped in: its observation and its stop.
+    # Pass-throughs every question's client is wrapped in: its observation, its stop, and
+    # what was asked ahead of it.
     ROOT / "packages" / "adapters" / "models" / "observed.py",
     ROOT / "packages" / "core" / "stopping.py",
+    ROOT / "packages" / "application" / "questions" / "ahead.py",
 }
 TODAY = date(2026, 7, 31)
 

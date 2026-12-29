@@ -293,6 +293,17 @@ class ToolCall(BaseModel):
     result: dict[str, Any] | None = None
 
 
+def _first_suffix(turn_id: str) -> str:
+    """Separate from all model-assigned tool IDs, even one named after this slot."""
+    return hashlib.sha256(f":{turn_id}".encode()).hexdigest()[:16]
+
+
+def asked_first(question: Question) -> bool:
+    """Whether the answerer started a worker for this exact question ahead of its ask."""
+    turn = question.agent_turn_id
+    return bool(turn) and question.id.endswith(f"-{_first_suffix(turn)}")
+
+
 class AgentTurn(BaseModel):
     response_language: ResponseLanguage | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -474,6 +485,29 @@ class AgentTurn(BaseModel):
     def question_id_for(self, call_id: str) -> str:
         suffix = hashlib.sha256(f"{self.id}:{call_id}".encode()).hexdigest()[:16]
         return f"question-{self.created_at:%Y%m%d%H%M%S%f}-{suffix}"
+
+    @property
+    def first_question_id(self) -> str:
+        """A worker can look for this ID before the first response names its tools."""
+        return f"question-{self.created_at:%Y%m%d%H%M%S%f}-{_first_suffix(self.id)}"
+
+    @property
+    def opening(self) -> bool:
+        """An original question, with no reply, recovery or earlier tool invocation."""
+        return not (
+            self.knowledge_version is None
+            or self.model_calls
+            or self.messages
+            or self.calls
+            or self.reply_to
+            or self.reply
+            or self.reply_batch
+            or self.continuation_of
+            or self.cancel_requested
+            or self.source_scope
+            or self.source_revisions
+            or self.collection_revisions
+        )
 
     def display(self) -> Question:
         """Only existing fields/statuses: an old release can read every displayed turn."""

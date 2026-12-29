@@ -63,7 +63,9 @@ def test_local_planning_cannot_silently_use_a_deployed_question_worker(auth, wor
 def test_local_split_uses_the_configured_limit(monkeypatch, workers):
     from threading import Event
 
-    settings = Settings(auth_mode="dev", question_function_name="", parts_at_once=workers)
+    settings = Settings(
+        auth_mode="dev", question_function_name="", parts_at_once=workers, plan_ahead=False
+    )
     app = FastAPI()
     release = Event()
     started = [Event() for _ in range(workers + 1)]
@@ -89,3 +91,5 @@ def test_local_split_uses_the_configured_limit(monkeypatch, workers):
     finally:
         release.set()
         backend.state.question_starter.close()
+
+    assert not backend.state.question_starter.ahead("project", "turn")

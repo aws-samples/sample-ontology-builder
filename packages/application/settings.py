@@ -123,6 +123,9 @@ class Settings(BaseSettings):
     stop_questions: bool = False
     # Opt-in only after paired accuracy/latency/cost evaluation of the same references.
     agent_chat: bool = False
+    # Plan at most one request while the agent reads a new conversation. A rewritten
+    # question or an opening without an ask can cost one unused planning request.
+    plan_ahead: bool = True
     # Saved answer prose is sent to the configured model only when explicitly enabled.
     answer_translation: bool = False
     # Document/website knowledge can answer without SQL tables. Projects with only

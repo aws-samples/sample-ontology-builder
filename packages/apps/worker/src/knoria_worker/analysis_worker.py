@@ -33,6 +33,7 @@ from adapters.models.document_pipeline import (
 )
 from adapters.models.transcribe import AwsTranscriber
 from adapters.models.translation import translate_with_bedrock
+from adapters.persistence.agent_store import DynamoTurnReader
 from adapters.persistence.analysis_progress import DynamoProgressRepository
 from adapters.persistence.analysis_store import DynamoAnalysisRepository
 from adapters.persistence.artifacts import S3ArtifactStore
@@ -120,6 +121,7 @@ from application.projects.repository import knowledge_languages, transcribes_med
 from application.projects.source_access import target_for
 from application.projects.source_context import ContextService
 from application.projects.source_context_jobs import ContextJobs
+from application.questions import ahead
 from application.questions.comparison import compare_reports
 from application.questions.evaluation import EvalCase, evaluate, metered_engine
 from application.questions.evaluation import read_stored as read_stored_report
@@ -779,6 +781,12 @@ def _questions() -> QuestionRunner:
         project_open=project_open,
         request_index=_index_requester(settings.question_function_name),
     )
+
+
+@cache
+def _turns() -> DynamoTurnReader:
+    """The chat turns whose first question this worker begins (application.questions.ahead)."""
+    return DynamoTurnReader(get_settings().table_name)
 
 
 def _index_requester(configured: str) -> Callable[[str], None] | None:
@@ -1833,7 +1841,8 @@ ACTIONS = {
     "document_extract_failed": lambda: _documents().extract_failed,
     "document_publish": lambda: _documents().publish,
     "document_fail": lambda: _documents().fail,
-    "ask": lambda: _questions().run,
+    "ask": lambda: partial(ahead.ask, _questions()),
+    "ahead": lambda: partial(ahead.begin, _questions(), _turns()),
     "wake": lambda: _questions().wake,
     "measure": lambda: _measure,
     "delete_project": lambda: _delete_project,

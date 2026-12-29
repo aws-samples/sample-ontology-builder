@@ -257,6 +257,7 @@ async def run_turn(
     poll_seconds: float,
     changed: Callable[[AgentTurn], Awaitable[None]] | None = None,
     record_trace: Callable[[Any], None] | None = None,
+    plan_ahead: bool = False,
 ) -> None:
     """Run claimed `turn` to its end with `model`: its tools are the shared MCP tools over
     `api`'s stores, bound to the turn's person, project and recorded calls."""
@@ -352,6 +353,14 @@ async def run_turn(
                 raise history
             if isinstance(schemas, BaseException):
                 raise schemas
+            # Reuse the scoped conversation read. Even a withheld earlier turn, or a
+            # child from a previous split, rules out starting a speculative question.
+            if (
+                plan_ahead
+                and turn.opening
+                and all(q["id"] == turn.id for q in history["questions"])
+            ):
+                loop.plan_ahead = getattr(api.state.question_starter, "ahead", None)
             internal = {
                 part
                 for q in history["questions"]

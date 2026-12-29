@@ -96,6 +96,38 @@ def conversation_or_404(
     return conversation
 
 
+def recorded(
+    project_id: str,
+    conversation_id: str,
+    user: str,
+    body: QuestionInput,
+    model_id: str = "",
+    *,
+    question_id: str = "",
+    agent_turn_id: str = "",
+    reference_day: date | None = None,
+    person_words: str = "",
+    asked_as: str = "",
+    now: datetime | None = None,
+) -> Question:
+    """The question as it is recorded when it is taken in: running, by no worker yet."""
+    return Question(
+        id=question_id or new_id("question"),
+        project_id=project_id,
+        conversation_id=conversation_id,
+        question=body.question,
+        response_language=body.response_language,
+        asked_by=user,
+        asked_at=now or datetime.now(UTC),
+        status="running",
+        model_id=model_id,
+        agent_turn_id=agent_turn_id,
+        reference_day=reference_day,
+        person_words=person_words,
+        asked_as=(asked_as or stated_asker(body.question))[:200],
+    )
+
+
 def asked(
     projects: ProjectRepository,
     knowledge: KnowledgeRepository,
@@ -149,20 +181,18 @@ def asked(
             created_at=now,
             updated_at=now,
         )
-    question = Question(
-        id=question_id or new_id("question"),
-        project_id=project_id,
-        conversation_id=conversation.id,
-        question=body.question,
-        response_language=body.response_language,
-        asked_by=user,
-        asked_at=now,
-        status="running",
-        model_id=model_id,
+    question = recorded(
+        project_id,
+        conversation.id,
+        user,
+        body,
+        model_id,
+        question_id=question_id,
         agent_turn_id=agent_turn_id,
         reference_day=reference_day,
         person_words=person_words,
-        asked_as=(asked_as or stated_asker(body.question))[:200],
+        asked_as=asked_as,
+        now=now,
     )
     questions.reserve(question)
     conversations.put(conversation.model_copy(update={"updated_at": now}))

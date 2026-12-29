@@ -233,6 +233,35 @@ def spent(turn: AgentTurn) -> int:
     return used + sum(c.id == "user-reply" for c in turn.calls)
 
 
+def with_original_question(schemas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Offer the agent a reference to the current question for one whole calculation.
+
+    Keep MCP's real schema untouched. The reference is resolved locally, before
+    validation and persistence, only on this response and only for a single ask.
+    """
+    for index, tool in enumerate(schemas):
+        if tool.get("toolSpec", {}).get("name") != "ask":
+            continue
+        ask = copy.deepcopy(tool)
+        schema = ask["toolSpec"]["inputSchema"]["json"]
+        if "question" not in schema.get("required", []):
+            return schemas
+        schema["required"].remove("question")
+        schema["properties"]["use_original"] = {
+            "type": "boolean",
+            "description": (
+                "For a standalone data request, even with multiple related parts, use true "
+                "and omit question to send the person's complete message verbatim. Call ask "
+                "alone. For part of it or a rewrite, supply question and omit this flag."
+            ),
+        }
+        # The streaming provider rejects composition at a tool schema's root.
+        # Accept exactly one reference in the host. Every other input still
+        # goes through MCP's unchanged required-question schema.
+        return [*schemas[:index], ask, *schemas[index + 1 :]]
+    return schemas
+
+
 def offers(schemas: list[dict[str, Any]], name: str) -> bool:
     return any(s.get("toolSpec", {}).get("name") == name for s in schemas)
 
@@ -434,6 +463,15 @@ class AgentLoop:
         self.record_trace = record_trace
         self.review_coverage = review_coverage
         self.can_publish_sections = can_publish_sections
+        self.plan_ahead: Callable[[str, str], bool] | None = None
+
+    async def _plan_ahead(self, turn: AgentTurn) -> bool:
+        try:
+            if self.plan_ahead:
+                return await asyncio.to_thread(self.plan_ahead, turn.project_id, turn.id)
+        except Exception as error:
+            log.warning("agent.ahead_failed turn=%s error=%s", turn.id, type(error).__name__)
+        return False
 
     async def _coverage_ready(self, turn: AgentTurn, call_id: str = "") -> bool:
         if self.review_coverage is None or turn.clarification:
@@ -1221,7 +1259,10 @@ class AgentLoop:
                     # The next response is the last before the one kept for a final compose.
                     turn.wrap_up = True
                 self._keep_data_room(turn, schemas)
-                if not await self._within_context(turn, schemas):
+                offered = schemas
+                if self.plan_ahead and not turn.model_calls and not turn.calls and not turn.wrap_up:
+                    offered = with_original_question(schemas)
+                if not await self._within_context(turn, offered):
                     break
                 forced = (
                     "compose_answer"
@@ -1230,9 +1271,14 @@ class AgentLoop:
                 )
                 if forced:
                     turn.final_compose = "sent"
+                # The normal scope, source, context and budget checks precede any early
+                # work. Never wait for the worker to acknowledge the request.
+                planning = None
+                if self.plan_ahead and not turn.model_calls and not turn.wrap_up and not forced:
+                    planning = asyncio.create_task(self._plan_ahead(turn))
                 # Survives a lost model response: response() checkpoints it before its call.
                 turn.model_calls += 1
-                reply = await self._response_with_retry(turn, schemas, forced)
+                reply = await self._response_with_retry(turn, offered, forced)
                 await self.check(turn)
                 turn.input_tokens += reply.input_tokens
                 turn.output_tokens += reply.output_tokens
@@ -1295,6 +1341,20 @@ class AgentLoop:
                     # The preface the person saw streaming stays, as a narration line.
                     narrate_agent(turn, content)
                 turn.messages.append({"role": "assistant", "content": content})
+                original = (
+                    offered is not schemas and sum("toolUse" in b for b in reply.content) == 1
+                )
+                # A second tool or a rewritten question may change the scope. Leave
+                # the model's response and arguments intact and take the normal path.
+                first = (
+                    planning is not None
+                    and planning.done()
+                    and not planning.cancelled()
+                    and planning.result()
+                    and turn.model_calls == 1
+                    and not turn.calls
+                    and sum("toolUse" in b for b in reply.content) == 1
+                )
                 for block in content:
                     if "toolUse" not in block:
                         continue
@@ -1313,6 +1373,14 @@ class AgentLoop:
                             # of the call, and refusing it had a whole answer written again.
                             if contract:
                                 commentary = value if isinstance(value, str) else ""
+                        if original and use["name"] == "ask":
+                            # Only the explicit, unambiguous reference can expand. Preserve
+                            # the recorded tool input and validate the actual call as usual.
+                            if arguments.get("use_original") is True and len(arguments) == 1:
+                                arguments = {"question": turn.question}
+                                log.info("agent.verbatim turn=%s", turn.id)
+                            elif arguments.get("use_original") is False and "question" in arguments:
+                                del arguments["use_original"]
                     call = ToolCall(
                         id=use["toolUseId"],
                         name=use["name"],
@@ -1325,7 +1393,11 @@ class AgentLoop:
                         ),
                     )
                     if call.name == "ask":
-                        call.question_id = turn.question_id_for(call.id)
+                        call.question_id = (
+                            turn.first_question_id
+                            if first and call.arguments == {"question": turn.question}
+                            else turn.question_id_for(call.id)
+                        )
                     turn.calls.append(call)
                 if spent(turn) + 1 >= turn.limits.tool_calls:
                     turn.wrap_up = True  # one tool call left: the final one

@@ -94,6 +94,7 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
         indexed_as=marker(settings),
     )
     app.state.stop_questions = settings.stop_questions
+    app.state.plan_ahead = settings.plan_ahead
     attach_realtime(app, settings)
     attach_collections(app, settings)
     from adapters.persistence.project_graph_runtime import attach as attach_project_graph

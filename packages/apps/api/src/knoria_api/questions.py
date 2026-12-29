@@ -187,18 +187,25 @@ def _whole(
 
 
 def _start(questions: QuestionRepository, starter: QuestionStarter, question: Question) -> Question:
-    """The worker started on a question recorded running (question_intake)."""
+    """The worker started on a question recorded running (question_intake). One that will
+    not start fails it, unless the worker begun before it was asked has it already
+    (application.questions.ahead)."""
     try:
         starter.start(question)
     except Exception:
         log.exception("_start failed")
-        update(
+        failed = update(
             questions,
             question.project_id,
             question.id,
-            lambda q: q.model_copy(update={"status": "failed", "error": START_FAILED}),
+            lambda q: (
+                q.model_copy(update={"status": "failed", "error": START_FAILED})
+                if q.status == "running" and (q.lease is None or q.lease.until <= datetime.now(UTC))
+                else None
+            ),
         )
-        raise
+        if failed is not None or questions.get(question.project_id, question.id) is None:
+            raise
     return questions.get(question.project_id, question.id) or question
 
 

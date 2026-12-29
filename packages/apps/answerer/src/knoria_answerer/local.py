@@ -22,7 +22,10 @@ def backend(settings: Settings) -> FastAPI:
         )
     app = create_app(settings=settings)
     app.state.question_runner.parts_at_once = settings.parts_at_once
-    starter = BackgroundQuestionStarter(app.state.question_runner)
+    starter = BackgroundQuestionStarter(
+        app.state.question_runner,
+        turns=app.state.agent_service.turns if settings.plan_ahead else None,
+    )
     app.state.question_starter = starter
     app.state.question_runner.start_part = starter.start
     app.router.add_event_handler("shutdown", lambda: starter.close(wait=False))

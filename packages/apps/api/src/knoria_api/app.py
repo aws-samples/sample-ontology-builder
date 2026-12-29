@@ -645,6 +645,7 @@ def create_app(
     app.state.evaluation_grader = grader(app.state.evaluation_model_client, runner.model_id)
     # Whether a person may stop a question while it runs (Settings.stop_questions).
     app.state.stop_questions = settings.stop_questions
+    app.state.plan_ahead = settings.plan_ahead
     app.state.question_starter = (
         lambda_starters.LambdaQuestionStarter(settings.question_function_name)
         if settings.question_function_name

@@ -23,6 +23,16 @@ def test_a_wake_is_forwarded_with_its_project_alone(monkeypatch):
     assert calls == [payload]
 
 
+def test_a_turn_is_forwarded_by_its_stored_id_alone(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        question_worker, "run", lambda event, context: calls.append(event) or {"status": "unasked"}
+    )
+    payload = {"action": "ahead", "project_id": "p", "turn_id": "t"}
+    assert question_worker.handler(payload, None) == {"status": "unasked"}
+    assert calls == [payload]
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -33,6 +43,10 @@ def test_a_wake_is_forwarded_with_its_project_alone(monkeypatch):
         {"action": "ask", "project_id": "p", "question_id": ""},
         {"action": "ask", "project_id": [], "question_id": "q"},
         {"action": "ask", "project_id": "p"},
+        {"action": "ahead", "project_id": "p"},
+        {"action": "ahead", "project_id": "p", "question_id": "q"},
+        {"action": "ahead", "project_id": "p", "turn_id": "t", "question": "how many"},
+        {"action": "ahead", "project_id": "p", "turn_id": " "},
         {"action": "wake"},
         {"action": "wake", "project_id": " "},
         {"action": "wake", "project_id": "p", "question_id": "q"},

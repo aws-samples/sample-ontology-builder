@@ -48,6 +48,16 @@ class LambdaQuestionStarter:
             Payload=json.dumps({"action": "wake", "project_id": project_id}),
         )
 
+    def ahead(self, project_id: str, turn_id: str) -> bool:
+        """The worker begun on what the turn asks first, before its agent asks it
+        (application.questions.ahead)."""
+        self._lambda.invoke(
+            FunctionName=self._name,
+            InvocationType="Event",
+            Payload=json.dumps({"action": "ahead", "project_id": project_id, "turn_id": turn_id}),
+        )
+        return True
+
     def compare(self, question: Question) -> None:
         self._lambda.invoke(
             FunctionName=self._name,

@@ -17,7 +17,7 @@ from core.knowledge.model import STORED
 
 RUNS_AS = {
     "DynamoTurnRepository": ("api", "answerer"),
-    "DynamoTurnReader": ("api", "answerer", "mcp"),
+    "DynamoTurnReader": ("api", "answerer", "mcp", "worker"),
 }
 
 

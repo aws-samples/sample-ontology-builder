@@ -440,6 +440,7 @@ async def _work(services: AgentServices, turn: AgentTurn) -> None:
             poll_seconds=services.base.poll_seconds,
             changed=changed,
             record_trace=lambda trace: keep_trace(services.base.api.state.artifacts, trace),
+            plan_ahead=getattr(services.base.api.state, "plan_ahead", False),
         )
     except Exception:
         log.exception("agent.session_failed turn=%s", turn.id)

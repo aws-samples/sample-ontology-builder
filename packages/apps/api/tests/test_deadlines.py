@@ -404,6 +404,35 @@ def test_a_question_and_a_comparison_that_cannot_start_are_failed(app, client, a
     )
 
 
+def test_a_question_that_cannot_start_is_failed_unless_a_worker_has_it_already():
+    """One begun ahead of its question (questions.ahead) may have taken it by the time the
+    question's own will not start: it is answered, not failed."""
+    from application.analysis.deadlines import START_FAILED
+    from knoria_api.questions import _start
+
+    questions = InMemoryQuestionRepository()
+    asked = question(timedelta(0))
+    questions.put(asked)
+    with pytest.raises(RuntimeError):
+        _start(questions, Refused(), asked)
+    failed = questions.get("p", asked.id)
+    assert (failed.status, failed.error) == ("failed", START_FAILED)
+
+    from application.questions.question_store import claim
+
+    taken = question(timedelta(0)).model_copy(update={"id": "question-2"})
+    questions.put(taken)
+    assert claim(questions, "p", taken.id, timedelta(minutes=5))
+    assert _start(questions, Refused(), taken).status == "running"
+    expired = question(timedelta(0), started_at=NOW).model_copy(update={"id": "question-3"})
+    questions.put(expired)
+    with pytest.raises(RuntimeError):
+        _start(questions, Refused(), expired)
+    ended = question(timedelta(0)).model_copy(update={"id": "question-4", "status": "cancelled"})
+    questions.put(ended)
+    assert _start(questions, Refused(), ended).status == "cancelled"
+
+
 def test_a_failed_import_fails_the_run_it_made_that_never_began():
     from application.analysis.deadlines import START_FAILED
     from application.artifacts import InMemoryArtifactStore
