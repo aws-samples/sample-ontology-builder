@@ -1063,8 +1063,8 @@ def _sql_held(
     `tables` (physical database.table names, lower case) passes a condition holding the
     column to (_every_row), the value lists it is held to anywhere (= or IN of literals,
     never turned by a NOT), and whether it reads the column any other way in a condition
-    or a grouping (a value turned by a NOT, a range, a breakdown; a join on it, or a test
-    of its nulls, holds no value and reads none other)."""
+    or a grouping (a value turned by a NOT, a range, a breakdown; a join on it, a test of
+    its nulls, or a count of the rows that have one holds no value and reads none other)."""
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
     except sqlglot.errors.ParseError:
@@ -1079,14 +1079,12 @@ def _sql_held(
             # only lists rows (no aggregate) shows it, as a column selected.
             other = other or _aggregates(group.parent)
             continue
-        predicate = found.find_ancestor(exp.Predicate)
+        predicate = _compared(found)
         if predicate is None:
-            continue  # only shown, never conditioned on
-        if isinstance(predicate, exp.Is):
+            continue  # only shown or counted, never conditioned on
+        if isinstance(predicate, exp.Is) or _not_blank(predicate):
             continue  # null or not: no value held, none other read
-        if isinstance(predicate, exp.EQ) and all(
-            isinstance(side, exp.Column) for side in (predicate.left, predicate.right)
-        ):
+        if _matches_rows(predicate, found):
             continue  # a join's keys: the rows of every value still counted
         held = _value_list(predicate)
         if held is not None and not _turned(predicate):
@@ -1096,12 +1094,82 @@ def _sql_held(
     return _every_row(tree, column, tables), named, other
 
 
+def _compared(column: exp.Column) -> exp.Expr | None:
+    """The comparison a column's values decide, the nearest above it; None where they decide
+    none. EXISTS asks whether there is a row, whatever its SELECT shows, and a COUNT how many
+    have a value, whichever it is: read as the asker's choice of a value, each let the rows a
+    default leaves out be counted, unsaid to who may not read it (2026-12-30). A number of
+    different values is of the values. What a table in FROM shows is compared where it is
+    named there; what a subquery gives, by what the subquery stands beside."""
+    at: exp.Expr = column
+    nearest: exp.Expr | None = None
+    while (above := at.parent) is not None:
+        if isinstance(above, exp.Select | exp.SetOperation):
+            shown = at.arg_key == "expressions" or isinstance(above, exp.SetOperation)
+            if shown and isinstance(above.parent, exp.Exists):
+                return None
+            if nearest is not None or not shown:
+                return nearest
+        elif nearest is None:
+            if isinstance(above, exp.From | exp.Join | exp.CTE | exp.Order):
+                return None
+            if isinstance(above, exp.Count | exp.ArraySize) and not _of_different(column):
+                return None
+            if isinstance(above, exp.Predicate) and not isinstance(above, exp.SubqueryPredicate):
+                nearest = above
+        at = above
+    return nearest
+
+
+def _of_different(column: exp.Column) -> bool:
+    """Whether what a column stands in counts its different values, not the rows that have one."""
+    return isinstance(column.find_ancestor(exp.Distinct, exp.Query), exp.Distinct)
+
+
+def _not_blank(predicate: exp.Expr) -> bool:
+    """Whether a comparison asks only that a text is not the empty one, as IS NOT NULL asks."""
+    return isinstance(predicate, exp.NEQ) and set(_own_literals(predicate)) == {""}
+
+
+def _matches_rows(predicate: exp.Expr, column: exp.Column) -> bool:
+    """Whether a comparison only matches the rows of two tables by a value of each, as the keys
+    of a join do: a column to another, or to what a subquery gives. A subquery with a condition
+    of its own, not of the rows it is read beside alone, chooses among this column's values
+    (the regions a manager has): matched to it, or to none it gives, the column is read another
+    way. The one the subquery gives is not: its rows are matched, whichever they are."""
+    if isinstance(predicate, exp.In):
+        sides = [predicate.this, predicate.args.get("query")]
+    elif isinstance(predicate, exp.EQ | exp.NullSafeEQ):
+        sides = [predicate.left, predicate.right]
+    else:
+        return False
+    if any(side is None or side.find(exp.Column) is None for side in sides):
+        return False
+    if any(_own_literals(predicate)):
+        return False
+    if column.parent_select is not predicate.parent_select:
+        return True
+    asked = [part for side in sides for kept in side.find_all(exp.Where, exp.Having)
+             for part in _conjuncts(kept.this)]  # fmt: skip
+    return not _turned(predicate) and all(
+        isinstance(part, exp.EQ)
+        and isinstance(part.left, exp.Column)
+        and isinstance(part.right, exp.Column)
+        for part in asked
+    )
+
+
+def _own_literals(predicate: exp.Expr) -> list[str]:
+    """The literals a comparison itself writes, none of a subquery in it."""
+    within = predicate.parent_select
+    return [lit.this for lit in predicate.find_all(exp.Literal) if lit.parent_select is within]
+
+
 def _value_list(predicate: exp.Expr) -> list[str] | None:
     """The values (sorted) an = or IN of literals holds its column to, else None."""
     if not isinstance(predicate, exp.EQ | exp.In):
         return None
-    literals = [lit.this for lit in predicate.find_all(exp.Literal)]
-    return sorted(literals) if literals else None
+    return sorted(_own_literals(predicate)) or None
 
 
 def _turned(predicate: exp.Expr) -> bool:

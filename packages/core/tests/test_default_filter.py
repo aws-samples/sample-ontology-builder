@@ -2182,6 +2182,18 @@ _HELD, _LIFTED = "scope.default_filter", "scope.default_filter_lifted"
         (f"{_BRANCH} AND {_OURS} UNION ALL {_BRANCH} AND {_OURS}", _HELD),
         (f"{_BRANCH} AND {_OURS} UNION ALL {_BRANCH}", DEFAULT_UNAPPLIED),
         (f"SELECT count(*) FROM ({_ROWS} UNION ALL {_ROWS}) u WHERE {_OURS}", _HELD),
+        # What asks only whether rows are there, or how many, names no customer.
+        ('SELECT 1 WHERE EXISTS (SELECT "customer_id" FROM "dw"."devices")', DEFAULT_UNAPPLIED),
+        (
+            'SELECT "service" FROM "dw"."devices" GROUP BY 1 HAVING count("customer_id") > 1',
+            DEFAULT_UNAPPLIED,
+        ),
+        (
+            'SELECT "service" FROM "dw"."devices" GROUP BY 1 HAVING count(DISTINCT "customer_id") '
+            "> 1",
+            _LIFTED,
+        ),
+        ('SELECT 1 WHERE \'c-002\' IN (SELECT "customer_id" FROM "dw"."devices")', _LIFTED),
     ],
 )
 def test_a_default_is_held_only_where_every_row_read_passes_it(sql, code):

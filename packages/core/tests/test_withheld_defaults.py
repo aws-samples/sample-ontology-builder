@@ -995,6 +995,42 @@ OF_ORDERS = [
     # Alike in two reads of it, it is held to nothing.
     "SELECT count(*) AS n FROM shop.orders a JOIN shop.orders b ON b.store_id = a.store_id "
     "WHERE a.region = b.region",
+    # Whether a store has a sale, and how many, whatever is shown of it or counted to ask that:
+    # its column stands beneath a comparison and none of its values is compared.
+    *(
+        f"SELECT count(*) AS n FROM shop.stores s WHERE {has}"
+        for has in (
+            "EXISTS (SELECT o.region FROM shop.orders o WHERE o.store_id = s.id)",
+            "NOT EXISTS (SELECT o.region FROM shop.orders o WHERE o.store_id = s.id)",
+            "EXISTS (SELECT CASE WHEN o.region = 'S' THEN 1 END FROM shop.orders o "
+            "WHERE o.store_id = s.id)",
+            "EXISTS (SELECT o.region FROM shop.orders o WHERE o.store_id = s.id UNION ALL "
+            "SELECT o.region FROM shop.orders o WHERE o.id = s.id)",
+            "EXISTS (SELECT w.store_id FROM (SELECT o.region, o.store_id FROM shop.orders o) w "
+            "WHERE w.store_id = s.id)",
+            "s.id IN (SELECT w.store_id FROM (SELECT o.region, o.store_id FROM shop.orders o) w)",
+            "0 < (SELECT count(o.region) FROM shop.orders o WHERE o.store_id = s.id)",
+            "0 = (SELECT count(o.region) FROM shop.orders o WHERE o.store_id = s.id)",
+            "1 < (SELECT count(o.region) FILTER (WHERE o.amount > 5) FROM shop.orders o "
+            "WHERE o.store_id = s.id)",
+            "s.id IN (SELECT o.store_id FROM shop.orders o GROUP BY o.store_id "
+            "HAVING count(o.region) > 0)",
+            "s.id IN (SELECT o.store_id FROM shop.orders o WHERE o.region IS NOT NULL)",
+            "s.id IN (SELECT o.store_id FROM shop.orders o WHERE o.region <> '')",
+            "(SELECT max(o.region) FROM shop.orders o WHERE o.store_id = s.id) IS NOT NULL",
+            "s.id = (SELECT o.store_id FROM shop.orders o ORDER BY o.region DESC, o.id LIMIT 1)",
+            # The rows of another table are matched by it, as by any key.
+            "s.region IN (SELECT o.region FROM shop.orders o)",
+            "s.region = ANY (SELECT o.region FROM shop.orders o)",
+            "s.region = (SELECT max(o.region) FROM shop.orders o WHERE o.store_id = s.id)",
+        )
+    ),
+    "SELECT count(*) AS n FROM shop.orders o JOIN shop.stores s ON o.region IS NOT DISTINCT FROM "
+    "s.region",
+    "SELECT count(*) AS n FROM shop.orders o JOIN shop.stores s ON lower(o.region) = "
+    "lower(s.region)",
+    "SELECT count(*) AS n FROM shop.orders o WHERE o.region IN (SELECT s.region FROM "
+    "shop.stores s)",
 ]
 
 
@@ -1068,6 +1104,28 @@ def test_sql_that_counts_rows_whoever_s_they_are_does_not_run(sql):
         # Asked of it in a query inside the one that reads it, too.
         "SELECT count(*) AS n FROM shop.orders o WHERE EXISTS (SELECT 1 FROM shop.stores s WHERE "
         "s.id = o.store_id AND o.region = 'S')",
+        # One of its values compared, wherever the comparison stands; how many of them there are.
+        *(
+            f"SELECT count(*) AS n FROM shop.stores s WHERE {has}"
+            for has in (
+                "'S' IN (SELECT o.region FROM shop.orders o WHERE o.store_id = s.id)",
+                "'S' = ANY (SELECT o.region FROM shop.orders o WHERE o.store_id = s.id)",
+                "'S' = (SELECT max(o.region) FROM shop.orders o WHERE o.store_id = s.id)",
+                "0 < (SELECT count_if(o.region = 'S') FROM shop.orders o WHERE o.store_id = s.id)",
+                "1 < (SELECT count(DISTINCT o.region) FROM shop.orders o WHERE o.store_id = s.id)",
+                "1 < (SELECT approx_distinct(o.region) FROM shop.orders o WHERE o.store_id = s.id)",
+                "s.id IN (SELECT o.store_id FROM shop.orders o WHERE o.region <> 'N')",
+                "s.id IN (SELECT o.store_id FROM shop.orders o WHERE o.region > 'N')",
+                "s.id IN (SELECT o.store_id FROM shop.orders o WHERE o.region = '')",
+            )
+        ),
+        # Those another table has, chosen there by something else, and those it has none of.
+        "SELECT count(*) AS n FROM shop.orders o WHERE o.region IN (SELECT s.region FROM "
+        "shop.stores s WHERE s.id > 1)",
+        "SELECT count(*) AS n FROM shop.orders o WHERE o.region = (SELECT max(s.region) FROM "
+        "shop.stores s HAVING count(*) > 1)",
+        "SELECT count(*) AS n FROM shop.orders o WHERE o.region NOT IN (SELECT s.region FROM "
+        "shop.stores s)",
     ],
 )
 def test_sql_that_reads_other_values_of_its_column_is_as_its_writer_wrote_it(sql):
