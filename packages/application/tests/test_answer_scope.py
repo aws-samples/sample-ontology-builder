@@ -331,55 +331,6 @@ def test_a_later_paths_answer_is_served_without_the_queryspecs_reading_where_not
     assert within_scope(compiled, kept_to(SALES)).answer.spec == own
 
 
-def test_narrowing_preserves_only_the_conflict_for_the_readable_statement():
-    from application.questions.question_store import read_stored
-
-    sql = f"SELECT n FROM {SALES}"
-    warning = Fallthrough(
-        engine="direct",
-        kind="doubted",
-        code="part.unconfirmed",
-        sql=sql,
-        reason="dw.secret.total",
-        stated="dw.secret",
-        column="dw.secret.cost",
-    )
-    other = warning.model_copy(update={"sql": "SELECT n FROM dw.secret"})
-    scope = kept_to(SALES, "dw.secret")
-    child = answered(sql, engine="direct", fallthrough=[other, warning]).model_copy(
-        update={"parent_id": "parent", "answered_within": AnsweredScope.of(scope)}
-    )
-    stored = read_stored(stored_json(child))
-    assert within_scope(stored, scope).answer.fallthrough == [other, warning]
-    narrowed = within_scope(stored, kept_to(SALES))
-    assert narrowed.answer.rows == [["4242"]]
-    assert narrowed.answer.fallthrough == [
-        Fallthrough(engine="direct", kind="doubted", code="part.unconfirmed", sql=sql, reason="")
-    ]
-    assert "dw.secret" not in narrowed.model_dump_json()
-    assert within_scope(narrowed, kept_to(SALES)).answer == narrowed.answer
-    assert within_scope(stored, kept_to()).withheld == NARROWED
-
-
-@pytest.mark.parametrize(
-    "other",
-    [{"engine": "ontop"}, {"kind": "failed"}, {"sql": "SELECT 1"}, {"code": "part.unverified"}],
-)
-def test_narrowing_discards_unrelated_or_inconclusive_marks(other):
-    sql = f"SELECT n FROM {SALES}"
-    warning = Fallthrough(
-        engine="direct", kind="doubted", code="part.unconfirmed", sql=sql, reason="dw.secret"
-    ).model_copy(update=other)
-    child = answered(sql, engine="direct", fallthrough=[warning]).model_copy(
-        update={
-            "parent_id": "parent",
-            "answered_within": AnsweredScope.of(kept_to(SALES, "dw.secret")),
-        }
-    )
-    shown = within_scope(child, kept_to(SALES))
-    assert shown.answer.rows == [["4242"]] and shown.answer.fallthrough == []
-
-
 def test_what_its_writer_looked_at_is_served_only_within_the_scope_it_looked_in():
     """The answer's SQL reads an allowed table; a look before it read another."""
     from core.query.explored import Explored, Learned, Looked

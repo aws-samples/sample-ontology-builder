@@ -82,27 +82,6 @@ def services_not_read(question: dict[str, Any]) -> list[str]:
     ][:MAX_PLANNED]
 
 
-def _unconfirmed_part(answer: dict[str, Any]) -> bool:
-    """A saved conflict belongs to a particular executed statement, not to a question ID."""
-    engine, sql = answer.get("engine", "queryspec"), answer.get("sql")
-    history = answer.get("fallthrough")
-    if not isinstance(history, list) or not isinstance(sql, str) or not sql.strip():
-        return False
-    return (
-        isinstance(engine, str)
-        and bool(engine)
-        and any(
-            isinstance(note, dict)
-            and note.get("kind") == "doubted"
-            and note.get("code") == "part.unconfirmed"
-            and note.get("engine") == engine
-            and isinstance(previous := note.get("sql"), str)
-            and previous.strip() == sql.strip()
-            for note in history
-        )
-    )
-
-
 def answer_view(
     project_id: str,
     question: dict[str, Any],
@@ -130,18 +109,6 @@ def answer_view(
             "This answer is withheld under current permissions. Do not reuse its earlier contents."
         )
         return bounded(found)
-    if question["status"] in {"answered", "cancelled"} and _unconfirmed_part(answer):
-        # Neither a later page nor a new turn may turn a disputed result into evidence.
-        # Preserve cancellation and job state without copying text or a link to the rows.
-        held = {
-            key: found[key] for key in ("project_id", "question_id", "conversation_id", "status")
-        }
-        held["message"] = ""
-        if question.get("cancel_requested"):
-            held["cancel_requested"] = True
-        elif question["status"] == "answered":
-            held.update(status="unverified", unconfirmed=True)
-        return bounded(held)
     if (
         question["status"] == "answered"
         and not question.get("cancel_requested")
